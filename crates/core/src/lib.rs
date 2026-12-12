@@ -30,6 +30,7 @@ compile_error!("the feature `test-next-format` of magpiedb is for the tests of t
 compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 
 mod backup;
+mod bulk;
 mod contains;
 mod cut;
 mod dir;
@@ -185,6 +186,33 @@ pub mod internals {
             serde_json::from_value::<T>(v).map_err(|e| format!("{what} {i}: {e}"))?;
         }
         Err(err)
+    }
+
+    /// A write of spans between its two halves (`prepare_upsert`, `put`).
+    pub struct Batch(crate::store::Batch);
+
+    /// The first half of `Store::upsert`: all that needs no order, so several threads can do it side by side for one
+    /// load (the import of `magpie-server`). `put` then gives the batches to the store, in the order of the writes. A
+    /// batch that is not put was never written. None: no spans.
+    pub fn prepare_upsert(store: &crate::Store, spans: Vec<crate::Span>) -> crate::Result<Option<Batch>> {
+        Ok(store.prepare(spans, true)?.map(Batch))
+    }
+
+    /// The second half of `Store::upsert`. Says how many spans were written.
+    pub fn put(store: &crate::Store, batch: Batch) -> crate::Result<usize> {
+        store.put(batch.0)
+    }
+
+    /// Does this store take a bulk load now, with segments made side by side (`Options::load_memory_bytes`)? It then
+    /// commits by itself, where that costs least: a `commit` of the caller cuts a segment short.
+    pub fn loading(store: &crate::Store) -> bool {
+        store.loading()
+    }
+
+    /// The memory of a bulk load on this machine when nobody says one (`Options::load_memory_bytes`): a quarter of the
+    /// memory of the machine or of the limit of its container, at most 4 GiB.
+    pub fn load_memory() -> u64 {
+        crate::bulk::default_memory()
     }
 
     /// Has the volume of a store folder too little room to open the store for writing: under its reserve

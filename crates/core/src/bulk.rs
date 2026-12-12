@@ -1,0 +1,673 @@
+//! Fast loads: whole segments side by side (ANU-131, F-G-1, D-G-1 to D-G-8).
+//!
+//! One Tantivy worker builds the span index, and on a load it is the slow part: 2.6 to 4.9 times slower than the rest
+//! (F-L-1). More workers of Tantivy's own do not fit us: each takes every n-th document, so every segment covers the
+//! whole time range (D53), and a list that stops early or a drop of old data (D35, D36) needs segments that follow
+//! time. So a load is cut into GROUPS: documents that follow each other in the order of the writes. One group goes to
+//! one worker of this module and becomes one segment. A segment then covers one stretch of the load, as today.
+//!
+//! **When.** Only while a store takes a load: `START_BYTES` of documents since the last commit turn the groups on
+//! (`Writer::apply`). Below that every document goes to Tantivy's own worker at once, on the path of before: a store
+//! with small commits has no thread, no memory and no work of this module. While they are on, the commit timer gives
+//! way (`Limits::max_wait_ms`) and merges wait (`CappedMerges::hold`). The groups go off at the first pause of the writes, and at
+//! a commit with less than `START_BYTES` (`Writer::run`).
+//!
+//! **The order of writes and deletes.** A delete must reach every document that was written before it and none that was
+//! written after it. Two rules:
+//! - `queue` holds, in the order of the writes, the groups that are not yet part of the index and the deletes that came
+//!   after them, and only its front goes to the index writer: a group when its segments are ready, a delete when every
+//!   group before it is there. So a delete finds all that came before it. (A delete for documents of the last commit
+//!   only needs no place in the queue.) The documents that are still being collected are in no group yet: a delete
+//!   takes its own out of them at once (`take_out`).
+//! - A delete knows how many groups came before it, and passes over the segments of every later group (`Before`).
+//!   Tantivy alone does not do that: a segment given to `IndexWriter::add_segment` also gets the deletes that were
+//!   pushed BEFORE the call and that no other segment has read yet (`DeleteQueue::cursor`: "some or none of the past
+//!   operations, the client is in charge of checking the opstamps"), and the documents of such a segment have no
+//!   opstamps to check. Seen as two spans of 17 that were gone (`a_store_with_groups_gives_the_answers_of_a_store_without`).
+//!   So every delete of the span index goes through this module, also with no load running (`delete_now`).
+//!
+//! **The memory.** A group ends at `Limits::held_bytes` of documents, and at most one more group than there are workers
+//! is with them (`send`): the writer thread waits for the END of a group, never for the start of another one, so the
+//! wait ends by itself. (The first try limited the groups by the segments that a worker had OPENED. A worker of Tantivy
+//! closes a segment only when its heap is full: with a group that did not fill it, the worker waited for one more group
+//! and the writer thread for the worker, for ever. Test: `groups_that_do_not_fill_the_heap_of_a_worker`.) A worker ends
+//! its segment when its heap holds `Limits::heap_bytes`, in the middle of a group too, and goes on in a new one.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use tantivy::indexer::{AddOperation, SegmentWriter};
+use tantivy::index::SegmentId;
+use tantivy::query::{EmptyScorer, EnableScoring, Explanation, Query, Scorer, Weight};
+use tantivy::schema::{Field, Value};
+use tantivy::{DocId, Index, IndexWriter, SegmentMeta, SegmentReader, TantivyDocument};
+
+use crate::{Error, Result};
+
+/// This much since the last commit, with the write that comes, turns the groups on (`held_bytes`: the attributes count
+/// too). A live store with the default timer commits twice a second: it gets here at 64 MB of spans in a second, which is near what one worker can index.
+const START_BYTES: usize = 32 << 20;
+/// A group never holds more text than this, whatever the memory: F-L-1 measured the sizes.
+const GROUP_TEXT: usize = 128 << 20;
+/// A group of less than this is not worth a segment of its own: with less memory there are fewer workers. (A third of
+/// the memory of a segment is its table of words from the start: with parts of 17 MiB a load made 2,221 segments and
+/// took 3.5 times as long as with 60 MiB, and with 34 MiB two segments per group, F-G-2.)
+const MIN_GROUP: usize = 48 << 20;
+/// What a store of a load has in memory next to its cache, its queue, its facts and its groups: the traces index, the
+/// commit, and what the allocator of the system loses (measured: F-G-2).
+const BASE: usize = 256 << 20;
+/// A load commits by itself after this much text: it bounds what the open after a crash applies again, and what a store
+/// with no write log loses (D-G-4).
+const COMMIT_TEXT: usize = 1 << 30;
+/// With fewer CPUs there is nothing to share out: the writer thread, the callers and one worker use them.
+const MIN_CORES: usize = 4;
+/// At most this many workers, whatever the machine.
+const MAX_WORKERS: usize = 16;
+/// The most memory that a load takes with no `Options::load_memory_bytes`.
+const MAX_DEFAULT_MEMORY: u64 = 4 << 30;
+/// `Limits::max_wait_ms`.
+const MAX_WAIT_MS: u64 = 10_000;
+/// A load with everything committed and no write for this long has ended: its merges start.
+pub(crate) const CALM: Duration = Duration::from_secs(1);
+
+/// What a load may use. Made once, at the open of a store (`limits`); a test gives its own (`testing::BULK`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The workers: each builds one segment at a time.
+    pub workers: usize,
+    /// A group ends at this much text (inputs and outputs) ..
+    pub text_bytes: usize,
+    /// .. or when its documents hold this much memory.
+    pub held_bytes: usize,
+    /// A worker ends its segment when the index of it holds this much.
+    pub heap_bytes: usize,
+    /// What the documents since the last commit hold when the groups go on.
+    pub start_bytes: usize,
+    /// The load commits by itself at this much text ..
+    pub commit_text: usize,
+    /// .. or when the facts of the spans that no commit holds take this much.
+    pub commit_facts: usize,
+    /// A write of a load is in a commit after this time at the latest (ms), and after `commit_interval` when no other
+    /// write follows it. (A commit every half second would cut every group short.)
+    pub max_wait_ms: u64,
+    /// For tests: the worker of every third group sleeps this long first, so later groups are ready before it.
+    pub slow_ms: u64,
+    /// For tests: the work on this group of the store fails (1: the first), or panics (the number with a minus).
+    pub fail_group: i64,
+}
+
+/// The limits of a load of a store with these options, on a machine with `cores` CPUs. None: no groups, every span goes
+/// the way of before.
+///
+/// The memory is shared out from the top: what the store holds anyway (the traces index, its cache of facts), what
+/// waits (`waiting`: the queue of the callers, or at an open the records of the write log), the facts of the spans since
+/// the last commit (a quarter), and the rest for the groups. With W workers, W + 2 groups can be there at once: one at
+/// each worker, one that waits, one that is collected. A worker lets go of each document when it is in the index of the
+/// segment, so a group and its index together take about as much as the larger of the two (`tests/load_memory.rs`
+/// measures it).
+pub(crate) fn limits(opts: &crate::Options, cores: usize, waiting: usize) -> Option<Limits> {
+    // A caller who made the store small (a small queue, a small heap) gets a small load too: at most 8 times the two.
+    let small = opts.max_queued_bytes.saturating_add(opts.writer_heap_bytes).saturating_mul(8);
+    let memory = opts.load_memory_bytes.unwrap_or_else(|| small.min(default_memory() as usize));
+    let cache = opts.trace_cache_spans.saturating_mul(450); // `tests::cache_memory`
+    let facts = memory / 4;
+    let rest = memory.saturating_sub(BASE + cache).saturating_sub(waiting).saturating_sub(facts);
+    let of = |workers: usize| rest / (workers + 2);
+    // Three of four CPUs: the writer thread and the callers need the rest, and each worker has a thread next to it that
+    // compresses the stored spans. But never so many that a group gets small.
+    let most = if cores < MIN_CORES { 0 } else { (cores - cores / 4).min(MAX_WORKERS) };
+    let workers = (2..=most).rev().find(|w| of(*w) >= MIN_GROUP)?;
+    let held = of(workers);
+    Some(Limits {
+        workers,
+        text_bytes: GROUP_TEXT,
+        held_bytes: held.min(2 * GROUP_TEXT),
+        heap_bytes: held.min(2 * GROUP_TEXT),
+        start_bytes: START_BYTES,
+        commit_text: COMMIT_TEXT.min(memory / 4),
+        commit_facts: facts,
+        max_wait_ms: MAX_WAIT_MS,
+        slow_ms: 0,
+        fail_group: 0,
+    })
+}
+
+/// A quarter of the memory of the machine (or of the limit of its container), at most 4 GiB.
+pub(crate) fn default_memory() -> u64 {
+    (machine_memory().unwrap_or(4 << 30) / 4).min(MAX_DEFAULT_MEMORY)
+}
+
+/// The memory of this machine, or the limit of the control group of this process when that is less (a container).
+fn machine_memory() -> Option<u64> {
+    #[cfg(unix)]
+    let all = {
+        // SAFETY: two reads of constants of the system.
+        let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
+        (pages > 0 && size > 0).then(|| pages as u64 * size as u64)
+    };
+    #[cfg(not(unix))]
+    let all = None;
+    match (all, group_limit(std::path::Path::new("/sys/fs/cgroup"), &std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default())) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The smallest memory limit of the control groups that hold this process: version 2 (`0::/path`, `memory.max` of the
+/// group and of every group above it), and version 1 (`memory.limit_in_bytes`). A container often sees its own group as
+/// the root, so the root is looked at too. None: no limit, or not Linux.
+fn group_limit(root: &std::path::Path, groups: &str) -> Option<u64> {
+    let read = |file: std::path::PathBuf| std::fs::read_to_string(file).ok()?.trim().parse::<u64>().ok();
+    let mut least = [read(root.join("memory.max")), read(root.join("memory/memory.limit_in_bytes"))].into_iter().flatten().min();
+    for line in groups.lines() {
+        let mut parts = line.splitn(3, ':');
+        let (Some(_), Some(kinds), Some(path)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let (base, file) = match kinds {
+            "" => (root.to_path_buf(), "memory.max"),
+            k if k.split(',').any(|k| k == "memory") => (root.join("memory"), "memory.limit_in_bytes"),
+            _ => continue,
+        };
+        for at in std::path::Path::new(path.trim_start_matches('/')).ancestors() {
+            least = [least, read(base.join(at).join(file))].into_iter().flatten().min();
+        }
+    }
+    least
+}
+
+/// The bytes that a document holds: the lengths of its texts, and every value by count, also inside the attributes.
+/// (Tantivy does not say it. `span.rs` makes a document with the right capacity from the start: `tests/load_memory.rs`
+/// compares with what the allocator gave.)
+pub(crate) fn held_bytes(doc: &TantivyDocument) -> usize {
+    /// The entry of a value, and the bytes of a number or of the length of a text.
+    const VALUE: usize = 16;
+    fn value<'a>(v: impl Value<'a>) -> usize {
+        VALUE + if let Some(s) = v.as_str() {
+            s.len()
+        } else if let Some(o) = v.as_object() {
+            o.map(|(k, v)| VALUE + k.len() + value(v)).sum()
+        } else {
+            v.as_array().map_or(0, |a| a.map(value).sum())
+        }
+    }
+    std::mem::size_of::<TantivyDocument>() + doc.field_values().map(|(_, v)| value(v)).sum::<usize>()
+}
+
+/// One document that waits in a group. None: a later delete took it out.
+type Doc = Option<TantivyDocument>;
+type Built = std::result::Result<Vec<SegmentMeta>, String>;
+
+struct Job {
+    docs: Vec<Doc>,
+    /// The number of the group in its store, from 1.
+    group: u64,
+    done: mpsc::Sender<Built>,
+}
+
+/// The groups that the workers have and have not ended.
+type Running = Arc<(Mutex<usize>, Condvar)>;
+
+struct Pool {
+    jobs: Option<mpsc::Sender<Job>>,
+    threads: Vec<JoinHandle<()>>,
+    running: Running,
+    stop: Arc<AtomicBool>,
+}
+
+impl Pool {
+    /// Starts the workers. Fewer when the system has no thread left; None when it has none at all.
+    fn start(index: &Index, limits: &Limits) -> Option<Pool> {
+        let (jobs, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        let mut pool = Pool { jobs: Some(jobs), threads: Vec::new(), running: Running::default(), stop: Arc::default() };
+        for i in 0..limits.workers {
+            let (index, rx, running, stop, limits) = (index.clone(), rx.clone(), pool.running.clone(), pool.stop.clone(), *limits);
+            let work = move || loop {
+                let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                let Ok(Job { docs, group, done }) = job else { return };
+                if limits.slow_ms > 0 && group % 3 == 1 {
+                    std::thread::sleep(Duration::from_millis(limits.slow_ms));
+                }
+                // A panic is the error of the group: the writer thread fails the store with it.
+                let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match limits.fail_group {
+                    n if n == group as i64 => Err("testing: this group fails".into()),
+                    n if n == -(group as i64) => panic!("testing: this group panics"),
+                    _ => build(&index, docs, limits.heap_bytes, &stop),
+                }));
+                let _ = done.send(built.unwrap_or_else(|_| Err("a worker of a load panicked".into())));
+                give_back();
+                *running.0.lock().unwrap() -= 1;
+                running.1.notify_all();
+            };
+            match std::thread::Builder::new().name(format!("magpie-load-{i}")).spawn(work) {
+                Ok(t) => pool.threads.push(t),
+                Err(_) => break,
+            }
+        }
+        (!pool.threads.is_empty()).then_some(pool)
+    }
+}
+
+impl Drop for Pool {
+    /// Ends the workers and waits for them: after it none of them touches the folder of the store. A group in work (only
+    /// when the store failed) stops at its next document; its files are in no commit, and the next open deletes them.
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+        self.jobs = None;
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Gives the free memory of the allocator back to the system. A document is made by the thread of a caller and freed by a
+/// worker, and the allocator of glibc keeps such memory for the threads of the caller: a load that held 1.1 GB had 2.0 GB
+/// from the system, and 1.4 GB with this (F-G-2). Other allocators: nothing.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: a call with no pointer. It takes the locks of the allocator one after the other.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Builds the segment of one group: more than one when its index grows over `heap` (a text of words that are all
+/// different takes many times its size). Their order is the order of the documents.
+fn build(index: &Index, docs: Vec<Doc>, heap: usize, stop: &AtomicBool) -> Built {
+    let mut docs = docs.into_iter().flatten().peekable();
+    let mut out = Vec::new();
+    while docs.peek().is_some() {
+        // As Tantivy's own worker does it (`index_writer.rs`, `index_documents`).
+        let segment = index.new_segment();
+        let mut w = SegmentWriter::for_segment(heap, segment.clone()).map_err(|e| e.to_string())?;
+        for document in docs.by_ref() {
+            if stop.load(Relaxed) {
+                return Err("the load was stopped".into());
+            }
+            w.add_document(AddOperation { opstamp: 0, document }).map_err(|e| e.to_string())?;
+            if w.mem_usage() >= heap {
+                break;
+            }
+        }
+        let n = w.max_doc();
+        w.finalize().map_err(|e| e.to_string())?;
+        let meta = segment.with_max_doc(n).meta().clone();
+        meta.untrack_temp_docstore();
+        out.push(meta);
+    }
+    Ok(out)
+}
+
+/// What waits for its turn at the index writer, in the order of the writes.
+enum Step {
+    /// The number of the group in its store, from 1, and its segments.
+    Group(u64, mpsc::Receiver<Built>),
+    Delete(Before),
+}
+
+/// The segments of the groups of a store: the number of the group of each. (An entry is never needed again once every
+/// delete before the group was read, but nobody says when that is: a merge can read one late. 40 bytes per segment of a
+/// load, for as long as the store is open.)
+type Born = Arc<Mutex<HashMap<SegmentId, u64>>>;
+
+/// A delete that came after this many groups (module doc, "The order of writes and deletes").
+#[derive(Clone)]
+struct Before {
+    query: Arc<dyn Query>,
+    groups: u64,
+    born: Born,
+}
+
+impl std::fmt::Debug for Before {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Before(group {}, {:?})", self.groups, self.query)
+    }
+}
+
+impl Query for Before {
+    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        Ok(Box::new(BeforeWeight { weight: self.query.weight(scoring)?, groups: self.groups, born: self.born.clone() }))
+    }
+}
+
+struct BeforeWeight {
+    weight: Box<dyn Weight>,
+    groups: u64,
+    born: Born,
+}
+
+impl BeforeWeight {
+    /// Is the segment of a group that was written after the delete? (A segment of Tantivy's own worker: its documents
+    /// have opstamps, and Tantivy checks them. A merged segment: its parts were looked at before.)
+    fn later(&self, seg: &SegmentReader) -> bool {
+        self.born.lock().unwrap().get(&seg.segment_id()).is_some_and(|group| *group > self.groups)
+    }
+}
+
+impl Weight for BeforeWeight {
+    fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
+        match self.later(seg) {
+            true => Ok(Box::new(EmptyScorer)),
+            false => self.weight.scorer(seg, boost),
+        }
+    }
+
+    fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        self.weight.explain(seg, doc)
+    }
+
+    /// What Tantivy calls for a delete.
+    fn for_each_no_score(&self, seg: &SegmentReader, docs: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
+        match self.later(seg) {
+            true => Ok(()),
+            false => self.weight.for_each_no_score(seg, docs),
+        }
+    }
+}
+
+/// The groups of one store (module doc). The writer thread owns it.
+pub(crate) struct Bulk {
+    /// None: this store makes no groups.
+    pub limits: Option<Limits>,
+    index: Index,
+    /// The fields of the trace id and of the span id of a document.
+    ids: [Field; 2],
+    pool: Option<Pool>,
+    /// The group that is collected: its documents, their text and what they hold.
+    docs: Vec<Doc>,
+    text: usize,
+    held: usize,
+    /// The places in `docs` of each span, by the hash of its trace id and its span id: made at the first delete that
+    /// asks for a span of the group, and kept up from then on.
+    places: Option<HashMap<u64, Vec<u32>>>,
+    queue: VecDeque<Step>,
+    /// The groups so far.
+    groups: u64,
+    born: Born,
+    counts: Counts,
+}
+
+/// What a store did with its groups (`testing::bulk_counts`): groups, their segments, documents taken out of a group by a
+/// delete, deletes that waited for a group, loads, the most groups at the workers at once.
+pub(crate) type Counts = Arc<[std::sync::atomic::AtomicU64; 6]>;
+
+impl Bulk {
+    pub fn new(limits: Option<Limits>, index: &Index, ids: [Field; 2], counts: Counts) -> Bulk {
+        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts }
+    }
+
+    /// Do the documents go into groups now?
+    pub fn on(&self) -> bool {
+        self.pool.is_some()
+    }
+
+    /// Turns the groups on when the store has this much that no commit holds, and says if it did. No worker
+    /// can start: this store makes no groups any more.
+    pub fn start_at(&mut self, held: usize) -> bool {
+        let Some(limits) = self.limits.filter(|l| self.pool.is_none() && held >= l.start_bytes) else { return false };
+        self.pool = Pool::start(&self.index, &limits);
+        match self.pool {
+            Some(_) => self.count(4, 1),
+            None => self.limits = None,
+        }
+        self.pool.is_some()
+    }
+
+    /// Ends the workers, and waits for them: no thread of a load touches the folder after it. Only when nothing waits
+    /// (after a commit), or when the store has failed or goes away.
+    pub fn end(&mut self) {
+        self.pool = None;
+        self.queue.clear();
+        (self.docs, self.text, self.held, self.places) = (Vec::new(), 0, 0, None);
+    }
+
+    /// Is no group collected now? Then a commit cuts none short.
+    pub fn between_groups(&self) -> bool {
+        self.docs.is_empty()
+    }
+
+    fn count(&self, i: usize, n: usize) {
+        self.counts[i].fetch_add(n as u64, Relaxed);
+        crate::store::testing::BULK_DONE[i].fetch_add(n as u64, Relaxed);
+    }
+
+    fn key(&self, trace_id: &str, span_id: &str) -> u64 {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        BuildHasherDefault::<DefaultHasher>::default().hash_one((trace_id, span_id))
+    }
+
+    /// The ids of a document of the group.
+    fn ids_of(&self, doc: &TantivyDocument) -> [String; 2] {
+        self.ids.map(|f| doc.get_first(f).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
+    }
+
+    /// Takes one document of the load, with its trace number. The group goes to a worker when it is full.
+    pub fn add(&mut self, w: &IndexWriter, doc: TantivyDocument, text: usize, held: usize) -> Result<()> {
+        let limits = self.limits.expect("the groups are on");
+        if self.places.is_some() {
+            let [trace, span] = self.ids_of(&doc);
+            let key = self.key(&trace, &span);
+            self.places.as_mut().expect("looked at above").entry(key).or_default().push(self.docs.len() as u32);
+        }
+        self.docs.push(Some(doc));
+        (self.text, self.held) = (self.text + text, self.held + held);
+        if self.text >= limits.text_bytes || self.held >= limits.held_bytes {
+            self.send(w)?;
+        }
+        Ok(())
+    }
+
+    /// The end of a batch of this much text and memory. A group ends here when a batch like this one would not fit any
+    /// more: so a group ends with a batch, and a commit after it cuts no group short.
+    pub fn batch_done(&mut self, w: &IndexWriter, text: usize, held: usize) -> Result<()> {
+        let Some(limits) = self.limits.filter(|_| self.on()) else { return Ok(()) };
+        if self.text + text > limits.text_bytes || self.held + held > limits.held_bytes {
+            self.send(w)?;
+        }
+        self.pump(w, false)
+    }
+
+    /// Gives the collected group to a worker, when there is room for it (module doc, "The memory").
+    pub fn send(&mut self, w: &IndexWriter) -> Result<()> {
+        (self.text, self.held, self.places) = (0, 0, None);
+        let docs = std::mem::take(&mut self.docs);
+        if docs.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        let pool = self.pool.as_ref().expect("the groups are on");
+        let mut running = pool.running.0.lock().unwrap();
+        while *running > pool.threads.len() {
+            running = pool.running.1.wait(running).unwrap();
+        }
+        *running += 1;
+        let now = *running as u64;
+        drop(running);
+        self.counts[5].fetch_max(now, Relaxed);
+        let (done, built) = mpsc::channel();
+        self.groups += 1;
+        self.count(0, 1);
+        // The receiver lives as long as the pool holds one worker, and the pool has one.
+        let _ = pool.jobs.as_ref().expect("the pool runs").send(Job { docs, group: self.groups, done });
+        self.queue.push_back(Step::Group(self.groups, built));
+        self.pump(w, false)
+    }
+
+    /// Gives the front of the queue to the index writer, as far as it is ready. `all`: waits for every group.
+    pub fn pump(&mut self, w: &IndexWriter, all: bool) -> Result<()> {
+        loop {
+            let built = match self.queue.front() {
+                None => return Ok(()),
+                Some(Step::Delete(_)) => {
+                    if let Some(Step::Delete(q)) = self.queue.pop_front() {
+                        w.delete_query(Box::new(q))?;
+                    }
+                    continue;
+                }
+                Some(Step::Group(n, built)) if all => built.recv().map_err(|_| mpsc::TryRecvError::Disconnected).map(|b| (*n, b)),
+                Some(Step::Group(n, built)) => built.try_recv().map(|b| (*n, b)),
+            };
+            let (group, segments) = match built {
+                Ok((n, built)) => (n, built.map_err(failed)?),
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(mpsc::TryRecvError::Disconnected) => return Err(failed("a worker of a load ended".into())),
+            };
+            self.queue.pop_front();
+            self.count(1, segments.len());
+            for s in segments {
+                self.born.lock().unwrap().insert(s.id(), group);
+                w.add_segment(s)?;
+            }
+        }
+    }
+
+    /// The end of the groups for a commit: the collected one goes to a worker too. `settle` waits for them.
+    pub fn flush(&mut self, w: &IndexWriter) -> Result<()> {
+        match self.on() {
+            true => self.send(w),
+            false => Ok(()),
+        }
+    }
+
+    /// Waits until the index writer has every document and every delete that came before this call.
+    pub fn settle(&mut self, w: &IndexWriter) -> Result<()> {
+        self.flush(w)?;
+        self.pump(w, true)
+    }
+
+    /// The delete of an `upsert` (one span id), or of a whole trace (all its span ids). `ids`: of the versions that were
+    /// written since the last commit, `waiting` of them; `stored`: the last commit can hold one too.
+    pub fn remove<'a>(&mut self, w: &IndexWriter, trace_id: &str, ids: impl Iterator<Item = &'a str>, waiting: usize, stored: bool, query: impl FnOnce() -> Box<dyn Query>) -> Result<()> {
+        if !self.on() {
+            return self.delete_now(w, query());
+        }
+        let gone: usize = ids.map(|id| self.take_out(trace_id, id)).sum();
+        if waiting > gone {
+            return self.delete(w, query());
+        }
+        match stored {
+            // No version waits any more: only segments of the last commit can match, and the index writer has them all.
+            true => self.delete_now(w, query()),
+            false => Ok(()),
+        }
+    }
+
+    /// A delete at its place in the order of the writes: at once when no group waits.
+    fn delete(&mut self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
+        self.pump(w, false)?;
+        if self.queue.is_empty() {
+            return self.delete_now(w, query);
+        }
+        self.count(3, 1);
+        self.queue.push_back(Step::Delete(Before { query: query.into(), groups: self.groups, born: self.born.clone() }));
+        Ok(())
+    }
+
+    /// A delete that the index writer gets at once: of documents that it has already. Every delete of the span index
+    /// goes through here or through the queue (module doc).
+    pub fn delete_now(&self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
+        w.delete_query(Box::new(Before { query: query.into(), groups: self.groups, born: self.born.clone() }))?;
+        Ok(())
+    }
+
+    /// Takes every document of this span out of the group that is collected. Says how many.
+    fn take_out(&mut self, trace_id: &str, span_id: &str) -> usize {
+        if self.docs.is_empty() {
+            return 0;
+        }
+        if self.places.is_none() {
+            let mut places: HashMap<u64, Vec<u32>> = HashMap::with_capacity(self.docs.len());
+            for (i, doc) in self.docs.iter().enumerate() {
+                let Some(doc) = doc else { continue };
+                let [trace, span] = self.ids_of(doc);
+                places.entry(self.key(&trace, &span)).or_default().push(i as u32);
+            }
+            self.places = Some(places);
+        }
+        let key = self.key(trace_id, span_id);
+        let Some(mut at) = self.places.as_mut().and_then(|p| p.remove(&key)) else { return 0 };
+        let before = at.len();
+        // Two spans can have one hash: the ids decide.
+        at.retain(|&i| {
+            let doc = &self.docs[i as usize];
+            let same = doc.as_ref().is_some_and(|d| self.ids_of(d) == [trace_id, span_id]);
+            if same {
+                self.docs[i as usize] = None;
+            }
+            !same
+        });
+        let gone = before - at.len();
+        if !at.is_empty() {
+            self.places.as_mut().expect("made above").insert(key, at);
+        }
+        self.count(2, gone);
+        gone
+    }
+}
+
+fn failed(why: String) -> Error {
+    Error::Io(std::io::Error::other(format!("a segment of a load could not be written: {why}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(memory: usize, cores: usize) -> Option<Limits> {
+        let opts = crate::Options { load_memory_bytes: Some(memory), ..Default::default() };
+        limits(&opts, cores, opts.max_queued_bytes)
+    }
+
+    /// The memory is shared out: what the groups can hold at once, with the rest of the store, is within the limit.
+    #[test]
+    fn the_parts_of_a_load_fit_its_memory() {
+        for memory in [0, 256 << 20, 512 << 20, 1 << 30, 2 << 30, 3 << 30, 4 << 30, 16 << 30] {
+            for cores in [1, 2, 3, 4, 8, 10, 16, 64, 192] {
+                let Some(l) = of(memory, cores) else { continue };
+                assert!(l.workers >= 2 && l.workers <= (cores - cores / 4).min(MAX_WORKERS), "{memory} {cores} {l:?}");
+                assert!(l.held_bytes >= MIN_GROUP, "{memory} {cores} {l:?}");
+                let groups = (l.workers + 2) * l.held_bytes.max(l.heap_bytes);
+                assert!(groups + l.commit_facts + (256 << 20) + BASE <= memory, "{memory} {cores} {l:?}");
+            }
+        }
+        assert_eq!(of(0, 64), None, "0 turns the groups off");
+        assert_eq!(of(4 << 30, 3), None);
+        assert_eq!(of(4 << 30, 16).unwrap().workers, 12);
+        assert_eq!(of(2 << 30, 8).unwrap().workers, 6, "a laptop with 8 GB and 8 CPUs");
+        assert!(of(1230 << 20, 8).is_some() && of(1200 << 20, 8).is_none(), "the number in the docs of `Options::load_memory_bytes`");
+        // A store that its owner made small takes no big load by itself.
+        let small = crate::Options { max_queued_bytes: 32 << 20, writer_heap_bytes: 32 << 20, ..Default::default() };
+        assert_eq!(limits(&small, 16, small.max_queued_bytes), None);
+    }
+
+    #[test]
+    fn the_limit_of_a_container_is_read() {
+        let dir = tempfile_dir("cgroup");
+        let put = |at: &str, text: &str| {
+            let file = dir.join(at);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        assert_eq!(group_limit(&dir, "0::/\n"), None);
+        put("memory.max", "max\n");
+        assert_eq!(group_limit(&dir, "0::/\n"), None, "`max` is no limit");
+        put("a/memory.max", "1000\n");
+        put("a/b/memory.max", "max\n");
+        assert_eq!(group_limit(&dir, "0::/a/b\n"), Some(1000), "the group above has the limit");
+        put("memory.max", "700\n");
+        assert_eq!(group_limit(&dir, "0::/a/b\n"), Some(700));
+        put("memory/docker/x/memory.limit_in_bytes", "500\n");
+        assert_eq!(group_limit(&dir, "5:cpu,memory:/docker/x\n4:pids:/docker/y\n"), Some(500), "version 1");
+        assert_eq!(group_limit(&dir, ""), Some(700), "no groups named: the root");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(machine_memory().is_none_or(|m| m > 1 << 20));
+    }
+
+    fn tempfile_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("magpie-bulk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+}

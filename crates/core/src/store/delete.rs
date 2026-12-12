@@ -425,7 +425,7 @@ impl Writer {
         report.spans_deleted = taken.values().map(|d| d.count().unsigned_abs()).sum();
         report.segments_touched = touched;
         if nums.len > 0 {
-            self.index.delete_query(Box::new(gone.clone()))?;
+            self.bulk.delete_now(&self.index, Box::new(gone.clone()))?;
             self.traces.delete_query(Box::new(gone.clone()))?; // only summaries have a trace number there
             // One pass over the summaries that go: their sessions, and their ids if there are scores to find.
             // ponytail: holds the id of every session that loses a trace (about 60 bytes each). Merge the sorted
@@ -519,7 +519,7 @@ impl Writer {
                 }
             }
         }
-        self.index.delete_query(Box::new(ByNum::new(Arc::new(live), false)))?;
+        self.bulk.delete_now(&self.index, Box::new(ByNum::new(Arc::new(live), false)))?;
         self.finish_spans(seq)
     }
 

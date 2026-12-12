@@ -1,0 +1,179 @@
+//! The memory limit of a bulk load is real (`Options::load_memory_bytes`, bulk.rs, ANU-131): everything that the
+//! process has allocated at one time stays under it, whatever the spans are made of.
+//!
+//! An allocator counts the bytes of the whole process, so this file has one test only. It counts what the program asked
+//! for. The memory that the system gives the process is some more (the allocator's own loss: measured on AWS, F-G-2),
+//! and mapped files are not in it. `LOAD_MEMORY_MB=4096` runs it with another limit; it prints the peaks.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+use magpiedb::testing::bulk_counts;
+use magpiedb::*;
+
+struct Counting;
+
+/// The bytes that are allocated now, and the most at one time since `PEAK` was set.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn up(n: usize) {
+    PEAK.fetch_max(LIVE.fetch_add(n, Relaxed) + n, Relaxed);
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(layout) };
+        if !p.is_null() {
+            up(layout.size());
+        }
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) };
+        LIVE.fetch_sub(layout.size(), Relaxed);
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let p = unsafe { System.realloc(ptr, layout, new_size) };
+        if !p.is_null() {
+            // The old block and the new one can both be there while the bytes move.
+            up(new_size);
+            LIVE.fetch_sub(layout.size(), Relaxed);
+        }
+        p
+    }
+}
+
+#[global_allocator]
+static A: Counting = Counting;
+
+const MB: usize = 1 << 20;
+
+/// `bytes` of words: of a vocabulary of 50,000, or each of them new.
+fn text(bytes: usize, next: &mut u64, new_words: bool) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(bytes + 16);
+    while s.len() < bytes {
+        *next = next.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let n = *next >> 33;
+        let _ = if new_words { write!(s, "{n:x} ") } else { write!(s, "word{} ", n % 50_000) };
+    }
+    s
+}
+
+/// The spans of a load: `input` bytes of text each, and this many attributes.
+struct Kind {
+    name: &'static str,
+    input: usize,
+    new_words: bool,
+    attributes: usize,
+    /// The spans of a write, and all of them.
+    batch: usize,
+    spans: usize,
+}
+
+fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
+    (from..from + k.batch)
+        .map(|i| {
+            let mut s = Span::new(format!("trace-{:08}", i / 10), format!("span-{i:09}"), "tool_call", 1_760_000_000_000 + i as i64 * 10);
+            s.input = text(k.input, next, k.new_words);
+            (s.name, s.ended_at) = (format!("step {}", i % 10), Some(s.started_at + 5));
+            if k.attributes > 0 {
+                s.attributes = Some((0..k.attributes).map(|a| (format!("key{a}"), serde_json::json!({"n": i + a, "s": format!("value {}", i % 97)}))).collect::<serde_json::Map<_, _>>().into());
+            }
+            s
+        })
+        .collect()
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name().to_string_lossy().to_string();
+        if e.file_type().unwrap().is_dir() {
+            copy(&e.path(), &to.join(&name));
+        } else if !name.ends_with(".lock") && !name.ends_with(".tmp") {
+            std::fs::copy(e.path(), to.join(&name)).unwrap();
+        }
+    }
+}
+
+/// The most bytes at one time while `f` runs, over what was there before it.
+fn peak_of(f: impl FnOnce()) -> usize {
+    let before = LIVE.load(Relaxed);
+    PEAK.store(before, Relaxed);
+    f();
+    PEAK.load(Relaxed) - before
+}
+
+#[test]
+fn a_load_stays_in_its_memory() {
+    let memory = std::env::var("LOAD_MEMORY_MB").map_or(1536, |v| v.parse().unwrap()) * MB;
+    let cores = std::thread::available_parallelism().unwrap().get();
+    if cores < 4 {
+        return eprintln!("SKIPPED: {cores} CPUs make no bulk load");
+    }
+    let dir = std::env::temp_dir().join(format!("magpie-load-memory-{}", std::process::id()));
+    let opts = || Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(memory), ..Default::default() };
+    let kinds = [
+        Kind { name: "long texts", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 24_000 },
+        Kind { name: "every word is new", input: 2_000, new_words: true, attributes: 0, batch: 1000, spans: 60_000 },
+        Kind { name: "small spans with many attributes", input: 60, new_words: false, attributes: 12, batch: 1000, spans: 900_000 },
+        Kind { name: "one write larger than a group", input: 30_000, new_words: false, attributes: 0, batch: 5_000, spans: 20_000 },
+    ];
+    let mut over = Vec::new();
+    for k in kinds {
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut counts = [0; 6];
+        let took = std::time::Instant::now();
+        let peak = peak_of(|| {
+            let st = Store::open(&dir, opts()).unwrap();
+            let mut next = 1;
+            for from in (0..k.spans).step_by(k.batch) {
+                st.write(batch(&k, from, &mut next)).unwrap();
+            }
+            st.commit().unwrap();
+            assert_eq!(st.span_count() as usize, k.spans);
+            counts = bulk_counts(&st);
+            st.close().unwrap();
+        });
+        // What this caller holds itself: the spans of one write (made, and then in the hands of the store).
+        let mine = k.batch * (k.input + k.attributes * 250 + 1000);
+        println!("{}: peak {} MB of {} MB, {} MB of them can be of the caller; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
+        assert!(counts[0] >= 2 && counts[4] >= 1, "{}: no bulk load: {counts:?}", k.name);
+        if peak > memory + mine {
+            over.push((k.name, peak / MB));
+        }
+    }
+
+    // The open after a hard stop applies the write log again: the same limit, with every record of the log in memory.
+    let _ = std::fs::remove_dir_all(&dir);
+    let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
+    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory / 4 / 4_000 - 2_000 };
+    let mut next = 1;
+    for from in (0..k.spans).step_by(k.batch) {
+        st.write(batch(&k, from, &mut next)).unwrap();
+    }
+    let stopped = dir.with_extension("stopped");
+    let _ = std::fs::remove_dir_all(&stopped);
+    copy(&dir, &stopped);
+    drop(st);
+    let spans = k.spans.div_ceil(k.batch) * k.batch;
+    let mut counts = [0; 6];
+    let peak = peak_of(|| {
+        let st = Store::open(&stopped, opts()).unwrap();
+        assert_eq!(st.span_count() as usize, spans);
+        counts = bulk_counts(&st);
+        st.close().unwrap();
+    });
+    println!("{}: peak {} MB of {} MB; {counts:?}", k.name, peak / MB, memory / MB);
+    if peak > memory {
+        over.push((k.name, peak / MB));
+    }
+    for d in [&dir, &stopped] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    assert!(over.is_empty(), "over the limit of {} MB: {over:?}", memory / MB);
+}

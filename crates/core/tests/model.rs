@@ -4431,6 +4431,39 @@ fn two_builds(ctx: &str, seed: u64, what: &str, dir: &Path, opts: &Options, stat
     }
 }
 
+/// The groups of a bulk load (bulk.rs, ANU-131) for the stores of this seed, in every second case: from the first
+/// span of a commit on, or after some text, with one span per group, a few, or many; one worker of a few sleeps, so that
+/// groups are ready out of order; a small heap, so that a group has several segments. A load commits by itself only in a
+/// store that does so without it too (the reference asks `commits_on_its_own`). (A store that makes pieces has no
+/// groups.) A case with a control store and a small queue has none: the groups decide where a store commits, they go off
+/// after a second with no write, and the two stores do not work at one speed, so their trace numbers would differ.
+fn groups(seed: u64, cfg: Cfg, opts: &Options) -> Option<testing::BulkLimits> {
+    let pick = |n: u64, of: u64| (seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (8 * n)) % of;
+    let small_queue = opts.max_queued_bytes < 1 << 20;
+    (pick(1, 2) == 0 && !(cfg.rebuild && small_queue)).then(|| testing::BulkLimits {
+        workers: 1 + pick(2, 4) as usize,
+        text_bytes: [1, 500, 5_000][pick(3, 3) as usize],
+        held_bytes: [20_000, 1 << 30][pick(4, 2) as usize],
+        heap_bytes: [1 << 20, 256 << 20][pick(5, 2) as usize],
+        start_bytes: [0, 0, 2_000][pick(6, 3) as usize],
+        commit_text: if small_queue && pick(7, 2) == 0 { 3_000 } else { 1 << 40 },
+        commit_facts: 1 << 40,
+        max_wait_ms: 100,
+        slow_ms: pick(2, 3),
+        fail_group: 0,
+    })
+}
+
+/// What the groups of all stores of this run did (`testing::bulk_counts`).
+fn print_groups(test: &str) -> [u64; 5] {
+    let n: [u64; 5] = std::array::from_fn(|i| testing::BULK_DONE[i].load(Ordering::Relaxed));
+    eprintln!("{test}: {} groups of bulk loads, {} segments of them, {} documents taken out of a group by a delete, {} deletes that waited for a group, {} loads", n[0], n[1], n[2], n[3], n[4]);
+    n
+}
+
+/// The least of each that `model_small` must make. This test alone (2026-12-12): see the line it prints.
+const GROUPS_FLOOR: u64 = 20;
+
 fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usize) {
     testing::BIG_TRACE_SPANS.set(big_from(seed)); // every store that this thread opens from here on
     // The read-back of pending spans (ANU-72 build step 3, change 3a-1): every store of the case, the crash copies
@@ -4454,9 +4487,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         true => Options { pieces: cfg.cut, ..opts_for(seed) },
         false => opts_for(seed),
     };
+    testing::BULK.set(groups(seed, cfg, &opts));
     PIECES_CHECK.set(cfg.cut || opts.pieces);
     CASE_KINDS.set([cfg.cut, cfg.big_traces, cfg.json, opts.trace_cache_spans <= 3]);
-    let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} big traces from {} spans, commit {c} {what}", big_from(seed));
+    let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} groups {:?} big traces from {} spans, commit {c} {what}", groups(seed, cfg, &opts), big_from(seed));
     let dir = TempDir::new(&format!("{seed}"));
     let mut g = Gen::new(seed, cfg, n_traces);
     let mut m = Model::default();
@@ -5382,6 +5416,8 @@ fn model_small() {
     let whole = print_whole_rebuilds("model_small");
     // This test alone (2026-12-11): see the lines it prints.
     assert!(std::env::var_os("MODEL_SEED").is_some() || [0, 1, 2, 6].iter().all(|i| whole[*i] >= WHOLE_REBUILD_FLOOR), "too few rebuilds of a whole store, of a kind: {whole:?}");
+    let made = print_groups("model_small");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || made.iter().all(|n| *n >= GROUPS_FLOOR), "too few groups of bulk loads, of a kind: {made:?}");
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 
@@ -5395,6 +5431,7 @@ fn model_long() {
     print_drops("model_long");
     print_moves("model_long");
     print_deletes("model_long");
+    print_groups("model_long");
     eprintln!("model_long done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 

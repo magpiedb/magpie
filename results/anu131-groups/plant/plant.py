@@ -1,0 +1,114 @@
+"""Planted bugs of ANU-131, the groups of a bulk load: each one must make a named test fail, and the code without it
+must pass. Works on a COPY of the repository that it may change:
+
+    python3 results/anu131-groups/plant/plant.py <folder of the copy> [name ...]
+
+Writes one line of JSON per bug to stdout. A test that does not end in its time counts as a failure (a hang is one of
+the bugs). CARGO_TARGET_DIR is the caller's."""
+import json, os, signal, subprocess, sys, time
+
+BULK, STORE, IMPORT, ORDERED = "crates/core/src/bulk.rs", "crates/core/src/store.rs", "crates/server/src/import.rs", "crates/server/src/import/ordered.rs"
+core = lambda test: ["-p", "magpiedb", "--test", "bulk", "--", test]
+memory = ["-p", "magpiedb", "--test", "load_memory"]
+server = lambda test: ["-p", "magpie-server", "--test", "import", "--", test]
+ordered = lambda test: ["-p", "magpie-server", "--lib", "import::ordered::tests::" + test]
+ANSWERS = "a_store_with_groups_gives_the_answers_of_a_store_without"
+ORDER = "a_delete_keeps_its_place_among_the_writes"
+
+# name, what it breaks, file, the text, the text in its place, the test that must fail
+PLANTS = [
+    ("group-waits-for-a-full-heap", "the first try: a worker gives its place back only when a group filled its heap (the load stands still for ever)", BULK,
+     "                let _ = done.send(built.unwrap_or_else(|_| Err(\"a worker of a load panicked\".into())));\n                give_back();\n                *running.0.lock().unwrap() -= 1;",
+     "                let full = matches!(&built, Ok(Ok(s)) if s.len() > 1);\n                let _ = done.send(built.unwrap_or_else(|_| Err(\"a worker of a load panicked\".into())));\n                *running.0.lock().unwrap() -= usize::from(full);",
+     core("groups_that_do_not_fill_the_heap_of_a_worker")),
+    ("delete-reaches-later-groups", "a delete also takes the documents of the groups that were written after it", BULK,
+     ".is_some_and(|group| *group > self.groups)", ".is_some_and(|group| *group > self.groups && false)", core(ORDER)),
+    ("delete-does-not-wait", "a delete does not wait for the groups before it", BULK,
+     "        if self.queue.is_empty() {\n            return self.delete_now(w, query);", "        if true {\n            return self.delete_now(w, query);", core(ORDER)),
+    ("no-take-out", "an upsert leaves the version of the same span in the group that is collected", BULK,
+     "            if same {\n                self.docs[i as usize] = None;\n            }", "", core(ORDER)),
+    ("places-not-kept-up", "a span that comes after the first delete of its group is not found by the next one", BULK,
+     "        if self.places.is_some() {", "        if false {", core(ORDER)),
+    ("delete-trace-forgets-the-group", "the delete of a trace leaves its spans in the group that is collected", STORE,
+     "let ids = waiting.into_iter().flat_map(|p| p.facts.iter()).map(|x| x.span_id.as_str());", "let ids = waiting.into_iter().flat_map(|p| p.facts.iter()).map(|x| x.span_id.as_str()).take(0);", core(ORDER)),
+    ("commit-does-not-wait", "a commit of the spans does not wait for the groups: it names their number and not their segments", STORE,
+     "        if !traces_only {\n            self.bulk.settle(&self.index)?;", "        if !traces_only {", core("a_hard_stop_in_the_middle_of_groups")),
+    ("split-loses-a-document", "a document is lost where a worker ends a segment in the middle of a group", BULK,
+     "            if w.mem_usage() >= heap {\n                break;", "            if w.mem_usage() >= heap {\n                docs.next();\n                break;", core("a_group_larger_than_the_heap_of_a_worker")),
+    ("error-of-a-group-is-dropped", "a group that could not be written is no error", BULK,
+     "Ok((n, built)) => (n, built.map_err(failed)?),", "Ok((n, built)) => (n, built.unwrap_or_default()),", core("a_group_that_fails_fails_the_store_and_loses_nothing")),
+    ("merges-never-start", "the merges wait for ever after a load", STORE,
+     "        self.hold_merges(false);\n        self.bulk.end();\n", "        self.bulk.end();\n", core("the_merges_of_a_load_start_after_it")),
+    ("merges-during-the-load", "the merges do not wait for the end of a load", STORE,
+     "                    self.hold_merges(true);\n", "", core("the_merges_of_a_load_start_after_it")),
+    ("merges-with-the-last-commit", "the last commit of a load starts the merges, and the close waits for them", STORE,
+     "        let ends = pause || self.bulk", "        self.hold_merges(false);\n        let ends = pause || self.bulk", core("a_small_last_commit_of_a_load_starts_no_merge")),
+    ("small-commits-never-merge", "after a load, a store that goes on with small commits never merges", STORE,
+     "        if self.holding && !self.bulk.on() {", "        if false && self.holding && !self.bulk.on() {", core("a_small_last_commit_of_a_load_starts_no_merge")),
+    ("readers-stay-behind", "the readers of the store stay on the small segments after the merges", STORE,
+     "        if now != self.reader.searcher()", "        if false && now != self.reader.searcher()", core("the_merges_of_a_load_start_after_it")),
+    ("timer-waits-for-a-pause-only", "under writes that never pause, a load commits only at its limit of text", STORE,
+     "Some((self.last_op + every).min(since + every.max(Duration::from_millis(l.max_wait_ms))))", "Some(self.last_op + every).filter(|_| since <= self.last_op)", core("the_timer_of_a_load_waits_for_a_pause_and_not_longer_than_its_limit")),
+    ("no-commit-at-the-limit-of-text", "a load never commits by itself", STORE,
+     "(text >= l.commit_text && (", "(false && (", core("a_load_commits_after_a_limit_of_text")),
+    ("groups-for-small-commits", "a store with small commits makes groups too", BULK,
+     "self.pool.is_none() && held >= l.start_bytes", "self.pool.is_none() && held >= l.start_bytes.min(0)", core("small_commits_make_no_group")),
+    ("no-limit-of-memory", "a group ends by its text only, not by the memory of its documents", BULK,
+     "        if self.text >= limits.text_bytes || self.held >= limits.held_bytes {", "        if self.text >= limits.text_bytes {", memory),
+    ("no-wait-for-the-workers", "the writer thread gives groups to the workers without an end", BULK,
+     "        while *running > pool.threads.len() {", "        while false {", memory),
+    ("import-in-another-order", "the results of two items of an import change places", ORDERED,
+     "            for next in items {\n", "            let mut items = items.into_iter();\n            for next in std::iter::from_fn(|| items.next().map(|a| [items.next(), Some(a)])).flatten().flatten() {\n", ordered("the_results_come_in_order_and_the_memory_holds")),
+    ("import-stands-still", "the item whose turn it is waits for the others, which wait for it", ORDERED,
+     " || (s.turn == self.item && self.waiting.load(Relaxed) == 0));", " || s.held == 0);", ordered("the_results_come_in_order_and_the_memory_holds")),
+    ("import-has-no-limit", "the threads of an import never wait for room", ORDERED,
+     "        while !s.stop && !free(&s) {", "        while false && !s.stop && !free(&s) {", ordered("the_results_come_in_order_and_the_memory_holds")),
+    ("import-cuts-the-load", "an import commits by its own count of bytes also while the store takes a bulk load", IMPORT,
+     "if last || (commit && !loading(store)) {", "if last || commit {", server("a_bulk_load_gives_the_same_store")),
+]
+
+
+def run(args, limit):
+    """The exit code of `cargo test --release ...`, or "timeout"; and the names of the tests that failed."""
+    p = subprocess.Popen(["cargo", "test", "--release", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        out, _ = p.communicate()
+        return "timeout", [], out
+    failed = sorted({l.split()[1] for l in out.splitlines() if l.startswith("test ") and l.endswith("FAILED")})
+    return p.returncode, failed, out
+
+
+def main():
+    os.chdir(sys.argv[1])
+    wanted, bad = sys.argv[2:], 0
+    for name, what, file, old, new, test in PLANTS:
+        if wanted and name not in wanted:
+            continue
+        with open(file) as f:
+            text = f.read()
+        assert text.count(old) == 1, f"{name}: {text.count(old)} places in {file}"
+        built = subprocess.run(["cargo", "test", "--release", "--no-run", *[a for a in test if a != "--"][:4]], capture_output=True, text=True)
+        assert built.returncode == 0, built.stderr[-2000:]
+        good, failed, out = run(test, 900)
+        assert good == 0, f"{name}: the code without the bug fails: {failed} {out[-2000:]}"
+        try:
+            with open(file, "w") as f:
+                f.write(text.replace(old, new))
+            built = subprocess.run(["cargo", "test", "--release", "--no-run", *[a for a in test if a != "--"][:4]], capture_output=True, text=True)
+            t = time.time()
+            code, failed, out = ("does not build", [], built.stderr) if built.returncode else run(test, 300)
+        finally:
+            with open(file, "w") as f:
+                f.write(text)
+        found = code == "timeout" or (code != "does not build" and failed != [])
+        bad += not found
+        print(json.dumps({"bug": name, "what": what, "file": file, "test": test[-1], "found": found, "exit": code, "failed": failed, "seconds": round(time.time() - t, 1)}), flush=True)
+        if code == "does not build":
+            print(out[-1500:], file=sys.stderr)
+    sys.exit(bad > 0)
+
+
+main()

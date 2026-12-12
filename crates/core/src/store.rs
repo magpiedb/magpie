@@ -46,6 +46,7 @@ use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, trace_nums_counted, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
 use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
+use crate::bulk::Bulk;
 use crate::{tokenizer, Error, Result, Score, Span};
 
 mod delete;
@@ -133,6 +134,17 @@ pub struct Options {
     /// trace it does not read the index to do so. A trace with more spans than this is never remembered: each
     /// commit that touches it reads all its spans back from the index.
     pub trace_cache_spans: usize,
+    /// The memory that a bulk load may use (bulk.rs, ANU-131). A store that takes 32 MB of spans with
+    /// no commit in between builds its segments on several threads side by side (three of four CPUs, at most 16), and
+    /// goes back to one thread at the first pause. This value decides how many, and how large their parts are: it
+    /// holds all that the store has in memory during the load, its queue and its caches too, but not the files that
+    /// the system maps. While a load runs, a write is in a commit after 10 seconds at the latest (not after
+    /// `commit_interval`, which holds again at the first pause), or after 1 GB of text, and the merges wait for its end.
+    /// None: a quarter of the memory of the machine (or of the limit of its container), at most 4 GiB, and at most 8
+    /// times `max_queued_bytes` and `writer_heap_bytes` together. 0, or less than about 1.2 GB with the other
+    /// options as they are, or fewer than 4 CPUs, or `pieces`: one thread, always. The threads live only while a
+    /// load runs (`internals::store_threads` does not count them).
+    pub load_memory_bytes: Option<usize>,
     /// Open without a writer. Many read-only processes can open one store; they see new commits within ~0.5 s.
     pub read_only: bool,
     /// Keep spans this long. The writer then drops every span that started more than this long ago: it calls
@@ -228,6 +240,7 @@ impl Default for Options {
             cluster_by_trace: false,
             final_segment_bytes: 1 << 30,
             trace_cache_spans: 500_000,
+            load_memory_bytes: None,
             read_only: false,
             retention: None,
             on_retention_drop: None,
@@ -799,6 +812,8 @@ pub mod testing {
     /// How `aggregate_query` grouped in this process (group.rs, ANU-53): segments that grouped by a table of term
     /// ordinals, and merges of all groups cut into parts on the search threads.
     pub use crate::group::{ORDS_TABLES, PARALLEL_MERGES};
+    /// What a bulk load may use (`BULK`).
+    pub use crate::bulk::Limits as BulkLimits;
     /// What the cache of the packed `.idx` and `.pos` files of a store did (packed.rs).
     pub use crate::packed::Counts as PackedCounts;
     /// The cache of one store, in bytes.
@@ -1096,6 +1111,10 @@ pub mod testing {
         /// For the lists called on this thread: is the term file of this segment in memory (termfile.rs)? None: ask the
         /// system.
         pub static TERM_FILES: std::cell::Cell<Option<fn(&tantivy::SegmentReader) -> bool>> = const { std::cell::Cell::new(None) };
+
+        /// The limits of the bulk loads of a store that this thread opens (bulk.rs), in place of those that its
+        /// options and the machine give. None: those.
+        pub static BULK: std::cell::Cell<Option<BulkLimits>> = const { std::cell::Cell::new(None) };
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
@@ -1687,6 +1706,19 @@ pub mod testing {
     pub fn piece_counts(store: &super::Store) -> [u64; 31] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// `bulk_counts` of every store of this process (but for the last number, which is of one store).
+    pub static BULK_DONE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+    /// What a writer store did with the groups of its bulk loads: groups, their segments, documents that a delete took
+    /// out of a group, deletes that waited for a group, loads, the most groups at the workers at once.
+    pub fn bulk_counts(store: &super::Store) -> [u64; 6] {
+        let shared = &store.front.as_ref().expect("a writer store").shared;
+        std::array::from_fn(|i| shared.bulk[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Do the merges of a bulk load of this writer store wait or run, or have its readers not followed them yet? False
+    /// when they are done. (Of a store that just opened: ask it some time after the open.)
+    pub fn joining(store: &super::Store) -> bool {
+        store.front.as_ref().expect("a writer store").shared.joining.load(std::sync::atomic::Ordering::Relaxed)
+    }
     pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
         std::array::from_fn(|i| store.rebuilt[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -2096,8 +2128,9 @@ struct Item {
     fact: SpanFact,
     /// The bytes of its input and its output.
     text: u64,
-    /// Its document, without the texts in `cuts`.
+    /// Its document, without the texts in `cuts`, and the memory that it holds (`bulk::held_bytes`).
     doc: TantivyDocument,
+    held: usize,
     /// Its input and its output when the caller cut them (a store with `Options::pieces`): the writer thread plans
     /// them, or writes them whole, into `doc` (`Fields::put_texts`).
     cuts: [Option<Box<CutText>>; 2],
@@ -2120,6 +2153,17 @@ enum Prepared {
     /// The key and the document of each score, and the bytes that the scores count until their commit (`score_bytes`).
     Scores(Vec<(Term, TantivyDocument)>, usize),
     DeleteTrace(String),
+}
+
+/// A write between its two halves (`Store::prepare`, `Store::put`).
+pub(crate) struct Batch {
+    spans: usize,
+    /// What it counts in the queue.
+    bytes: usize,
+    record: Option<Record>,
+    op: Prepared,
+    /// What the mask policy matched in it.
+    masked: Option<Vec<u64>>,
 }
 
 enum Msg {
@@ -2166,6 +2210,12 @@ struct Shared {
     /// merge rules when they are asked (merge.rs `Room`): the bytes of the segments that the running merges hold,
     /// times `MERGE_ROOM`. For the reserve too.
     merging: [std::sync::atomic::AtomicU64; 2],
+    /// `testing::bulk_counts`.
+    bulk: crate::bulk::Counts,
+    /// The groups of a bulk load are on (`Store::loading`).
+    loading: AtomicBool,
+    /// `testing::joining`.
+    joining: AtomicBool,
 }
 
 use crate::space::{COMMIT_ROOM, MERGE_ROOM};
@@ -2192,6 +2242,9 @@ fn merge_room(space: &Arc<crate::space::Space>, shared: &Arc<Shared>, which: usi
 
 /// The writer thread's state. It owns the index writers: no lock is held while it indexes or commits.
 struct Writer {
+    /// The groups of a bulk load: segments of the span index that are made side by side (bulk.rs). Before `index`: its
+    /// threads end first, however this ends.
+    bulk: Bulk,
     /// Spans.
     index: Drained,
     /// Trace summaries, scores and the commit record.
@@ -2242,6 +2295,17 @@ struct Writer {
     dirty: bool,
     /// Bytes of spans handed to the index since the last commit: text plus `FACT_BYTES` per span.
     uncommitted_bytes: usize,
+    /// Of `uncommitted_bytes`: the inputs and outputs.
+    uncommitted_text: usize,
+    /// What the documents of these spans held in memory (`Item::held`).
+    uncommitted_held: usize,
+    /// When the first write came that no commit holds, and the last one (for the timer of a load).
+    since: Option<Instant>,
+    last_op: Instant,
+    /// The merges wait, as they do from the start of a load (`CappedMerges::hold`).
+    holding: bool,
+    /// The merges of a load that ended run, and this store's readers have not followed them yet (`follow_merges`).
+    joining: bool,
     /// Spans applied since the last commit (`testing::COMMIT_TIMES`, ANU-89 step 4).
     applied_spans: u64,
     /// The number the next new trace gets.
@@ -2272,8 +2336,9 @@ struct Writer {
     hold: Option<Arc<testing::Hold>>,
     /// `testing::FAIL_APPLY`.
     fail_apply: bool,
-    /// For `testing::fail_commits`.
+    /// For `testing::fail_commits`, and for the room on the disk of a load (`load_full`).
     shared: Arc<Shared>,
+    space: Arc<crate::space::Space>,
     /// `testing::DIRTY`, shared with the store (`testing::dirty`), and the generator of its seed: (the seed it
     /// started from, its state).
     force: Arc<std::sync::atomic::AtomicU64>,
@@ -2396,8 +2461,14 @@ impl Writer {
                 self.batch += 1;
                 self.batch_texts.clear();
                 self.batch_words.empty();
+                // With the text of this batch: a caller who commits after every large write gets its groups too.
+                if !self.bulk.on() && self.bulk.start_at(self.uncommitted_held + items.iter().map(|i| i.held).sum::<usize>()) {
+                    self.hold_merges(true);
+                }
+                let (mut batch_text, mut batch_held) = (0, 0);
                 for (k, item) in items.into_iter().enumerate() {
-                    let Item { trace_id, mut fact, text, doc, mut cuts, kept, at_least } = item;
+                    let Item { trace_id, mut fact, text, doc, held, mut cuts, kept, at_least } = item;
+                    (batch_text, batch_held) = (batch_text + text as usize, batch_held + held);
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
                     self.next_piece = self.next_piece.max(at_least);
                     // The reference of the span: where its JSON is in the write log or the spool (3.8). It stays
@@ -2417,6 +2488,8 @@ impl Writer {
                     // Until the commit, the fact also holds the start of the span's input and output: the summary of
                     // its trace may need them, and the index cannot give them back before the commit.
                     self.uncommitted_bytes += text as usize + FACT_BYTES + fact.text_bytes();
+                    self.uncommitted_text += text as usize;
+                    self.uncommitted_held += held;
                     let forced = self.forced();
                     let hour = fact.started_at.div_euclid(HOUR_MS);
                     let place = fact.at.as_deref().map_or((0, 0), |r| (r.file, r.at));
@@ -2528,16 +2601,18 @@ impl Writer {
                         if again || in_index {
                             testing::work(5, 1);
                             p.replaced.insert(fact.span_id.clone());
-                            let key: Vec<Box<dyn Query>> = vec![
-                                Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)),
-                                Box::new(TermQuery::new(Term::from_field_text(self.fields.span_id, &fact.span_id), IndexRecordOption::Basic)),
-                            ];
+                            let key = || -> Box<dyn Query> {
+                                Box::new(BooleanQuery::intersection(vec![
+                                    Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)),
+                                    Box::new(TermQuery::new(Term::from_field_text(self.fields.span_id, &fact.span_id), IndexRecordOption::Basic)),
+                                ]))
+                            };
                             // ponytail: Tantivy runs this query in every segment at commit time. Where the trace
                             // is, the seek to the span can walk the skip list of the trace's span list (Tantivy's
                             // `SkipReader::seek`: a step per 128 spans of the trace; read in its source, not
                             // counted here). A field that holds trace id and span id as one term would end that;
                             // it changes the file format.
-                            self.index.delete_query(Box::new(BooleanQuery::intersection(key)))?;
+                            self.bulk.remove(&self.index, &trace_id, std::iter::once(fact.span_id.as_str()), pending_old.len(), in_index, key)?;
                         }
                         if row2 {
                             let (hard, proved) = self.row2(&trace_id, &fact.span_id)?;
@@ -2680,6 +2755,8 @@ impl Writer {
                     if dirty {
                         self.rebuilt[5].fetch_add(1, Relaxed);
                         testing::REBUILD_DONE[5].fetch_add(1, Relaxed);
+                    } else if self.bulk.on() {
+                        self.bulk.add(&self.index, doc, text as usize, held)?;
                     } else {
                         self.index.add_document(doc)?;
                     }
@@ -2689,6 +2766,7 @@ impl Writer {
                 }
                 self.batch_texts.clear();
                 self.batch_words.empty();
+                self.bulk.batch_done(&self.index, batch_text, batch_held)?;
             }
             Prepared::Scores(docs, bytes) => {
                 for (key, doc) in docs {
@@ -2701,7 +2779,10 @@ impl Writer {
             }
             Prepared::DeleteTrace(trace_id) => {
                 // spans in one index; summary and scores in the other
-                self.index.delete_term(Term::from_field_text(self.fields.trace_id, &trace_id));
+                let query = || -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)) };
+                let waiting = self.pending.get(&trace_id);
+                let ids = waiting.into_iter().flat_map(|p| p.facts.iter()).map(|x| x.span_id.as_str());
+                self.bulk.remove(&self.index, &trace_id, ids, waiting.map_or(0, |p| p.facts.len), true, query)?;
                 self.traces.delete_term(Term::from_field_text(self.fields.trace_id, &trace_id));
                 self.pending.insert(trace_id, PendingTrace { reset: true, ..Default::default() });
             }
@@ -3023,6 +3104,8 @@ impl Writer {
             panic!("testing::PANIC_IN_REBUILD");
         }
         todo.sort_unstable();
+        // The deletes below are for what came before: a group that waits goes first (bulk.rs).
+        self.bulk.settle(&self.index)?;
         let fs = self.fields;
         // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
         // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
@@ -3075,7 +3158,7 @@ impl Writer {
 
             let mut gone: Vec<Box<dyn Query>> = vec![Box::new(TermQuery::new(Term::from_field_text(fs.trace_id, &trace_id), IndexRecordOption::Basic))];
             gone.extend(time_range(fs.started_at, from, to));
-            self.index.delete_query(Box::new(BooleanQuery::intersection(gone)))?;
+            self.bulk.delete_now(&self.index, Box::new(BooleanQuery::intersection(gone)))?;
             testing::abort_in_rebuild(0);
 
             let mut added = 0;
@@ -3230,7 +3313,7 @@ impl Writer {
         report.traces_cut = cut.len() as u64;
         report.traces_dropped = traces.len - report.traces_cut;
 
-        self.index.delete_query(before(fs.started_at))?;
+        self.bulk.delete_now(&self.index, before(fs.started_at))?;
         // The summaries of all those traces. The commit writes the ones of the cut traces again, after this delete.
         self.traces.delete_query(before(fs.tr_started_at))?;
         // The saved sums of the hours before the cutoff: every span of those hours is gone.
@@ -3283,7 +3366,7 @@ impl Writer {
     /// other way, to take the drop back, would need every dropped summary and score in the commit record.)
     fn finish_drop(&mut self, cutoff: i64, seq: u64) -> Result<()> {
         self.retire_before.fetch_max(cutoff, Relaxed);
-        self.index.delete_query(time_range(self.fields.started_at, None, Some(cutoff)).expect("a range with an end"))?;
+        self.bulk.delete_now(&self.index, time_range(self.fields.started_at, None, Some(cutoff)).expect("a range with an end"))?;
         self.finish_spans(seq)
     }
 
@@ -3364,6 +3447,8 @@ impl Writer {
         if self.check {
             self.check_read_back()?;
         }
+        // The last group of a load: its segment is made while this thread makes the summaries.
+        self.bulk.flush(&self.index)?;
         let part = Instant::now();
         self.rebuild()?;
         testing::add_time(2, part);
@@ -3549,6 +3634,8 @@ impl Writer {
             None
         } else {
             let part = Instant::now();
+            // The segments of a load too (bulk.rs): no group may still run when the first commit goes out.
+            self.bulk.settle(&self.index)?;
             let prepared = self.index.prepare_commit()?;
             testing::add_time(10, part);
             Some(prepared)
@@ -3589,7 +3676,7 @@ impl Writer {
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
         self.committed_seq = seq;
         self.dirty = false;
-        self.uncommitted_bytes = 0;
+        (self.uncommitted_bytes, self.uncommitted_text, self.uncommitted_held, self.since) = (0, 0, 0, None);
         self.wal.lock().unwrap().committed(seq)?; // the log up to here is no longer needed
         if self.check && now.iter().any(|(_, facts, _)| facts.iter().any(|x| x.at.is_some())) {
             return Err(refuse("READ-BACK: a reference stayed on a fact that goes into the cache (the commit takes every reference away)".into()));
@@ -3654,6 +3741,72 @@ impl Writer {
         Ok(out)
     }
 
+    /// Is it time for a commit, for what the store holds in memory since the last one?
+    fn full(&self) -> bool {
+        let Some(l) = self.bulk.limits.filter(|_| self.bulk.on()) else { return self.uncommitted_bytes >= self.opts.max_queued_bytes };
+        let (text, facts) = (self.uncommitted_text, self.uncommitted_bytes - self.uncommitted_text);
+        // A load: after `commit_text`, where no group is cut short, if such a place comes soon.
+        (text >= l.commit_text && (self.bulk.between_groups() || text >= l.commit_text + l.text_bytes))
+            || facts >= l.commit_facts
+            // As many bytes as with no load when the volume gets full: the room that a write must leave for the
+            // commits (space.rs) is for what waits, and a load lets more wait.
+            || (self.uncommitted_bytes >= self.opts.max_queued_bytes && self.space.low(2 * pending(&self.shared)).is_some())
+    }
+
+    /// When the timer commits what was written up to now (`Options::commit_interval`). `old`: the deadline so far.
+    fn deadline(&self, old: Option<Instant>) -> Option<Instant> {
+        let every = self.opts.commit_interval?;
+        match (self.since, self.bulk.limits) {
+            // A load: at the first pause, and after `max_wait_ms` at the latest.
+            (Some(since), Some(l)) if self.bulk.on() => Some((self.last_op + every).min(since + every.max(Duration::from_millis(l.max_wait_ms)))),
+            _ => old.or(Some(self.last_op + every)),
+        }
+    }
+
+    fn hold_merges(&mut self, on: bool) {
+        self.span_rule.hold(on);
+        self.holding = on;
+    }
+
+    /// A commit of the writer thread. `pause`: no write came for the time of the commit timer. A load ends at a pause,
+    /// and when little came since the last commit. Its merges wait on until the store is calm (`end_load`), so a `close`
+    /// right after the load waits for none of them, or until the next commit, when the writes go on in small parts.
+    fn commit_now(&mut self, pause: bool) -> Result<u64> {
+        if self.holding && !self.bulk.on() {
+            self.hold_merges(false);
+        }
+        let ends = pause || self.bulk.limits.is_some_and(|l| self.uncommitted_held < l.start_bytes);
+        let res = self.commit();
+        if ends {
+            self.bulk.end();
+        }
+        res
+    }
+
+    /// Some time after a load, with everything committed: its threads go, and the merges that waited start. Also after
+    /// an open, for a load that the process before ended with a `close`, which does not wait for those merges.
+    fn end_load(&mut self) {
+        self.hold_merges(false);
+        self.bulk.end();
+        for ids in self.span_rule.now() {
+            drop(self.index.merge(&ids));
+            self.joining = true;
+        }
+    }
+
+    /// Moves the readers of this store to the segments that the merges after a load made: no commit comes that would
+    /// do it, and until then every query reads the many small segments, and their files keep their place on the disk.
+    /// Says if a merge still runs.
+    fn follow_merges(&self) -> Result<bool> {
+        let running = self.span_rule.running().0 > 0; // asked first: a merge that ends now is looked at again
+        let now: HashSet<SegmentId> = self.index.index().searchable_segment_ids()?.into_iter().collect();
+        if now != self.reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
+            self.reader.reload()?;
+            *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        }
+        Ok(running)
+    }
+
     /// The writer thread: applies writes in order, commits on the timer and on request.
     fn run(mut self, rx: mpsc::Receiver<Msg>, shared: Arc<Shared>) {
         let fail = |shared: &Shared, e: &Error| {
@@ -3678,8 +3831,17 @@ impl Writer {
         let mut deadline: Option<Instant> = None;
         // The retention timer: when the store opens, then every `RETENTION_PERIOD_MS`.
         let mut next_drop: Option<Instant> = self.opts.retention.map(|_| Instant::now());
+        // When the merges start that waited for the end of a load (`Writer::end_load`): `opened`, also those of a load
+        // of the process before, which ended with a `close`. And when the readers follow them (`follow_merges`).
+        let mut opened = self.reader.searcher().segment_readers().len() > 1;
+        let mut calm: Option<Instant> = opened.then(|| Instant::now() + crate::bulk::CALM);
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
+            shared.loading.store(self.bulk.on(), Relaxed);
+            shared.joining.store(self.holding || self.joining || opened, Relaxed);
+            if (self.holding || self.joining) && !self.dirty && calm.is_none() {
+                calm = Some(Instant::now() + crate::bulk::CALM);
+            }
             // Looked at before every message too: under steady load the wait below never times out.
             if next_drop.is_some_and(|t| Instant::now() >= t) {
                 if shared.failed.lock().unwrap().is_none() {
@@ -3689,7 +3851,7 @@ impl Writer {
                 }
                 next_drop = Some(Instant::now() + Duration::from_millis(testing::RETENTION_PERIOD_MS.load(Relaxed)));
             }
-            let msg = match [deadline, next_drop].into_iter().flatten().min() {
+            let msg = match [deadline, next_drop, calm].into_iter().flatten().min() {
                 Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                     Ok(m) => Some(m),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -3702,6 +3864,7 @@ impl Writer {
             };
             match msg {
                 Some(Msg::Op { at, bytes, op }) => {
+                    (calm, opened) = (None, false); // a commit comes after this write, and it asks the merge rule
                     if shared.failed.lock().unwrap().is_none() {
                         let (part, used) = (Instant::now(), testing::usage(true));
                         let applied = self.apply(op, at, bytes > self.opts.max_queued_bytes);
@@ -3720,9 +3883,9 @@ impl Writer {
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed);
                     *shared.queued.lock().unwrap() -= bytes;
                     shared.space.notify_all();
-                    if deadline.is_none() {
-                        deadline = self.opts.commit_interval.map(|iv| Instant::now() + iv);
-                    }
+                    self.last_op = Instant::now();
+                    self.since.get_or_insert(self.last_op);
+                    deadline = self.deadline(deadline);
                     // Commit now if the timer ran out (under steady load the queue is never empty, so the
                     // wait above never times out), or if this much is handed to the index and not committed:
                     // the index queues documents by count, not by bytes, and only a commit drains it. While
@@ -3737,8 +3900,8 @@ impl Writer {
                     if room {
                         self.batch_words.budget().count(9, 1);
                     }
-                    if (due || room || self.uncommitted_bytes >= self.opts.max_queued_bytes) && shared.failed.lock().unwrap().is_none() {
-                        if let Err(e) = self.commit() {
+                    if (due || room || self.full()) && shared.failed.lock().unwrap().is_none() {
+                        if let Err(e) = self.commit_now(false) {
                             fail(&shared, &e);
                         }
                         deadline = None;
@@ -3749,12 +3912,25 @@ impl Writer {
                 // part with the number of the whole record: the log file would go, and the rest of the batch with
                 // it (test `a_failed_store_does_not_commit_on_the_timer`).
                 None if deadline.is_some_and(|d| Instant::now() >= d) && shared.failed.lock().unwrap().is_none() => {
-                    if let Err(e) = self.commit() {
+                    let pause = self.opts.commit_interval.is_some_and(|every| self.last_op.elapsed() >= every);
+                    if let Err(e) = self.commit_now(pause) {
                         fail(&shared, &e);
                     }
                     deadline = None;
                 }
                 None if deadline.is_some() && shared.failed.lock().unwrap().is_some() => deadline = None,
+                None if calm.is_some_and(|c| Instant::now() >= c) => {
+                    calm = None;
+                    if shared.failed.lock().unwrap().is_some() {
+                        self.bulk.end();
+                        (self.holding, self.joining) = (false, false);
+                    } else if std::mem::take(&mut opened) || self.holding {
+                        self.end_load();
+                    } else {
+                        // An error here loses nothing: the next commit moves the readers.
+                        self.joining = self.follow_merges().unwrap_or(false);
+                    }
+                }
                 None => {}
                 Some(Msg::Drop { seq, cutoff, ack }) => {
                     let res = match failed(&shared) {
@@ -3838,7 +4014,7 @@ impl Writer {
                 Some(Msg::Flush(ack)) => {
                     let res = match failed(&shared) {
                         Some(e) => Err(e),
-                        None if self.dirty => self.commit().inspect_err(|e| fail(&shared, e)),
+                        None if self.dirty => self.commit_now(false).inspect_err(|e| fail(&shared, e)),
                         // Nothing new: with a log sink, the files that a commit kept for the sink go when the sink
                         // has their records now (`Wal::tidy`; it does nothing with no sink).
                         None => self.wal.lock().unwrap().tidy().map(|()| self.last_opstamp).inspect_err(|e| fail(&shared, e)),
@@ -3853,6 +4029,7 @@ impl Writer {
                         None if self.dirty => self.commit().map(|_| ()),
                         None => Ok(()),
                     };
+                    self.bulk.end();
                     if let Err(e) = self.index.wait() {
                         res = res.and(Err(e.into()));
                     }
@@ -3872,6 +4049,7 @@ impl Writer {
         if self.dirty && shared.failed.lock().unwrap().is_none() {
             let _ = self.commit();
         }
+        self.bulk.end();
         let _ = self.index.wait();
         let _ = self.traces.wait();
     }
@@ -5266,7 +5444,18 @@ impl Store {
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
             let retire_before = Arc::new(AtomicI64::new(opts.retention.map_or(i64::MIN, too_old)));
+            // With pieces every span needs the tables of its trace, in order: no groups (and a store that has pieces
+            // runs as it did: its rebuilds delete and add in the middle of a commit).
+            let groups = !refs || (!cut && next_piece == 0 && testing::DIRTY.get() == 0);
+            let load_limits = |waiting: usize| match testing::BULK.get() {
+                _ if !groups => None,
+                Some(limits) => Some(limits),
+                None => crate::bulk::limits(&opts, std::thread::available_parallelism().map_or(1, |n| n.get()), waiting),
+            };
+            // The replay of the log has no queue of callers, but every record of the log in memory.
+            let waiting = wal.lock().unwrap().bytes();
             let mut w = Writer {
+                bulk: Bulk::new(load_limits(usize::try_from(waiting + waiting / 2).unwrap_or(usize::MAX)), &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
                 index: spans,
                 traces,
                 fields,
@@ -5295,6 +5484,12 @@ impl Store {
                 last_opstamp: 0,
                 dirty: false,
                 uncommitted_bytes: 0,
+                uncommitted_text: 0,
+                uncommitted_held: 0,
+                since: None,
+                last_op: Instant::now(),
+                holding: false,
+                joining: false,
                 applied_spans: 0,
                 next_num: next_trace_num(&treader.searcher())?,
                 rows: HashMap::new(),
@@ -5337,6 +5532,7 @@ impl Store {
                 hold: None,
                 fail_apply: false,
                 shared: shared.clone(),
+                space: space.clone(),
                 force: force.clone(),
                 force_rng: (0, 0),
                 rebuilt: rebuilt.clone(),
@@ -5404,8 +5600,9 @@ impl Store {
                 w.applied_seq = seq;
             }
             if (fresh || replayed) && apply_log {
-                w.commit()?;
+                w.commit_now(true)?;
             }
+            w.bulk.limits = load_limits(opts.max_queued_bytes);
             w.replaying = false;
             // After the commits of this open: the two are for the writer thread.
             w.hold = testing::take_hold(1);
@@ -5738,7 +5935,15 @@ impl Store {
     }
 
     fn add(&self, spans: impl IntoIterator<Item = Span>, replace: bool) -> Result<usize> {
-        let mut spans: Vec<Span> = spans.into_iter().collect();
+        match self.prepare(spans.into_iter().collect(), replace)? {
+            Some(batch) => self.put(batch),
+            None => Ok(0),
+        }
+    }
+
+    /// The first half of a write: all that needs no order (checks, cost, masking, the log record, the documents).
+    /// Any thread may do it, side by side with others (`internals::prepare_upsert`). None: no spans.
+    pub(crate) fn prepare(&self, mut spans: Vec<Span>, replace: bool) -> Result<Option<Batch>> {
         // The depth rule, for every way a span comes in, before the log record: a record of the log puts levels
         // of its own around a span, and a span that the log cannot read back stops the next open (span.rs).
         // It is the FIRST thing, before every other reason to return (a read-only store, a store that has
@@ -5761,26 +5966,37 @@ impl Store {
         let masked = self.mask.as_ref().map(|m| {
             let mut tally = m.tally();
             spans.iter_mut().for_each(|s| m.span(s, &mut tally));
-            (m, tally)
+            tally
         });
         let n = spans.len();
         if n == 0 {
-            return Ok(0);
+            return Ok(None);
         }
         // The log record is made from the spans before they are turned into documents (which uses them up).
         let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
         let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.hasher.as_deref(), places, self.keep)?;
+        Ok(Some(Batch { spans: n, bytes, record, op, masked }))
+    }
+
+    /// The second half: the log and the queue to the writer thread. The calls of it are the order of the writes.
+    pub(crate) fn put(&self, batch: Batch) -> Result<usize> {
+        let Batch { spans, bytes, record, op, masked } = batch;
         // The reserve: new data is refused here, before its record, while the volume has no room for it. The room
         // of the write is never less than its record in the write log: the count of a span has its input, its
         // output and its error, and its record has its attributes and its events too.
         self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;
         self.submit(bytes, record, op)?;
         // Counted when the write is accepted: a batch that was refused masked nothing in the store.
-        if let Some((m, tally)) = masked {
+        if let (Some(m), Some(tally)) = (&self.mask, masked) {
             m.count(&tally);
         }
-        Ok(n)
+        Ok(spans)
+    }
+
+    /// Does this store take a bulk load now, with groups (bulk.rs)? It then commits by itself where that costs least.
+    pub(crate) fn loading(&self) -> bool {
+        self.front.as_ref().is_some_and(|f| f.shared.loading.load(Relaxed))
     }
 
     /// The THIRD way into the index, after `add` and `write_scores` (D77; docs/DESIGN-UPGRADE.md B6, B11): spans
@@ -6078,11 +6294,11 @@ fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: O
                 let texts = [s.input.clone(), s.output.clone()];
                 let (doc, _) = fields.to_doc(s, None)?;
                 let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
-                return Ok(Item { trace_id, fact, text, doc, cuts: [None, None], kept, at_least });
+                return Ok(Item { trace_id, fact, text, held: crate::bulk::held_bytes(&doc), doc, cuts: [None, None], kept, at_least });
             }
             let cut = cutter.as_mut().map(|(c, h)| (c, *h));
             let (doc, cuts) = if rules { fields.to_doc(s, cut)? } else { fields.to_doc_as_it_is(s, cut)? };
-            Ok(Item { trace_id, fact, text, doc, cuts, kept, at_least: 0 })
+            Ok(Item { trace_id, fact, text, held: crate::bulk::held_bytes(&doc), doc, cuts, kept, at_least: 0 })
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((bytes, Prepared::Spans { replace, items, places }))

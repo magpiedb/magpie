@@ -33,7 +33,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -110,8 +110,9 @@ pub(crate) struct CappedMerges {
     /// on its way out: it is not written again for its dead documents.
     retire_before: Arc<AtomicI64>,
     /// The committed segments that no merge held when the rule was last asked: those it was given, minus those it
-    /// put into a merge then. For `purge_plan`. `with_cap` keeps it.
-    free: Arc<Mutex<HashSet<SegmentId>>>,
+    /// put into a merge then. For `purge_plan` and `now`. `with_cap` keeps it. None: nobody asked yet (the store has
+    /// made no commit since it opened), so no merge runs.
+    free: Arc<Mutex<Option<HashSet<SegmentId>>>>,
     /// The room on the disk for a merge (`with_room`). None: every merge of the rule starts.
     room: Option<(BytesOf, Room)>,
     /// The committed segments that a running merge holds, each with its bytes (`compute_merge_candidates`): what
@@ -120,7 +121,13 @@ pub(crate) struct CappedMerges {
     /// The merge of each segment in `in_merge` that this rule started: segment -> the first segment of its merge.
     /// For `running` (a count of merges, `testing::COMMIT_TIMES`, ANU-89 step 4).
     merge_of: Arc<Mutex<HashMap<SegmentId, SegmentId>>>,
+    /// A load runs (bulk.rs, D-G-5): its segments wait, and the rule starts no merge while the index has fewer than
+    /// `HOLD_SEGMENTS`. A merge next to a load takes the CPUs that make the segments, and a `close` waits for it.
+    hold: Arc<AtomicBool>,
 }
+
+/// With a load running, merges start from this many segments on: a load of any size keeps a bounded number.
+const HOLD_SEGMENTS: usize = 64;
 
 /// Is there room on the volume for one more merge (space.rs, docs/agent-storage.md "A full disk")? A merge writes
 /// its whole new segment before the old ones go. Asked with the bytes of the segments that the running merges
@@ -239,7 +246,7 @@ impl Seg {
 
 impl CappedMerges {
     pub fn new(cap: Cap, times: TimesOf, committed: Committed, retire_before: Arc<AtomicI64>) -> CappedMerges {
-        CappedMerges { cap, times, committed, retire_before, free: Arc::default(), room: None, in_merge: Arc::default(), merge_of: Arc::default() }
+        CappedMerges { cap, times, committed, retire_before, free: Arc::default(), room: None, in_merge: Arc::default(), merge_of: Arc::default(), hold: Arc::default() }
     }
 
     /// The same rule, with a look at the room on the disk before each merge (`Room`).
@@ -261,6 +268,22 @@ impl CappedMerges {
         let merge_of = self.merge_of.lock().unwrap();
         let merges: HashSet<SegmentId> = in_merge.keys().map(|id| *merge_of.get(id).unwrap_or(id)).collect();
         (merges.len() as u64, in_merge.values().sum())
+    }
+
+    /// Do the merges wait (a load runs)?
+    pub fn hold(&self, on: bool) {
+        self.hold.store(on, Relaxed);
+    }
+
+    /// The merges of the rule for the committed segments that no merge holds, as after a commit: for a store whose
+    /// merges waited (`hold`).
+    pub fn now(&self) -> Vec<Vec<SegmentId>> {
+        let mut segments = (self.committed)();
+        if let Some(free) = &*self.free.lock().unwrap() {
+            let in_merge = self.in_merge.lock().unwrap();
+            segments.retain(|s| free.contains(&s.id()) && !in_merge.contains_key(&s.id()));
+        }
+        self.compute_merge_candidates(&segments).into_iter().map(|c| c.0).collect()
     }
 
     /// The cap in documents, and whether deleted documents count for "finished" (`Seg::open`).
@@ -309,7 +332,7 @@ impl CappedMerges {
     /// - A segment that a running merge holds is a wall, as in the rule. If it has deleted documents it is a
     ///   merge of its own here: the purge and the running merge race, and one of the two is thrown away.
     pub fn purge_plan(&self) -> Vec<Vec<SegmentMeta>> {
-        let free = self.free.lock().unwrap().clone();
+        let free = self.free.lock().unwrap().clone().unwrap_or_default();
         let (listed, held): (Vec<SegmentMeta>, Vec<SegmentMeta>) = (self.committed)().into_iter().partition(|s| free.contains(&s.id()));
         let (cap, count_dead) = self.cap(&listed);
         let mut order = self.order(&listed, &held);
@@ -420,6 +443,9 @@ impl MergePolicy for CappedMerges {
         let held: Vec<SegmentMeta> = committed.iter().filter(|s| !listed.contains(&s.id())).cloned().collect();
         let order = self.order(segments, &held);
         let mut out: Vec<MergeCandidate> = merges(&order, cap, count_dead).into_iter().map(|r| MergeCandidate(order[r].iter().map(|s| s.ids[0]).collect())).collect();
+        if self.hold.load(Relaxed) && held.len() + segments.len() < HOLD_SEGMENTS {
+            out.clear();
+        }
         // The room on the disk: a merge that has none does not start now. What runs, and what starts here, counts
         // for the next one, and the store counts it for its writes (`Shared::merging`).
         if let Some((bytes_of, room)) = &self.room {
@@ -471,7 +497,7 @@ impl MergePolicy for CappedMerges {
         // (every segment given is a committed one): what no merge holds after it is free for `purge_plan`.
         if !segments.is_empty() && held.len() + segments.len() == committed.len() {
             let started: HashSet<SegmentId> = out.iter().flat_map(|c| c.0.iter().copied()).collect();
-            *self.free.lock().unwrap() = listed.difference(&started).copied().collect();
+            *self.free.lock().unwrap() = Some(listed.difference(&started).copied().collect());
         }
         if !out.is_empty() && count_dead {
             crate::store::testing::MERGES_STARTED.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed);

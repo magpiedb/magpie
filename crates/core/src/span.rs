@@ -331,6 +331,26 @@ fn json_to_owned(v: serde_json::Value) -> OwnedValue {
     }
 }
 
+/// The bytes that the document of a span needs (a little more than them): it is made with this capacity. A document that
+/// grows while its values come in is copied two or three times, and then holds up to two times its size: with the
+/// documents of a bulk load in memory (bulk.rs), that is the memory of the load. `texts`: of the input and the output
+/// that go into it.
+fn doc_bytes(s: &Span, texts: usize, events: Option<&str>) -> usize {
+    /// The length of a text, the entry of a value.
+    const VALUE: usize = 16;
+    fn json(v: &serde_json::Value) -> usize {
+        VALUE + match v {
+            serde_json::Value::String(s) => s.len(),
+            serde_json::Value::Array(a) => a.iter().map(json).sum(),
+            serde_json::Value::Object(o) => o.iter().map(|(k, v)| VALUE + k.len() + json(v)).sum(),
+            _ => 0,
+        }
+    }
+    let words = [&s.parent_span_id, &s.model, &s.user_id, &s.session_id, &s.service, &s.environment, &s.error];
+    let words: usize = words.into_iter().flatten().chain(&s.tags).chain([&s.trace_id, &s.span_id, &s.name, &s.kind]).map(|t| VALUE + t.len()).sum();
+    256 + words + texts + s.attributes.as_ref().map_or(0, json) + events.map_or(0, str::len)
+}
+
 pub(crate) const DOC_SPAN: u64 = 0;
 pub(crate) const DOC_TRACE: u64 = 1;
 pub(crate) const DOC_SCORE: u64 = 2;
@@ -935,7 +955,12 @@ impl Fields {
     /// rebuild of an upgrade in place, docs/DESIGN-UPGRADE.md B6): the build that wrote it accepted it, and it is
     /// carried as it is, also when the rules of this build would refuse it.
     pub(crate) fn to_doc_as_it_is(&self, s: Span, mut cut: Option<(&mut Cutter, &crate::cut::PieceHasher)>) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
-        let mut d = TantivyDocument::default();
+        let events = match &s.events {
+            Some(e @ serde_json::Value::Array(_)) => Some(e.to_string()),
+            _ => None,
+        };
+        let cuts_text = |t: &str| cut.is_some() && t.len() >= cut::CUT_FROM;
+        let mut d = TantivyDocument::with_capacity(doc_bytes(&s, [&s.input, &s.output].iter().filter(|t| !cuts_text(t)).map(|t| t.len()).sum(), events.as_deref()));
         d.add_u64(self.doc_type, DOC_SPAN);
         d.add_bool(self.has_error, s.has_error());
         if let Some(c) = s.cost_nanos() {
@@ -1031,8 +1056,8 @@ impl Fields {
         if let Some(serde_json::Value::Object(m)) = s.attributes {
             d.add_object(self.attributes, m.into_iter().map(|(k, v)| (k, json_to_owned(v))).collect());
         }
-        if let Some(e @ serde_json::Value::Array(_)) = s.events {
-            d.add_text(self.events, e.to_string());
+        if let Some(e) = events {
+            d.add_text(self.events, e);
         }
         Ok((d, cuts))
     }
