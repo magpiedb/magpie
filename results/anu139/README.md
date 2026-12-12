@@ -1,6 +1,6 @@
 # ANU-139: the checks before release 0.2.0 (2026-12-12)
 
-What they say: `docs/RELEASE-BAR.md`, `docs/FINDINGS.md` F-R-1 and F-R-2. Every text in the data is made up (`gen.py`).
+What they say: `docs/RELEASE-BAR.md`, `docs/FINDINGS.md` F-R-1 to F-R-3. Every text in the data is made up (`gen.py`).
 
 - `summary.txt`: the result line of every check.
 - `scripts/`: the checks as they ran, in a work folder `/tmp/rel-bar`. They name folders of that day: read them before a run.
@@ -18,4 +18,8 @@ What they say: `docs/RELEASE-BAR.md`, `docs/FINDINGS.md` F-R-1 and F-R-2. Every 
 | `fixture_make.mjs`, `fixture_questions.py` | made `testdata/stores/v0.1.0-killed` with the npm package 0.1.0. The result is fixed: never made again |
 | `claims.mjs` | the limits that the package READMEs name, run on a package |
 | `newuser_srv.sh`, `linux_srv.sh`, `qs-*.sh`, `rust-door.sh` | the quick start on a clean machine |
+| `linux.sh` | on a Linux arm64 machine: a release build of the new server, the steps of a new user, stores of 0.1.0 |
+| `plant.sh` | three bugs planted in the engine: the test `release_0_1_0` must fail on each |
+| `dbg.sh`, `dbg/main.rs` | a `not` around a phrase, with and without `--release`, with the crate 0.1.0 and the new one (F-R-3) |
+| `not_fuzz.mjs`, `ask_all.py` | random filters with `not`, each answer checked by a second way to calculate it; every question to a server, and the requests that got no answer (F-R-3) |
 | `build-all.sh` | the builds of the new code |

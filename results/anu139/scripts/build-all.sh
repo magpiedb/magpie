@@ -13,4 +13,3 @@ step test-fixture nice cargo test --release -p magpiedb --test release_0_1_0 --t
 step crate-example nice cargo build --release -p magpiedb --examples
 step rust-door zsh /tmp/rel-bar/scripts/rust-door.sh
 step plant nice zsh /tmp/rel-bar/scripts/plant.sh
-step linux-new zsh /tmp/rel-bar/scripts/linux-new.sh

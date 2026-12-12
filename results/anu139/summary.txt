@@ -265,6 +265,8 @@ Python-Alpine (python:3.12-alpine): exit 0, 67 s:   File "/root/my-python-app/ap
 17:47:23 rust:1.89-slim exit 0 89 s: rustc 1.89.0 (29483883e 2025-08-04) 1 span with the phrase; failed tool calls in 1 trace: trace-1 rc 0 name = "ordered-float" version = "5.4.0" 
 17:49:43 rust:1-slim exit 0 68 s: rustc 1.100.1 (20ddd0171 2026-11-25) 1 span with the phrase; failed tool calls in 1 trace: trace-1 rc 0 name = "ordered-float" version = "5.5.1" 
 17:52:02 rust:1.88-slim exit 0 60 s: For more information about this error, try `rustc --explain E0658`. error: could not compile `magpiedb` (lib) due to 4 previous errors rc 0 name = "ordered-float" version = "5.4.0" 
+18:02:32 mac exit 0 630 s: 1 span with the phrase; failed tool calls in 1 trace: trace-1 
+18:18:49 the new crate with Rust 1.89: rustc 1.89.0 (29483883e 2025-08-04) 1 spans with the phrase, 1 traces with a failed tool call rc 0 
 
 ## The builds and the repo test
 17:15:19 new-server exit 0
@@ -274,6 +276,10 @@ Python-Alpine (python:3.12-alpine): exit 0, 67 s:   File "/root/my-python-app/ap
 17:41:05 rs-010 exit 0
 17:44:30 test-fixture exit 101
 17:44:30 crate-example exit 0
+18:02:34 rust-door exit 0
+18:17:38 plant exit 1
+18:18:55 linux-new exit 137
+18:20:11 linux-dbg exit 0
 
 ## The repo test again: the first run (exit 101) stopped at a fault of the test itself, a page question with one page; the question was asked to 0.1.0 again with a smaller page
 test a_killed_store_of_0_1_0_gives_its_answers ... ok
@@ -290,7 +296,73 @@ test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; fini
 exit 0
 
 ## Planted bugs: the repo test must fail on each, and pass with none (plant.sh)
-not run
+18:03:54 replay-loses-a-write: cargo test exit 101; the first open: 109 of 361 answers are not those of 0.1.0: test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s 
+18:07:31 a-dash-is-a-letter: cargo test exit 101; the first open: 2 of 361 answers are not those of 0.1.0: test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s 
+18:11:37 a-percentile-is-off-by-one: cargo test exit 101; the first open: 8 of 361 answers are not those of 0.1.0: test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.78s 
+18:17:38 no-bug: cargo test exit 0; test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.99s 
 
-## The new server on Linux (linux_new_user.sh)
-not run
+## The new server on Linux arm64, an AWS machine (linux.sh)
+Linux 7.0.0-1021-aws aarch64
+glibc 2.39
+== a new user: install, demo, doctor
+magpie install: next: /tmp/linux/home/.local/bin/magpie-server demo     (sample agent runs, then open the viewer address it prints)
+install exit 0, 0 s
+demo is up after 1 s
+  22 sample agent runs (103 spans, 24 scores; made-up text) are in /tmp/linux/home/.local/share/magpie/demo.
+PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
+PASS  auth     the server takes requests with no API key
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v4)
+PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace da6b79a4391a03477d82cd0eb2251060
+PASS  query    the test span is found by its word, 0.6 s after it was sent
+doctor exit 0
+viewer 200
+== the store that 0.1.0 made on macOS, the new server on Linux
+mac-store: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+mac-store-pieces: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+== 0.1.0 and the new server, both on Linux
+old-writes: asked, exit 0
+old-answers: asked, exit 0
+new-answers: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+== more writes by the new server, and the way back
+new-writes: asked, exit 0
+new-more: asked, exit 0
+back: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+== killed stores of 0.1.0 are checked on the Mac only
+rbuild: exit 0 after 97 s on the machine (job 190335-3300e2)
+
+## A not around a phrase, with and without --release (dbg.sh)
+== old 
+target (0) should be greater than or equal to doc (21)
+not phrase: PANIC
+not time range and a word: 234 spans
+exit 0
+== new 
+target (0) should be greater than or equal to doc (21)
+not phrase: PANIC
+not time range and a word: 234 spans
+exit 0
+== new-lines 
+not phrase: 207 spans
+not time range and a word: 234 spans
+exit 0
+== new --release
+not phrase: 207 spans
+not time range and a word: 234 spans
+exit 0
+== new-checks --release
+not phrase: 207 spans
+not time range and a word: 234 spans
+exit 0
+
+## Random filters with not, release builds on the Mac (not_fuzz.mjs)
+new code (b49e940e), Node, release build:
+{"seed":11,"filters":1500,"withNot":1355,"withSomeButNotAllSpans":1245,"wrong":0}
+{"seed":21,"filters":6000,"withNot":5457,"withSomeButNotAllSpans":4909,"wrong":0}
+{"seed":22,"filters":6000,"withNot":5478,"withSomeButNotAllSpans":4895,"wrong":0}
+{"seed":23,"filters":6000,"withNot":5488,"withSomeButNotAllSpans":4892,"wrong":0}
+0.1.0, the npm package:
+{"seed":24,"filters":3000,"withNot":2769,"withSomeButNotAllSpans":2446,"wrong":0}

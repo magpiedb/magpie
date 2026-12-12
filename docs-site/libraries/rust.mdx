@@ -49,6 +49,16 @@ The crate is the engine of Magpie: the Node.js package, the Python package and `
 
 For real loads, build and run with `--release` (`cargo run --release`): the default debug build is not optimized.
 
+<Warning>
+In 0.1.0, a debug build (`cargo run` or `cargo test` with no `--release`) can panic on a `not` around a phrase or a time range: `target (0) should be greater than or equal to doc (21)`, or `attempt to subtract with overflow`. The message comes from checks in Tantivy that a release build does not have; the answers of a release build are right. To run a debug build, add these lines to your `Cargo.toml`:
+
+```toml
+[profile.dev.package.tantivy]
+debug-assertions = false
+overflow-checks = false
+```
+</Warning>
+
 The examples on the task pages fit in a `main` that returns `Result<(), Box<dyn std::error::Error>>`, as on the [overview](/libraries/overview#open-a-store): some use `?` on errors of `std::io` or `serde_json`.
 
 Every method takes `&self`, except `close`. `Result<T>` is `Result<T, magpiedb::Error>`.

@@ -2,6 +2,8 @@
 
 Three questions for a real user (ANU-139). Each answer has its proof, and the list of what is still open. The measurements of part A and B: `docs/FINDINGS.md` F-R-1 and F-R-2.
 
+**Found on the way, and open:** a Rust program built without `--release` panics on a `not` around a phrase (F-R-3). 0.1.0 does the same; the server, Node and Python do not. The docs give three lines for `Cargo.toml` that stop it. A fix waits on its own branch, `t3/anu139-not-in-debug`: its speed must be measured before it goes in.
+
 ## A. Does a store of 0.1.0 open in the new code with the same answers?
 
 **Yes.** 1,753 questions to a store of each door of 0.1.0 (the server, Node, Python, Rust), asked in the new code: every answer is equal, but for two wrong requests whose error text is longer now (D403). 31 stores whose 0.1.0 server was killed in a load: every answered write is there, once. The way back works too: 0.1.0 opens what the new code wrote. The numbers: F-R-1.
@@ -13,19 +15,19 @@ What a user will see that is new (all in `CHANGELOG.md`, "If you upgrade from 0.
 - New spans of 65 known models get a cost without `--prices`. A sum over the day of the upgrade has both kinds. `--no-builtin-prices` gives the old way.
 - The server's answers have more fields, and some error texts end with an example.
 
-The biggest store of the check: 375,302 spans, 159 MB. A store made on Linux arm64 gives the same answers too. Not tested: a store of some GB, a power cut, Amazon S3 itself.
+The biggest store of the check: 375,302 spans, 159 MB. A store made on macOS opens on Linux arm64, and the other way. Not tested: a store of some GB, a power cut, Amazon S3 itself.
 
 ## B. Is a new user on a clean machine running in 2 minutes?
 
 **Yes for 0.1.0, on macOS and on Linux with glibc**: the server runs in 5 s, Node and Python in 3 to 31 s. Rust takes 68 to 89 s: it compiles the crate. The times and the places where a new user stopped: F-R-2.
 
-**0.2.0: the parts that can be tested before the publish work on the Mac** (the install script with a local archive, `demo`, `doctor`: 6 s). Only after the publish:
+**0.2.0: the parts that can be tested before the publish work on the Mac and on Linux arm64** (the install script with a local archive, `demo`, `doctor`: 6 s and 1 s). Only after the publish:
 
 - `curl .../scripts/install.sh | sh` finds the newest release on GitHub. Today that is 0.1.0: it has no `demo`.
 - `npm install`, `pip install`, `cargo add` and the Docker image give 0.1.0 today.
 - The marks "not in 0.1.0, it comes with the next release" must go from the pages. Five of the places are inside the packages: they go before the tag (`docs/RELEASE.md` step 1).
 
-Not tested: the new server on Linux, x64 machines, Windows (there is no file for it).
+Not tested: x64 machines, Windows (there is no file for it).
 
 ## C. Is every number and claim of the READMEs true for the new code?
 
@@ -54,7 +56,7 @@ Not tested: the new server on Linux, x64 machines, Windows (there is no file for
 | A span has at most 64 levels, a filter 32; default `limit` 50; a percentile with `approx` at most 1% off; a sum above 2^53 is an error in Node; a retention cutoff goes down to a whole hour; a second writer is refused, a reader is not; masked text in no file | `results/anu139/scripts/claims.mjs`, run on the package itself | true: 15 checks on the npm package 0.1.0 and on the new Node package |
 | glibc 2.17 or newer | F96 (run on CentOS 7); the files on PyPI are `manylinux_2_17` | true for 0.1.0; the new files are made by the same workflows |
 | Node 18 or newer, Python 3.9 or newer | 0.1.0 run in clean containers (part B) | true for 0.1.0 |
-| Rust 1.89 or newer (`crates/core/README.md`) | had no source | true for 0.1.0: the quick start runs with 1.89.0, and 1.88.0 does not compile the crate (F-R-2) |
+| Rust 1.89 or newer (`crates/core/README.md`) | had no source | true: the quick start of 0.1.0 and the README example on the new crate run with 1.89.0; 1.88.0 does not compile the crate (F-R-2) |
 
 ### Must be measured again before the release
 

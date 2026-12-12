@@ -9476,7 +9476,7 @@ More limits, found by the review of a second model (it computed all 898 cells of
 | The read examples of `testdata/query-examples.json` of v0.1.0 | 212 of 243 equal; 29 the longer error text; 2 a plain text that 0.1.0 refused and the new code takes (D404) |
 | Node, Python, Rust | all 1,753 answers equal in each, with pieces off, with pieces on, and read-only; the same for stores that the server of 0.1.0 wrote |
 | A bigger store: 375,302 spans, 159 MB, written by 0.1.0 (npm) | 1,750 questions: all equal in Node, all but the 2 error texts over the server; the export has the same 375,302 lines (one hash) |
-| A store that the server of 0.1.0 made on Linux (arm64 container), opened by the new server on macOS | 1,751 of 1,753 equal; 2 the same error text |
+| Linux and macOS: a store that 0.1.0 made on Linux arm64, opened on macOS; one made on macOS, opened on Linux arm64; 0.1.0 and the new server both on Linux, more writes, and the way back | 1,751 of 1,753 equal in each; 2 the same error text |
 | More writes by the new code, against 0.1.0 with the same writes | equal with `--no-builtin-prices`. Without it new spans of a known model get a cost (D408) |
 | 31 stores whose 0.1.0 server was killed (SIGKILL) in a load, each opened with pieces off and on, then one more write and a reopen | every write that had its answer is there once: 13,157 writes, 79,410 spans, 3,005 scores, 150 deletes. No request is there in part |
 | The way back: 0.1.0 opens a store that the new code wrote (every door, pieces off and on; closed, or killed: 12 stores, 28,600 writes, 172,338 spans) | the same answers, no loss |
@@ -9486,11 +9486,13 @@ More limits, found by the review of a second model (it computed all 898 cells of
 | `backup` of a store of 0.1.0 that was killed | refused, exit 1, no folder left: open it once with a server first |
 | S3 (MinIO on the Mac): a bucket of 0.1.0 read and taken over by the new code, and the other way | the same answers |
 
+The repo test can fail: three bugs planted in the engine (the replay loses one write, a dash is a letter for the tokenizer, a percentile of scores is off by one) gave 109, 2 and 8 wrong answers of 361; with no bug it passes (`results/anu139/scripts/plant.sh`).
+
 The checker can fail: with a missing span, a span there twice, and a deleted trace put back, `kill_check.py` ends with exit 1.
 
 **Other differences, each one planned.** The server's answers have five more fields (D407). New spans have `magpie.mapping` 4, not 3 (D390). `segmentsWithDeleted` of a delete answer can differ: it counts segments, and that depends on the merges. The first two are in `CHANGELOG.md`, "If you upgrade from 0.1.0".
 
-**Limits.** The kills are SIGKILL of the process, not a power cut. The load of the kill runs is small spans, at most 4,068 answered writes for each store. The new code ran on macOS arm64. Amazon S3 itself was not used. The biggest store has 375,302 spans: no store of some GB was tested. Retention with a full day of old data was not tested across the versions.
+**Limits.** The kills are SIGKILL of the process, not a power cut. The load of the kill runs is small spans, at most 4,068 answered writes for each store. x64 was not tested. The killed stores were opened on macOS only. Amazon S3 itself was not used. The biggest store has 375,302 spans: no store of some GB was tested. Retention with a full day of old data was not tested across the versions.
 
 ## F-R-2. A new user on a clean machine (ANU-139)
 
@@ -9503,10 +9505,40 @@ The checker can fail: with a missing span, a span there twice, and a deleted tra
 | server, Docker image | Mac | works; the time of the first download was not measured |
 | Node | Mac; `node:22-slim`; `node:18-slim` | 16.4 s; 4 s; 3 s |
 | Python | Mac; `python:3.12-slim`; `python:3.9-slim` | 26 to 31 s; 6 s; 6 s |
-| Rust | containers with Rust 1.100.1 and 1.89.0 | 68 s and 89 s, the compile is in it. With 1.88.0 it does not compile (`File::try_lock` is new in 1.89): "Rust 1.89 or newer" is right |
+| Rust | containers with Rust 1.100.1 and 1.89.0 | 68 s and 89 s, the compile is in it (on the Mac, with four builds next to it: 10 minutes). With 1.88.0 it does not compile (`File::try_lock` is new in 1.89): "Rust 1.89 or newer" is right. The new crate runs with 1.89.0 too |
 | Node and Python on Alpine | `node:22-alpine`, `python:3.12-alpine` | does not work: no prebuilt file for musl. The docs say it now |
-| 0.2.0: the install script, `demo`, `doctor` (the script got a local archive of the new binary) | Mac | 6 s in all, 22 sample runs, 5 of 5 checks |
+| 0.2.0: the install script, `demo`, `doctor` (the script got a local archive of the new binary) | Mac; Linux arm64 (an AWS machine, a release build, an empty home folder) | 6 s in all; 1 s; 22 sample runs and 5 of 5 checks on both |
 
 **Where a new user stopped, and what changed in the docs.** (1) The second terminal did not find `magpie-server`: the quick start says it and gives the path of the program. (2) The guide began with commands that 0.1.0 does not have: it says first which release they need. (3) The README sent a file that a user without the repo does not have: it downloads the script now. (4) Debian and Ubuntu without `python3-venv`: the command to install it is there. (5) Alpine and Windows: the page says at the top that there is no file for them.
 
-**Limits.** The install script of 0.2.0 reads the newest release on GitHub: it can only be tested from there after the publish (`docs/RELEASE.md` step 7). The new binary was not run on Linux. x64 machines were not tested. A slow network was not tested.
+**Limits.** The install script of 0.2.0 reads the newest release on GitHub: it can only be tested from there after the publish (`docs/RELEASE.md` step 7). x64 machines were not tested. A slow network was not tested.
+
+## F-R-3. A `not` around a phrase stops a Rust debug build (ANU-139)
+
+**What a user sees.** A Rust program with the crate, built without `--release` (`cargo run`, `cargo test`), asks for "every span without this phrase". The program panics: `target (0) should be greater than or equal to doc (21)` (`phrase_scorer.rs:578` of Tantivy 0.27.0). A `not` around a time range can panic with `attempt to subtract with overflow` (`fast_field_range_doc_set.rs:113`). It is not new: the published 0.1.0 does the same.
+
+**Who does not see it.** The server, the Node package and the Python package: they are release builds. A Rust program built with `--release`.
+
+| build of one small program (`results/anu139/scripts/dbg.sh`, Linux arm64) | `not` around a phrase |
+|---|---|
+| the crate 0.1.0, `cargo run` | panic |
+| the new crate, `cargo run` | panic |
+| the new crate, `cargo run`, with the two settings below | 207 spans, right |
+| the new crate, `cargo run --release` | 207 spans, right |
+| the new crate, `--release` with `overflow-checks = true` | 207 spans, right |
+
+**The cause.** For a `not`, Tantivy's `Exclude` (`query/exclude.rs`) asks the scorer inside about every document, also about one before the place where that scorer stands. The rules of `DocSet::seek_danger` forbid it, and some scorers check the rule, but only with debug assertions or overflow checks on. The main branch of Tantivy has the same code (read on 2026-12-12).
+
+**Are the answers of a release build right?** Yes, in every case that ran: 19,500 random filters on the new Node package and 3,000 on the npm package 0.1.0, 20,547 of them with a `not`. Each count and each list was compared with a plain loop over the same 6,000 spans: 0 wrong (`results/anu139/scripts/not_fuzz.mjs`).
+
+**The way around, for 0.1.0 too.** In the `Cargo.toml` of the program:
+
+```toml
+[profile.dev.package.tantivy]
+debug-assertions = false
+overflow-checks = false
+```
+
+**State.** Not fixed here: the docs name the way around (`docs-site/libraries/rust.mdx`, the two limits pages). A fix with its test is on the branch `t3/anu139-not-in-debug`. It changes the path of every `not` that is more than one term, and its speed is not measured.
+
+**Limits.** One machine type for the table (Linux arm64). Which other scorers of Tantivy check the rule was not listed. Nobody told the Tantivy project: that is a public step.
