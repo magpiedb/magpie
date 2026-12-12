@@ -50,11 +50,13 @@ The workflow has its own check too, whatever the settings: with `publish=true`, 
 ```sh
 git switch main && git pull --ff-only
 gh run list --branch main --limit 5                 # the last run of `ci` on this commit: success
-cargo test --release -p magpiedb --test fixtures    # the release fixtures fit this build (D255)
+cargo test --release -p magpiedb --test fixtures --test release_0_1_0   # the release fixtures fit this build (D255), and a store of the published 0.1.0 gives its answers (D-R-1)
 ```
 
 - Version: one line for every package. For 0.1.0 nothing changes. For a later version: `version` in `[workspace.package]` of the root `Cargo.toml` (the crate, the server and the Python package take it from there), `version` in `bindings/node/package.json`, then `(cd bindings/node && npx napi version)` (the four `npm/*/package.json`), then `info.version` in `crates/server/openapi.json` (`cargo test -p magpie-server` checks it: `openapi::tests::the_document_names_this_build`), then `cargo check --workspace` (`Cargo.lock`). Check: `grep -rn '"version"' bindings/node/package.json bindings/node/npm/*/package.json` shows one number.
 - `CHANGELOG.md`: the date, and what merged since it was written.
+- What ships INSIDE a package must be right before the tag: the marks "Not in 0.1.0, it comes with the next release" in `bindings/node/README.md`, `bindings/node/index.d.ts`, `bindings/python/README.md`, `bindings/python/python/magpiedb/__init__.pyi` and `crates/core/README.md` go in the commit of the new version (the search line of step 7, on these files). npm, PyPI and crates.io show these files, and a published version never changes.
+- `node bench/readme-check.mjs` says `0 wrong`: the benchmark numbers of `README.md` and `docs-site/benchmarks.mdx` are the ones of the raw result files. What must be measured again first: `docs/RELEASE-BAR.md`, part C.
 - Release fixtures (D255): `testdata/stores/` must hold `v<SCHEMA_VERSION>-*` (`SCHEMA_VERSION` in `crates/core/src/span.rs`). If the format changed since, make them again first, by a decision in `docs/PLAN.md` (command in `crates/core/tests/fixtures.rs`). After release 1 they never change.
 - Commit, merge to `main`, wait for `ci` to pass. Then the tag:
 
@@ -201,7 +203,18 @@ If the workflow stops before `publish`: nothing went out; fix, and run it again.
 
 ## 7. Update the docs
 
-The root `README.md` still says "Nothing is published yet" and builds the packages from the repo: change it to `npm install magpiedb`, `pip install magpiedb` and `cargo add magpiedb`. In `docs/guide/quick-start.md` ("Download"), `crates/server/README.md` ("Docker") and `docs/guide/operations.md`, remove "Release 0.1.0 is not out yet". Change the product plan and the launch list (item 16), both in the private repo `magpie-internal`, and the Linear project.
+A push to `main` deploys the docs site, so this commit goes to `main` right after the files of the release are out, not before: until then its commands would fail for a new user.
+
+```sh
+MARKS='not in 0\.1\.0|next release|next image|after 0\.1\.0|in 0\.1\.0|with 0\.1\.0'    # the last published version
+grep -rnEi "$MARKS" README.md docs/guide docs-site deploy integrations skills scripts crates/server/README.md   # about 200 lines on 2026-12-12
+grep -rnF "0.1.0" README.md docs/guide docs-site deploy crates/*/README.md bindings/*/README.md | grep -v "v0.1.0/LICENSE"   # download lines, image tags, sample answers
+```
+
+- Each mark goes, or becomes "since 0.2.0". The text of the old behavior goes with it.
+- The install lines, the image tag, the URL of `scripts/send-trace.sh` (`v0.1.0` in `README.md` and `docs-site/index.mdx`) and the start line of the server get the new version. Run the first page again as a new user (`docs/RELEASE-BAR.md`, part B).
+- `docs/guide/quick-start.md` part 0: the install script and the demo work from this release on. Take the first paragraph out, and make the demo the first step of `docs-site/quickstart.mdx` too.
+- `README.md` "Status", the product plan and the launch list (both in the private repo `magpie-internal`), and the Linear project.
 
 ## 8. After the first release (for 0.2.0)
 
