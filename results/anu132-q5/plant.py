@@ -3,11 +3,12 @@
 puts the file back. A bug is one or more edits: each replaces `code` with `planted` in crates/core/src/query.rs. The
 unchanged code must pass first, and again at the end.
 Usage: plant.py <repo> <out.jsonl>   (ONLY=3,7 for some of the bugs)
-Nothing else may build in the checkout while it runs. About 2 minutes for each bug."""
+Nothing else may build in the checkout while it runs. About 1 minute for each bug
+on a machine with many cores. On a Mac set SDKROOT first (AGENTS.md, "Commands")."""
 import json, os, re, subprocess, sys
 
 repo, out = sys.argv[1], sys.argv[2]
-env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", MAGPIE_LIST_SEEDS="12")
+env = dict(os.environ, MAGPIE_LIST_SEEDS="12")
 RUNS = [
     ("equality", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "list_tests"]),
     ("counts", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "list_work"]),
