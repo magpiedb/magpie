@@ -836,8 +836,8 @@ A commit of a store is two commits on disk: the traces index, then the span inde
 
 ## The bar before release 0.2.0 (ANU-139, 2026-12-12)
 
-What a user of 0.1.0 and a new user must see. The state: `docs/RELEASE-BAR.md`. The measurements: F-R-1, F-R-2.
+What a user of 0.1.0 and a new user must see. The state: `docs/RELEASE-BAR.md`. The measurements: F-R-1 to F-R-3.
 
 | id | decision |
 |---|---|
-| D-R-1 | BUILT. One more release fixture, `testdata/stores/v0.1.0-killed` (312 KB on disk), with 361 questions and the answers of 0.1.0 (amends D255: that rule lets a new one in by a decision). Why: the `v14-*` fixtures were made by a build of this repo, and their answers are ids. This one was written and killed by the npm package `magpiedb@0.1.0` as users got it, and its answers are whole JSON texts of every read call, with deletes, a mask, prices, pieces on and off, pages, and three calls that only the write log holds. Test: `crates/core/tests/release_0_1_0.rs`. It never changes: stores like it are on the disks of users. A later format keeps the test by an upgrade (`docs/DESIGN-UPGRADE.md`), never by a new file. |
+| D-R-1 | BUILT. One more release fixture, `testdata/stores/v0.1.0-killed` (312 KB on disk), with 361 questions and the answers of 0.1.0 (amends D255: that rule lets a new one in by a decision). Why: the `v14-*` fixtures were made by a build of this repo, and their answers are ids. This one was written and killed by the npm package `magpiedb@0.1.0` as users got it, and its answers are whole JSON texts of every read call, with deletes, a mask, prices, pieces on and off, pages, and three calls that only the write log holds. Test: `crates/core/tests/release_0_1_0.rs`. It never changes: stores like it are on the disks of users. A later format keeps the test by an upgrade, never by a new file: in the build with the test format 15 (D555) the open upgrades this store, and the 361 answers are the same. |

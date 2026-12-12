@@ -53,5 +53,5 @@ echo "== the limits of the READMEs"; node scripts/claims.mjs $R/bindings/node 2>
 echo "== a new user"; mkdir -p $W/www/v0.2.0 $W/home; u=magpie-server-0.2.0-linux-arm64; mkdir $u; cp $NEW $u/; tar -czf www/v0.2.0/$u.tar.gz $u; (cd www/v0.2.0 && sha256sum $u.tar.gz > SHA256SUMS)
 E="env -i HOME=$W/home PATH=/usr/bin:/bin"; $E MAGPIE_VERSION=0.2.0 MAGPIE_DOWNLOAD_URL=file://$W/www sh $R/scripts/install.sh | tail -2; echo "install exit $?"
 $E $W/home/.local/bin/magpie-server demo --http-addr 127.0.0.1:24718 --grpc-addr 127.0.0.1:24717 > $N/demo.log 2>&1 & D=$!; for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:24718/healthz && break; sleep .5; done; $W/home/.local/bin/magpie-server doctor --url http://127.0.0.1:24718; echo "doctor exit $?"; curl -s -o /dev/null -w 'viewer %{http_code}\n' http://127.0.0.1:24718/; kill $D
-cd $R; echo "== the repo test"; cargo test --release -p magpiedb --test release_0_1_0 --test fixtures 2>&1 | grep -E '^test |^error'
+cd $R; echo "== the repo test"; cargo test --release -p magpiedb --test release_0_1_0 --test fixtures --test fixtures_more 2>&1 | grep -E '^test |^error'
 rm -rf $W; echo end

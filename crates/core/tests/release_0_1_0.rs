@@ -36,8 +36,11 @@ fn copy(tag: &str) -> PathBuf {
     d
 }
 
+/// In a build of a later format (today the test feature `test-next-format`) the open upgrades the store first, as the
+/// tests of the other fixtures do.
 fn opts() -> Options {
-    Options { commit_interval: None, durability: Durability::Os, ..Options::default() }
+    let upgrade = if magpiedb::testing::NEXT_FORMAT { magpiedb::Upgrade::Auto } else { magpiedb::Upgrade::Never };
+    Options { commit_interval: None, durability: Durability::Os, upgrade, ..Options::default() }
 }
 
 /// One call of a question, by the names of the Node package, which asked 0.1.0.
