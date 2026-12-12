@@ -134,6 +134,11 @@ export function percent(part: number, whole: number): string {
   return `${trim(p.toFixed(p >= 10 ? 0 : 1))}%`;
 }
 
+/** `trace` for 1, `traces` for any other count: the word after a number. */
+export function plural(n: number, one: string): string {
+  return n === 1 ? one : `${one}s`;
+}
+
 /** The number of words of a text (for "Show all 2,140 words"). */
 export function words(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;

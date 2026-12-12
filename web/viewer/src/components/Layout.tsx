@@ -6,7 +6,7 @@ import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { domAnimation, LazyMotion, MotionConfig } from 'motion/react';
 import { api, askKey, closeKeyDialog, forgetKey, hasKey, resetAnswers, setKey, useKeyState, validKey } from '../lib/api';
-import { bytes, compact } from '../lib/format';
+import { bytes, compact, int, plural } from '../lib/format';
 import { setTheme, shown, useTheme, type Theme } from '../lib/theme';
 import type { Storage } from '../lib/types';
 import { Logo } from './ui';
@@ -70,8 +70,8 @@ function StoreSize() {
   return (
     <span className="hidden min-w-0 items-center gap-2 truncate font-mono text-[12px] leading-4 text-muted sm:flex" data-testid="store-size">
       {data.mode && data.mode !== 'local' ? <span className="rounded border border-line-2 px-1.5 text-ink">{data.mode}</span> : null}
-      <span title={`${data.traces.toLocaleString('en-US')} traces, ${data.spans.toLocaleString('en-US')} spans, ${data.diskBytes.toLocaleString('en-US')} bytes of store files on disk`} className="truncate">
-        {compact(data.traces)} traces · {compact(data.spans)} spans · {bytes(data.diskBytes)}
+      <span title={`${int(data.traces)} ${plural(data.traces, 'trace')}, ${int(data.spans)} ${plural(data.spans, 'span')}, ${int(data.diskBytes)} ${plural(data.diskBytes, 'byte')} of store files on disk`} className="truncate">
+        {compact(data.traces)} {plural(data.traces, 'trace')} · {compact(data.spans)} {plural(data.spans, 'span')} · {bytes(data.diskBytes)}
       </span>
     </span>
   );

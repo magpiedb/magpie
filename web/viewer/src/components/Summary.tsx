@@ -3,7 +3,7 @@
 // `POST /v1/traces/stats` (crates/server/src/stats.rs).
 
 import { m } from 'motion/react';
-import { axisLabel, bucketWords, compact, dash, dateTime, duration, int, nanos, percent } from '../lib/format';
+import { axisLabel, bucketWords, compact, dash, dateTime, duration, int, nanos, percent, plural } from '../lib/format';
 import type { TraceStats } from '../lib/types';
 
 export function Summary({ stats, title, endsNow }: { stats: TraceStats; title: string; endsNow: boolean }) {
@@ -63,7 +63,7 @@ export function Bars({ stats, endsNow }: { stats: TraceStats; endsNow: boolean }
           const left = i * (bw + GAP);
           return (
             <m.g key={x.at} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25, delay: Math.min(i, 60) * 0.006 }}>
-              <title>{`${dateTime(x.at)}: ${int(x.count)} traces, ${int(x.failed)} failed`}</title>
+              <title>{`${dateTime(x.at)}: ${int(x.count)} ${plural(x.count, 'trace')}, ${int(x.failed)} failed`}</title>
               <rect x={left} y={H - h} width={bw} height={h} rx={1} className={x.count ? 'fill-bar' : 'fill-line'} />
               {red ? <rect x={left} y={H - h} width={bw} height={red} className="fill-fail" /> : null}
             </m.g>
