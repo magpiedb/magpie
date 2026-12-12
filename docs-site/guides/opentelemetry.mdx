@@ -31,18 +31,6 @@ Change the ports with `--http-addr` and `--grpc-addr`. Magpie stores traces. Met
   - `magpie-server doctor` checks the server itself ([doctor](/reference/doctor-setup)).
 </Accordion>
 
-## Add an API key and TLS
-
-With API keys and TLS on the server ([operations](/operations/overview)), add the key and the CA that signed the server's certificate (`%20` is a space):
-
-```sh
-export OTEL_EXPORTER_OTLP_ENDPOINT=https://magpie-host:4318
-export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."
-export OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem
-```
-
-In code, add the header to each exporter: `authorization: Bearer mgp_...`. The OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested this way, with a key and TLS (`crates/server/e2e/` in the repo).
-
 ## Set up your framework
 
 Each setup comes from the docs of its project. Magpie reads the GenAI attribute names they send ([how a span is stored](#what-magpie-keeps)).
@@ -301,6 +289,18 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   - **Collector**: tested on 2026-12-07 with `otelcol` 0.166.0: HTTP and gRPC, with no key and with a key and TLS.
   - **Mastra**: not run against the server.
 </Accordion>
+
+## Add an API key and TLS
+
+With API keys and TLS on the server ([operations](/operations/overview)), add the key and the CA that signed the server's certificate (`%20` is a space):
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://magpie-host:4318
+export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."
+export OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem
+```
+
+In code, add the header to each exporter: `authorization: Bearer mgp_...`. The OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested this way, with a key and TLS (`crates/server/e2e/` in the repo).
 
 ## What Magpie keeps
 
