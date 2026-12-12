@@ -1450,7 +1450,13 @@ impl Teller<'_, '_> {
                 }
             }
             let kind = if parts.len() > 1 { WhyKind::Together } else { parts[0].kind };
-            let fact = parts.iter().map(say).collect::<Vec<_>>().join(", and ");
+            let mut fact = parts.iter().map(say).collect::<Vec<_>>().join(", and ");
+            // The step that failed and what it said are one fact: its sentence has both.
+            if kind == WhyKind::FailedStep {
+                if let Some(p) = same_runs.iter().find(|p| p.field == "error") {
+                    fact = format!("{fact}, and {}", say(p));
+                }
+            }
             let count = |with: usize, of: usize| WhyCount { with: with as u64, of: of as u64 };
             out.push(WhyFact {
                 fact,

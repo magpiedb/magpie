@@ -245,6 +245,7 @@ fn reads(a: &str, b: &str) -> Vec<(&'static str, String, String)> {
         ("POST", "/v1/traces/find".into(), "{}".into()),
         ("POST", "/v1/traces/stats".into(), "{}".into()),
         ("POST", "/v1/traces/diff".into(), json!({"a": a, "b": b}).to_string()),
+        ("POST", "/v1/traces/why".into(), json!({"a": {"traceIds": [a]}}).to_string()),
         ("POST", "/v1/aggregate".into(), json!({"groupBy": "all", "metrics": ["durationMs"]}).to_string()),
         ("GET", format!("/v1/traces/{a}"), String::new()),
         ("GET", format!("/v1/traces/{a}/scores"), String::new()),

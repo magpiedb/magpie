@@ -45,9 +45,13 @@ describe('a fact in words', () => {
     expect(factText(A.facts[1])).toBe('send_refund ran before check_policy');
     expect(factKind(A.facts[1])).toBe('order of two steps');
   });
-  it('never says who wrote an input: the route does not say it', () => {
+  it('says that the user wrote an input only when the route says it', () => {
     expect(factText(A.facts[2])).toBe('An input has gift card');
     expect(factKind(A.facts[2])).toBe('words in an input');
+    const user = fact({ ...A.facts[2].parts[0], by: 'user' });
+    expect(factText(user)).toBe('The user wrote gift card');
+    expect(factKind(user)).toBe('words in what the user wrote');
+    expect(factText(fact({ ...A.facts[2].parts[0], by: 'tool' }))).toBe('An input has gift card');
   });
   it.each<[Partial<WhyPart>, string, string]>([
     [{ field: 'output' }, 'An output has quota', 'a word in an output'],
@@ -77,7 +81,7 @@ describe('a fact in words', () => {
     expect(factText(fact())).toBe('the words of the engine');
   });
   it('of a stored text with more lines shows the line with the words, never two lines as one', () => {
-    expect(REAL.facts[0].parts[0].longer).toBe('paid_with: gift card\nstatus');
+    expect(factText(fact({ text: 'gift', tool: 'lookup_order', longer: 'paid_with: gift card\nstatus', words: 5 }))).toBe('lookup_order said paid_with: gift card');
     expect(factText(REAL.facts[0])).toBe('lookup_order said paid_with: gift card');
   });
   it('shows a way to fail as the text of its error, and the step that the same runs have', () => {

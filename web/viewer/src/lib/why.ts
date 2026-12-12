@@ -86,7 +86,7 @@ function wordsOf(p: WhyPart): string {
 const VALUES: Record<string, string> = { model: 'Model is', userId: 'User is', service: 'Service is', environment: 'Environment is', tag: 'Tag is', kind: 'A step of kind' };
 const attribute = (field: string) => (field.startsWith('attributes.') ? field.slice('attributes.'.length) : field);
 
-/** One thing in words. The place of the words is what the route says: an `input` can be of any step, not of the user. */
+/** One thing in words. The place of the words is what the route says: an `input` is of the user only with `by`. */
 export function partBits(p: WhyPart): Bit[] {
   switch (p.kind) {
     case 'word':
@@ -94,7 +94,7 @@ export function partBits(p: WhyPart): Bit[] {
       const found: Bit = { as: 'found', text: clip(wordsOf(p), FOUND) };
       // A name is a part of its own: a right-to-left one must not turn the words after it around.
       if (p.tool !== undefined) return [name(clip(p.tool, NAME)), name('said'), found];
-      if (p.field === 'input') return [name('An input has'), found];
+      if (p.field === 'input') return [name(p.by === 'user' ? 'The user wrote' : 'An input has'), found];
       if (p.field === 'output') return [name('An output has'), found];
       if (p.field === 'error') return [name('An error says'), found];
       return [name(clip(attribute(p.field), NAME)), name('has'), found];
@@ -147,7 +147,7 @@ function partKind(p: WhyPart): string {
   switch (p.kind) {
     case 'word':
     case 'phrase': {
-      const place = p.tool !== undefined ? 'a tool answer' : (PLACES[p.field] ?? 'an attribute');
+      const place = p.tool !== undefined ? 'a tool answer' : p.by === 'user' ? 'what the user wrote' : (PLACES[p.field] ?? 'an attribute');
       const n = p.words ?? (p.kind === 'word' ? 1 : 0);
       return n === 1 ? `a word in ${place}` : n > FOUND_WORDS ? `a text of ${int(n)} words in ${place}` : `words in ${place}`;
     }

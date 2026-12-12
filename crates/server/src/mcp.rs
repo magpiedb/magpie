@@ -1319,7 +1319,13 @@ mod tests {
             let schema = &t["inputSchema"];
             let required: Vec<&str> = schema["required"].as_array().map_or(vec![], |r| r.iter().map(|x| x.as_str().unwrap()).collect());
             // `call` of `query`: a call whose query has no required field.
-            let sample = |k: &str| if k == "call" { json!("count") } else if required.contains(&k) { json!("x") } else { Value::Null };
+            // `a` of `why_traces`: a group.
+            let sample = |k: &str| match k {
+                "call" => json!("count"),
+                "a" if name == "why_traces" => json!({}),
+                k if required.contains(&k) => json!("x"),
+                _ => Value::Null,
+            };
             // Every property at once, as null (or a sample when required).
             let all: Map<String, Value> = schema["properties"].as_object().unwrap().keys().map(|k| (k.clone(), sample(k))).collect();
             assert!(parse(name, Value::Object(all)).is_ok(), "{name}: a property of the schema is refused");
@@ -1338,6 +1344,13 @@ mod tests {
             assert!(e.contains("an unknown field") && !e.contains("secretNameOfAField"), "{name}: {e}");
         }
         assert_eq!(seen, TOOLS);
+        // The groups of why_traces, with their filter.
+        let nulls = |v: &Value| Value::Object(v["properties"].as_object().unwrap().keys().map(|k| (k.clone(), Value::Null)).collect());
+        let group = why_group("");
+        let mut g = nulls(&group);
+        assert!(parse("why_traces", json!({"a": g, "b": g})).is_ok());
+        g["filter"] = nulls(&group["properties"]["filter"]);
+        assert!(parse("why_traces", json!({"a": g})).is_ok());
         // The span filter in the items of anySpan, too.
         let span = span_filter();
         let f: Map<String, Value> = span["properties"].as_object().unwrap().keys().map(|k| (k.clone(), Value::Null)).collect();

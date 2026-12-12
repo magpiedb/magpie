@@ -218,6 +218,8 @@ export interface WhyPart {
   field: string;
   /** The words as the search takes them, the value, the name of the first step, or the number. */
   text: string;
+  /** `user`: a person wrote these words of an input. The engine gives it only where it knows that. */
+  by?: string;
   tool?: string;
   then?: string;
   times?: number;
@@ -252,6 +254,8 @@ export interface WhyFact {
 }
 
 export interface WhyRuns {
+  /** What the sentences of the answer call this group: `failed runs`, `good runs` ... */
+  name?: string;
   runs: number;
   read: number;
   failed: number;
