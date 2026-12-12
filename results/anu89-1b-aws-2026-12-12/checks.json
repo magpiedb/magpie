@@ -1,0 +1,485 @@
+{
+ "slow_commits": {
+  "p95_ms": 3792.3,
+  "slow_commits": 19,
+  "other_commits": 352,
+  "work_mean_per_row": {
+   "spans written in the row": {
+    "slow": 449721,
+    "others": 260372.6
+   },
+   "store commits": {
+    "slow": 3,
+    "others": 2.2
+   },
+   "trace ids looked up": {
+    "slow": 38893,
+    "others": 22531.2
+   },
+   "writes applied": {
+    "slow": 138.8,
+    "others": 107.1
+   },
+   "span merge rule calls": {
+    "slow": 60.3,
+    "others": 43.9
+   }
+  },
+  "ms_mean_per_row": {
+   "commit on the writer thread, all of it": {
+    "slow": 6829.6,
+    "others": 4199.9
+   },
+   "rebuild of dirty hours": {
+    "slow": 1.5,
+    "others": 0.9
+   },
+   "summaries of the touched traces (their committed facts read from the span index)": {
+    "slow": 2179.4,
+    "others": 1302.7
+   },
+   "previews read from stored spans": {
+    "slow": 526.3,
+    "others": 294.4
+   },
+   "session rows": {
+    "slow": 246.1,
+    "others": 134.8
+   },
+   "saved-sum rows": {
+    "slow": 0.9,
+    "others": 0.5
+   },
+   "commit record (and the scores it replaces)": {
+    "slow": 9.5,
+    "others": 5.6
+   },
+   "traces index: prepare_commit": {
+    "slow": 840.3,
+    "others": 488.3
+   },
+   "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+    "slow": 90.6,
+    "others": 51.5
+   },
+   "span index: prepare_commit (the indexing workers end their segments)": {
+    "slow": 1553.7,
+    "others": 1141.1
+   },
+   "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+    "slow": 67.5,
+    "others": 39.3
+   },
+   "span index: reader reload": {
+    "slow": 213.1,
+    "others": 150.1
+   },
+   "traces index: reader reload": {
+    "slow": 15.9,
+    "others": 6.6
+   },
+   "after the commits (write log, caches)": {
+    "slow": 1084.8,
+    "others": 584.2
+   },
+   "writes applied on the writer thread (apply)": {
+    "slow": 2124.5,
+    "others": 1408.0
+   },
+   "trace numbers looked up in the traces index during apply": {
+    "slow": 742.8,
+    "others": 443.2
+   },
+   "span index merge rule: all of it": {
+    "slow": 351.9,
+    "others": 255.5
+   },
+   "span index merge rule: committed segments read (meta.json)": {
+    "slow": 51.0,
+    "others": 36.7
+   },
+   "span index merge rule: segment sizes read from the folder": {
+    "slow": 251.8,
+    "others": 185.3
+   },
+   "traces index merge rule: all of it": {
+    "slow": 9.4,
+    "others": 6.4
+   },
+   "traces index merge rule: committed segments read (meta.json)": {
+    "slow": 4.2,
+    "others": 3.2
+   },
+   "traces index merge rule: segment sizes read from the folder": {
+    "slow": 2.1,
+    "others": 1.5
+   },
+   "commit as the harness saw it (ms)": {
+    "slow": 3889.4,
+    "others": 1940.4
+   }
+  },
+  "ms_per_1000_spans": {
+   "commit on the writer thread, all of it": {
+    "slow": 15.19,
+    "others": 16.13
+   },
+   "rebuild of dirty hours": {
+    "slow": 0.0,
+    "others": 0.0
+   },
+   "summaries of the touched traces (their committed facts read from the span index)": {
+    "slow": 4.85,
+    "others": 5.0
+   },
+   "previews read from stored spans": {
+    "slow": 1.17,
+    "others": 1.13
+   },
+   "session rows": {
+    "slow": 0.55,
+    "others": 0.52
+   },
+   "saved-sum rows": {
+    "slow": 0.0,
+    "others": 0.0
+   },
+   "commit record (and the scores it replaces)": {
+    "slow": 0.02,
+    "others": 0.02
+   },
+   "traces index: prepare_commit": {
+    "slow": 1.87,
+    "others": 1.88
+   },
+   "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+    "slow": 0.2,
+    "others": 0.2
+   },
+   "span index: prepare_commit (the indexing workers end their segments)": {
+    "slow": 3.45,
+    "others": 4.38
+   },
+   "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+    "slow": 0.15,
+    "others": 0.15
+   },
+   "span index: reader reload": {
+    "slow": 0.47,
+    "others": 0.58
+   },
+   "traces index: reader reload": {
+    "slow": 0.04,
+    "others": 0.03
+   },
+   "after the commits (write log, caches)": {
+    "slow": 2.41,
+    "others": 2.24
+   },
+   "writes applied on the writer thread (apply)": {
+    "slow": 4.72,
+    "others": 5.41
+   },
+   "trace numbers looked up in the traces index during apply": {
+    "slow": 1.65,
+    "others": 1.7
+   },
+   "span index merge rule: all of it": {
+    "slow": 0.78,
+    "others": 0.98
+   },
+   "span index merge rule: committed segments read (meta.json)": {
+    "slow": 0.11,
+    "others": 0.14
+   },
+   "span index merge rule: segment sizes read from the folder": {
+    "slow": 0.56,
+    "others": 0.71
+   },
+   "traces index merge rule: all of it": {
+    "slow": 0.02,
+    "others": 0.02
+   },
+   "traces index merge rule: committed segments read (meta.json)": {
+    "slow": 0.01,
+    "others": 0.01
+   },
+   "traces index merge rule: segment sizes read from the folder": {
+    "slow": 0.0,
+    "others": 0.01
+   },
+   "commit as the harness saw it (ms)": {
+    "slow": 8.65,
+    "others": 7.45
+   }
+  },
+  "harness_commit_by_store_commits_in_the_row": [
+   {
+    "tenth": 1,
+    "groups": {
+     "2": {
+      "rows": 370,
+      "spans_mean": 269734.6,
+      "commit_median_ms": 1365.2,
+      "commit_p95_ms": 1826.3
+     }
+    }
+   },
+   {
+    "tenth": 2,
+    "groups": {
+     "2": {
+      "rows": 371,
+      "spans_mean": 269751.3,
+      "commit_median_ms": 1362.8,
+      "commit_p95_ms": 2084.4
+     }
+    }
+   },
+   {
+    "tenth": 3,
+    "groups": {
+     "2": {
+      "rows": 371,
+      "spans_mean": 269468.6,
+      "commit_median_ms": 1405.6,
+      "commit_p95_ms": 2361.4
+     }
+    }
+   },
+   {
+    "tenth": 4,
+    "groups": {
+     "2": {
+      "rows": 371,
+      "spans_mean": 269962.1,
+      "commit_median_ms": 1333.7,
+      "commit_p95_ms": 2332.2
+     }
+    }
+   },
+   {
+    "tenth": 5,
+    "groups": {
+     "2": {
+      "rows": 371,
+      "spans_mean": 269450.9,
+      "commit_median_ms": 1385.1,
+      "commit_p95_ms": 2403.3
+     }
+    }
+   },
+   {
+    "tenth": 6,
+    "groups": {
+     "2": {
+      "rows": 343,
+      "spans_mean": 260173.8,
+      "commit_median_ms": 1384.7,
+      "commit_p95_ms": 2410.3
+     },
+     "3": {
+      "rows": 27,
+      "spans_mean": 392657.7,
+      "commit_median_ms": 3196.4,
+      "commit_p95_ms": 3332.8
+     }
+    }
+   },
+   {
+    "tenth": 7,
+    "groups": {
+     "2": {
+      "rows": 306,
+      "spans_mean": 238899.7,
+      "commit_median_ms": 1346.1,
+      "commit_p95_ms": 2638.6
+     },
+     "3": {
+      "rows": 65,
+      "spans_mean": 414993.5,
+      "commit_median_ms": 3361.5,
+      "commit_p95_ms": 3605.1
+     }
+    }
+   },
+   {
+    "tenth": 8,
+    "groups": {
+     "2": {
+      "rows": 308,
+      "spans_mean": 240607.1,
+      "commit_median_ms": 1369.1,
+      "commit_p95_ms": 2514.1
+     },
+     "3": {
+      "rows": 63,
+      "spans_mean": 409061.5,
+      "commit_median_ms": 3354.3,
+      "commit_p95_ms": 3605.7
+     }
+    }
+   },
+   {
+    "tenth": 9,
+    "groups": {
+     "2": {
+      "rows": 292,
+      "spans_mean": 223740.6,
+      "commit_median_ms": 1421.5,
+      "commit_p95_ms": 2429.3
+     },
+     "3": {
+      "rows": 79,
+      "spans_mean": 439242.2,
+      "commit_median_ms": 3706.1,
+      "commit_p95_ms": 3945.2
+     }
+    }
+   },
+   {
+    "tenth": 10,
+    "groups": {
+     "2": {
+      "rows": 295,
+      "spans_mean": 229057.6,
+      "commit_median_ms": 1413.6,
+      "commit_p95_ms": 2605.4
+     },
+     "3": {
+      "rows": 76,
+      "spans_mean": 429261.3,
+      "commit_median_ms": 3692.5,
+      "commit_p95_ms": 3967.8
+     }
+    }
+   }
+  ],
+  "store_commits_total": 7726,
+  "rows_with_3_store_commits_total": 310,
+  "text_bytes_per_span_per_10m_spans": {
+   "min": 979.5,
+   "max": 1022.8,
+   "largest_gap_from_1000_pct": 2.28
+  },
+  "spans_per_row_min_median_max_by_tenth": [
+   [
+    217543,
+    270350,
+    313326
+   ],
+   [
+    195613,
+    270747,
+    348137
+   ],
+   [
+    187202,
+    265332,
+    372302
+   ],
+   [
+    195744,
+    259037,
+    366039
+   ],
+   [
+    192687,
+    258435,
+    373873
+   ],
+   [
+    177153,
+    254736,
+    408327
+   ],
+   [
+    163363,
+    243467,
+    451899
+   ],
+   [
+    165729,
+    242860,
+    438554
+   ],
+   [
+    156852,
+    236788,
+    480784
+   ],
+   [
+    156573,
+    235411,
+    486961
+   ]
+  ]
+ },
+ "traces_segments": {
+  "all_rows_min": 2,
+  "all_rows_max": 36,
+  "at_the_tenth_ends": [
+   18,
+   21,
+   22,
+   29,
+   26,
+   28,
+   22,
+   29,
+   21,
+   26
+  ]
+ },
+ "perf_windows": {
+  "windows": [
+   {
+    "point": 30000000,
+    "start_spans": 30158980,
+    "records_done_spans": 34546395,
+    "reports_done_spans": 34987382
+   },
+   {
+    "point": 300000000,
+    "start_spans": 300389420,
+    "records_done_spans": 304710501,
+    "reports_done_spans": 305073537
+   },
+   {
+    "point": 900000000,
+    "start_spans": 900172713,
+    "records_done_spans": 904178601,
+    "reports_done_spans": 904557309
+   }
+  ],
+  "commits_from_start_to_records_done": 50,
+  "last_tenth_p95_ms_without_them_records": 3788.4,
+  "commits_from_start_to_reports_done": 53,
+  "last_tenth_p95_ms_without_them_reports": 3788.4,
+  "last_tenth_p95_ms_all": 3792.3
+ },
+ "memory_and_bytes": {
+  "time_max_rss_kib": 13286636,
+  "time_max_rss_gib": 12.67,
+  "time_max_rss_gb": 13.61,
+  "harness_peak_rss_mib": 12975,
+  "harness_peak_rss_gib": 12.67,
+  "store_file_bytes": 785854081290,
+  "store_gib": 731.9,
+  "store_gb": 785.9,
+  "machine_mem_kib": 64644608,
+  "machine_mem_gib": 61.6
+ },
+ "span_merge_rule": {
+  "median_ms": [
+   29.6,
+   239.9
+  ],
+  "mean_ms": [
+   29.7,
+   260.5
+  ],
+  "median_growth_times": 8.1,
+  "mean_growth_times": 8.8
+ }
+}
