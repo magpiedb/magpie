@@ -1,8 +1,8 @@
 {
-  "acknowledged_writes_lost": 337,
-  "acknowledged_writes_total": 674,
+  "acknowledged_writes_lost": 334,
+  "acknowledged_writes_total": 1600,
   "bulk_loads_with_groups": {
-    "groups_of_the_children": 103,
+    "groups_of_the_children": 545,
     "of_the_replays_by_the_parent": {
       "deletes_that_waited_for_a_group": 0,
       "documents_taken_out_by_a_delete": 0,
@@ -10,7 +10,7 @@
       "loads": 0,
       "segments": 0
     },
-    "of_them_not_in_a_commit_at_the_kill": 74,
+    "of_them_not_in_a_commit_at_the_kill": 147,
     "what": "ANU-131: every second child, and every second open of the parent after a kill, makes whole segments side by side from the first write on (small random limits). groups_of_the_children: groups given to the workers. of_them_not_in_a_commit_at_the_kill: from the last count that the child wrote."
   },
   "cluster_by_trace": false,
@@ -19,713 +19,722 @@
   },
   "deletes": {
     "by_filter": {
-      "calls": 4,
-      "spans_deleted": 51,
-      "traces_deleted": 12
+      "calls": 16,
+      "spans_deleted": 451,
+      "traces_deleted": 102
     },
     "by_id_list": {
-      "calls": 3,
-      "spans_deleted": 42,
-      "traces_deleted": 9
+      "calls": 14,
+      "spans_deleted": 196,
+      "traces_deleted": 42
     },
     "by_session": {
-      "calls": 11,
-      "spans_deleted": 40,
-      "traces_deleted": 10
+      "calls": 44,
+      "spans_deleted": 218,
+      "traces_deleted": 52
     },
     "by_user": {
-      "calls": 8,
-      "spans_deleted": 68,
-      "traces_deleted": 14
+      "calls": 33,
+      "spans_deleted": 1049,
+      "traces_deleted": 211
     }
   },
   "deletes_refused_by_the_word_limit": {
-    "calls": 12,
+    "calls": 45,
     "kills_with_one_in_flight": 0,
-    "wide_traces_in_the_model": 4
+    "wide_traces_in_the_model": 15
   },
   "drops": {
-    "calls": 6,
-    "spans_dropped": 80,
-    "traces_cut": 6,
-    "traces_dropped": 26
+    "calls": 26,
+    "spans_dropped": 336,
+    "traces_cut": 23,
+    "traces_dropped": 112
   },
   "durability": "none",
   "failures": [],
-  "final_spans": 1425,
-  "final_traces": 278,
+  "final_spans": 4069,
+  "final_traces": 777,
   "forced_rebuilds": {
     "on": false
   },
   "iterations": [
     {
-      "acked_ops_lost": 21,
-      "acked_writes": 51,
+      "acked_ops_lost": 8,
+      "acked_writes": 69,
       "before_replay_spans_vs_summed_summaries": [
-        196,
-        196
+        357,
+        357
       ],
       "between_the_two_commits": false,
       "i": 0,
       "in_flight_write_landed": false,
       "kill_after_ms": 405,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 18.140756,
+      "open_ms": 6.5545350000000004,
       "rebuild_of_the_whole_store": null,
-      "segments": 1,
-      "spans": 196,
-      "traces": 40
+      "segments": 2,
+      "spans": 357,
+      "traces": 72
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 31,
+      "acked_ops_lost": 7,
+      "acked_writes": 92,
       "before_replay_spans_vs_summed_summaries": [
-        357,
-        357
+        688,
+        688
       ],
       "between_the_two_commits": false,
       "i": 1,
       "in_flight_write_landed": false,
       "kill_after_ms": 602,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 23.166942,
+      "open_ms": 5.79961,
       "rebuild_of_the_whole_store": null,
-      "segments": 2,
-      "spans": 357,
-      "traces": 72
+      "segments": 7,
+      "spans": 688,
+      "traces": 136
     },
     {
       "acked_ops_lost": 8,
-      "acked_writes": 8,
+      "acked_writes": 15,
       "before_replay_spans_vs_summed_summaries": [
-        357,
-        357
+        723,
+        723
       ],
       "between_the_two_commits": false,
       "i": 2,
       "in_flight_write_landed": false,
       "kill_after_ms": 392,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 10.399035,
+      "open_ms": 10.496388000000001,
       "rebuild_of_the_whole_store": null,
-      "segments": 2,
-      "spans": 357,
-      "traces": 72
+      "segments": 3,
+      "spans": 723,
+      "traces": 143
     },
     {
       "acked_ops_lost": 8,
       "acked_writes": 8,
-      "before_replay_spans_vs_summed_summaries": [
-        357,
-        357
-      ],
-      "between_the_two_commits": false,
+      "before_replay_spans_vs_summed_summaries": null,
+      "between_the_two_commits": true,
       "i": 3,
       "in_flight_write_landed": false,
       "kill_after_ms": 293,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 38.560458,
+      "open_ms": 37.773855000000005,
       "rebuild_of_the_whole_store": null,
-      "segments": 2,
-      "spans": 357,
-      "traces": 72
+      "segments": 3,
+      "spans": 723,
+      "traces": 143
     },
     {
       "acked_ops_lost": 0,
-      "acked_writes": 8,
+      "acked_writes": 66,
       "before_replay_spans_vs_summed_summaries": [
-        482,
-        482
+        1008,
+        1008
       ],
       "between_the_two_commits": false,
       "i": 4,
       "in_flight_write_landed": false,
       "kill_after_ms": 556,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 17.509343,
+      "open_ms": 5.869363,
       "rebuild_of_the_whole_store": null,
       "segments": 3,
-      "spans": 482,
-      "traces": 97
+      "spans": 1008,
+      "traces": 197
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 19,
+      "acked_ops_lost": 1,
+      "acked_writes": 97,
       "before_replay_spans_vs_summed_summaries": [
-        543,
-        543
+        1347,
+        1347
       ],
       "between_the_two_commits": false,
       "i": 5,
       "in_flight_write_landed": false,
       "kill_after_ms": 767,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 19.968184,
+      "open_ms": 5.747931,
       "rebuild_of_the_whole_store": null,
-      "segments": 4,
-      "spans": 543,
-      "traces": 108
+      "segments": 5,
+      "spans": 1347,
+      "traces": 263
     },
     {
-      "acked_ops_lost": 18,
-      "acked_writes": 19,
+      "acked_ops_lost": 14,
+      "acked_writes": 14,
       "before_replay_spans_vs_summed_summaries": [
-        539,
-        539
+        1347,
+        1347
       ],
       "between_the_two_commits": false,
       "i": 6,
       "in_flight_write_landed": false,
       "kill_after_ms": 347,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 8.904641,
+      "open_ms": 13.947789,
       "rebuild_of_the_whole_store": null,
-      "segments": 4,
-      "spans": 539,
-      "traces": 107
+      "segments": 5,
+      "spans": 1347,
+      "traces": 263
     },
     {
-      "acked_ops_lost": 18,
-      "acked_writes": 18,
+      "acked_ops_lost": 14,
+      "acked_writes": 14,
       "before_replay_spans_vs_summed_summaries": null,
       "between_the_two_commits": true,
       "i": 7,
       "in_flight_write_landed": false,
       "kill_after_ms": 238,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 280.236854,
+      "open_ms": 30.917369,
       "rebuild_of_the_whole_store": null,
-      "segments": 4,
-      "spans": 539,
-      "traces": 107
+      "segments": 5,
+      "spans": 1347,
+      "traces": 263
     },
     {
-      "acked_ops_lost": 9,
-      "acked_writes": 29,
+      "acked_ops_lost": 0,
+      "acked_writes": 120,
       "before_replay_spans_vs_summed_summaries": [
-        588,
-        588
+        1847,
+        1847
       ],
       "between_the_two_commits": false,
       "i": 8,
       "in_flight_write_landed": false,
       "kill_after_ms": 985,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 27.234631,
+      "open_ms": 7.884162,
       "rebuild_of_the_whole_store": null,
-      "segments": 5,
-      "spans": 588,
-      "traces": 118
+      "segments": 8,
+      "spans": 1847,
+      "traces": 361
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 10,
-      "before_replay_spans_vs_summed_summaries": null,
-      "between_the_two_commits": true,
+      "acked_ops_lost": 7,
+      "acked_writes": 83,
+      "before_replay_spans_vs_summed_summaries": [
+        1840,
+        1840
+      ],
+      "between_the_two_commits": false,
       "i": 9,
-      "in_flight_write_landed": true,
+      "in_flight_write_landed": false,
       "kill_after_ms": 745,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 39.893762,
+      "open_ms": 7.2470740000000005,
       "rebuild_of_the_whole_store": null,
       "segments": 6,
-      "spans": 602,
-      "traces": 119
+      "spans": 1840,
+      "traces": 357
     },
     {
-      "acked_ops_lost": 23,
-      "acked_writes": 24,
+      "acked_ops_lost": 7,
+      "acked_writes": 16,
       "before_replay_spans_vs_summed_summaries": [
-        598,
-        598
+        1871,
+        1871
       ],
       "between_the_two_commits": false,
       "i": 10,
       "in_flight_write_landed": false,
       "kill_after_ms": 885,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 45.370354,
+      "open_ms": 17.289776,
       "rebuild_of_the_whole_store": null,
-      "segments": 6,
-      "spans": 598,
-      "traces": 118
+      "segments": 74,
+      "spans": 1871,
+      "traces": 364
     },
     {
-      "acked_ops_lost": 23,
-      "acked_writes": 23,
+      "acked_ops_lost": 7,
+      "acked_writes": 18,
       "before_replay_spans_vs_summed_summaries": null,
       "between_the_two_commits": true,
       "i": 11,
       "in_flight_write_landed": false,
       "kill_after_ms": 909,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 118.950974,
+      "open_ms": 45.229144,
       "rebuild_of_the_whole_store": null,
-      "segments": 6,
-      "spans": 598,
-      "traces": 118
+      "segments": 103,
+      "spans": 1996,
+      "traces": 389
     },
     {
-      "acked_ops_lost": 23,
+      "acked_ops_lost": 14,
       "acked_writes": 23,
       "before_replay_spans_vs_summed_summaries": [
-        598,
-        598
+        1998,
+        1998
       ],
       "between_the_two_commits": false,
       "i": 12,
       "in_flight_write_landed": false,
       "kill_after_ms": 921,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 37.020332,
+      "open_ms": 29.144462,
       "rebuild_of_the_whole_store": null,
-      "segments": 6,
-      "spans": 598,
-      "traces": 118
+      "segments": 150,
+      "spans": 1998,
+      "traces": 387
     },
     {
-      "acked_ops_lost": 23,
-      "acked_writes": 23,
+      "acked_ops_lost": 14,
+      "acked_writes": 14,
       "before_replay_spans_vs_summed_summaries": [
-        598,
-        598
+        1998,
+        1998
       ],
       "between_the_two_commits": false,
       "i": 13,
       "in_flight_write_landed": false,
       "kill_after_ms": 761,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 16.833935,
+      "open_ms": 24.538304,
       "rebuild_of_the_whole_store": null,
-      "segments": 6,
-      "spans": 598,
-      "traces": 118
+      "segments": 150,
+      "spans": 1998,
+      "traces": 387
     },
     {
-      "acked_ops_lost": 21,
-      "acked_writes": 23,
+      "acked_ops_lost": 11,
+      "acked_writes": 26,
       "before_replay_spans_vs_summed_summaries": [
-        625,
-        625
+        2068,
+        2068
       ],
       "between_the_two_commits": false,
       "i": 14,
       "in_flight_write_landed": false,
       "kill_after_ms": 944,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 17.123496,
+      "open_ms": 18.273847999999997,
       "rebuild_of_the_whole_store": null,
-      "segments": 32,
-      "spans": 625,
-      "traces": 123
+      "segments": 118,
+      "spans": 2068,
+      "traces": 401
     },
     {
-      "acked_ops_lost": 8,
-      "acked_writes": 38,
+      "acked_ops_lost": 10,
+      "acked_writes": 77,
       "before_replay_spans_vs_summed_summaries": null,
       "between_the_two_commits": true,
       "i": 15,
       "in_flight_write_landed": false,
       "kill_after_ms": 742,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 40.588719000000005,
+      "open_ms": 20.760498,
       "rebuild_of_the_whole_store": null,
-      "segments": 2,
-      "spans": 723,
-      "traces": 143
+      "segments": 8,
+      "spans": 2269,
+      "traces": 440
     },
     {
-      "acked_ops_lost": 8,
-      "acked_writes": 8,
+      "acked_ops_lost": 10,
+      "acked_writes": 10,
       "before_replay_spans_vs_summed_summaries": [
-        723,
-        723
+        2269,
+        2269
       ],
       "between_the_two_commits": false,
       "i": 16,
       "in_flight_write_landed": false,
       "kill_after_ms": 891,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 9.101321,
+      "open_ms": 19.967103,
       "rebuild_of_the_whole_store": null,
-      "segments": 2,
-      "spans": 723,
-      "traces": 143
+      "segments": 1,
+      "spans": 2269,
+      "traces": 440
     },
     {
-      "acked_ops_lost": 8,
-      "acked_writes": 8,
+      "acked_ops_lost": 10,
+      "acked_writes": 10,
       "before_replay_spans_vs_summed_summaries": [
-        723,
-        723
+        2269,
+        2269
       ],
       "between_the_two_commits": false,
       "i": 17,
       "in_flight_write_landed": false,
       "kill_after_ms": 885,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 24.712550999999998,
+      "open_ms": 28.598242,
       "rebuild_of_the_whole_store": null,
-      "segments": 2,
-      "spans": 723,
-      "traces": 143
+      "segments": 1,
+      "spans": 2269,
+      "traces": 440
     },
     {
-      "acked_ops_lost": 5,
-      "acked_writes": 26,
+      "acked_ops_lost": 7,
+      "acked_writes": 52,
       "before_replay_spans_vs_summed_summaries": [
-        854,
-        854
+        2473,
+        2473
       ],
       "between_the_two_commits": false,
       "i": 18,
       "in_flight_write_landed": false,
       "kill_after_ms": 408,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 7.323264,
+      "open_ms": 6.473451,
       "rebuild_of_the_whole_store": null,
-      "segments": 4,
-      "spans": 854,
-      "traces": 168
+      "segments": 5,
+      "spans": 2473,
+      "traces": 479
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 8,
+      "acked_ops_lost": 10,
+      "acked_writes": 29,
       "before_replay_spans_vs_summed_summaries": null,
       "between_the_two_commits": true,
       "i": 19,
-      "in_flight_write_landed": true,
+      "in_flight_write_landed": false,
       "kill_after_ms": 305,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 31.331284,
+      "open_ms": 37.994375,
       "rebuild_of_the_whole_store": null,
-      "segments": 13,
-      "spans": 894,
-      "traces": 176
+      "segments": 18,
+      "spans": 2536,
+      "traces": 491
     },
     {
-      "acked_ops_lost": 7,
-      "acked_writes": 8,
+      "acked_ops_lost": 10,
+      "acked_writes": 21,
       "before_replay_spans_vs_summed_summaries": [
-        895,
-        895
+        2553,
+        2553
       ],
       "between_the_two_commits": false,
       "i": 20,
       "in_flight_write_landed": false,
       "kill_after_ms": 990,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 22.700314,
+      "open_ms": 24.784739000000002,
       "rebuild_of_the_whole_store": null,
-      "segments": 7,
-      "spans": 895,
-      "traces": 177
+      "segments": 71,
+      "spans": 2553,
+      "traces": 495
     },
     {
-      "acked_ops_lost": 7,
-      "acked_writes": 7,
+      "acked_ops_lost": 0,
+      "acked_writes": 11,
       "before_replay_spans_vs_summed_summaries": [
-        895,
-        895
+        2533,
+        2533
       ],
       "between_the_two_commits": false,
       "i": 21,
-      "in_flight_write_landed": false,
+      "in_flight_write_landed": true,
       "kill_after_ms": 763,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 36.275328,
+      "open_ms": 16.136635,
       "rebuild_of_the_whole_store": null,
-      "segments": 7,
-      "spans": 895,
-      "traces": 177
+      "segments": 132,
+      "spans": 2533,
+      "traces": 491
     },
     {
       "acked_ops_lost": 7,
       "acked_writes": 7,
       "before_replay_spans_vs_summed_summaries": [
-        895,
-        895
+        2533,
+        2533
       ],
       "between_the_two_commits": false,
       "i": 22,
       "in_flight_write_landed": false,
       "kill_after_ms": 694,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 27.741934999999998,
+      "open_ms": 22.896249,
       "rebuild_of_the_whole_store": null,
-      "segments": 7,
-      "spans": 895,
-      "traces": 177
+      "segments": 132,
+      "spans": 2533,
+      "traces": 491
     },
     {
       "acked_ops_lost": 0,
       "acked_writes": 8,
-      "before_replay_spans_vs_summed_summaries": null,
-      "between_the_two_commits": true,
+      "before_replay_spans_vs_summed_summaries": [
+        2549,
+        2549
+      ],
+      "between_the_two_commits": false,
       "i": 23,
-      "in_flight_write_landed": true,
+      "in_flight_write_landed": false,
       "kill_after_ms": 266,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 16.023335,
+      "open_ms": 8.279898000000001,
       "rebuild_of_the_whole_store": null,
-      "segments": 1,
-      "spans": 907,
-      "traces": 179
+      "segments": 19,
+      "spans": 2549,
+      "traces": 494
     },
     {
       "acked_ops_lost": 8,
-      "acked_writes": 17,
-      "before_replay_spans_vs_summed_summaries": null,
-      "between_the_two_commits": true,
+      "acked_writes": 8,
+      "before_replay_spans_vs_summed_summaries": [
+        2549,
+        2549
+      ],
+      "between_the_two_commits": false,
       "i": 24,
       "in_flight_write_landed": false,
       "kill_after_ms": 746,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 70.33750599999999,
+      "open_ms": 17.171951,
       "rebuild_of_the_whole_store": null,
-      "segments": 9,
-      "spans": 943,
-      "traces": 186
+      "segments": 5,
+      "spans": 2549,
+      "traces": 494
     },
     {
-      "acked_ops_lost": 4,
-      "acked_writes": 13,
+      "acked_ops_lost": 1,
+      "acked_writes": 10,
       "before_replay_spans_vs_summed_summaries": [
-        973,
-        973
+        2664,
+        2664
       ],
       "between_the_two_commits": false,
       "i": 25,
       "in_flight_write_landed": false,
       "kill_after_ms": 291,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 24.349346,
+      "open_ms": 7.902977,
       "rebuild_of_the_whole_store": null,
-      "segments": 16,
-      "spans": 973,
-      "traces": 190
+      "segments": 21,
+      "spans": 2664,
+      "traces": 515
     },
     {
-      "acked_ops_lost": 1,
-      "acked_writes": 36,
+      "acked_ops_lost": 2,
+      "acked_writes": 96,
       "before_replay_spans_vs_summed_summaries": [
-        1127,
-        1127
+        3026,
+        3026
       ],
       "between_the_two_commits": false,
       "i": 26,
       "in_flight_write_landed": false,
       "kill_after_ms": 940,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 19.248013,
+      "open_ms": 6.409747,
       "rebuild_of_the_whole_store": null,
       "segments": 5,
-      "spans": 1127,
-      "traces": 222
+      "spans": 3026,
+      "traces": 584
     },
     {
-      "acked_ops_lost": 10,
-      "acked_writes": 10,
-      "before_replay_spans_vs_summed_summaries": [
-        1127,
-        1127
-      ],
-      "between_the_two_commits": false,
+      "acked_ops_lost": 26,
+      "acked_writes": 26,
+      "before_replay_spans_vs_summed_summaries": null,
+      "between_the_two_commits": true,
       "i": 27,
       "in_flight_write_landed": false,
       "kill_after_ms": 926,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 21.283397,
+      "open_ms": 44.111875000000005,
       "rebuild_of_the_whole_store": null,
       "segments": 5,
-      "spans": 1127,
-      "traces": 222
+      "spans": 3026,
+      "traces": 584
     },
     {
-      "acked_ops_lost": 10,
-      "acked_writes": 10,
-      "before_replay_spans_vs_summed_summaries": null,
-      "between_the_two_commits": true,
+      "acked_ops_lost": 12,
+      "acked_writes": 68,
+      "before_replay_spans_vs_summed_summaries": [
+        3169,
+        3169
+      ],
+      "between_the_two_commits": false,
       "i": 28,
       "in_flight_write_landed": false,
       "kill_after_ms": 488,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 149.024464,
+      "open_ms": 5.87483,
       "rebuild_of_the_whole_store": null,
-      "segments": 5,
-      "spans": 1127,
-      "traces": 222
+      "segments": 2,
+      "spans": 3169,
+      "traces": 611
     },
     {
-      "acked_ops_lost": 10,
-      "acked_writes": 10,
+      "acked_ops_lost": 8,
+      "acked_writes": 16,
       "before_replay_spans_vs_summed_summaries": [
-        1127,
-        1127
+        3219,
+        3219
       ],
       "between_the_two_commits": false,
       "i": 29,
       "in_flight_write_landed": false,
       "kill_after_ms": 859,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 11.979116,
+      "open_ms": 15.43276,
       "rebuild_of_the_whole_store": null,
-      "segments": 5,
-      "spans": 1127,
-      "traces": 222
+      "segments": 74,
+      "spans": 3219,
+      "traces": 621
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 11,
-      "before_replay_spans_vs_summed_summaries": null,
-      "between_the_two_commits": true,
+      "acked_ops_lost": 2,
+      "acked_writes": 67,
+      "before_replay_spans_vs_summed_summaries": [
+        3109,
+        3109
+      ],
+      "between_the_two_commits": false,
       "i": 30,
-      "in_flight_write_landed": true,
+      "in_flight_write_landed": false,
       "kill_after_ms": 745,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 58.506037,
+      "open_ms": 6.832203,
       "rebuild_of_the_whole_store": null,
-      "segments": 10,
-      "spans": 1209,
-      "traces": 237
+      "segments": 13,
+      "spans": 3109,
+      "traces": 598
     },
     {
-      "acked_ops_lost": 7,
-      "acked_writes": 8,
+      "acked_ops_lost": 16,
+      "acked_writes": 37,
       "before_replay_spans_vs_summed_summaries": null,
       "between_the_two_commits": true,
       "i": 31,
       "in_flight_write_landed": false,
       "kill_after_ms": 653,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 131.626508,
+      "open_ms": 46.511044,
       "rebuild_of_the_whole_store": null,
-      "segments": 3,
-      "spans": 1205,
-      "traces": 236
+      "segments": 127,
+      "spans": 3087,
+      "traces": 592
     },
     {
-      "acked_ops_lost": 7,
-      "acked_writes": 7,
+      "acked_ops_lost": 16,
+      "acked_writes": 16,
       "before_replay_spans_vs_summed_summaries": [
-        1205,
-        1205
+        3087,
+        3087
       ],
       "between_the_two_commits": false,
       "i": 32,
       "in_flight_write_landed": false,
       "kill_after_ms": 286,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 9.16986,
+      "open_ms": 22.91037,
       "rebuild_of_the_whole_store": null,
-      "segments": 3,
-      "spans": 1205,
-      "traces": 236
+      "segments": 127,
+      "spans": 3087,
+      "traces": 592
     },
     {
-      "acked_ops_lost": 10,
-      "acked_writes": 27,
+      "acked_ops_lost": 0,
+      "acked_writes": 73,
       "before_replay_spans_vs_summed_summaries": [
-        1249,
-        1249
+        3388,
+        3388
       ],
       "between_the_two_commits": false,
       "i": 33,
       "in_flight_write_landed": false,
       "kill_after_ms": 746,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 16.350628999999998,
+      "open_ms": 7.250229,
       "rebuild_of_the_whole_store": null,
-      "segments": 6,
-      "spans": 1249,
-      "traces": 245
+      "segments": 20,
+      "spans": 3388,
+      "traces": 652
     },
     {
-      "acked_ops_lost": 7,
-      "acked_writes": 18,
+      "acked_ops_lost": 10,
+      "acked_writes": 56,
       "before_replay_spans_vs_summed_summaries": [
-        1275,
-        1275
+        3498,
+        3498
       ],
       "between_the_two_commits": false,
       "i": 34,
       "in_flight_write_landed": false,
       "kill_after_ms": 833,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 15.600202000000001,
+      "open_ms": 7.524732,
       "rebuild_of_the_whole_store": null,
-      "segments": 12,
-      "spans": 1275,
-      "traces": 250
+      "segments": 13,
+      "spans": 3498,
+      "traces": 671
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 17,
+      "acked_ops_lost": 7,
+      "acked_writes": 75,
       "before_replay_spans_vs_summed_summaries": null,
       "between_the_two_commits": true,
       "i": 35,
-      "in_flight_write_landed": true,
+      "in_flight_write_landed": false,
       "kill_after_ms": 530,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 44.644362,
+      "open_ms": 18.707966,
       "rebuild_of_the_whole_store": null,
-      "segments": 7,
-      "spans": 1325,
-      "traces": 259
+      "segments": 4,
+      "spans": 3756,
+      "traces": 720
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 24,
+      "acked_ops_lost": 10,
+      "acked_writes": 55,
       "before_replay_spans_vs_summed_summaries": [
-        1427,
-        1427
+        3904,
+        3904
       ],
       "between_the_two_commits": false,
       "i": 36,
       "in_flight_write_landed": false,
       "kill_after_ms": 540,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 16.242442,
+      "open_ms": 6.593951,
       "rebuild_of_the_whole_store": null,
-      "segments": 7,
-      "spans": 1427,
-      "traces": 279
+      "segments": 8,
+      "spans": 3904,
+      "traces": 747
     },
     {
-      "acked_ops_lost": 10,
-      "acked_writes": 11,
+      "acked_ops_lost": 16,
+      "acked_writes": 27,
       "before_replay_spans_vs_summed_summaries": [
-        1417,
-        1417
+        3931,
+        3931
       ],
       "between_the_two_commits": false,
       "i": 37,
       "in_flight_write_landed": false,
       "kill_after_ms": 422,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 7.52899,
+      "open_ms": 19.136474,
       "rebuild_of_the_whole_store": null,
-      "segments": 7,
-      "spans": 1417,
-      "traces": 277
+      "segments": 60,
+      "spans": 3931,
+      "traces": 752
     },
     {
-      "acked_ops_lost": 0,
-      "acked_writes": 12,
+      "acked_ops_lost": 8,
+      "acked_writes": 62,
       "before_replay_spans_vs_summed_summaries": [
-        1425,
-        1425
+        4069,
+        4069
       ],
       "between_the_two_commits": false,
       "i": 38,
       "in_flight_write_landed": false,
       "kill_after_ms": 406,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 18.040636,
+      "open_ms": 6.20716,
       "rebuild_of_the_whole_store": null,
-      "segments": 1,
-      "spans": 1425,
-      "traces": 278
+      "segments": 6,
+      "spans": 4069,
+      "traces": 777
     },
     {
       "acked_ops_lost": 8,
@@ -736,46 +745,46 @@
       "in_flight_write_landed": false,
       "kill_after_ms": 216,
       "kill_point_in_a_rebuild": null,
-      "open_ms": 56.788485,
+      "open_ms": 21.50925,
       "rebuild_of_the_whole_store": null,
-      "segments": 1,
-      "spans": 1425,
-      "traces": 278
+      "segments": 6,
+      "spans": 4069,
+      "traces": 777
     }
   ],
   "kills": 40,
-  "kills_between_the_two_commits": 12,
-  "kills_between_the_two_commits_with_a_delete_in_flight": 7,
-  "kills_that_lost_acknowledged_writes": 30,
-  "kills_where_the_in_flight_write_was_in_the_store": 5,
-  "kills_with_a_delete_in_flight": 21,
+  "kills_between_the_two_commits": 9,
+  "kills_between_the_two_commits_with_a_delete_in_flight": 5,
+  "kills_that_lost_acknowledged_writes": 35,
+  "kills_where_the_in_flight_write_was_in_the_store": 1,
+  "kills_with_a_delete_in_flight": 20,
   "log_sink": {
     "on": false
   },
-  "max_reopen_ms": 280.236854,
-  "max_verify_ms": 54.762065,
-  "model_operations": 342,
+  "max_reopen_ms": 46.511044,
+  "max_verify_ms": 170.550733,
+  "model_operations": 1267,
   "name": "crash-groups-none-2",
   "pass": true,
-  "peak_footprint_mb_parent": 113.0,
-  "peak_rss_mb_parent": 113.0,
+  "peak_footprint_mb_parent": 218.4,
+  "peak_rss_mb_parent": 218.4,
   "pieces": false,
-  "purges": 3,
+  "purges": 13,
   "rebuilds_of_the_whole_store": {
     "on": false
   },
   "scores_on_sessions": {
-    "final": 81,
-    "removed_by_a_delete_of_the_last_trace_of_their_session": 15,
-    "removed_by_a_delete_of_their_session": 4,
-    "removed_by_a_drop_of_the_last_trace_of_their_session": 29,
-    "written": 199
+    "final": 180,
+    "removed_by_a_delete_of_the_last_trace_of_their_session": 147,
+    "removed_by_a_delete_of_their_session": 20,
+    "removed_by_a_drop_of_the_last_trace_of_their_session": 128,
+    "written": 743
   },
   "spans_written_with": {
-    "a_reserved_key_of_serde_json": 1895,
-    "attributes": 1895,
+    "a_reserved_key_of_serde_json": 7074,
+    "attributes": 7074,
     "build_reads_the_key_its_own_way": true,
-    "events": 1263
+    "events": 4710
   },
   "two_builds": {
     "on": false

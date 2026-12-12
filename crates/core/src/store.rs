@@ -5487,14 +5487,13 @@ impl Store {
             // With pieces every span needs the tables of its trace, in order: no groups (and a store that has pieces
             // runs as it did: its rebuilds delete and add in the middle of a commit).
             let groups = !refs || (!cut && next_piece == 0 && testing::DIRTY.get() == 0);
-            let load_limits = |waiting: usize| match testing::BULK.get() {
+            let load_limits = match testing::BULK.get() {
                 _ if !groups => None,
                 Some(limits) => Some(limits),
-                None => crate::bulk::limits(&opts, std::thread::available_parallelism().map_or(1, |n| n.get()), waiting).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l }),
+                None => crate::bulk::limits(&opts, std::thread::available_parallelism().map_or(1, |n| n.get())).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l }),
             };
-            // The replay of the log has no queue of callers: what waits there is the log itself (`bulk::limits`).
             let mut w = Writer {
-                bulk: Bulk::new(load_limits(0), &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
+                bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
                 index: spans,
                 traces,
                 fields,
@@ -5615,6 +5614,10 @@ impl Store {
             // holds), and this store ends with no commit.
             let replay = if apply_log { replay } else { Vec::new() };
             let replayed = !replay.is_empty();
+            // The records are all in memory here, and what this loop makes of them comes next to them: with no more
+            // than this the allocator keeps the memory of the records that are done (`give_back`, F-G-2).
+            const GIVE_BACK_EVERY: usize = 64 << 20;
+            let mut done = 0;
             for Replayed { seq, op, file, at, spans: places } in replay {
                 if seq <= w.committed_seq {
                     continue; // the record of a drop or a delete that `repair` finished
@@ -5637,13 +5640,18 @@ impl Store {
                         continue;
                     }
                 };
+                let bytes = w.uncommitted_held;
                 w.apply(op, Appended { seq, file, at }, false)?;
                 w.applied_seq = seq;
+                done += w.uncommitted_held.saturating_sub(bytes);
+                if done >= GIVE_BACK_EVERY {
+                    crate::bulk::give_back();
+                    done = 0;
+                }
             }
             if (fresh || replayed) && apply_log {
                 w.commit_now(true)?;
             }
-            w.bulk.limits = load_limits(opts.max_queued_bytes);
             w.replaying = false;
             // After the commits of this open: the two are for the writer thread.
             w.hold = testing::take_hold(1);

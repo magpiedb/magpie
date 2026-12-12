@@ -27,7 +27,7 @@ table(['import', 'flags', 's (wall)', 'own memory, MiB', 'CPU s', 'spans in the 
 const digests = imports.filter((r) => r.digest), made = digests.filter((r) => r.digest !== 'the export itself');
 if (made.length) console.log(`exports after an import: ${made.map((r) => `${r.digest}: ${r.lines_and_hash}`).join('\n  ')}\n  all the same: ${new Set(made.map((r) => r.lines_and_hash)).size === 1}\n`);
 
-table(['open after a hard stop', 'build', 'killed after, s', 'log, MB', 'open, s', 'own memory, MiB', 'spans'], read('replay.jsonl').map((r) => [r.set, names[r.bin], r.killed_after_s, (r.log_bytes / 1e6).toFixed(0), (r.open_ms / 1000).toFixed(1), (r.peak_anon_bytes / 2 ** 20).toFixed(0), JSON.stringify(r.spans)]));
+table(['open after a hard stop', 'build', 'opened by', 'killed after, s', 'log, MB', 'open, s', 'own memory, MiB', 'spans'], read('replay.jsonl').map((r) => [r.set, names[r.bin], r.opened_by ?? 'a server', r.killed_after_s, (r.log_bytes / 1e6).toFixed(0), (r.result?.open_seconds ?? r.open_ms / 1000).toFixed(1), (r.peak_anon_bytes / 2 ** 20).toFixed(0), r.result?.spans ?? r.spans.count]));
 
 const traces = read('traces.jsonl');
 for (const set of [...new Set(traces.map((r) => r.set))]) {

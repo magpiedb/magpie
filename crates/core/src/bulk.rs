@@ -112,21 +112,20 @@ pub struct Limits {
 /// the way of before.
 ///
 /// The memory is shared out from the top: what the store holds anyway (the traces index, its cache of facts), the facts
-/// of the spans since the last commit (a quarter), what waits in the queue of the callers (`waiting`), and the rest for
-/// the groups. An open that applies the write log again holds all of its records at the start and no queue (`waiting` 0):
-/// its groups come out of these records, so the two together take what the records take, about 1.5 times the text of
-/// them, and `commit_text` keeps that within the limit. With W workers, W + 2 groups can be there at once: one at
-/// each worker, one that waits, one that is collected. A worker lets go of each document when it is in the index of the
-/// segment, so a group and its index together take about as much as the larger of the two (`tests/load_memory.rs`
-/// measures it).
-pub(crate) fn limits(opts: &crate::Options, cores: usize, waiting: usize) -> Option<Limits> {
+/// of the spans since the last commit (a quarter), what waits in the queue of the callers, and the rest for the groups.
+/// An open that applies the write log again has no queue, but it holds all of its records at the start: its groups come
+/// out of these records, and `commit_text` and `commit_log` keep the two together within the limit. With W workers,
+/// W + 2 groups can be there at once: one at each worker, one that waits, one that is collected. A worker lets go of
+/// each document when it is in the index of the segment, so a group and its index together take about as much as the
+/// larger of the two (`tests/load_memory.rs` measures it).
+pub(crate) fn limits(opts: &crate::Options, cores: usize) -> Option<Limits> {
     // A caller who made the store small (a small queue, a small heap) gets a small load too: at most 8 times the two.
     let small = opts.max_queued_bytes.saturating_add(opts.writer_heap_bytes).saturating_mul(8);
     let memory = opts.load_memory_bytes.unwrap_or_else(|| small.min(default_memory() as usize));
     let cache = opts.trace_cache_spans.saturating_mul(450); // `tests::cache_memory`
     let facts = memory / 4;
     let free = memory.saturating_sub(BASE + cache).saturating_sub(facts);
-    let rest = free.saturating_sub(waiting);
+    let rest = free.saturating_sub(opts.max_queued_bytes);
     let of = |workers: usize| rest / (workers + 2);
     // Three of four CPUs: the writer thread and the callers need the rest, and each worker has a thread next to it that
     // compresses the stored spans. But never so many that a group gets small.
@@ -641,7 +640,7 @@ mod tests {
 
     fn of(memory: usize, cores: usize) -> Option<Limits> {
         let opts = crate::Options { load_memory_bytes: Some(memory), ..Default::default() };
-        limits(&opts, cores, opts.max_queued_bytes)
+        limits(&opts, cores)
     }
 
     /// The memory is shared out: what the groups can hold at once, with the rest of the store, is within the limit.
@@ -666,7 +665,7 @@ mod tests {
         assert!(of(1230 << 20, 8).is_some() && of(1200 << 20, 8).is_none(), "the number in the docs of `Options::load_memory_bytes`");
         // A store that its owner made small takes no big load by itself.
         let small = crate::Options { max_queued_bytes: 32 << 20, writer_heap_bytes: 32 << 20, ..Default::default() };
-        assert_eq!(limits(&small, 16, small.max_queued_bytes), None);
+        assert_eq!(limits(&small, 16), None);
     }
 
     #[test]
