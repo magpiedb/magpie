@@ -414,6 +414,26 @@ fn segments_before_the_first_half(name: &str, groups: Option<testing::BulkLimits
     Ok(())
 }
 
+/// The two indexes of a commit end their segments side by side (D-S-1): each waits here until the other one is there
+/// too. One after the other, a load of `real-wildchat` took 6% more time (F154).
+#[test]
+fn the_two_indexes_of_a_commit_end_their_segments_side_by_side() -> Result<()> {
+    let root = fresh("side");
+    let st = Arc::new(Store::open(root.join("live"), Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?);
+    st.write(batch(0))?;
+    testing::meet_in_commit(&st, Arc::new(std::sync::Barrier::new(2)));
+    let (tell, told) = std::sync::mpsc::channel();
+    {
+        let st = st.clone();
+        std::thread::spawn(move || tell.send(st.commit().map(|_| st.trace_count())));
+    }
+    let traces = told.recv_timeout(std::time::Duration::from_secs(60)).expect("the two indexes never met: one waits for the other")?;
+    assert_eq!(traces, 1);
+    drop(st);
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
 /// ANU-136. A writer that stands between its two commits for longer than the old wait of a backup (`READ_WAIT_MS`,
 /// 10 s in the product, 200 ms here): the backup waits for it, says why it waits, and then holds that commit. Before,
 /// it ended with "no whole commit to copy in 10s": a busy server had no backup.

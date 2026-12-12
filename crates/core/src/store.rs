@@ -1778,6 +1778,13 @@ pub mod testing {
             *f.shared.between.lock().unwrap() = Some(hold);
         }
     }
+    /// In the next commit of this store the two indexes meet here, once, before they end their segments: two that do it
+    /// one after the other never meet (D-S-1).
+    pub fn meet_in_commit(store: &super::Store, meet: std::sync::Arc<std::sync::Barrier>) {
+        if let Some(f) = &store.front {
+            *f.shared.meet.lock().unwrap() = Some(meet);
+        }
+    }
     /// The look of a backup at the writer lock (`store::writer_runs`).
     pub fn writer_runs(dir: &std::path::Path) -> crate::Result<bool> {
         super::writer_runs(dir)
@@ -2211,6 +2218,8 @@ struct Shared {
     fail_commits: [std::sync::atomic::AtomicU64; 2],
     /// `testing::hold_between_commits`.
     between: Mutex<Option<Arc<testing::Hold>>>,
+    /// `testing::meet_in_commit`.
+    meet: Mutex<Option<Arc<std::sync::Barrier>>>,
     /// Bytes of spans and scores that the writer thread has handed to the index and that no commit holds yet
     /// (`Writer::uncommitted_bytes`, written here after each message): for the reserve (`pending`).
     indexed: std::sync::atomic::AtomicU64,
@@ -3643,19 +3652,30 @@ impl Writer {
         // Both indexes end their segments BEFORE the first commit (D549): for the span index that is most of the work
         // (its workers write the texts of every span since the last commit). Between the two commits a reader has no
         // whole commit to open and a crash needs the repair, so only the second commit itself may be in there.
-        let spans = if traces_only {
-            None
-        } else {
+        // And they end them side by side (D-S-1): one after the other made a load 6% slower.
+        fn end(traces: &mut IndexWriter) -> tantivy::Result<tantivy::indexer::PreparedCommit<'_>> {
+            let part = Instant::now();
+            let prepared = traces.prepare_commit()?;
+            testing::add_time(8, part);
+            Ok(prepared)
+        }
+        let meet = if traces_only { None } else { self.shared.meet.lock().unwrap().take() };
+        let wait = || meet.as_ref().map(|m| m.wait());
+        let (traces, index, bulk) = (&mut self.traces, &mut self.index, &mut self.bulk);
+        let (mut prepared, spans) = std::thread::scope(|side| -> Result<_> {
+            if traces_only {
+                return Ok((end(traces)?, None));
+            }
+            // No thread for it is the same error as no thread for the workers that Tantivy starts in `prepare_commit`.
+            let traces = std::thread::Builder::new().name("magpie-commit".into()).spawn_scoped(side, || { wait(); end(traces) }).map_err(|e| tantivy::TantivyError::IoError(Arc::new(e)))?;
+            wait();
             let part = Instant::now();
             // The segments of a load too (bulk.rs): no group may still run when the first commit goes out.
-            self.bulk.settle(&self.index)?;
-            let prepared = self.index.prepare_commit()?;
+            bulk.settle(index)?;
+            let spans = index.prepare_commit()?;
             testing::add_time(10, part);
-            Some(prepared)
-        };
-        let part = Instant::now();
-        let mut prepared = self.traces.prepare_commit()?;
-        testing::add_time(8, part);
+            Ok((traces.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?, Some(spans)))
+        })?;
         let part = Instant::now();
         prepared.set_payload(&payload);
         prepared.commit()?;
