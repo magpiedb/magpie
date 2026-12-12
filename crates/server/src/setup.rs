@@ -290,7 +290,7 @@ const RECIPES: [&Recipe; 10] = [&OPENAI_AGENTS, &VERCEL_AI, &LANGCHAIN, &LLAMAIN
 /// With `--auth keys`: the key in a header. With an https address: the CA of the server's certificate.
 const KEY_ENV: (&str, &str) = ("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20mgp_...");
 const CA_ENV: (&str, &str) = ("OTEL_EXPORTER_OTLP_CERTIFICATE", "ca.pem");
-const KEY_NOTE: &str = "With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS=\"authorization=Bearer%20mgp_...\"`. mgp_...: a key with the write right (make one where the server runs: magpie-server keygen --rights write >> keys.jsonl). The check line runs the doctor, which also reads its test span back: its MAGPIE_KEY needs read,write (keygen --rights read,write), or give a key with read in MAGPIE_READ_KEY.";
+const KEY_NOTE: &str = "With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS=\"authorization=Bearer%20mgp_...\"`. mgp_...: a key with the write right (make one where the server runs: magpie-server keygen --rights write --keys-file keys.jsonl). The check line runs the doctor, which also reads its test span back: its MAGPIE_KEY needs read,write (keygen --rights read,write), or give a key with read in MAGPIE_READ_KEY.";
 const CA_NOTE: &str = "OTEL_EXPORTER_OTLP_CERTIFICATE: the CA that signed the server's certificate; not needed for a certificate of a public CA.";
 
 pub struct Options {

@@ -9,9 +9,9 @@ use axum::extract::{FromRequest, Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::Router;
 use magpiedb::{
-    AggregateQuery, DeleteReport, DeleteTraces, DiffQuery, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
+    AggregateQuery, DeleteReport, DiffQuery, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
     SessionTraces,
     SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, WhyQuery, DEFAULT_LIMIT,
 };
@@ -51,6 +51,24 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/mask", get(mask_counts))
         .route("/v1/version", get(version))
         .route(crate::openapi::PATH, get(crate::openapi::serve))
+}
+
+/// The JSON answer of this API, errors too: `axum::Json` and a newline at the end (D-H-1), so that the prompt of a
+/// terminal does not stand behind the answer of curl. White space after the value is JSON, so no client reads another
+/// answer. Not for the answers of a protocol (OTLP, MCP, OAuth): those are for programs only.
+struct Json<T>(T);
+
+impl<T: Serialize> IntoResponse for Json<T> {
+    fn into_response(self) -> Response {
+        let mut body = Vec::with_capacity(128);
+        match serde_json::to_writer(&mut body, &self.0) {
+            Ok(()) => {
+                body.push(b'\n');
+                ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+            }
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        }
+    }
 }
 
 pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
@@ -422,7 +440,7 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Re
 async fn delete_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<DeleteReport> {
     json_only(&h)?;
     srv.no_writes()?;
-    let what: DeleteTraces = magpiedb::internals::read_json(&body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))?;
+    let what = magpiedb::internals::read_delete(&body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))?;
     Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
 }
 

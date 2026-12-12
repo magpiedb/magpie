@@ -103,7 +103,7 @@ pub use why::{
     MAX_WHY_MS, MAX_WHY_RUNS,
 };
 pub use trace::KEPT_PREVIEW_CHARS;
-pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, Options, PurgeReport, SegmentInfo, Store, Upgrade};
+pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, OnRetentionDrop, Options, PurgeReport, SegmentInfo, Store, Upgrade};
 #[doc(hidden)]
 pub use store::testing;
 /// Gate 6 step 3: the marks of a load for a test's allocator (`load.rs` `probe`). Not an API.
@@ -145,6 +145,12 @@ pub mod internals {
     /// of a text from outside in this repo goes through here.
     pub fn read_json<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<T> {
         crate::json::read(text)
+    }
+
+    /// `read_json` for `DeleteTraces`, with an error that names the fields when the text does not say which traces
+    /// (`{}`): the server and both packages read it here.
+    pub fn read_delete(text: &[u8]) -> serde_json::Result<crate::DeleteTraces> {
+        crate::DeleteTraces::read(text)
     }
 
     /// `read_json`, and the count of lone halves of UTF-16 surrogate pairs (a text cut inside an emoji: `"\ud83d"`)

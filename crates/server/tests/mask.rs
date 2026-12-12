@@ -218,7 +218,7 @@ fn otlp_in_with_a_mask_then_the_api_cannot_find_the_secret() {
     assert_eq!(srv.json("GET", "/v1/mask", None), json!({"enabled": true, "droppedAttributes": 1, "rules": [
         {"name": "email", "masked": 4}, {"name": "secret", "masked": 3}, {"name": "credit_card", "masked": 1}, {"name": "order", "masked": 1}]}));
     let err = srv.stop();
-    assert!(err.contains("mask policy: 4 rules, 1 dropped attribute paths"), "{err}");
+    assert!(err.contains("\n  Masking      4 rules, 1 dropped attribute path\n"), "{err}");
     for part in PARTS {
         assert!(!err.contains(part), "the server's output holds {part:?}");
     }

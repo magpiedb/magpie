@@ -53,7 +53,7 @@ esac
 [ -x "$PLUGIN/dist/$BIN" ] || { echo "no $PLUGIN/dist/$BIN: run mage build:linux build:linuxARM64"; exit 1; }
 
 # ---------------------------------------------------------------- magpie-server
-# start <name> <flags...>: starts a server on 127.0.0.1:0 and writes its HTTP address (from its start line) to
+# start <name> <flags...>: starts a server on 127.0.0.1:0 and writes its HTTP address (from its start message) to
 # $WORK/<name>.url. Not in a $(...): the PID must reach the cleanup.
 start() {
   local name=$1; shift
@@ -61,7 +61,7 @@ start() {
     >"$WORK/$name.out" 2>"$WORK/$name.err" &
   PIDS+=($!)
   for _ in $(seq 1 100); do
-    if grep -o 'query API on http://127\.0\.0\.1:[0-9]*' "$WORK/$name.err" 2>/dev/null | head -1 | sed 's/query API on //' >"$WORK/$name.url" \
+    if sed -n 's!.*\(http://127\.0\.0\.1:[0-9]*\) (OTLP/HTTP).*!\1!p' "$WORK/$name.err" 2>/dev/null | head -1 >"$WORK/$name.url" \
       && [ -s "$WORK/$name.url" ]; then
       return 0
     fi

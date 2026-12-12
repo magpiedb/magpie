@@ -142,18 +142,18 @@ pub fn prepare(dir: &Path, opts: magpiedb::Options, now: i64) -> Result<Written,
     Ok(w)
 }
 
-/// The lines the demo prints before the start line of the server: the viewer address first.
-pub fn banner(viewer: &str, otlp: &str, dir: &Path, w: Written) -> String {
+/// The lines the demo prints before the start message of the server: the viewer address first. The folder of the store,
+/// the address for traces and Ctrl-C are in the start message.
+pub fn banner(viewer: &str, w: Written) -> String {
+    use crate::say::count;
     format!(
         "\n  Magpie demo: open {viewer} in your browser.\n\n  \
-         {traces} sample agent runs ({spans} spans, {scores} scores; made-up text) are in {dir}.\n  \
+         It shows {} ({}, {}; made-up text).\n  \
          Try the search box: refund policy, then is:error. Click a run to see its steps.\n  \
-         Send your own app's traces here: export OTEL_EXPORTER_OTLP_ENDPOINT={otlp}\n  \
-         Ctrl-C stops the server; the samples stay. For your real traces, start `magpie-server` with no flags (its own store).\n",
-        traces = w.traces,
-        spans = w.spans,
-        scores = w.scores,
-        dir = dir.display()
+         The samples stay when the server stops. For your real traces, start `magpie-server` with no flags: it has its own store.\n",
+        count(w.traces as u64, "sample agent run"),
+        count(w.spans as u64, "span"),
+        count(w.scores as u64, "score"),
     )
 }
 

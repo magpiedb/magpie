@@ -144,7 +144,8 @@ async fn a_price_file_is_read_again_while_the_server_runs() {
     let mut cmd = server();
     cmd.args(["--dir", dir.path().join("s").to_str().unwrap(), "--durability", "none", "--no-ui", "--prices", file.to_str().unwrap()]);
     let started = common::start(cmd);
-    assert!(started.line.contains("models (the table in the box and") && started.line.contains("read again when it changes"), "{}", started.line);
+    let prices = common::row(&started.line, "Prices").unwrap_or_default();
+    assert!(prices.contains(" models (the table in the box and ") && prices.ends_with("prices.json, read again when it changes)"), "{}", started.line);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let send = |n: u8| {
         let client = client.clone();
@@ -195,16 +196,16 @@ async fn a_price_file_is_read_again_while_the_server_runs() {
 }
 
 #[test]
-fn a_server_with_no_flag_has_the_table_in_the_box() {
+fn the_start_message_names_the_prices_only_when_they_are_not_the_table_in_the_box() {
     let dir = tempfile::tempdir().unwrap();
-    for (flag, want) in [(None, "models (the table in the box)"), (Some("--no-builtin-prices"), "no price table")] {
+    for (flag, want) in [(None, None), (Some("--no-builtin-prices"), Some("no price table: only the cost that a span brings"))] {
         let mut cmd = server();
         cmd.args(["--dir", dir.path().join(format!("s{}", flag.is_some())).to_str().unwrap(), "--durability", "none", "--no-ui"]);
         if let Some(f) = flag {
             cmd.arg(f);
         }
         let mut started = common::start(cmd);
-        assert!(started.line.contains(want), "{}", started.line);
+        assert_eq!(common::row(&started.line, "Prices"), want, "{}", started.line);
         started.child.kill().unwrap();
         started.child.wait().unwrap();
     }

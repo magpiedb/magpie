@@ -421,7 +421,7 @@ fn delete(o: &Options, trace_id: &str) -> Value {
     json!({"method": "POST", "path": "/v1/traces/delete", "body": body, "curl": curl})
 }
 
-const KEY_FIX: &str = "set MAGPIE_KEY to a key with the rights read,write (or give --key-file <file>); make one where the server runs: magpie-server keygen --rights read,write >> keys.jsonl (its --keys-file)";
+const KEY_FIX: &str = "set MAGPIE_KEY to a key with the rights read,write (or give --key-file <file>); make one where the server runs: magpie-server keygen --rights read,write --keys-file keys.jsonl (the file of its --keys-file)";
 const UNKNOWN_KEY_FIX: &str = "check the key: keygen shows it once, and it starts with mgp_; its line must be in the server's --keys-file (read again every 2 s)";
 const SAME_RELEASE: &str = "use the same release of magpie-server for the server and the doctor (https://docs.magpiedb.com/install)";
 /// A server with API keys and tenants takes the tenant from the key: `x-magpie-tenant` may only name that same one.

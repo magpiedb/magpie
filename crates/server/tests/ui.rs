@@ -246,7 +246,7 @@ impl Drop for Srv {
 fn start(dir: &Path, extra: &[&str]) -> (Srv, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-server"));
     cmd.args(["--dir", dir.to_str().unwrap(), "--durability", "none"]).args(extra);
-    // The start line names the viewer.
+    // The start message names the viewer.
     let common::Started { child, http, line, .. } = common::start(cmd);
     (Srv(child, http), line)
 }
@@ -255,7 +255,7 @@ fn start(dir: &Path, extra: &[&str]) -> (Srv, String) {
 fn the_binary_serves_the_viewer_unless_no_ui() {
     let dir = temp("bin");
     let (on, line) = start(&dir.join("store"), &[]);
-    assert!(line.contains(&format!("Viewer: http://127.0.0.1:{}/", on.1)), "{line}");
+    assert_eq!(common::row(&line, "Viewer"), Some(format!("http://127.0.0.1:{}/", on.1).as_str()), "{line}");
     let (code, head, body) = http_get(on.1, "/").unwrap();
     assert_eq!(code, 200);
     assert!(head.contains("content-security-policy: default-src 'self'") && head.contains("x-content-type-options: nosniff"), "{head}");
@@ -267,7 +267,7 @@ fn the_binary_serves_the_viewer_unless_no_ui() {
     drop(on);
 
     let (off, line) = start(&dir.join("store"), &["--no-ui"]);
-    assert!(line.contains("No viewer (--no-ui)"), "{line}");
+    assert_eq!(common::row(&line, "Viewer"), Some("off (--no-ui)"), "{line}");
     for &ui::File { path, .. } in ui::FILES {
         assert_eq!(http_get(off.1, path).unwrap().0, 404, "{path}");
     }

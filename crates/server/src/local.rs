@@ -187,7 +187,7 @@ impl Local {
         Ok(l)
     }
 
-    /// The spans of the store, for the start line. None: no store is open.
+    /// The spans of the store, for the start message. None: no store is open.
     pub fn spans(&self) -> Option<u64> {
         self.slot.read().unwrap().as_ref().map(|s| s.span_count())
     }

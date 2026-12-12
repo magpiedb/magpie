@@ -149,3 +149,158 @@ fn too_many_open_tenants_for_the_thread_limit_is_a_warning() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// `keygen --keys-file` (D-H-2): the key alone on stdout, its line in the file, and one line that says what to do.
+/// The file is made for its owner only; a file that is there keeps every byte, its mode and the link to it.
+#[cfg(unix)]
+#[test]
+fn keygen_adds_the_key_to_the_key_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp("keygen");
+    let file = dir.join("keys.jsonl");
+    let path = file.to_str().unwrap();
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let left = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+
+    let (code, out, err) = run(&["keygen", "--rights", "read,write", "--keys-file", path]);
+    assert_eq!(code, Some(0), "{err}");
+    let key = out.trim_end().to_owned();
+    assert!(key.len() == 68 && key.starts_with("mgp_") && out == format!("{key}\n"), "the key alone: {out}");
+    assert!(err.lines().count() == 1 && !err.contains(&key[4..]), "{err}");
+    for part in ["shown only now", "Authorization: Bearer <key>", &format!("--auth keys --keys-file {path}")] {
+        assert!(err.contains(part), "{part}: {err}");
+    }
+    assert_eq!(mode(&file), 0o600);
+    assert_eq!(left(), ["keys.jsonl"], "no temporary file and no lock file");
+    let first = std::fs::read_to_string(&file).unwrap();
+    assert!(!first.contains(&key[4..]) && first.ends_with("}\n") && first.lines().count() == 1, "{first}");
+
+    // A file that is there: a comment, no newline at the end, another mode, reached over a link.
+    let mine = format!("# the keys of production\n\n{}", first.trim_end());
+    std::fs::write(&file, &mine).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let link = dir.join("link.jsonl");
+    std::os::unix::fs::symlink("keys.jsonl", &link).unwrap();
+    let (code, second, err) = run(&["keygen", "--tenant", "acme", "--rights", "read", "--expires", "2099-01-31", "--keys-file", link.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{err}");
+    let now = std::fs::read_to_string(&file).unwrap();
+    let added = now.strip_prefix(&format!("{mine}\n")).unwrap_or_else(|| panic!("the old bytes changed: {now}"));
+    assert!(added.starts_with(r#"{"tenant": "acme", "rights": ["read"], "sha256": ""#) && added.ends_with("\"expires\": \"2099-01-31T00:00:00Z\"}\n"), "{added}");
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink() && mode(&file) == 0o640, "{:o}", mode(&file));
+    let keys = magpie_server::auth::Keys::open(&file, false).unwrap();
+    assert_eq!(keys.len(), 2);
+    assert_ne!(second.trim_end(), key);
+
+    // Not a key file, a folder, a folder that is not there, a link to nothing: refused, no key, nothing changed.
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "my notes\n").unwrap();
+    let nowhere = dir.join("nowhere.jsonl");
+    std::os::unix::fs::symlink("gone.jsonl", &nowhere).unwrap();
+    let before = left();
+    for (bad, why) in [(notes.clone(), "is not a key file of magpie-server, so nothing was changed: line 1"), (dir.clone(), "not a file"), (dir.join("no/keys.jsonl"), "cannot open the folder"), (nowhere, "cannot read")] {
+        let (code, out, err) = run(&["keygen", "--rights", "read", "--keys-file", bad.to_str().unwrap()]);
+        assert!(code == Some(1) && out.is_empty() && err.contains(why) && err.contains("No key was made"), "{bad:?}: {code:?} {out} {err}");
+    }
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "my notes\n");
+    assert_eq!(left(), before);
+
+    // `>> keys.jsonl` with the flag would put the key itself into the key file.
+    let out = server().args(["keygen", "--rights", "read", "--keys-file", path]).stdout(std::fs::OpenOptions::new().append(true).open(&file).unwrap()).output().unwrap();
+    assert!(out.status.code() == Some(2) && String::from_utf8_lossy(&out.stderr).contains("leave out `>>"), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), now);
+
+    // Many at once: no key is lost.
+    let runs: Vec<_> = (0..12).map(|_| server().args(["keygen", "--rights", "write", "--keys-file", path]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()).collect();
+    for mut r in runs {
+        assert!(r.wait().unwrap().success());
+    }
+    assert_eq!(magpie_server::auth::Keys::open(&file, false).unwrap().len(), 14);
+    assert_eq!(left(), before);
+
+    // With no flag: as in 0.1.0, the line on stdout and the key on stderr.
+    let (code, out, err) = run(&["keygen", "--rights", "read"]);
+    assert!(code == Some(0) && out.starts_with(r#"{"tenant": "default""#) && err.lines().last().unwrap().starts_with("mgp_"), "{out} {err}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A key that `keygen --keys-file` adds works on a running server with no restart.
+#[test]
+fn a_running_server_takes_a_key_of_keygen() {
+    let dir = temp("keygen-live");
+    let file = dir.join("keys.jsonl");
+    let path = file.to_str().unwrap();
+    assert_eq!(run(&["keygen", "--rights", "read", "--keys-file", path]).0, Some(0));
+    let mut cmd = server();
+    cmd.args(["--dir", dir.join("store").to_str().unwrap(), "--durability", "none", "--auth", "keys", "--keys-file", path]);
+    let mut started = common::start(cmd);
+    let (code, key, err) = run(&["keygen", "--rights", "read,write", "--keys-file", path]);
+    assert_eq!(code, Some(0), "{err}");
+    let status = |key: &str| {
+        use std::io::{Read, Write};
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", started.http)).unwrap();
+        write!(c, "GET /v1/version HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {key}\r\nconnection: close\r\n\r\n").unwrap();
+        let mut all = String::new();
+        c.read_to_string(&mut all).unwrap();
+        all.split(' ').nth(1).unwrap().to_owned()
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while status(key.trim_end()) != "200" {
+        assert!(std::time::Instant::now() < until, "the server did not take the new key");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(Command::new("kill").args(["-TERM", &started.child.id().to_string()]).status().unwrap().success());
+    assert!(started.child.wait().unwrap().success());
+    let log = started.err.join().unwrap();
+    assert!(!log.contains(&key.trim_end()[4..]), "a key in the log");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The start message (D-H-6): what a person needs, and a row more only for what they set. Before: one line of 500
+/// characters with the price table, the mapping version and "no mask policy".
+#[test]
+fn the_start_message_is_short_and_for_a_person() {
+    let dir = temp("start-message");
+    let d = dir.to_str().unwrap();
+    let start = |args: &[&str]| {
+        let mut cmd = server();
+        cmd.args(["--durability", "none"]).args(args);
+        let mut s = common::start(cmd);
+        let _ = s.child.kill();
+        let _ = s.child.wait();
+        (s.line, s.http, s.grpc, s.err.join().unwrap())
+    };
+    let (line, http, grpc, err) = start(&["--dir", &format!("{d}/a")]);
+    let want = [
+        format!("magpie-server {} is running. Stop it with Ctrl-C.", env!("CARGO_PKG_VERSION")),
+        format!("  Data         {d}/a (0 spans)"),
+        format!("  Viewer       http://127.0.0.1:{http}/"),
+        format!("  Send traces  http://127.0.0.1:{http} (OTLP/HTTP), 127.0.0.1:{grpc} (OTLP/gRPC)"),
+    ];
+    assert_eq!(line.lines().collect::<Vec<_>>(), want);
+    assert_eq!(err, want.join("\n") + "\n\n", "nothing more on a first start");
+
+    // What the user set has a row.
+    let (keys, mask) = (format!("{d}/keys.jsonl"), format!("{d}/mask.json"));
+    std::fs::write(&keys, "").unwrap();
+    std::fs::write(&mask, r#"{"rules": [{"builtin": "email"}], "dropAttributes": ["a", "b"]}"#).unwrap();
+    let set = ["--dir", &format!("{d}/b"), "--no-ui", "--auth", "keys", "--keys-file", &keys, "--mask", &mask, "--retention", "36h", "--metrics-addr", "127.0.0.1:0"];
+    let (line, ..) = start(&set);
+    let row = |name: &str| common::row(&line, name).unwrap_or_else(|| panic!("no {name}: {line}"));
+    assert_eq!(row("API keys"), format!("none in {keys}, so every request is refused. Add one: magpie-server keygen --rights read,write --keys-file {keys}"));
+    assert_eq!((row("Retention"), row("Masking"), row("Viewer")), ("36 hours; older spans are dropped", "1 rule, 2 dropped attribute paths", "off (--no-ui)"));
+    assert!(common::metrics_port(&line).is_some(), "{line}");
+    assert_eq!(run(&["keygen", "--rights", "read", "--keys-file", &keys]).0, Some(0));
+    assert_eq!(run(&["keygen", "--rights", "write", "--expires", "2020-01-01", "--keys-file", &keys]).0, Some(0));
+    let (line, ..) = start(&set);
+    assert_eq!(common::row(&line, "API keys"), Some(format!("2 (1 expired) in {keys}").as_str()), "{line}");
+
+    // One store per tenant.
+    let (line, ..) = start(&["--tenants-dir", &format!("{d}/t"), "--auth", "trusted-header", "--max-open-tenants", "3"]);
+    assert_eq!(common::row(&line, "Data"), Some(format!("{d}/t (one store per tenant, at most 3 open)").as_str()), "{line}");
+    assert_eq!(common::row(&line, "API keys"), Some("none: the header x-magpie-tenant is trusted (--auth trusted-header)"), "{line}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

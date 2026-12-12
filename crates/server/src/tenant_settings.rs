@@ -180,7 +180,7 @@ impl Settings {
         self.good.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// For the start line.
+    /// For the start message.
     pub fn describe(&self) -> String {
         format!("{} with a retention of their own ({}, read again when it changes)", plural(self.own()), self.file.display())
     }

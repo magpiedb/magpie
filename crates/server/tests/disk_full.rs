@@ -209,7 +209,7 @@ fn a_full_disk_refuses_writes_and_the_server_writes_again_when_there_is_room() {
     })
     .is_some(), "{accepted} spans were accepted before the disk was full and 1 after: the store has {got}");
     let log = bin.stop();
-    let lines: Vec<&str> = log.lines().filter(|l| !l.contains("OTLP/HTTP and query API on")).collect();
+    let lines: Vec<&str> = log.lines().filter(|l| !l.starts_with("  ") && !l.contains(" is running.")).collect();
     assert!(lines.iter().any(|l| l.contains("refuse")), "the log has no line that says that writes are refused:\n{log}");
     assert!(lines.iter().any(|l| l.contains("again")), "the log has no line that says that writes are taken again:\n{log}");
 }

@@ -247,7 +247,7 @@ impl Tenants {
         }
         // Each tenant's store gets its own `Options` here: its own retention (`keep`); the rest is the same for all.
         let keep = self.keep(id);
-        let s = match Store::open(&dir, Options { retention: keep, ..self.opts.clone() }) {
+        let s = match Store::open(&dir, Options { retention: keep, on_retention_drop: Some(crate::say::log_drops(Some(id))), ..self.opts.clone() }) {
             Ok(s) => {
                 // One line for a store that could not write and can again (its failure is in the line of its close).
                 if self.held.lock().unwrap().remove(id).is_some() || reopening {
@@ -395,7 +395,7 @@ impl Tenants {
                     let failed = matches!(s.health(), Health::Failed(_));
                     match s.close() {
                         Ok(()) => true,
-                        Err(e) if failed => match Store::open(self.root.join(&k), Options { retention: self.keep(&k), ..self.opts.clone() }).and_then(Store::close) {
+                        Err(e) if failed => match Store::open(self.root.join(&k), Options { retention: self.keep(&k), on_retention_drop: Some(crate::say::log_drops(Some(&k))), ..self.opts.clone() }).and_then(Store::close) {
                             Ok(()) => {
                                 eprintln!("magpie-server: the store of tenant {k:?} could not write ({e}). It was opened again and closed at this stop: its accepted writes are applied, nothing is lost.");
                                 true

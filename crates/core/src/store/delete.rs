@@ -49,6 +49,47 @@ pub enum DeleteTraces {
     Filter(TraceFilter),
 }
 
+/// The error of a delete that does not say which traces: `{}`, two of the fields, no JSON object (D-H-3). The server
+/// shows this text (`redact.rs`): it holds nothing of the request.
+pub(crate) const WHICH_TRACES: &str = "say which traces to delete, with one of the fields userId, sessionId, traceIds or filter: {\"sessionId\": \"chat-1\"}";
+
+impl DeleteTraces {
+    /// The JSON of a caller (a request of the server, a call of a package). serde's own error for `{}` is "expected
+    /// value at line 1 column 2": true, and no help.
+    pub(crate) fn read(text: &[u8]) -> serde_json::Result<DeleteTraces> {
+        use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
+        /// The count of the keys of an object.
+        struct Keys(usize);
+        impl<'de> Deserialize<'de> for Keys {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Keys, D::Error> {
+                struct V;
+                impl<'de> Visitor<'de> for V {
+                    type Value = Keys;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("an object")
+                    }
+                    fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> std::result::Result<Keys, A::Error> {
+                        let mut n = 0;
+                        while m.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
+                            n += 1;
+                        }
+                        Ok(Keys(n))
+                    }
+                }
+                d.deserialize_map(V)
+            }
+        }
+        crate::json::read(text).map_err(|e| {
+            let none = match crate::json::read::<Keys>(text) {
+                Ok(Keys(n)) => n != 1, // one field: its own error (an unknown name, a bad value)
+                // Too deep or no JSON: its own error, with the place. Another JSON value (`[]`) or no text: no field.
+                Err(_) => text.trim_ascii().is_empty() || crate::json::read::<IgnoredAny>(text).is_ok(),
+            };
+            if none { serde_json::Error::custom(WHICH_TRACES) } else { e }
+        })
+    }
+}
+
 /// What `Store::delete_traces` did. When the call returns it, the delete is committed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

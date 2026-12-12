@@ -666,6 +666,7 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options) -> Result<Sum
         indexing_threads: 1,
         read_only: false,
         retention: None,
+        on_retention_drop: None,
         prices: None,
         mask: None,
         // No log sink (ANU-122) and no strict log: the build store has no write log, and what it writes are not

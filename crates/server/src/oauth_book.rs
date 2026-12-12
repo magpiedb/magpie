@@ -323,22 +323,27 @@ impl Lock {
             open.mode(0o600);
         }
         let f = open.open(path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::io::AsRawFd;
-            loop {
-                // SAFETY: a valid file descriptor of `f`, which lives as long as the lock.
-                if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } == 0 {
-                    break;
-                }
-                let e = std::io::Error::last_os_error();
-                if e.kind() != std::io::ErrorKind::Interrupted {
-                    return Err(e);
-                }
-            }
-        }
+        flock(&f)?;
         Ok(Lock(f))
     }
+}
+
+/// Waits for the exclusive `flock` of `f` (a file or a folder); it ends when `f` is closed.
+pub(crate) fn flock(f: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: a valid file descriptor: `f` lives longer than the call.
+        while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = f;
+    Ok(())
 }
 
 /// The default login file: `mcp-logins.json` in the folder of the key file.

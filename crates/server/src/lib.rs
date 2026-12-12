@@ -22,6 +22,7 @@ pub mod budget;
 pub mod demo;
 pub mod doctor;
 mod redact;
+pub mod say;
 pub mod serve;
 pub mod setup;
 mod signals;

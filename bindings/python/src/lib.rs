@@ -178,7 +178,7 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "write_scores" => out(s.write_scores(items::<mc::Score>(arg, "score")?).map_err(e)?),
         "delete_trace" => out(s.delete_trace(&parse::<String>(arg)?).map_err(e)?),
         "drop_before" => out(s.drop_before(parse::<i64>(arg).map_err(|e| format!("drop_before: the cutoff must be a whole number of milliseconds: {e}"))?).map_err(e)?),
-        "delete_traces" => out(s.delete_traces(&parse::<mc::DeleteTraces>(arg).map_err(|e| format!("delete_traces: {e}"))?).map_err(e)?),
+        "delete_traces" => out(s.delete_traces(&mc::internals::read_delete(arg.as_bytes()).map_err(|e| format!("delete_traces: {e}"))?).map_err(e)?),
         "purge_deleted" => out(s.purge_deleted().map_err(e)?),
         "commit" => out(s.commit().map_err(e)?),
         "search" => out(s.search_query(&parse(arg)?).map_err(e)?.spans),
@@ -314,6 +314,8 @@ impl OptionsPy {
             trace_cache_spans: self.trace_cache_spans.unwrap_or(d.trace_cache_spans),
             read_only: self.read_only.unwrap_or(d.read_only),
             retention: self.retention_ms.map(Duration::from_millis),
+            // A callback from the writer thread: for the Rust library (and the log of the server) only.
+            on_retention_drop: None,
             prices: self.prices,
             mask: self.mask,
             pieces: self.pieces.unwrap_or(d.pieces),

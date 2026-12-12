@@ -26,6 +26,7 @@ pub(crate) fn json(e: &serde_json::Error) -> String {
         Category::Data if m.starts_with("invalid length") => "a list of the wrong length",
         // serde names a missing or a repeated field with the name in the code (a `&'static str`).
         Category::Data if static_field(&m) => return m,
+        Category::Data if m == WHICH_TRACES => return m,
         // `json.rs` of the engine: a fixed text and a place.
         Category::Data if m.starts_with("recursion limit exceeded at line ") => return m,
         // A message of a `Deserialize` of the engine or of this server: only the known ones, without what follows.
@@ -40,7 +41,13 @@ pub(crate) fn json(e: &serde_json::Error) -> String {
 }
 
 /// The start of a message of a `Deserialize` that is shown (what follows it is not).
-const KNOWN_CUSTOM: &[&str] = &["attributes must be an object or an array of [path, value] pairs", "scores must be an array of score objects"];
+const KNOWN_CUSTOM: &[&str] = &[
+    "attributes must be an object or an array of [path, value] pairs",
+    "scores must be an array of score objects",
+];
+
+/// A delete that does not say which traces (D-H-3, `DeleteTraces::read` of the engine): a fixed text, shown whole.
+const WHICH_TRACES: &str = "say which traces to delete, with one of the fields userId, sessionId, traceIds or filter: {\"sessionId\": \"chat-1\"}";
 
 /// `score <n>: expected an object` (`api::score_objects`), and serde's place after it.
 fn score_object(m: &str) -> bool {

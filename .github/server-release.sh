@@ -79,11 +79,11 @@ start() {
   pid=$!
   i=0 port=
   while [ -z "$port" ]; do
-    port=$(sed -n 's/.*OTLP\/HTTP and query API on http:\/\/127\.0\.0\.1:\([0-9][0-9]*\),.*/\1/p' "$3")
+    port=$(sed -n 's/.*http:\/\/127\.0\.0\.1:\([0-9][0-9]*\) (OTLP\/HTTP).*/\1/p' "$3")
     [ -n "$port" ] && break
     kill -0 "$pid" 2> /dev/null || { cat "$3" >&2; fail "$1 stopped at its start"; }
     i=$((i + 1))
-    [ "$i" -le 120 ] || { kill "$pid"; fail "$1 printed no start line in 60 s"; }
+    [ "$i" -le 120 ] || { kill "$pid"; fail "$1 printed no start message in 60 s"; }
     sleep 0.5
   done
   url=http://127.0.0.1:$port
@@ -176,6 +176,12 @@ image_test() {
   user=$(docker image inspect -f '{{.Config.User}}' "$image")
   # Numbers, not the name: Kubernetes with runAsNonRoot: true refuses an image whose user is a name.
   [ "$user" = 10001:10001 ] || fail "$image runs as '$user', want 10001:10001 (numbers: Kubernetes runAsNonRoot refuses a name)"
+  # A sub-command with no --entrypoint: the image's own flags are for the server only (crates/server/dist/entrypoint.sh).
+  line=$(docker run --rm ${plat:+--platform "$plat"} "$image" keygen --rights write)
+  case "$line" in
+    '{"sha256":"'*'"rights":["write"]'*) ;;
+    *) fail "docker run $image keygen printed '$line', want a line of a key file" ;;
+  esac
   # The health check runs every 2 s here (30 s in the image): the test does not wait for nothing.
   docker run -d --cidfile "$t/cid" ${plat:+--platform "$plat"} --health-interval 2s -p 127.0.0.1::4318 "$image" > /dev/null
   cid=$(cat "$t/cid")
@@ -213,7 +219,7 @@ image_test() {
   docker stop -t 30 "$cid" > /dev/null
   code=$(docker inspect -f '{{.State.ExitCode}}' "$cid")
   [ "$code" = 0 ] || fail "TLS: the container ended with $code after docker stop, want 0"
-  echo "server-release: image-test of $image${plat:+ ($plat)} passed (user 10001:10001 named magpie, /data its own, healthy, write, find, viewer, stop exit 0, restart with the data, TLS on port 8443 healthy)"
+  echo "server-release: image-test of $image${plat:+ ($plat)} passed (user 10001:10001 named magpie, /data its own, keygen with no --entrypoint, healthy, write, find, viewer, stop exit 0, restart with the data, TLS on port 8443 healthy)"
 }
 
 # The cases of the shell part: `version_check` on made-up programs (the archive cases are in server-release.py).

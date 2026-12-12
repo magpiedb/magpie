@@ -55,7 +55,7 @@ trap 'exit 130' INT TERM
 pid=$!
 port=
 for _ in $(seq 1 600); do
-  port=$(sed -n 's/.*OTLP\/HTTP and query API on http:\/\/127\.0\.0\.1:\([0-9]*\),.*/\1/p' "$tmp/server.log" | head -n 1)
+  port=$(sed -n 's/.*http:\/\/127\.0\.0\.1:\([0-9]*\) (OTLP\/HTTP).*/\1/p' "$tmp/server.log" | head -n 1)
   [[ -n $port ]] && break
   kill -0 "$pid" 2>/dev/null || { echo "mcp-demo: the server did not start:" >&2; cat "$tmp/server.log" >&2; exit 1; }
   sleep 0.1

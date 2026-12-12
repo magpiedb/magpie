@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
+use magpie_server::say::{self, commas, count, size};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
 use magpie_server::{demo, doctor, genai, import, serve, setup, Server};
@@ -123,8 +124,12 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  server on it: open the viewer address it prints first. Default store: the folder
                                  demo next to the default one above (magpie/demo). A second run replaces the samples
                                  and keeps anything else in the store. Ports 4318 and 4317 in use: free ports
-   or: magpie-server keygen [--tenant default] --rights read|write|read,write [--expires 2027-01-31]
-                                 prints a new key's line for the key file (stdout) and the key (stderr, once)
+   or: magpie-server keygen --rights read|write|read,write --keys-file <file> [--tenant default]
+         [--expires 2027-01-31]
+                                 makes an API key, adds its line to the key file (a new file is for its owner only)
+                                 and prints the key once (stdout). The file is the one of --auth keys --keys-file;
+                                 a running server reads it again within 2 s. With no --keys-file: prints the line
+                                 for the key file (stdout) and the key (stderr)
    or: magpie-server import --dir <store directory> | --tenants-dir <directory> --tenant <id>
          --format magpie|otlp|langsmith <file>...
                                  loads old traces from files, in time order, whatever the order in the files. The
@@ -334,22 +339,52 @@ fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) 
     Ok(out)
 }
 
-/// `magpie-server keygen`: the key file line on stdout (so `>> keys.jsonl` appends it), the key on stderr.
+/// `magpie-server keygen`: the key file line on stdout (so `>> keys.jsonl` appends it), the key on stderr. With
+/// `--keys-file`: the line goes into that file and the key alone on stdout (D-H-2).
 fn keygen(args: impl Iterator<Item = String>) -> Result<(), String> {
-    let (mut tenant, mut rights, mut expires) = (DEFAULT_TENANT.to_string(), None, None);
+    let (mut tenant, mut rights, mut expires, mut file) = (DEFAULT_TENANT.to_string(), None, None, None);
     for (flag, value) in flags(args)? {
         match flag.as_str() {
             "--tenant" => tenant = value,
             "--rights" => rights = Some(value),
             "--expires" => expires = Some(value), // ANU-104: the key is refused from then on
+            "--keys-file" => file = Some(PathBuf::from(value)),
             _ => return Err(format!("keygen: unknown flag {flag}")),
         }
     }
     let rights = rights.ok_or("keygen: --rights is required: read, write or read,write")?;
     let (key, line) = auth::new_key_until(&tenant, &rights, expires.as_deref())?;
+    if let Some(file) = file {
+        if is_stdout(&file) {
+            return Err(format!("keygen: --keys-file adds the line to {0} itself, and the key goes to stdout: leave out `>> {0}`", file.display()));
+        }
+        if let Err(e) = auth::add_line(&file, &line) {
+            eprintln!("magpie-server: keygen: {e}. No key was made.");
+            std::process::exit(1);
+        }
+        println!("{key}");
+        eprintln!("magpie-server: keep this key, it is shown only now. Apps send it as \"Authorization: Bearer <key>\" to a server with --auth keys --keys-file {} (a running one takes it within 2 s).", file.display());
+        return Ok(());
+    }
     println!("{line}");
     eprintln!("magpie-server: a new API key of tenant {tenant:?} ({rights}). It is shown only now; the key file holds its hash:\n{key}");
     Ok(())
+}
+
+/// Whether stdout goes into `file` (`keygen --keys-file f >> f`, the habit from before the flag): the key itself
+/// would then stand in the key file.
+fn is_stdout(file: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::{fd::AsFd, unix::fs::MetadataExt};
+        let out = std::io::stdout().as_fd().try_clone_to_owned().and_then(|fd| std::fs::File::from(fd).metadata());
+        matches!((std::fs::metadata(file), out), (Ok(a), Ok(b)) if (a.dev(), a.ino()) == (b.dev(), b.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        false
+    }
 }
 
 fn durability(value: &str) -> Result<Durability, String> {
@@ -544,20 +579,8 @@ fn setup_args(args: impl Iterator<Item = String>) -> Result<(setup::Options, boo
     Ok((o, json))
 }
 
-/// 1234567 -> "1,234,567".
-fn commas(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// `magpie-server import`: progress on stderr, one line of JSON on stdout at the end. Exit 0: done (lines that
+/// `magpie-server import`: progress on stderr, one line of JSON on stdout at the end, then one line for a person on
+/// stderr (D-H-4). Exit 0: done (lines that
 /// were skipped are in the JSON); 1: failed, or nothing could be imported; 130: stopped by a signal.
 async fn import_cmd(a: ImportArgs) -> ExitCode {
     let fail = |m: String| {
@@ -600,7 +623,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
         import::testing::ABORT_AFTER_SPANS.store(n, std::sync::atomic::Ordering::Relaxed); // for the restart test
     }
     let started = std::time::Instant::now();
-    eprintln!("magpie-server import: store {}, {} spans in it; format {}; temporary files in {}", a.dir.display(), commas(store.span_count()), a.format.name(), a.temp.display());
+    eprintln!("magpie-server import: store {}, {} in it; format {}; temporary files in {}", a.dir.display(), count(store.span_count(), "span"), a.format.name(), a.temp.display());
     let work = tokio::task::spawn_blocking(move || {
         let mut last = std::time::Instant::now();
         let mut pass = 0;
@@ -611,10 +634,9 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
                 return;
             }
             (last, pass) = (std::time::Instant::now(), p.pass);
-            let gb = |b: u64| format!("{:.2}", b as f64 / (1u64 << 30) as f64);
             if p.pass == 1 {
-                let of = p.total_bytes.map_or(String::new(), |t| format!(" of {}", gb(t)));
-                eprintln!("magpie-server import: pass 1 (read): {} lines, {}{of} GB, {} spans, {} scores, {} lines skipped", commas(p.lines), gb(p.bytes), commas(p.spans), commas(p.scores), commas(p.skipped_lines));
+                let of = p.total_bytes.map_or(String::new(), |t| format!(" of {}", size(t)));
+                eprintln!("magpie-server import: pass 1 (read): {}, {}{of}, {}, {}, {} skipped", count(p.lines, "line"), size(p.bytes), count(p.spans, "span"), count(p.scores, "score"), count(p.skipped_lines, "line"));
             } else {
                 let upto = p.written_before.map_or(String::new(), |t| format!(", every span before {}", import::iso(t)));
                 eprintln!("magpie-server import: pass 2 (write): {} of {} spans and scores written{upto}", commas(p.spans + p.scores), commas(p.total));
@@ -642,11 +664,13 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
             let mut out = serde_json::to_value(&report).expect("report");
             out["spansInStore"] = counts.0.into();
             out["tracesInStore"] = counts.1.into();
-            out["seconds"] = started.elapsed().as_secs_f64().into();
+            let time = started.elapsed();
+            out["seconds"] = time.as_secs_f64().into();
             println!("{out}");
             if report.spans + report.scores == 0 && report.skipped_lines + report.refused > 0 {
                 return fail(format!("nothing was imported: {} lines skipped. Is --format {} right? The first reason: {}", report.skipped_lines, report.format, report.first_problems.first().map_or("", |p| &p.reason)));
             }
+            eprintln!("magpie-server import: {}", say::imported(&report, counts.0, counts.1, time));
             ExitCode::SUCCESS
         }
         Err(import::Error::Stopped) => {
@@ -1161,7 +1185,6 @@ async fn main() -> ExitCode {
         }
     };
     magpie_server::pricing::install(book.clone());
-    let priced = book.describe();
     let prices = None;
     // A wrong rule stops the server here, not at the first write (and not at the first request of a tenant).
     let mask = match a.mask.as_deref().map(magpie_server::mask).transpose() {
@@ -1171,7 +1194,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let masked = mask.as_ref().map_or("no mask policy".to_string(), |m| format!("mask policy: {} rules, {} dropped attribute paths", m.rules.len(), m.drop_attributes.len()));
+    let masked = mask.as_ref().map(|m| format!("{}, {}", count(m.rules.len() as u64, "rule"), count(m.drop_attributes.len() as u64, "dropped attribute path")));
     // `magpie-server demo`: the samples go into the store first (ANU-95); then the server opens it as usual.
     // After every check of the flags and files: a wrong flag makes no folder.
     if a.default_dir {
@@ -1241,7 +1264,7 @@ async fn main() -> ExitCode {
     } else if a.s3.is_none() {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
         // disk with no room (`local.rs`).
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..Options::default() };
         let dir = a.dir.clone();
         match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
             Ok(l) => {
@@ -1255,7 +1278,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
         let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), cache)));
         // The requests to the bucket block: not on the threads that serve.
@@ -1515,58 +1538,62 @@ async fn main() -> ExitCode {
             }
         },
     };
-    let what = match (&store, &a.s3) {
-        (Some(s), Some(url)) if a.read_only => format!("read-only store {url} (cache in {}), {} spans", a.dir.display(), s.span_count()),
-        (Some(s), Some(url)) => format!("store {}, uploaded to {url}, {} spans", a.dir.display(), s.span_count()),
-        (Some(s), None) => format!("store {}, {} spans", a.dir.display(), s.span_count()),
-        (None, _) if local.is_some() => format!("store {}, {} spans", a.dir.display(), local.as_ref().and_then(|l| l.spans()).unwrap_or(0)),
-        (None, _) => {
-            let own = tenants.as_ref().and_then(|t| t.settings()).map_or(String::new(), |s| format!(", {}", s.describe()));
-            format!("one store per tenant in {}, at most {} open{own}", a.dir.display(), a.max_open)
-        }
-    };
-    let auth = match (&a.auth, &keys) {
-        (_, Some(k)) => {
-            let expired = match k.expired() {
-                0 => String::new(),
-                n => format!(" ({n} expired)"),
-            };
-            format!("API keys: {}{expired} in {}", k.len(), a.keys_file.as_ref().expect("keys").display())
-        }
-        (AuthMode::TrustedHeader, _) => "no API keys: x-magpie-tenant is trusted".into(),
-        _ => "no API keys".into(),
-    };
     let scheme = if tls.is_some() { "https" } else { "http" };
-    let viewer = if a.ui { format!("Viewer: {scheme}://{}/", http.local_addr().unwrap_or(a.http)) } else { "No viewer (--no-ui).".into() };
+    let bound = [http.local_addr().unwrap_or(a.http), grpc.local_addr().unwrap_or(a.grpc)];
+    let viewer = format!("{scheme}://{}/", say::reach(bound[0]));
     if let Some(w) = demo_written {
         // The viewer address first (ANU-95).
-        let at = http.local_addr().unwrap_or(a.http);
-        eprintln!("{}", demo::banner(&format!("{scheme}://{at}/"), &format!("{scheme}://{at}"), &a.dir, w));
+        eprintln!("{}", demo::banner(&viewer, w));
     }
-    // Before the start line: a supervisor may stop the server as soon as it reads that line, and that stop must be a
+    // The start message (D-H-6): what a person needs now, and what they set. The rest is in `--help`, `--version`,
+    // `GET /v1/version`, `GET /v1/mask` and the README. Who reads it: `AGENTS.md` of this crate, "Tests".
+    let spans = |n: u64| count(n, "span");
+    let mut rows = vec![("Data", match (&store, &a.s3) {
+        (Some(s), Some(url)) if a.read_only => format!("{url} ({}; read-only, cache in {})", spans(s.span_count()), a.dir.display()),
+        (Some(s), Some(url)) => format!("{} ({}), uploaded to {url}", a.dir.display(), spans(s.span_count())),
+        (Some(s), None) => format!("{} ({})", a.dir.display(), spans(s.span_count())),
+        (None, _) if local.is_some() => format!("{} ({})", a.dir.display(), spans(local.as_ref().and_then(|l| l.spans()).unwrap_or(0))),
+        (None, _) => format!("{} (one store per tenant, at most {} open)", a.dir.display(), a.max_open),
+    })];
+    match (&a.auth, &keys) {
+        (_, Some(k)) => {
+            let file = a.keys_file.as_ref().expect("keys").display();
+            rows.push(("API keys", match (k.len(), k.expired()) {
+                (0, _) => format!("none in {file}, so every request is refused. Add one: magpie-server keygen --rights read,write --keys-file {file}"),
+                (n, 0) => format!("{n} in {file}"),
+                (n, expired) => format!("{n} ({expired} expired) in {file}"),
+            }));
+        }
+        (AuthMode::TrustedHeader, _) => rows.push(("API keys", "none: the header x-magpie-tenant is trusted (--auth trusted-header)".into())),
+        _ => {}
+    }
+    rows.extend(a.retention.map(|d| ("Retention", format!("{}; older spans are dropped", say::period(d)))));
+    rows.extend(tenants.as_ref().and_then(|t| t.settings()).map(|s| ("Tenants", s.describe())));
+    if a.prices.is_some() || a.no_builtin_prices {
+        rows.push(("Prices", book.describe()));
+    }
+    rows.extend(masked.map(|m| ("Masking", m)));
+    // Plain HTTP and no key, whatever the HTTP port has (README "Metrics").
+    rows.extend(metrics.as_ref().and_then(|l| l.local_addr().ok()).map(|m| ("Metrics", format!("http://{m}/metrics (no key)"))));
+    if bound.iter().any(|b| b.ip().is_unspecified()) {
+        rows.push(("Listens on", format!("{}, {} (0.0.0.0 or [::]: every network address of this computer)", bound[0], bound[1])));
+    }
+    rows.push(("Viewer", if a.ui { viewer } else { "off (--no-ui)".into() }));
+    // The last row: a reader that has it has the whole message, and the ports are bound.
+    rows.push(say::addresses(bound[0], bound[1], tls.is_some(), a.read_only));
+    // Before the start message: a supervisor may stop the server as soon as it reads it, and that stop must be a
     // clean one too (exit code 0, the store closed).
     let stop = StopSignal::listen();
-    // Plain HTTP and no key, whatever the HTTP port has (README "Metrics").
-    let metrics_line = metrics.as_ref().and_then(|l| l.local_addr().ok()).map_or(String::new(), |m| format!(" Metrics (no key): http://{m}/metrics"));
-    eprintln!(
-        "magpie-server: {what}; {auth}; {priced}; {masked}. OTLP/HTTP and query API on {scheme}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}). {viewer}{metrics_line}",
-        http.local_addr().unwrap_or(a.http),
-        grpc.local_addr().unwrap_or(a.grpc),
-        if tls.is_some() { " (TLS)" } else { "" },
-        genai::MAPPING_VERSION,
-        genai::SEMCONV
-    );
+    eprint!("{}", say::started(&rows));
     // ANU-104: a server that anyone on the network can read says so, loudly, with the fix.
-    let bound = [http.local_addr().unwrap_or(a.http), grpc.local_addr().unwrap_or(a.grpc)];
     if let Some(w) = auth::open_warning(&bound, keys.is_some(), matches!(a.auth, AuthMode::TrustedHeader)) {
         eprintln!("magpie-server: {w}");
     }
     if let Some(o) = &oauth {
-        // After the start line (tests read the ports from it).
         eprintln!("magpie-server: MCP browser login: agents connect to {}/mcp by its URL; logins in {} ({} now)", o.public(), o.file().display(), o.logins());
     }
     if !a.cors_origins.is_empty() {
-        // After the start line (tests read the ports from it): which pages may call the API, and how.
+        // Which pages may call the API, and how.
         let how = if keys.is_some() { "with the key their code sends" } else { "with no key: they may only read (--cors-allow-no-keys)" };
         eprintln!("magpie-server: CORS: pages of {} may call the HTTP API, {how}", a.cors_origins.join(", "));
     }

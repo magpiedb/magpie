@@ -740,6 +740,12 @@ fn the_command() {
     assert_eq!((&report["spans"], &report["files"], &report["spansInStore"], &report["format"]), (&json!(2000), &json!(2), &json!(2000), &json!("magpie")), "{report}");
     assert!(report["from"].as_i64() < report["to"].as_i64() && report["seconds"].is_number());
     assert!(err.contains("pass 1 (read)") && err.contains("pass 2 (write): 2,000 of 2,000 spans and scores written"), "{err}");
+    // For a person (D-H-4): the last line says what came in and what the store holds; a size has the unit that fits.
+    let last = err.lines().last().unwrap();
+    let traces = report["tracesInStore"].as_u64().unwrap();
+    assert!(last.starts_with("magpie-server import: imported 2,000 spans from 2 files in ") && last.ends_with(&format!(" s. The store now has 2,000 spans in {traces} traces.")), "{err}");
+    let read = err.lines().filter(|l| l.contains("pass 1 (read)")).last().unwrap();
+    assert!(read.contains(",000 lines, ") && (read.contains(" KB, ") || read.contains(" MB, ")) && !err.contains(" GB"), "{err}");
     assert_eq!(std::fs::read_dir(&tenants).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>(), ["acme"], "only the tenant's store is left in the folder");
     let ro = Store::open(tenants.join("acme"), Options { read_only: true, ..Options::default() }).unwrap();
     assert_eq!(export(&ro).0, lines);
@@ -751,7 +757,7 @@ fn the_command() {
     let (code, out, err) = run(&["--dir", store.to_str().unwrap(), "--format", "otlp", work.join("spans.ndjson").to_str().unwrap()], None);
     assert_eq!(code, Some(1), "{err}");
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["skippedLines"], 2000);
-    assert!(err.contains("nothing was imported") && err.contains("no resourceSpans"), "{err}");
+    assert!(err.contains("nothing was imported") && err.contains("no resourceSpans") && !err.contains("The store now has"), "{err}");
     // --strict: exit code 1 at the first bad line, no summary.
     let (code, out, err) = run(&["--dir", store.to_str().unwrap(), "--format", "otlp", "--strict", work.join("spans.ndjson").to_str().unwrap()], None);
     assert!(code == Some(1) && out.is_empty() && err.contains("spans.ndjson line 1: no resourceSpans"), "{code:?} {err}");

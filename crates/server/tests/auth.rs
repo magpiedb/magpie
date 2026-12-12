@@ -450,7 +450,7 @@ async fn tls_on_both_ports() {
     grpc.await.unwrap().unwrap();
     assert!(e.tenants.close_all());
     let r = https(format!("authorization: Bearer {key}\r\n")).await;
-    assert!(r.starts_with("HTTP/1.1 200") && r.ends_with(r#"{"count":1}"#), "{r}");
+    assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("{\"count\":1}\n"), "{r}");
     stop_http.send(()).unwrap();
     http.await.unwrap().unwrap();
     e.finish();

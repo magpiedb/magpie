@@ -21,7 +21,7 @@ struct Server {
     s: Option<common::Started>,
     http: u16,
     grpc: u16,
-    /// `--metrics-addr` 127.0.0.1:0, from the start line.
+    /// `--metrics-addr` 127.0.0.1:0, from the start message.
     metrics: Option<u16>,
 }
 
@@ -30,10 +30,7 @@ impl Server {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-server"));
         cmd.args(["--durability", "none", "--no-ui"]).args(args);
         let s = common::start(cmd);
-        let metrics = s.line.split_once(" Metrics (no key): http://").map(|(_, rest)| {
-            let addr = rest.split_once("/metrics").expect("the metrics address").0;
-            addr.parse::<std::net::SocketAddr>().expect("an address").port()
-        });
+        let metrics = common::metrics_port(&s.line);
         Server { http: s.http, grpc: s.grpc, metrics, s: Some(s) }
     }
 
@@ -323,7 +320,7 @@ async fn one_store_counts_writes_and_queries_by_route() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store").display().to_string();
     let s = tokio::task::spawn_blocking(move || Server::start(&["--dir", &store, "--metrics-addr", "127.0.0.1:0"])).await.unwrap();
-    let (http, grpc, mport) = (s.http, s.grpc, s.metrics.expect("the start line names the metrics address"));
+    let (http, grpc, mport) = (s.http, s.grpc, s.metrics.expect("the start message names the metrics address"));
 
     let first = tokio::task::spawn_blocking(move || scrape(http, "")).await.unwrap();
     assert_eq!(first.get("magpie_build_info", &[("version", env!("CARGO_PKG_VERSION"))]), 1.0);

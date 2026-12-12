@@ -60,12 +60,12 @@ def main():
     try:
         port = None
         for line in server.stderr:
-            m = re.search(r"OTLP/HTTP and query API on http://127\.0\.0\.1:(\d+)", line)
+            m = re.search(r"http://127\.0\.0\.1:(\d+) \(OTLP/HTTP\)", line)
             if m:
                 port = int(m.group(1))
                 break
         if port is None:
-            sys.exit("diff-example: the server stopped before its start line")
+            sys.exit("diff-example: the server stopped before its start message")
 
         def post(path, body, headers=None):
             h = {"content-type": "application/json", **(headers or {})}

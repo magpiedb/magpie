@@ -97,10 +97,20 @@ async fn deletes_need_the_write_right_stay_in_the_tenant_and_answer_after_the_co
         assert_eq!((status, &r["error"]), (StatusCode::FORBIDDEN, &json!("this API key may not write")), "{path}");
     }
     // Refused with a reason: a filter with no condition, an empty id, a field that is not one of the four, no body.
-    for (body, why) in [(json!({"filter": {}}), "no condition"), (json!({"userId": ""}), "empty"), (json!({"user": "ann"}), "an unknown name, expected one of `userId`"), (Value::Null, "bad request body")] {
+    for (body, why) in [(json!({"filter": {}}), "no condition"), (json!({"userId": ""}), "empty"), (json!({"user": "ann"}), "an unknown name, expected one of `userId`")] {
         let (status, r) = post(app, Some(&acme), "/v1/traces/delete", body.clone()).await;
         assert!(status == StatusCode::BAD_REQUEST && r["error"].as_str().unwrap().contains(why), "{body}: {status} {r}");
     }
+    // A body that does not say which traces names the four fields (D-H-3), and quotes nothing of the request.
+    let which = "bad request body: say which traces to delete, with one of the fields userId, sessionId, traceIds or filter: {\"sessionId\": \"chat-1\"}";
+    for body in [json!({}), Value::Null, json!([]), json!("userId"), json!({"userId": "ann", "sessionId": "s1"})] {
+        let (status, r) = post(app, Some(&acme), "/v1/traces/delete", body.clone()).await;
+        assert_eq!((status, r["error"].as_str().unwrap()), (StatusCode::BAD_REQUEST, which), "{body}");
+    }
+    // Not JSON: the place.
+    let typed = || Request::post("/v1/traces/delete").header("content-type", "application/json");
+    let (status, r) = call(app, Some(&acme), typed(), Body::from("{\"userId\": ")).await;
+    assert!(status == StatusCode::BAD_REQUEST && r["error"].as_str().unwrap().contains("at line 1 column 11"), "{status} {r}");
 
     // A user. The answer comes after the commit: the spans above were never committed by this test, and right
     // after the answer the queries show them, without ann's.

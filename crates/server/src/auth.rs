@@ -13,10 +13,11 @@
 //! moment the key is refused with a message that says it expired (ANU-104). A date alone is 00:00 UTC of that day.
 //! A line with no `expires` never expires, as before. Blank lines and lines that start with `#` are skipped. The file holds only the SHA-256 of each key: a copy of the
 //! file lets nobody in. A plain hash is enough because keys are 32 random bytes, not passwords a person picks.
-//! `magpie-server keygen` makes a key and prints its line. The server reads the file again every few seconds.
+//! `magpie-server keygen` makes a key and prints its line, or puts the line into the file (`--keys-file`, `add_line`).
+//! The server reads the file again every few seconds.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
 use axum::extract::{MatchedPath, Request, State};
@@ -366,7 +367,7 @@ pub fn open_warning(addrs: &[std::net::SocketAddr], keys: bool, trusted_header: 
     }
     let who = if trusted_header { "no API keys, and x-magpie-tenant is trusted" } else { "no API keys" };
     Some(format!(
-        "WARNING: {who}, and the server listens on {} (not only this computer): anyone who can reach it can read every prompt and write traces. Fix: start with --auth keys --keys-file keys.jsonl (`magpie-server keygen --rights read,write >> keys.jsonl` makes a key), or listen on 127.0.0.1 behind a proxy that authenticates.",
+        "WARNING: {who}, and the server listens on {} (not only this computer): anyone who can reach it can read every prompt and write traces. Fix: start with --auth keys --keys-file keys.jsonl (`magpie-server keygen --rights read,write --keys-file keys.jsonl` makes a key), or listen on 127.0.0.1 behind a proxy that authenticates.",
         open.join(" and ")
     ))
 }
@@ -536,6 +537,84 @@ pub fn new_key_until(tenant: &str, rights: &str, expires: Option<&str>) -> Resul
     let end = expires.map_or(String::new(), |e| format!(r#", "expires": "{e}""#));
     let line = format!(r#"{{"tenant": "{tenant}", "rights": [{rights}], "sha256": "{}"{end}}}"#, sha256_hex(&key));
     Ok((key, line))
+}
+
+/// Puts `line` (of `new_key_until`) at the end of the key file at `path` (`keygen --keys-file`, D-H-2), which is made
+/// with mode 0600 when it is not there. Every byte of the file stays (keys, comments), and so do its mode and its
+/// owner: a server that runs as another user must still read it. A file that is not a key file is refused and stays as
+/// it is. A crash leaves the old file or the new one, never a part: a temporary file next to it, synced, renamed.
+pub fn add_line(path: &Path, line: &str) -> Result<(), String> {
+    let at = |what: &str, e: &dyn std::fmt::Display| format!("{what} {}: {e}", path.display());
+    // The file behind a link: a rename over the link would leave the server with the old file.
+    let target = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err() => path.to_owned(),
+        Err(e) => return Err(at("cannot read", &e)),
+    };
+    let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let folder = std::fs::File::open(dir).map_err(|e| format!("cannot open the folder {}: {e}", dir.display()))?;
+    // Two keygens at the same moment: the second one reads what the first one wrote. The lock is on the folder, as the
+    // file itself is replaced. A file system with no locks: no lock, and only then two at once can lose a key.
+    let _ = crate::oauth_book::flock(&folder);
+    let old = match std::fs::metadata(&target) {
+        Ok(m) if !m.is_file() => return Err(at("not a key file", &"it is not a file")),
+        Ok(m) => Some(m),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(at("cannot read", &e)),
+    };
+    let mut text = if old.is_some() { std::fs::read(&target).map_err(|e| at("cannot read", &e))? } else { Vec::new() };
+    parse(&text, false).map_err(|e| format!("{} is not a key file of magpie-server, so nothing was changed: {e}", path.display()))?;
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
+    }
+    text.extend_from_slice(line.as_bytes());
+    text.push(b'\n');
+    parse(&text, false).map_err(|e| at("cannot add the key to", &e))?;
+    let tmp = dir.join(format!(".{}.{}.tmp", target.file_name().and_then(|n| n.to_str()).unwrap_or("keys"), std::process::id()));
+    let written = replace(&tmp, &target, &text, old.as_ref());
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map_err(|e| at("cannot write", &e))?;
+    // The rename survives a crash of the machine only when the folder is synced too. The key is in the file by now, so
+    // a file system that cannot sync a folder is no error.
+    let _ = folder.sync_all();
+    Ok(())
+}
+
+/// `text` as the new content of `target`, through `tmp`; mode and owner of `old`, or 0600 for a new file.
+fn replace(tmp: &Path, target: &Path, text: &[u8], old: Option<&std::fs::Metadata>) -> std::io::Result<()> {
+    use std::io::Write;
+    // A left-over of a run that was killed. Then a file of our own only: never through a link that another user of a
+    // shared folder put there.
+    let _ = std::fs::remove_file(tmp);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let mut f = open.open(tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{fchown, MetadataExt, PermissionsExt};
+        let mode = match old {
+            Some(old) => {
+                let new = f.metadata()?;
+                if (new.uid(), new.gid()) != (old.uid(), old.gid()) {
+                    // The owner first: it clears no bit that the mode sets after it.
+                    fchown(&f, Some(old.uid()), Some(old.gid())).map_err(|e| std::io::Error::new(e.kind(), format!("cannot keep the owner of the file ({e}): run keygen as that user")))?;
+                }
+                old.mode() & 0o7777
+            }
+            None => 0o600,
+        };
+        f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = old;
+    f.write_all(text)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(tmp, target)
 }
 
 pub(crate) fn sha256_hex(key: &str) -> String {

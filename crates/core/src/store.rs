@@ -141,6 +141,11 @@ pub struct Options {
     /// minutes after it got too old, plus the time the drop takes, while the store is open. A drop commits (also
     /// with `commit_interval: None`). None: keep everything.
     pub retention: Option<Duration>,
+    /// Tells the caller about each drop of `retention` that removed a span: nobody calls for such a drop, so nobody
+    /// gets its report. Called after the commit of the drop, on the writer thread of the store: every write waits
+    /// behind it, so it must be quick, and it must not call the store. A panic in it is caught and changes nothing.
+    /// Not called for a drop that an open applies again from the write log (the machine stopped in the middle of it).
+    pub on_retention_drop: Option<OnRetentionDrop>,
     /// A price table (prices.rs). With one, `write` and `upsert` compute the cost of a span that has a model of
     /// the table and tokens and comes with no cost, and store it with the span (`cost_computed`). A change of the
     /// table changes the cost of new spans only. None: a span has the cost it comes with, or none.
@@ -198,6 +203,7 @@ pub struct Options {
     pub upgrade: Upgrade,
 }
 
+// (A panic of `on_retention_drop` is caught on the writer thread, after the drop is done.)
 // `Options` was `UnwindSafe` and `RefUnwindSafe` before it held a sink, and callers depend on it (`catch_unwind`
 // around `Store::open`, bench/tenants). A `dyn LogSink` is neither, by itself. The store never lets a panic of the
 // sink cross into its own state: a panic of `keep` is caught on the thread of the sink, and the store fails (sink.rs);
@@ -224,6 +230,7 @@ impl Default for Options {
             trace_cache_spans: 500_000,
             read_only: false,
             retention: None,
+            on_retention_drop: None,
             prices: None,
             mask: None,
             pieces: testing::pieces_default(),
@@ -679,6 +686,22 @@ struct Undo {
 /// The cutoff of a retention now: the whole hour at or before `now - keep` (`Options::retention`).
 fn too_old(keep: Duration) -> i64 {
     whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX)))
+}
+
+/// What `Options::on_retention_drop` calls.
+#[derive(Clone)]
+pub struct OnRetentionDrop(Arc<dyn Fn(&DropReport) + Send + Sync>);
+
+impl OnRetentionDrop {
+    pub fn new(f: impl Fn(&DropReport) + Send + Sync + 'static) -> OnRetentionDrop {
+        OnRetentionDrop(Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for OnRetentionDrop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnRetentionDrop")
+    }
 }
 
 /// What `Store::drop_before` did.
@@ -3741,7 +3764,12 @@ impl Writer {
                     deadline = None; // it committed what was waiting
                     if let Some(ack) = ack {
                         shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
-                    let _ = ack.send(res);
+                        let _ = ack.send(res);
+                    } else if let (Some(tell), Ok(report)) = (&self.opts.on_retention_drop, &res) {
+                        // The retention timer: nobody waits for an answer.
+                        if report.spans_dropped > 0 {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (tell.0)(report)));
+                        }
                     }
                 }
                 Some(Msg::Delete { seq, what, ack }) => {
@@ -4999,7 +5027,7 @@ impl Store {
         }
         // No timer may write: not the retention (a drop is a record and a commit), not the commit timer.
         // And no log sink: this store appends nothing, and its next record number is not the one of the next open.
-        let opts = Options { read_only: false, retention: None, commit_interval: None, log_sink: None, ..opts.clone() };
+        let opts = Options { read_only: false, retention: None, on_retention_drop: None, commit_interval: None, log_sink: None, ..opts.clone() };
         // The store is dropped at once: nothing is dirty, so its end commits nothing (`Writer::run`), and no caller
         // ever has it. (A write to it would get a number after the records of the log that were not applied.)
         Store::open_how(path, opts, false).map(drop)

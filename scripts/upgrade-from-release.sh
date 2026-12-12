@@ -62,7 +62,8 @@ start() {
   pid=$!
   local i=0 port=
   while [ -z "$port" ]; do
-    port=$(sed -n 's/.*OTLP\/HTTP and query API on http:\/\/127\.0\.0\.1:\([0-9][0-9]*\),.*/\1/p' "$log")
+    # The start message of this build, or the start line of 0.1.0.
+    port=$(sed -En 's!.*http://127\.0\.0\.1:([0-9]+)( \(OTLP/HTTP\)|, OTLP/gRPC).*!\1!p' "$log")
     [ -n "$port" ] && break
     kill -0 "$pid" 2> /dev/null || { cat "$log" >&2; fail "$bin stopped at its start"; }
     i=$((i + 1))

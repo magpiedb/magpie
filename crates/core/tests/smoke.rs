@@ -1202,7 +1202,8 @@ fn crash_between_the_two_commits_of_a_drop() -> Result<()> {
     Ok(())
 }
 
-/// `Options::retention`: the writer drops old spans when the store opens and then on a timer.
+/// `Options::retention`: the writer drops old spans when the store opens and then on a timer, and tells
+/// `Options::on_retention_drop` about each drop that removed a span (a panic in it changes nothing).
 #[test]
 fn retention_drops_on_a_timer() -> Result<()> {
     let d = dir("retention-timer");
@@ -1214,7 +1215,15 @@ fn retention_drops_on_a_timer() -> Result<()> {
     st.close()?;
     // Other tests in this process have no retention: the period is theirs to ignore.
     testing::RETENTION_PERIOD_MS.store(50, std::sync::atomic::Ordering::Relaxed);
-    let st = Store::open(&d, Options { commit_interval: None, retention: Some(std::time::Duration::from_millis(2 * HOUR as u64)), ..Default::default() })?;
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tell = {
+        let told = told.clone();
+        OnRetentionDrop::new(move |r: &DropReport| {
+            told.lock().unwrap().push(r.clone());
+            panic!("a caller that panics");
+        })
+    };
+    let st = Store::open(&d, Options { commit_interval: None, retention: Some(std::time::Duration::from_millis(2 * HOUR as u64)), on_retention_drop: Some(tell), ..Default::default() })?;
     let wait_for = |spans: u64, what: &str| {
         let t = std::time::Instant::now();
         while st.span_count() != spans {
@@ -1229,7 +1238,15 @@ fn retention_drops_on_a_timer() -> Result<()> {
     st.commit()?;
     wait_for(2, "the drop on the timer");
     assert_eq!((st.trace_count(), st.get_trace("late")?.len(), st.get_trace("late2")?.len()), (2, 0, 1));
+    // Many rounds with nothing to drop, and a drop that a caller asked for (it gets the report itself): no call.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    st.write(vec![span("late3", "r", None, "agent_run", fresh - HOUR, "x")])?;
+    assert_eq!(st.drop_before(fresh)?.spans_dropped, 1);
     st.close()?;
+    let told = told.lock().unwrap();
+    let seen: Vec<_> = told.iter().map(|r| (r.spans_dropped, r.traces_dropped, r.traces_cut)).collect();
+    assert_eq!(seen, [(2, 1, 1), (1, 1, 0)], "{told:?}");
+    assert!(told.iter().all(|r| r.cutoff % HOUR == 0 && r.cutoff > old && r.cutoff <= now - 2 * HOUR), "{told:?}");
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }

@@ -142,19 +142,22 @@ fn start_env(bin: &Path, args: &[String], env: &[(&str, String)], log: &Path, wa
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
-        let mut sent = false;
+        // All lines up to the one with the ports: the start message has its span count in an earlier row.
+        let mut text = Some(String::new());
         for line in BufReader::new(err).lines().map_while(Result::ok) {
             let _ = writeln!(file, "{line}");
-            if !sent && ports(&line).is_some() {
-                sent = true;
-                let _ = tx.send(line);
+            if let Some(t) = &mut text {
+                *t += &format!("{line}\n");
+                if ports(&line).is_some() {
+                    let _ = tx.send(text.take().expect("some"));
+                }
             }
         }
     });
     let started = Instant::now();
     match rx.recv_timeout(wait) {
         Ok(line) => {
-            let (http, grpc) = ports(&line).expect("ports");
+            let (http, grpc) = line.lines().find_map(ports).expect("ports");
             Ok(Server { child, pid, http, grpc, start_line: line, started, args: all, log: log.to_path_buf() })
         }
         Err(_) => {

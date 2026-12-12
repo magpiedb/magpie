@@ -30,10 +30,9 @@ impl Server {
         self.0.as_ref().expect("running")
     }
 
-    /// `--metrics-addr` 127.0.0.1:0, from the start line.
+    /// `--metrics-addr` 127.0.0.1:0, from the start message.
     fn metrics(&self) -> u16 {
-        let rest = self.started().line.split_once(" Metrics (no key): http://").expect("--metrics-addr").1;
-        rest.split_once("/metrics").unwrap().0.parse::<std::net::SocketAddr>().unwrap().port()
+        common::metrics_port(&self.started().line).expect("--metrics-addr")
     }
 
     /// Stops it (SIGINT): was the exit clean, and all it wrote to stderr.
@@ -266,4 +265,41 @@ fn each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_
     let bad = lines("The settings from before stay in use");
     assert_eq!(bad.len(), 1, "a bad file is one line: {log}");
     assert!(bad[0].contains("settings.json") && bad[0].contains("is not a time span"), "{log}");
+    // One line for each drop that removed a span (D-H-5), and none for the many looks that dropped nothing.
+    let drops = lines("retention of tenant ");
+    for (id, what) in [("short", "dropped 2 spans"), ("plain", "dropped 1 span "), ("forever", "dropped 1 span "), ("later", "dropped 2 spans")] {
+        assert_eq!(drops.iter().filter(|l| l.contains(&format!("retention of tenant \"{id}\": {what}"))).count(), 1, "{id}: {log}");
+    }
+    assert_eq!(drops.len(), 4, "{log}");
+}
+
+/// The server with one store says in its log what the retention dropped: one line for a drop, how much and up to
+/// which time. A start with nothing to drop has no such line.
+#[test]
+fn the_log_says_what_the_retention_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    old_tenant(dir.path(), "store");
+    let store = dir.path().join("store").display().to_string();
+    for lines in [1, 0] {
+        let s = Server::start(&["--dir", &store, "--retention", "24h"]);
+        assert_eq!(common::row(&s.started().line, "Retention"), Some("1 day; older spans are dropped"), "{}", s.started().line);
+        let t = Instant::now();
+        while !request(s.started().http, "GET", "/v1/storage", "").1.contains("\"spans\":2,") {
+            assert!(t.elapsed() < Duration::from_secs(60), "the old span stays");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let before = now_ms();
+        let (clean, log) = s.stop();
+        assert!(clean, "{log}");
+        let said: Vec<&str> = log.lines().filter(|l| l.contains("retention")).collect();
+        assert_eq!(said.len(), lines, "{log}");
+        if let Some(line) = said.first() {
+            // The cutoff is a whole hour, at most one hour before `now - 24 h`.
+            let at = line.strip_prefix("magpie-server: retention: dropped 1 span that started before ").unwrap_or_else(|| panic!("{line}"));
+            let (time, rest) = at.split_once(' ').unwrap();
+            assert_eq!(rest, "(1 trace went whole).");
+            let cutoff = magpie_server::auth::parse_end(time).unwrap();
+            assert!(cutoff % HOUR == 0 && before - 24 * HOUR - cutoff < HOUR + 60_000 && cutoff <= before - 24 * HOUR, "{time}");
+        }
+    }
 }

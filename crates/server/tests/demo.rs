@@ -73,7 +73,7 @@ fn the_demo_shows_sample_runs_in_the_viewer_and_a_search_finds_them() {
     let run = Running(common::start(cmd));
     let port = run.0.http;
     let store = data_dir(home.path()).join("demo");
-    assert!(run.0.line.contains(&format!("store {}", store.display())), "the default demo folder: {}", run.0.line);
+    assert!(common::row(&run.0.line, "Data").unwrap().starts_with(&format!("{} (", store.display())), "the default demo folder: {}", run.0.line);
 
     // The viewer page.
     let (code, page) = request(port, "GET", "/", "");
@@ -99,10 +99,10 @@ fn the_demo_shows_sample_runs_in_the_viewer_and_a_search_finds_them() {
     }
     assert!(scored("helpfulness") >= 10 && scored("task_success") == 2, "{} {}", scored("helpfulness"), scored("task_success"));
 
-    // The viewer address comes first, before the start line of the server.
+    // The viewer address comes first, before the start message of the server.
     let err = run.stop();
     let viewer = format!("Magpie demo: open http://127.0.0.1:{port}/ in your browser.");
-    let (at_viewer, at_start) = (err.find(&viewer).unwrap_or_else(|| panic!("{err}")), err.find("magpie-server: store ").unwrap());
+    let (at_viewer, at_start) = (err.find(&viewer).unwrap_or_else(|| panic!("{err}")), err.find(" is running. Stop it with Ctrl-C.").unwrap());
     assert!(at_viewer < at_start, "{err}");
     assert!(err.contains(&format!("{traces} sample agent runs")), "{err}");
 
@@ -134,7 +134,7 @@ fn the_server_with_no_dir_uses_the_data_folder_of_the_user() {
     as_user(&mut cmd, home.path());
     let run = Running(common::start(cmd));
     let store = data_dir(home.path()).join("traces");
-    assert!(run.0.line.contains(&format!("store {}, 0 spans", store.display())), "{}", run.0.line);
+    assert_eq!(common::row(&run.0.line, "Data"), Some(format!("{} (0 spans)", store.display()).as_str()), "{}", run.0.line);
     run.stop();
     assert!(store.join("store.json").is_file(), "the store is in {}", store.display());
     assert_eq!(std::fs::read_dir(cwd.path()).unwrap().count(), 0, "nothing where the server started");

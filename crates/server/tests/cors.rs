@@ -207,7 +207,7 @@ async fn only_reads(s: &Setup, app: axum::Router) {
     }
     // Nothing was written or deleted.
     let (status, _, body) = send(&app, "GET", "/v1/traces/t1/scores", &page, "").await;
-    assert_eq!((status, body.as_str()), (StatusCode::OK, r#"{"scores":[]}"#));
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "{\"scores\":[]}\n"));
     assert_eq!(s.store.trace_count(), 1);
 }
 

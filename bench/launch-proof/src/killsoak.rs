@@ -42,9 +42,14 @@ pub fn durability(server_args: &[String]) -> String {
     d
 }
 
-/// The span count in the server's start line: "magpie-server: store <dir>, N spans; ...".
-pub fn start_line_spans(line: &str) -> Option<u64> {
-    line.split_once(" spans; ")?.0.rsplit_once(", ")?.1.parse().ok()
+/// The span count in the server's start message: the row "  Data  <dir> (1,234 spans)", or in the start line of 0.1.0:
+/// "magpie-server: store <dir>, N spans; ...".
+pub fn start_line_spans(text: &str) -> Option<u64> {
+    let n = match text.lines().find(|l| l.starts_with("  Data ")) {
+        Some(row) => row.rsplit_once(" span")?.0.rsplit_once('(')?.1.replace(',', ""),
+        None => text.split_once(" spans; ")?.0.rsplit_once(", ")?.1.to_string(),
+    };
+    n.parse().ok()
 }
 
 /// A kill time in [min, max] seconds, in ms steps.
@@ -373,6 +378,10 @@ mod tests {
         assert_eq!(start_line_spans(l), Some(1234));
         assert_eq!(start_line_spans("magpie-server: store /x, 0 spans; no API keys"), Some(0));
         assert_eq!(start_line_spans("magpie-server: one store per tenant in /x, at most 5 open; no"), None);
+        let new = |data: &str| format!("magpie-server 0.2.0 is running. Stop it with Ctrl-C.\n  Data         {data}\n  Viewer       off (--no-ui)\n");
+        assert_eq!(start_line_spans(&new("/a (b)/store (1,234 spans)")), Some(1234));
+        assert_eq!(start_line_spans(&new("/x (1 span), uploaded to s3://b/p")), Some(1));
+        assert_eq!(start_line_spans(&new("/x (one store per tenant, at most 5 open)")), None);
     }
 
     #[test]

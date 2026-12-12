@@ -77,7 +77,7 @@ let log = '';
 const base = await new Promise((ok, no) => {
   server.stderr.on('data', (d) => {
     log += d;
-    const m = /OTLP\/HTTP and query API on (http:\/\/127\.0\.0\.1:\d+)/.exec(log);
+    const m = /(http:\/\/127\.0\.0\.1:\d+) \(OTLP\/HTTP\)/.exec(log);
     if (m) ok(m[1]);
   });
   server.on('exit', (code) => no(new Error(`the server ended (${code}): ${log}`)));

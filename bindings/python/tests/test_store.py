@@ -166,7 +166,7 @@ class StoreTest(unittest.TestCase):
             r = s.delete_traces({"filter": {"or": [{"hasError": True}, {"anySpan": [{"text": {"words": "lookup"}}]}]}})
             self.assertEqual((r["tracesDeleted"], r["spansDeleted"]), (1, 2))
             self.assertEqual((s.span_count(), s.trace_count()), (1, 1))
-            for bad, why in (({"filter": {}}, "no condition"), ({"userId": ""}, "empty"), ({"user": "u1"}, "delete_traces: unknown variant `user`"), ({"filter": {"usrId": "u1"}}, "unknown field `usrId`")):
+            for bad, why in (({"filter": {}}, "no condition"), ({"userId": ""}, "empty"), ({}, "delete_traces: say which traces to delete, with one of the fields userId, sessionId, traceIds or filter"), ({"user": "u1"}, "delete_traces: unknown variant `user`"), ({"filter": {"usrId": "u1"}}, "unknown field `usrId`")):
                 with self.assertRaisesRegex(MagpieError, why):
                     s.delete_traces(bad)
         with Store.open(d, read_only=True) as ro:

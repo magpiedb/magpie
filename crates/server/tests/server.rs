@@ -429,7 +429,7 @@ async fn a_reserved_json_key_is_a_plain_key() {
     assert!(text.contains(r#""$serde_json::private::RawValue":"1""#), "the attribute is not in the answer as it came: {text}");
     assert!(text.contains(r#""$serde_json::private::RawValue":"{\"a\":1}""#), "the attribute of the event is not in the answer as it came (are the events there at all?): {text}");
     let (_, _, body) = e.call(Request::post("/v1/count").header("content-type", "application/json").body(Body::from(r#"{"filter":{"attributes":{"$serde_json::private::RawValue":"1"}}}"#)).unwrap()).await;
-    assert_eq!(String::from_utf8(body).unwrap(), r#"{"count":1}"#);
+    assert_eq!(String::from_utf8(body).unwrap().trim_end(), r#"{"count":1}"#);
     e.finish();
 }
 
@@ -453,7 +453,7 @@ async fn a_score_whose_value_is_an_object_is_refused() {
     }
     // A score as it must be is taken, and `at` may be left out or null.
     let (status, _, answer) = e.call(post(r#"{"scores":[{"traceId":"t","name":"quality","value":0.5,"at":1},{"traceId":"t","name":"later","value":1},{"traceId":"t","name":"null","value":1,"at":null}]}"#)).await;
-    assert_eq!((status, String::from_utf8_lossy(&answer).to_string()), (StatusCode::OK, r#"{"written":3}"#.to_string()));
+    assert_eq!((status, String::from_utf8_lossy(&answer).trim_end()), (StatusCode::OK, r#"{"written":3}"#));
     e.store.commit().unwrap();
     assert_eq!(e.store.get_scores("t").unwrap().len(), 3, "a refused score was stored");
     e.finish();
@@ -748,5 +748,54 @@ async fn the_text_of_agent_frameworks_is_found() {
     assert_eq!(found("fw-test2", "zorblax").await, [step, step, chat, chat, agent, generation, compat, compat, files, files]);
     assert_eq!(found("fw-test2", "frobnitz").await, [step, chat, agent, "model_chunk parcel-agent", generation]);
     assert_eq!(found("fw-test2", "quaxle").await, ["execute_tool lookupPart", compat, files]);
+    e.finish();
+}
+
+/// Every JSON answer of the query API ends with one newline (D-H-1), an error too, so that the prompt of a terminal
+/// does not stand behind the answer of curl. `Content-Length` counts it, also for HEAD. The answers of a protocol
+/// (OTLP) stay as they were, and `/healthz` had its newline.
+#[tokio::test]
+async fn a_json_answer_ends_with_a_newline() {
+    let e = env("newline", 4 << 20);
+    assert_eq!(e.otlp(request(agent_run(1)).encode_to_vec(), "application/x-protobuf", false).await.0, StatusCode::OK);
+    e.store.commit().unwrap();
+    let trace = format!("/v1/traces/{}", hexid(1, 16));
+    let long = format!("/v1/traces/{}/spans/{}", hexid(1, 16), hexid(9, 8));
+    for (method, path, body, status) in [
+        ("GET", "/v1/version", "", 200),
+        ("GET", "/v1/storage", "", 200),
+        ("GET", "/v1/openapi.json", "", 200),
+        ("GET", trace.as_str(), "", 200),
+        ("HEAD", "/v1/version", "", 200),
+        ("HEAD", trace.as_str(), "", 200),
+        ("POST", "/v1/count", "{}", 200),
+        ("POST", "/v1/search", r#"{"q": "refund"}"#, 200),
+        ("POST", "/v1/traces/delete", r#"{"traceIds": ["nothing"]}"#, 200),
+        ("POST", "/v1/search", r#"{"nope": 1}"#, 400),
+        ("GET", long.as_str(), "", 404),
+    ] {
+        let req = Request::builder().method(method).uri(path).header("content-type", "application/json").body(Body::from(body)).unwrap();
+        let resp = e.app.clone().oneshot(req).await.unwrap();
+        let place = format!("{method} {path} {body}");
+        assert_eq!(resp.status().as_u16(), status, "{place}");
+        assert_eq!(resp.headers()["content-type"], "application/json", "{place}");
+        let said: usize = resp.headers()["content-length"].to_str().unwrap().parse().unwrap();
+        let got = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        if method == "HEAD" {
+            assert!(got.is_empty() && said > 2, "{place}: {said}");
+            continue;
+        }
+        assert_eq!(said, got.len(), "{place}");
+        assert!(got.ends_with(b"}\n") && !got.ends_with(b"\n\n"), "{place}: {}", String::from_utf8_lossy(&got));
+        serde_json::from_slice::<Value>(&got).unwrap();
+    }
+    // No content type: 415, an error of the API too.
+    let (status, _, body) = e.call(Request::post("/v1/traces/delete").body(Body::from("{}")).unwrap()).await;
+    assert!(status == StatusCode::UNSUPPORTED_MEDIA_TYPE && body.ends_with(b"}\n"), "{status} {body:?}");
+    // Not these.
+    assert_eq!(e.otlp(b"{}".to_vec(), "application/json", false).await.2, b"{}");
+    let (status, _, body) = e.otlp(b"no".to_vec(), "application/json", false).await;
+    assert!(status == StatusCode::BAD_REQUEST && body.ends_with(b"}"), "{status} {body:?}");
+    assert_eq!(e.call(Request::get("/healthz").body(Body::empty()).unwrap()).await.2, b"ok\n");
     e.finish();
 }

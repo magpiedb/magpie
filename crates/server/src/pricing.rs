@@ -106,14 +106,14 @@ impl Book {
         self.table.read().unwrap().clone()
     }
 
-    /// What the start line says.
+    /// What the start message says.
     pub fn describe(&self) -> String {
-        let n = self.table().len();
+        let n = crate::say::count(self.table().len() as u64, "model");
         match (&self.file, self.builtin) {
-            (None, true) => format!("price table: {n} models (the table in the box)"),
-            (Some(f), true) => format!("price table: {n} models (the table in the box and {}, read again when it changes)", f.display()),
-            (Some(f), false) => format!("price table: {n} models ({}, read again when it changes)", f.display()),
-            (None, false) => "no price table".into(),
+            (None, true) => format!("{n} (the table in the box)"),
+            (Some(f), true) => format!("{n} (the table in the box and {}, read again when it changes)", f.display()),
+            (Some(f), false) => format!("{n} ({}, read again when it changes)", f.display()),
+            (None, false) => "no price table: only the cost that a span brings".into(),
         }
     }
 

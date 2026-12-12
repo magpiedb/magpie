@@ -16,22 +16,26 @@ pub struct Server {
     pub pid: i32,
     pub http: u16,
     pub grpc: u16,
+    /// What the server wrote up to and with its ports: the start message (0.1.0: the start line).
     pub start_line: String,
     pub started: Instant,
     pub args: Vec<String>,
     pub log: PathBuf,
 }
 
-/// The ports in the server's start line: "... OTLP/HTTP and query API on http://IP:PORT, OTLP/gRPC on IP:PORT ...".
+/// The ports in the server's start message: "  Send traces  http://IP:PORT (OTLP/HTTP), IP:PORT (OTLP/gRPC)", or in the
+/// start line of 0.1.0: "... OTLP/HTTP and query API on http://IP:PORT, OTLP/gRPC on IP:PORT ...".
 pub fn ports(line: &str) -> Option<(u16, u16)> {
     // "127.0.0.1:53211, ..." or "127.0.0.1:53212. GenAI ...": the digits after the last ':' of the first word
     let port = |s: &str| -> Option<u16> {
         let word = s.split([' ', ',']).next()?;
         word.rsplit_once(':')?.1.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
     };
-    let http = line.split_once("OTLP/HTTP and query API on ")?.1.split_once("://")?.1;
-    let grpc = line.split_once("OTLP/gRPC on ")?.1;
-    Some((port(http)?, port(grpc)?))
+    let (http, grpc) = match line.split_once(" (OTLP/gRPC") {
+        Some((addresses, _)) => (addresses, addresses.rsplit(' ').next()?),
+        None => (line.split_once("OTLP/HTTP and query API on ")?.1, line.split_once("OTLP/gRPC on ")?.1),
+    };
+    Some((port(http.split_once("://")?.1)?, port(grpc)?))
 }
 
 /// `magpie-server --version`, for the result file.
@@ -54,19 +58,22 @@ impl Server {
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
         let (tx, rx) = mpsc::channel::<String>();
         std::thread::spawn(move || {
-            let mut sent = false;
+            // All lines up to the one with the ports: the start message has its span count in an earlier row.
+            let mut text = Some(String::new());
             for line in BufReader::new(err).lines().map_while(Result::ok) {
                 let _ = writeln!(file, "{line}");
-                if !sent && ports(&line).is_some() {
-                    sent = true;
-                    let _ = tx.send(line);
+                if let Some(t) = &mut text {
+                    *t += &format!("{line}\n");
+                    if ports(&line).is_some() {
+                        let _ = tx.send(text.take().expect("some"));
+                    }
                 }
             }
         });
         let started = Instant::now();
         match rx.recv_timeout(wait) {
             Ok(line) => {
-                let (http, grpc) = ports(&line).expect("ports");
+                let (http, grpc) = line.lines().find_map(ports).expect("ports");
                 Ok(Server { child, pid, http, grpc, start_line: line, started, args: all, log: log.to_path_buf() })
             }
             Err(_) => {
@@ -217,5 +224,8 @@ mod tests {
         assert_eq!(ports(l), Some((53211, 53212)));
         let t = "magpie-server: x. OTLP/HTTP and query API on https://127.0.0.1:1, OTLP/gRPC on 127.0.0.1:2 (TLS). GenAI";
         assert_eq!(ports(t), Some((1, 2)));
+        assert_eq!(ports("  Send traces  http://127.0.0.1:53211 (OTLP/HTTP), 127.0.0.1:53212 (OTLP/gRPC)"), Some((53211, 53212)));
+        assert_eq!(ports("  Send traces  https://localhost:1 (OTLP/HTTP), localhost:2 (OTLP/gRPC, TLS)"), Some((1, 2)));
+        assert_eq!(ports("  Viewer       http://127.0.0.1:53211/"), None);
     }
 }

@@ -52,7 +52,7 @@ function start(args) {
   return new Promise((resolve, reject) => {
     server.stderr.on('data', (d) => {
       log += d;
-      const m = log.match(/OTLP\/HTTP and query API on (http:\/\/[\d.]+:\d+)/);
+      const m = log.match(/(http:\/\/[\d.]+:\d+) \(OTLP\/HTTP\)/);
       if (m) resolve(m[1]);
     });
     server.on('exit', (code) => reject(new Error(`server ended (${code}):\n${log}`)));
