@@ -260,9 +260,14 @@ fn a_delete_keeps_its_place_among_the_writes() {
     let fill = |st: &Store| st.write(spans(1000, 40)).map(drop).unwrap(); // more than a group
     type Case = (&'static str, fn(&Store, &dyn Fn(&Store), &dyn Fn(&Store, &str, &str, &str) -> Result<()>), (u64, u64));
     // (the end: how many spans hold "start", how many "end")
-    let cases: [Case; 7] = [
+    let cases: [Case; 8] = [
         ("a version in a group at a worker", |st, fill, one| { one(st, "a", "1", "start").unwrap(); fill(st); one(st, "a", "1", "end").unwrap(); }, (0, 1)),
         ("a version in the same group", |st, _, one| { one(st, "a", "1", "start").unwrap(); one(st, "a", "1", "end").unwrap(); }, (0, 1)),
+        ("three versions in the same group", |st, _, one| {
+            for text in ["start", "start", "end"] {
+                one(st, "a", "1", text).unwrap();
+            }
+        }, (0, 1)),
         ("two copies in two groups", |st, fill, one| {
             st.write(vec![span("a", "1", 1, "start")]).unwrap();
             fill(st);
@@ -310,6 +315,23 @@ fn a_delete_keeps_its_place_among_the_writes() {
             st.close().unwrap();
         }
     }
+}
+
+/// A delete reaches a group before it that is not in the index yet, also when a merge starts in between: Tantivy gives a
+/// segment that is added after a delete that delete too, but only until a merge (or a commit) has read it.
+#[test]
+fn a_delete_waits_for_the_groups_before_it_while_merges_run() {
+    let dir = Dir::new("merging");
+    // Each write is a group, and one of three takes 5 ms: merges run from 64 segments on.
+    let st = open(&dir.0, manual(), BulkLimits { slow_ms: 5, ..groups_of(1) });
+    for k in 0..800 {
+        st.write(vec![span(&format!("t{}", k / 10), &format!("s{k}"), 1, "start")]).unwrap();
+        st.upsert(vec![span(&format!("t{}", k / 10), &format!("s{k}"), 1, "end")]).unwrap();
+    }
+    st.commit().unwrap();
+    assert!(segments(&st) < 400, "no merge ran: {} segments", segments(&st));
+    assert_eq!((st.span_count(), found(&st, "start"), found(&st, "end")), (800, 0, 800));
+    st.close().unwrap();
 }
 
 /// Copies a store folder as it is now (a hard stop of the process), without the lock files.
@@ -527,12 +549,17 @@ fn a_small_last_commit_of_a_load_starts_no_merge() {
     for batch in spans(0, 500).chunks(10) {
         st.write(batch.to_vec()).unwrap();
     }
-    for k in 0..200 {
+    st.commit().unwrap();
+    let (groups, mut k) = (segments(&st), 0);
+    assert!(groups > 20, "{groups} segments");
+    while segments(&st) >= groups {
+        // From 64 segments on, the merges run also next to a load: that rule must not answer for this one.
+        assert!(groups + k < 62, "{} segments after {k} small commits, {groups} before", segments(&st));
         st.write(spans(500 + k, 1)).unwrap();
         st.commit().unwrap(); // never calm for a second
-        std::thread::sleep(Duration::from_millis(10));
+        k += 1;
+        std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(segments(&st) < groups, "{} segments, {groups} before", segments(&st));
     st.close().unwrap();
 }
 

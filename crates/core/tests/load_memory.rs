@@ -71,6 +71,8 @@ struct Kind {
     /// The spans of a write, and all of them.
     batch: usize,
     spans: usize,
+    /// Threads that write at the same time: enough of them that the writes wait for the store, not the store for them.
+    callers: usize,
 }
 
 fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
@@ -85,6 +87,21 @@ fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
             s
         })
         .collect()
+}
+
+fn write_all(st: &Store, k: &Kind) {
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..k.callers {
+            s.spawn(|| loop {
+                let from = next.fetch_add(k.batch, Relaxed);
+                if from >= k.spans {
+                    break;
+                }
+                st.write(batch(k, from, &mut (from as u64 + 1))).unwrap();
+            });
+        }
+    });
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -118,10 +135,10 @@ fn a_load_stays_in_its_memory() {
     let dir = std::env::temp_dir().join(format!("magpie-load-memory-{}", std::process::id()));
     let opts = || Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(memory), ..Default::default() };
     let kinds = [
-        Kind { name: "long texts", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 24_000 },
-        Kind { name: "every word is new", input: 2_000, new_words: true, attributes: 0, batch: 1000, spans: 60_000 },
-        Kind { name: "small spans with many attributes", input: 60, new_words: false, attributes: 12, batch: 1000, spans: 900_000 },
-        Kind { name: "one write larger than a group", input: 30_000, new_words: false, attributes: 0, batch: 5_000, spans: 20_000 },
+        Kind { name: "long texts", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 48_000, callers: 6 },
+        Kind { name: "every word is new", input: 2_000, new_words: true, attributes: 0, batch: 1000, spans: 60_000, callers: 4 },
+        Kind { name: "small spans with many attributes", input: 60, new_words: false, attributes: 12, batch: 1000, spans: 900_000, callers: 4 },
+        Kind { name: "one write larger than a group", input: 30_000, new_words: false, attributes: 0, batch: 5_000, spans: 20_000, callers: 1 },
     ];
     let mut over = Vec::new();
     for k in kinds {
@@ -130,18 +147,15 @@ fn a_load_stays_in_its_memory() {
         let took = std::time::Instant::now();
         let peak = peak_of(|| {
             let st = Store::open(&dir, opts()).unwrap();
-            let mut next = 1;
-            for from in (0..k.spans).step_by(k.batch) {
-                st.write(batch(&k, from, &mut next)).unwrap();
-            }
+            write_all(&st, &k);
             st.commit().unwrap();
             assert_eq!(st.span_count() as usize, k.spans);
             counts = bulk_counts(&st);
             st.close().unwrap();
         });
-        // What this caller holds itself: the spans of one write (made, and then in the hands of the store).
-        let mine = k.batch * (k.input + k.attributes * 250 + 1000);
-        println!("{}: peak {} MB of {} MB, {} MB of them can be of the caller; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
+        // What the callers hold themselves: the spans of one write each (made, and then in the hands of the store).
+        let mine = k.callers * k.batch * (k.input + k.attributes * 250 + 1000);
+        println!("{}: peak {} MB of {} MB, {} MB of them can be of the callers; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
         assert!(counts[0] >= 2 && counts[4] >= 1, "{}: no bulk load: {counts:?}", k.name);
         if peak > memory + mine {
             over.push((k.name, peak / MB));
@@ -151,11 +165,8 @@ fn a_load_stays_in_its_memory() {
     // The open after a hard stop applies the write log again: the same limit, with every record of the log in memory.
     let _ = std::fs::remove_dir_all(&dir);
     let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
-    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory / 4 / 4_000 - 2_000 };
-    let mut next = 1;
-    for from in (0..k.spans).step_by(k.batch) {
-        st.write(batch(&k, from, &mut next)).unwrap();
-    }
+    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory / 4 / 5_000, callers: 1 };
+    write_all(&st, &k);
     let stopped = dir.with_extension("stopped");
     let _ = std::fs::remove_dir_all(&stopped);
     copy(&dir, &stopped);
@@ -169,6 +180,7 @@ fn a_load_stays_in_its_memory() {
         st.close().unwrap();
     });
     println!("{}: peak {} MB of {} MB; {counts:?}", k.name, peak / MB, memory / MB);
+    assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
     if peak > memory {
         over.push((k.name, peak / MB));
     }

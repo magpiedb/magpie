@@ -4,7 +4,7 @@
 // 20 queries a second next to them. Part 2, 30 s: 8 senders as fast as the server answers. One line of JSON.
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { rmSync } from 'node:fs'
+import { readFileSync, readdirSync, rmSync } from 'node:fs'
 import http from 'node:http'
 
 const [bin, dir, label] = process.argv.slice(2)
@@ -66,6 +66,19 @@ for (let i = 0; i < bodies.length; i++) {
   }
 }
 await Promise.all(jobs)
+// The seconds of CPU of each kind of thread (Linux): which one is the limit at full speed?
+const cpu = () => {
+  const of = {}
+  try {
+    for (const t of readdirSync(`/proc/${server.pid}/task`)) {
+      const f = readFileSync(`/proc/${server.pid}/task/${t}/stat`, 'utf8'), rest = f.slice(f.lastIndexOf(')') + 2).split(' ')
+      const name = f.slice(f.indexOf('(') + 1, f.lastIndexOf(')')), s = (+rest[11] + +rest[12]) / 100
+      of[name] = { threads: (of[name]?.threads ?? 0) + 1, s: (of[name]?.s ?? 0) + s, most: Math.max(of[name]?.most ?? 0, s) }
+    }
+  } catch {}
+  return of
+}
+const before = cpu()
 // Part 2.
 const fast = [], until = performance.now() + 30000
 const again = Array.from({ length: 2000 }, request)
@@ -78,12 +91,14 @@ await Promise.all(Array.from({ length: 8 }, async () => {
     sent++
   }
 }))
-const status = server.pid
-const rss = await import('node:fs').then((fs) => { try { return +fs.readFileSync(`/proc/${status}/status`, 'utf8').match(/VmHWM:\s+(\d+)/)[1] * 1024 } catch { return null } })
+const threads = Object.entries(cpu()).map(([name, c]) => ({ name, threads: c.threads, cpu_s: +(c.s - (before[name]?.s ?? 0)).toFixed(2), most_of_one: +(c.most - (before[name]?.most ?? 0)).toFixed(2) }))
+  .filter((t) => t.cpu_s >= 0.5).sort((a, b) => b.cpu_s - a.cpu_s)
+let rss = null
+try { rss = +readFileSync(`/proc/${server.pid}/status`, 'utf8').match(/VmHWM:\s+(\d+)/)[1] * 1024 } catch {}
 server.removeAllListeners('exit')
 const gone = new Promise((r) => server.on('exit', r))
 server.kill('SIGTERM')
 const code = await gone
-console.log(JSON.stringify({ label, write_ms: sum(writes), query_ms: Object.fromEntries(Object.entries(asked).map(([k, v]) => [k, sum(v)])), full_speed: { requests_per_s: +(fast.length / 30).toFixed(1), spans_per_s: Math.round(fast.length * 20 / 30), ms: sum(fast) }, not_200: bad, peak_rss_bytes: rss, exit: code }))
+console.log(JSON.stringify({ label, write_ms: sum(writes), query_ms: Object.fromEntries(Object.entries(asked).map(([k, v]) => [k, sum(v)])), full_speed: { requests_per_s: +(fast.length / 30).toFixed(1), spans_per_s: Math.round(fast.length * 20 / 30), mb_per_s: +(fast.length * again.reduce((n, b) => n + b.length, 0) / again.length / 30e6).toFixed(1), ms: sum(fast), threads }, not_200: bad, peak_rss_bytes: rss, exit: code }))
 rmSync(dir, { recursive: true, force: true })
 process.exit(0)

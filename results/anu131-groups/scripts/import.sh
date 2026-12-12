@@ -38,8 +38,9 @@ P
   awk -v a="$I/$SET.odd" -v b="$I/$SET.even" 'NR % 2 {print > a; next} {print > b}' "$I/$SET.ndjson"; }
 echo "{\"digest\": \"the export itself\", \"set\": \"$SET\", \"lines_and_hash\": \"$(digest "$I/$SET.ndjson")\"}" >> "$O/import.jsonl"
 for r in 1 2 3; do
-  for k in "main main-server --memory-mb 1024" "groups groups-server" "groups1024 groups-server --memory-mb 1024"; do
+  for k in "main main-server --memory-mb 1024" "groups groups-server" "groups1024 groups-server --memory-mb 1024" "groups256 groups-server --memory-mb 256" "main256 main-server --memory-mb 256"; do
     set -- $k; n=$1 bin=$2; shift 2
+    case $n in *256) [ $r = 1 ] || continue ;; esac   # once, for the table of the docs
     run "import$r-$SET-$n-empty" $bin "$I/$n" "$I/$SET.ndjson" "$@"
     if [ $r = 1 ]; then
       run "import$r-$SET-$n-again" $bin "$I/$n" "$I/$SET.ndjson" "$@"
