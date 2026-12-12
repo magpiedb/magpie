@@ -9600,7 +9600,7 @@ The prototype that came before showed the prompt and not the defect. Its other f
 
 **Found by reading these answers, each with a test that failed first:** a fact "inside" another one with as many runs (48 runs inside 47); several limits of one measure as several facts ("more than 10,000 tokens", "more than 20,000"); a word together with a lower limit of a measure whose higher limit was the fact above it. All three are one fact now (D573).
 
-**The tests** (`crates/core/tests/why.rs`, 47; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. 49 planted bugs, 49 caught, on the code after both reviews (`results/anu135/plant.py`, `results/anu135/planted-bugs.txt`). Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
+**The tests** (`crates/core/tests/why.rs`, 47; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. 53 planted bugs, 53 caught, on the final code (`results/anu135/plant.py`, `results/anu135/planted-bugs.txt`). Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
 
 **Limits.**
 - The plants are clear ones (A has the thing 3.5 times as often as B, or more). How weak a difference can be and still be found was not measured for each kind. The bar is in D574.
@@ -9665,10 +9665,10 @@ With labels at random and a new prompt in every run of A, 0 of 120 answers had a
 
 | Code | Seeds | Cases | Not clean |
 |---|---|---|---|
-| before the third review | 1 | 432 | SZOLD |
-| now | 4 | 1,728 | SZNEW |
+| before the third review | 1 | 432 | 102 |
+| now | 4 | 1,728 | 21 |
 
-What is left is nearly always one thing: in 30 runs against 2,000 the word is under the bar by itself, and it is shown together with a word of the prompt, which is true for these runs.
+The 21 that are left are one thing: 30 runs (or 28 of them) against 2,000, with a new prompt. The word is shown together with a word or two of the prompt. The counts are right for these runs, but the prompt says nothing more. In 20 of the 21 the word is under the bar by itself, also with no release.
 
 **Why more than one fix was needed.** The first fix asked all runs with any shown fact as one group. A fact with a few runs of B then decided about another fact that has nothing to do with it. The rule now takes each shown fact by itself (D584). And the score that set the order has a limit in a small group: the runs are also compared inside one user, and 30 runs are of few users. So many sets had the same highest score, and a word went before its text (D573).
 
