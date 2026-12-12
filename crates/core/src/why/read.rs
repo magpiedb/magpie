@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use tantivy::schema::{OwnedValue, Value as _};
@@ -60,10 +60,10 @@ pub(super) fn join(a: u64, b: u64) -> u64 {
 /// `nrefund` and `refund`). The form as a person reads it comes first; this mark is on the raw form.
 pub(super) const ALT: u64 = 1;
 
-/// When a call must stop, and its first error.
+/// When a call must stop: at a moment, or when nobody waits for its answer.
 pub(super) struct Stop {
     pub until: Instant,
-    pub off: AtomicBool,
+    pub off: Arc<AtomicBool>,
 }
 
 impl Stop {

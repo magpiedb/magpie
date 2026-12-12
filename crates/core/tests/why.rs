@@ -836,6 +836,44 @@ fn a_release_alone_is_one_fact() {
     }
 }
 
+/// A release that every run of A has hides nothing next to it: a word in half of the new runs that a few old runs have
+/// too. Before: the word was folded into the release, and the answer said that nothing else separates the groups.
+/// The tag that the question asks for is no fact; a tag that nobody asked for is one.
+#[test]
+fn a_difference_next_to_a_release_is_shown() {
+    for with_prompt in [false, true] {
+        for (name, mut runs) in both_sets(400) {
+            let mut r = Rng(23);
+            let a = r.some(400, 200);
+            let mut p = Rng(7);
+            let prompt = (0..120).map(|_| p.word()).collect::<Vec<_>>().join(" ");
+            let mut has = [0, 0];
+            for (i, a) in a.iter().enumerate() {
+                runs.0[i].iter_mut().for_each(|s| s.tags.push(if *a { "v2" } else { "v1" }.into()));
+                if *a && with_prompt {
+                    runs.put(&mut r, i, &prompt, false);
+                }
+                if r.chance(if *a { 0.55 } else { 0.08 }) {
+                    runs.put(&mut r, i, "quorblax", true);
+                    has[usize::from(!a)] += 1;
+                }
+            }
+            let fx = Fixture::new("next-to-release", &runs);
+            let tag = |t: &str| WhyGroup { filter: TraceFilter { tag: Some(t.into()), ..Default::default() }, ..Default::default() };
+            let said = |w: &WhyAnswer| w.facts.iter().map(|f| f.fact.clone()).collect::<Vec<_>>();
+            let (x, y) = runs.split(&a);
+            let asked = fx.st.why_traces(&WhyQuery { a: tag("v2"), b: Some(tag("v1")), time_limit_ms: Some(MAX_WHY_MS), ..Default::default() }).unwrap();
+            for (w, by_tag) in [(asked, true), (fx.ids(&x, &y), false)] {
+                let word = find(&w, |p| p.text == "quorblax").unwrap_or_else(|| panic!("{name}: the word is hidden: {w:#?}"));
+                assert_eq!([word.a.with, word.b.with], has, "{name}");
+                let tags = w.facts.iter().flat_map(|f| f.parts.iter().chain(&f.same_runs)).filter(|p| p.field == "tag").count();
+                assert_eq!(tags, usize::from(!by_tag), "{name}: the tag of the question is no fact: {:#?}", said(&w));
+                assert_eq!(w.facts.len(), 1 + usize::from(with_prompt || !by_tag), "{name}: junk: {:#?}", said(&w));
+            }
+        }
+    }
+}
+
 // ---- 2. What came before the failure ----
 
 /// Runs that fail: a bad word comes in early, a step fails in the middle with an error text, and everything after it
@@ -1060,6 +1098,33 @@ fn every_bound_is_said() {
 
 // ---- 4. nothingElse ----
 
+/// A short time limit gives a sample, not an error: the first runs are read by themselves, also when all runs look
+/// small enough to be read at once.
+#[test]
+fn a_short_time_limit_gives_a_sample() {
+    let mut r = Rng(58);
+    let mut runs = Runs::chats(58, 1_500);
+    for i in 0..1_500 {
+        let text = r.words(3_000);
+        runs.put(&mut r, i, &text, false);
+    }
+    let (x, y) = runs.split(&r.some(1_500, 750));
+    let fx = Fixture::new("short", &runs);
+    let one = WhyLimits { threads: 1, ..WhyLimits::DEFAULT };
+    // The other tests of this process ask too: a question that waited too long for them asks again.
+    let ask = |ms: u64| loop {
+        match with_why_limits(one, || fx.st.why_traces(&WhyQuery { time_limit_ms: Some(ms), ..ids(&x, &y) })) {
+            Err(Error::InvalidQuery(m)) if m.contains("another question") => {}
+            w => return w.unwrap(),
+        }
+    };
+    let whole = ask(MAX_WHY_MS);
+    assert_eq!((whole.a.read, whole.b.read), (750, 750));
+    // A third of the time that the whole question takes: enough for the first 100 runs, and not for all.
+    let w = ask((whole.work.ms / 3).max(100));
+    assert!(w.a.read >= 40 && w.a.read < 750 && !w.nothing_else, "{w:#?}");
+}
+
 #[test]
 fn nothing_else_is_true_only_when_all_was_seen() {
     // Small groups with few different things: everything fits, and one plant is the whole story.
@@ -1116,13 +1181,16 @@ fn groups_by_filters_and_the_default_of_b() {
     let fx = Fixture::new("filters", &runs);
     let tag = |t: &str| WhyGroup { filter: TraceFilter { tag: Some(t.into()), ..Default::default() }, ..Default::default() };
     let w = fx.st.why_traces(&WhyQuery { a: tag("v2"), ..Default::default() }).unwrap();
+    assert!(!w.notes.iter().any(|n| n.contains("both groups")), "the question has one group: {:?}", w.notes);
     // B: every other run, also the failed ones. Else "broken" would be a fact that the question made.
     assert_eq!((w.a.runs, w.b.runs, w.b.what.as_str()), (300, 600, "every other run"));
     assert_eq!((w.a.name.as_str(), w.b.name.as_str()), ("runs with the tag \"v2\"", "other runs"));
     assert!(w.b.failed > 50 && w.errors.is_empty(), "{w:#?}");
     assert_eq!(w.compared, WhyCompare::Whole);
     let (x, y) = runs.split(&a);
-    assert_eq!(w.facts, fx.why(&WhyQuery { compare: WhyCompare::Auto, ..ids(&x, &y) }).facts);
+    // By ids the tag is a fact too: nobody asked for it.
+    let by_ids = fx.why(&WhyQuery { compare: WhyCompare::Auto, ..ids(&x, &y) }).facts;
+    assert_eq!((by_ids[0].parts[0].text.as_str(), &by_ids[1..]), ("v2", &w.facts[..]));
     // The same two groups by filters, by a span condition, by steps, and by both a filter and ids.
     for b in [
         tag("v1"),

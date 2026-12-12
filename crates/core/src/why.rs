@@ -55,7 +55,7 @@ mod read;
 mod score;
 
 use mine::{Bench, Mined, Set, What};
-use read::{hash, join, value_key, Reader, SpanTexts, Stop, ERROR, INPUT, OUTPUT};
+use read::{hash, join, value_key, Reader, SpanTexts, Stop, ERROR, INPUT, OUTPUT, VALUES};
 use score::{ones, overlap, weight, Strata};
 
 /// Runs read of each group when `max_runs` is left out.
@@ -363,12 +363,12 @@ fn many(n: u64, one: &str) -> String {
 /// One question at a time in this process: it takes half of the CPUs and some hundred MB.
 static ONE: Mutex<()> = Mutex::new(());
 
-fn turn(until: Instant) -> Result<MutexGuard<'static, ()>> {
+fn turn(stop: &Stop) -> Result<MutexGuard<'static, ()>> {
     loop {
         match ONE.try_lock() {
             Ok(g) => return Ok(g),
             Err(TryLockError::Poisoned(g)) => return Ok(g.into_inner()), // it guards no data
-            Err(TryLockError::WouldBlock) if Instant::now() >= until => {
+            Err(TryLockError::WouldBlock) if stop.now() => {
                 return Err(bad("why: another question of this kind is running, and the time limit ended. Ask again, or with a longer timeLimitMs".into()))
             }
             Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
@@ -507,6 +507,13 @@ impl Store {
     /// Reads the spans of the runs of both groups as of one commit. An error: a wrong argument, or no run of a group
     /// could be read inside the time limit. A group with no run is not an error: the answer says so.
     pub fn why_traces(&self, q: &WhyQuery) -> Result<WhyAnswer> {
+        self.why_traces_unless(q, &Arc::new(AtomicBool::new(false)))
+    }
+
+    /// `why_traces` that ends early once `gone` is true: nobody waits for the answer any more (the server: the client
+    /// went away). What it gives then is an error or an answer that says what was not read.
+    #[doc(hidden)]
+    pub fn why_traces_unless(&self, q: &WhyQuery, gone: &Arc<AtomicBool>) -> Result<WhyAnswer> {
         let lim = LIMITS.with(Cell::get);
         let range = |v: Option<u64>, lo: u64, hi: u64, or: u64, what: &str| match v {
             Some(n) if n < lo || n > hi => Err(bad(format!("why: {what} must be {lo} to {hi}"))),
@@ -526,11 +533,11 @@ impl Store {
             let conds = g.root.iter().chain(&g.any_span).chain(crate::steps::filters(&g.steps));
             check_levels([(Levels::Trace(&g.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
         }
-        let _turn = turn(Instant::now() + time)?;
+        let _turn = turn(&Stop { until: Instant::now() + time, off: gone.clone() })?;
         // The time limit is for the work: the wait for other questions, at most as long, does not take from it.
         let began = Instant::now();
         let until = began + time;
-        let stop = Stop { until, off: AtomicBool::new(false) };
+        let stop = Stop { until, off: gone.clone() };
         let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
         let threads = if lim.threads > 0 { lim.threads } else { (cpus / 2).clamp(1, 8) };
         let (spans, ts) = self.both();
@@ -575,7 +582,7 @@ impl Store {
                     out.not_looked_at.push(format!("{} of the {} given for the {name} {} not in the store, or a condition of the group leaves {} out.", number(missing), many(ids.len() as u64, "trace id"), if missing == 1 { "is" } else { "are" }, if missing == 1 { "it" } else { "them" }));
                 }
             }
-            if g.both > 0 {
+            if g.both > 0 && q.is_some() {
                 out.notes.push(format!("{} in both groups: counted with the {an} only.", many_are(g.both, "run")));
             }
             if g.long > 0 {
@@ -617,7 +624,7 @@ impl Store {
 
         // The texts, until the bounds.
         let mut found = Vec::new();
-        let n = self.why_read(&reader, runs.len(), threads, &lim, &Stop { until: began + time.mul_f64(0.6), off: AtomicBool::new(false) }, &mut found)?;
+        let n = self.why_read(&reader, runs.len(), threads, &lim, &Stop { until: began + time.mul_f64(0.6), off: gone.clone() }, &mut found)?;
         if n < runs.len() {
             out.not_looked_at.push(format!("The time, text or memory limit of the question was reached: {} of {} picked runs were read.", number(n as u64), number(runs.len() as u64)));
             runs.truncate(n);
@@ -671,12 +678,15 @@ impl Store {
         self.why_left_out(&mut out, &bench, &[&steps, &words, &errors, &pairs], alone + pairs.unpaired, paired, cut_orders, classes_full);
 
         // The choice, and its words.
-        let mut teller = Teller { reader: &reader, runs: &runs, bench: &bench, names: &names, threads, texts: HashMap::new(), edges: 0, unsure: 0 };
+        let mut teller = Teller { reader: &reader, runs: &runs, bench: &bench, names: &names, threads, stop: &stop, texts: HashMap::new(), edges: 0, unsure: 0 };
         let mut in_errors = errors.sets;
         let mut in_facts = words.sets;
         in_facts.extend(pairs.sets);
+        // A value that the group A asks for is the question, not a fact.
+        let asked = asked(&q.a);
         for s in steps.sets {
-            let (failed, whats): (Vec<What>, Vec<What>) = s.whats.into_iter().partition(|w| matches!(w, What::Failed { .. }));
+            let whats = s.whats.into_iter().filter(|w| !matches!(w, What::Value { key } if asked.contains(key)));
+            let (failed, whats): (Vec<What>, Vec<What>) = whats.partition(|w| matches!(w, What::Failed { .. }));
             for (to, whats) in [(&mut in_errors, failed), (&mut in_facts, whats)] {
                 if !whats.is_empty() {
                     to.push(Set { bits: s.bits.clone(), whats, ..s });
@@ -789,27 +799,15 @@ impl Store {
         Ok(out)
     }
 
-    /// Reads the texts of the first runs, as many as the bounds let: all at once when they are surely small, else a
-    /// few first, and then as many as fit by what those cost. Gives the number of runs that were read whole.
+    /// Reads the texts of the first runs, as many as the bounds let: a few first, and then as many as fit by what those
+    /// cost. Gives the number of runs that were read whole.
     fn why_read(&self, reader: &Reader, runs: usize, threads: usize, lim: &WhyLimits, stop: &Stop, found: &mut Vec<read::Found>) -> Result<usize> {
-        // About the bytes of the texts, if they unpack to eight times their stored size.
-        let mut size: HashMap<u32, f64> = HashMap::new();
-        let mut guess = 0.0;
-        for r in &reader.rows {
-            guess += match size.entry(r.seg) {
-                std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    let seg = reader.spans.segment_reader(r.seg);
-                    *e.insert(seg.get_store_reader(0)?.space_usage().total().get_bytes() as f64 / f64::from(seg.max_doc().max(1)) * 8.0)
-                }
-            };
-        }
         let began = Instant::now();
         let mut done = 0;
         while done < runs {
             let (bytes, held) = (found.iter().map(|f| f.bytes).sum::<u64>(), reader.held.load(std::sync::atomic::Ordering::Relaxed));
             let next = if done == 0 {
-                if guess * 2.0 <= (lim.text_bytes as f64).min(lim.memory_bytes as f64) { runs } else { 100 }
+                100
             } else {
                 // What is left of each bound, in runs, by what the runs so far took.
                 let of = |left: f64, used: f64| left.max(0.0) / used.max(1.0) * done as f64 * 0.8;
@@ -950,6 +948,28 @@ fn fields_of(f: &TraceFilter, out: &mut Vec<String>) {
         }
     }
     f.and.iter().for_each(|f| fields_of(f, out));
+}
+
+/// The values that every run of a group has because the group asks for them (`value_key`).
+fn asked(g: &WhyGroup) -> HashSet<u64> {
+    fn of_run(f: &TraceFilter, out: &mut HashSet<u64>) {
+        for (i, v) in [(0, &f.name), (3, &f.user_id), (4, &f.service), (5, &f.environment), (6, &f.tag)] {
+            out.extend(v.as_ref().map(|v| value_key(VALUES[i], v)));
+        }
+        f.root.iter().chain(&f.any_span).for_each(|f| of_span(f, out));
+        f.and.iter().for_each(|f| of_run(f, out));
+    }
+    fn of_span(f: &Filter, out: &mut HashSet<u64>) {
+        for (i, v) in [(0, &f.name), (1, &f.kind), (2, &f.model), (3, &f.user_id), (4, &f.service), (5, &f.environment), (6, &f.tag)] {
+            out.extend(v.as_ref().map(|v| value_key(VALUES[i], v)));
+        }
+        out.extend(f.attributes.iter().filter_map(|(path, v)| Some(value_key(&format!("attributes.{path}"), v.as_str()?))));
+        f.and.iter().for_each(|f| of_span(f, out));
+    }
+    let mut out = HashSet::new();
+    of_run(&g.filter, &mut out);
+    g.root.iter().chain(&g.any_span).for_each(|f| of_span(f, &mut out));
+    out
 }
 
 /// The conditions of a group in words: which fields it names, never their values (a filter can be long):
@@ -1130,6 +1150,7 @@ struct Teller<'t, 'a> {
     bench: &'t Bench,
     names: &'t [String],
     threads: usize,
+    stop: &'t Stop,
     texts: HashMap<u16, Arc<Told>>,
     /// Phrases on the edge of a text that is a fact.
     edges: u64,
@@ -1186,7 +1207,9 @@ impl Teller<'_, '_> {
     /// - inside another one (nine of ten of its runs): shown when it says more inside it (the share of A is bigger
     ///   there), or when nobody can tell, as no run of B has the bigger one: a defect behind a release. Not shown
     ///   when its counts are what the bigger one gives anyway;
-    /// - else: shown when it still holds among the runs that have none of the facts before it.
+    /// - else: shown when it still holds among the runs that have none of the facts before it. When those runs cannot
+    ///   tell (a release that every run of A has leaves none of A), as inside another one: when it says more among
+    ///   the runs with a fact, or when nobody can tell.
     fn choose(&mut self, mut sets: Vec<Set>, limit: usize) -> Result<(Vec<Chosen>, u64)> {
         // One entry for each set of runs: words, values and steps were tested apart.
         let mut by: HashMap<Box<[u64]>, usize> = HashMap::new();
@@ -1220,6 +1243,7 @@ impl Teller<'_, '_> {
                 break;
             }
             looked += 1;
+            let mut folded = 0;
             let mut inside: Option<usize> = None;
             let mut most: Option<(usize, usize)> = None;
             for (i, c) in chosen.iter().enumerate() {
@@ -1244,37 +1268,23 @@ impl Teller<'_, '_> {
                 let c = &chosen[i];
                 let both: Vec<u64> = s.bits.iter().zip(&c.bits).map(|(x, y)| x & y).collect();
                 let (k, x) = (weight(&both), overlap(&both, in_a));
-                let sharper = self.bench.facts.exact(x, k, c.x, c.k) >= s.bar;
-                // The runs of B that it would have if it said nothing new.
-                let expected = k as f64 * (c.k - c.x) as f64 / c.k as f64;
-                if !sharper {
-                    if expected >= 3.0 {
-                        chosen[i].folded += s.whats.len() as u64;
-                        continue;
-                    }
-                    match self.edge(s, c, &mut asks)? {
-                        Edge::New => {}
-                        Edge::Longer => {
-                            chosen[i].folded += s.whats.len() as u64;
-                            continue;
-                        }
-                        Edge::Edge => {
-                            self.edges += 1;
-                            continue;
-                        }
-                        Edge::Unsure => {
-                            self.unsure += 1;
-                            continue;
-                        }
-                    }
+                if !self.is_more(s, (x, k), (c.x, c.k), c, true, &mut asks, &mut folded)? {
+                    chosen[i].folded += folded;
+                    continue;
                 }
             } else if !chosen.is_empty() {
                 // Among the runs with none of the facts so far.
                 let (both, both_a) = (overlap(&s.bits, &known), s.bits.iter().zip(&known).zip(in_a.iter()).map(|((x, y), z)| (x & y & z).count_ones() as usize).sum::<usize>());
                 let (kn, ka) = (weight(&known), overlap(&known, in_a));
-                if self.bench.facts.exact(s.x - both_a, s.k - both, a - ka, n - kn) < s.bar {
-                    chosen[most.expect("a fact").1].folded += s.whats.len() as u64;
-                    continue;
+                let (x, k) = (s.x - both_a, s.k - both);
+                if self.bench.facts.exact(x, k, a - ka, n - kn) < s.bar {
+                    let i = most.expect("a fact").1;
+                    // Could so many runs pass there at all?
+                    let fair = self.bench.facts.exact(k.min(a - ka), k, a - ka, n - kn) >= s.bar;
+                    if fair || !self.is_more(s, (both_a, both), (ka, kn), &chosen[i], false, &mut asks, &mut folded)? {
+                        chosen[i].folded += if fair { s.whats.len() as u64 } else { folded };
+                        continue;
+                    }
                 }
             }
             known.iter_mut().zip(&s.bits).for_each(|(k, b)| *k |= b);
@@ -1311,8 +1321,32 @@ impl Teller<'_, '_> {
         Ok((out, more))
     }
 
-    /// Is a set inside the fact `c` a new thing, or words of the text of `c` with the words next to it?
-    fn edge(&mut self, s: &Set, c: &Chosen, asks: &mut usize) -> Result<Edge> {
+    /// Does the set say more than the facts do, where only the runs with a fact can tell? `mine`: the runs of A and all
+    /// runs that it has there; `theirs`: those of the facts. `c`: the fact that it is compared with, `inside`: it has
+    /// (nearly) all its runs in that one. False: it is not shown, and `folded`, `edges` or `unsure` counts it.
+    #[allow(clippy::too_many_arguments)]
+    fn is_more(&mut self, s: &Set, mine: (usize, usize), theirs: (usize, usize), c: &Chosen, inside: bool, asks: &mut usize, folded: &mut u64) -> Result<bool> {
+        if self.bench.facts.exact(mine.0, mine.1, theirs.0, theirs.1) >= s.bar {
+            return Ok(true);
+        }
+        // The runs of B that it would have there if it said nothing new.
+        let expected = mine.1 as f64 * (theirs.1 - theirs.0) as f64 / theirs.1 as f64;
+        if expected >= 3.0 {
+            *folded = s.whats.len() as u64;
+            return Ok(false);
+        }
+        match self.edge(s, c, inside, asks)? {
+            Edge::New => return Ok(true),
+            Edge::Longer => *folded = s.whats.len() as u64,
+            Edge::Edge => self.edges += 1,
+            Edge::Unsure => self.unsure += 1,
+        }
+        Ok(false)
+    }
+
+    /// Is a set next to the fact `c` a new thing, or words of the text of `c` with the words next to it? `inside`:
+    /// (nearly) all its runs have the fact.
+    fn edge(&mut self, s: &Set, c: &Chosen, inside: bool, asks: &mut usize) -> Result<Edge> {
         let mut result = Edge::Longer;
         for w in &s.whats {
             let pair = match w {
@@ -1333,8 +1367,8 @@ impl Teller<'_, '_> {
                 on_edge |= parts.into_iter().any(|(i, l)| self.is_in(&c.phrases, *field, mine::gram(&words[i..i + l])));
                 // A word of the fact's own field that is not in all its runs stands in no text of the fact. In a
                 // narrower field it can: the new text of a release has common words, and where a user wrote it they
-                // are rare.
-                if len > 1 || wide.is_some() {
+                // are rare. And a word of many runs without the fact can be in all runs with it.
+                if len > 1 || wide.is_some() || !inside {
                     ask.push((*field, len, &words[..len]));
                 }
             }
@@ -1350,9 +1384,15 @@ impl Teller<'_, '_> {
             // chance. So: does it still hold with only the share of its runs that have it in a free place?
             let mut examples: Vec<usize> = ones(&s.bits).filter(|r| self.runs[*r].a && c.bits[*r / 64] >> (*r % 64) & 1 == 1).collect();
             examples.sort_by_key(|r| !self.texts.contains_key(&(*r as u16)));
-            examples.truncate(EXAMPLES);
+            // A new text has hundreds of common words, and some of them are free in every example by chance. Inside a
+            // fact no run of B has much of the set, and a few examples are enough. Else the share must be sure.
+            let rounds: &[usize] = if inside { &[4, EXAMPLES] } else { &[4, EXAMPLES, 4 * EXAMPLES] };
             let (mut free, mut seen) = (0, 0);
-            for some in [&examples[..examples.len().min(4)], &examples[examples.len().min(4)..]] {
+            for &round in rounds {
+                if self.stop.now() {
+                    return Ok(Edge::Unsure);
+                }
+                let some = &examples[seen.min(examples.len())..round.min(examples.len())];
                 let new = some.iter().filter(|r| !self.texts.contains_key(&(**r as u16))).count();
                 if new > 0 && *asks + new > ASKS {
                     return Ok(Edge::Unsure);
@@ -1364,12 +1404,24 @@ impl Teller<'_, '_> {
                     free += usize::from(ask.iter().all(|(field, len, words)| self.is_free(&told, *field, *len, mine::gram(words), c)));
                     seen += 1;
                 }
-                if free == 0 || free == seen {
+                if inside && (free == 0 || free == seen) {
                     break; // clear enough
+                }
+                if !inside {
+                    let holds = |share: f64| {
+                        let x = (s.x as f64 * share) as usize;
+                        self.bench.facts.exact(x, s.k - s.x + x, self.bench.a, self.bench.n) >= s.bar
+                    };
+                    if holds(score::at_least(free, seen)) {
+                        return Ok(Edge::New);
+                    }
+                    if !holds(free as f64 / seen.max(1) as f64) {
+                        break;
+                    }
                 }
             }
             let x = s.x * free / seen.max(1);
-            if self.bench.facts.exact(x, s.k - s.x + x, self.bench.a, self.bench.n) >= s.bar {
+            if inside && self.bench.facts.exact(x, s.k - s.x + x, self.bench.a, self.bench.n) >= s.bar {
                 return Ok(Edge::New);
             }
             result = Edge::Edge;

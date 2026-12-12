@@ -150,6 +150,8 @@ pub struct Server {
     admission: Admission,
     /// The most time a request body may take to arrive (`--body-timeout`, D264).
     body_timeout: std::time::Duration,
+    /// The memory of one question of `POST /v1/traces/why` (`--why-memory-mb`, `why.rs`).
+    why_memory: u64,
     /// The host names it answers to besides `localhost` and loopback addresses (`with_host_check`, D266). None: any.
     hosts: Option<Arc<Vec<String>>>,
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
@@ -312,19 +314,19 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), why_memory: why::memory_of(threads::memory()), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
     }
 
     /// One store on local disk that the server can open again: a writer that failed (a full disk) is closed and
     /// opened by `Local::look`, and `/healthz` says when it takes no writes (`local.rs`).
     pub fn local(store: Arc<local::Local>, max_body: usize) -> Server {
-        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
+        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), why_memory: why::memory_of(threads::memory()), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), why_memory: why::memory_of(threads::memory()), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -359,6 +361,13 @@ impl Server {
             .and_then(|a| std::str::from_utf8(a).ok())
             .and_then(host_of)
             .is_some_and(|h| h == "localhost" || h.parse::<std::net::IpAddr>().is_ok() || extra.iter().any(|e| e.eq_ignore_ascii_case(&h)))
+    }
+
+    /// The memory that one question of `POST /v1/traces/why` may take (`--why-memory-mb`). Left out: a quarter of what
+    /// the container or the machine has, at most 960 MiB.
+    pub fn with_why_memory(mut self, bytes: u64) -> Server {
+        self.why_memory = bytes;
+        self
     }
 
     /// The memory that the decodes of the writes in flight may take at once (`--ingest-memory-mb`, D269). Left

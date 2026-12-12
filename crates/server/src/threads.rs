@@ -137,7 +137,7 @@ fn limits() -> Vec<Limit> {
     let mut all = Vec::new();
     let read = |p: &std::path::Path| std::fs::read_to_string(p).ok();
     // The cgroup of the process and every cgroup above it: each can have a limit of its own.
-    for dir in cgroup_dirs(&read(std::path::Path::new("/proc/self/cgroup")).unwrap_or_default()) {
+    for dir in cgroup_dirs(&read(std::path::Path::new("/proc/self/cgroup")).unwrap_or_default(), "pids") {
         let dir = std::path::Path::new(&dir);
         let max = read(&dir.join("pids.max")).and_then(|t| t.trim().parse::<u64>().ok()); // "max": no limit
         let used = read(&dir.join("pids.current")).and_then(|t| t.trim().parse::<u64>().ok());
@@ -167,24 +167,56 @@ fn limits() -> Vec<Limit> {
     vec![]
 }
 
+/// The memory that the process can have, in bytes: the smallest limit of its container (the cgroup of the process and
+/// every cgroup above it), else the memory of the machine. None: the system does not say.
+#[cfg(target_os = "linux")]
+pub(crate) fn memory() -> Option<u64> {
+    let read = |p: &str| std::fs::read_to_string(p).ok();
+    let dirs = cgroup_dirs(&read("/proc/self/cgroup").unwrap_or_default(), "memory");
+    // Version 2: `max` when there is no limit. Version 1: a number above the memory of the machine.
+    let limits = dirs.iter().flat_map(|d| [format!("{d}/memory.max"), format!("{d}/memory.limit_in_bytes")]).filter_map(|p| read(&p)?.trim().parse().ok());
+    limits.chain(read("/proc/meminfo").as_deref().and_then(memory_of_meminfo)).min()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn memory() -> Option<u64> {
+    let mut bytes: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    // SAFETY: the name ends with a zero byte, and the system writes at most `len` bytes into `bytes`.
+    let ok = unsafe { libc::sysctlbyname(c"hw.memsize".as_ptr(), (&mut bytes as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) } == 0;
+    (ok && bytes > 0).then_some(bytes)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn memory() -> Option<u64> {
+    None
+}
+
+/// `MemTotal:` of `/proc/meminfo`, in bytes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn memory_of_meminfo(t: &str) -> Option<u64> {
+    let kib: u64 = t.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kib * 1024)
+}
+
 /// `Threads:` of `/proc/self/status`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn threads_of_status(status: &str) -> Option<u64> {
     status.lines().find_map(|l| l.strip_prefix("Threads:")).and_then(|n| n.trim().parse().ok())
 }
 
-/// The folders that hold `pids.max` for the process, from the text of `/proc/self/cgroup`: its own cgroup first,
-/// then each one above it. Version 2 has one line `0::<path>` under `/sys/fs/cgroup`; version 1 has a line whose
-/// controllers name `pids`, under `/sys/fs/cgroup/pids`. In a container the path is `/`: the mount point itself.
+/// The folders that hold the limits of a `controller` (`pids`, `memory`) for the process, from the text of
+/// `/proc/self/cgroup`: its own cgroup first, then each one above it. Version 2 has one line `0::<path>` under
+/// `/sys/fs/cgroup`; version 1 has a line whose controllers name it, under `/sys/fs/cgroup/<controller>`. In a container the path is `/`: the mount point itself.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn cgroup_dirs(cgroup: &str) -> Vec<String> {
+fn cgroup_dirs(cgroup: &str, controller: &str) -> Vec<String> {
     let mut dirs = Vec::new();
     for line in cgroup.lines() {
         let mut parts = line.splitn(3, ':');
         let (Some(_), Some(controllers), Some(path)) = (parts.next(), parts.next(), parts.next()) else { continue };
         let base = match controllers {
-            "" => "/sys/fs/cgroup",
-            c if c.split(',').any(|c| c == "pids") => "/sys/fs/cgroup/pids",
+            "" => "/sys/fs/cgroup".to_string(),
+            c if c.split(',').any(|c| c == controller) => format!("/sys/fs/cgroup/{controller}"),
             _ => continue,
         };
         if path.split('/').any(|p| p == "..") {
@@ -233,10 +265,13 @@ mod tests {
         assert_eq!(threads_of_status("Name:\tmagpie-server\nThreads:\t37\nSigQ:\t0/1\n"), Some(37));
         assert_eq!(threads_of_status("Name:\tx\n"), None);
         // Version 2, in a container and on a host; version 1.
-        assert_eq!(cgroup_dirs("0::/\n"), ["/sys/fs/cgroup"]);
-        assert_eq!(cgroup_dirs("0::/kubepods/pod1/c1\n"), ["/sys/fs/cgroup/kubepods/pod1/c1", "/sys/fs/cgroup/kubepods/pod1", "/sys/fs/cgroup/kubepods", "/sys/fs/cgroup"]);
-        assert_eq!(cgroup_dirs("12:memory:/docker/abc\n5:cpu,pids:/docker/abc\n"), ["/sys/fs/cgroup/pids/docker/abc", "/sys/fs/cgroup/pids/docker", "/sys/fs/cgroup/pids"]);
-        assert_eq!(cgroup_dirs("0::/../../x\nnot a line\n"), Vec::<String>::new());
+        assert_eq!(cgroup_dirs("0::/\n", "pids"), ["/sys/fs/cgroup"]);
+        assert_eq!(cgroup_dirs("0::/kubepods/pod1/c1\n", "memory"), ["/sys/fs/cgroup/kubepods/pod1/c1", "/sys/fs/cgroup/kubepods/pod1", "/sys/fs/cgroup/kubepods", "/sys/fs/cgroup"]);
+        assert_eq!(cgroup_dirs("12:memory:/docker/abc\n5:cpu,pids:/docker/abc\n", "pids"), ["/sys/fs/cgroup/pids/docker/abc", "/sys/fs/cgroup/pids/docker", "/sys/fs/cgroup/pids"]);
+        assert_eq!(cgroup_dirs("12:memory:/x\n5:cpu,pids:/docker/abc\n", "memory"), ["/sys/fs/cgroup/memory/x", "/sys/fs/cgroup/memory"]);
+        assert_eq!(cgroup_dirs("0::/../../x\nnot a line\n", "pids"), Vec::<String>::new());
+        assert_eq!(memory_of_meminfo("MemTotal:       16384 kB\nMemFree:  1 kB\n"), Some(16 << 20));
+        assert_eq!(memory_of_meminfo("MemFree:  1 kB\n"), None);
     }
 
     #[test]
@@ -256,5 +291,6 @@ mod tests {
         let used = now().expect("the threads of this process");
         let limit = tightest().expect("a limit");
         assert!(used >= 1 && limit.max >= limit.used, "{used} {limit:?}");
+        assert!(memory().expect("the memory of this system") > 64 << 20);
     }
 }

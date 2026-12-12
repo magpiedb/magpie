@@ -94,6 +94,9 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
   [--cors-allow-no-keys]         --cors-origin on a server with no keys: those origins may only read
   [--ingest-memory-mb 512]       what the decodes of the writes in flight may take at once; a request that
                                  alone would take more: 413 / RESOURCE_EXHAUSTED (README: Limits)
+  [--why-memory-mb N]            what one question of POST /v1/traces/why may take in memory; one that
+                                 needs more answers on a sample of the runs. Default: a quarter of the memory of
+                                 the container or the machine, at most 960
   [--max-list-items 10000]       most items of one list of a request (OTLP attributes, events, links, values; a
                                  JSON array of the query API); more: 413 / RESOURCE_EXHAUSTED before the decode
   [--max-spans-per-request 100000]  OTLP: most spans in one request (more: 413 / RESOURCE_EXHAUSTED)
@@ -254,6 +257,8 @@ struct Args {
     max_list: u64,
     /// `--ingest-memory-mb` in bytes (D269).
     ingest_memory: u64,
+    /// `--why-memory-mb` in bytes.
+    why_memory: Option<u64>,
     /// Slow and idle clients (D264, `serve.rs`).
     header_timeout: Duration,
     body_timeout: Duration,
@@ -679,6 +684,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         max_mapped: None,
         allowed_hosts: Vec::new(),
         ingest_memory: magpie_server::INGEST_MEMORY,
+        why_memory: None,
         max_list: magpie_server::MAX_LIST_ITEMS,
         header_timeout: magpie_server::serve::HEADER_TIMEOUT,
         body_timeout: magpie_server::serve::BODY_TIMEOUT,
@@ -720,6 +726,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--max-list-items" => a.max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--ingest-memory-mb" => a.ingest_memory = value.parse::<u64>().ok().filter(|m| *m > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 20,
+            "--why-memory-mb" => a.why_memory = Some(value.parse::<u64>().ok().filter(|m| *m > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 20),
             "--allowed-host" => a.allowed_hosts.push(value.trim().trim_end_matches('.').to_ascii_lowercase()),
             "--header-timeout" => a.header_timeout = span(&value).map_err(|e| bad(&e))?,
             "--body-timeout" => a.body_timeout = span(&value).map_err(|e| bad(&e))?,
@@ -1278,6 +1285,10 @@ async fn main() -> ExitCode {
     };
     let mapped = a.max_mapped.unwrap_or((a.max_body as u64).saturating_mul(magpie_server::MAPPED_PER_BODY));
     let srv = srv.with_request_caps(a.max_spans, mapped).with_body_timeout(a.body_timeout).with_ingest_memory(a.ingest_memory).with_list_cap(a.max_list);
+    let srv = match a.why_memory {
+        Some(bytes) => srv.with_why_memory(bytes),
+        None => srv,
+    };
     let srv = match &keys {
         Some(k) => srv.with_keys(k.clone()),
         None => srv,

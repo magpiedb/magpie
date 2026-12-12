@@ -212,6 +212,34 @@ impl Family {
     }
 }
 
+/// The share that a thing surely has (one mistake in ten thousand) when `x` of `n` examples have it: the lower end of
+/// the exact interval of Clopper and Pearson.
+pub(super) fn at_least(x: usize, n: usize) -> f64 {
+    if x == 0 {
+        return 0.0;
+    }
+    // The chance of x or more of n, when each has it with the share p.
+    let tail = |p: f64| {
+        let mut one = (1.0 - p).powi(n as i32);
+        let mut below = 0.0;
+        for i in 0..x {
+            below += one;
+            one *= (n - i) as f64 / (i + 1) as f64 * p / (1.0 - p);
+        }
+        1.0 - below
+    };
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let p = (lo + hi) / 2.0;
+        if tail(p) < 1e-4 {
+            lo = p;
+        } else {
+            hi = p;
+        }
+    }
+    lo
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +329,16 @@ mod tests {
         let bits = [1u64 | 1 << 63, 0, 1 << 5];
         assert_eq!(ones(&bits).collect::<Vec<_>>(), [0, 63, 133]);
         assert_eq!((weight(&bits), overlap(&bits, &[1, 7, 1 << 5])), (3, 2));
+    }
+
+    #[test]
+    fn the_sure_share_of_some_examples() {
+        assert_eq!((at_least(0, 16), at_least(0, 0)), (0.0, 0.0));
+        // All of 16: p^16 = 1/10,000.
+        assert!((at_least(16, 16) - 1e-4f64.powf(1.0 / 16.0)).abs() < 1e-6);
+        assert!((at_least(1, 1) - 1e-4).abs() < 1e-6);
+        // 15 or 16 of 16: 16 p^15 (1 - p) + p^16 = 1/10,000.
+        let p = at_least(15, 16);
+        assert!((16.0 * p.powi(15) * (1.0 - p) + p.powi(16) - 1e-4).abs() < 1e-8, "{p}");
     }
 }

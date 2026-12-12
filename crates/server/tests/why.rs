@@ -229,3 +229,61 @@ async fn too_many_questions_at_once_are_refused_and_nothing_else_is() {
     }
     close(app, store, dir);
 }
+
+/// Runs with a lot of text of their own: one question about them takes a while.
+fn long_runs(store: &Store, n: usize) {
+    let mut x = 7u64;
+    let spans = (0..n).map(|i| {
+        let mut s = magpiedb::Span::new(id(i), format!("{i:016x}"), "agent_run", 1_700_000_000_000 + i as i64);
+        s.tags = vec![if i % 2 == 0 { "v2" } else { "v1" }.into()];
+        s.input = (0..3_000)
+            .map(|_| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                format!("w{} ", x >> 44)
+            })
+            .collect();
+        s
+    });
+    store.write(spans.collect::<Vec<_>>()).unwrap();
+    store.commit().unwrap();
+}
+
+/// The user leaves the page: the work ends early and the next question finds a free place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_ends_when_the_client_goes_away() {
+    let _turn = TURN.lock().await;
+    let dir = temp("gone");
+    let (app, store) = serve(&dir, opts()).await;
+    long_runs(&store, 1_500);
+    let body = json!({"a": {"tag": "v2"}, "b": {"tag": "v1"}, "timeLimitMs": 60_000});
+    let began = std::time::Instant::now();
+    let (s, v, _) = post(&app, "/v1/traces/why", &[], &body).await;
+    let whole = began.elapsed();
+    assert_eq!((s, &v["a"]["read"]), (StatusCode::OK, &json!(750)), "{v:#}");
+    // Four clients go away after a tenth of that time: one question runs, three wait for it.
+    let ask = || tokio::time::timeout(whole / 10, post(&app, "/v1/traces/why", &[], &body));
+    let began = std::time::Instant::now();
+    let (a, b, c, d) = tokio::join!(ask(), ask(), ask(), ask());
+    assert!(a.is_err() && b.is_err() && c.is_err() && d.is_err(), "a question was faster than a tenth of the first one");
+    while !magpie_server::why::every_place_is_free() {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    // With no end they take four times the whole time.
+    assert!(began.elapsed() < whole * 2, "{:?} of {whole:?}", began.elapsed());
+    close(app, store, dir);
+}
+
+/// A small server: the question answers on the runs that fit in its memory, and says so.
+#[tokio::test]
+async fn a_small_memory_gives_a_sample() {
+    let _turn = TURN.lock().await;
+    let dir = temp("memory");
+    let store = Arc::new(Store::open(&dir, opts()).unwrap());
+    long_runs(&store, 1_500);
+    let app = Server::new(store.clone(), 4 << 20).with_why_memory(16 << 20).http();
+    let (s, v, _) = post(&app, "/v1/traces/why", &[], &json!({"a": {"tag": "v2"}, "b": {"tag": "v1"}, "timeLimitMs": 60_000})).await;
+    let read = v["a"]["read"].as_u64().unwrap();
+    assert!(s == StatusCode::OK && (40..700).contains(&read) && v["nothingElse"] == false, "{v:#}");
+    assert!(v["notLookedAt"][0].as_str().unwrap().starts_with("The time, text or memory limit of the question was reached"), "{v:#}");
+    close(app, store, dir);
+}
