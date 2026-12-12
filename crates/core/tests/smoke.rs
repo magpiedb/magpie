@@ -222,8 +222,10 @@ fn write_log_replays_once() -> Result<()> {
     for sub in ["", "wal", "traces"] {
         for e in std::fs::read_dir(magpiedb::testing::live(&dir).join(sub))? {
             let p = e?.path();
-            if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
-                // A file the open store deletes during the copy (a temporary file) is not part of the "crash".
+            let name = p.file_name().unwrap().to_string_lossy();
+            // Not Tantivy's short-lived files (`..managed.json.PID.N.tmp`): one can go during its copy.
+            if p.is_file() && !name.contains("lock") && !name.ends_with(".tmp") {
+                // A file the open store deletes during the copy is not part of the "crash".
                 match std::fs::copy(&p, magpiedb::testing::live(&copy).join(sub).join(p.file_name().unwrap())) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     r => {
@@ -276,8 +278,10 @@ fn write_log_keeps_floats_exact() -> Result<()> {
     for sub in ["", "wal", "traces"] {
         for e in std::fs::read_dir(magpiedb::testing::live(&dir).join(sub))? {
             let p = e?.path();
-            if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
-                // A file the open store deletes during the copy (a temporary file) is not part of the "crash".
+            let name = p.file_name().unwrap().to_string_lossy();
+            // Not Tantivy's short-lived files (`..managed.json.PID.N.tmp`): one can go during its copy.
+            if p.is_file() && !name.contains("lock") && !name.ends_with(".tmp") {
+                // A file the open store deletes during the copy is not part of the "crash".
                 match std::fs::copy(&p, magpiedb::testing::live(&copy).join(sub).join(p.file_name().unwrap())) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     r => {
@@ -692,14 +696,19 @@ fn commit_points_open_as_their_commit() -> Result<()> {
     Ok(())
 }
 
-/// Bytes of all files under a folder, except Tantivy's lock files.
+/// Bytes of all files under a folder, except the lock files and Tantivy's short-lived `.tmp` files (one can be gone
+/// between the listing and the look at its size).
 fn walk(d: &std::path::Path) -> u64 {
     let mut n = 0;
     for e in std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.ends_with(".tmp") {
+            continue;
+        }
         let m = e.metadata().unwrap();
         if m.is_dir() {
             n += walk(&e.path());
-        } else if !e.file_name().to_string_lossy().contains("lock") {
+        } else if !name.contains("lock") {
             n += m.len();
         }
     }

@@ -4025,7 +4025,7 @@ fn crash_copy(src: &Path, dst: &Path) {
             for e in entries.flatten() {
                 let p = e.path();
                 let name = p.file_name().unwrap().to_string_lossy().to_string();
-                if !p.is_file() || name.contains("lock") || name == "meta.json" {
+                if !p.is_file() || name.contains("lock") || name.ends_with(".tmp") || name == "meta.json" {
                     continue;
                 }
                 if let Ok(bytes) = std::fs::read(&p) {

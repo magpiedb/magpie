@@ -473,6 +473,7 @@ impl LogSink for Panics {
 }
 
 /// A copy of a quiet store folder (no commit runs, nothing merges): every file but the locks, the commits last.
+/// Not Tantivy's short-lived files (`..managed.json.PID.N.tmp`): one can be gone between the listing and its copy.
 fn copy_store(from: &Path, to: &Path) {
     // The files of a store are in its live folder (the store folder, or the generation that its record names,
     // ANU-118): the copy has the same layout.
@@ -481,7 +482,7 @@ fn copy_store(from: &Path, to: &Path) {
         std::fs::create_dir_all(to.join(sub)).unwrap();
         for e in std::fs::read_dir(from.join(sub)).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if e.path().is_file() && !name.contains("lock") && name != "meta.json" {
+            if e.path().is_file() && !name.contains("lock") && !name.ends_with(".tmp") && name != "meta.json" {
                 std::fs::copy(e.path(), to.join(sub).join(&name)).unwrap();
             }
         }
