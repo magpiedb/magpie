@@ -145,6 +145,11 @@ async function approve(page, url, credential, tenant, callback) {
   await page.getByRole('button', { name: 'Continue' }).click();
   const heading = page.getByRole('heading', { name: /^Let .* read / });
   await heading.waitFor();
+  // "Allow" comes where "Continue" was: the second click of a double-click must not press it (D537).
+  const allow = await page.getByRole('button', { name: 'Allow' }).boundingBox();
+  await page.mouse.click(allow.x + allow.width / 2, allow.y + allow.height / 2);
+  await page.waitForTimeout(200);
+  check(await heading.isVisible(), 'a click on Allow as soon as the question shows allowed the login');
   const question = await heading.textContent();
   check(question === `Let Magpie e2e agent read ${tenant}?`, `the question names the tenant: ${question}`);
   await page.getByRole('button', { name: 'Allow' }).click();

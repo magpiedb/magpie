@@ -535,11 +535,12 @@ async fn a_forged_consent_form_and_wrong_credentials_approve_nothing() {
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{site}");
         assert!(r.body.contains(want), "{}", r.body);
     }
-    // A key with only the write right, an unknown key, a code that is not one: refused with one message, 4 tries.
-    for bad in [s.acme_write.as_str(), "mgp_0000", "ABCD-EFGH-JKMN", "x"] {
+    // A key with only the write right and an unknown key: one message. A code that is not one, and a text that is
+    // neither: theirs, by the form of the text only. 4 tries.
+    for (bad, want) in [(s.acme_write.as_str(), "This key was not accepted."), ("mgp_0000", "This key was not accepted."), ("ABCD-EFGH-JKMN", "This code was not accepted."), ("x", "This was not accepted.")] {
         let r = post_form(h, &p, &[("action", "check"), ("credential", bad)]).await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-        assert!(r.body.contains("was not accepted") && (bad.len() < 4 || !r.body.contains(bad)), "{}", r.body);
+        assert!(r.body.contains(want) && (bad.len() < 4 || !r.body.contains(bad)), "{}", r.body);
     }
     // "allow" before a good key: refused, and the page ends.
     let r = post_form(h, &p, &[("action", "allow")]).await;

@@ -153,6 +153,24 @@ fn the_server_with_no_dir_uses_the_data_folder_of_the_user() {
     assert!(err.contains("--dir or --tenants-dir is required") && err.contains("HOME"), "{err}");
 }
 
+/// A supervisor may stop the server as soon as it reads the start line: that is a clean stop too (exit code 0). Before,
+/// the server heard SIGTERM only a moment after that line, and one that came sooner killed it.
+#[cfg(unix)]
+#[test]
+fn a_stop_right_after_the_start_line_is_a_clean_one() {
+    for _ in 0..3 {
+        let home = tempfile::tempdir().unwrap();
+        let mut cmd = server();
+        cmd.current_dir(home.path()).arg("--no-ui");
+        as_user(&mut cmd, home.path());
+        let mut run = Running(common::start(cmd));
+        // SAFETY: a signal to our own child, which was not waited for yet.
+        assert_eq!(unsafe { libc::kill(run.0.child.id() as i32, libc::SIGTERM) }, 0);
+        let status = run.0.child.wait().unwrap();
+        assert_eq!(status.code(), Some(0), "{status:?}");
+    }
+}
+
 /// The demo with what it cannot do, and with its store open in another server.
 #[test]
 fn the_demo_refuses_what_it_cannot_show() {

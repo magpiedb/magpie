@@ -610,7 +610,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
     tokio::pin!(work);
     let (res, counts, closed) = tokio::select! {
         r = &mut work => r.expect("import"),
-        _ = shutdown_signal() => {
+        _ = StopSignal::listen().wait() => {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             eprintln!("magpie-server import: stopping (the temporary files are removed; run the import again to finish it)");
             work.await.expect("import")
@@ -888,18 +888,37 @@ fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Resul
     Ok((store, S3::Writer(uploader)))
 }
 
-async fn shutdown_signal() {
-    let ctrl_c = tokio::signal::ctrl_c();
+/// Ctrl-C or SIGTERM, heard from the moment this is made: a signal that comes before `wait` is kept for it.
+struct StopSignal {
     #[cfg(unix)]
-    {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+    int: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    term: tokio::signal::unix::Signal,
+}
+
+impl StopSignal {
+    fn listen() -> Self {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            StopSignal { int: signal(SignalKind::interrupt()).expect("SIGINT handler"), term: signal(SignalKind::terminate()).expect("SIGTERM handler") }
+        }
+        #[cfg(not(unix))]
+        StopSignal {}
+    }
+
+    #[cfg(unix)]
+    async fn wait(mut self) {
         tokio::select! {
-            _ = ctrl_c => {}
-            _ = term.recv() => {}
+            _ = self.int.recv() => {}
+            _ = self.term.recv() => {}
         }
     }
+
     #[cfg(not(unix))]
-    let _ = ctrl_c.await;
+    async fn wait(self) {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 #[tokio::main]
@@ -1462,6 +1481,9 @@ async fn main() -> ExitCode {
         let at = http.local_addr().unwrap_or(a.http);
         eprintln!("{}", demo::banner(&format!("{scheme}://{at}/"), &format!("{scheme}://{at}"), &a.dir, w));
     }
+    // Before the start line: a supervisor may stop the server as soon as it reads that line, and that stop must be a
+    // clean one too (exit code 0, the store closed).
+    let stop = StopSignal::listen();
     // Plain HTTP and no key, whatever the HTTP port has (README "Metrics").
     let metrics_line = metrics.as_ref().and_then(|l| l.local_addr().ok()).map_or(String::new(), |m| format!(" Metrics (no key): http://{m}/metrics"));
     eprintln!(
@@ -1547,7 +1569,7 @@ async fn main() -> ExitCode {
     };
     let signal = async {
         tokio::select! {
-            _ = shutdown_signal() => eprintln!("magpie-server: stopping"),
+            _ = stop.wait() => eprintln!("magpie-server: stopping"),
             _ = stopped() => {}
         }
         tx.send_replace(true);

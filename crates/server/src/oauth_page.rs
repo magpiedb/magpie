@@ -90,6 +90,8 @@ input[aria-invalid]{border-color:var(--fail)}
 .error{color:var(--fail)}
 button{display:block;width:100%;height:52px;border:0;border-radius:10px;font:600 16px/24px Inter,system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;background:var(--ink);color:var(--on)}
 button.no{height:44px;margin:4px 0 -12px;background:none;color:var(--ink);font-weight:500}
+@keyframes wait{from,to{pointer-events:none}}
+.wait{animation:wait .8s}
 button.no:hover{text-decoration:underline;text-underline-offset:4px}
 input:focus{outline:3px solid #ffe83a;outline-offset:0}
 button:focus-visible,summary:focus-visible{outline:3px solid #ffe83a;outline-offset:2px;box-shadow:0 0 0 2px #0b0b0a}
@@ -121,7 +123,8 @@ h1.long{font-size:28px;line-height:34px}
 dl div{flex-direction:column;gap:2px}
 dt{flex:none}
 }
-@media (max-width:380px){.card{padding:20px}.route{column-gap:6px}.under>p,details{grid-area:auto}details{margin-top:12px}summary{margin-left:0}}
+@media (max-width:389px){.under>p,details{grid-area:auto}details{margin-top:12px}summary{margin-left:0}}
+@media (max-width:380px){.card{padding:20px}.route{column-gap:6px}}
 @media (max-width:340px){.route:not(.m):not(.s):not(.xs){--size:28px;--row:36px}.end code{min-width:100%}}
 ";
 
@@ -266,7 +269,7 @@ fn hidden(a: &Ask) -> String {
 pub(crate) fn ask(a: &Ask) -> Response {
     let (invalid, hint) = match a.error {
         Some(e) => (" aria-invalid=\"true\"", format!("<p class=\"hint error\" id=\"hint\" role=\"alert\">{}</p>", esc(e))),
-        None => ("", format!("<p class=\"hint\" id=\"hint\">{} never sees it.</p>", name(a.client))),
+        None => ("", "<p class=\"hint\" id=\"hint\">The app never sees it.</p>".to_string()),
     };
     let stub = format!(
         "<div><label for=\"credential\">Your API key</label><input type=\"password\" id=\"credential\" name=\"credential\" placeholder=\"mgp_… or a login code\" required autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" autofocus aria-describedby=\"hint\"{invalid}>{hint}</div>\
@@ -279,11 +282,13 @@ pub(crate) fn ask(a: &Ask) -> Response {
     html(status, "Log in", &body, Some(a.redirect))
 }
 
-/// Step 2: "Let <app> read <tenant>?" `with`: what the person gave, "key" or "code".
+/// Step 2: "Let <app> read <tenant>?" `with`: what the person gave, "key" or "code". "Allow" is where "Continue" was,
+/// so it takes no click in its first 0.8 s (`.wait`): the second click of a double-click must not allow a tenant that
+/// the person did not see.
 pub(crate) fn confirm(a: &Ask, tenant: &str, with: &str) -> Response {
     let stub = format!(
         "<div><p class=\"good\">Your {with} is good.</p><p class=\"hint\">An admin can end this login at any time.</p></div>\
-<div><button type=\"submit\" name=\"action\" value=\"allow\">Allow</button><button class=\"no\" type=\"submit\" name=\"action\" value=\"deny\">Deny</button></div>"
+<div><button class=\"wait\" type=\"submit\" name=\"action\" value=\"allow\">Allow</button><button class=\"no\" type=\"submit\" name=\"action\" value=\"deny\">Deny</button></div>"
     );
     let rows = format!(
         "<div><dt>Tenant</dt><dd><code>{}</code></dd></div><div><dt>To end it</dt><dd>An admin runs <code>magpie-server mcp logins</code>, then <code>magpie-server mcp revoke</code>.{}</dd></div>",

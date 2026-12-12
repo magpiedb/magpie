@@ -901,10 +901,12 @@ async fn authorize_form(State(srv): State<Server>, h: HeaderMap, body: Body) -> 
                             return page::message(StatusCode::BAD_REQUEST, "Too many wrong tries", "This login page took 5 wrong keys or codes and has ended. Start the login again from your AI agent.");
                         }
                         // By its form only: the answer is the same for a wrong, used or ended one, and a key with no read right.
-                        let error = if code && oauth_book::normal_code(credential).is_some() {
+                        let error = if !code {
+                            "This key was not accepted. Use a Magpie key that can read."
+                        } else if oauth_book::normal_code(credential).is_some() {
                             "This code was not accepted. A code works once. Ask your admin for a new one."
                         } else {
-                            "This key was not accepted. Use a Magpie key that can read."
+                            "This was not accepted. A Magpie key starts with mgp_. A login code looks like XXXX-XXXX-XXXX."
                         };
                         page::ask(&page::Ask { client: &p.client_name, server: &o.public, redirect: &p.redirect_uri, request, csrf: &p.csrf, error: Some(error) })
                     }
