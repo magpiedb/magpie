@@ -51,7 +51,7 @@ one() {
   "$B/$bin" upgrade --check --dir "$s" > "$O/$label.check.json" 2> "$O/$label.check.log"
   cold
   env "$@" python3 "$J/sample.py" "$s" "$O/$label.sample.json" "$O/$label.out.json" "$O/$label.log" -- "$B/$bin" upgrade --dir "$s" || rc=$?
-  case "$set" in *-tail | scale*) ;; *)
+  case "$set" in *-tail | *-both | scale*) ;; *)
     # What the bench wrote at the load of the old store, with the folder of this copy, and its disk as `run.sh` measures it.
     sed "s#$W/old-$set#$s#g" "$W/old-$set.ingest.json" > "$s.ingest.json"; (cd $R && node bench/fair-disk.mjs rest "$s.ingest.json" > /dev/null)
     MAGPIE_BENCH_RUNS=1 "$B/bench15" query "$D/$set" "$s" $V "$set" "$s.q.json" > "$O/$label.q.log" 2>&1; ok=$?
