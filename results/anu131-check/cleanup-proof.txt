@@ -1,0 +1,24 @@
+# 2026-12-12T11:11:26Z cleanup of run fair-20261212T0714-b19ae3
+## instance i-0162cda25a7edf1e4
+i-0162cda25a7edf1e4	m7gd.4xlarge	terminated	User initiated (2026-12-12 11:10:20 GMT)
+## volumes attached to the instance
+## network interfaces of the security group
+## security group sg-0b3c9edf288a214cc
+
+aws: [ERROR]: An error occurred (InvalidGroup.NotFound) when calling the DescribeSecurityGroups operation: The security group 'sg-0b3c9edf288a214cc' does not exist
+## instance profile magpie-test-fair-20261212T0714-b19ae3
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetInstanceProfile operation: Instance Profile magpie-test-fair-20261212T0714-b19ae3 cannot be found.
+## role magpie-test-fair-20261212T0714-b19ae3
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name magpie-test-fair-20261212T0714-b19ae3 cannot be found.
+## everything tagged Project=magpie-test that is not terminated
+i-030c722456b374958	i-06de63eedc1af7856	i-04be5e5bcac095363	i-03d233c93c7c6fc65	i-0f8bf0c6462ad4b84
+vol-00f6de0a96a24f6a4	vol-014604a8543952f55	vol-0d297c43601d6f426	vol-09d4d06846081f785	vol-0fcb673099b7e295d
+sg-0945d31d6fe6293b9	sg-0a6a4bf94961b681b	sg-0940cfe7f2c942f73	sg-07ad195e86545c8d7
+## s3://magpie-s3-test-20261205-70dd16ae/fair-aws/fair-20261212T0714-b19ae3/ objects and versions, delete markers, unfinished uploads
+0	0
+0
+## the bucket stays: magpie-s3-test-20261205-70dd16ae
+present
+## cost: 3.85 h x 0.8543 USD/h = 3.29 USD (the instance; the EBS disk, S3 and traffic are a few cents)

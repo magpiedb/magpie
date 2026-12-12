@@ -1,0 +1,296 @@
+172 loads; with a failed step or a wrong answer: none
+
+## 1. The base: open through close, seconds, no profiler
+small          main 39.11 / 38.65 / 39.44 (median 39.11); F105 commit 39.15 / 39.02 / 38.61; F105 table 46.335 (-15.6%); WAL on 39.37 / 38.96 / 39.01 (-0.3%); CPU 1.90 cores; segments 3, L 451719705, peak RSS 1.17 GB
+real-wildchat  main 34.43 / 34.42 / 34.56 (median 34.43); F105 commit 34.49 / 34.60 / 34.51; F105 table 40.132 (-14.2%); WAL on 34.66 (+0.7%); CPU 1.89 cores; segments 7, L 523458117, peak RSS 1.03 GB
+heavy          main 122.41 / 121.51 / 121.49 (median 121.51); F105 commit 122.05 / 121.63 / 121.85; F105 table 158.732 (-23.5%); WAL on 124.27 (+2.3%); CPU 1.66 cores; segments 8, L 1623709153, peak RSS 0.80 GB
+
+## 2. The recorders: what they cost
+small-none           probe-small-none 39.37 s (+0.7%); small-none-cpu 40.53 s (+3.6%); small-none-sched 39.24 s (+0.3%)
+real-wildchat-none   probe-real-wildchat-none 34.78 s (+1.0%); real-wildchat-none-cpu 36.10 s (+4.8%); real-wildchat-none-sched 35.15 s (+2.1%)
+heavy-none           probe-heavy-none 121.99 s (+0.4%); heavy-none-cpu 126.20 s (+3.9%); heavy-none-sched 121.45 s (-0.1%)
+small-disk           probe-small-disk 39.11 s (+0.2%); small-disk-cpu 41.06 s (+5.3%); small-disk-sched 39.77 s (+1.9%)
+
+## 3. The critical path, seconds and percent of the wall clock
+                                              small-none      real-wildchat-none              heavy-none              small-disk            win-heavy-r0            win-heavy-r4    win-real-wildchat-r0    win-real-wildchat-r4            win-small-r0            win-small-r4
+indexer: text to postings                9.88 s   25.2%        20.17 s   57.4%        79.81 s   65.7%        12.78 s   32.1%        13.02 s   54.2%        12.80 s   52.9%         2.91 s   28.6%         3.41 s   42.8%         2.55 s   26.1%         2.41 s   34.5%
+finalize: terms                          6.06 s   15.4%         8.72 s   24.8%        25.49 s   21.0%         7.64 s   19.2%         2.02 s    8.4%         2.68 s   11.1%         1.44 s   14.2%         2.32 s   29.0%         1.47 s   15.0%         1.74 s   25.0%
+merge: terms                            13.01 s   33.2%         0.00 s    0.0%        11.23 s    9.2%         7.81 s   19.6%         6.86 s   28.5%         6.84 s   28.3%         0.00 s    0.0%         0.00 s    0.0%         0.00 s    0.0%         0.00 s    0.0%
+writer: commit                           2.62 s    6.7%         2.13 s    6.1%         0.32 s    0.3%         3.01 s    7.6%         0.08 s    0.3%         0.18 s    0.7%         0.82 s    8.1%         0.69 s    8.7%         1.27 s   13.0%         1.09 s   15.6%
+indexer: columns, rows, rest             2.50 s    6.4%         2.16 s    6.1%         1.00 s    0.8%         3.12 s    7.8%         0.21 s    0.9%         0.14 s    0.6%         0.26 s    2.6%         0.28 s    3.5%         0.47 s    4.8%         0.34 s    4.8%
+caller: read the JSON                    0.72 s    1.8%         0.43 s    1.2%         1.60 s    1.3%         0.43 s    1.1%         0.57 s    2.4%         0.09 s    0.4%         2.09 s   20.5%         0.49 s    6.1%         1.63 s   16.6%         0.50 s    7.2%
+traces index, all                        1.31 s    3.3%         0.36 s    1.0%         0.02 s    0.0%         1.64 s    4.1%         0.01 s    0.0%         0.01 s    0.0%         1.24 s   12.2%         0.03 s    0.4%         0.67 s    6.8%         0.02 s    0.3%
+caller: prepare                          0.46 s    1.2%         0.22 s    0.6%         0.46 s    0.4%         0.48 s    1.2%         0.20 s    0.8%         0.03 s    0.1%         1.03 s   10.1%         0.28 s    3.5%         1.36 s   13.9%         0.47 s    6.8%
+waits for the disk                       0.32 s    0.8%         0.17 s    0.5%         0.69 s    0.6%         0.35 s    0.9%         0.67 s    2.8%         1.09 s    4.5%         0.06 s    0.6%         0.04 s    0.5%         0.03 s    0.3%         0.03 s    0.5%
+finalize: columns, store                 0.60 s    1.5%         0.55 s    1.6%         0.22 s    0.2%         0.75 s    1.9%         0.02 s    0.1%         0.03 s    0.1%         0.10 s    1.0%         0.15 s    1.8%         0.13 s    1.3%         0.19 s    2.8%
+merge: columns, store                    1.00 s    2.6%         0.00 s    0.0%         0.05 s    0.0%         0.65 s    1.6%         0.03 s    0.1%         0.03 s    0.1%         0.00 s    0.0%         0.00 s    0.0%         0.00 s    0.0%         0.00 s    0.0%
+short waits                              0.45 s    1.2%         0.07 s    0.2%         0.01 s    0.0%         0.65 s    1.6%         0.16 s    0.7%         0.00 s    0.0%         0.08 s    0.7%         0.03 s    0.3%         0.14 s    1.5%         0.02 s    0.2%
+caller: other, close                     0.05 s    0.1%         0.02 s    0.1%         0.04 s    0.0%         0.08 s    0.2%         0.10 s    0.4%         0.21 s    0.9%         0.03 s    0.3%         0.09 s    1.1%         0.06 s    0.6%         0.12 s    1.7%
+writer: apply                            0.18 s    0.5%         0.03 s    0.1%         0.03 s    0.0%         0.27 s    0.7%         0.04 s    0.2%         0.00 s    0.0%         0.09 s    0.9%         0.14 s    1.8%         0.00 s    0.0%         0.00 s    0.0%
+store compressor                         0.07 s    0.2%         0.11 s    0.3%         0.37 s    0.3%         0.08 s    0.2%         0.03 s    0.1%         0.03 s    0.1%         0.01 s    0.1%         0.03 s    0.4%         0.01 s    0.1%         0.05 s    0.7%
+updater                                  0.02 s    0.1%         0.02 s    0.1%         0.10 s    0.1%         0.04 s    0.1%         0.01 s    0.0%         0.01 s    0.0%         0.00 s    0.0%         0.00 s    0.0%         0.00 s    0.0%         0.00 s    0.0%
+wall clock                              39.24 s               35.15 s              121.45 s               39.77 s               24.03 s               24.17 s               10.15 s                7.98 s                9.77 s                6.98 s       
+on-CPU, all threads                     74.79 s               66.05 s              201.97 s               76.79 s              208.57 s              207.62 s               56.52 s               56.90 s               54.80 s               55.29 s       
+
+## 4. Each thread: seconds on the CPU, ready, blocked, on the disk
+small-none
+   idxS        run    30.90  ready     0.11  blocked   421.12  disk     0.09  
+   mrgS        run    15.39  ready     0.00  blocked   141.45  disk     0.10  
+   zcmp<idxS   run    11.65  ready     0.01  blocked   393.75  disk     0.06  
+   writer      run     7.72  ready     1.57  blocked    29.93  disk     0.00  
+   main        run     4.57  ready     0.01  blocked    34.66  disk     0.00  
+   idxT        run     2.11  ready     0.05  blocked   460.06  disk     0.02  
+   mrgT        run     1.43  ready     0.01  blocked    77.03  disk     0.00  
+   updT        run     0.36  ready     0.00  blocked    38.85  disk     0.02  
+   zcmp<idxT   run     0.35  ready     0.01  blocked   425.18  disk     0.01  
+   zcmp<mrgT   run     0.26  ready     0.00  blocked    31.77  disk     0.00  
+real-wildchat-none
+   idxS        run    33.77  ready     0.05  blocked   257.97  disk     0.09  
+   zcmp<idxS   run    12.39  ready     0.01  blocked   243.28  disk     0.07  
+   mrgS        run     7.15  ready     0.00  blocked   133.38  disk     0.05  
+   writer      run     5.11  ready     0.86  blocked    29.16  disk     0.00  
+   main        run     3.31  ready     0.06  blocked    31.78  disk     0.00  
+   idxT        run     2.08  ready     0.05  blocked   303.16  disk     0.02  
+   mrgT        run     1.40  ready     0.01  blocked    68.88  disk     0.00  
+   zcmp<idxT   run     0.46  ready     0.01  blocked   271.92  disk     0.01  
+   zcmp<mrgT   run     0.30  ready     0.00  blocked    26.65  disk     0.01  
+heavy-none
+   idxS        run   111.28  ready     0.06  blocked  4132.23  disk     0.33  
+   mrgS        run    44.98  ready     0.01  blocked   440.35  disk     0.42  
+   zcmp<idxS   run    37.97  ready     0.05  blocked  4074.96  disk     0.19  
+   main        run     4.37  ready     0.04  blocked   117.04  disk     0.00  
+   mrgT        run     1.07  ready     0.01  blocked   241.80  disk     0.01  
+   writer      run     1.02  ready     0.03  blocked   120.38  disk     0.00  
+   idxT        run     0.61  ready     0.01  blocked  4352.19  disk     0.06  
+   updT        run     0.22  ready     0.01  blocked   121.16  disk     0.05  
+   zcmp<mrgT   run     0.17  ready     0.00  blocked   519.71  disk     0.00  
+   updS        run     0.12  ready     0.00  blocked   121.31  disk     0.01  
+   zcmp<mrgS   run     0.11  ready     0.00  blocked   420.00  disk     0.28  
+   zcmp<idxT   run     0.05  ready     0.00  blocked  4231.99  disk     0.01  
+small-disk
+   idxS        run    31.26  ready     0.12  blocked   427.27  disk     0.10  
+   mrgS        run    15.59  ready     0.00  blocked   143.37  disk     0.09  
+   zcmp<idxS   run    11.67  ready     0.01  blocked   399.53  disk     0.06  
+   writer      run     7.70  ready     1.51  blocked    30.54  disk     0.00  
+   main        run     5.93  ready     0.02  blocked    33.35  disk     0.47  
+   idxT        run     2.11  ready     0.05  blocked   466.68  disk     0.02  
+   mrgT        run     1.46  ready     0.01  blocked    78.06  disk     0.00  
+   updT        run     0.38  ready     0.00  blocked    39.37  disk     0.01  
+   zcmp<idxT   run     0.35  ready     0.01  blocked   431.23  disk     0.01  
+   zcmp<mrgT   run     0.26  ready     0.00  blocked    32.26  disk     0.00  
+win-heavy-r0
+   idxS        run   135.81  ready     0.14  blocked   281.98  disk     0.33  
+   zcmp<idxS   run    38.94  ready     0.19  blocked   549.61  disk     0.21  
+   mrgS        run    26.86  ready     0.02  blocked    67.65  disk     1.56  
+   main        run     5.60  ready     0.09  blocked    18.34  disk     0.00  
+   writer      run     1.02  ready     1.03  blocked    21.96  disk     0.00  
+   idxT        run     0.19  ready     0.01  blocked    55.11  disk     0.00  
+   zcmp<mrgS   run     0.08  ready     0.00  blocked     0.91  disk     0.72  
+win-heavy-r4
+   idxS        run   135.19  ready     0.13  blocked   289.31  disk     0.50  
+   zcmp<idxS   run    38.94  ready     0.34  blocked   570.88  disk     0.22  
+   mrgS        run    27.62  ready     0.02  blocked    67.14  disk     1.87  
+   reader      run     4.48  ready     0.08  blocked    92.05  disk     0.00  
+   writer      run     0.94  ready     0.76  blocked    22.45  disk     0.01  
+   idxT        run     0.20  ready     0.00  blocked    55.96  disk     0.00  
+   main        run     0.10  ready     0.00  blocked    24.07  disk     0.00  
+   zcmp<mrgS   run     0.08  ready     0.00  blocked     2.53  disk     0.96  
+win-real-wildchat-r0
+   idxS        run    34.47  ready     0.15  blocked   139.92  disk     0.08  
+   zcmp<idxS   run    12.75  ready     0.01  blocked    35.64  disk     0.07  
+   writer      run     3.71  ready     0.08  blocked     6.34  disk     0.00  
+   main        run     3.21  ready     0.10  blocked     6.83  disk     0.01  
+   idxT        run     1.93  ready     0.01  blocked    21.42  disk     0.02  
+   zcmp<idxT   run     0.44  ready     0.01  blocked    14.96  disk     0.01  
+win-real-wildchat-r4
+   idxS        run    34.22  ready     0.06  blocked   100.68  disk     0.08  
+   zcmp<idxS   run    12.93  ready     0.01  blocked    31.14  disk     0.07  
+   writer      run     3.76  ready     0.06  blocked     4.14  disk     0.00  
+   reader      run     3.47  ready     0.13  blocked    28.23  disk     0.02  
+   idxT        run     1.94  ready     0.01  blocked    17.29  disk     0.01  
+   zcmp<idxT   run     0.53  ready     0.01  blocked    12.96  disk     0.01  
+win-small-r0
+   idxS        run    32.34  ready     0.29  blocked   134.07  disk     0.10  
+   zcmp<idxS   run    11.97  ready     0.01  blocked    39.01  disk     0.06  
+   writer      run     4.37  ready     0.12  blocked     5.26  disk     0.00  
+   main        run     4.19  ready     0.03  blocked     5.54  disk     0.00  
+   idxT        run     1.58  ready     0.03  blocked    19.41  disk     0.01  
+   zcmp<idxT   run     0.33  ready     0.01  blocked    12.88  disk     0.01  
+win-small-r4
+   idxS        run    32.32  ready     0.14  blocked    88.23  disk     0.08  
+   zcmp<idxS   run    12.18  ready     0.02  blocked    31.60  disk     0.06  
+   reader      run     4.48  ready     0.01  blocked    23.33  disk     0.02  
+   writer      run     4.18  ready     0.09  blocked     2.69  disk     0.00  
+   idxT        run     1.62  ready     0.01  blocked    14.18  disk     0.01  
+   zcmp<idxT   run     0.46  ready     0.01  blocked    10.32  disk     0.01  
+
+## 5. The best possible speedup (the replay, replay.py)
+small-none: measured 39.24 s, replayed 38.56 s (-1.7%); text with positions 96% of the postings work; finalize terms D/P/R 31%/17%/51%, largest field 53% of D; merge 26%/12%/62%, largest 65%
+   steps 1        perfect 8: 1.34x  6/2/4: 1.34x  no limit: 1.34x
+   steps 1 to 2   perfect 8: 2.45x  6/2/4: 2.10x  no limit: 2.58x
+   steps 1 to 3   perfect 8: 3.41x  6/2/4: 2.96x  no limit: 3.50x
+   steps 1 to 4   perfect 8: 3.50x  6/2/4: 3.24x  no limit: 3.50x
+   steps 1 to 5   perfect 8: 3.50x  6/2/4: 3.25x  no limit: 3.50x
+   on the path: 73% can be split by steps 1 to 4, 27% stays; the plain bound of steps 1, 1-2, 1-3, 1-4: 1.27x, 2.48x, 2.49x, 2.62x
+real-wildchat-none: measured 35.15 s, replayed 34.48 s (-1.9%); text with positions 97% of the postings work; finalize terms D/P/R 37%/15%/48%, largest field 38% of D; merge 30%/11%/59%, largest 35%
+   steps 1        perfect 8: 1.60x  6/2/4: 1.60x  no limit: 1.60x
+   steps 1 to 2   perfect 8: 2.38x  6/2/4: 2.14x  no limit: 2.48x
+   steps 1 to 3   perfect 8: 4.44x  6/2/4: 4.10x  no limit: 4.44x
+   steps 1 to 4   perfect 8: 4.44x  6/2/4: 4.40x  no limit: 4.44x
+   steps 1 to 5   perfect 8: 4.44x  6/2/4: 4.44x  no limit: 4.44x
+   on the path: 81% can be split by steps 1 to 4, 19% stays; the plain bound of steps 1, 1-2, 1-3, 1-4: 1.95x, 3.17x, 3.20x, 3.37x
+heavy-none: measured 121.45 s, replayed 121.09 s (-0.3%); text with positions 99% of the postings work; finalize terms D/P/R 14%/28%/58%, largest field 47% of D; merge 7%/22%/71%, largest 43%
+   steps 1        perfect 8: 1.66x  6/2/4: 1.66x  no limit: 1.67x
+   steps 1 to 2   perfect 8: 2.41x  6/2/4: 2.28x  no limit: 2.55x
+   steps 1 to 3   perfect 8: 4.92x  6/2/4: 3.91x  no limit: 8.32x
+   steps 1 to 4   perfect 8: 7.00x  6/2/4: 4.90x  no limit: 15.01x
+   steps 1 to 5   perfect 8: 7.15x  6/2/4: 4.98x  no limit: 16.58x
+   on the path: 96% can be split by steps 1 to 4, 4% stays; the plain bound of steps 1, 1-2, 1-3, 1-4: 2.33x, 4.39x, 4.45x, 6.39x
+small-disk: measured 39.77 s, replayed 39.13 s (-1.6%); text with positions 97% of the postings work; finalize terms D/P/R 33%/18%/49%, largest field 53% of D; merge 26%/12%/61%, largest 64%
+   steps 1        perfect 8: 1.34x  6/2/4: 1.34x  no limit: 1.34x
+   steps 1 to 2   perfect 8: 2.46x  6/2/4: 2.10x  no limit: 2.60x
+   steps 1 to 3   perfect 8: 3.00x  6/2/4: 2.70x  no limit: 3.08x
+   steps 1 to 4   perfect 8: 3.08x  6/2/4: 2.87x  no limit: 3.08x
+   steps 1 to 5   perfect 8: 3.08x  6/2/4: 2.87x  no limit: 3.08x
+   on the path: 70% can be split by steps 1 to 4, 30% stays; the plain bound of steps 1, 1-2, 1-3, 1-4: 1.38x, 2.36x, 2.37x, 2.49x
+
+## 6. The cheap wins (no change of Tantivy). Speedup: against main of the same list where it ran there (final-*), else the base of part 1
+
+### the first look
+scan-small-w1                      44.15                     0.89x  W +0.09%  A +0.11%  L +0.09%  segments 2  commits 12  RSS 1.29 GB  CPU  72.5 s  TRY_THREADS=1 TRY_GROUP_MB=64 TRY_HEAP_MB=64 TRY_COMMIT_MB=96 TRY_QUEUE_MB=2048
+scan-small-w2                      21.43                     1.82x  W +1.76%  A +1.78%  L +1.76%  segments 10  commits  6  RSS 1.45 GB  CPU  59.6 s  TRY_THREADS=2 TRY_GROUP_MB=64 TRY_HEAP_MB=128 TRY_COMMIT_MB=192 TRY_QUEUE_MB=2048
+scan-small-w4                      16.09                     2.43x  W +1.11%  A +1.12%  L +1.11%  segments 7  commits  3  RSS 1.79 GB  CPU  61.8 s  TRY_THREADS=4 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=384 TRY_QUEUE_MB=2048
+scan-small-w8                      13.00                     3.01x  W +1.09%  A +1.10%  L +1.09%  segments 7  commits  2  RSS 2.32 GB  CPU  63.1 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=512 TRY_COMMIT_MB=768 TRY_QUEUE_MB=2048
+scan-heavy-w1                      115.46                    1.05x  W -0.22%  A -0.22%  L -0.22%  segments 8  commits 43  RSS 1.05 GB  CPU 190.3 s  TRY_THREADS=1 TRY_GROUP_MB=64 TRY_HEAP_MB=64 TRY_COMMIT_MB=96 TRY_QUEUE_MB=2048
+scan-heavy-w2                      77.56                     1.57x  W -0.18%  A -0.18%  L -0.18%  segments 8  commits 22  RSS 1.26 GB  CPU 198.7 s  TRY_THREADS=2 TRY_GROUP_MB=64 TRY_HEAP_MB=128 TRY_COMMIT_MB=192 TRY_QUEUE_MB=2048
+scan-heavy-w4                      45.79                     2.65x  W -0.25%  A -0.24%  L -0.25%  segments 13  commits 12  RSS 1.80 GB  CPU 204.4 s  TRY_THREADS=4 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=384 TRY_QUEUE_MB=2048
+scan-heavy-w8                      39.26                     3.09x  W -0.10%  A -0.09%  L -0.10%  segments 8  commits  6  RSS 3.25 GB  CPU 223.0 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=512 TRY_COMMIT_MB=768 TRY_QUEUE_MB=2048
+scan-real-wildchat-w1              42.35                     0.81x  W -1.55%  A -1.56%  L -1.55%  segments 4  commits  9  RSS 1.31 GB  CPU  70.2 s  TRY_THREADS=1 TRY_GROUP_MB=64 TRY_HEAP_MB=64 TRY_COMMIT_MB=96 TRY_QUEUE_MB=2048
+scan-real-wildchat-w2              23.27                     1.48x  W +0.19%  A +0.19%  L +0.19%  segments 7  commits  5  RSS 1.51 GB  CPU  61.9 s  TRY_THREADS=2 TRY_GROUP_MB=64 TRY_HEAP_MB=128 TRY_COMMIT_MB=192 TRY_QUEUE_MB=2048
+scan-real-wildchat-w4              21.38                     1.61x  W -0.50%  A -0.52%  L -0.50%  segments 5  commits  3  RSS 1.96 GB  CPU  63.7 s  TRY_THREADS=4 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=384 TRY_QUEUE_MB=2048
+scan-real-wildchat-w8              14.81                     2.33x  W -0.51%  A -0.53%  L -0.51%  segments 5  commits  2  RSS 2.28 GB  CPU  65.5 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=512 TRY_COMMIT_MB=768 TRY_QUEUE_MB=2048
+scan-small-jemalloc                37.70                     1.04x  W -0.00%  A +0.00%  L -0.00%  segments 3  commits 17  RSS 1.06 GB  CPU  71.7 s  LD_PRELOAD=libjemalloc.so.2
+scan-small-hugepages               38.36                     1.02x  W +0.00%  A +0.00%  L +0.00%  segments 3  commits 17  RSS 1.16 GB  CPU  73.0 s  GLIBC_TUNABLES=glibc.malloc.hugetlb=1
+scan-small-lto                     38.41                     1.02x  W +0.00%  A -0.00%  L +0.00%  segments 3  commits 17  RSS 1.17 GB  CPU  73.4 s  
+scan-small-ltocpu                  38.67                     1.01x  W +0.00%  A +0.00%  L +0.00%  segments 3  commits 17  RSS 1.16 GB  CPU  73.5 s  
+scan-heavy-jemalloc                123.99                    0.98x  W +0.00%  A +0.00%  L +0.00%  segments 8  commits 64  RSS 0.77 GB  CPU 213.2 s  LD_PRELOAD=libjemalloc.so.2
+scan-heavy-hugepages               123.02                    0.99x  W -0.00%  A +0.00%  L -0.00%  segments 8  commits 64  RSS 0.77 GB  CPU 202.4 s  GLIBC_TUNABLES=glibc.malloc.hugetlb=1
+scan-heavy-lto                     119.92                    1.01x  W +0.00%  A +0.00%  L +0.00%  segments 8  commits 64  RSS 0.75 GB  CPU 199.4 s  
+scan-heavy-ltocpu                  123.38                    0.98x  W -0.00%  A +0.00%  L -0.00%  segments 8  commits 64  RSS 0.77 GB  CPU 202.7 s  
+scan-small-c256                    33.50                     1.17x  W +0.45%  A +0.45%  L +0.45%  segments 5  commits  5  RSS 1.40 GB  CPU  56.7 s  TRY_COMMIT_MB=256 TRY_QUEUE_MB=1024
+scan-small-soon                    39.19                     1.00x  W +0.00%  A -0.00%  L +0.00%  segments 3  commits 17  RSS 1.26 GB  CPU  74.9 s  TRY_SOON=1
+scan-heavy-c256                    119.55                    1.02x  W -0.19%  A -0.19%  L -0.19%  segments 4  commits 16  RSS 1.59 GB  CPU 173.8 s  TRY_COMMIT_MB=256 TRY_QUEUE_MB=1024
+scan-heavy-soon                    119.62                    1.02x  W -0.00%  A +0.00%  L -0.00%  segments 8  commits 64  RSS 1.26 GB  CPU 202.4 s  TRY_SOON=1
+second-small-w8-g64                12.89                     3.03x  W +0.86%  A +0.87%  L +0.86%  segments 7  commits  1  RSS 2.46 GB  CPU  63.2 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_WAITING=1
+second-small-w8-g64-r4             10.96                     3.57x  W +0.89%  A +0.89%  L +0.89%  segments 7  commits  1  RSS 3.63 GB  CPU  62.8 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_WAITING=1 TRY_READERS=4
+second-small-w8-g32-r4             9.20                      4.25x  W +1.05%  A +1.05%  L +1.05%  segments 6  commits  1  RSS 3.85 GB  CPU  70.3 s  TRY_THREADS=8 TRY_GROUP_MB=32 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_WAITING=2 TRY_READERS=4
+second-small-w8-g128-r4            7.15                      5.47x  W +0.73%  A +0.73%  L +0.73%  segments 7  commits  1  RSS 3.89 GB  CPU  54.6 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=1024 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_WAITING=1 TRY_READERS=4
+second-small-w8-raw64-r4           10.82                     3.61x  W +0.45%  A +0.44%  L +0.45%  segments 3  commits  1  RSS 3.87 GB  CPU  68.0 s  TRY_THREADS=8 TRY_GROUP_MB=49 TRY_HEAP_MB=392 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_WAITING=1 TRY_READERS=4
+third-real-wildchat-w8-g64         14.78                     2.33x  W -0.64%  A -0.66%  L -0.64%  segments 5  commits  1  RSS 2.46 GB  CPU  65.3 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+third-real-wildchat-w8-g64-r4      13.04                     2.64x  W -0.56%  A -0.59%  L -0.56%  segments 5  commits  1  RSS 3.12 GB  CPU  65.3 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-real-wildchat-w8-g128        10.08                     3.42x  W +0.68%  A +0.66%  L +0.69%  segments 6  commits  1  RSS 2.95 GB  CPU  56.1 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+third-real-wildchat-w8-g128-r4     7.84                      4.39x  W +0.77%  A +0.75%  L +0.77%  segments 6  commits  1  RSS 3.25 GB  CPU  56.4 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-real-wildchat-w4-g128-r4     12.93                     2.66x  W +0.74%  A +0.71%  L +0.74%  segments 6  commits  1  RSS 3.05 GB  CPU  54.8 s  TRY_THREADS=4 TRY_GROUP_MB=128 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-small-w8-g64                 12.71                     3.08x  W +0.86%  A +0.87%  L +0.86%  segments 7  commits  1  RSS 2.50 GB  CPU  62.8 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+third-small-w8-g64-r4              10.94                     3.58x  W +0.89%  A +0.90%  L +0.89%  segments 7  commits  1  RSS 3.30 GB  CPU  62.9 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-small-w8-g128                9.78                      4.00x  W +0.71%  A +0.71%  L +0.71%  segments 7  commits  1  RSS 3.07 GB  CPU  54.6 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+third-small-w8-g128-r4             6.90                      5.67x  W +0.74%  A +0.74%  L +0.74%  segments 7  commits  1  RSS 3.88 GB  CPU  54.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-small-w4-g128-r4             10.56                     3.70x  W +0.73%  A +0.74%  L +0.73%  segments 7  commits  1  RSS 3.55 GB  CPU  52.8 s  TRY_THREADS=4 TRY_GROUP_MB=128 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-heavy-w8-g64                 36.85                     3.30x  W +0.02%  A +0.01%  L +0.02%  segments 5  commits  1  RSS 4.77 GB  CPU 241.1 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+third-heavy-w8-g64-r4              35.71                     3.40x  W +0.27%  A +0.27%  L +0.27%  segments 10  commits  1  RSS 4.91 GB  CPU 228.0 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-heavy-w8-g128                24.29                     5.00x  W -0.20%  A -0.20%  L -0.20%  segments 8  commits  1  RSS 4.96 GB  CPU 207.8 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+third-heavy-w8-g128-r4             24.06                     5.05x  W -0.13%  A -0.13%  L -0.13%  segments 8  commits  1  RSS 5.59 GB  CPU 206.4 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+third-heavy-w4-g128-r4             37.24                     3.26x  W -0.11%  A -0.11%  L -0.11%  segments 8  commits  1  RSS 4.38 GB  CPU 196.3 s  TRY_THREADS=4 TRY_GROUP_MB=128 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+
+### the memory of it, on heavy
+lean-heavy-base                    123.54                    0.98x  W -0.00%  A +0.00%  L -0.00%  segments 8  commits 64  RSS 0.80 GB (anonymous 0.41)  CPU 203.4 s  
+lean-heavy-w8-g128                 23.95                     5.07x  W -0.20%  A -0.20%  L -0.20%  segments 8  commits  1  RSS 4.99 GB (anonymous 3.58)  CPU 207.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+lean-heavy-w8-g128-jemalloc        24.74                     4.91x  W -0.13%  A -0.13%  L -0.13%  segments 8  commits  1  RSS 3.50 GB (anonymous 3.48)  CPU 222.0 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 LD_PRELOAD=libjemalloc.so.2
+lean-heavy-w8-g128-arenas          26.26                     4.63x  W -0.20%  A -0.20%  L -0.20%  segments 8  commits  1  RSS 4.48 GB  CPU 219.8 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 MALLOC_ARENA_MAX=2
+lean-heavy-w8-g128-room64          24.89                     4.88x  W -0.20%  A -0.20%  L -0.20%  segments 8  commits  1  RSS 4.74 GB (anonymous 3.33)  CPU 208.6 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_ROOM_MB=64
+lean-heavy-w4-g128                 37.43                     3.25x  W -0.12%  A -0.12%  L -0.12%  segments 8  commits  1  RSS 3.99 GB (anonymous 2.52)  CPU 197.6 s  TRY_THREADS=4 TRY_GROUP_MB=128 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+lean-heavy-w4-g64                  50.98                     2.38x  W -0.00%  A -0.00%  L -0.00%  segments 7  commits  1  RSS 4.11 GB (anonymous 1.67)  CPU 227.2 s  TRY_THREADS=4 TRY_GROUP_MB=64 TRY_HEAP_MB=128 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+lean-heavy-w4-g64-jemalloc         51.64                     2.35x  W -0.00%  A -0.00%  L -0.00%  segments 7  commits  1  RSS 2.84 GB (anonymous 1.63)  CPU 239.9 s  TRY_THREADS=4 TRY_GROUP_MB=64 TRY_HEAP_MB=128 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 LD_PRELOAD=libjemalloc.so.2
+
+### a commit every 1 GiB; and the loader of today with one commit
+more-small-w8-g128-c1024           22.65                     1.73x  W -0.21%  A -0.22%  L -0.21%  segments 1  commits  2  RSS 3.24 GB  CPU  65.6 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_COMMIT_MB=1024
+more-real-wildchat-w8-g128-c1024   10.06                     3.42x  W +0.69%  A +0.66%  L +0.69%  segments 6  commits  1  RSS 2.95 GB  CPU  56.0 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_COMMIT_MB=1024
+more-heavy-w8-g128-c1024           27.59                     4.40x  W -0.65%  A -0.64%  L -0.65%  segments 17  commits  5  RSS 3.52 GB  CPU 203.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_COMMIT_MB=1024
+more-small-today-one-commit        34.26                     1.14x  W +0.50%  A +0.49%  L +0.50%  segments 3  commits  1  RSS 1.67 GB  CPU  55.1 s  TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256
+more-real-wildchat-today-one-commit 36.38                     0.95x  W -0.60%  A -0.63%  L -0.60%  segments 3  commits  1  RSS 1.48 GB  CPU  56.0 s  TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256
+more-heavy-today-one-commit        110.19                    1.10x  W -0.09%  A -0.09%  L -0.09%  segments 5  commits  1  RSS 2.93 GB  CPU 169.6 s  TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256
+
+### the final rounds
+win-heavy-disk-w8-g128             24.69 / 32.00 / 24.75     5.05x  W -0.20%  A -0.20%  L -0.20%  segments 6/8  commits  1  RSS 5.12 GB  CPU 211.0 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+win-heavy-disk-w8-g128-r4          24.50 / 24.54 / 31.67     5.09x  W -0.14%  A -0.14%  L -0.14%  segments 6/8  commits  1  RSS 5.88 GB  CPU 209.8 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+final-heavy-disk                   124.94 / 124.73 / 125.70  0.99x  W +0.00%  A -0.00%  L +0.00%  segments 8  commits 64  RSS 0.78 GB  CPU 205.8 s  
+final-heavy-none                   122.53 / 123.29 / 122.31  0.99x  W -0.00%  A +0.00%  L -0.00%  segments 8  commits 64  RSS 0.80 GB  CPU 202.4 s  
+win-heavy-w8-g128                  24.36 / 24.20 / 23.87     5.06x  W -0.20%  A -0.20%  L -0.20%  segments 8  commits  1  RSS 5.00 GB  CPU 208.1 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+win-heavy-w8-g128-r4               23.94 / 31.72 / 24.17     5.07x  W -0.07%  A -0.07%  L -0.07%  segments 5/8  commits  1  RSS 6.09 GB  CPU 206.7 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+win-real-wildchat-disk-w8-g128     11.24 / 10.99 / 11.00     3.14x  W +0.69%  A +0.66%  L +0.69%  segments 6  commits  1  RSS 2.84 GB  CPU  56.6 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+win-real-wildchat-disk-w8-g128-r4  8.12 / 8.13 / 8.12        4.26x  W +0.74%  A +0.71%  L +0.74%  segments 6  commits  1  RSS 3.28 GB  CPU  56.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+final-real-wildchat-disk           34.54 / 34.84 / 34.56     1.00x  W +0.00%  A -0.00%  L +0.00%  segments 7  commits 14  RSS 1.03 GB  CPU  66.0 s  
+final-real-wildchat-none           34.53 / 34.65 / 34.64     0.99x  W +0.00%  A +0.00%  L +0.00%  segments 7  commits 14  RSS 1.03 GB  CPU  65.2 s  
+win-real-wildchat-w8-g128          9.98 / 10.11 / 10.09      3.43x  W +0.69%  A +0.66%  L +0.69%  segments 6  commits  1  RSS 2.95 GB  CPU  56.1 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+win-real-wildchat-w8-g128-r4       7.87 / 7.94 / 7.88        4.40x  W +0.75%  A +0.72%  L +0.75%  segments 6  commits  1  RSS 3.30 GB  CPU  56.4 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+win-small-disk-w8-g128             11.02 / 11.14 / 11.10     3.52x  W +0.71%  A +0.71%  L +0.71%  segments 7  commits  1  RSS 2.89 GB  CPU  54.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+win-small-disk-w8-g128-r4          7.19 / 7.28 / 7.21        5.41x  W +0.72%  A +0.73%  L +0.72%  segments 7  commits  1  RSS 3.82 GB  CPU  55.8 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+final-small-none                   39.12 / 38.80 / 39.06     1.00x  W +0.00%  A +0.00%  L +0.00%  segments 3  commits 17  RSS 1.15 GB  CPU  74.2 s  
+win-small-w8-g128                  9.73 / 9.83 / 9.66        4.01x  W +0.71%  A +0.71%  L +0.71%  segments 7  commits  1  RSS 3.07 GB  CPU  54.6 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1
+win-small-w8-g128-r4               6.90 / 6.85 / 6.90        5.66x  W +0.73%  A +0.73%  L +0.73%  segments 7  commits  1  RSS 3.90 GB  CPU  54.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4
+
+### the merges at the end: with them, and with none (final: TRY_FINAL_MB)
+merge-small-w8-g128-c1024          22.11 / 22.53 / 22.30     1.75x  W -0.21%  A -0.22%  L -0.21%  segments 1  commits  2  RSS 3.05 GB  CPU  64.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_COMMIT_MB=1024
+merge-small-w8-g128-c1024-final    11.65 / 11.69 / 11.71     3.35x  W +1.05%  A +1.06%  L +1.05%  segments 8  commits  2  RSS 3.06 GB  CPU  54.7 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_COMMIT_MB=1024 TRY_FINAL_MB=64
+merge-heavy-w8-g128-final          19.75 / 19.82 / 19.83     6.13x  W -1.60%  A -1.57%  L -1.60%  segments 36  commits  1  RSS 3.57 GB  CPU 180.3 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_FINAL_MB=64
+merge-small-w8-g64-final           9.22                      4.24x  W +2.03%  A +2.06%  L +2.03%  segments 14  commits  1  RSS 2.44 GB  CPU  55.8 s  TRY_THREADS=8 TRY_GROUP_MB=64 TRY_HEAP_MB=256 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_FINAL_MB=32
+merge-heavy-w8-g128-r4-final       19.39                     6.27x  W -1.57%  A -1.55%  L -1.57%  segments 36  commits  1  RSS 4.27 GB  CPU 178.4 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4 TRY_FINAL_MB=64
+merge-small-today-final            32.28                     1.21x  W +2.82%  A +2.86%  L +2.82%  segments 17  commits 17  RSS 0.77 GB  CPU  58.4 s  TRY_FINAL_MB=16
+merge-real-wildchat-today-final    34.56                     1.00x  W +2.37%  A +2.38%  L +2.37%  segments 14  commits 14  RSS 0.85 GB  CPU  58.0 s  TRY_FINAL_MB=16
+merge-heavy-today-final            115.27                    1.05x  W -1.94%  A -1.90%  L -1.95%  segments 64  commits 64  RSS 0.41 GB  CPU 157.0 s  TRY_FINAL_MB=16
+
+### as upserts
+upsert-small-today                 39.21                     1.00x  W +0.00%  A +0.00%  L +0.00%  segments 3  commits 17  RSS 1.16 GB  CPU  74.8 s  TRY_READERS=1 TRY_UPSERT=1
+upsert-small-w8-g128-r4            6.89                      5.68x  W +0.73%  A +0.73%  L +0.73%  segments 7  commits  1  RSS 3.91 GB  CPU  54.9 s  TRY_THREADS=8 TRY_GROUP_MB=128 TRY_HEAP_MB=512 TRY_COMMIT_MB=8192 TRY_QUEUE_MB=8192 TRY_ROOM_MB=256 TRY_WAITING=1 TRY_READERS=4 TRY_UPSERT=1
+
+## 7. The queries: p50 in ms (median of the rounds; 8 runs of each query in a round)
+final-small-none                   segments  3  Q1   0.012  Q2   1.158  Q3   0.101  Q4   0.618  Q5   1.071  Q6   0.311  Q7   1.196  Q8   0.924
+win-small-w8-g128                  segments  7  Q1   0.023  Q2   0.939  Q3   0.133  Q4   0.038  Q5   0.982  Q6   0.304  Q7   1.175  Q8   0.948
+win-small-w8-g128-r4               segments  7  Q1   0.022  Q2   0.928  Q3   0.134  Q4   0.038  Q5   0.982  Q6   0.295  Q7   1.175  Q8   0.954
+upsert-small-today                 segments  3  Q1   0.012  Q2   1.184  Q3   0.100  Q4   0.625  Q5   1.079  Q6   0.318  Q7   1.202  Q8   0.924
+upsert-small-w8-g128-r4            segments  7  Q1   0.023  Q2   0.941  Q3   0.134  Q4   0.038  Q5   0.986  Q6   0.298  Q7   1.178  Q8   0.952
+merge-small-w8-g128-c1024          segments  1  Q1   0.008  Q2   1.136  Q3   0.082  Q4   0.630  Q5   1.073  Q6   0.282  Q7   1.264  Q8   0.899
+merge-small-w8-g128-c1024-final    segments  8  Q1   0.025  Q2   0.964  Q3   0.144  Q4   0.038  Q5   1.075  Q6   0.280  Q7   1.257  Q8   0.959
+merge-small-w8-g64-final           segments 14  Q1   0.037  Q2   1.007  Q3   0.193  Q4   0.039  Q5   0.986  Q6   0.294  Q7   1.175  Q8   1.010
+merge-small-today-final            segments 17  Q1   0.044  Q2   1.029  Q3   0.225  Q4   0.040  Q5   1.061  Q6   0.310  Q7   1.204  Q8   1.034
+final-real-wildchat-none           segments  7  Q1   0.012  Q2   0.811  Q3   0.050  Q4   0.942  Q5   1.216  Q6   0.464  Q7   0.096  Q8   0.008
+win-real-wildchat-w8-g128          segments  6  Q1   0.012  Q2   0.853  Q3   0.043  Q4   0.022  Q5   1.020  Q6   0.900  Q7   0.011  Q8   0.007
+win-real-wildchat-w8-g128-r4       segments  6  Q1   0.012  Q2   0.854  Q3   0.043  Q4   0.022  Q5   1.020  Q6   0.904  Q7   0.010  Q8   0.007
+merge-real-wildchat-today-final    segments 14  Q1   0.020  Q2   0.839  Q3   0.086  Q4   0.023  Q5   1.250  Q6   0.460  Q7   0.096  Q8   0.010
+final-heavy-none                   segments  8  Q1   0.016  Q2   0.864  Q3   0.068  Q4   0.705  Q5   0.422  Q6   0.368  Q7   0.895  Q8   0.279
+win-heavy-w8-g128                  segments  8  Q1   0.015  Q2   0.871  Q3   0.074  Q4   0.961  Q5   0.425  Q6   0.277  Q7   0.897  Q8   0.248
+win-heavy-w8-g128-r4               segments  8  Q1   0.015  Q2   0.849  Q3   0.076  Q4   0.662  Q5   0.421  Q6   0.282  Q7   0.897  Q8   0.251
+merge-heavy-w8-g128-final          segments 36  Q1   0.036  Q2   1.022  Q3   0.272  Q4   0.147  Q5   0.421  Q6   0.281  Q7   0.891  Q8   0.466
+merge-heavy-w8-g128-r4-final       segments 36  Q1   0.036  Q2   1.025  Q3   0.272  Q4   0.145  Q5   0.418  Q6   0.283  Q7   0.891  Q8   0.466
+merge-heavy-today-final            segments 64  Q1   0.052  Q2   1.196  Q3   0.365  Q4   0.155  Q5   0.425  Q6   0.361  Q7   0.898  Q8   0.682
+
+## 8. The same machine: the F105 harness, the rivals, the digest of every span
+run 1: exit 0
+{"harness":"bench/run-fair.sh small nodocker, ONLY=magpie","commit":"483ef506","seconds":39.119150038,"q_ok":22,"q_n":22}
+run 2: exit 0
+{"harness":"bench/run-fair.sh small nodocker, ONLY=magpie","commit":"483ef506","seconds":38.804937703,"q_ok":22,"q_n":22}
+{"set":"small","engine":"duckdb-fts-art-full","harness_rc":"0","seconds":12.29963046,"q_ok":8,"q_n":8}
+{"set":"small","engine":"tantivy-fair-lz4","harness_rc":"0","seconds":13.380633039,"q_ok":8,"q_n":8}
+{"set":"real-wildchat","engine":"duckdb-fts-art-full","harness_rc":"0","seconds":11.120235054999998,"q_ok":8,"q_n":8}
+{"set":"real-wildchat","engine":"tantivy-fair-lz4","harness_rc":"0","seconds":20.852260624,"q_ok":8,"q_n":8}
+{"set":"heavy","engine":"duckdb-fts-art-full","harness_rc":"0","seconds":173.342451,"q_ok":8,"q_n":8}
+{"set":"heavy","engine":"tantivy-fair-lz4","harness_rc":"0","seconds":32.528294503,"q_ok":8,"q_n":8}
+{"set":"small","store":"main","same_as_main":null,"lines":809982,"bytes":1228119427,"multiset":"a5f384da0c38e4af3362714e66569d07"}
+{"set":"small","store":"groups","same_as_main":true,"lines":809982,"bytes":1228119427,"multiset":"a5f384da0c38e4af3362714e66569d07"}
+{"set":"small","store":"groups-upsert","same_as_main":true,"lines":809982,"bytes":1228119427,"multiset":"a5f384da0c38e4af3362714e66569d07"}
+{"set":"real-wildchat","store":"main","same_as_main":null,"lines":454445,"bytes":952925717,"multiset":"255df6d23f19f41e6105d1c9fa33a153"}
+{"set":"real-wildchat","store":"groups","same_as_main":true,"lines":454445,"bytes":952925717,"multiset":"255df6d23f19f41e6105d1c9fa33a153"}
+{"set":"real-wildchat","store":"groups-upsert","same_as_main":true,"lines":454445,"bytes":952925717,"multiset":"255df6d23f19f41e6105d1c9fa33a153"}
+{"set":"heavy","store":"main","same_as_main":null,"lines":126502,"bytes":4772810289,"multiset":"8228c92fc7fc09d42f2b68f5efa1369d"}
+{"set":"heavy","store":"groups","same_as_main":true,"lines":126502,"bytes":4772810289,"multiset":"8228c92fc7fc09d42f2b68f5efa1369d"}
+{"set":"heavy","store":"groups-upsert","same_as_main":true,"lines":126502,"bytes":4772810289,"multiset":"8228c92fc7fc09d42f2b68f5efa1369d"}

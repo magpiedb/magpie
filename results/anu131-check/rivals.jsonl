@@ -1,0 +1,6 @@
+{"set":"small","engine":"duckdb-fts-art-full","harness_rc":"0","seconds":12.29963046,"q_ok":8,"q_n":8}
+{"set":"small","engine":"tantivy-fair-lz4","harness_rc":"0","seconds":13.380633039,"q_ok":8,"q_n":8}
+{"set":"real-wildchat","engine":"duckdb-fts-art-full","harness_rc":"0","seconds":11.120235054999998,"q_ok":8,"q_n":8}
+{"set":"real-wildchat","engine":"tantivy-fair-lz4","harness_rc":"0","seconds":20.852260624,"q_ok":8,"q_n":8}
+{"set":"heavy","engine":"duckdb-fts-art-full","harness_rc":"0","seconds":173.342451,"q_ok":8,"q_n":8}
+{"set":"heavy","engine":"tantivy-fair-lz4","harness_rc":"0","seconds":32.528294503,"q_ok":8,"q_n":8}

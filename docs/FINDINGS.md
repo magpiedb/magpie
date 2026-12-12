@@ -9724,3 +9724,115 @@ This is also the time that F142 did not have: Q5 takes 0.72, 0.52 and 0.60 of th
 3. Q8 is the same as in 0.1.0. The slip of ANU-92 (F107) came before 0.1.0, so it is still there.
 
 **Limits.** One laptop, one night. The warm runs only: a first question after a start has its time in the files (`cold_ms`) and was not compared with a rule. `pieces` on, S3 and the live load were not part of it.
+
+## F-L-1. Where the load spends its time (ANU-131): work in parallel inside one segment has a ceiling of 3.5x on `small`, 4.4x on `real-wildchat`, 7.0x on `heavy`; whole segments side by side gave a measured 4.0x, 3.4x, 5.1x with Tantivy unchanged
+
+**Status: MEASURED, timed, every answer right (172 loads: Q1 to Q8 after each, no failed step). The fast loader is a try, not in the product** (branch `t3/anu131-try`, append-only and upsert loads of the bench). Date: 2026-12-12. Machine: one m7gd.4xlarge in us-east-1 (16 vCPU Graviton3, 64 GiB, local NVMe, the type of F105), Amazon Linux 2023, kernel 6.18.65, rustc 1.99.1, nothing else running, each load under a 1-minute load of 2. Code: main `32da972b`. Settings of F105: zstd 9 in blocks of 1 MiB, no write log, one calling thread, a commit every 64 MiB of raw lines, the clock from open through close. Raw files, scripts and how to run them again: `results/anu131-check/` (`README.md` there). Every number below is printed by `python3 results/anu131-check/scripts/tables.py` (its output: `tables.txt`), except where another file is named.
+
+**The question.** The load plan (`docs/plans/LOAD-SPEED.md`, commit `23610ccb`, not on main) wants a load 3 times faster by splitting the work inside one segment, which needs our own copy of Tantivy. Can that give 3x? Its own test: no, if the work that must stay serial is over one third, or if the load already keeps more than 16/3 cores busy.
+
+**The answer, per data set.**
+
+| data set | 3x from work inside one segment? | why |
+|---|---|---|
+| `small` | Not in practice | The ceiling is 3.5x with 8 helpers that lose nothing, and only with steps 1 to 4 all built; 3.2x with the plan's own planning numbers; 3.1x and 2.9x with the write log on. 29% of the load cannot be split |
+| `real-wildchat` | Yes on paper | The ceiling is 4.4x, but it needs steps 1, 2 and 3 together; steps 1 and 2 stop at 2.4x. 22.5% cannot be split |
+| `heavy` | Yes on paper | The ceiling is 7.0x (4.9x with the planning numbers); steps 1 and 2 stop at 2.4x. 7% cannot be split |
+
+Both tests of the plan pass, `small` only just. But a change that leaves Tantivy as it is reached more than the plan's planning numbers on `small` and `heavy`, and 3x on all three ("The cheap win").
+
+### The base
+
+Seconds, three loads each (medians in bold), no profiler.
+
+| data set | main | the commit of F105 (`483ef50`) | table of F105 | write log on (`Durability::Disk`) | cores busy | span segments | L bytes |
+|---|---|---|---|---|---|---|---|
+| `small` | 38.65, **39.11**, 39.44 | 38.61, **39.02**, 39.15 | 46.335 | 38.96, **39.01**, 39.37 | 1.90 | 3 | 451,719,705 |
+| `real-wildchat` | 34.42, **34.43**, 34.56 | 34.49, **34.51**, 34.60 | 40.132 | 34.54, **34.56**, 34.84 | 1.89 | 7 | 523,458,117 |
+| `heavy` | 121.49, **121.51**, 122.41 | 121.63, **121.85**, 122.05 | 158.732 | 124.73, **124.94**, 125.70 | 1.66 | 8 | 1,623,709,153 |
+
+(The write log rows of `real-wildchat` and `heavy` are those of the final rounds, `final-*-disk`.)
+
+- **The code did not move the base; the machine did.** The F105 commit loads as fast as main here. This machine is 14% to 23% faster than that of F105, on the same type. Not our scripts: `bench/run-fair.sh small` of the F105 commit gave 39.12 and 38.80 s here (`harness.txt`). Why the two machines differ is not known. So no second of this section may stand next to a second of F105.
+- The write log costs 0% to 3%: each batch waits for its sync, but the caller is not what holds the load.
+- The load keeps 1.7 to 1.9 of 16 cores busy. The test of 16/3 cores passes by far.
+
+### Where the time goes
+
+Two recorders, one load each: `perf record -a` on the scheduler (who runs, who waits, who woke whom) for the path, and 499 CPU samples a second for what a stage is made of; own timestamps in a copy of Tantivy, the engine and the bench for the stages. Cost against the base: timestamps alone +0.2% to +1.0%; the scheduler recorder -0.1% to +2.1%; the samples +3.6% to +4.8%, and +5.3% on `small` with the write log (over our 5% line; that load only gives shares of a stage). Both recorders at once cost 5.7% on `small`, so they ran apart.
+
+The critical path: from the end of close back in time, always to the thread that the last one waited for (`critical.py`). Each moment belongs to one stage.
+
+| seconds (% of the load) | `small` | `real-wildchat` | `heavy` | `small`, write log |
+|---|---|---|---|---|
+| indexer: text to words, positions into memory | 9.88 (25%) | 20.17 (57%) | 79.81 (66%) | 12.78 (32%) |
+| indexer: write the words of a segment (finalize) | 6.06 (15%) | 8.72 (25%) | 25.49 (21%) | 7.64 (19%) |
+| merge threads: write the words again | 13.01 (33%) | 0 | 11.23 (9%) | 7.81 (20%) |
+| indexer: exact fields, columns, rows | 2.50 (6%) | 2.16 (6%) | 1.00 (1%) | 3.12 (8%) |
+| finalize and merge: columns, doc store | 1.60 (4%) | 0.55 (2%) | 0.27 (0%) | 1.40 (4%) |
+| writer thread: commit | 2.62 (7%) | 2.13 (6%) | 0.32 (0%) | 3.01 (8%) |
+| traces index, all its threads | 1.31 (3%) | 0.36 (1%) | 0.02 (0%) | 1.64 (4%) |
+| caller: read the JSON, prepare | 1.18 (3%) | 0.65 (2%) | 2.06 (2%) | 0.91 (2%) |
+| doc store compressor | 0.07 (0%) | 0.11 (0%) | 0.37 (0%) | 0.08 (0%) |
+| waits for the disk, short waits, the rest | 1.02 (3%) | 0.31 (1%) | 0.87 (1%) | 1.39 (3%) |
+| the load | 39.24 | 35.15 | 121.45 | 39.77 |
+
+- **One thread holds the load.** The single indexing thread of the span index has half of the path on `small` and about 90% on the other two. The caller waits in `commit` for it.
+- On `small` about 7 s of the end is one merge that `close` waits for. How much of a merge is on the path changes from run to run (a merge that started earlier hides the indexing next to it): 20% and 33% in the two columns of `small`.
+- The compressor works 11.7 s on `small` and 38.0 s on `heavy`, next to the indexer, so it is not on the path today. It is the next limit: without step 3 the ceiling stays under 2.5x everywhere.
+- The disk is not the limit: under 1% of the path.
+
+### The best possible speedup of the plan
+
+`replay.py` runs the pipeline again on paper with the measured length of each piece: first as it is (it must give the measured time: -0.3% to -1.9%), then with the pieces that a step splits made shorter. "8 helpers" lose nothing and cost nothing, and the largest field's dictionary stays whole. "Planning" is the plan's own 6x for general work, 2x for dictionaries, 4x for packed blocks. "No limit" is the part that stays serial.
+
+| steps of the plan | `small` 8 helpers / planning / no limit | `real-wildchat` | `heavy` | `small`, write log |
+|---|---|---|---|---|
+| 1 | 1.34 / 1.34 / 1.34 | 1.60 / 1.60 / 1.60 | 1.66 / 1.66 / 1.67 | 1.34 / 1.34 / 1.34 |
+| 1 and 2 | 2.45 / 2.10 / 2.58 | 2.38 / 2.14 / 2.48 | 2.41 / 2.28 / 2.55 | 2.46 / 2.10 / 2.60 |
+| 1 to 3 | 3.41 / 2.96 / 3.50 | 4.44 / 4.10 / 4.44 | 4.92 / 3.91 / 8.32 | 3.00 / 2.70 / 3.08 |
+| 1 to 4 | 3.50 / 3.24 / 3.50 | 4.44 / 4.40 / 4.44 | 7.00 / 4.90 / 15.01 | 3.08 / 2.87 / 3.08 |
+| 1 to 5 | 3.50 / 3.25 / 3.50 | 4.44 / 4.44 / 4.44 | 7.15 / 4.98 / 16.58 | 3.08 / 2.87 / 3.08 |
+
+These are ceilings, not forecasts. The replay is kind to the plan: indexing, finalize, merges and blocks each get 8 helpers of their own, and no helper waits for memory, a queue or another helper. Step 1 alone gives little because the one compressor then holds the indexer. What is left at "no limit" is the caller, the writer thread, the traces index, and the columns.
+
+### The cheap win: whole segments side by side, each one a stretch of the input
+
+**The change** (`t3/anu131-try`, no change of Tantivy). The writer collects documents until a group has 128 MiB of text, and gives the whole group to ONE of 8 indexing workers with `IndexWriter::run`, which promises "that add operations of the same group are flushed into the same segment" (Tantivy 0.27.0, `src/indexer/index_writer.rs`). The memory budget of a worker is half a group, so one group makes one segment. Commit at the end of the load, not every 64 MiB. A segment then holds neighbours of the input, as today, but larger and 8 at a time. It is how Lucene loads: each thread fills and writes a segment of its own ([DocumentsWriterPerThread](https://trifork.nl/blog/?p=3106)).
+
+Three rounds, main and the try in turn, medians. The second try also reads the JSON on 4 threads, each with its own `Store::write`.
+
+| data set | main | groups, one calling thread | groups, 4 reading threads | W / A / L, one thread | peak memory, main / one / 4 |
+|---|---|---|---|---|---|
+| `small` | 39.06 s | 9.73 s (**4.0x**) | 6.90 s (5.7x) | +0.71 / +0.71 / +0.71% | 1.15 / 3.07 / 3.90 GB |
+| `real-wildchat` | 34.64 s | 10.09 s (**3.4x**) | 7.88 s (4.4x) | +0.69 / +0.66 / +0.69% | 1.03 / 2.95 / 3.30 GB |
+| `heavy` | 122.53 s | 24.20 s (**5.1x**) | 24.17 s (5.1x) | -0.20 / -0.20 / -0.20% | 0.80 / 5.00 / 6.09 GB |
+| `small`, write log | 39.01 s | 11.10 s (3.5x) | 7.21 s (5.4x) | +0.71 / +0.71 / +0.71% | 2.89 GB (one) |
+| `real-wildchat`, write log | 34.56 s | 11.00 s (3.1x) | 8.12 s (4.3x) | +0.69 / +0.66 / +0.69% | 2.84 GB (one) |
+| `heavy`, write log | 124.94 s | 24.75 s (5.0x) | 24.54 s (5.1x) | -0.20 / -0.20 / -0.20% | 5.12 GB (one) |
+
+- **Every span is the same.** The export of the store of main and of the try have the same lines and the same digest on all three sets, also with `upsert` and the write log on (`digest.jsonl`).
+- **Upserts of new spans load as fast as writes** (`small`, 4 threads: 6.89 s). `magpie-server import` sends upserts.
+- **Against the fastest engine with a text index per set in F105, loaded again on this machine, once each, with the F105 harness** (`rivals.jsonl`): DuckDB 12.30 s on `small` and 11.12 s on `real-wildchat`, Tantivy 32.53 s on `heavy`. Main is 3.1 to 3.8 times slower; the groups with one calling thread are faster than each of them. The other engines were not loaded here.
+- **What holds the load then** (the try traced, `critical-win-*`): with one calling thread, the caller has 31% of the path on `small` and on `real-wildchat`; on `heavy` the merges at the end have 29%.
+- **Why the 8 workers of the plan's own test missed the disk gate** and these do not: there a group was at most one write and 8 MiB of text, so a segment mixed far parts of the input, and the merges wrote them again. Here a group is a whole segment.
+
+**The price.**
+1. **Memory.** On `heavy` the load holds 3.6 GB of its own memory in place of 0.4 (and up to 1.4 GB of mapped files, which the system can take back). 4 workers: 2.5 GB and 3.3x; 4 workers with groups of 64 MiB: 1.7 GB and 2.4x. jemalloc changes little.
+2. **The merge rule can take the win away.** 7 large segments stay as they are; 8 neighbours are joined by one thread while `close` waits. `small` with a commit after 1 GiB has 8 segments: 22.30 s, 1.75x only. The same load with no such merge (`final_segment_bytes` set so that a whole group counts as finished): 11.69 s, 3.3x, L +1.05% (just over 1%). On `heavy`: 19.82 s in place of 24.20, L -1.60%, 36 segments. In 3 of the 12 `heavy` loads of the final rounds the rule joined more (5 or 6 segments left, not 8) and the load took 32 s.
+3. **More segments cost some queries.** p50, main to one calling thread: on `small` (3 to 7 segments) Q1 0.012 to 0.023 ms, Q3 0.101 to 0.133 ms, Q2 1.158 to 0.939 ms; on `real-wildchat` Q6 0.464 to 0.900 ms; on `heavy` no loss over 10% but Q4 (0.705 to 0.961 ms, and 0.662 with 4 reading threads). With no merges on `heavy` (36 segments) Q3 goes from 0.068 to 0.272 ms and Q8 from 0.279 to 0.466 ms.
+4. **One commit at the end**: with no write log, a crash loses the whole load.
+
+**Other cheap changes, one load each (not worth it alone).** jemalloc 1.04x on `small`, 0.98x on `heavy`; huge pages 1.02x, 0.99x; link-time optimization 1.02x, 1.01x, and for the CPU of the host 1.01x, 0.98x; a commit that the caller does not wait for 1.00x, 1.02x; a commit every 256 MiB 1.17x, 1.02x; one commit at the end 1.14x, 1.10x (`real-wildchat` 0.95x); no merges at all 1.21x, 1.05x, but L +2.82% on `small`.
+
+**A side result for Q4** (a loss of F105): a store whose segments were never merged answers Q4 in 0.02 to 0.04 ms on `small` and `real-wildchat`, with 6 to 17 segments; the same data after a merge takes 0.6 to 0.9 ms (`tables.txt`, part 7). Why is not looked at.
+
+### Proposal (not built)
+
+1. **Build the groups for bulk loads** (`magpie-server import`, the library, the bench): an option for the number of workers and the size of a group. The writer sends a group when it is full, before every delete by query or by term, at a commit and at close. Limits apart for the writes that wait and for the size of a commit (today one option does both). A real limit for the groups that wait: the try counts the files that the workers open.
+2. **Choose the number of workers from a memory limit**: `import` has one already (`memory_bytes`).
+3. **Decide about the merges of a bulk load**, because of price 2: leave whole groups as they are and let the rule join them later in the background, or make the merge itself faster. The second is step 2 of the plan, for merges only, and the only part of the plan that still has a case.
+4. **Reading in parallel** in `import` gives the rest: 4.0x to 5.7x on `small`.
+5. Do not start a copy of Tantivy for this goal.
+
+**Limits.** One machine, one session; `small` and `heavy` are synthetic. A short status command ran on the machine every few minutes, also next to a timed load. The first looks are one load each; the base and the final rounds are three. The walk of the path has one free choice, a wait under 0.2 ms stays with its thread (a lock of the allocator is not work that must come first); limits from 0.05 to 0.4 ms move the indexer's share of `small` between 59% and 62% (`short-wait.txt`). NOT measured: live traffic (a commit every 500 ms never fills a group, so the groups do not help it), upserts of spans that are already stored (each one ends a group early), pieces on, a second load into a full store, files much larger than 5 GB. NOT run on the try code: the crash test, the model test, the test suite. One version of the try stood still for ever when a group did not fill the memory budget of its worker (`scan.sh`, list `second`): the real limit of point 1 must not depend on that.

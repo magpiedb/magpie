@@ -1,0 +1,4 @@
+run 1: exit 0
+{"harness":"bench/run-fair.sh small nodocker, ONLY=magpie","commit":"483ef506","seconds":39.119150038,"q_ok":22,"q_n":22}
+run 2: exit 0
+{"harness":"bench/run-fair.sh small nodocker, ONLY=magpie","commit":"483ef506","seconds":38.804937703,"q_ok":22,"q_n":22}
