@@ -6,6 +6,7 @@ pub(crate) use self::block_search::search_block;
 
 mod block_segment_postings;
 pub(crate) mod compression;
+mod counts;
 mod indexing_context;
 mod json_postings_writer;
 mod loaded_postings;
@@ -29,6 +30,8 @@ pub(crate) use self::indexing_context::IndexingContext;
 pub(crate) use self::per_field_postings_writer::PerFieldPostingsWriter;
 pub use self::postings::Postings;
 pub(crate) use self::postings_writer::{serialize_postings, IndexingPosition, PostingsWriter};
+#[doc(hidden)]
+pub use self::counts::COUNTS;
 pub use self::segment_postings::SegmentPostings;
 pub use self::serializer::{FieldSerializer, InvertedIndexSerializer};
 pub(crate) use self::skip::{BlockInfo, SkipReader};

@@ -10,6 +10,7 @@ use crate::index::Segment;
 use crate::positions::PositionSerializer;
 use crate::postings::compression::{BlockEncoder, VIntEncoder, COMPRESSION_BLOCK_SIZE};
 use crate::postings::skip::SkipSerializer;
+use crate::postings::SegmentPostings;
 use crate::query::Bm25Weight;
 use crate::schema::{Field, FieldEntry, IndexRecordOption, Schema};
 use crate::termdict::TermDictionaryBuilder;
@@ -216,6 +217,54 @@ impl<'a, W: Write> FieldSerializer<'a, W> {
         }
     }
 
+    /// The documents of the current term in a segment with no deletes, each with `base` added to its id: the same
+    /// bytes as a `write_doc` for each of them (a change of Magpie, CHANGES-FROM-TANTIVY.md).
+    ///
+    /// The documents are read and packed block by block. Their blocks cannot be copied: a block starts at another
+    /// document here, and it holds the best score of its documents with the average length of the NEW segment. The
+    /// positions of a term are one list that does not know its documents, so they are taken over as they are packed.
+    pub(crate) fn append_segment(
+        &mut self,
+        postings: SegmentPostings,
+        base: DocId,
+        has_term_freq: bool,
+    ) -> io::Result<()> {
+        let (mut blocks, position_reader) = postings.into_parts();
+        let mut sum_term_freqs = 0u64;
+        let mut num_docs = 0;
+        while blocks.block_len() > 0 {
+            if has_term_freq {
+                for (&doc, &term_freq) in blocks.docs().iter().zip(blocks.freqs()) {
+                    self.postings_serializer.write_doc(base + doc, term_freq);
+                    sum_term_freqs += u64::from(term_freq);
+                }
+            } else {
+                for &doc in blocks.docs() {
+                    self.postings_serializer.write_doc(base + doc, 0);
+                }
+            }
+            num_docs += blocks.block_len() as u32;
+            blocks.advance();
+        }
+        self.current_term_info.doc_freq += num_docs;
+        if let Some(positions_serializer) = self.positions_serializer_opt.as_mut() {
+            let num_positions = match &position_reader {
+                Some(position_reader) => {
+                    let (bit_widths, packed) = position_reader.packed();
+                    positions_serializer.append_packed(bit_widths, packed)?
+                }
+                None => 0,
+            };
+            if num_positions != sum_term_freqs {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("a term has {num_positions} positions and its documents say {sum_term_freqs}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Finish the serialization for this term postings.
     ///
     /// If the current block is incomplete, it needs to be encoded
@@ -349,11 +398,9 @@ impl PostingsSerializer {
 
     /// Starts the serialization for a new term.
     /// * term_doc_freq - the number of documents containing the term.
-    pub fn new_term(&mut self, term_doc_freq: u32, record_term_freq: bool) {
-        self.bm25_weight = None;
-
+    pub fn new_term(&mut self, _term_doc_freq: u32, record_term_freq: bool) {
         self.term_has_freq = self.mode.has_freq() && record_term_freq;
-        if !self.term_has_freq {
+        if !self.term_has_freq || self.bm25_weight.is_some() {
             return;
         }
 
@@ -368,8 +415,11 @@ impl PostingsSerializer {
             return;
         }
 
+        // Once for the field (a change of Magpie: Tantivy makes this table of 256 numbers again for each term).
+        // Only `tf_factor` is used here, and it does not depend on the term: the weight of the term, made from its
+        // number of documents, is a factor of all scores and never changes which document of a block is the best.
         self.bm25_weight = Some(Bm25Weight::for_one_term_without_explain(
-            term_doc_freq as u64,
+            1,
             num_docs_in_segment,
             self.avg_fieldnorm,
         ));
@@ -475,7 +525,6 @@ impl PostingsSerializer {
         output_write.write_all(&self.postings_write[..])?;
         self.skip_write.clear();
         self.postings_write.clear();
-        self.bm25_weight = None;
         Ok(())
     }
 

@@ -101,6 +101,8 @@ winapi = "0.3.9"
 
 # For the tests of Tantivy. Its benches and examples are not in the copy, and `binggan` and `criterion` with them.
 [dev-dependencies]
+# The published crate: `tests/magpie_changes.rs` compares the files that the two write, byte by byte.
+tantivy-published = { package = "tantivy", version = "=0.27.0", default-features = false }
 rand = "0.9"
 maplit = "1.0.2"
 matches = "0.1.9"

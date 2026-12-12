@@ -583,6 +583,14 @@ fn write_postings_for_field(
         segment_map[old_doc_addr.doc_id as usize] = Some(new_doc_id as DocId);
     }
 
+    // The id of the first document of each segment in the new one, when the segments are stacked.
+    let mut bases: Vec<DocId> = Vec::with_capacity(readers.len());
+    let mut next_base = 0;
+    for reader in readers {
+        bases.push(next_base);
+        next_base += reader.num_docs();
+    }
+
     let total_num_tokens: u64 = estimate_total_num_tokens(readers, indexed_field)?;
 
     let mut field_serializer =
@@ -648,6 +656,12 @@ fn write_postings_for_field(
 
         if doc_id_mapping.is_trivial() {
             for (segment_ord, mut postings) in segment_postings_containing_the_term.drain(..) {
+                // Every document of the segment stays, in its order: no look at each document and position
+                // (a change of Magpie, CHANGES-FROM-TANTIVY.md).
+                if readers[segment_ord].alive_bitset().is_none() {
+                    field_serializer.append_segment(postings, bases[segment_ord], has_term_freq)?;
+                    continue;
+                }
                 let mapping = &merged_doc_id_map[segment_ord];
                 while let Some(doc) = crate::postings::next_mapped_doc(&mut postings, mapping) {
                     let term_freq = if has_term_freq {

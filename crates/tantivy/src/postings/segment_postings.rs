@@ -48,6 +48,12 @@ impl SegmentPostings {
         }
     }
 
+    /// The block cursor (at its first block, when nothing was read yet) and the positions of the whole term
+    /// (a change of Magpie: for a merge that takes both over as they are, `FieldSerializer::append_segment`).
+    pub(crate) fn into_parts(self) -> (BlockSegmentPostings, Option<PositionReader>) {
+        (self.block_cursor, self.position_reader)
+    }
+
     /// Returns the overall number of documents in the block postings.
     /// It does not take in account whether documents are deleted or not.
     pub fn doc_freq(&self) -> u32 {

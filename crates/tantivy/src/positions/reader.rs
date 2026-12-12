@@ -54,6 +54,15 @@ impl PositionReader {
         })
     }
 
+    /// The positions of the whole term as they are on disk: the bit widths of the full blocks, then the full blocks
+    /// and the rest (a change of Magpie: a merge copies them, `PositionSerializer::append_packed`).
+    pub(crate) fn packed(&self) -> (&[u8], &[u8]) {
+        (
+            self.original_bit_widths.as_slice(),
+            self.original_positions.as_slice(),
+        )
+    }
+
     fn reset(&mut self) {
         self.positions = self.original_positions.clone();
         self.bit_widths = self.original_bit_widths.clone();

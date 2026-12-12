@@ -13,13 +13,17 @@ This folder is [Tantivy](https://github.com/quickwit-oss/tantivy) 0.27.0 with th
 
 ## The changes
 
+The files of the index are the same, byte for byte, as those of the published Tantivy 0.27.0 for the same documents: `tests/magpie_changes.rs` writes each test index with both and compares every file. (The published crate is a dev-dependency for this only.)
+
 | # | what | files | why | test |
 |---|---|---|---|---|
 | 0 | The package: the name, no `jitexpr` feature (experimental, off by default), no benches, examples, book and CI files | `Cargo.toml`, `README.md` | see above | the tests of Tantivy |
+| 1 | **A merge copies whole lists.** A segment with no deleted document keeps the order of its documents in a merge, so each of its lists goes on after the one before it: the positions are copied as packed blocks while they fall on the border of a block (and packed again otherwise), the documents and their counts are read and written a block at a time. The packed blocks of documents are never copied: the best score of a block depends on the average length of a text in the new segment. The table of scores is made once per field, not once per term | `src/positions/serializer.rs` (`append_packed`), `src/positions/reader.rs` (`packed`), `src/postings/serializer.rs` (`append_segment`, `new_term`), `src/postings/segment_postings.rs` (`into_parts`), `src/index/inverted_index_plugin.rs` (`write_postings_for_field`) | Tantivy unpacks and packs every position in every merge | `tests/magpie_changes.rs`: `a_merge_..`; `positions::serializer::tests` |
+| 2 | Two counters for the tests and the benchmarks: positions merged and copied (`postings::COUNTS`, not in the docs) | `src/postings/counts.rs` (new) | A test must see that the new way ran | used by the tests above |
 
 ## The tests of Tantivy
 
-`crates/tantivy/upstream.sh test` runs them: one command, the fail points too. All of them apply. Upstream ignores 8 tests itself, and the tests of its features `quickwit` and `jitexpr` are not built (we use neither).
+`crates/tantivy/upstream.sh test` runs them: one command, the fail points and our own tests too. All of them apply. Upstream ignores 8 tests itself, and the tests of its features `quickwit` and `jitexpr` are not built (we use neither).
 
 ## A newer version of Tantivy
 
