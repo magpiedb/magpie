@@ -1,0 +1,14 @@
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 26.72s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 4 tests
+test store::known::tests::a_full_filter_falls_back_for_old_and_new_ids ... ok
+test store::known::tests::repeated_summaries_do_not_grow_the_filter ... ok
+test store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget ... ok
+distinct=86524311 positive_before_insert=890844 lost=0 independent_misses=1000000 false_positives=13482
+layers=11 inserted=85633467 block_bytes=178954240 headers=440
+test store::known::tests::filter_at_the_trace_count_of_f_new_1 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 154 filtered out; finished in 53.76s
+

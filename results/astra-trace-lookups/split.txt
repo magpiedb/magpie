@@ -1,0 +1,29 @@
+
+file                                       bytes  lines
+AGENTS.md                                  11526    124
+CLAUDE.md                                     11      1
+crates/core/AGENTS.md                      13043     50
+crates/core/CLAUDE.md                         11      1
+crates/server/AGENTS.md                    13048     67
+crates/server/CLAUDE.md                       11      1
+crates/s3/AGENTS.md                         9032     50
+crates/s3/CLAUDE.md                           11      1
+bindings/AGENTS.md                          4000     29
+bindings/CLAUDE.md                            11      1
+bench/AGENTS.md                            12458     79
+bench/CLAUDE.md                               11      1
+stress/AGENTS.md                            6215     25
+stress/CLAUDE.md                              11      1
+crates/core/docs/agent-storage.md          88852    237
+crates/core/docs/agent-queries.md          20758     95
+crates/core/docs/agent-pieces.md           99888    268
+docs/agents/commands.md                    29894    195
+docs/agents/lessons.md                     30380     92
+chain root + crates/core/AGENTS.md: 24569 bytes
+chain root + crates/server/AGENTS.md: 24574 bytes
+chain root + crates/s3/AGENTS.md: 20558 bytes
+chain root + bindings/AGENTS.md: 15526 bytes
+chain root + bench/AGENTS.md: 23984 bytes
+chain root + stress/AGENTS.md: 17741 bytes
+
+305 old lines checked, 0 missing, 164 core facts

@@ -1,0 +1,35 @@
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 1.34s
+  Executable tests/lookup_compat.rs (target/astra/release/deps/lookup_compat-2884283ff5336f85)
+old
+
+running 1 test
+step=0 summaries=1 spans=1
+test append ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+
+new
+
+running 1 test
+step=1 summaries=1 spans=2
+test append ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+old
+
+running 1 test
+step=2 summaries=1 spans=3
+test append ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+
+new
+
+running 1 test
+step=3 summaries=1 spans=4
+test append ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+

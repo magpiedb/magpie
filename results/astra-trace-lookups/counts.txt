@@ -1,0 +1,54 @@
+{
+  "before": {
+    "new": 40960,
+    "commits": 40,
+    "segments": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "pairs": 240640,
+    "probes": 240640,
+    "percent_saved": 0.0,
+    "worst": {
+      "commit": 0,
+      "segments": 1,
+      "pairs": 1024,
+      "probes": 1024,
+      "percent_saved": 0.0
+    }
+  },
+  "after": {
+    "new": 40960,
+    "commits": 40,
+    "segments": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "pairs": 219136,
+    "probes": 432,
+    "percent_saved": 99.8029,
+    "worst": {
+      "commit": 38,
+      "segments": 10,
+      "pairs": 10240,
+      "probes": 60,
+      "percent_saved": 99.4141
+    }
+  }
+}

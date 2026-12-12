@@ -1,0 +1,3 @@
+slot.sh: waiting for a free heavy-job slot (load 24, limit 16, 5 slots)
+rebuild stress exit=0
+second plant and restored tests and instruction check exit=0

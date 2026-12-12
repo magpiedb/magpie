@@ -1,0 +1,63 @@
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 1.26s
+  Executable tests/lookup_compat.rs (target/astra/release/deps/lookup_compat-2884283ff5336f85)
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 0.98s
+     Running tests/trace_lookups.rs (target/astra/release/deps/trace_lookups-57b0edae23fa2006)
+
+running 1 test
+commit=0 reopen=false segments=1 new=1024 pairs=1024 probes=1024
+commit=1 reopen=false segments=1 new=1024 pairs=1024 probes=1024
+commit=2 reopen=true segments=2 new=1024 pairs=2048 probes=2048
+commit=3 reopen=false segments=3 new=1024 pairs=3072 probes=3072
+commit=4 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=5 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=6 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=7 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=8 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=9 reopen=false segments=9 new=1024 pairs=9216 probes=9216
+commit=10 reopen=false segments=3 new=1024 pairs=3072 probes=3072
+commit=11 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=12 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=13 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=14 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=15 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=16 reopen=false segments=9 new=1024 pairs=9216 probes=9216
+commit=17 reopen=false segments=10 new=1024 pairs=10240 probes=10240
+commit=18 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=19 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=20 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=21 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=22 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=23 reopen=false segments=9 new=1024 pairs=9216 probes=9216
+commit=24 reopen=false segments=10 new=1024 pairs=10240 probes=10240
+commit=25 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=26 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=27 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=28 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=29 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=30 reopen=true segments=2 new=1024 pairs=2048 probes=2048
+commit=31 reopen=false segments=3 new=1024 pairs=3072 probes=3072
+commit=32 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=33 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=34 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=35 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=36 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=37 reopen=false segments=9 new=1024 pairs=9216 probes=9216
+commit=38 reopen=false segments=10 new=1024 pairs=10240 probes=10240
+commit=39 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+new=40960 pairs=240640 probes=240640 most_segments=10
+
+thread 'new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count' (34524658) panicked at crates/core/tests/trace_lookups.rs:50:5:
+missed the 90% target in commits [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count ... FAILED
+
+failures:
+
+failures:
+    new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.20s
+
+error: test failed, to rerun pass `-p magpiedb --test trace_lookups`

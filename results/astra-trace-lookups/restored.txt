@@ -1,0 +1,38 @@
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 23.78s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+     Running tests/trace_lookups.rs (target/astra/release/deps/trace_lookups-57b0edae23fa2006)
+
+running 1 test
+test new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.44s
+
+     Running tests/trace_numbers.rs (target/astra/release/deps/trace_numbers-a590fa78395e849f)
+
+running 4 tests
+test repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary ... ok
+test a_survivor_keeps_its_number_through_delete_purge_and_retention ... ok
+test every_id_returns_after_growth_and_a_cold_start ... ok
+test replay_keeps_the_number_on_either_side_of_the_traces_commit ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.80s
+
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 24.36s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 4 tests
+test store::known::tests::filter_at_the_trace_count_of_f_new_1 ... ignored, allocates the filter for the full trace count
+test store::known::tests::a_full_filter_falls_back_for_old_and_new_ids ... ok
+test store::known::tests::repeated_summaries_do_not_grow_the_filter ... ok
+test store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 154 filtered out; finished in 0.00s
+

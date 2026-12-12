@@ -1,0 +1,602 @@
+control rc=0 cargo test --release -p magpiedb --test trace_numbers every_id_returns_after_growth_and_a_cold_start -- --exact --show-output
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 28.59s
+     Running tests/trace_numbers.rs (target/astra/release/deps/trace_numbers-a590fa78395e849f)
+
+running 1 test
+test every_id_returns_after_growth_and_a_cold_start ... ok
+
+successes:
+
+successes:
+    every_id_returns_after_growth_and_a_cold_start
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 4.77s
+
+
+control rc=0 cargo test --release -p magpiedb --test lookup_counts the_trace_number_lookups_are_counted -- --exact --show-output
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 1.19s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... ok
+
+successes:
+
+---- the_trace_number_lookups_are_counted stdout ----
+first lookup after reopen: streams=2 terms=3 probes=2 hits=1
+24 warm one-span commits: extra streams=0 terms=0
+
+
+successes:
+    the_trace_number_lookups_are_counted
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.90s
+
+
+control rc=0 cargo test --release -p magpiedb --lib store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget -- --exact --show-output
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 26.22s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 1 test
+test store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget ... ok
+
+successes:
+
+successes:
+    store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 157 filtered out; finished in 0.00s
+
+
+control rc=0 cargo test --release -p magpiedb --test trace_numbers repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.98s
+     Running tests/trace_numbers.rs (target/astra/release/deps/trace_numbers-a590fa78395e849f)
+
+running 1 test
+test repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary ... ok
+
+successes:
+
+successes:
+    repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.81s
+
+
+control rc=0 cargo test --release -p magpiedb --test trace_lookups new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count -- --exact --show-output
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-caa38a18-2f59e083b740680e/crates/core)
+    Finished `release` profile [optimized] target(s) in 1.42s
+     Running tests/trace_lookups.rs (target/astra/release/deps/trace_lookups-57b0edae23fa2006)
+
+running 1 test
+test new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count ... ok
+
+successes:
+
+---- new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count stdout ----
+commit=0 reopen=false segments=1 new=1024 pairs=1024 probes=0
+commit=1 reopen=false segments=1 new=1024 pairs=1024 probes=0
+commit=2 reopen=true segments=2 new=1024 pairs=2048 probes=0
+commit=3 reopen=false segments=3 new=1024 pairs=3072 probes=0
+commit=4 reopen=false segments=4 new=1024 pairs=4096 probes=0
+commit=5 reopen=false segments=5 new=1024 pairs=5120 probes=0
+commit=6 reopen=false segments=6 new=1024 pairs=6144 probes=0
+commit=7 reopen=false segments=7 new=1024 pairs=7168 probes=0
+commit=8 reopen=false segments=8 new=1024 pairs=8192 probes=24
+commit=9 reopen=false segments=9 new=1024 pairs=9216 probes=9
+commit=10 reopen=false segments=3 new=1024 pairs=3072 probes=3
+commit=11 reopen=false segments=4 new=1024 pairs=4096 probes=0
+commit=12 reopen=false segments=5 new=1024 pairs=5120 probes=5
+commit=13 reopen=false segments=6 new=1024 pairs=6144 probes=12
+commit=14 reopen=false segments=7 new=1024 pairs=7168 probes=14
+commit=15 reopen=false segments=8 new=1024 pairs=8192 probes=0
+commit=16 reopen=false segments=9 new=1024 pairs=9216 probes=27
+commit=17 reopen=false segments=10 new=1024 pairs=10240 probes=20
+commit=18 reopen=false segments=4 new=1024 pairs=4096 probes=4
+commit=19 reopen=false segments=5 new=1024 pairs=5120 probes=10
+commit=20 reopen=false segments=6 new=1024 pairs=6144 probes=24
+commit=21 reopen=false segments=7 new=1024 pairs=7168 probes=14
+commit=22 reopen=false segments=8 new=1024 pairs=8192 probes=32
+commit=23 reopen=false segments=9 new=1024 pairs=9216 probes=36
+commit=24 reopen=false segments=10 new=1024 pairs=10240 probes=20
+commit=25 reopen=false segments=4 new=1024 pairs=4096 probes=4
+commit=26 reopen=false segments=5 new=1024 pairs=5120 probes=5
+commit=27 reopen=false segments=6 new=1024 pairs=6144 probes=6
+commit=28 reopen=false segments=7 new=1024 pairs=7168 probes=0
+commit=29 reopen=false segments=8 new=1024 pairs=8192 probes=8
+commit=30 reopen=true segments=2 new=1024 pairs=2048 probes=12
+commit=31 reopen=false segments=3 new=1024 pairs=3072 probes=6
+commit=32 reopen=false segments=4 new=1024 pairs=4096 probes=8
+commit=33 reopen=false segments=5 new=1024 pairs=5120 probes=5
+commit=34 reopen=false segments=6 new=1024 pairs=6144 probes=12
+commit=35 reopen=false segments=7 new=1024 pairs=7168 probes=42
+commit=36 reopen=false segments=8 new=1024 pairs=8192 probes=8
+commit=37 reopen=false segments=9 new=1024 pairs=9216 probes=9
+commit=38 reopen=false segments=10 new=1024 pairs=10240 probes=40
+commit=39 reopen=false segments=4 new=1024 pairs=4096 probes=8
+new=40960 pairs=240640 probes=427 most_segments=10
+
+
+successes:
+    new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.03s
+
+
+control rc=0 cargo test --release -p magpiedb --lib store::known::tests::repeated_summaries_do_not_grow_the_filter -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.41s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 1 test
+test store::known::tests::repeated_summaries_do_not_grow_the_filter ... ok
+
+successes:
+
+successes:
+    store::known::tests::repeated_summaries_do_not_grow_the_filter
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 157 filtered out; finished in 0.00s
+
+
+control rc=0 cargo test --release -p magpiedb --lib store::known::tests::a_full_filter_falls_back_for_old_and_new_ids -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.98s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 1 test
+test store::known::tests::a_full_filter_falls_back_for_old_and_new_ids ... ok
+
+successes:
+
+successes:
+    store::known::tests::a_full_filter_falls_back_for_old_and_new_ids
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 157 filtered out; finished in 0.00s
+
+
+control rc=0 cargo test --release -p magpiedb --test trace_numbers every_id_returns_after_growth_and_a_cold_start -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.30s
+     Running tests/trace_numbers.rs (target/astra/release/deps/trace_numbers-a590fa78395e849f)
+
+running 1 test
+test every_id_returns_after_growth_and_a_cold_start ... ok
+
+successes:
+
+---- every_id_returns_after_growth_and_a_cold_start stdout ----
+seed hit capacity
+
+
+successes:
+    every_id_returns_after_growth_and_a_cold_start
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 5.98s
+
+
+forget-add rc=101 cargo test --release -p magpiedb --test trace_numbers every_id_returns_after_growth_and_a_cold_start -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.32s
+     Running tests/trace_numbers.rs (target/astra/release/deps/trace_numbers-a590fa78395e849f)
+
+running 1 test
+test every_id_returns_after_growth_and_a_cold_start ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- every_id_returns_after_growth_and_a_cold_start stdout ----
+
+thread 'every_id_returns_after_growth_and_a_cold_start' (36527470) panicked at crates/core/tests/trace_numbers.rs:79:5:
+assertion `left == right` failed
+  left: 10012
+ right: 5006
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_id_returns_after_growth_and_a_cold_start
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 4.68s
+
+error: test failed, to rerun pass `-p magpiedb --test trace_numbers`
+
+one-segment rc=101 cargo test --release -p magpiedb --test lookup_counts the_trace_number_lookups_are_counted -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.40s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- the_trace_number_lookups_are_counted stdout ----
+
+thread 'the_trace_number_lookups_are_counted' (36530259) panicked at crates/core/tests/lookup_counts.rs:46:5:
+assertion `left == right` failed
+  left: [2, 2]
+ right: [3, 3]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_trace_number_lookups_are_counted
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+
+error: test failed, to rerun pass `-p magpiedb --test lookup_counts`
+
+publish-prefix rc=101 cargo test --release -p magpiedb --test trace_numbers every_id_returns_after_growth_and_a_cold_start -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.33s
+     Running tests/trace_numbers.rs (target/astra/release/deps/trace_numbers-a590fa78395e849f)
+
+running 1 test
+test every_id_returns_after_growth_and_a_cold_start ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- every_id_returns_after_growth_and_a_cold_start stdout ----
+seed hit capacity
+
+thread 'every_id_returns_after_growth_and_a_cold_start' (36531550) panicked at crates/core/tests/trace_numbers.rs:86:5:
+assertion `left == right` failed
+  left: 14999
+ right: 10012
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_id_returns_after_growth_and_a_cold_start
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 11.59s
+
+error: test failed, to rerun pass `-p magpiedb --test trace_numbers`
+
+wrong-hash rc=101 cargo test --release -p magpiedb --test lookup_counts the_trace_number_lookups_are_counted -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.47s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- the_trace_number_lookups_are_counted stdout ----
+
+thread 'the_trace_number_lookups_are_counted' (36536699) panicked at crates/core/tests/lookup_counts.rs:39:5:
+assertion `left == right` failed: ids looked up and found: t1, t4, t5 (t5 once), of them t1
+  left: (3, 0)
+ right: (3, 1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_trace_number_lookups_are_counted
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+
+error: test failed, to rerun pass `-p magpiedb --test lookup_counts`
+
+last-layer rc=101 cargo test --release -p magpiedb --lib store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.49s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 1 test
+test store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget stdout ----
+
+thread 'store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget' (36537443) panicked at crates/core/src/store/known.rs:155:13:
+lost 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 157 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p magpiedb --lib`
+
+no-orphans rc=101 cargo test --release -p magpiedb --test trace_numbers repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.82s
+     Running tests/trace_numbers.rs (target/astra/release/deps/trace_numbers-a590fa78395e849f)
+
+running 1 test
+test repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary stdout ----
+
+thread 'repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary' (36537578) panicked at crates/core/tests/trace_numbers.rs:43:25:
+assertion `left == right` failed: span and summary disagree for a
+  left: Some(3)
+ right: Some(1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 5.74s
+
+error: test failed, to rerun pass `-p magpiedb --test trace_numbers`
+
+all-positive rc=101 cargo test --release -p magpiedb --test trace_lookups new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.52s
+     Running tests/trace_lookups.rs (target/astra/release/deps/trace_lookups-57b0edae23fa2006)
+
+running 1 test
+test new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count stdout ----
+commit=0 reopen=false segments=1 new=1024 pairs=1024 probes=1024
+commit=1 reopen=false segments=1 new=1024 pairs=1024 probes=1024
+commit=2 reopen=true segments=2 new=1024 pairs=2048 probes=2048
+commit=3 reopen=false segments=3 new=1024 pairs=3072 probes=3072
+commit=4 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=5 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=6 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=7 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=8 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=9 reopen=false segments=2 new=1024 pairs=2048 probes=2048
+commit=10 reopen=false segments=3 new=1024 pairs=3072 probes=3072
+commit=11 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=12 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=13 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=14 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=15 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=16 reopen=false segments=9 new=1024 pairs=9216 probes=9216
+commit=17 reopen=false segments=3 new=1024 pairs=3072 probes=3072
+commit=18 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=19 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=20 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=21 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=22 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=23 reopen=false segments=9 new=1024 pairs=9216 probes=9216
+commit=24 reopen=false segments=10 new=1024 pairs=10240 probes=10240
+commit=25 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=26 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=27 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=28 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=29 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=30 reopen=true segments=2 new=1024 pairs=2048 probes=2048
+commit=31 reopen=false segments=3 new=1024 pairs=3072 probes=3072
+commit=32 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+commit=33 reopen=false segments=5 new=1024 pairs=5120 probes=5120
+commit=34 reopen=false segments=6 new=1024 pairs=6144 probes=6144
+commit=35 reopen=false segments=7 new=1024 pairs=7168 probes=7168
+commit=36 reopen=false segments=8 new=1024 pairs=8192 probes=8192
+commit=37 reopen=false segments=9 new=1024 pairs=9216 probes=9216
+commit=38 reopen=false segments=10 new=1024 pairs=10240 probes=10240
+commit=39 reopen=false segments=4 new=1024 pairs=4096 probes=4096
+new=40960 pairs=226304 probes=226304 most_segments=10
+
+thread 'new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count' (36539323) panicked at crates/core/tests/trace_lookups.rs:50:5:
+missed the 90% target in commits [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.91s
+
+error: test failed, to rerun pass `-p magpiedb --test trace_lookups`
+
+rescan rc=101 cargo test --release -p magpiedb --test lookup_counts the_trace_number_lookups_are_counted -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.31s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- the_trace_number_lookups_are_counted stdout ----
+first lookup after reopen: streams=2 terms=3 probes=2 hits=1
+
+thread 'the_trace_number_lookups_are_counted' (36549437) panicked at crates/core/tests/lookup_counts.rs:52:9:
+assertion `left == right` failed: scanned tr_id on warm commit 0
+  left: [7, 11]
+ right: [4, 5]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_trace_number_lookups_are_counted
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.56s
+
+error: test failed, to rerun pass `-p magpiedb --test lookup_counts`
+
+never-shrink rc=101 cargo test --release -p magpiedb --test lookup_counts the_trace_number_lookups_are_counted -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.42s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- the_trace_number_lookups_are_counted stdout ----
+first lookup after reopen: streams=2 terms=3 probes=2 hits=1
+24 warm one-span commits: extra streams=0 terms=0
+
+thread 'the_trace_number_lookups_are_counted' (36550777) panicked at crates/core/tests/lookup_counts.rs:66:5:
+did not reclaim and rebuild after shrink
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_trace_number_lookups_are_counted
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.66s
+
+error: test failed, to rerun pass `-p magpiedb --test lookup_counts`
+
+grow-on-repeat rc=101 cargo test --release -p magpiedb --lib store::known::tests::repeated_summaries_do_not_grow_the_filter -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.41s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 1 test
+test store::known::tests::repeated_summaries_do_not_grow_the_filter ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- store::known::tests::repeated_summaries_do_not_grow_the_filter stdout ----
+
+thread 'store::known::tests::repeated_summaries_do_not_grow_the_filter' (36558867) panicked at crates/core/src/store/known.rs:166:9:
+assertion `left == right` failed
+  left: (5000, 2)
+ right: (1, 1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::known::tests::repeated_summaries_do_not_grow_the_filter
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 157 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p magpiedb --lib`
+
+ignore-cap rc=101 cargo test --release -p magpiedb --lib store::known::tests::a_full_filter_falls_back_for_old_and_new_ids -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.68s
+     Running unittests src/lib.rs (target/astra/release/deps/magpiedb-72d4641add180dc1)
+
+running 1 test
+test store::known::tests::a_full_filter_falls_back_for_old_and_new_ids ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- store::known::tests::a_full_filter_falls_back_for_old_and_new_ids stdout ----
+
+thread 'store::known::tests::a_full_filter_falls_back_for_old_and_new_ids' (36559045) panicked at crates/core/src/store/known.rs:138:9:
+assertion failed: matches!(known, Known::Exact)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::known::tests::a_full_filter_falls_back_for_old_and_new_ids
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 157 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p magpiedb --lib`
+
+hide-probes rc=101 cargo test --release -p magpiedb --test lookup_counts the_trace_number_lookups_are_counted -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.55s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- the_trace_number_lookups_are_counted stdout ----
+
+thread 'the_trace_number_lookups_are_counted' (36559213) panicked at crates/core/tests/lookup_counts.rs:41:5:
+assertion failed: (segments..=3 * segments).contains(&delta(32))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_trace_number_lookups_are_counted
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.72s
+
+error: test failed, to rerun pass `-p magpiedb --test lookup_counts`
+
+hide-hits rc=101 cargo test --release -p magpiedb --test lookup_counts the_trace_number_lookups_are_counted -- --exact --show-output
+    Finished `release` profile [optimized] target(s) in 0.42s
+     Running tests/lookup_counts.rs (target/astra/release/deps/lookup_counts-0950e22fe4ce46fe)
+
+running 1 test
+test the_trace_number_lookups_are_counted ... FAILED
+
+successes:
+
+successes:
+
+failures:
+
+---- the_trace_number_lookups_are_counted stdout ----
+
+thread 'the_trace_number_lookups_are_counted' (36560626) panicked at crates/core/tests/lookup_counts.rs:43:5:
+assertion `left == right` failed: t1 is in the dictionary of one segment
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_trace_number_lookups_are_counted
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.80s
+
+error: test failed, to rerun pass `-p magpiedb --test lookup_counts`
+
+CAUGHT forget-add every_id_returns_after_growth_and_a_cold_start
+CAUGHT one-segment the_trace_number_lookups_are_counted
+CAUGHT publish-prefix every_id_returns_after_growth_and_a_cold_start
+CAUGHT wrong-hash the_trace_number_lookups_are_counted
+CAUGHT last-layer store::known::tests::growth_keeps_every_bit_and_stops_at_the_budget
+CAUGHT no-orphans repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary
+CAUGHT all-positive new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count
+CAUGHT rescan the_trace_number_lookups_are_counted
+CAUGHT never-shrink the_trace_number_lookups_are_counted
+CAUGHT grow-on-repeat store::known::tests::repeated_summaries_do_not_grow_the_filter
+CAUGHT ignore-cap store::known::tests::a_full_filter_falls_back_for_old_and_new_ids
+CAUGHT hide-probes the_trace_number_lookups_are_counted
+CAUGHT hide-hits the_trace_number_lookups_are_counted
