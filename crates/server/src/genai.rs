@@ -177,8 +177,8 @@ pub struct Caps {
 /// (`Origin::with_scope`), and then into each span, with the scope's name and version (`map`): a small request with
 /// a large resource and many spans or scopes becomes a large batch. `bytes` counts, as protobuf, each span, and for
 /// each scope and each span the resource and the scope again. The memory of the mapped spans is some times that
-/// (Rust and JSON values around the bytes; not measured). With checked sums: no overflow.
-pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<(), String> {
+/// (Rust and JSON values around the bytes; not measured). With checked sums: no overflow. Ok: `bytes`.
+pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<u64, String> {
     use prost::Message;
     let (mut spans, mut bytes) = (0u64, 0u64);
     for rs in &req.resource_spans {
@@ -202,7 +202,7 @@ pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<(), String> 
             caps.bytes
         ));
     }
-    Ok(())
+    Ok(bytes)
 }
 
 /// The answer to a request with a list longer than `--max-list-items` (D271): 413 / RESOURCE_EXHAUSTED, which the

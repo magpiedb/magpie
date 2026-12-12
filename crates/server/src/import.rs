@@ -23,16 +23,20 @@
 //! - **A bad line** (not JSON, another format, a span the store refuses) is skipped and counted, with the file,
 //!   the line number and the reason of the first few. With `strict` it stops the import. Bad lines are found in
 //!   pass 1, before the store is written to; only a score that the store refuses is found in pass 2.
-//! - **Memory:** `Options::memory_bytes` bounds pass 1. In pass 2 the store decides (`store_options`).
+//! - **Several threads, one order (ANU-131, D-G-7).** Parsing is the slow part of both passes next to the store, so
+//!   some threads parse and prepare, and the results come back in the order of the input (`ordered.rs`): the report,
+//!   the winner of two copies and the order of the writes are those of one thread.
+//! - **Memory:** `Options::memory_bytes` bounds pass 1. In pass 2 the store has seven eighths of it (`store_options`).
 //! - **Disk:** the temporary folder holds every span once as JSON (about the size of the input; more for a
 //!   moment when there are more than 64 temporary files, `Report::temp_bytes`). It is removed at the end, also
 //!   after an error. After a kill, the next import with the same folder removes what is left.
 //!
 //! Formats: `Format`. The library call is `import`; the command is `magpie-server import` (README.md).
-// ponytail: every span is parsed twice (pass 1 for its key and the checks, pass 2 for the write). Import speed is
-// not measured yet; a binary run format if it is not enough.
+// ponytail: every span is parsed twice (pass 1 for its key and the checks, pass 2 for the write). A binary run format
+// if the speed of F-G-1 is not enough.
 
 mod langsmith;
+mod ordered;
 mod sort;
 
 use std::fs::{self, File};
@@ -41,10 +45,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
+use magpiedb::internals::{loading, prepare_upsert, put};
 use magpiedb::{Score, Span, Store};
+use ordered::{ordered, Out};
 use serde::Serialize;
 use serde_json::Value;
-use sort::{Key, Rec, Sorter};
+use sort::{Key, Merge, Rec, Sorter};
 
 use crate::genai;
 
@@ -58,6 +64,13 @@ const _: () = assert!(MAX_PROBLEMS <= genai::Refused::KEEP);
 /// Spans per `upsert` call, and the most bytes of lines in one.
 const BATCH: usize = 1000;
 const BATCH_BYTES: usize = 4 << 20;
+/// At most this many threads parse.
+const MAX_READERS: usize = 8;
+/// What a byte of a chunk of lines takes in memory, with what its lines become, until the sorter has it: the chunk, the
+/// line that is parsed, and the records. (An OTLP line asks for more by its count, `budget::otlp_json`.)
+const CHUNK_COST: u64 = 4;
+/// The same for a byte of a batch of pass 2: its lines, or their spans, or the documents and the log record.
+const BATCH_COST: u64 = 4;
 /// A line may hold this many spans (an OTLP line holds a whole request).
 const PER_LINE: u64 = 1 << 20;
 
@@ -92,11 +105,13 @@ impl std::str::FromStr for Format {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub format: Format,
-    /// Bytes the import may hold: half of it for the records in memory in pass 1, a sixteenth for the read
-    /// buffers of pass 2. The store's own memory in pass 2 is not in it: open the store with `store_options` of
-    /// the same value.
+    /// Bytes the import and its store may hold. Pass 1: three eighths for the records in memory, an eighth for the
+    /// lines that the threads parse, and up to two quarters for one large OTLP line. Pass 2: a sixteenth for the
+    /// read buffers, a sixteenth for the batches that the threads prepare, and the rest for the store: open it with
+    /// `store_options` of the same value.
     pub memory_bytes: usize,
-    /// Commit when this many bytes of lines are written and not committed.
+    /// Commit when this many bytes of lines are written and not committed. (Not while the store takes the import as
+    /// a bulk load: then it commits by itself, `magpiedb::Options::load_memory_bytes`.)
     pub commit_bytes: usize,
     /// The folder for the temporary files. The import makes it and removes it. If it is there (left by an import
     /// that was killed), it is removed first; a folder with other files in it is refused.
@@ -116,25 +131,32 @@ impl Options {
     }
 }
 
-/// The store options of an import with this memory limit: a quarter each for the index writer and the write
-/// queue, one indexing thread, no commit timer (the import commits). No price table: set `prices` to the table
-/// of the server, and a span with tokens and no cost gets the cost that live ingest gives it. One thread matters: with more, each thread
-/// makes its own files from every n-th span, and they all cover the same time.
+/// The store options of an import with this memory limit: seven eighths of it for the bulk load of the store
+/// (segments side by side, `load_memory_bytes`), and for a store that makes none a quarter each for the index writer
+/// and the write queue (the queue at most 128 MB: a bulk load has better use for the rest). No commit timer: the import commits. No price table: set `prices` to
+/// the table of the server, and a span with tokens and no cost gets the cost that live ingest gives it. One indexing
+/// thread of Tantivy matters: with more, each thread makes its own files from every n-th span, and they all cover the
+/// same time. (The segments of a bulk load each cover one stretch of the import.)
 ///
-/// These numbers do not bound the memory of the store: it merges its files in the background while it takes
-/// writes, and every `upsert` of a span of a stored trace is a delete that the index keeps in memory while a
-/// merge runs. README "Memory" has the measured numbers: with a limit of 256 MB an import of new traces peaked
-/// at 232 and 256 MB, and one that replaced every span at 1,488 and 1,851 MB.
+/// These numbers do not bound the memory of the store when it replaces spans of stored traces: every such `upsert` is a
+/// delete that the index keeps in memory while a merge runs. README "Memory" has the measured numbers.
 pub fn store_options(memory_bytes: usize, durability: magpiedb::Durability) -> magpiedb::Options {
     magpiedb::Options {
         durability,
         commit_interval: None,
-        max_queued_bytes: memory_bytes / 4,
+        load_memory_bytes: Some(memory_bytes / 8 * 7),
+        max_queued_bytes: (memory_bytes / 4).min(128 << 20),
         writer_heap_bytes: (memory_bytes / 4).max(16 << 20),
         indexing_threads: 1,
-        trace_cache_spans: (memory_bytes / 16 / 200).min(500_000),
+        trace_cache_spans: (memory_bytes / 16 / 450).min(500_000),
         ..magpiedb::Options::default()
     }
+}
+
+/// The memory limit of an import when nobody says one: a quarter of the memory of the machine (or of the limit of its
+/// container), at least 1 GiB and at most 4 GiB.
+pub fn default_memory() -> usize {
+    magpiedb::internals::load_memory().clamp(1 << 30, 4 << 30) as usize
 }
 
 /// One input of an import.
@@ -289,9 +311,10 @@ impl Drop for TempDir {
 /// The records of one line. Ok: the spans or scores inside it that were refused, with the reason. Err: the line
 /// gives nothing, and why.
 /// `caps`: what one OTLP line may become (`genai::check`).
+/// `room`: called with the bytes that an OTLP line takes more than its own, before it takes them (ordered.rs).
 /// `replaced_out`: the lone halves of UTF-16 surrogate pairs of an OTLP line that were read as U+FFFD are added to it.
 /// Ok: the spans refused inside the line (their count, and the first as lines: `genai::Refused`).
-fn parse(format: Format, line: &str, caps: genai::Caps, replaced_out: &mut u64, mut add: impl FnMut(i64, String, bool, String)) -> Result<genai::Refused, String> {
+fn parse(format: Format, line: &str, caps: genai::Caps, room: &mut dyn FnMut(u64), replaced_out: &mut u64, mut add: impl FnMut(i64, String, bool, String)) -> Result<genai::Refused, String> {
     let mut refused = genai::Refused::default();
     match format {
         // `read_json`: a deep line needs no stack of the thread of the import (F65).
@@ -314,6 +337,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, replaced_out: &mut u64, 
             if cost.bytes > caps.bytes {
                 return Err(format!("DECODE_TOO_LARGE: decoding the line would take about {} bytes, more than {} (a quarter of --memory-mb)", cost.bytes, caps.bytes));
             }
+            room(cost.bytes);
             // The same calls as live ingest of an OTLP/JSON body (`otlp_http`): a wrong value refuses its span only.
             let read = crate::otlp_json::read(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {}", crate::redact::json(&e)))?;
             let crate::otlp_json::Read { req, refused: refused_before, replaced } = read;
@@ -321,7 +345,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, replaced_out: &mut u64, 
             if req.resource_spans.is_empty() && magpiedb::internals::plain_json(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
                 return Err("no resourceSpans: not an OTLP/JSON trace request".into());
             }
-            genai::check(&req, caps)?;
+            room(genai::check(&req, caps)?);
             *replaced_out += replaced;
             let (spans, mut reasons) = genai::spans_with(req, &refused_before);
             for s in spans {
@@ -397,6 +421,13 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// The lines of file `file` start at `first`, if it is a new one. (Files before it with no line start there too.)
+    fn at_file(&mut self, file: usize, first: u64) {
+        if self.first_line.len() <= file {
+            self.first_line.resize(file + 1, first);
+        }
+    }
+
     fn stopped(&self) -> Result<(), Error> {
         match &self.opts.stop {
             Some(s) if s.load(Relaxed) => Err(Error::Stopped),
@@ -408,64 +439,75 @@ impl Run<'_> {
 /// Reads the inputs and writes their spans and scores to `store` in time order (module doc). `store` is a writer
 /// store; open it with `store_options`, and commit or close it after: the import commits at its end, but the
 /// caller owns the store. `progress` is called every 1,000 lines in pass 1 and after every batch in pass 2.
-pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut dyn FnMut(&Progress)) -> Result<Report, Error> {
+pub fn import(store: &Store, mut inputs: Vec<Input>, opts: &Options, progress: &mut dyn FnMut(&Progress)) -> Result<Report, Error> {
     let temp = TempDir::new(&opts.temp_dir)?;
-    let mut run = Run { opts, report: Report { format: opts.format.name(), files: inputs.len(), ..Report::default() }, names: Vec::new(), first_line: Vec::new() };
+    let mut run = Run { opts, report: Report { format: opts.format.name(), files: inputs.len(), ..Report::default() }, names: inputs.iter_mut().map(|i| std::mem::take(&mut i.name)).collect(), first_line: Vec::new() };
     let total_bytes = inputs.iter().map(|i| i.bytes).sum::<Option<u64>>();
     let mut p = Progress { pass: 1, total_bytes, ..Progress::default() };
-    let mut sorter = Sorter::new(&temp.0, opts.memory_bytes / 2);
+    let mut sorter = Sorter::new(&temp.0, opts.memory_bytes / 8 * 3);
     // One OTLP line may copy at most a quarter of the memory limit (D261); its span count is not limited here.
     let caps = genai::Caps { spans: u64::MAX, bytes: opts.memory_bytes as u64 / 4, items: opts.max_list_items };
 
-    // Pass 1: every line once.
-    let mut line_no = 0u64; // over all files
-    let mut buf: Vec<u8> = Vec::new();
-    for mut input in inputs {
-        run.names.push(std::mem::take(&mut input.name));
-        run.first_line.push(line_no);
-        loop {
-            buf.clear();
-            let n = input.reader.read_until(b'\n', &mut buf)?;
-            if n == 0 {
-                break;
-            }
-            let this = line_no;
-            line_no += 1;
-            p.bytes += n as u64;
-            let text = match std::str::from_utf8(&buf) {
-                Ok(t) => t.trim(),
-                Err(e) => {
-                    (p.lines, p.skipped_lines) = (p.lines + 1, p.skipped_lines + 1);
-                    run.problem(this, format!("not UTF-8: {e}"))?;
-                    continue;
+    // Pass 1: every line once. A chunk of lines is read, parsed on one of the threads, and its records go to the sorter.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = cores.saturating_sub(1).clamp(1, MAX_READERS);
+    let limit = opts.memory_bytes as u64 / 8;
+    let mut chunks = Chunks { inputs: inputs.into_iter(), now: None, file: 0, line: 0, most: (limit / (4 * CHUNK_COST * workers as u64)).clamp(16 << 10, 1 << 20) as usize };
+    let stop = opts.stop.clone();
+    let stopped = move || stop.as_ref().is_some_and(|s| s.load(Relaxed));
+    let parse_chunk = |chunk: Chunk, out: &Out<'_, Vec<Line>>| {
+        let mut lines: Vec<Line> = Vec::new();
+        for (i, bytes) in chunk.bytes.split_inclusive(|b| *b == b'\n').enumerate() {
+            let mut line = Line { file: chunk.file, first: chunk.first, no: chunk.first + i as u64, bytes: bytes.len() as u64, empty: false, parsed: Ok(genai::Refused::default()), found: Vec::new(), replaced: 0 };
+            match std::str::from_utf8(bytes) {
+                Ok(t) if t.trim().is_empty() => line.empty = true,
+                Ok(t) => {
+                    let (no, mut in_line) = (line.no, 0u64);
+                    let (found, mut replaced) = (&mut line.found, 0);
+                    // What the line takes beyond its share of the chunk waits for room, after the lines before it.
+                    let mut room = |bytes: u64| {
+                        if !lines.is_empty() {
+                            out.put(std::mem::take(&mut lines));
+                        }
+                        out.room(bytes);
+                    };
+                    line.parsed = parse(opts.format, t.trim(), caps, &mut room, &mut replaced, |at, trace, score, line| {
+                        let seq = no * PER_LINE + in_line.min(PER_LINE - 1);
+                        in_line += 1;
+                        found.push(Rec { key: Key { slot: at.div_euclid(SLOT_MS), trace, at, seq }, score, line });
+                    });
+                    line.replaced = replaced;
                 }
-            };
-            if text.is_empty() {
+                Err(e) => line.parsed = Err(format!("not UTF-8: {e}")),
+            }
+            lines.push(line);
+        }
+        out.put(lines);
+    };
+    ordered(workers, limit, || Ok::<_, Error>(if stopped() { None } else { chunks.next()? }), parse_chunk, |lines| {
+        for line in lines {
+            run.at_file(line.file, line.first);
+            p.bytes += line.bytes;
+            if line.empty {
                 continue;
             }
             p.lines += 1;
-            let mut in_line = 0u64;
-            let mut found: Vec<Rec> = Vec::new();
-            let parsed = parse(opts.format, text, caps, &mut run.report.replaced_characters, |at, trace, score, line| {
-                let seq = this * PER_LINE + in_line.min(PER_LINE - 1);
-                in_line += 1;
-                found.push(Rec { key: Key { slot: at.div_euclid(SLOT_MS), trace, at, seq }, score, line });
-            });
-            match parsed {
+            run.report.replaced_characters += line.replaced;
+            match line.parsed {
                 Ok(refused) => {
-                    p.skipped_lines += u64::from(found.is_empty() && refused.count > 0);
+                    p.skipped_lines += u64::from(line.found.is_empty() && refused.count > 0);
                     run.report.refused += refused.count as u64;
                     // The report keeps the first problems only (`MAX_PROBLEMS`, not above `Refused::KEEP`).
                     for reason in refused.first {
-                        run.problem(this, reason)?;
+                        run.problem(line.no, reason)?;
                     }
                 }
                 Err(reason) => {
                     p.skipped_lines += 1;
-                    run.problem(this, reason)?;
+                    run.problem(line.no, reason)?;
                 }
             }
-            for rec in found {
+            for rec in line.found {
                 *(if rec.score { &mut p.scores } else { &mut p.spans }) += 1;
                 sorter.push(rec)?;
             }
@@ -474,79 +516,212 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
                 progress(&p);
             }
         }
-    }
+        Ok(())
+    })?;
     run.stopped()?;
     progress(&p);
     (run.report.lines, run.report.bytes, run.report.skipped_lines) = (p.lines, p.bytes, p.skipped_lines);
     let total = p.spans + p.scores;
-    let (mut merge, disk, runs) = sorter.finish(opts.memory_bytes / 16)?;
+    let (merge, disk, runs) = sorter.finish(opts.memory_bytes / 16)?;
     (run.report.runs, run.report.temp_bytes) = (runs, disk.peak);
     if total == 0 {
         return Ok(run.report);
     }
 
-    // Pass 2: the records in key order, to the store.
+    // Pass 2: the records in key order, to the store. A batch is parsed and prepared on one of the threads, and the
+    // batches go to the store in their order.
     let mut p = Progress { pass: 2, total, total_bytes, lines: p.lines, bytes: p.bytes, skipped_lines: p.skipped_lines, ..Progress::default() };
-    let (mut spans, mut scores): (Vec<Span>, Vec<(u64, Score)>) = (Vec::new(), Vec::new());
-    let (mut batch_bytes, mut uncommitted, mut slot) = (0usize, 0usize, i64::MIN);
-    let bad = |e: serde_json::Error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, format!("a run file of the import is damaged: {e}")));
-    loop {
-        let rec = merge.next_rec()?;
-        let full = spans.len() + scores.len() >= BATCH || batch_bytes >= BATCH_BYTES;
-        // A commit is cut where a new minute starts, so the files of two commits do not share a minute. A minute
-        // with more data than two commits is cut anywhere.
-        let new_slot = rec.as_ref().is_none_or(|r| r.key.slot != slot);
-        let commit = (uncommitted >= opts.commit_bytes && new_slot) || uncommitted >= 2 * opts.commit_bytes;
-        if rec.is_none() || full || commit {
-            run.stopped()?;
-            crate::pricing::settle(&mut spans); // as live ingest does (pricing.rs)
-            p.spans += store.upsert(std::mem::take(&mut spans))? as u64;
-            let batch = std::mem::take(&mut scores);
-            match store.write_scores(batch.iter().map(|(_, s)| s.clone())) {
-                Ok(n) => p.scores += n as u64,
-                // One bad score refuses the batch: write them one by one, and skip the bad ones.
-                Err(magpiedb::Error::InvalidSpan(_)) => {
-                    for (seq, s) in batch {
-                        match store.write_scores([s]) {
-                            Ok(n) => p.scores += n as u64,
-                            Err(e @ magpiedb::Error::InvalidSpan(_)) => {
-                                run.report.refused += 1;
-                                run.problem(seq / PER_LINE, crate::redact::error(&e))?;
-                            }
-                            Err(e) => return Err(e.into()),
+    let mut batches = Batches { merge, ahead: None, uncommitted: 0, commit_bytes: opts.commit_bytes, ended: false };
+    let ready = |batch: Batch, out: &Out<'_, Result<Ready, Error>>| out.put(prepare(store, batch));
+    let workers = (cores / 4).clamp(1, MAX_READERS);
+    ordered(workers, opts.memory_bytes as u64 / 16, || batches.next(), ready, |ready| {
+        let Ready { spans, scores, times, commit, last, next_slot } = ready?;
+        run.stopped()?;
+        if let Some((from, to)) = times {
+            run.report.from = Some(run.report.from.map_or(from, |t| t.min(from)));
+            run.report.to = Some(run.report.to.map_or(to, |t| t.max(to)));
+        }
+        if let Some(batch) = spans {
+            p.spans += put(store, batch)? as u64;
+        }
+        match store.write_scores(scores.iter().map(|(_, s)| s.clone())) {
+            Ok(n) => p.scores += n as u64,
+            // One bad score refuses the batch: write them one by one, and skip the bad ones.
+            Err(magpiedb::Error::InvalidSpan(_)) => {
+                for (seq, s) in scores {
+                    match store.write_scores([s]) {
+                        Ok(n) => p.scores += n as u64,
+                        Err(e @ magpiedb::Error::InvalidSpan(_)) => {
+                            run.report.refused += 1;
+                            run.problem(seq / PER_LINE, crate::redact::error(&e))?;
                         }
+                        Err(e) => return Err(e.into()),
                     }
                 }
-                Err(e) => return Err(e.into()),
             }
-            batch_bytes = 0;
-            let abort_after = testing::ABORT_AFTER_SPANS.load(Relaxed);
-            if abort_after > 0 && p.spans >= abort_after {
-                std::process::abort();
-            }
-            if commit || rec.is_none() {
-                store.commit()?;
-                run.report.commits += 1;
-                uncommitted = 0;
-            }
-            p.written_before = rec.as_ref().map(|r| r.key.slot * SLOT_MS).or(run.report.to.map(|t| t + 1));
-            progress(&p);
+            Err(e) => return Err(e.into()),
         }
-        let Some(rec) = rec else { break };
-        slot = rec.key.slot;
-        (batch_bytes, uncommitted) = (batch_bytes + rec.line.len(), uncommitted + rec.line.len());
-        if rec.score {
-            scores.push((rec.key.seq, serde_json::from_str(&rec.line).map_err(bad)?));
-        } else {
-            let s: Span = serde_json::from_str(&rec.line).map_err(bad)?;
-            run.report.from = Some(run.report.from.map_or(s.started_at, |t| t.min(s.started_at)));
-            run.report.to = Some(run.report.to.map_or(s.started_at, |t| t.max(s.started_at)));
-            spans.push(s);
+        let abort_after = testing::ABORT_AFTER_SPANS.load(Relaxed);
+        if abort_after > 0 && p.spans >= abort_after {
+            std::process::abort();
         }
-    }
+        // A store that takes a bulk load commits by itself, between two of its parts: a commit here would cut one.
+        if last || (commit && !loading(store)) {
+            store.commit()?;
+            run.report.commits += 1;
+        }
+        p.written_before = next_slot.map(|slot| slot * SLOT_MS).or(run.report.to.map(|t| t + 1));
+        progress(&p);
+        Ok(())
+    })?;
     (run.report.spans, run.report.scores) = (p.spans, p.scores);
     drop(temp);
     Ok(run.report)
+}
+
+/// Some whole lines of one input.
+struct Chunk {
+    file: usize,
+    /// The number of its first line, counted over all files.
+    first: u64,
+    bytes: Vec<u8>,
+}
+
+/// The chunks of the inputs, in their order.
+struct Chunks {
+    inputs: std::vec::IntoIter<Input>,
+    /// The input that is read, and its number from 0.
+    now: Option<Input>,
+    file: usize,
+    line: u64,
+    /// A chunk ends with the line that reaches this size.
+    most: usize,
+}
+
+impl Chunks {
+    /// The next chunk, and what it counts while it waits.
+    fn next(&mut self) -> Result<Option<(Chunk, u64)>, Error> {
+        loop {
+            let input = match &mut self.now {
+                Some(i) => i,
+                None => match self.inputs.next() {
+                    Some(i) => self.now.insert(i),
+                    None => return Ok(None),
+                },
+            };
+            let mut chunk = Chunk { file: self.file, first: self.line, bytes: Vec::new() };
+            while chunk.bytes.len() < self.most {
+                if input.reader.read_until(b'\n', &mut chunk.bytes)? == 0 {
+                    (self.now, self.file) = (None, self.file + 1);
+                    break;
+                }
+                self.line += 1;
+            }
+            if !chunk.bytes.is_empty() {
+                let cost = chunk.bytes.len() as u64 * CHUNK_COST;
+                return Ok(Some((chunk, cost)));
+            }
+        }
+    }
+}
+
+/// What one line gave.
+struct Line {
+    file: usize,
+    /// The number of the first line of its chunk, and its own, counted over all files.
+    first: u64,
+    no: u64,
+    bytes: u64,
+    empty: bool,
+    parsed: Result<genai::Refused, String>,
+    found: Vec<Rec>,
+    replaced: u64,
+}
+
+/// The records of one write to the store, in key order.
+struct Batch {
+    recs: Vec<Rec>,
+    /// A commit can follow it: enough was written since the last one, and a new minute starts after it.
+    commit: bool,
+    last: bool,
+    /// The slot of the record after it.
+    next_slot: Option<i64>,
+}
+
+/// The batches of pass 2.
+struct Batches {
+    merge: Merge,
+    /// The record that did not belong to the batch before.
+    ahead: Option<Rec>,
+    /// Bytes of lines since the last batch with `commit`.
+    uncommitted: usize,
+    commit_bytes: usize,
+    ended: bool,
+}
+
+impl Batches {
+    fn next(&mut self) -> Result<Option<(Batch, u64)>, Error> {
+        if self.ended {
+            return Ok(None);
+        }
+        let (mut recs, mut bytes): (Vec<Rec>, usize) = (Vec::new(), 0);
+        loop {
+            let rec = match self.ahead.take() {
+                Some(r) => Some(r),
+                None => self.merge.next_rec()?,
+            };
+            // A commit is cut where a new minute starts, so the files of two commits do not share a minute. A minute
+            // with more data than two commits is cut anywhere.
+            let next_slot = rec.as_ref().map(|r| r.key.slot);
+            let new_slot = next_slot.is_none_or(|slot| recs.last().is_some_and(|r| r.key.slot != slot));
+            let commit = (self.uncommitted >= self.commit_bytes && new_slot) || self.uncommitted >= 2 * self.commit_bytes;
+            let full = recs.len() >= BATCH || bytes >= BATCH_BYTES;
+            let Some(rec) = rec else {
+                self.ended = true;
+                return Ok(Some((Batch { recs, commit, last: true, next_slot }, bytes as u64 * BATCH_COST)));
+            };
+            if !recs.is_empty() && (commit || full) {
+                self.ahead = Some(rec);
+                if commit {
+                    self.uncommitted = 0;
+                }
+                return Ok(Some((Batch { recs, commit, last: false, next_slot }, bytes as u64 * BATCH_COST)));
+            }
+            (bytes, self.uncommitted) = (bytes + rec.line.len(), self.uncommitted + rec.line.len());
+            recs.push(rec);
+        }
+    }
+}
+
+/// A batch that is ready for the store.
+struct Ready {
+    spans: Option<magpiedb::internals::Batch>,
+    /// Each with its place in the input.
+    scores: Vec<(u64, Score)>,
+    /// The earliest and the latest start of its spans.
+    times: Option<(i64, i64)>,
+    commit: bool,
+    last: bool,
+    next_slot: Option<i64>,
+}
+
+/// All that a batch needs before the store takes it, but for its scores, which are few.
+fn prepare(store: &Store, batch: Batch) -> Result<Ready, Error> {
+    let bad = |e: serde_json::Error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, format!("a run file of the import is damaged: {e}")));
+    let Batch { recs, commit, last, next_slot } = batch;
+    let (mut spans, mut scores, mut times): (Vec<Span>, Vec<(u64, Score)>, Option<(i64, i64)>) = (Vec::with_capacity(recs.len()), Vec::new(), None);
+    for rec in recs {
+        if rec.score {
+            scores.push((rec.key.seq, serde_json::from_str(&rec.line).map_err(bad)?));
+            continue;
+        }
+        let s: Span = serde_json::from_str(&rec.line).map_err(bad)?;
+        let (from, to) = times.unwrap_or((s.started_at, s.started_at));
+        times = Some((from.min(s.started_at), to.max(s.started_at)));
+        spans.push(s);
+    }
+    crate::pricing::settle(&mut spans); // as live ingest does (pricing.rs)
+    Ok(Ready { spans: prepare_upsert(store, spans)?, scores, times, commit, last, next_slot })
 }
 
 /// Days since 1970-01-01 of a date of the Gregorian calendar (Howard Hinnant's `days_from_civil`).

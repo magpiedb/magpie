@@ -62,6 +62,13 @@ use prost::Message;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tonic::codec::CompressionEncoding;
 
+/// The options of a store that a server has open, where a flag says nothing else: no bulk loads
+/// (`Options::load_memory_bytes`, D-G-2). A server takes many small writes and answers while it does; a load would
+/// hold its spans back for seconds and take its memory. `magpie-server import` turns them on.
+pub fn store_options() -> magpiedb::Options {
+    magpiedb::Options { load_memory_bytes: Some(0), ..magpiedb::Options::default() }
+}
+
 /// Writes (OTLP exports, scores) that read, decode and write at the same time (D263).
 const INGEST_SLOTS: usize = 16;
 /// Writes that wait for one of the `INGEST_SLOTS`, with their bodies not read yet. More: 429 / UNAVAILABLE at once.

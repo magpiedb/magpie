@@ -135,7 +135,8 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  loads old traces from files, in time order, whatever the order in the files. The
                                  server must not run on the same store. `-` is the standard input; a `.gz` file is
                                  read as gzip. Safe to run again: a span replaces the stored span with its ids
-         [--memory-mb 1024]      memory limit of the import (at least 64)
+         [--memory-mb <n>]       memory limit of the import (at least 64; default: a quarter of the memory of the
+                                 machine or its container, from 1024 to 4096). More memory: more threads, faster
          [--max-list-items 10000]  most items of one list of an OTLP line (as the server's)
          [--temp-dir <dir>]      where the temporary files go (about the size of the input; default: next to the
                                  store directory)
@@ -418,7 +419,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
     let mut it = args;
     let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices, mut mask) = (None, None, None, None, None, None, None);
     let mut max_list = magpie_server::MAX_LIST_ITEMS;
-    let (mut memory_mb, mut strict, mut pieces, mut dur, mut files) = (1024usize, false, false, Durability::None, Vec::new());
+    let (mut memory, mut strict, mut pieces, mut dur, mut files) = (None, false, false, Durability::None, Vec::new());
     let mut no_builtin_prices = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
@@ -454,7 +455,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
             "--tenants-dir" => tenants_dir = Some(PathBuf::from(&value)),
             "--tenant" => tenant = Some(value),
             "--format" => format = Some(value.parse::<import::Format>().map_err(|e| bad(&e))?),
-            "--memory-mb" => memory_mb = value.parse().ok().filter(|m| *m >= 64).ok_or_else(|| bad(&"a whole number, at least 64"))?,
+            "--memory-mb" => memory = Some(value.parse::<usize>().ok().filter(|m| *m >= 64).ok_or_else(|| bad(&"a whole number, at least 64"))? << 20),
             "--max-list-items" => max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--temp-dir" => temp = Some(PathBuf::from(&value)),
             "--durability" => dur = durability(&value)?,
@@ -482,7 +483,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         temp: base.join(format!("{name}.import-tmp")),
         dir,
         format: format.ok_or("import: --format is required: magpie, otlp or langsmith")?,
-        memory: memory_mb << 20,
+        memory: memory.unwrap_or_else(import::default_memory),
         strict,
         durability: dur,
         prices,
@@ -607,7 +608,11 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
         Err(e) => return fail(e),
     };
     // The store first: a second writer on the directory (a running server) is refused here, before any work.
-    let store = match Store::open(&a.dir, Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) }) {
+    let mut opts = Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) };
+    if a.pieces {
+        opts.max_queued_bytes = a.memory / 4; // no bulk load with pieces (D-G-2): the queue has its quarter
+    }
+    let store = match Store::open(&a.dir, opts) {
         Ok(s) => s,
         Err(e) => {
             // The hint about a server only when a writer holds the store (user review F8: it came after every
@@ -891,7 +896,7 @@ fn default_dir(a: &Args, demo: bool) -> Result<PathBuf, String> {
 
 /// `magpie-server demo`: writes the samples into the store of `a`, with the options the server opens it with.
 async fn write_demo(a: &Args, prices: Option<magpiedb::Prices>, mask: Option<magpiedb::MaskPolicy>) -> Result<demo::Written, String> {
-    let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
+    let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
     let dir = a.dir.clone();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     tokio::task::spawn_blocking(move || demo::prepare(&dir, opts, now)).await.expect("demo")
@@ -1221,7 +1226,7 @@ async fn main() -> ExitCode {
     let (mut uploader, mut reader) = (None, None);
     let mut local = None;
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..magpie_server::store_options() };
         // The settings per tenant: a file that is wrong stops the start, before any store opens (a store that
         // opens with the wrong retention drops at once).
         let settings = match a.tenant_settings.clone().map(magpie_server::tenant_settings::Settings::open) {
@@ -1266,7 +1271,7 @@ async fn main() -> ExitCode {
     } else if a.s3.is_none() {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
         // disk with no room (`local.rs`).
-        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let dir = a.dir.clone();
         match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
             Ok(l) => {
@@ -1280,7 +1285,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
         let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), cache)));
         // The requests to the bucket block: not on the threads that serve.

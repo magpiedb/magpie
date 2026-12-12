@@ -281,6 +281,50 @@ fn the_same_span_twice_and_the_same_file_twice() {
     std::fs::remove_dir_all(work).unwrap();
 }
 
+/// A store that takes the import as a bulk load (whole segments side by side, ANU-131) is the store of an import
+/// without one: the same report, the same spans (also of those that are in the file three times, far apart), the same
+/// scores and answers, and files that follow time.
+#[test]
+fn a_bulk_load_gives_the_same_store() {
+    use magpiedb::testing::{bulk_counts, BulkLimits, BULK};
+    let work = work("bulk");
+    let (spans, scores) = data();
+    let mut lines: Vec<String> = scores.iter().map(|s| serde_json::to_string(s).unwrap()).collect();
+    for (i, s) in spans.iter().enumerate() {
+        lines.push(serde_json::to_string(s).unwrap());
+        if i % 4 == 0 {
+            // A copy that starts up to 2 minutes earlier loses, one that starts later wins; with the same start the
+            // place in the file decides.
+            for later in [-((i % 120_000) as i64), (i % 3) as i64 * 40_000] {
+                let copy = Span { started_at: s.started_at + later, ended_at: None, output: format!("copy {i} {later}"), ..s.clone() };
+                lines.push(serde_json::to_string(&copy).unwrap());
+            }
+        }
+    }
+    Rng(11).shuffle(&mut lines);
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let mut made = Vec::new();
+    for groups in [false, true] {
+        BULK.set(groups.then_some(BulkLimits { workers: 4, text_bytes: 24 << 10, held_bytes: 1 << 20, heap_bytes: 16 << 20, start_bytes: 4 << 10, commit_text: 200 << 10, commit_facts: 1 << 30, max_wait_ms: 10_000, slow_ms: 2, fail_group: 0 }));
+        let opts = Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(0), ..Options::default() };
+        let store = Store::open(work.join(format!("{groups}")), opts).unwrap();
+        BULK.set(None);
+        let mut opts = import::Options::new(Format::Magpie, 1 << 20, work.join("tmp"));
+        opts.commit_bytes = 150 << 10;
+        let mut report = import::import(&store, vec![input("in.ndjson", text.clone())], &opts, &mut |_| {}).unwrap();
+        let [segments, _, taken_out, waited, ..] = bulk_counts(&store);
+        assert!(if groups { segments > 10 && taken_out + waited > 100 && report.commits < 4 } else { segments == 0 && report.commits > 4 }, "{:?} {report:?}", bulk_counts(&store));
+        report.commits = 0;
+        store.commit().unwrap();
+        assert!(files_follow_time(&store) >= 1);
+        assert_eq!(store.span_count() as usize, spans.len(), "every span once");
+        made.push((report, export(&store), answers(&store)));
+        store.close().unwrap();
+    }
+    assert!(made[0] == made[1], "the two stores differ");
+    std::fs::remove_dir_all(work).unwrap();
+}
+
 #[test]
 fn bad_lines_are_skipped_counted_and_named() {
     let work = work("bad");
