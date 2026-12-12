@@ -8,7 +8,7 @@ the bugs). CARGO_TARGET_DIR is the caller's."""
 import json, os, signal, subprocess, sys, time
 
 BULK, STORE, IMPORT, ORDERED = "crates/core/src/bulk.rs", "crates/core/src/store.rs", "crates/server/src/import.rs", "crates/server/src/import/ordered.rs"
-EDGE, MERGE = "crates/core/src/edge.rs", "crates/core/src/merge.rs"
+EDGE, MERGE, ONE = "crates/core/src/edge.rs", "crates/core/src/merge.rs", "crates/core/src/one_span.rs"
 core = lambda test: ["-p", "magpiedb", "--test", "bulk", "--", test]
 memory = ["-p", "magpiedb", "--test", "load_memory"]
 server = lambda test: ["-p", "magpie-server", "--test", "import", "--", test]
@@ -76,6 +76,13 @@ PLANTS = [
      "all >= 2 * docs().max().unwrap_or(0)", "all >= docs().max().unwrap_or(0)", ["-p", "magpiedb", "--lib", "merge::tests"]),
     ("edge-skips-the-last-hit", "the scan of the end of a time range passes over a block whose last span is at the start of the range", EDGE,
      "*last >= self.from && *first < self.to", "*last > self.from && *first < self.to", ["-p", "magpiedb", "--lib", "edge::tests"]),
+    ("one-span-takes-a-neighbour", "the delete of one span also takes the span of another trace with the same span id", ONE,
+     "            if of_trace == doc {\n                docs(&[doc]);", "            if of_trace == doc || of_trace == doc + 1 {\n                docs(&[doc]);", ["-p", "magpiedb", "--lib", "one_span"]),
+    ("one-span-stops-early", "the delete of one span leaves a second copy of it", ONE,
+     "                doc = span.advance();", "                doc = TERMINATED;", ["-p", "magpiedb", "--lib", "one_span"]),
+    ("deletes-with-a-score-table", "the delete of a replaced span holds two prepared term queries again (2.1 KB)", STORE,
+     "let key = || -> Box<dyn Query> { Box::new(OneSpan::new([self.fields.trace_id, self.fields.span_id], &trace_id, &fact.span_id)) };",
+     "let key = || -> Box<dyn Query> { Box::new(BooleanQuery::intersection(vec![Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)), Box::new(TermQuery::new(Term::from_field_text(self.fields.span_id, &fact.span_id), IndexRecordOption::Basic))])) };", memory),
     ("import-in-another-order", "the results of two items of an import change places", ORDERED,
      "            for next in items {\n", "            let mut items = items.into_iter();\n            for next in std::iter::from_fn(|| items.next().map(|a| [items.next(), Some(a)])).flatten().flatten() {\n", ordered("the_results_come_in_order_and_the_memory_holds")),
     ("import-stands-still", "the item whose turn it is waits for the others, which wait for it", ORDERED,

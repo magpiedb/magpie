@@ -413,8 +413,10 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
 /// The merges after a bulk load (F-G-1): `ingest` closes its store and does not wait for them; the next process that
 /// writes starts them by itself. Opens the store, waits until they are done, closes. One line of JSON.
 fn merge(dir: &Path, variant: &str) -> magpiedb::Result<()> {
-    let store = Store::open(dir, opts(variant, false))?;
-    let (t0, before) = (Instant::now(), store.segment_count());
+    let t0 = Instant::now();
+    let store = Store::open(dir, opts(variant, false))?; // after a hard stop: with the write log applied again
+    let open = t0.elapsed().as_secs_f64();
+    let (t0, before, spans) = (Instant::now(), store.segment_count(), store.span_count());
     std::thread::sleep(std::time::Duration::from_millis(200)); // its writer thread runs
     while magpiedb::testing::joining(&store) {
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -423,7 +425,7 @@ fn merge(dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let after = store.segment_count();
     store.close()?;
     let published: u64 = named_files(dir)?.iter().map(|f| Ok(fs::metadata(f)?.len())).sum::<std::io::Result<u64>>()?;
-    println!("{}", json!({"merge_seconds": secs, "segments_before": before, "segments_after": after, "published_file_bytes": published, "peak_rss_bytes": peak_rss_bytes()}));
+    println!("{}", json!({"open_seconds": open, "spans": spans, "merge_seconds": secs, "segments_before": before, "segments_after": after, "published_file_bytes": published, "peak_rss_bytes": peak_rss_bytes()}));
     Ok(())
 }
 

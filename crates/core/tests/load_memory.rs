@@ -91,7 +91,7 @@ fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
         .collect()
 }
 
-fn write_all(st: &Store, k: &Kind) {
+fn write_all(st: &Store, k: &Kind, replace: bool) {
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..k.callers {
@@ -100,7 +100,8 @@ fn write_all(st: &Store, k: &Kind) {
                 if from >= k.spans {
                     break;
                 }
-                st.write(batch(k, from, &mut (from as u64 + 1))).unwrap();
+                let spans = batch(k, from, &mut (from as u64 + 1));
+                if replace { st.upsert(spans) } else { st.write(spans) }.unwrap();
             });
         }
     });
@@ -153,7 +154,7 @@ fn a_load_stays_in_its_memory() {
             testing::BULK_SLOW_MS.set(k.stands_still_ms);
             let st = Store::open(&dir, opts()).unwrap();
             testing::BULK_SLOW_MS.set(0);
-            write_all(&st, &k);
+            write_all(&st, &k, false);
             st.commit().unwrap();
             assert_eq!(st.span_count() as usize, k.spans);
             counts = bulk_counts(&st);
@@ -172,7 +173,7 @@ fn a_load_stays_in_its_memory() {
     let _ = std::fs::remove_dir_all(&dir);
     let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
     let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory * 2 / 7 / 5_000, callers: 1, stands_still_ms: 0 };
-    write_all(&st, &k);
+    write_all(&st, &k, false);
     let stopped = dir.with_extension("stopped");
     let _ = std::fs::remove_dir_all(&stopped);
     copy(&dir, &stopped);
@@ -188,6 +189,29 @@ fn a_load_stays_in_its_memory() {
     println!("{}: peak {} MB of {} MB; {counts:?}", k.name, peak / MB, memory / MB);
     assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
     if peak > memory {
+        over.push((k.name, peak / MB));
+    }
+
+    // A second load of the same spans into the full store: every span replaces a stored one. Each of these deletes waits
+    // in the index until the next commit (one_span.rs).
+    let _ = std::fs::remove_dir_all(&dir);
+    let k = Kind { name: "every span replaces a stored one", input: 300, new_words: false, attributes: 2, batch: 1000, spans: 800_000, callers: 4, stands_still_ms: 0 };
+    let st = Store::open(&dir, opts()).unwrap();
+    write_all(&st, &k, false);
+    st.close().unwrap();
+    let took = std::time::Instant::now();
+    let peak = peak_of(|| {
+        let st = Store::open(&dir, opts()).unwrap();
+        write_all(&st, &k, true);
+        st.commit().unwrap();
+        assert_eq!(st.span_count() as usize, k.spans);
+        counts = bulk_counts(&st);
+        st.close().unwrap();
+    });
+    let mine = k.callers * k.batch * (k.input + k.attributes * 250 + 1000);
+    println!("{}: peak {} MB of {} MB, {} MB of them can be of the callers; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
+    assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
+    if peak > memory + mine {
         over.push((k.name, peak / MB));
     }
     for d in [&dir, &stopped] {

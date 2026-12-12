@@ -68,7 +68,7 @@ impl Sorter {
     }
 
     pub fn push(&mut self, rec: Rec) -> io::Result<()> {
-        self.held += rec.line.len() + rec.key.trace.len() + REC_BYTES;
+        self.held += rec.line.capacity() + rec.key.trace.capacity() + REC_BYTES;
         self.recs.push(rec);
         if self.held >= self.budget {
             self.spill()?;
@@ -95,6 +95,7 @@ impl Sorter {
         }
         w.into_inner().map_err(|e| e.into_error())?;
         self.recs = Vec::new(); // gives the memory back: the merge needs it
+        magpiedb::internals::give_back(); // and to the system: the threads that parse made these records (F-G-1)
         self.held = 0;
         self.runs_written += 1;
         self.add_run(path, bytes);

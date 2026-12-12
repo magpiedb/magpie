@@ -26,7 +26,7 @@
 //! - **Several threads, one order (ANU-131, D-G-7).** Parsing is the slow part of both passes next to the store, so
 //!   some threads parse and prepare, and the results come back in the order of the input (`ordered.rs`): the report,
 //!   the winner of two copies and the order of the writes are those of one thread.
-//! - **Memory:** `Options::memory_bytes` bounds pass 1. In pass 2 the store has seven eighths of it (`store_options`).
+//! - **Memory:** `Options::memory_bytes` bounds pass 1. In pass 2 the store has three quarters of it (`store_options`).
 //! - **Disk:** the temporary folder holds every span once as JSON (about the size of the input; more for a
 //!   moment when there are more than 64 temporary files, `Report::temp_bytes`). It is removed at the end, also
 //!   after an error. After a kill, the next import with the same folder removes what is left.
@@ -131,20 +131,24 @@ impl Options {
     }
 }
 
-/// The store options of an import with this memory limit: seven eighths of it for the bulk load of the store
-/// (segments side by side, `load_memory_bytes`), and for a store that makes none a quarter each for the index writer
-/// and the write queue (the queue at most 128 MB: a bulk load has better use for the rest). No commit timer: the import commits. No price table: set `prices` to
-/// the table of the server, and a span with tokens and no cost gets the cost that live ingest gives it. One indexing
-/// thread of Tantivy matters: with more, each thread makes its own files from every n-th span, and they all cover the
-/// same time. (The segments of a bulk load each cover one stretch of the import.)
+/// The store options of an import with this memory limit: three quarters of it for the bulk load of the store
+/// (segments side by side, `load_memory_bytes`). The rest is for the batches of pass 2 and for what the allocator of the
+/// system loses with that many threads: with seven eighths the process had 2,380 MiB of a limit of 2,048, with three
+/// quarters 2,000, and the load took as long (D-G-6). Under about 1.2 GB the store keeps seven eighths: with less it
+/// makes no bulk load. A store that makes none has a quarter each for the index writer and the write queue (the queue at
+/// most 128 MB: a bulk load has better use for the rest). No commit timer: the import commits. No price table: set
+/// `prices` to the table of the server, and a span with tokens and no cost gets the cost that live ingest gives it. One
+/// indexing thread of Tantivy matters: with more, each thread makes its own files from every n-th span, and they all
+/// cover the same time. (The segments of a bulk load each cover one stretch of the import.)
 ///
-/// These numbers do not bound the memory of the store when it replaces spans of stored traces: every such `upsert` is a
-/// delete that the index keeps in memory while a merge runs. README "Memory" has the measured numbers.
+/// With a small limit these numbers do not bound the memory of the store when it replaces stored spans: every such
+/// `upsert` is a delete (about 200 bytes) that the index keeps while a merge runs. README "Memory" has the measured
+/// numbers.
 pub fn store_options(memory_bytes: usize, durability: magpiedb::Durability) -> magpiedb::Options {
     magpiedb::Options {
         durability,
         commit_interval: None,
-        load_memory_bytes: Some(memory_bytes / 8 * 7),
+        load_memory_bytes: Some((memory_bytes / 4 * 3).max((memory_bytes / 8 * 7).min(896 << 20))),
         max_queued_bytes: (memory_bytes / 4).min(128 << 20),
         writer_heap_bytes: (memory_bytes / 4).max(16 << 20),
         indexing_threads: 1,

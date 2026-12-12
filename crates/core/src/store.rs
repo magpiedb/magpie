@@ -47,6 +47,7 @@ use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRA
 use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, trace_nums_counted, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
 use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
 use crate::bulk::Bulk;
+use crate::one_span::{OneSpan, DELETE_BYTES};
 use crate::{tokenizer, Error, Result, Score, Span};
 
 mod delete;
@@ -2614,12 +2615,10 @@ impl Writer {
                         if again || in_index {
                             testing::work(5, 1);
                             p.replaced.insert(fact.span_id.clone());
-                            let key = || -> Box<dyn Query> {
-                                Box::new(BooleanQuery::intersection(vec![
-                                    Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)),
-                                    Box::new(TermQuery::new(Term::from_field_text(self.fields.span_id, &fact.span_id), IndexRecordOption::Basic)),
-                                ]))
-                            };
+                            let key = || -> Box<dyn Query> { Box::new(OneSpan::new([self.fields.trace_id, self.fields.span_id], &trace_id, &fact.span_id)) };
+                            if self.bulk.on() {
+                                self.uncommitted_bytes += DELETE_BYTES; // a load commits late: its deletes count too
+                            }
                             // ponytail: Tantivy runs this query in every segment at commit time. Where the trace
                             // is, the seek to the span can walk the skip list of the trace's span list (Tantivy's
                             // `SkipReader::seek`: a step per 128 spans of the trace; read in its source, not

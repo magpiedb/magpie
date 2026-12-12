@@ -276,7 +276,7 @@ impl Drop for Pool {
 /// Gives the free memory of the allocator back to the system. A document is made by the thread of a caller and freed by a
 /// worker, and the allocator of glibc keeps such memory for the threads of the caller: a load that held 1.1 GB had 2.0 GB
 /// from the system, and 1.4 GB with this (F-G-2). Other allocators: nothing.
-fn give_back() {
+pub(crate) fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: a call with no pointer. It takes the locks of the allocator one after the other.
     unsafe {

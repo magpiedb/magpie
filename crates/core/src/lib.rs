@@ -51,6 +51,7 @@ mod load;
 mod mask;
 mod merge;
 mod narrow;
+mod one_span;
 mod owners;
 mod packed;
 mod plan;
@@ -211,9 +212,14 @@ pub mod internals {
     }
 
     /// The memory of a bulk load on this machine when nobody says one (`Options::load_memory_bytes`): a quarter of the
-    /// memory of the machine or of the limit of its container, at most 4 GiB.
+    /// memory of the machine or of the limit of its container, at most 2 GiB.
     pub fn load_memory() -> u64 {
         crate::bulk::default_memory()
+    }
+
+    /// Gives the free memory of the allocator back to the system (bulk.rs: glibc keeps it, other allocators: nothing).
+    pub fn give_back() {
+        crate::bulk::give_back()
     }
 
     /// Has the volume of a store folder too little room to open the store for writing: under its reserve
