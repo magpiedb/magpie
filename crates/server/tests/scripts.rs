@@ -1,6 +1,7 @@
 //! The scripts of `scripts/` (ANU-83): `send-trace.sh` exits nonzero when a run is not accepted (no connection, an
 //! HTTP error, an OTLP partial success that refused spans) and still tries every run; a model name with a quote is
-//! sent as JSON; `demo.sh` stops its server and deletes its store when a live run of its start fails.
+//! sent as JSON; `demo.sh` stops its server and deletes its store when a live run of its start fails. And the start
+//! script of the Docker image (`dist/entrypoint.sh`).
 //! Needs bash and curl.
 
 use std::io::{Read, Write};
@@ -208,4 +209,37 @@ fn demo_stops_and_cleans_up_when_a_live_run_fails() {
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0, "a temp store is left:\n{log}");
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "the server still runs:\n{log}");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The start of the Docker image (D-H-9): flags are added to the image's own, and a sub-command gets none of them, so
+/// `docker run IMAGE keygen` needs no `--entrypoint`. `.github/server-release.sh image-test` runs it in the image.
+#[test]
+fn the_docker_image_starts_the_server_or_a_sub_command() {
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/entrypoint.sh");
+    let tmp = temp("entrypoint");
+    let path = |dir: &Path| format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let run = |dir: &Path, args: &[&str]| Command::new(&entry).args(args).env("PATH", path(dir)).env("HOME", "/data").output().unwrap();
+    // What the server gets, from a stand-in that prints it.
+    let fake = tmp.join("fake");
+    std::fs::create_dir_all(&fake).unwrap();
+    std::fs::write(fake.join("magpie-server"), "#!/bin/sh\necho \"HOME=$HOME\"\nfor a in \"$@\"; do echo \"$a\"; done\n").unwrap();
+    std::fs::set_permissions(fake.join("magpie-server"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let got = |args: &[&str]| String::from_utf8(run(&fake, args).stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>().join(" ");
+    let own = "--http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost";
+    assert_eq!(got(&[]), format!("HOME=/data --dir /data {own}"));
+    assert_eq!(got(&["--auth", "keys", "--keys-file", "/config/my keys.jsonl"]), format!("HOME=/data --dir /data {own} --auth keys --keys-file /config/my keys.jsonl"));
+    assert_eq!(got(&["demo", "--no-mcp"]), format!("HOME=/tmp demo {own} --no-mcp"));
+    assert_eq!(got(&["import", "--dir", "/data", "a b.jsonl"]), "HOME=/data import --dir /data a b.jsonl");
+    // The real binary: a key on the standard output, one line for a key file.
+    let real = tmp.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_magpie-server"), real.join("magpie-server")).unwrap();
+    let out = run(&real, &["keygen", "--rights", "write"]);
+    let (line, err) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8_lossy(&out.stderr).into_owned());
+    assert!(out.status.success() && line.lines().count() == 1, "{line} {err}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap()["rights"], serde_json::json!(["write"]), "{err}");
+    // The image uses it.
+    let docker = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Dockerfile")).unwrap();
+    assert!(docker.contains("COPY crates/server/dist/entrypoint.sh /usr/local/bin/magpie-entrypoint\n") && docker.ends_with("ENTRYPOINT [\"magpie-entrypoint\"]\n"), "{docker}");
+    std::fs::remove_dir_all(&tmp).unwrap();
 }
