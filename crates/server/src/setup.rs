@@ -680,7 +680,12 @@ mod tests {
                 parts.push(d.to_owned());
             }
             for p in parts {
-                let p = if r.source == AGENT_SETUP { flat(&p) } else { p };
+                // The setup page has an `export` line for each setting, the README all of them on one line.
+                let p = match r.source == AGENT_SETUP {
+                    true if p.starts_with("OTEL_") => p.replace(" OTEL_", "\nexport OTEL_"),
+                    true => flat(&p),
+                    false => p,
+                };
                 assert!(doc.contains(&p), "{}: not in {}: {p}", r.id, r.source);
             }
         }

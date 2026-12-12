@@ -310,7 +310,10 @@ The app calls the `openai` package itself, with no agent framework. The setup ch
 ```sh
 pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_SERVICE_NAME=my-app
+export OTEL_METRICS_EXPORTER=none
+export OTEL_LOGS_EXPORTER=none
 opentelemetry-instrument python app.py
 ```
 
@@ -325,7 +328,10 @@ The app calls the `anthropic` package itself, with no agent framework. The same 
 ```sh
 pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_SERVICE_NAME=my-app
+export OTEL_METRICS_EXPORTER=none
+export OTEL_LOGS_EXPORTER=none
 opentelemetry-instrument python app.py
 ```
 
