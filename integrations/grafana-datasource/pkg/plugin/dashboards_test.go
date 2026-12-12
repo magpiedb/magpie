@@ -519,7 +519,7 @@ func TestStepsOnly(t *testing.T) {
 	}
 }
 
-// The tiles with a line (D502, D504): Grafana draws a stat panel's line from the field whose reduce is its number
+// The tiles with a line (D506, D508): Grafana draws a stat panel's line from the field whose reduce is its number
 // (fieldDisplay.ts: `y: field`), so such a tile sums a field of bars. The bars of traces, failed traces, tokens and
 // cost add up to the numbers of the stats row. A magpie-server with no tokens and cost per bar (0.1.0) gets them as
 // one value for the whole range: the same number, no line (Grafana draws a line only for more than one value), and a
@@ -593,7 +593,7 @@ func TestStatsBarsAddUp(t *testing.T) {
 	}
 }
 
-// The rules of the number tiles of the three dashboards (lit number + line, D501 to D505): the tile stays dark (no colour
+// The rules of the number tiles of the three dashboards (lit number + line, D505 to D509): the tile stays dark (no colour
 // mode background), and a tile has a line only when its number is the sum of a field of bars that adds up to it
 // exactly (TestStatsBarsAddUp); every other number (a rate, a percentile, a ratio) has no line, since Grafana draws
 // the line from the field it reduces. A total that has such bars uses them.
@@ -678,7 +678,7 @@ func TestDashboardTiles(t *testing.T) {
 					t.Errorf("%s: a list of numbers keeps its title and has no line", where)
 				}
 			} else {
-				// Variant 2 (D507): the name and the number at the top left, the
+				// D511: the name and the number at the top left, the
 				// line under them. A title in the value area turns off the centring
 				// (BigValueLayout shouldJustifyCenter); the panel title is empty, so
 				// Grafana shows the header (the description and the menu) on hover.

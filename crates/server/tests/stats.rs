@@ -141,7 +141,7 @@ async fn the_numbers_are_those_of_the_matching_traces() {
 
 /// Every read trace is in exactly one bar, so the bars add up to the totals: traces, failed, tokens and cost. For
 /// windows that start and end on a trace start and next to one, for 2 to 200 bars, and over the cap (the bars are of
-/// the read traces, as every number). A Grafana tile sums the bars and draws them as its line (D503, D502).
+/// the read traces, as every number). A Grafana tile sums the bars and draws them as its line (D507, D506).
 #[tokio::test]
 async fn the_bars_add_up_to_the_totals() {
     let dir = temp("sums");

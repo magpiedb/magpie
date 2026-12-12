@@ -524,7 +524,7 @@ LINES = {"Traces per bar": "Traces", "Failed traces per bar": "Failed traces", "
 
 
 def panel_name(panel):
-    """The title of a panel; a number tile has none (D507): its name is the display name its last override gives."""
+    """The title of a panel; a number tile has none (D511): its name is the display name its last override gives."""
     names = [pr["value"] for o in panel.get("fieldConfig", {}).get("overrides", []) for pr in o["properties"] if pr["id"] == "displayName"]
     return panel["title"] or (names[-1] if names else "")
 
@@ -543,7 +543,7 @@ def judge(panel, ref, frames, frm, to):
         if title.startswith("Unit cost"):
             # No traces a day before the sent ones in this store: the earlier range cost nothing, so no change.
             ok = ok and same(one("Cost of the earlier range"), 0) and one("Cost change") is None
-        # A tile with a line shows the sum of a field of bars (D502): each such field adds up to the sent
+        # A tile with a line shows the sum of a field of bars (D506): each such field adds up to the sent
         # number, and the server of this checkout gives them per bar (more than one value: a line).
         bars = {}
         for fr in frames[1:]:

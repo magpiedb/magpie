@@ -45,7 +45,7 @@ def by_name(name, *props):
     return {"matcher": {"id": "byName", "options": name}, "properties": [{"id": k, "value": v} for k, v in props]}
 
 
-# The number tiles: a lit number and a line (D501 to D505, design "Tiles 1" of Paper). The tile stays dark (colorMode value,
+# The number tiles: a lit number and a line (D505 to D509, design "Tiles 1" of Paper). The tile stays dark (colorMode value,
 # never background): the number is "text" until it passes its alert threshold, then it and its line take the colour.
 # Grafana draws a stat panel's line from the field whose reduce is its number (fieldDisplay.ts, `y: field`, 12.3.0 and
 # 13.4.0), so a tile has a line only when its number is the sum of a field of bars that adds up to it exactly (the
@@ -58,7 +58,7 @@ VALUE_SIZE = 44
 # minutes (24 would give 13 bars of 30 minutes); over the 15 minutes of On-call, 16 bars of 1 minute (30 seconds needs
 # 31). The number does not change: every read trace is in one bar.
 TILE_BARS = 25
-# Variant 2 (D507): the name and the number at the top left of the tile, the line under them. Grafana centres the
+# D511: the name and the number at the top left of the tile, the line under them. Grafana centres the
 # number across the whole tile unless the value area has a title (BigValueLayout shouldJustifyCenter), and then a tile
 # with a line puts the name and the number at the top and the line in the rest (StackedWithChartLayout). So the panel
 # has no title (Grafana shows its header, with the description and the menu, on hover: hoverHeader), and the name is
@@ -73,7 +73,7 @@ TITLE_SIZE = 14
 
 def stat(id, title, x, y, w, h, target, field, unit, desc, steps=None, decimals=None, time_from=None, size=VALUE_SIZE):
     """A number tile of one field of the stats query: the sum of its bars with a line, or the value with no line. The
-    tile's name is the display name of that field, the panel has no title (variant 2, D507)."""
+    tile's name is the display name of that field, the panel has no title (D511)."""
     line = LINE.get(field)
     shown = line or field
     # The stat panel picks its field by its display name after the overrides (fieldOverrides.ts clears the cached name),

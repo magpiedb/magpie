@@ -22,7 +22,7 @@ const newestFailed = [...summary.list].filter((t) => t.failed).sort((a, b) => b.
 const costliestAgent = Object.entries(summary.byAgent).sort((a, b) => b[1].costNanos - a[1].costNanos)[0][0];
 
 /**
- * A number tile by its name. A tile has no panel title (D507): its name is in the tile, over the number. A chart or a
+ * A number tile by its name. A tile has no panel title (D511): its name is in the tile, over the number. A chart or a
  * table can have the same name as its title: a tile has no header with it.
  */
 const tile = (page: Page, name: string) =>
