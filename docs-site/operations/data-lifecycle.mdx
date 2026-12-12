@@ -12,7 +12,14 @@ This keeps spans for 30 days; `h`, `m` and `s` work too. Every store drops older
 
 ## See what is left
 
-The server prints no line about a drop, and its start line counts the spans before the drop. Ask the store:
+From the next release, the log of the server has one line for each drop:
+
+```text
+magpie-server: retention: dropped 1,234 spans that started before 2025-11-24T16:00:00Z
+  (56 traces went whole, 2 keep their newer spans).
+```
+
+The number of spans at the start of the server is from before the drop. To see what is left, ask the store:
 
 ```sh
 curl localhost:4318/v1/storage

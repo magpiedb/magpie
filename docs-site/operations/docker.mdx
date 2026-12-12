@@ -30,7 +30,7 @@ Add API keys and TLS. Their files go into a folder of their own, here `magpie-co
     keygen --rights read,write >> magpie-config/keys.jsonl
   ```
 
-  It prints the key, only this once: copy it. `--entrypoint` is needed because the image's own flags would go to `keygen` too.
+  It prints the key, only this once: copy it. `--entrypoint` is for 0.1.0. From the next release, leave it out: a sub-command stands right after the image name.
 </Step>
 <Step title="Add the certificate">
   Put `cert.pem` and `key.pem` into `magpie-config` ([for a test, make them](/operations/keys-tls#make-a-certificate-for-a-test)). On Linux, the user of the image (uid 10001) must be able to read the folder:
@@ -40,7 +40,7 @@ Add API keys and TLS. Their files go into a folder of their own, here `magpie-co
   ```
 </Step>
 <Step title="Start the server">
-  Arguments after the image name are added to the server's flags:
+  Flags after the image name are added to the server's flags:
 
   ```sh
   docker run --rm \

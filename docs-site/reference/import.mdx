@@ -110,7 +110,7 @@ As before, a store with no pieces and a span of 124 to 126 levels in its write l
 
 Progress goes to stderr, one line per second: lines, bytes and spans read (pass 1), then spans written and the time up to which every span is written (pass 2).
 
-At the end, one line of JSON goes to stdout, its keys in alphabetical order. Here it is with one field per line (the numbers: `results/import-small.json`, a run made before the key `replacedCharacters`, which is always 0 for `magpie` lines):
+At the end, one line of JSON goes to stdout, its keys in alphabetical order. From the next release, the last line on stderr says the result in words: `imported 809,982 spans from 1 file in ...`. Here it is with one field per line (the numbers: `results/import-small.json`, a run made before the key `replacedCharacters`, which is always 0 for `magpie` lines):
 
 ```json
 {

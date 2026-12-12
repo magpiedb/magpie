@@ -13,6 +13,7 @@ A store of 0.1.0 opens as it is: the same format (14), no step to run, the same 
 - **Answers of the HTTP API have more fields**, next to the old ones: `startedAtIso`, `endedAtIso`, `costUsd`, `inputCostUsd`, `outputCostUsd`. No old field changed (ANU-100).
 - **A wrong request gets a longer error text** (HTTP 400): it ends with an example that works. A filter with a plain text (`"text": "refund"`), which 0.1.0 refused, is taken now (ANU-100).
 - **Keep your `--dir`.** 0.1.0 needed it; now `magpie-server` with no `--dir` starts on a default folder of its own, which is a new, empty store (ANU-95).
+- **The server starts with a short list, not with one long line.** A script that reads the ports from the old line (`OTLP/HTTP and query API on http://127.0.0.1:4318`) now reads them from the row `Send traces  http://127.0.0.1:4318 (OTLP/HTTP), 127.0.0.1:4317 (OTLP/gRPC)`. A JSON answer of the HTTP API ends with a newline: a JSON reader sees no difference, a script that compares the bytes does (ANU-142).
 - **GenAI log events are stored** (OTLP logs whose event name starts with `gen_ai.`), as spans of kind `gen_ai.events` under their span. 0.1.0 refused every log record (ANU-97).
 
 ### The engine (`magpiedb`, Rust crate)
@@ -22,6 +23,8 @@ A store of 0.1.0 opens as it is: the same format (14), no step to run, the same 
 - A log sink (`Options::log_sink`, Rust): your code keeps a copy of every record of the write log somewhere else before the write returns (ANU-122).
 - A Rust program built without `--release` no longer panics on a `not` around a phrase or a range (`target (0) should be greater than or equal to doc (21)`, `attempt to subtract with overflow`). A delete with such a filter stopped the writer, and a debug build could not open the store again; now it opens it. The server, the Node package and the Python package never did: they are release builds (ANU-139, `docs/FINDINGS.md` F148).
 - `Store::set_retention` changes the retention of an open store (ANU-121).
+- Rust: `Options::on_retention_drop` calls your function after a drop of the retention, with its `DropReport`, when at least one span went (ANU-142).
+- A delete that does not say which traces (`{}`) names the fields that it takes, on the server and in the Node and the Python package: `say which traces to delete, with one of the fields userId, sessionId, traceIds or filter`. Before: `expected value at line 1 column 2` (ANU-142).
 - `LogSink::ready_at` lets a sink with a rate limit (for example one object in a bucket every 250 ms) say when it can take its next `keep` call. The store waits for that moment, at most 1 s (`MAX_SINK_READY_WAIT`), before it takes the records that wait, so the records that come meanwhile go in the same call and a write waits about one wait of the sink, not two. `close` and the drop of the store do not wait for it. The default (`None`) changes nothing (ANU-128).
 - A backup of a running store: `magpiedb::backup(from, to)` and `Store::backup(to)` copy the last commit into a new folder while a writer runs, in this process or another, and change nothing in the store folder. The copy is a store of its own. A full disk is a `DISK_FULL:` error and leaves no copy; a backup that is killed leaves the file `backup-unfinished`, and every open refuses that folder. Linux and macOS only (ANU-114).
 - A backup of a busy store: while the writer is in the middle of a commit the backup waits, up to 10 minutes, and no longer ends with an error after 10 s. With no writer running it refuses at once and says what to do. `magpiedb::backup_keeping` has a new last argument, which gets a line each time the backup says that it waits (ANU-136).
@@ -43,6 +46,14 @@ A store of 0.1.0 opens as it is: the same format (14), no step to run, the same 
 
 ### `magpie-server`
 
+- The first hour (ANU-142). What a person sees in the terminal is for a person:
+  - The start message is a short list: the folder of the data, the viewer, where to send traces. API keys, retention, tenants, prices and masking have a row only when they are set.
+  - A JSON answer ends with a newline, so the prompt does not stand behind the answer of curl.
+  - `magpie-server keygen --keys-file keys.jsonl` adds the key to the file itself (a new file is for you alone, mode 600; a file that is no key file stays as it is) and prints the key alone.
+  - `magpie-server import` ends with `imported 9 spans from 2 files in 0.03 s. The store now has 9 spans in 3 traces.`, and a size has the unit that fits, not `0.00 of 0.00 GB`. The JSON on stdout is the same.
+  - The log has one line when the retention drops old data: how many spans, up to which time, and of which tenant.
+  - `docker run <image> keygen` works, and every other sub-command, with no `--entrypoint`. `docker run <image> demo` shows the demo on the published port.
+  - The viewer says `1 trace`, not `1 traces`.
 - `magpie-server setup` and `magpie-server doctor` name pages of docs.magpiedb.com in their texts, not files of the source repo, which a user of the program does not have (ANU-141).
 - `magpie-server upgrade --check | (nothing) | --finalize | --undo [--lose-writes]`, for `--dir`, `--tenants-dir` and `--tenant`: the upgrade in place of a store that an older release wrote. The first line of each answer says what happened and what to do now; the JSON on stdout has the numbers. A refusal changes nothing, and the room on the disk is asked before the first byte. A server on an older store does not start and names the commands (with tenants: that tenant answers `503`, the others work); `--upgrade auto` lets the server upgrade by itself, with no old copy. This release reads the format of 0.1.0, so it has nothing to upgrade yet (ANU-118, `docs-site/operations/durability-upgrades.mdx`).
 - A price table in the server, and prices that are read again when the `--prices` file changes: list prices of 65 models of Anthropic, OpenAI and Google, each with its source and the day it was read. Names with a date, a cloud or a gateway prefix find their model; a model with no price gets no cost and is named in the log. A tool call can send its own cost (`magpie.cost`). `--no-builtin-prices` turns the table off (ANU-101).
@@ -79,6 +90,10 @@ A store of 0.1.0 opens as it is: the same format (14), no step to run, the same 
 - S3 writer: a start on an empty folder, with no `--s3-take-over`, no longer takes the store from a writer that was silent for longer than its lease (a network cut) and renews while the start downloads: the start looks at the lease again and is refused. Before, that writer was fenced, and the writes it took after it came back stayed in its folder only (ANU-133).
 
 - The MCP browser login (ANU-116): with `--auth keys --public-url https://magpie.example.com`, an AI agent (Claude Code, Codex, Cursor, VS Code) connects to `/mcp` by its URL alone, with no key in its config. The `401` of `/mcp` points to the OAuth metadata (RFC 9728); the agent registers itself, opens a Magpie consent page in the browser, and a person approves it once with a read API key or a one-time login code (`magpie-server mcp login-code`). The agent gets its own token: read-only, one tenant, only for `/mcp`, 1 hour, with a refresh token of 30 days that changes at each use. `magpie-server mcp logins` lists the logins and `mcp revoke` takes them back; removing the approving key from the key file ends its logins. The logins are kept as hashes in `mcp-logins.json` next to the key file (or `--logins-file`). With no keys, or keys and no `--public-url`, nothing changes.
+
+### Python package (`magpiedb` on PyPI)
+
+- Every type can be imported at run time, on Python 3.9 and newer: `from magpiedb import Span, TraceQuery`. In 0.1.0 the types were for a type checker only, and that import failed at run time (ANU-142).
 
 ### Grafana data source (`integrations/grafana-datasource`)
 

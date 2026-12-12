@@ -69,6 +69,14 @@ ALLOW = {
         "ANU-51 and ANU-91 (2026-12-10): the search pool is one for the process and the merge threads come from Options::merge_threads, so the threads of a store depend on its options; the line keeps F25 and the limit rule",
     "- Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two: the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.":
         "since ANU-118 gate R there is a third way into the index, `Store::replay` (pub(crate), only the upgrade in place calls it, with spans that come out of a store): the rule names it (docs/DESIGN-UPGRADE.md B11)",
+    'bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/':
+        'the types of the Python package are a module of their own since ANU-142 (D-H-8): the line names the folder',
+    'target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl     # a new API key: the file line on stdout, the key once on stderr':
+        '`keygen --keys-file` writes the file itself since ANU-142 (D-H-2)',
+    '- A new `GroupBy` or `StrField` variant also goes into `rollup_plan`, `group_keys` in `tests/model.rs`, the `.d.ts`, the `.pyi` and the three READMEs. A sum that does not fit 64 bits is an error also in a row that `limit` cuts.':
+        'the Python types are in `_types.py` since ANU-142 (D-H-8), not in the `.pyi`',
+    '- A new `Score` field goes into `normalized`, `score_to_doc`, `score_from_doc`, the key (if it tells two scores apart), `score_key` in `tests/model.rs`, `Op::Scores` in `stress/src/main.rs`, the `.d.ts`, the `.pyi`.':
+        'the Python types are in `_types.py` since ANU-142 (D-H-8), not in the `.pyi`',
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

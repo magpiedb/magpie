@@ -45,7 +45,9 @@ In 0.1.0 an open store holds 13 threads and one more for each CPU up to 8: 21 wi
 magpie-server keygen --tenant acme --rights read,write >> keys.jsonl
 ```
 
-The line for the key file goes to stdout, the key to stderr, only this once. The key is `mgp_` and 64 hex characters (32 random bytes from the system). The file holds its SHA-256, not the key: a plain SHA-256 is enough because the key is random, and a slow password hash would only make every request slower.
+The line for the key file goes to stdout, the key to stderr, only this once. From the next release, `--keys-file keys.jsonl` in place of `>> keys.jsonl` adds the line to the file itself, and only the key goes to stdout.
+
+The key is `mgp_` and 64 hex characters (32 random bytes from the system). The file holds its SHA-256, not the key: a plain SHA-256 is enough because the key is random, and a slow password hash would only make every request slower.
 
 | rule | value |
 |---|---|

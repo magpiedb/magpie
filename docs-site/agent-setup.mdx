@@ -129,7 +129,7 @@ If the user wants you to start it, run it in the background with its output in a
 nohup ~/magpie/magpie-server --dir ~/magpie-traces > ~/magpie-traces.log 2>&1 &
 ```
 
-The server makes the store folder. It prints one line that starts with `magpie-server: store` and ends with `Viewer: http://127.0.0.1:4318/`. Then check it:
+The server makes the store folder. With 0.1.0 it prints one line that starts with `magpie-server: store` and ends with `Viewer: http://127.0.0.1:4318/`. From the next release it prints a short list: the folder of the data, the address of the viewer, and the address for traces. Then check it:
 
 ```sh
 ~/magpie/magpie-server doctor

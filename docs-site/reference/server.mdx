@@ -28,7 +28,7 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 |---|---|
 | `magpie-server --dir <dir>` | Run the server. Instead of `--dir`: `--tenants-dir <dir>`, or `--s3 <url> --read-only --cache-dir <dir>`. |
 | `magpie-server demo` | Write made-up sample agent runs into a store of their own, then run the server on it and print the viewer address first. Takes the flags of the server; not `--tenants-dir`, `--s3` or `--no-ui`. A second run replaces the samples. A `--dir` with real traces and no samples is refused, and nothing is written. Ports in use: free ports. From the next release. |
-| `magpie-server keygen [--tenant default] --rights read\|write\|read,write [--expires 2027-01-31]` | Make an API key. `--expires` (from the next release): an end date, as a date or an RFC 3339 time. The line for the key file goes to stdout, the key to stderr, only this once. See [API keys](/reference/tenants-and-keys#api-keys). |
+| `magpie-server keygen [--tenant default] --rights read\|write\|read,write [--expires 2027-01-31] [--keys-file <file>]` | Make an API key. The line for the key file goes to stdout, the key to stderr, only this once. `--keys-file` (from the next release): add the line to this file (a new file has mode 600), and only the key goes to stdout. `--expires` (from the next release): an end date, as a date or an RFC 3339 time. See [API keys](/reference/tenants-and-keys#api-keys). |
 | `magpie-server import ...` | Load old traces from files into a store. Flags: [Import](/reference/import). |
 | `magpie-server backup [--dir <dir> \| --tenants-dir <dir> [--tenant <id>]] --to <new folder> [--min-free-mb N]` | From the next release. Copy a store while the server runs on it and takes writes: its last commit, into a new folder that opens as a store. It reads the folder and needs no API key. See [Backup](/operations/backup-import#the-backup-command). |
 | `magpie-server doctor [--url http://127.0.0.1:4318] [--json]` | Check a running server: it answers, the API key, the version, and one test span sent and found again. Flags: [doctor](/reference/doctor-setup). |
@@ -89,7 +89,7 @@ The default addresses accept local connections only. Before you accept traces fr
 
 | flag | default | meaning |
 |---|---|---|
-| `--retention` | keep everything | Keep spans this long, in every store: `30d`, `12h`. The server drops older spans by itself, when a store opens and then every 10 minutes. It prints no line about it: the start line counts the spans before the drop, and `GET /v1/storage` shows what is left. See [Retention](/operations/data-lifecycle). |
+| `--retention` | keep everything | Keep spans this long, in every store: `30d`, `12h`. The server drops older spans by itself, when a store opens and then every 10 minutes. From the next release, its log has one line for each drop. `GET /v1/storage` shows what is left. See [Retention](/operations/data-lifecycle). |
 | `--tenant-settings` | every tenant has `--retention` | From the next release. With `--tenants-dir`: a JSON file with a retention per tenant, `{"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}}}`, each value at least `1h`. Read again within 2 seconds of a change; a wrong file stops the start, and at a later read it is logged and the settings before stay. See [Retention](/operations/data-lifecycle#a-retention-per-tenant). |
 | `--prices` | no cost is computed (from the next release: the table in the box) | A price table (JSON): a model call that comes with tokens and no cost gets a cost from it. From the next release: the table in the box, the file over it, and the file read again within 2 seconds of a change. See [Cost](/reference/mapping-cost-masking#cost). |
 | `--no-builtin-prices` | off | From the next release. No table in the box: only `--prices`, or no cost is computed. |
@@ -191,7 +191,7 @@ The S3 flags have their own table: [S3 flags](/reference/server-s3#flags). They 
 | platforms | amd64 and arm64 |
 | contents | Debian 13 slim, the server and `ca-certificates` (for `--s3` on an `https` endpoint) |
 | user | uid and gid 10001 (named `magpie`), given as numbers, so `runAsNonRoot: true` accepts it |
-| flags it sets | `--dir /data --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost`. Arguments after the image name are added. For tenants (`--tenants-dir`) or an S3 reader, which need other flags than `--dir /data`, replace the image's flags and give them all ([the command](/operations/docker#open-it-to-other-machines)). |
+| flags it sets | `--dir /data --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost`. Flags after the image name are added. A sub-command (`keygen`, `import`) needs `--entrypoint magpie-server` in 0.1.0; from the next release it works alone, without these flags. For tenants (`--tenants-dir`) or an S3 reader, which need other flags than `--dir /data`, replace the image's flags and give them all ([the command](/operations/docker#open-it-to-other-machines)). |
 | volume | `/data` (a bind mount must be writable by uid 10001) |
 | ports | `4318` (HTTP), `4317` (gRPC) |
 | health check | `magpie-healthcheck` every 30 s: `GET /healthz` on the HTTP port. It reads `--http-addr` and `--tls-cert`, so it follows another port and TLS. |

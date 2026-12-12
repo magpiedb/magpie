@@ -31,7 +31,7 @@ curl localhost:4318/v1/traces/delete \
 
 ## Delete traces
 
-`POST /v1/traces/delete` takes exactly one of these fields.
+`POST /v1/traces/delete` takes exactly one of these fields. With none (`{}`) or two it deletes nothing and answers `400`; from the next release the message names the fields.
 
 <ParamField body="userId" type="string">
   Every trace that has a span of this user. A trace with spans of two users goes whole.

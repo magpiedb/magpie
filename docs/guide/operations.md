@@ -30,6 +30,8 @@ mgp_34d3c9aba8b3859f...
 
 The last line is the key: `mgp_` and 64 hex characters (cut here). Copy it now, because it is printed only this once. `keys.jsonl` holds a SHA-256 of the key, not the key.
 
+From the next release, `keygen` can write the file itself, and prints only the key: `magpie-server keygen --rights read,write --keys-file keys.jsonl`.
+
 Start the server with that file:
 
 ```sh
@@ -135,7 +137,7 @@ magpie-server --dir traces --retention 30d
 
 This keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans by itself: when a store opens, and then every 10 minutes. With tenants, it opens each tenant's store once an hour to do it.
 
-It prints no line about it: the start line counts the spans before the drop. To see what is left, ask the store:
+The number of spans at the start of the server is from before the drop. From the next release, the log has one line for each drop: `retention: dropped 1,234 spans that started before 2025-11-24T16:00:00Z (56 traces went whole, 2 keep their newer spans).` To see what is left, ask the store:
 
 ```sh
 curl localhost:4318/v1/storage
@@ -306,7 +308,7 @@ The sample run has the text in two steps (the agent and the model call), so `ema
 magpie-server import --dir traces --format otlp old-traces.json
 ```
 
-In the JSON at the end, `spans` is how many spans were imported, `skippedLines` how many lines were bad, and `spansInStore` what the store has now.
+In the JSON line at the end, `spans` is how many spans were imported, `skippedLines` how many lines were bad, and `spansInStore` what the store has now.
 
 An OTLP/JSON file has one request per line. A request that is printed over many lines must be one line first; else every line is skipped, and the import ends with exit 1 and `nothing was imported: ... Is --format otlp right?`:
 
@@ -331,7 +333,7 @@ Three ways work and were run here: a copy of the folder while the server is stop
 cp -R traces traces-backup
 ```
 
-To restore, start a server on the copy. Its start line says how many spans are in the store:
+To restore, start a server on the copy. It says at the start how many spans are in the store:
 
 ```sh
 magpie-server --dir traces-backup
@@ -350,7 +352,7 @@ To restore, import both files into a new folder:
 magpie-server import --dir restored --format magpie spans.ndjson scores.ndjson
 ```
 
-The last line of the output is JSON. Here are the fields that say it worked:
+The output has one line of JSON (from the next release also a last line in words). Here are the fields that say it worked:
 
 ```json
 {

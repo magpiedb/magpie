@@ -25,7 +25,7 @@ cargo test --release -p magpiedb --test release_0_1_0   # a store of the publish
 ```sh
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server (tenants, API keys, TLS) -> HTTP API; needs the openssl command and Node 24
-target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl     # a new API key: the file line on stdout, the key once on stderr
+target/release/magpie-server keygen --tenant acme --rights read,write --keys-file keys.jsonl   # a new API key: its line into the file, the key once on stdout
 target/release/magpie-server import --dir <new store> --format magpie|otlp|langsmith [--memory-mb N] <files or ->   # old traces from files, in time order
 ```
 

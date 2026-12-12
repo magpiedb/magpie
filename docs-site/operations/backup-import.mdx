@@ -33,7 +33,7 @@ A store folder that no process has open is a whole store. To restore, start a se
 magpie-server --dir traces-backup
 ```
 
-Its start line says how many spans are in the store: `store traces-backup, 9 spans; ...`.
+It says at the start how many spans are in the store: `store traces-backup, 9 spans` in 0.1.0, `traces-backup (9 spans)` from the next release.
 
 ### Export, then import
 
@@ -50,7 +50,7 @@ To restore, import both files into a new folder:
 magpie-server import --dir restored --format magpie spans.ndjson scores.ndjson
 ```
 
-The last line of the output is JSON. Here are the fields that say it worked:
+The output has one line of JSON. Here are the fields that say it worked:
 
 ```json
 {
@@ -59,6 +59,12 @@ The last line of the output is JSON. Here are the fields that say it worked:
   "spansInStore": 9,
   "tracesInStore": 3
 }
+```
+
+From the next release, the last line says the same in words:
+
+```text
+magpie-server import: imported 9 spans from 2 files in 0.03 s. The store now has 9 spans in 3 traces.
 ```
 
 The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`.
@@ -167,7 +173,7 @@ magpie-server import --dir traces --format magpie spans.ndjson scores.ndjson
 
 A file that ends in `.gz` is read as gzip, and `-` is the standard input.
 
-In the JSON at the end, `spans` is how many spans were imported, `skippedLines` how many lines were bad, and `spansInStore` what the store has now. A bad line is skipped and counted; `--strict` stops at the first one.
+In the JSON line, `spans` is how many spans were imported, `skippedLines` how many lines were bad, and `spansInStore` what the store has now. A bad line is skipped and counted; `--strict` stops at the first one.
 
 If every line of an OTLP file is skipped, the request is probably printed over many lines. Put it on one line first:
 
