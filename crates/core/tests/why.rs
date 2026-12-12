@@ -1016,6 +1016,9 @@ fn groups_of_very_different_sizes() {
         let w = beside_of(a, "sizes", Runs::jobs(seed, a + b), "prompt120", rel, &[(a * 3 / 5, b / 20)], seed).3;
         assert_eq!((w.facts[0].a.with as usize, w.facts[0].b.with as usize), rel, "{:?}", w.facts[0]);
     }
+    // Two words of this prompt split the groups together better than each of them. They are the prompt, not a fact.
+    let junk = beside_of(300, "sizes", Runs::jobs(4_503, 2_000), "prompt120", (300, 0), &[(180, 85)], 4_503).1;
+    assert!(junk.is_empty(), "{junk:?}");
     println!("groups of very different sizes: {wrong} of {asked} wrong");
     // In a wide run some words are too weak to be shown alone: then one is shown together with a word of the prompt.
     assert!(wrong * 50 <= if sweep.is_some() { asked } else { 0 }, "{wrong} of {asked}");

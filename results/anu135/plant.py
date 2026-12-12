@@ -52,6 +52,7 @@ CORE+=[
  ('a text waits for a word of it',W,'pure[i] > pure[at] && !text(s, t)','pure[i] > pure[at]',T,'different'),
  ('a word that one more run has goes before the text',W,'let long = text(t, s) && t.k - t.x <= s.k - s.x;','let long = false;',T,''),
  ('a word is shown together with a word of the release',W,'if let Some(i) = self.alone(s, &single, &mut chosen)? {','if let Some(i) = self.alone(s, &single, &mut chosen)?.filter(|_| false) {',T,'different'),
+ ('two words of the release are a fact',W,'if a && (b || single.contains(&**y)) || b && single.contains(&**x) {','if a && !b && single.contains(&**y) || b && !a && single.contains(&**x) {',T,'different'),
  ('a sign inside a fact is not said',W,'self.unsure += u64::from(sure >= SOME_SIGN);','self.unsure += 0 * u64::from(sure >= SOME_SIGN);',T,'sign'),
  ('the runs that were read whole are lost',W,'done = if done == 0 { run(&rows[read]) } else { done };','',T,'sample'),
  ('a common word needs no proof of its own',W,'const ALONE: f64 = 11.5;','const ALONE: f64 = 0.0;',T,'release'),
