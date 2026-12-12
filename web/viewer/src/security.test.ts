@@ -41,7 +41,7 @@ describe('the sources of the viewer', () => {
   }
   it('call only the query routes of the API', () => {
     const used = new Set(files.flatMap((f) => [...f.text.matchAll(/['"`](\/v1\/[a-z/]+)/g)].map((m) => m[1])));
-    const allowed = ['/v1/storage', '/v1/traces/find', '/v1/traces/stats', '/v1/aggregate', '/v1/search', '/v1/traces/', '/v1/sessions/find', '/v1/sessions/', '/v1'];
+    const allowed = ['/v1/storage', '/v1/traces/find', '/v1/traces/stats', '/v1/traces/why', '/v1/traces/diff', '/v1/aggregate', '/v1/search', '/v1/traces/', '/v1/sessions/find', '/v1/sessions/', '/v1'];
     expect([...used].filter((u) => !allowed.includes(u))).toEqual([]);
   });
 });

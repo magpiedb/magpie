@@ -1,0 +1,66 @@
+{
+  "summary": "3 things that the failed runs of A have and the runs of B do not, from before the first failed step. The surest: a result of the tool \"search_orders\" has the words \"rate limit exceeded\" (412 of 638 runs of A, 31 of 17,764 runs of B). How the runs of A fail: an error has the words \"order not found\" (301 of 638 runs of A, 0 of 17,764 runs of B).",
+  "errors": [
+    {
+      "fact": "an error has the words \"order not found\"",
+      "kind": "phrase",
+      "parts": [{ "kind": "phrase", "field": "error", "text": "order not found" }],
+      "a": { "with": 301, "of": 638 },
+      "b": { "with": 0, "of": 17764 },
+      "allRuns": true,
+      "folded": 4,
+      "examples": [{ "traceId": "why-run-1", "spanId": "why-step-1c" }, { "traceId": "why-run-2", "spanId": "why-step-2c" }]
+    },
+    {
+      "fact": "an error has the words \"deadline exceeded\"",
+      "kind": "phrase",
+      "parts": [{ "kind": "phrase", "field": "error", "text": "deadline exceeded" }],
+      "a": { "with": 178, "of": 638 },
+      "b": { "with": 0, "of": 17764 },
+      "allRuns": true,
+      "folded": 1,
+      "examples": [{ "traceId": "why-run-3", "spanId": "why-step-3c" }, { "traceId": "why-run-4", "spanId": "why-step-4c" }]
+    }
+  ],
+  "facts": [
+    {
+      "fact": "a result of the tool \"search_orders\" has the words \"rate limit exceeded\"",
+      "kind": "phrase",
+      "parts": [{ "kind": "phrase", "field": "toolResult", "text": "rate limit exceeded", "tool": "search_orders" }],
+      "a": { "with": 412, "of": 638 },
+      "b": { "with": 31, "of": 17764 },
+      "allRuns": true,
+      "folded": 6,
+      "examples": [{ "traceId": "why-run-1", "spanId": "why-step-1b" }, { "traceId": "why-run-2", "spanId": "why-step-2b" }]
+    },
+    {
+      "fact": "a step \"send_refund\" starts before a step \"check_policy\"",
+      "kind": "order",
+      "parts": [{ "kind": "order", "field": "step", "text": "send_refund", "then": "check_policy" }],
+      "a": { "with": 148, "of": 638 },
+      "b": { "with": 266, "of": 17764 },
+      "allRuns": false,
+      "folded": 0,
+      "examples": [{ "traceId": "why-run-3", "spanId": "why-step-3b" }, { "traceId": "why-run-4", "spanId": "why-step-4b" }]
+    },
+    {
+      "fact": "an input has the words \"gift card\"",
+      "kind": "phrase",
+      "parts": [{ "kind": "phrase", "field": "input", "text": "gift card" }],
+      "a": { "with": 70, "of": 638 },
+      "b": { "with": 178, "of": 17764 },
+      "allRuns": true,
+      "folded": 0,
+      "examples": [{ "traceId": "why-run-5", "spanId": "why-step-5a" }, { "traceId": "why-run-6", "spanId": "why-step-6a" }]
+    }
+  ],
+  "nothingElse": true,
+  "notLookedAt": [],
+  "notes": [],
+  "compared": "beforeFailure",
+  "a": { "what": "runs that failed, in a time range", "runs": 638, "read": 638, "failed": 638, "steps": 6 },
+  "b": { "what": "runs that did not fail, in a time range", "runs": 17764, "read": 17764, "failed": 0, "steps": 6 },
+  "sample": "Read every run: 638 of A, 17,764 of B.",
+  "lookedAt": ["words and phrases of up to three words in inputs, outputs, errors and long attributes", "steps in an order"],
+  "work": { "spansLookedAt": 110000, "spansRead": 110000, "textBytes": 90000000, "newTextBytes": 4000000, "things": 900, "pairs": 2000, "memoryBytes": 30000000, "threads": 4, "ms": 1200 }
+}

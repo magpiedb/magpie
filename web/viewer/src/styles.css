@@ -17,6 +17,7 @@
   --bar-root: #c9c9c4;
   --track: #f1f1ee;
   --fail: #d92d20;
+  --good: #c9c9c4;
   --hit: #ffee32;
   --hit-ink: #0e0e0e;
   --chip: #0e0e0e;
@@ -43,6 +44,7 @@
     --bar-root: #3a3a36;
     --track: #1f1f1d;
     --fail: #ff5a4a;
+    --good: #63635d;
     --chip: #ededea;
     --chip-ink: #0c0c0c;
     --chip-label: #5c5c57;
@@ -67,6 +69,7 @@
   --bar-root: #3a3a36;
   --track: #1f1f1d;
   --fail: #ff5a4a;
+  --good: #63635d;
   --chip: #ededea;
   --chip-ink: #0c0c0c;
   --chip-label: #5c5c57;
@@ -89,6 +92,7 @@
   --color-bar-root: var(--bar-root);
   --color-track: var(--track);
   --color-fail: var(--fail);
+  --color-good: var(--good);
   --color-hit: var(--hit);
   --color-hit-ink: var(--hit-ink);
   --color-chip: var(--chip);

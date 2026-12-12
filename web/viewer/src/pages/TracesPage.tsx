@@ -2,13 +2,13 @@
 // search box, the filter chips, the summary strip, the table and "Load 50 more". The search is in the URL.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AnimatePresence, m } from 'motion/react';
 import { api } from '../lib/api';
 import { int } from '../lib/format';
 import { matcherOf } from '../lib/highlight';
-import { FIELD_LABELS, FIELDS, RANGE_LABELS, narrows, settled, timeRange, traceQuery, type Field, type ListSearch, type Range } from '../lib/search';
+import { FIELD_LABELS, FIELDS, RANGE_LABELS, narrows, questionOf, settled, timeRange, traceQuery, type Field, type ListSearch, type Range } from '../lib/search';
 import type { GroupRow, TraceList, TraceStats } from '../lib/types';
 import { Summary } from '../components/Summary';
 import { TraceHead, TraceRow } from '../components/TraceTable';
@@ -152,7 +152,13 @@ export function TracesPage() {
         <LiveSwitch live={live} onChange={setLive} disabled={search.range === 'custom'} />
       </div>
       <SearchBox value={search.q ?? ''} onSubmit={(q, replace) => set({ q: q || undefined }, replace)} count={old ? undefined : count} ms={old ? undefined : first?.ms} />
-      <Chips search={search} set={set} />
+      <Chips search={search} set={set}>
+        {canAskWhy(search, oldStats ? undefined : st) ? (
+          <Link to="/why" search={questionOf(search)} className="flex h-[30px] items-center rounded-lg border border-edge px-3 text-[13px] leading-4 font-semibold hover:bg-press sm:ml-auto" data-testid="why">
+            Why did it break?
+          </Link>
+        ) : null}
+      </Chips>
       {stats.isError ? (
         <div className="pt-6">
           <Problem error={stats.error} />
@@ -204,6 +210,14 @@ export function TracesPage() {
       ) : null}
     </main>
   );
+}
+
+/**
+ * True when "Why did it break?" has an answer to give for this search: it has failed runs (or older ones that the
+ * strip did not read can have), and it is not a search for one run.
+ */
+export function canAskWhy(search: ListSearch, st: TraceStats | undefined): boolean {
+  return !!st && (st.failed > 0 || (st.scanned > 0 && !st.complete)) && !traceQuery(search, 0).filter?.traceId;
 }
 
 /** Drops empty values, so the URL holds only what is set. */
@@ -392,7 +406,7 @@ function Popover({ open, onClose, children, label }: { open: boolean; onClose: (
 
 const chip = 'flex h-[30px] items-center gap-1.5 rounded-full text-[13px] leading-4';
 
-function Chips({ search, set }: { search: ListSearch; set: (s: Partial<ListSearch>) => void }) {
+function Chips({ search, set, children }: { search: ListSearch; set: (s: Partial<ListSearch>) => void; children?: ReactNode }) {
   const [rangeOpen, setRangeOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const range = search.range ?? 'all';
@@ -449,6 +463,7 @@ function Chips({ search, set }: { search: ListSearch; set: (s: Partial<ListSearc
           />
         </Popover>
       </div>
+      {children}
     </div>
   );
 }

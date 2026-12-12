@@ -32,17 +32,17 @@ export function Layout() {
 
 function TopBar() {
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const onTraces = path === '/' || path.startsWith('/trace/');
+  const onTraces = path === '/' || path === '/why' || path.startsWith('/trace/');
   const onSessions = path.startsWith('/session');
   const nav = (active: boolean) => `text-[14px] leading-[18px] ${active ? 'font-semibold text-ink' : 'font-medium text-muted hover:text-ink'}`;
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-6 border-b border-line px-8">
-      <div className="flex items-center gap-10">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line px-4 sm:gap-6 sm:px-8">
+      <div className="flex items-center gap-5 sm:gap-10">
         <Link to="/" className="flex items-center gap-2.5" aria-label="Magpie: traces">
           <Logo />
           <span className="font-display text-[19px] leading-6 font-extrabold tracking-[-0.02em]">magpie</span>
         </Link>
-        <nav className="flex items-center gap-7" aria-label="Pages">
+        <nav className="flex items-center gap-4 sm:gap-7" aria-label="Pages">
           <Link to="/" className={nav(onTraces)} aria-current={onTraces ? 'page' : undefined}>
             Traces
           </Link>
@@ -53,7 +53,7 @@ function TopBar() {
       </div>
       <div className="flex min-w-0 items-center gap-4">
         <StoreSize />
-        <span className="rounded-full border border-line-2 px-2.5 py-1 text-[12px] leading-4 font-medium" title="The viewer never changes the store: it calls only the query routes of the API.">
+        <span className="hidden shrink-0 rounded-full border border-line-2 px-2.5 py-1 text-[12px] leading-4 font-medium sm:inline" title="The viewer never changes the store: it calls only the query routes of the API.">
           Read-only
         </span>
         <KeyButton />
@@ -68,7 +68,7 @@ function StoreSize() {
   const { data } = useQuery({ queryKey: ['storage'], queryFn: ({ signal }) => api<Storage>('/v1/storage', undefined, signal), refetchInterval: 15_000 });
   if (!data) return null;
   return (
-    <span className="flex min-w-0 items-center gap-2 truncate font-mono text-[12px] leading-4 text-muted" data-testid="store-size">
+    <span className="hidden min-w-0 items-center gap-2 truncate font-mono text-[12px] leading-4 text-muted sm:flex" data-testid="store-size">
       {data.mode && data.mode !== 'local' ? <span className="rounded border border-line-2 px-1.5 text-ink">{data.mode}</span> : null}
       <span title={`${data.traces.toLocaleString('en-US')} traces, ${data.spans.toLocaleString('en-US')} spans, ${data.diskBytes.toLocaleString('en-US')} bytes of store files on disk`} className="truncate">
         {compact(data.traces)} traces · {compact(data.spans)} spans · {bytes(data.diskBytes)}
@@ -108,7 +108,7 @@ function ThemeButton() {
     <button
       type="button"
       onClick={() => setTheme(next)}
-      className="flex h-7 w-7 items-center justify-center rounded-full border border-line-2 hover:bg-press"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line-2 hover:bg-press"
       title={`Colors: ${theme === 'system' ? 'as the system' : theme}. Click for ${next === 'system' ? 'the system setting' : next}.`}
       aria-label={`Colors: ${theme}`}
       data-testid="theme"

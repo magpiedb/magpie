@@ -2,17 +2,20 @@
 // page works offline and an unknown path stays the server's 404 (D-ui-3).
 //   #/                    the trace list (search in the query: q, range, from, to, errors, model, user, ...)
 //   #/trace/<id>          one trace (?span=<span id>&q=<the search>)
+//   #/why                 why the failed runs of a search failed (the search of the list; ?open=f0: a fact's example runs)
 //   #/sessions            sessions (?user=..&range=..)
 //   #/session/<id>        one session
 
 import { createHashHistory, createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router';
 import { Layout } from './components/Layout';
-import { FIELDS, RANGE_LABELS, type ListSearch, type Range } from './lib/search';
+import { FIELDS, questionOf, RANGE_LABELS, type ListSearch, type Range } from './lib/search';
 import type { SessionsSearch } from './pages/SessionsPage';
 import { TracesPage } from './pages/TracesPage';
+import type { WhyPageSearch } from './pages/WhyPage';
 
 // The trace list is in the first script; a trace and the sessions load their own script when first opened (F85).
 const TracePage = lazyRouteComponent(() => import('./pages/TracePage'), 'TracePage');
+const WhyPage = lazyRouteComponent(() => import('./pages/WhyPage'), 'WhyPage');
 const SessionsPage = lazyRouteComponent(() => import('./pages/SessionsPage'), 'SessionsPage');
 const SessionPage = lazyRouteComponent(() => import('./pages/SessionsPage'), 'SessionPage');
 
@@ -36,6 +39,13 @@ const trace = createRoute({
   component: TracePage,
 });
 
+const why = createRoute({
+  getParentRoute: () => root,
+  path: '/why',
+  validateSearch: (s: Record<string, unknown>): WhyPageSearch => ({ ...questionOf(listSearch(s)), open: str(s.open) }),
+  component: WhyPage,
+});
+
 const sessions = createRoute({
   getParentRoute: () => root,
   path: '/sessions',
@@ -45,7 +55,7 @@ const sessions = createRoute({
 
 const session = createRoute({ getParentRoute: () => root, path: '/session/$sessionId', component: SessionPage });
 
-export const routeTree = root.addChildren([traces, trace, sessions, session]);
+export const routeTree = root.addChildren([traces, trace, why, sessions, session]);
 
 export const router = createRouter({
   routeTree,

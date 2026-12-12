@@ -3,7 +3,8 @@
 // in Chromium, Firefox and WebKit (Playwright), in light and in dark. Every number it checks on the page is checked
 // against the API. Then a second server with --auth keys: the page asks for a key, refuses a wrong one, takes the
 // right one. And every compressed copy of the built files (D-ui-8) is fetched with br and with gzip and must decode to
-// the file as it is.
+// the file as it is. "Why did it break?" (ANU-135) runs twice: its layout and its keys on a made-up answer
+// (`whyLayout`), and its numbers against `POST /v1/traces/why` of the server (`whyReal`).
 //
 //   cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && node viewer.mjs)
 //   node viewer.mjs --browsers chromium        only some engines (default: chromium,firefox,webkit)
@@ -299,6 +300,168 @@ async function keyedServer() {
   return { base, key };
 }
 
+// ---- "Why did it break?" (ANU-135) ----
+
+const pageText = (page) => page.locator('main').first().textContent();
+/** How far the page scrolls sideways (px): 0 is right. */
+const sideways = (page) => page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+
+/**
+ * The page on a made-up answer (web/viewer/src/test/why-answer.json, its example runs replaced by a run of the store):
+ * the layout of the design at 1440 px, no sideways scroll at any width, also with very long and right-to-left words and
+ * 20 facts, and the whole way with the keyboard: the list, the button, an example run, Back.
+ */
+async function whyLayout(base, scheme) {
+  const page = await newPage(scheme);
+  const answer = JSON.parse(readFileSync(join(repo, 'web/viewer/src/test/why-answer.json'), 'utf8'));
+  const failed = (await api(base, '/v1/traces/find', { filter: { hasError: true, userId: 'user-23' }, limit: 1 })).traces[0];
+  const spans = (await api(base, `/v1/traces/${failed.traceId}/spans?limit=100`)).spans;
+  const step = spans.find((s) => s.hasError && s.parentSpanId) ?? spans.find((s) => s.hasError);
+  for (const f of [...answer.facts, ...answer.errors]) f.examples = f.examples.map(() => ({ traceId: failed.traceId, spanId: step.spanId }));
+  let given = answer;
+  const asked = [];
+  await page.route('**/v1/traces/why', (r) => {
+    asked.push(r.request().postDataJSON());
+    return r.fulfill({ json: given });
+  });
+
+  // From the list, with the keyboard.
+  await page.goto(base + '/#/?errors=true&range=30d');
+  await page.getByTestId('why').focus();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('why-fact').first().waitFor();
+  check(/#\/why\?range=30d$/.test(page.url()), `the URL holds the question: ${page.url()}`);
+  check(asked.length === 1 && asked[0].a.filter.hasError === true && asked[0].b.filter.hasError === false && asked[0].a.filter.from === asked[0].b.filter.from, `the question: ${JSON.stringify(asked)}`);
+  check((await text(page, 'why-title')) === '638 failed runs against 17,764 good ones, last 30 days', await text(page, 'why-title'));
+  if (shots && engine === 'chromium') await page.screenshot({ path: join(shots, `why-${scheme}.png`) });
+
+  // The design at 1440 px: columns at 32 and 592, rows of 92 and 56, a full bar of 580.
+  const box = (l) => l.boundingBox();
+  const near = (a, b, what) => check(Math.abs(a - b) <= 1.5, `${engine} ${scheme}: ${what}: ${a}, not ${b}`);
+  const fact = page.getByTestId('why-fact').first();
+  const bar = (row, which) => row.getByTestId(which).locator('[aria-hidden]');
+  near((await box(fact)).height, 92, 'the height of a fact');
+  near((await box(page.getByTestId('why-error').first())).height, 56, 'the height of an error');
+  near((await box(bar(fact, 'bar-failed'))).x, 592, 'the left of a bar');
+  near((await box(bar(fact, 'bar-failed'))).width, (580 * 412) / 638, 'the red bar');
+  near((await box(bar(fact, 'bar-good'))).width, 3, 'the smallest bar');
+  const [link] = [await box(fact.getByTestId('why-show'))];
+  near(link.x + link.width, 1408, 'the right of "Show 2"');
+
+  // "Show 2" with the keyboard, then the first run: its page, at the step of the fact. Back: still open, not asked again.
+  await fact.getByTestId('why-show').focus();
+  await page.keyboard.press('Enter');
+  await waitFor('two example runs', async () => (await page.getByTestId('why-example').count()) === 2);
+  if (engine !== 'webkit') {
+    // WebKit's Tab goes to links only with a setting of the system.
+    await page.keyboard.press('Tab');
+    check((await page.evaluate(() => document.activeElement?.dataset.testid)) === 'why-open', 'Tab goes from "Show 2" to the first run');
+  }
+  await page.getByTestId('why-open').first().focus();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('span-detail').waitFor();
+  check(page.url().includes(`/trace/${failed.traceId}?span=${step.spanId}`), `the run at the step: ${page.url()}`);
+  await waitFor('the step', async () => (await text(page, 'span-name')) === step.name);
+  await page.goBack();
+  await waitFor('the open runs after Back', async () => (await page.getByTestId('why-example').count()) === 2);
+  check(asked.length === 1, `${asked.length} questions for one`);
+
+  // Every width, with the worst texts and 20 facts.
+  const long = 'mcp__orders__'.padEnd(400, 'x');
+  const part = [
+    { kind: 'phrase', field: 'toolResult', tool: long, text: 'a', longer: `${long} ${IMG}`, words: 40 },
+    { kind: 'order', field: 'step', text: long, then: long },
+    { kind: 'phrase', field: 'toolResult', tool: 'بحث_الطلبات', text: 'تم تجاوز حد المعدل' },
+    { kind: 'value', field: `attributes.${long}`, text: SCRIPT },
+  ];
+  const big = { with: 9_876_543, of: 9_876_543 };
+  given = { ...answer, facts: Array.from({ length: 20 }, (_, i) => ({ ...answer.facts[0], parts: [part[i % 4]], a: big, b: big, inside: i === 3 ? 0 : undefined })), errors: [{ ...answer.errors[0], parts: [{ kind: 'phrase', field: 'error', text: long }], a: big }], notLookedAt: [long], notes: [long] };
+  for (const width of [375, 768, 1024, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${base}/#/why?range=7d&open=f0&q=${width}${long}`);
+    await waitFor(`the facts at ${width}`, async () => (await page.getByTestId('why-filters').textContent()).includes(String(width)) && (await page.getByTestId('why-fact').count()) === 5);
+    await click(page.getByRole('button', { name: 'Show 15 more' }));
+    await waitFor('20 facts', async () => (await page.getByTestId('why-fact').count()) === 20);
+    await click(page.getByTestId('why-more').locator('summary'));
+    check((await sideways(page)) === 0, `${engine} ${scheme}: the page scrolls sideways by ${await sideways(page)} px at ${width}`);
+    // No count runs into "Show 2" next to it.
+    const cut = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-testid=why-fact], [data-testid=why-error]')].filter((row) => {
+        const show = row.querySelector('[data-testid=why-show]').getBoundingClientRect();
+        return [...row.querySelectorAll('[data-testid^=bar-] span span:last-child')].some((n) => {
+          const r = n.getBoundingClientRect();
+          return r.right > document.documentElement.clientWidth || (r.right > show.left && r.bottom > show.top && r.top < show.bottom);
+        });
+      }).length);
+    check(cut === 0, `${engine} ${scheme}: ${cut} rows have a count over another text at ${width}`);
+  }
+  const injected = await page.evaluate(() => document.querySelectorAll('img, iframe, object, embed, script:not([src])').length);
+  check(injected === 0, `${injected} elements made from values of the answer`);
+  await page.done();
+}
+
+/** 240 made-up runs of a support agent, as scripts/why-example.py: 60 fail at `issue_refund`, 45 of them paid with a gift card. */
+async function supportRuns(base) {
+  const now = Date.now() - 3_600_000;
+  const attr = (key, v) => ({ key, value: { stringValue: v } });
+  const spans = [];
+  for (let i = 0; i < 240; i++) {
+    const failed = i % 4 === 0;
+    const paid = failed && i % 16 !== 0 ? 'gift card' : ['visa', 'mastercard', 'paypal'][i % 3];
+    const traceId = `135e2e${String(i).padStart(26, '0')}`;
+    const span = (n, name, at, attributes, error) =>
+      spans.push({ traceId, spanId: `${n}${String(i).padStart(15, '0')}`, ...(n > 1 && { parentSpanId: `1${String(i).padStart(15, '0')}` }), name, kind: 1, startTimeUnixNano: `${now + i * 1000 + at}000000`, endTimeUnixNano: `${now + i * 1000 + at + 50}000000`, attributes, status: error ? { code: 2, message: error } : { code: 1 } });
+    const tool = (n, name, at, result, error) => span(n, `execute_tool ${name}`, at, [attr('gen_ai.operation.name', 'execute_tool'), attr('gen_ai.tool.name', name), ...(result ? [attr('gen_ai.tool.call.result', result)] : [])], error);
+    span(1, 'invoke_agent support', 0, [attr('gen_ai.operation.name', 'invoke_agent')]);
+    tool(2, 'lookup_order', 100, JSON.stringify({ status: 'delivered', paid_with: paid }));
+    tool(3, 'issue_refund', 200, failed ? null : '{"refund":"ok"}', failed ? 'refund refused: no card on this payment' : undefined);
+  }
+  const r = await fetch(`${base}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'support')] }, scopeSpans: [{ spans }] }] }) });
+  check(r.ok, `the support runs: ${r.status} ${await r.text()}`);
+  await waitFor('the support runs', async () => (await api(base, '/v1/traces/find', { limit: 0 })).count === 240);
+}
+
+/** A server with the support runs, or null when this server has no `POST /v1/traces/why` (it answers 405: it reads `why` as a trace id). */
+async function whyServer() {
+  const base = await start(['--dir', join(dir, 'why'), '--durability', 'none']);
+  const r = await fetch(`${base}/v1/traces/why`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"a":{}}' });
+  if (r.status === 404 || r.status === 405) return null;
+  check(r.status === 400, `a question with no condition: ${r.status}`);
+  await supportRuns(base);
+  return base;
+}
+
+/** The page against the real route: its counts are those of the API, the known cause is the first fact, the example run has it. */
+async function whyReal(base) {
+  const page = await newPage('light');
+  await page.goto(base + '/#/?range=24h');
+  await click(page.getByTestId('why'));
+  await page.getByTestId('why-fact').first().waitFor();
+  const from = Date.now() - 86_400_000;
+  const a = await api(base, '/v1/traces/why', { a: { filter: { hasError: true, from } }, b: { filter: { hasError: false, from } }, compare: 'beforeFailure', limit: 20 });
+  check(a.a.runs === 60 && a.b.runs === 180 && a.facts[0].a.with === 45 && a.facts[0].b.with === 0, `the answer of the API: ${JSON.stringify(a.facts[0])}`);
+  check((await text(page, 'why-title')) === '60 failed runs against 180 good ones, last 24 hours', await text(page, 'why-title'));
+  const fact = page.getByTestId('why-fact').first();
+  const words = await fact.getByTestId('why-words').textContent();
+  check(/^lookup_order said.*gift card/.test(words), `the first fact: ${words}`);
+  check((await fact.getByTestId('bar-failed').textContent()).endsWith('75%45 of 60') && (await fact.getByTestId('bar-good').textContent()).endsWith('0%0 of 180'), 'the counts of the first fact');
+  check((await page.getByTestId('why-fact').count()) === Math.min(5, a.facts.length) && (await page.getByTestId('why-error').count()) === a.errors.length, 'every fact and error of the API');
+  check((await page.getByTestId('why-error').first().getByTestId('why-words').textContent()).includes('refund refused'), 'how they fail');
+  check((await pageText(page)).includes('Nothing else separates these runs.') === (a.nothingElse && a.facts.length <= 5), '"nothing else" as the API says');
+  if (shots && engine === 'chromium') await page.screenshot({ path: join(shots, 'why-real.png') });
+  // The example run: the step of the fact, its words marked.
+  await click(fact.getByTestId('why-show'));
+  await click(page.getByTestId('why-compare').first());
+  await waitFor('the compared run', async () => /^First difference: /.test(await text(page, 'why-compared')));
+  await click(page.getByTestId('why-open').first());
+  await waitFor('the marked words', async () => (await page.locator('[data-testid=span-detail] mark').allTextContents()).some((m) => /gift card/i.test(m)));
+  check((await text(page, 'span-name')) === 'execute_tool lookup_order', `the step: ${await text(page, 'span-name')}`);
+  // Runs that did not fail have no such button, and a link to them says it in one line.
+  await page.goto(base + '/#/why?range=24h&service=nothing');
+  await waitFor('no failed runs', async () => (await text(page, 'why-empty')) === 'No failed runs here.');
+  await page.done();
+}
+
 async function keyChecks({ base, key }) {
   const page = await newPage('light');
   // The 401s of the first load are expected: the page asks for a key.
@@ -344,6 +507,8 @@ try {
   say('the compressed copies');
   await codingChecks(base);
   const keyed = await keyedServer();
+  const why = await whyServer();
+  if (!why) say('SKIPPED: "Why did it break?" against the real route: this server has no POST /v1/traces/why');
   for (const name of engines) {
     check(name in ENGINES, `--browsers: no engine ${name}`);
     engine = name;
@@ -351,7 +516,9 @@ try {
     for (const scheme of ['light', 'dark']) {
       say(`${engine}: checks in ${scheme}`);
       await demoChecks(base, scheme);
+      await whyLayout(base, scheme);
     }
+    if (why) await whyReal(why);
     say(`${engine}: checks with --auth keys`);
     await keyChecks(keyed);
     await browser.close();

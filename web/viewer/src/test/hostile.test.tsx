@@ -79,6 +79,33 @@ const routes: [RegExp, unknown][] = [
   [/^\/v1\/sessions\/[^/]+$/, { session: { sessionId: SCRIPT, userId: IMG, startedAt: 1, endedAt: 2, traceCount: 1, spanCount: 2, errorCount: 1, inputTokens: 1, outputTokens: 1, costNanos: 0 }, traces: [trace] }],
 ];
 
+/** An answer of `POST /v1/traces/why` whose every text is HTML or script, with right-to-left and very long names. */
+const RTL = '\u202Eتم تجاوز الحد';
+const LONG = 'x'.repeat(3000);
+const whyFact = (part: object, i = 0) => ({ fact: SCRIPT, kind: 'word', parts: [{ kind: 'word', field: 'input', text: IMG, ...part }], a: { with: 12, of: 20 }, b: { with: 0, of: 40 }, allRuns: true, folded: 0, examples: [{ traceId: 't1', spanId: `s${i}` }] });
+const whyAnswer = {
+  summary: SCRIPT,
+  errors: [whyFact({ field: 'error', text: SCRIPT }), whyFact({ kind: 'failedStep', field: 'step', text: SVG })],
+  facts: [
+    whyFact({ kind: 'phrase', field: 'toolResult', tool: LINK, text: 'x', longer: SCRIPT, words: 3 }),
+    whyFact({ kind: 'order', field: 'step', text: IMG, then: SVG }),
+    whyFact({ kind: 'value', field: `attributes.${SCRIPT}`, text: LINK }),
+    whyFact({ kind: 'order', field: 'step', text: RTL, then: LONG }),
+    whyFact({ kind: SCRIPT }), // a kind that the page does not know: the sentence of the engine
+  ],
+  nothingElse: false,
+  notLookedAt: [SCRIPT],
+  notes: [IMG],
+  compared: 'beforeFailure',
+  a: { what: SCRIPT, runs: 20, read: 20, failed: 20, steps: 3 },
+  b: { what: IMG, runs: 40, read: 40, failed: 0, steps: 3 },
+  sample: SVG,
+};
+routes.push(
+  [/^\/v1\/traces\/why$/, whyAnswer],
+  [/^\/v1\/traces\/diff$/, { firstDifference: { a: 0, b: 0, change: 'changed', differs: [IMG, 'output'] }, a: { steps: [{ spanId: SCRIPT, name: SVG }] }, b: { steps: [{ spanId: 's1', name: SCRIPT }] } }],
+);
+
 const calls: string[] = [];
 
 beforeEach(() => {
@@ -154,6 +181,21 @@ describe('every value of the API is text', () => {
     const attrs = (await screen.findByTestId('panel-attributes')).textContent ?? '';
     for (const v of ALL) expect(attrs).toContain(v);
     noInjectedElement();
+  });
+
+  it('in "Why did it break?": the facts, the question, the notes, the example runs and the compared run', async () => {
+    await show(`/why?q=${encodeURIComponent(SCRIPT)}&service=${encodeURIComponent(IMG)}&open=f0`);
+    const words = (await screen.findAllByTestId('why-words')).map((w) => w.textContent);
+    expect(words).toEqual([`${LINK} said${SCRIPT}`, `${IMG} ran before ${SVG}`, `${SCRIPT} is ${LINK}`, `${RTL} ran before ${'x'.repeat(80)}…`, SCRIPT, SCRIPT, `${SVG} failed first`]);
+    expect(screen.getByTestId('why-filters').textContent).toBe(`${SCRIPT}service ${IMG}`);
+    expect([...screen.getByTestId('why-more').querySelectorAll('li')].map((l) => l.textContent)).toEqual([SCRIPT, IMG]);
+    // Each name is isolated: a right-to-left one turns no other words around.
+    for (const w of screen.getAllByTestId('why-words')) expect(w.querySelectorAll('bdi').length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByTestId('why-open').textContent).toBe(SCRIPT)); // the name of the run
+    fireEvent.click(screen.getByTestId('why-compare'));
+    await waitFor(() => expect(screen.getByTestId('why-compared').textContent).toBe(`First difference: ${SCRIPT}, other ${IMG.slice(0, 20)}…, output.`));
+    noInjectedElement();
+    expect(calls.every((c) => /^GET |^POST \/v1\/traces\/(find|why|diff)$/.test(c))).toBe(true);
   });
 
   it('in sessions', async () => {

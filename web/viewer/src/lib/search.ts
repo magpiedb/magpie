@@ -199,3 +199,18 @@ export function textFilter(q: string): SpanFilter | null {
   if (!t.length) return null;
   return t.length === 1 ? { text: t[0] } : { and: t.map((text) => ({ text })) };
 }
+
+// ---- "Why did it break?" (ANU-135): what the list and a trace need to link to it. The rest: lib/why.ts, which loads
+// with that page.
+
+/** The question, as the URL holds it: a search of the trace list. `failed only` is not in it: it is the question. */
+export type WhySearch = Omit<ListSearch, 'errors'>;
+
+/** The question of a search of the trace list: the same words, fields and time range. */
+export function questionOf(s: ListSearch): WhySearch {
+  const { errors: _, ...rest } = s;
+  return rest;
+}
+
+/** With fewer runs in a group the engine can seldom tell anything from chance. */
+export const FEW = 10;

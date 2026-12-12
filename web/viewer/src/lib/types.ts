@@ -209,3 +209,81 @@ export interface SpanList {
   spans: SpanRef[];
   nextCursor?: string | null;
 }
+
+/** One thing that a run has (`WhyPart` of `POST /v1/traces/why`, crates/core/src/why.rs). */
+export interface WhyPart {
+  /** word, phrase, value, order, repeat, more, failedStep, together; a later server may have more. */
+  kind: string;
+  /** input, output, error, toolResult, attributes.<path>; name, model, tag, tool ...; step; tokens, durationMs. */
+  field: string;
+  /** The words as the search takes them, the value, the name of the first step, or the number. */
+  text: string;
+  tool?: string;
+  then?: string;
+  times?: number;
+  /** The number of words of the whole text that goes with these words, and the start of that text. */
+  words?: number;
+  longer?: string;
+}
+
+export interface WhyCount {
+  with: number;
+  of: number;
+}
+
+export interface WhyExample {
+  traceId: string;
+  spanId?: string;
+}
+
+export interface WhyFact {
+  /** The fact in the words of the engine. */
+  fact: string;
+  kind: string;
+  parts: WhyPart[];
+  a: WhyCount;
+  b: WhyCount;
+  allRuns: boolean;
+  /** The index of another fact: this one is in some of the runs of that one. */
+  inside?: number;
+  examples: WhyExample[];
+}
+
+export interface WhyRuns {
+  runs: number;
+  read: number;
+  failed: number;
+}
+
+export interface WhyAnswer {
+  errors: WhyFact[];
+  facts: WhyFact[];
+  nothingElse: boolean;
+  notLookedAt: string[];
+  notes: string[];
+  compared: string;
+  a: WhyRuns;
+  b: WhyRuns;
+}
+
+/** One group of `POST /v1/traces/why`: the conditions of a trace search. */
+export type WhyGroup = Pick<TraceQuery, 'filter' | 'anySpan'>;
+
+export interface WhyQuery {
+  a: WhyGroup;
+  b: WhyGroup;
+  compare: 'beforeFailure';
+  limit: number;
+}
+
+/** The parts of `POST /v1/traces/diff` that the page reads (crates/core/src/diff.rs). */
+export interface DiffStep {
+  spanId: string;
+  name: string;
+}
+
+export interface TraceDiff {
+  firstDifference: { a: number | null; b: number | null; change: string; differs?: string[] } | null;
+  a: { steps: DiffStep[] };
+  b: { steps: DiffStep[] };
+}

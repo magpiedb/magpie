@@ -7,9 +7,9 @@ import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { api, enc } from '../lib/api';
 import { clockMs, dash, dateTime, duration, int, nanos, took } from '../lib/format';
 import { count, matcherOf } from '../lib/highlight';
-import { textFilter } from '../lib/search';
+import { FEW, textFilter, timeRange, type ListSearch, type WhySearch } from '../lib/search';
 import { extent, spanTree } from '../lib/tree';
-import type { Score, Span, SpanList, TraceList, TraceSpanList } from '../lib/types';
+import type { Score, Span, SpanList, TraceList, TraceRef, TraceSpanList } from '../lib/types';
 import { SpanDetail, spanText, useSpan } from '../components/SpanDetail';
 import { SpanTree } from '../components/SpanTree';
 import { CopyButton, Loading, Problem } from '../components/ui';
@@ -104,6 +104,7 @@ export function TracePage() {
             {traceId}
             <CopyButton small label="Copy" text={() => traceId} />
           </span>
+          {t && failed && t.name ? <WhyLikeThis t={t} name={t.name} /> : null}
         </div>
         {t ? (
           <p className="flex flex-wrap items-center gap-x-7 gap-y-1 pt-1 text-[13px] leading-4 text-muted" data-testid="trace-facts">
@@ -175,6 +176,29 @@ export function TracePage() {
         </section>
       </div>
     </main>
+  );
+}
+
+/** The failed runs with the name of this one, in the time range of the list when this run is in it, else of any time. */
+function likeThis(t: TraceRef, name: string, list: ListSearch): WhySearch {
+  const { from, to } = timeRange(list, Date.now());
+  const inside = (from === undefined || t.startedAt >= from) && (to === undefined || t.startedAt < to);
+  return inside ? { name, range: list.range, from: list.from, to: list.to } : { name };
+}
+
+/** "Why do runs like this fail?": shown when enough runs with this name failed to tell. */
+function WhyLikeThis({ t, name }: { t: TraceRef; name: string }) {
+  const question = useMemo(() => likeThis(t, name, lastListSearch), [t, name]);
+  const failed = useQuery({
+    queryKey: ['failed-like', question],
+    queryFn: ({ signal }) => api<TraceList>('/v1/traces/find', { filter: { ...timeRange(question, Date.now()), name, hasError: true }, limit: 0 }, signal),
+    staleTime: 60_000,
+  });
+  if ((failed.data?.count ?? 0) < FEW) return null;
+  return (
+    <Link to="/why" search={question} className="text-[13px] leading-4 font-semibold underline underline-offset-[3px] hover:decoration-2 md:ml-auto" data-testid="why-like-this">
+      Why do runs like this fail?
+    </Link>
   );
 }
 
