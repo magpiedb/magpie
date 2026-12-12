@@ -8,7 +8,7 @@
 #   MAGPIE_VERSION=0.1.0       a release (default: the newest)
 #   MAGPIE_INSTALL_DIR=<dir>   where the program goes (default: ~/.local/bin)
 # Systems: macOS (Apple silicon, Intel), Linux with glibc (x64, arm64). Others: Docker or a build from source
-# (https://docs.magpiedb.com/quickstart). The test: crates/server/tests/install.rs.
+# (https://docs.magpiedb.com/install). The test: crates/server/tests/install.rs.
 # The whole script is one function, called on its last line: a download cut in the middle runs nothing.
 set -eu
 
@@ -45,11 +45,11 @@ main() {
         *)
           l=$(ldd --version 2>&1) || true
           case $l in
-            *musl*) die "this Linux has no glibc (Alpine or another musl system?): the release needs glibc 2.17 or newer. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart" ;;
+            *musl*) die "this Linux has no glibc (Alpine or another musl system?): the release needs glibc 2.17 or newer. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/install" ;;
             *GLIBC* | *'GNU libc'* | *'GNU C Library'*) v=$(printf '%s\n' "$l" | awk 'NR == 1 { print $NF }') ;;
             *)
               for f in /lib/ld-musl-*; do
-                [ -e "$f" ] && die "this Linux has no glibc (Alpine or another musl system?): the release needs glibc 2.17 or newer. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart"
+                [ -e "$f" ] && die "this Linux has no glibc (Alpine or another musl system?): the release needs glibc 2.17 or newer. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/install"
               done
               say "cannot tell the C library of this Linux (no getconf, no ldd): the release needs glibc 2.17 or newer"
               ;;
@@ -62,16 +62,16 @@ main() {
         minor=${minor%%[!0-9]*}
         case $major in '' | *[!0-9]*) die "cannot read the glibc version '$v': give a Linux with glibc 2.17 or newer, or use Docker" ;; esac
         if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "${minor:-0}" -lt 17 ]; }; then
-          die "glibc $v is older than 2.17: the release cannot run on this Linux. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart"
+          die "glibc $v is older than 2.17: the release cannot run on this Linux. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/install"
         fi
       fi
       ;;
-    *) die "no release for $os: use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart" ;;
+    *) die "no release for $os: use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/install" ;;
   esac
   case $arch in
     arm64 | aarch64) arch=arm64 ;;
     x86_64 | amd64) arch=x64 ;;
-    *) die "no release for $os on $arch: build from source: https://docs.magpiedb.com/quickstart" ;;
+    *) die "no release for $os on $arch: build from source: https://docs.magpiedb.com/install" ;;
   esac
 
   version=${MAGPIE_VERSION:-}

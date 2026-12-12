@@ -50,14 +50,18 @@ Check the download. It must print `OK` for your file (on Linux: `sha256sum` in p
 shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
-Then unpack it. `magpie-server` is one program with nothing else to install, so you can put it anywhere:
+Then unpack it and start it:
 
 ```sh
 tar -xzf magpie-server-0.1.0-macos-arm64.tar.gz
+cd magpie-server-0.1.0-macos-arm64
+./magpie-server --dir traces
 ```
 
+`magpie-server` is one program with nothing else to install, so you can move it to any folder on your `PATH`.
+
 <Note>
-macOS refuses to start a file that a browser downloaded, because the program has no Apple signature. Remove the mark of the browser with `xattr -d com.apple.quarantine magpie-server`. A download with `curl` or the script has no such mark.
+macOS refuses to start a file that a browser downloaded, because the program has no Apple signature. Remove the mark of the browser in the unpacked folder: `xattr -dr com.apple.quarantine .` A download with `curl` or the script has no such mark.
 </Note>
 
 ## Build from source

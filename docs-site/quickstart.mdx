@@ -21,6 +21,8 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
   ```
 
   Your data stays in the folder `traces`. Leave this terminal open, and use a second one for the next step.
+
+  Only your own machine can reach it, and it asks for no key. Before you open it to other machines, [add keys and TLS](/operations/keys-tls).
 </Step>
 <Step title="Send a sample run">
   ```sh
@@ -75,6 +77,23 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
   Run your app once. Its run is in the browser after about a second. You can also let [a coding agent do this step](/agent-setup).
 </Step>
 </Steps>
+
+<Accordion title="Something does not work?">
+  Run `magpie-server doctor` in the second terminal. It checks the running server, and a step that fails says how to [fix it](/reference/doctor-setup).
+
+  If Magpie does not start and says `Address already in use`, another program has its port. Choose two free ones:
+
+  ```sh
+  magpie-server --dir traces --http-addr 127.0.0.1:5318 --grpc-addr 127.0.0.1:5317
+  ```
+
+  Then 5318 is your port:
+
+  - **Sample run:** end the line with `| bash -s -- --url http://127.0.0.1:5318`.
+  - **Browser:** open `http://127.0.0.1:5318`.
+  - **Your app:** set the two lines of the OpenTelemetry tab, with 5318.
+  - **Doctor:** `magpie-server doctor --url http://127.0.0.1:5318`.
+</Accordion>
 
 ## Ask from your code
 
