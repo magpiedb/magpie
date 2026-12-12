@@ -11,7 +11,7 @@ use crate::indexer::path_to_unordered_id::OrderedPathId;
 use crate::postings::recorder::{BufferLender, Recorder};
 use crate::postings::repeats::{Links, Marks, Tree, TreeWriter};
 use crate::postings::{
-    FieldSerializer, IndexingContext, InvertedIndexSerializer, PerFieldPostingsWriter,
+    term_table, FieldSerializer, IndexingContext, InvertedIndexSerializer, PerFieldPostingsWriter,
 };
 use crate::schema::{Field, Schema, Type};
 use crate::tokenizer::{Token, TokenStream, MAX_TOKEN_LEN};
@@ -125,7 +125,20 @@ pub(crate) trait PostingsWriter: Send + Sync {
     /// * term - the term
     /// * ctx - Contains a term hashmap and a memory arena to store all necessary posting list
     ///   information.
-    fn subscribe(&mut self, doc: DocId, pos: u32, term: &IndexingTerm, ctx: &mut IndexingContext);
+    fn subscribe(&mut self, doc: DocId, pos: u32, term: &IndexingTerm, ctx: &mut IndexingContext) {
+        let term = term.serialized_term();
+        self.subscribe_hashed(doc, pos, term, term_table::hash(term), ctx);
+    }
+
+    /// `subscribe` with the bytes of the term and their hash (a change of Magpie, term_table.rs).
+    fn subscribe_hashed(
+        &mut self,
+        doc: DocId,
+        pos: u32,
+        term: &[u8],
+        hash: u32,
+        ctx: &mut IndexingContext,
+    );
 
     /// Serializes the postings on disk.
     /// The actual serialization format is handled by the `PostingsSerializer`.
@@ -147,12 +160,11 @@ pub(crate) trait PostingsWriter: Send + Sync {
         &mut self,
         doc_id: DocId,
         token_stream: &mut dyn TokenStream,
-        term_buffer: &mut IndexingTerm,
+        term_buffer: &IndexingTerm,
         ctx: &mut IndexingContext,
         indexing_position: &mut IndexingPosition,
         mut marks: Option<&mut Marks<'_>>,
     ) {
-        let end_of_path_idx = term_buffer.len_bytes();
         let mut num_tokens = 0;
         let mut end_position = indexing_position.end_position;
         let mut first_position = indexing_position.end_position;
@@ -160,6 +172,8 @@ pub(crate) trait PostingsWriter: Send + Sync {
             (num_tokens, end_position) = (marks.from.tokens, marks.from.end_position);
             first_position = marks.from.position;
         }
+        // The words go into the table in batches (a change of Magpie, term_table.rs).
+        let mut batch = std::mem::take(&mut ctx.batch);
         token_stream.process(&mut |token: &Token| {
             // We skip all tokens with a len greater than u16.
             if token.text.len() > MAX_TOKEN_LEN {
@@ -171,20 +185,25 @@ pub(crate) trait PostingsWriter: Send + Sync {
                 );
                 return;
             }
-            term_buffer.truncate_value_bytes(end_of_path_idx);
-            term_buffer.append_bytes(token.text.as_bytes());
             let start_position = first_position + token.position as u32;
             end_position = end_position.max(start_position + token.position_length as u32);
-            self.subscribe(doc_id, start_position, term_buffer, ctx);
+            let (start, word) = (term_buffer.serialized_term(), token.text.as_bytes());
+            if batch.push(start, word, start_position) {
+                batch.look_ahead(&ctx.term_index);
+                batch.take(|term, hash, pos| self.subscribe_hashed(doc_id, pos, term, hash, ctx));
+            }
             num_tokens += 1;
             if let Some(marks) = &mut marks {
                 marks.word(token, start_position, num_tokens, end_position);
             }
         });
 
+        batch.look_ahead(&ctx.term_index);
+        batch.take(|term, hash, pos| self.subscribe_hashed(doc_id, pos, term, hash, ctx));
+        ctx.batch = batch;
+
         indexing_position.end_position = end_position + POSITION_GAP;
         indexing_position.num_tokens += num_tokens;
-        term_buffer.truncate_value_bytes(end_of_path_idx);
     }
 
     fn total_num_tokens(&self) -> u64;
@@ -227,17 +246,18 @@ impl<Rec: Recorder> SpecializedPostingsWriter<Rec> {
 
 impl<Rec: Recorder> PostingsWriter for SpecializedPostingsWriter<Rec> {
     #[inline]
-    fn subscribe(
+    fn subscribe_hashed(
         &mut self,
         doc: DocId,
         position: u32,
-        term: &IndexingTerm,
+        term: &[u8],
+        hash: u32,
         ctx: &mut IndexingContext,
     ) {
-        debug_assert!(term.serialized_term().len() >= 4);
+        debug_assert!(term.len() >= 4);
         self.total_num_tokens += 1;
         let (term_index, arena) = (&mut ctx.term_index, &mut ctx.arena);
-        term_index.mutate_or_create(term.serialized_term(), |opt_recorder: Option<Rec>| {
+        term_index.mutate_or_create(term, hash, |opt_recorder: Option<Rec>| {
             if let Some(mut recorder) = opt_recorder {
                 let current_doc = recorder.current_doc();
                 if current_doc != doc {

@@ -32,21 +32,23 @@ impl<Rec: Recorder> From<JsonPostingsWriter<Rec>> for Box<dyn PostingsWriter> {
 
 impl<Rec: Recorder> PostingsWriter for JsonPostingsWriter<Rec> {
     #[inline]
-    fn subscribe(
+    fn subscribe_hashed(
         &mut self,
         doc: crate::DocId,
         pos: u32,
-        term: &IndexingTerm,
+        term: &[u8],
+        hash: u32,
         ctx: &mut IndexingContext,
     ) {
-        self.non_str_posting_writer.subscribe(doc, pos, term, ctx);
+        self.non_str_posting_writer
+            .subscribe_hashed(doc, pos, term, hash, ctx);
     }
 
     fn index_text(
         &mut self,
         doc_id: DocId,
         token_stream: &mut dyn TokenStream,
-        term_buffer: &mut IndexingTerm,
+        term_buffer: &IndexingTerm,
         ctx: &mut IndexingContext,
         indexing_position: &mut IndexingPosition,
         marks: Option<&mut Marks<'_>>,

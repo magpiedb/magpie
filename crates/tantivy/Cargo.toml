@@ -67,6 +67,7 @@ downcast-rs = "2.0.1"
 bitpacking = { version = "0.9.3", default-features = false, features = ["bitpacker4x"] }
 census = "0.4.2"
 rustc-hash = "2.0.0"
+murmurhash32 = "0.4"
 thiserror = "2.0.1"
 htmlescape = "0.3.1"
 fail = { version = "0.5.0", optional = true }

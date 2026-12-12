@@ -1776,6 +1776,7 @@ dependencies = [
  "measure_time",
  "memmap2",
  "more-asserts",
+ "murmurhash32",
  "once_cell",
  "oneshot",
  "paste",
