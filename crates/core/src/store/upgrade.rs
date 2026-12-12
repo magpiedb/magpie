@@ -181,9 +181,9 @@ impl UpgradeProgress {
     }
 }
 
-/// How often an upgrade of an open (`Upgrade::Auto`) may start and not end (a kill, no memory, a stop) before the
-/// opens refuse to start it again. Without a limit, a machine that stops a long upgrade at a fixed time starts it
-/// again for ever, and the store never opens.
+/// How often an upgrade of an open (`Upgrade::Auto`) may start and not come to its end (a kill, no memory, a stop, an
+/// error in the middle) before the opens refuse to start it again. Without a limit, a machine that stops a long
+/// upgrade at a fixed time, or starts a server that failed again, begins the upgrade again for ever.
 const MAX_STARTS: u32 = 3;
 
 /// The file in the store folder that counts those starts. The store folder may hold it: every look at the folder
@@ -200,27 +200,38 @@ struct Starts {
 }
 
 impl Starts {
-    /// One more start, on the drive before the work begins. An error after `MAX_STARTS` starts with no end.
-    fn count(root: &Path, from: u32) -> Result<()> {
+    /// One more start, on the drive before the work begins. An error after `MAX_STARTS` starts with no end. Returns the
+    /// file as it was (`put_back`).
+    fn count(root: &Path, from: u32) -> Result<Option<Vec<u8>>> {
         let path = root.join(STARTS);
         // A file that cannot be read counts as none: it is not part of the store, and nothing else writes it.
-        let before = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Starts>(&b).ok()).filter(|s| (s.from, s.to) == (from, SCHEMA_VERSION)).map_or(0, |s| s.starts);
+        let old = fs::read(&path).ok();
+        let before = old.as_ref().and_then(|b| serde_json::from_slice::<Starts>(b).ok()).filter(|s| (s.from, s.to) == (from, SCHEMA_VERSION)).map_or(0, |s| s.starts);
         if before >= MAX_STARTS {
             return Err(refuse(format!(
-                "{}: the upgrade of this store was started {before} times and stopped each time before its end (a kill, no memory, a limit on the time of a start), so it is not started again by itself. The store is as it was. Run it by hand, where nothing stops it: {}. (Or delete {} to let it start by itself again.)",
+                "{}: the upgrade of this store was started {before} times and never came to its end (a kill, no memory, a limit on the time of a start, or an error: the logs of those starts say it), so it does not start by itself again. The store is as it was. Run it by hand, where nothing stops it: `{}`. (Or delete {} to let it start by itself again.)",
                 root.display(),
-                crate::upgrade::command("upgrade", root, ""),
+                crate::upgrade::command("", root),
                 path.display()
             )));
         }
         let mut file = File::create(&path)?;
         file.write_all(&serde_json::to_vec(&Starts { from, to: SCHEMA_VERSION, starts: before + 1, last_at_ms: now_ms() }).map_err(std::io::Error::other)?)?;
         file.sync_all()?;
-        flush_quietly(root)
+        flush_quietly(root)?;
+        Ok(old)
     }
 
     fn forget(root: &Path) {
         let _ = fs::remove_file(root.join(STARTS));
+    }
+
+    /// This start did no work: it is not counted.
+    fn put_back(root: &Path, old: Option<Vec<u8>>) {
+        match old {
+            Some(old) => drop(fs::write(root.join(STARTS), old)),
+            None => Starts::forget(root),
+        }
     }
 }
 
@@ -257,6 +268,45 @@ impl Steps {
             std::process::abort();
         }
         Ok(out)
+    }
+}
+
+/// Who owns the store: the owner of its record. Root can run the command on the store of a server that runs as
+/// another user, and what root makes is root's: the server then could not open the store.
+struct Owner(#[cfg(unix)] Option<(u32, u32)>);
+
+impl Owner {
+    fn of(root: &Path) -> Owner {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Owner(fs::metadata(root.join(door::RECORD)).ok().map(|m| (m.uid(), m.gid())))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = root;
+            Owner()
+        }
+    }
+
+    /// Gives a file, or a folder with all in it, to the owner of the store. Only what has another owner or group, and
+    /// only where the system lets this user do it: without the right, the files are as this user makes files.
+    fn gets(&self, path: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let (Some((uid, gid)), Ok(m)) = (self.0, fs::symlink_metadata(path)) else { return };
+            if m.is_dir() {
+                for e in fs::read_dir(path).into_iter().flatten().flatten() {
+                    self.gets(&e.path());
+                }
+            }
+            if (m.uid(), m.gid()) != (uid, gid) {
+                let _ = std::os::unix::fs::lchown(path, Some(uid), Some(gid));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = path;
     }
 }
 
@@ -814,8 +864,8 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool, p
     let old = OldCopy::of(root, &live)?;
     if !old.is_empty() {
         let back = match whole_old_copy(root, &live) {
-            Some(_) => format!("Finalize that upgrade first ({}), or go back to it ({})", crate::upgrade::command("upgrade", root, "--finalize"), crate::upgrade::command("upgrade", root, "--undo")),
-            None => format!("A finalize began to remove it and did not end: run it again ({})", crate::upgrade::command("upgrade", root, "--finalize")),
+            Some(_) => format!("Finalize that upgrade first (`{}`), or go back to it (`{}`)", crate::upgrade::command("--finalize", root), crate::upgrade::command("--undo", root)),
+            None => format!("A finalize began to remove it and did not end: run it again (`{}`)", crate::upgrade::command("--finalize", root)),
         };
         return Err(refuse(format!(
             "{}: the old copy of an earlier upgrade is still there ({} MB): a store keeps one old copy at most. {back}. Nothing was changed",
@@ -823,14 +873,15 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool, p
             old.bytes().div_ceil(1 << 20)
         )));
     }
-    if !keep_old {
-        Starts::count(root, from)?;
-    }
+    let before = if keep_old { None } else { Starts::count(root, from)? };
     let done = rebuild_now(root, live, from, opts, plan, keep_old, steps, progress);
-    // An upgrade that was stopped did not end; every other answer is an end, and the next start counts from 0. (A
-    // kill and a panic leave the count too.)
-    if !(done.is_err() && progress.stopped()) {
-        Starts::forget(root);
+    match &done {
+        Ok(_) => Starts::forget(root),
+        // The first step only reads, and what it refuses (no room, a sink that does not fit, a damaged file) is for a
+        // person to fix: the next start may try again.
+        Err(_) if keep_old || !progress.stopped() && progress.now().is_none_or(|n| n.step < 2) => Starts::put_back(root, before),
+        // (A kill and a panic leave the count too.)
+        Err(_) => {}
     }
     drop(lock);
     done
@@ -842,6 +893,7 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
     let from_gen = crate::upgrade::generation(root, &live);
     let gen = root.join(door::gen_name(from_gen + 1));
     let what = root.display().to_string();
+    let owner = Owner::of(root);
     // 1. Inspect. Only reads.
     let (source, tail, source_bytes) = steps.run("inspect", || {
         let source = Source::open(&live, from)?;
@@ -908,6 +960,8 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         steps.run("publish-flush-files", || {
             let mut file = File::create(gen.join(STATE))?;
             file.write_all(&serde_json::to_vec(&state).map_err(std::io::Error::other)?)?;
+            owner.gets(&gen);
+            owner.gets(&root.join(super::WRITER_LOCK));
             flushed(&file, &gen.join(STATE))
         })?;
         steps.run("publish-flush-traces-folder", || flush(&gen.join(TRACES_DIR)))?;
@@ -917,6 +971,7 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         steps.run("publish-write-temporary-record", || {
             let mut file = File::create(root.join(door::RECORD_TMP_NAME))?;
             file.write_all(&door::record_of(Some(from_gen + 1)))?;
+            owner.gets(&root.join(door::RECORD_TMP_NAME));
             flushed(&file, &root.join(door::RECORD_TMP_NAME))
         })?;
         Ok(state)
@@ -1379,6 +1434,7 @@ pub(crate) fn undo(root: &Path, lose_writes: bool) -> Result<UpgradeReport> {
         )));
     }
     let bytes = tree_bytes(&live);
+    let owner = Owner::of(root);
     if writes > 0 {
         // The lost records keep their numbers in a copy of a log sink, and the store gives the numbers to new
         // writes: the mark lets the next open with a sink see it (`sink_after_undo`). Before the record: a stop
@@ -1388,6 +1444,7 @@ pub(crate) fn undo(root: &Path, lose_writes: bool) -> Result<UpgradeReport> {
             let mark = UndoMark { from_compat: state.to_compat, to_compat: state.from_compat, generation: live_gen, published_at_ms: state.published_at_ms, first_lost: state.last_record + 1, last_lost: last, at_ms: now_ms() };
             let mut file = File::create(root.join(UNDO_MARK))?;
             file.write_all(&serde_json::to_vec(&mark).map_err(std::io::Error::other)?)?;
+            owner.gets(&root.join(UNDO_MARK));
             flushed(&file, &root.join(UNDO_MARK))?;
             flush(root)
         })?;
@@ -1395,6 +1452,7 @@ pub(crate) fn undo(root: &Path, lose_writes: bool) -> Result<UpgradeReport> {
     steps.run("undo-write-temporary-record", || {
         let mut file = File::create(root.join(door::RECORD_TMP_NAME))?;
         file.write_all(&door::record_with(state.from_compat, (state.from_generation > 1).then_some(state.from_generation)))?;
+        owner.gets(&root.join(door::RECORD_TMP_NAME));
         flushed(&file, &root.join(door::RECORD_TMP_NAME))
     })?;
     steps.run("undo-rename-record", || Ok(fs::rename(root.join(door::RECORD_TMP_NAME), root.join(door::RECORD))?))?;

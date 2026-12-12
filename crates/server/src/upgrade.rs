@@ -6,12 +6,16 @@
 //! who can write them, and needs no API key.
 //!
 //! Every answer has two parts. On stderr: one line first, in plain words, that says what happened and what to do
-//! now (a person reads it at night). On stdout: one JSON object with the numbers (a script reads it).
+//! now (a person reads it at night). On stdout: one JSON object with the numbers (a script reads it). While the
+//! upgrade runs, a person at a terminal sees how far it is in a line that goes away at the end (`Run`).
 
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use magpiedb::upgrade::{UpgradeCheck, UpgradeReport};
+use magpiedb::upgrade::{UpgradeCheck, UpgradeProgress, UpgradeReport};
 use magpiedb::{Durability, Options};
 use serde_json::{json, Value};
 
@@ -27,14 +31,17 @@ upgrade takes the writer lock of the store, and is refused while a server holds 
                 reads: no lock, no file, also while a server runs on the store.
   (no flag)     The upgrade. Every span and score is read and written again into a new folder inside the store
                 folder (gen-<number>), then the store moves to it in one step. Until that step the store is as it
-                was: a failure or a kill changes nothing (run the command again). After it the old files stay in
-                the store folder as the old copy, and an older release of Magpie refuses the store.
+                was: a failure, Ctrl-C or a kill changes nothing (run the command again). After it the old files
+                stay in the store folder as the old copy, and an older release of Magpie refuses the store. On a
+                terminal a line shows how far it is. It works also as root: the new files get the owner of the
+                store. The store of a server with --s3: the same command, with that server stopped; the server
+                uploads the new files at its next start.
   --finalize    Removes the old copy. Do it when you are sure: after it there is no way back but your own backup.
   --undo        Goes back to the old copy and removes the new files. Writes that the store took after the upgrade
                 are lost: the command counts them and refuses when there is one, unless --lose-writes.
 The first line on stderr says what happened and what to do now. The JSON on stdout has the numbers.
-Exit 0: done (--check: the check ran); 1: a store failed, and it is as it was (with --tenants-dir the other
-tenants are done; \"failed\" names the ones that are not); 2: wrong flags.
+Exit 0: done (--check: the check ran); 1: a store failed, and the line says where it is now (with --tenants-dir the
+other tenants are done; \"failed\" names the ones that are not); 2: wrong flags.
   [--dir <store directory>]   the store (default: the default store of magpie-server, as without --dir)
   --tenants-dir <directory>   every tenant, one after another. A tenant that fails does not stop the others
   [--tenant <id>]             with --tenants-dir: that tenant only
@@ -163,7 +170,7 @@ fn check_json(c: &UpgradeCheck) -> Value {
         "action": "check", "from": c.from, "to": c.to, "needed": c.needed, "kind": c.kind, "generation": c.generation,
         "sourceBytes": c.source_bytes, "tailBytes": c.tail_bytes, "tailRecords": c.tail_records, "deletesByFilter": c.deletes_by_filter,
         "queriesChange": c.queries_change, "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room,
-        "oldCopyBytes": c.old_copy_bytes, "oldCopySinceMs": c.old_copy_since_ms, "leftovers": leftovers(c),
+        "oldCopyBytes": c.old_copy_bytes, "oldCopySinceMs": c.old_copy_since_ms, "canUndo": c.can_undo, "leftovers": leftovers(c),
     })
 }
 
@@ -181,8 +188,7 @@ fn report_json(action: &str, r: &UpgradeReport) -> Value {
 
 /// The command for this store, for the lines that say what to do now.
 fn cmd(flags: &str, dir: &Path) -> String {
-    let flags = if flags.is_empty() { String::new() } else { format!("{flags} ") };
-    format!("`magpie-server upgrade {flags}--dir {}`", dir.display())
+    format!("`{}`", magpiedb::upgrade::command(flags, dir))
 }
 
 /// The plain line of a check: what the store is, and what to do now.
@@ -194,7 +200,8 @@ pub fn check_line(dir: &Path, c: &UpgradeCheck) -> String {
             _ => "The volume gives no numbers of free space: the room was not checked.".to_string(),
         };
         let next = if c.old_copy_bytes > 0 {
-            format!("Now: the old copy of an earlier upgrade is still there ({} MB), and a store keeps one at most. Run {} first (or {}).", mb(c.old_copy_bytes), cmd("--finalize", dir), cmd("--undo", dir))
+            let back = if c.can_undo { format!(" (or {})", cmd("--undo", dir)) } else { String::new() };
+            format!("Now: the old copy of an earlier upgrade is still there ({} MB), and a store keeps one at most. Run {} first{back}.", mb(c.old_copy_bytes), cmd("--finalize", dir))
         } else if c.enough_room {
             format!("Now: stop the server on this store, then run {}.", cmd("", dir))
         } else {
@@ -214,6 +221,14 @@ pub fn check_line(dir: &Path, c: &UpgradeCheck) -> String {
             mb(c.source_bytes),
             mb(c.tail_bytes),
             c.tail_records
+        )
+    } else if c.old_copy_bytes > 0 && !c.can_undo {
+        format!(
+            "no upgrade needed: {} has format version {}, the format of this build. A finalize began to remove the old copy of its upgrade and did not end ({} MB are left; there is no undo any more): run {} again. Nothing was changed.",
+            dir.display(),
+            c.from,
+            mb(c.old_copy_bytes),
+            cmd("--finalize", dir)
         )
     } else if c.old_copy_bytes > 0 {
         format!(
@@ -273,25 +288,90 @@ fn done_line(action: Action, dir: &Path, r: &UpgradeReport) -> String {
     }
 }
 
-/// The plain line of a failure: the error of the engine says what it found; this says where the store is now.
-fn failed_line(action: Action, e: &magpiedb::Error) -> String {
+/// The plain line of a failure: the error of the engine says what it found; this says where the store is now. It
+/// looks at the store for that (a finalize can stop in the middle, and so can the last step of an upgrade): what it
+/// says must be true.
+fn failed_line(action: Action, dir: &Path, e: &magpiedb::Error) -> String {
     let what = match action {
         Action::Check => "the check did not run",
         Action::Upgrade => "NOT upgraded",
         Action::Finalize => "NOT finalized",
         Action::Undo { .. } => "NOT undone",
     };
-    let now = match action {
-        Action::Check => "Nothing was changed.",
-        Action::Upgrade => "The store is as it was before the command: the release that wrote it still opens it. Fix the cause and run the command again.",
-        Action::Finalize => "The store opens as before. Run the command again.",
-        Action::Undo { .. } => "Run `magpie-server upgrade --check` to see where the store is now.",
+    let c = magpiedb::upgrade::check(dir, &Options::default()).ok();
+    let now = match (action, c) {
+        (Action::Check, _) => "Nothing was changed.".to_string(),
+        (Action::Upgrade, Some(c)) if c.needed => "The store is as it was before the command: the release that wrote it still opens it. Fix the cause and run the command again.".into(),
+        (Action::Upgrade, Some(c)) => format!("The store has format version {} now: the failure came after the store moved to its new files. Run {} to see what to do.", c.from, cmd("--check", dir)),
+        (Action::Finalize, Some(c)) if c.old_copy_bytes > 0 && c.can_undo => "Nothing of the old copy was removed, and the store opens as before. Fix the cause and run the command again.".into(),
+        (Action::Finalize, Some(c)) if c.old_copy_bytes > 0 => {
+            format!("The store opens as before, but a part of the old copy is gone: there is no undo any more. {} MB are left: fix the cause and run the command again.", mb(c.old_copy_bytes))
+        }
+        (Action::Finalize, _) => "Fix the cause and run the command again.".into(),
+        _ => format!("Run {} to see where the store is now.", cmd("--check", dir)),
     };
     format!("{what}: {e}. {now}")
 }
 
+/// A run of the command, for `main`: Ctrl-C ends it (`stop`).
+#[derive(Default)]
+pub struct Run {
+    /// The upgrade that runs now.
+    now: Mutex<Arc<UpgradeProgress>>,
+    stopped: AtomicBool,
+}
+
+impl Run {
+    /// Ends the upgrade that runs: the store stays as it was. Tenants after it are not begun.
+    pub fn stop(&self) {
+        self.stopped.store(true, Relaxed);
+        self.now.lock().unwrap_or_else(|e| e.into_inner()).stop();
+    }
+
+    /// One upgrade, with the old copy kept. A person at a terminal sees how far it is; a file or a script sees only
+    /// the lines at the end.
+    fn upgrade(&self, dir: &Path, opts: &Options) -> Result<UpgradeReport, magpiedb::Error> {
+        let progress = Arc::new(UpgradeProgress::new());
+        *self.now.lock().unwrap_or_else(|e| e.into_inner()) = progress.clone();
+        if self.stopped.load(Relaxed) {
+            progress.stop();
+        }
+        if !std::io::stderr().is_terminal() {
+            return magpiedb::upgrade::run_with(dir, opts, true, &progress);
+        }
+        let (end, ended) = mpsc::channel::<()>();
+        let started = Instant::now();
+        std::thread::scope(|s| {
+            let p = progress.clone();
+            let _ = std::thread::Builder::new().name("magpie-upgrade-line".into()).spawn_scoped(s, move || {
+                // The line is written over itself, and it is gone before the first line of the answer.
+                let line = |text: &str| drop(write!(std::io::stderr(), "\r\x1b[2K{text}").and_then(|()| std::io::stderr().flush()));
+                while let Err(mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(Duration::from_millis(500)) {
+                    let stops = if p.stopped() { "stopping: " } else { "" };
+                    line(&format!("{stops}{}, {} so far. Ctrl-C stops it and leaves the store as it was.", crate::upgrading::far(&p), crate::say::took(started.elapsed())));
+                }
+                line("");
+            });
+            let _end = end; // dropped here, also by a panic: the thread ends
+            magpiedb::upgrade::run_with(dir, opts, true, &progress)
+        })
+    }
+}
+
+/// What the writer of a bucket must do after the command: the bucket still has the store as it was.
+fn in_a_bucket(action: Action, dir: &Path) -> &'static str {
+    if !dir.join("s3-writer.json").exists() {
+        return "";
+    }
+    match action {
+        Action::Upgrade => " The store is also in a bucket (a server with --s3 writes it there), and the bucket still has the old files: start that server of this build now, and it uploads the new files. Then update the read-only servers on the bucket: until then they go on with the old files and name this step.",
+        Action::Undo { .. } => " The store is also in a bucket (a server with --s3 writes it there). If a server of the newer build already uploaded the new files, an older server refuses that bucket: see docs/S3.md, \"Go back after an upgrade\".",
+        _ => "",
+    }
+}
+
 /// One store. Ok: the JSON and the plain line. Err: the error.
-fn one(action: Action, dir: &Path, opts: &Options) -> Result<(Value, String), magpiedb::Error> {
+fn one(action: Action, dir: &Path, opts: &Options, run: &Run) -> Result<(Value, String), magpiedb::Error> {
     // The cache folder of a read-only server on a bucket holds blocks of the bucket, not a store.
     if dir.join(magpie_s3::CACHE_NOTE).exists() && !dir.join("store.json").exists() {
         return Err(magpiedb::Error::Io(std::io::Error::other(format!("{}: the cache folder of a read-only server on a bucket (--cache-dir) is not a store", dir.display()))));
@@ -302,8 +382,8 @@ fn one(action: Action, dir: &Path, opts: &Options) -> Result<(Value, String), ma
             Ok((check_json(&c), check_line(dir, &c)))
         }
         Action::Upgrade => {
-            let r = magpiedb::upgrade::run(dir, opts)?;
-            Ok((report_json("upgrade", &r), done_line(action, dir, &r)))
+            let r = run.upgrade(dir, opts)?;
+            Ok((report_json("upgrade", &r), done_line(action, dir, &r) + if r.kind == "none" { "" } else { in_a_bucket(action, dir) }))
         }
         Action::Finalize => {
             let r = magpiedb::upgrade::finalize(dir)?;
@@ -311,7 +391,7 @@ fn one(action: Action, dir: &Path, opts: &Options) -> Result<(Value, String), ma
         }
         Action::Undo { lose_writes } => {
             let r = magpiedb::upgrade::undo(dir, lose_writes)?;
-            Ok((report_json("undo", &r), done_line(action, dir, &r)))
+            Ok((report_json("undo", &r), done_line(action, dir, &r) + in_a_bucket(action, dir)))
         }
     }
 }
@@ -325,25 +405,25 @@ pub struct Outcome {
 }
 
 /// Runs the command.
-pub fn run(a: &Args) -> Outcome {
+pub fn run(a: &Args, how: &Run) -> Outcome {
     let started = Instant::now();
     match &a.target {
-        Target::Store(dir) => match one(a.action, dir, &a.opts) {
+        Target::Store(dir) => match one(a.action, dir, &a.opts, how) {
             Ok((mut out, line)) => {
                 out["dir"] = dir.display().to_string().into();
                 out["seconds"] = round(started.elapsed().as_secs_f64()).into();
                 Outcome { lines: vec![line], json: Some(out), ok: true }
             }
-            Err(e) => Outcome { lines: vec![failed_line(a.action, &e)], json: None, ok: false },
+            Err(e) => Outcome { lines: vec![failed_line(a.action, dir, &e)], json: None, ok: false },
         },
-        Target::Tenants(root) => tenants(a.action, root, &a.opts, started),
+        Target::Tenants(root) => tenants(a.action, root, &a.opts, started, how),
     }
 }
 
 /// Every tenant of `root`, one after another (never two at a time: one rebuild uses the disk and the memory of a
 /// writer). A tenant that fails does not stop the others: the answer names it, and the run is not ok. The room is
 /// asked for each tenant right before its build: the old copies of the tenants before it use the volume.
-fn tenants(action: Action, root: &Path, opts: &Options, started: Instant) -> Outcome {
+fn tenants(action: Action, root: &Path, opts: &Options, started: Instant, how: &Run) -> Outcome {
     if !root.is_dir() {
         return Outcome { lines: vec![format!("nothing was done: {}: no tenants folder. Nothing was changed.", root.display())], json: None, ok: false };
     }
@@ -355,9 +435,15 @@ fn tenants(action: Action, root: &Path, opts: &Options, started: Instant) -> Out
     let (mut done, mut failed, mut no_store, mut lines) = (vec![], vec![], vec![], vec![]);
     // For `--check`: what the volume must hold when every tenant keeps its old copy.
     let (mut need_upgrade, mut old_copies, mut largest_need, mut free) = (0u64, 0u64, 0u64, None::<u64>);
+    // Ctrl-C: the tenants that were not begun.
+    let mut not_begun = Vec::<String>::new();
     for id in &ids {
+        if how.stopped.load(Relaxed) {
+            not_begun.push(id.clone());
+            continue;
+        }
         let dir = root.join(id);
-        match one(action, &dir, opts) {
+        match one(action, &dir, opts, how) {
             Ok((mut out, line)) => {
                 if action == Action::Check && out["needed"] == true {
                     need_upgrade += 1;
@@ -372,7 +458,7 @@ fn tenants(action: Action, root: &Path, opts: &Options, started: Instant) -> Out
             // A tenant folder with no store yet (an empty folder): nothing to do.
             Err(magpiedb::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound && e.to_string().starts_with("no store at") => no_store.push(id.clone()),
             Err(e) => {
-                lines.push(format!("tenant {id}: {}", failed_line(action, &e)));
+                lines.push(format!("tenant {id}: {}", failed_line(action, &dir, &e)));
                 failed.push(json!({"tenant": id, "error": e.to_string()}));
             }
         }
@@ -387,8 +473,12 @@ fn tenants(action: Action, root: &Path, opts: &Options, started: Instant) -> Out
         "action": name, "tenantsDir": root.display().to_string(), "tenants": done, "failed": failed, "noStore": no_store,
         "seconds": round(started.elapsed().as_secs_f64()),
     });
-    let ok = failed.is_empty();
+    if !not_begun.is_empty() {
+        out["notBegun"] = json!(not_begun);
+    }
+    let ok = failed.is_empty() && not_begun.is_empty();
     let all = ids.len() - no_store.len();
+    let command = |flags| format!("`{}`", crate::tenants::command(root, flags, None));
     let first = match action {
         Action::Check => {
             // Every old copy at once, and the build of the last tenant on top.
@@ -405,17 +495,21 @@ fn tenants(action: Action, root: &Path, opts: &Options, started: Instant) -> Out
                 ),
                 _ => String::new(),
             };
-            let next = if need_upgrade > 0 { format!(" Now: stop the server, then run `magpie-server upgrade --tenants-dir {}`.", root.display()) } else { " Nothing to do.".to_string() };
+            let next = if need_upgrade > 0 { format!(" Now: stop the server, then run {}.", command("")) } else { " Nothing to do.".to_string() };
             format!("checked {all} tenants of {}: {need_upgrade} need an upgrade, {} could not be read.{room}{next} Nothing was changed.", root.display(), failed.len())
         }
         _ if ok => format!(
             "done: {name} of {all} tenants of {}, none failed.{}",
             root.display(),
-            if action == Action::Upgrade { format!(" Now: start the server of this build. When you are sure, free the old copies with `magpie-server upgrade --finalize --tenants-dir {}`.", root.display()) } else { String::new() }
+            if action == Action::Upgrade { format!(" Now: start the server of this build. When you are sure, free the old copies with {}.", command("--finalize")) } else { String::new() }
         ),
         _ => format!(
-            "{} of {all} tenants FAILED ({name}); the others are done. Each failed tenant is as it was before the command (see its line below, and \"failed\" in the JSON). Fix the cause and run the command again: it passes over the tenants that are done.",
-            failed.len()
+            "{} of {all} tenants FAILED ({name}){}. The line of each failed tenant below says where its store is now (and \"failed\" in the JSON why). Fix the cause and run the command again: it passes over the tenants that are done.",
+            failed.len(),
+            match not_begun.len() {
+                0 => "; the others are done".to_string(),
+                n => format!(", and {n} were not begun (the command was stopped); the others are done"),
+            }
         ),
     };
     lines.insert(0, first);

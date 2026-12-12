@@ -1651,8 +1651,8 @@ fn an_upgrade_says_how_far_it_is_and_stops_when_asked() -> Result<()> {
 
 /// An upgrade that runs by itself and never comes to its end (a kill each time: a limit on the time of a start, no
 /// memory) does not start again for ever: after three starts the call says so, names the command and changes
-/// nothing. A stop counts, an error does not (it is an end), an upgrade by a person always runs, and its end clears
-/// the count.
+/// nothing. A stop and an error after the work began count, what the first step refuses does not, an upgrade by a
+/// person always runs, and its end clears the count.
 #[test]
 fn an_upgrade_by_itself_that_never_ends_is_not_started_for_ever() -> Result<()> {
     let root = fresh("starts with a space");
@@ -1660,21 +1660,26 @@ fn an_upgrade_by_itself_that_never_ends_is_not_started_for_ever() -> Result<()> 
     small(&dir, 0, 6)?;
     let want = answers_of(&dir)?;
     let starts = dir.join(".magpie-upgrade-starts.json");
-    // An error is an end.
-    for _ in 0..4 {
-        testing::UPGRADE_FAIL_AT.set(3);
+    let fails_at = |step: u64| {
+        testing::UPGRADE_FAIL_AT.set(step);
         let e = rebuild_auto(&dir, &UpgradeProgress::new()).expect_err("a failed step").to_string();
         testing::UPGRADE_FAIL_AT.set(0);
-        assert!(e.contains("UPGRADE_FAIL_AT") && !starts.exists(), "{e}");
+        assert!(e.contains("UPGRADE_FAIL_AT"), "{e}");
+    };
+    // What the first step refuses is for a person to fix, and cost no work: it does not count.
+    for _ in 0..4 {
+        fails_at(1);
+        assert!(!starts.exists());
     }
     let stop = UpgradeProgress::new();
     stop.stop();
     assert!(rebuild_auto(&dir, &stop).is_err() && starts.exists(), "a stop counts");
-    stopped("rebuild-auto", &dir, "3");
-    stopped("rebuild-auto", &dir, "4");
+    stopped("rebuild-auto", &dir, "3"); // a kill counts
+    fails_at(1);
+    fails_at(4); // an error after the work began counts
     let before = files(&dir);
     let e = rebuild_auto(&dir, &UpgradeProgress::new()).expect_err("the fourth start").to_string();
-    assert!(e.contains("was started 3 times") && e.contains(&format!("magpie-server upgrade --dir '{}'", dir.display())) && e.contains(".magpie-upgrade-starts.json"), "{e}");
+    assert!(e.contains("was started 3 times") && e.contains(&format!("`magpie-server upgrade --dir '{}'`", dir.display())) && e.contains(".magpie-upgrade-starts.json"), "{e}");
     let mut left = files(&dir);
     left.remove(Path::new(".magpie-writer.lock"));
     // (The folder that the last kill left is gone: every call under the lock removes it first.)

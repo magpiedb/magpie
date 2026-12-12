@@ -76,8 +76,9 @@ pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
 impl IntoResponse for ApiError {
     /// A 4xx answer never quotes the request: its message comes from `redact` or is the server's own (D262, D267).
     fn into_response(self) -> Response {
+        let upgrade = self.1.starts_with(crate::upgrading::WORD);
         let mut resp = (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response();
-        crate::retry_after(&mut resp);
+        crate::retry_after(&mut resp, upgrade);
         resp
     }
 }

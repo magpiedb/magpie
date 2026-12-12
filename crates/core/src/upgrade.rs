@@ -60,12 +60,12 @@ pub fn run_with(path: impl AsRef<Path>, opts: &Options, keep_old: bool, progress
     crate::store::upgrade::rebuild(path.as_ref(), opts, false, keep_old, progress)
 }
 
-/// A command of `magpie-server` for the store folder `dir`, to copy into a shell: the folder is quoted when it must
-/// be (the default folder of macOS has a space). `what`: "upgrade"; `more`: the flags after the folder.
+/// The command `magpie-server upgrade` for the store folder `dir`, to copy into a shell: the folder is quoted when it
+/// must be (the default folder of macOS has a space). `flags`: "--finalize" and the like, or none.
 #[doc(hidden)]
-pub fn command(what: &str, dir: &Path, more: &str) -> String {
-    let gap = if more.is_empty() { "" } else { " " };
-    format!("magpie-server {what} --dir {}{gap}{more}", quoted(&dir.display().to_string()))
+pub fn command(flags: &str, dir: &Path) -> String {
+    let gap = if flags.is_empty() { "" } else { " " };
+    format!("magpie-server upgrade {flags}{gap}--dir {}", quoted(&dir.display().to_string()))
 }
 
 /// A word for a shell (sh, and the shells that read its quotes): as it is when no character of it means something to

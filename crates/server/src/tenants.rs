@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use magpiedb::upgrade::UpgradeProgress;
 use magpiedb::{Health, Options, Store};
 
 use crate::tenant_settings::Settings;
@@ -59,6 +60,11 @@ pub struct Tenants {
 struct Upgrades {
     /// The tenant whose store is upgraded now.
     now: Option<String>,
+    /// The thread that upgrades, and the way to stop its upgrade (the stop of the server).
+    thread: Option<std::thread::JoinHandle<()>>,
+    progress: Arc<UpgradeProgress>,
+    /// The server stops: no upgrade starts.
+    stopping: bool,
     /// The tenants that wait for their turn.
     line: std::collections::VecDeque<String>,
     /// The tenants whose upgrade failed: not tried again by this server.
@@ -73,6 +79,9 @@ pub const NEEDS_UPGRADE: &str = "UPGRADE: the store of this tenant needs an upgr
 pub const UPGRADING: &str = "UPGRADE: the store of this tenant is being upgraded: send the request again later";
 /// With `--upgrade auto`, after the upgrade failed.
 pub const UPGRADE_FAILED: &str = "UPGRADE: the upgrade of the store of this tenant failed: see the log of the server";
+
+/// The tenants folder takes one more open store than there is room for: the store that is upgraded has a place.
+const UPGRADE_HAS_A_PLACE: &str = "UPGRADE: the store of another tenant is being upgraded and takes the place of an open store, and every other open store is in use: send the request again later";
 
 /// The longest wait of a read for the other requests that hold a store which cannot write (`get`). A write never
 /// waits.
@@ -227,13 +236,19 @@ impl Tenants {
         // are open, get their threads. With no room, the store used longest ago closes first, as at the limit of
         // open stores.
         let no_threads = (self.threads)().is_some_and(|l| !l.room_for(self.per_store));
-        // An upgrade that runs is one open store (its build is a writer).
+        // An upgrade that runs is one open store (its build is a writer), but it never takes the last place: with
+        // `--max-open-tenants 1` every other tenant would be refused until it ends.
         let upgrading = usize::from(self.upgrades.lock().unwrap().now.is_some());
-        if open.len() + upgrading >= self.max_open || no_threads {
+        let places = self.max_open.saturating_sub(upgrading).max(1);
+        if open.len() >= places || no_threads {
             // Under the lock no request can take a new handle: a count of 1 means no request holds the store.
             let lru = open.iter().filter(|(_, (s, _))| Arc::strong_count(s) == 1).min_by_key(|(_, (_, used))| *used).map(|(k, _)| k.clone());
             let Some(k) = lru else {
-                return Err(unavailable(if open.len() >= self.max_open { format!("{} tenant stores are open and all in use; try again", self.max_open) } else { NO_THREADS.to_string() }));
+                return Err(unavailable(match open.len() {
+                    n if n >= self.max_open => format!("{} tenant stores are open and all in use; try again", self.max_open),
+                    n if n >= places => UPGRADE_HAS_A_PLACE.to_string(),
+                    _ => NO_THREADS.to_string(),
+                }));
             };
             let (s, _) = open.remove(&k).expect("found above");
             close(&k, s);
@@ -293,7 +308,7 @@ impl Tenants {
                 return Err(unavailable(format!("cannot open the store of tenant {id:?}: {e}")));
             }
         };
-        crate::local::say_old_copy(&s, &format!("the store of tenant {id:?}"), &format!("--tenants-dir {} --tenant {id}", self.root.display()), &mut self.old_copy_said.lock().unwrap().entry(id.to_string()).or_default());
+        crate::local::say_old_copy(&s, &format!("the store of tenant {id:?}"), &self.command("--finalize", Some(id)), &mut self.old_copy_said.lock().unwrap().entry(id.to_string()).or_default());
         let s = Arc::new(s);
         {
             // The values of stores that closed go when there are many: the list stays near the open stores.
@@ -388,6 +403,7 @@ impl Tenants {
     /// log. It is opened once more and closed, as the next start would do: when that works the stop is clean; when
     /// not, the line names the tenant and the stop is not clean (ANU-88: before, any such store made the exit 1).
     pub fn close_all(&self) -> bool {
+        self.stop_upgrades();
         let mut ok = true;
         for (k, (s, _)) in self.open.lock().unwrap().drain() {
             ok &= match Arc::try_unwrap(s) {
@@ -426,8 +442,8 @@ impl Tenants {
         if !self.auto_upgrade {
             if up.said.insert(id.to_string()) {
                 eprintln!(
-                    "magpie-server: the store of tenant {id:?} needs an upgrade: an older release of Magpie wrote it (format version {from}; this build works with {to}). Its requests are refused (503); the other tenants work. Nothing was changed. Stop the server, run `magpie-server upgrade --tenants-dir {}` (`--check` first says what it takes), and start the server again. Or start the server with --upgrade auto.",
-                    self.root.display()
+                    "magpie-server: the store of tenant {id:?} needs an upgrade: an older release of Magpie wrote it (format version {from}; this build works with {to}). Its requests are refused (503); the other tenants work. Nothing was changed. Stop the server, run `{}` (`--check` first says what it takes), and start the server again. Or start the server with --upgrade auto.",
+                    self.command("", None)
                 );
             }
             return unavailable(NEEDS_UPGRADE.to_string());
@@ -442,38 +458,79 @@ impl Tenants {
             up.line.push_back(id.to_string());
             return unavailable(UPGRADING.to_string());
         }
+        if up.stopping {
+            return unavailable(UPGRADING.to_string()); // the next start does it
+        }
         up.now = Some(id.to_string());
-        let (root, opts, upgrades, first) = (self.root.clone(), self.opts.clone(), self.upgrades.clone(), (id.to_string(), dir.to_path_buf()));
+        up.progress = Arc::default();
+        let (root, opts, upgrades, first) = (self.root.clone(), self.opts.clone(), self.upgrades.clone(), (id.to_string(), dir.to_path_buf(), up.progress.clone()));
         let started = std::thread::Builder::new().name("magpie-upgrade".into()).spawn(move || {
             let mut next = Some(first);
-            while let Some((id, dir)) = next {
+            while let Some((id, dir, progress)) = next {
                 eprintln!("magpie-server: the store of tenant {id:?} has an older format: its upgrade in place starts (--upgrade auto). The tenant answers 503 until it is done; no old copy is kept.");
-                let done = magpiedb::upgrade::run_with(&dir, &opts, false, &magpiedb::upgrade::UpgradeProgress::new());
-                let mut up = upgrades.lock().unwrap();
+                // A panic (a fault of the engine on this one store) is a failed upgrade of this tenant: the others in
+                // the line get their turn, and this one its answer.
+                let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::upgrading::run(&format!("the store of tenant {id:?}"), &dir, &opts, &progress)))
+                    .unwrap_or_else(|_| Err(magpiedb::Error::Io(std::io::Error::other("it stopped by a panic (above)"))));
+                let mut up = upgrades.lock().unwrap_or_else(|e| e.into_inner());
                 match done {
-                    Ok(r) => eprintln!("magpie-server: the store of tenant {id:?} is upgraded to format version {} ({} spans, {} scores): its requests are taken again.", r.to, r.spans, r.scores),
+                    Ok(_) => {}
+                    Err(e) if up.stopping => eprintln!("magpie-server: tenant {id:?}: {e}"),
                     Err(e) => {
-                        eprintln!("magpie-server: the upgrade of the store of tenant {id:?} FAILED: {e}. The store is as it was. Its requests are refused (503). Fix the cause, then run `magpie-server upgrade --tenants-dir {} --tenant {id}` with the server stopped, or start the server again.", root.display());
+                        eprintln!(
+                            "magpie-server: the upgrade of the store of tenant {id:?} FAILED: {e}. No write is lost. Its requests are refused (503). Fix the cause, then run `{}` with the server stopped, or start the server again.",
+                            command(&root, "", Some(&id))
+                        );
                         up.failed.insert(id);
                     }
                 }
-                next = up.line.pop_front().map(|id| {
+                up.progress = Arc::default();
+                next = if up.stopping { None } else { up.line.pop_front() }.map(|id| {
                     let dir = root.join(&id);
-                    (id, dir)
+                    (id, dir, up.progress.clone())
                 });
-                up.now = next.as_ref().map(|(id, _)| id.clone());
+                up.now = next.as_ref().map(|(id, _, _)| id.clone());
             }
         });
-        if let Err(e) = started {
-            up.now = None;
-            return unavailable(format!("the upgrade of the store of this tenant did not start: {e}"));
+        match started {
+            Ok(t) => up.thread = Some(t),
+            Err(e) => {
+                up.now = None;
+                return unavailable(format!("{}the upgrade of the store of this tenant did not start: {e}", crate::upgrading::WORD));
+            }
         }
         unavailable(UPGRADING.to_string())
+    }
+
+    /// Ends the upgrade that runs, at the stop of the server: it removes what it made, so the disk does not hold half
+    /// a store, and the store is as it was. The next start begins it again.
+    fn stop_upgrades(&self) {
+        let thread = {
+            let mut up = self.upgrades.lock().unwrap_or_else(|e| e.into_inner());
+            up.stopping = true;
+            up.progress.stop();
+            up.thread.take()
+        };
+        if let Some(t) = thread {
+            let _ = t.join();
+        }
+    }
+
+    /// The command `magpie-server upgrade` for this folder, or for one tenant of it.
+    fn command(&self, flags: &str, tenant: Option<&str>) -> String {
+        command(&self.root, flags, tenant)
     }
 
     pub fn open_count(&self) -> usize {
         self.open.lock().unwrap().len()
     }
+}
+
+/// `magpie-server upgrade` for a folder of tenants, or for one of them, to copy into a shell.
+pub(crate) fn command(root: &std::path::Path, flags: &str, tenant: Option<&str>) -> String {
+    let gap = if flags.is_empty() { "" } else { " " };
+    let one = tenant.map_or(String::new(), |t| format!(" --tenant {t}"));
+    format!("magpie-server upgrade {flags}{gap}--tenants-dir {}{one}", magpiedb::upgrade::quoted(&root.display().to_string()))
 }
 
 /// Closes a store that no request holds. A failed close is logged: its writes stay in the write log (durability

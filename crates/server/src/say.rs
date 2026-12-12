@@ -49,7 +49,7 @@ pub fn size(bytes: u64) -> String {
 }
 
 /// "0.03 s", "12 s", "3 min 20 s", "2 h 5 min".
-fn took(d: Duration) -> String {
+pub fn took(d: Duration) -> String {
     match d.as_secs() {
         0..=9 => format!("{:.2} s", d.as_secs_f64()),
         s @ 10..=119 => format!("{s} s"),
