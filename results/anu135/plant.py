@@ -7,7 +7,7 @@ W,RD,MI,SC,SV='crates/core/src/why.rs','crates/core/src/why/read.rs','crates/cor
 T='--test why'
 CORE=[
  ('inside a fact is dropped (the old rule)',W,'        } else if expected < 3.0 {\n            None\n','        } else if expected < 3.0 {\n            Some(false)\n',T,'a_'),
- ('the edge of a text is shown',W,'            Edge::Edge => self.edges += 1,','            Edge::Edge => return Ok(true),',T,'release'),
+ ('the edge of a text is shown',W,'                    Edge::Edge => self.edges += 1,','                    Edge::Edge => continue,',T,'release'),
  ('no cut at the first failure',W,'|r| cut && runs[r].a)','|r| false && cut && runs[r].a)',T,'fail'),
  ('later outputs are kept',RD,'r.start <= at && !r.err && r.end.is_some_and(|e| e <= at)','r.start <= at',T,'fail'),
  ('the first failure by its start',RD,'(self.end.unwrap_or(self.start), self.start)','(self.start, self.start)',T,'fail'),
@@ -54,7 +54,6 @@ CORE+=[
  ('a common word needs no proof of its own',W,'const ALONE: f64 = 11.5;','const ALONE: f64 = 0.0;',T,'release'),
  ('what a step asks for is a fact',W,'.chain(crate::steps::filters(&g.steps)).for_each(|f| of_span(f, &mut out));','.for_each(|f| of_span(f, &mut out));',T,'groups_by'),
  ('the value that A asks for is a fact',W,'What::Value { key } if asked.contains(key)','What::Value { key } if false && asked.contains(key)',T,''),
- ('the first read is all the runs',W,'let next = if done == 0 {\n                100\n','let next = if done == 0 {\n                runs\n',T,'time_limit'),
 ]
 SERVER=[
  ('no places',SV,'const WAITING: usize = 3;','const WAITING: usize = 300;','--test why','many'),

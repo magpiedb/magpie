@@ -1,34 +1,49 @@
+a common word needs no proof of its own | CAUGHT by a_defect_behind_a_release, a_difference_next_to_a_release_is_shown, a_release_alone_is_one_fact, a_release_hides_none_of_three_differences, a_sign_inside_a_release_is_said, random_groups_with_a_release_have_one_story
+a common word next to a fact is new at once | CAUGHT by a_defect_behind_a_release, a_difference_next_to_a_release_is_shown, a_release_alone_is_one_fact, a_release_hides_none_of_three_differences, a_sign_inside_a_release_is_said, random_groups_with_a_release_have_one_story
+a difference next to a release is hidden | CAUGHT by a_defect_behind_a_release, a_difference_next_to_a_release_is_shown, a_release_hides_no_other_difference, a_release_hides_none_of_three_differences, a_sign_inside_a_release_is_said
 a fact is inside one with as many runs | CAUGHT by two_things_in_nearly_the_same_runs_are_one_fact
 a limit with a word is a new fact | CAUGHT by many_limits_of_one_measure_are_one_fact
 a long run is not said | CAUGHT by every_bound_is_said
 a loop is compared among runs of one length | CAUGHT by a_step_that_runs_again_and_again
-a pair needs not say more than each | CAUGHT by a_defect_behind_a_release, a_release_alone_is_one_fact, a_text_stays_on_its_lines, more_tokens_of_a_run, nothing_else_is_true_only_when_all_was_seen, steps_in_an_order, two_things_in_nearly_the_same_runs_are_one_fact, words_that_a_user_wrote
+a pair needs not say more than each | CAUGHT by a_defect_behind_a_release, a_defect_behind_a_release_of_some_runs, a_difference_next_to_a_release_is_shown, a_new_prompt_is_named_by_its_text, a_release_alone_is_one_fact, a_release_hides_none_of_three_differences, a_sign_inside_a_release_is_said, a_text_stays_on_its_lines, groups_by_filters_and_the_default_of_b, more_tokens_of_a_run, nothing_else_is_true_only_when_all_was_seen, random_groups_with_a_release_have_one_story, steps_in_an_order, two_things_in_nearly_the_same_runs_are_one_fact, what_only_goes_with_a_fact_is_not_shown, words_that_a_user_wrote
+a question goes on when its client is gone | CAUGHT by a_question_ends_when_the_client_goes_away
 a run of both groups counts in both | CAUGHT by groups_by_filters_and_the_default_of_b
+a sign inside a fact is not said | CAUGHT by a_sign_inside_a_release_is_said
 a text goes over its line | CAUGHT by a_text_stays_on_its_lines
+a word is the name of a long text | CAUGHT by a_new_prompt_is_named_by_its_text
 an order counts steps at one moment | CAUGHT by steps_in_an_order
 another sample each time | CAUGHT by a_big_group_is_read_as_a_fixed_sample
 any input of a first step is of the user | CAUGHT by why::read::tests::what_a_user_wrote
 b is only the time up to the last failed run | CAUGHT by good_runs_after_the_last_failure_count
 b never has failed runs | CAUGHT by groups_by_filters_and_the_default_of_b
-deleted spans are read | CAUGHT by no_text_of_a_span_that_was_replaced
+deleted spans are read | CAUGHT by a_sign_inside_a_release_is_said, no_text_of_a_span_that_was_replaced
 each limit of a measure is a fact | CAUGHT by many_limits_of_one_measure_are_one_fact
 good runs are called failed | CAUGHT by the_groups_have_names_that_a_person_knows
-inside a fact is dropped (the old rule) | CAUGHT by a_defect_behind_a_release
+inside a fact is dropped (the old rule) | CAUGHT by a_defect_behind_a_release_of_some_runs, a_sign_inside_a_release_is_said
 later outputs are kept | CAUGHT by a_sample_is_counted_before_the_failure_too, how_they_fail_and_what_came_before, the_moment_of_the_first_failure
+next to a fact the share itself is enough | CAUGHT by a_defect_behind_a_release, a_difference_next_to_a_release_is_shown, a_release_alone_is_one_fact, a_release_hides_none_of_three_differences, a_sign_inside_a_release_is_said, random_groups_with_a_release_have_one_story
 no cut at the first failure | CAUGHT by a_sample_is_counted_before_the_failure_too, how_they_fail_and_what_came_before, the_moment_of_the_first_failure
 no places | CAUGHT by too_many_questions_at_once_are_refused_and_nothing_else_is
 nothing is compared inside strata | CAUGHT by longer_runs_are_no_story, other_users_and_other_days_are_no_story
-nothingElse is always true | CAUGHT by a_big_group_is_read_as_a_fixed_sample, a_defect_behind_a_release, every_bound_is_said, nothing_else_is_true_only_when_all_was_seen
+nothingElse is always true | CAUGHT by a_big_group_is_read_as_a_fixed_sample, a_defect_behind_a_release, a_short_time_limit_gives_a_sample, a_sign_inside_a_release_is_said, a_small_memory_and_big_runs_give_a_sample, every_bound_is_said, nothing_else_is_true_only_when_all_was_seen
 only the first notes are used | CAUGHT by why::mine::tests::a_small_room_gives_the_same_sets
 only the first parts are looked at | CAUGHT by why::mine::tests::a_small_room_gives_the_same_sets
-phrases are lost at a cut | CAUGHT by a_phrase_in_long_texts
+phrases are lost at a cut | CAUGHT by a_phrase_in_long_texts, a_sign_inside_a_release_is_said
 split loses the words after the part | CAUGHT by why::read::tests::the_parts_of_a_text_have_its_phrases
 the bar is lower by 6 nats | CAUGHT by random_groups_have_no_story
-the edge of a text is shown | CAUGHT by a_defect_behind_a_release, a_release_alone_is_one_fact
+the edge of a text is shown | CAUGHT by a_defect_behind_a_release, a_defect_behind_a_release_of_some_runs, a_difference_next_to_a_release_is_shown, a_release_alone_is_one_fact, a_release_hides_none_of_three_differences, random_groups_with_a_release_have_one_story
 the first failure by its start | CAUGHT by the_moment_of_the_first_failure
-the recount does not cut | CAUGHT by a_sample_is_counted_before_the_failure_too
+the memory is all of the machine | CAUGHT by why::tests::a_question_takes_a_quarter_of_a_small_machine
+the memory of the server is not used | CAUGHT by a_small_memory_gives_a_sample
+the recount does not cut | CAUGHT by a_sample_is_counted_before_the_failure_too, a_sign_inside_a_release_is_said
 the result of any tool counts | CAUGHT by a_word_of_one_tool_only
+the runs that were read whole are lost | CAUGHT by a_small_memory_and_big_runs_give_a_sample
 the sample is not counted again | CAUGHT by a_big_group_is_read_as_a_fixed_sample, a_sample_is_counted_before_the_failure_too
 the sample is not said | CAUGHT by a_big_group_is_read_as_a_fixed_sample
-what a user wrote again as a new fact | CAUGHT by a_defect_behind_a_release, a_release_alone_is_one_fact
+the value that A asks for is a fact | CAUGHT by a_difference_next_to_a_release_is_shown, a_sign_inside_a_release_is_said, groups_by_filters_and_the_default_of_b
+two facts together are not asked | CAUGHT by what_only_goes_with_a_fact_is_not_shown
+what a step asks for is a fact | CAUGHT by groups_by_filters_and_the_default_of_b
+what a user wrote again as a new fact | CAUGHT by a_defect_behind_a_release, a_difference_next_to_a_release_is_shown, a_release_alone_is_one_fact, a_sign_inside_a_release_is_said, random_groups_with_a_release_have_one_story
+what comes only with a fact is not said | CAUGHT by what_only_goes_with_a_fact_is_not_shown
+what only goes with a fact is shown | CAUGHT by what_only_goes_with_a_fact_is_not_shown
 who wrote is not said | CAUGHT by words_that_a_user_wrote

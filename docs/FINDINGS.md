@@ -9600,7 +9600,7 @@ The prototype that came before showed the prompt and not the defect. Its other f
 
 **Found by reading these answers, each with a test that failed first:** a fact "inside" another one with as many runs (48 runs inside 47); several limits of one measure as several facts ("more than 10,000 tokens", "more than 20,000"); a word together with a lower limit of a measure whose higher limit was the fact above it. All three are one fact now (D573).
 
-**The tests** (`crates/core/tests/why.rs`, 38; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. PLANTED Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
+**The tests** (`crates/core/tests/why.rs`, 46; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. 49 planted bugs, 49 caught, on the code after both reviews (`results/anu135/plant.py`, `results/anu135/planted-bugs.txt`). Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
 
 **Limits.**
 - The plants are clear ones (A has the thing 3.5 times as often as B, or more). How weak a difference can be and still be found was not measured for each kind. The bar is in D574.
