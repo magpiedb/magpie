@@ -1063,7 +1063,7 @@ mod tests {
     fn the_merge_of_runs_is_the_sum_of_the_groups() {
         let pool = Executor::multi_thread(4, "group-test-").unwrap();
         for (seed, runs, keys, per_run) in [(1, 1, 10, 5), (2, 3, 5, 5), (3, 40, 2_000, 1_500), (4, 9, 200_000, 30_000), (5, 2, 70_000, 60_000)] {
-            let mut rng = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+            let mut rng = Rng(u64::wrapping_mul(seed, 0x9E37_79B9_7F4A_7C15));
             let mut want: std::collections::BTreeMap<String, (u64, u128)> = Default::default();
             let mut all = vec![];
             for _ in 0..runs {

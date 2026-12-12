@@ -37,6 +37,7 @@ mod diff;
 mod door;
 #[cfg(test)]
 mod disk;
+mod excluded;
 mod expand;
 mod export;
 mod fast;

@@ -9543,7 +9543,20 @@ overflow-checks = false
 
 With them a debug build of the new crate gives the right counts, and one of 0.1.0 does 60 such deletes with no panic and opens the store that a delete had stopped.
 
-**State.** Not fixed here: the docs name the way around (`docs-site/libraries/rust.mdx`, the two limits pages). In the engine's own tests as a debug build, 7 of `tests/model.rs` and 1 of `tests/narrow.rs` fail for this reason; CI runs release builds, so nobody saw it. A fix with its test is on the branch `t3/anu139-not-in-debug`: with it none of them fails. It changes the path of every `not` that is more than one term, and its speed is not measured.
+**The fix (D-R-2).** `crates/core/src/excluded.rs`: a query of our own stands around each `not` that is more than one term. It keeps the next document that the scorer inside can have, and answers every document before it alone. So the scorer is never asked about a document before its place.
+
+| check, `main` at `f86b899b`, Linux arm64 | without the fix | with the fix |
+|---|---|---|
+| `a_not_never_asks_for_a_document_before_the_place_of_its_scorer`: a scorer that checks the rule in every build | fails, also in a release build | passes |
+| 60 deletes with a `not` over two ranges, a debug build | the second one stops the writer, and the store does not open again | all done, and the store opens |
+| a store that such a delete stopped, opened by a debug build | panic | opens |
+| the engine's tests as a debug build | 7 of `tests/model.rs` and 1 of `tests/narrow.rs` fail for this reason | none of them |
+| random filters, the Node package (with `b49e940e`) | release: the 22,500 above, 0 wrong | debug: 24,000, release: 240,000, 0 wrong, no panic |
+| at `11265888`, release builds: the engine's tests; the same in the build with the test format 15; the server's and the S3 tests | not run here | all pass: 734; 734; 430 |
+
+CI runs release builds, so nobody saw it. Two things of the debug run are not this: `a_backup_while_another_thread_writes_holds_one_commit` fails in both (its writer reaches the limit of the test: a debug build is slow), and `tests/gate6_scan.rs` did not end in 40 minutes in both. `the_merge_of_runs_is_the_sum_of_the_groups` had an overflow in its own random seed: corrected.
+
+**Not measured: the speed.** The fix adds one call on the path of every such `not`. None of Q1 to Q8 has a `not` (`bench/SPEC.md`).
 
 The output: `results/anu139/not-in-debug.txt`.
 

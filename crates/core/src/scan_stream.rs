@@ -1249,6 +1249,9 @@ pub mod testing {
             }
             return Ok(Box::new(StreamScan::new(scan.today.box_clone(), needs_of(&words, inside), scan.which, scan.fields, scan.state.clone(), scan.every, ws)));
         }
+        if let Some(not) = q.downcast_ref::<crate::excluded::Excluded>() {
+            return Ok(Box::new(crate::excluded::Excluded(change(&*not.0, parts, ws)?)));
+        }
         if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
             // A narrowed level (gate 4b): today's query of the level, with the streaming scan in it.
             return change(&*narrow.whole, parts, ws);
@@ -1284,6 +1287,9 @@ pub mod testing {
         if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
             return plain(&*narrow.whole, counts);
         }
+        if let Some(not) = q.downcast_ref::<crate::excluded::Excluded>() {
+            return Box::new(crate::excluded::Excluded(plain(&*not.0, counts)));
+        }
         if let Some(scan) = q.downcast_ref::<crate::scan::Scan>() {
             return Box::new(crate::scan_reference::Reference::of(scan, counts.clone()));
         }
@@ -1312,6 +1318,9 @@ pub mod testing {
             if is {
                 return Some(q.box_clone());
             }
+            if let Some(not) = q.downcast_ref::<crate::excluded::Excluded>() {
+                return find(&*not.0, which, stream);
+            }
             q.downcast_ref::<BooleanQuery>()?.clauses().iter().find_map(|(_, sub)| find(&**sub, which, stream))
         }
         let q = match ws {
@@ -1332,6 +1341,9 @@ pub mod testing {
             }
             if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
                 return find(&*narrow.whole, which);
+            }
+            if let Some(not) = q.downcast_ref::<crate::excluded::Excluded>() {
+                return find(&*not.0, which);
             }
             q.downcast_ref::<BooleanQuery>()?.clauses().iter().find_map(|(_, sub)| find(&**sub, which))
         }

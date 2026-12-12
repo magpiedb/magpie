@@ -1660,8 +1660,9 @@ fn any_of(mut qs: Vec<Box<dyn Query>>) -> Box<dyn Query> {
 }
 
 /// The documents that match every query of `must` and no query of `not`. `all`: every document that may match; it
-/// stands in for an empty `must` (Tantivy gives nothing for a query of only "not").
-fn all_of(mut must: Vec<Box<dyn Query>>, not: Vec<Box<dyn Query>>, all: Box<dyn Query>) -> Box<dyn Query> {
+/// stands in for an empty `must` (Tantivy gives nothing for a query of only "not"). A `not` of one term stays as it is:
+/// Tantivy has its own fast path for it, and it never breaks the rule that `Excluded` keeps.
+pub(crate) fn all_of(mut must: Vec<Box<dyn Query>>, not: Vec<Box<dyn Query>>, all: Box<dyn Query>) -> Box<dyn Query> {
     if must.is_empty() {
         must.push(all);
     }
@@ -1669,7 +1670,14 @@ fn all_of(mut must: Vec<Box<dyn Query>>, not: Vec<Box<dyn Query>>, all: Box<dyn 
         return must.pop().unwrap();
     }
     let must = must.into_iter().map(|q| (Occur::Must, q));
-    Box::new(BooleanQuery::new(must.chain(not.into_iter().map(|q| (Occur::MustNot, q))).collect()))
+    Box::new(BooleanQuery::new(must.chain(not.into_iter().map(|q| (Occur::MustNot, excluded(q)))).collect()))
+}
+
+fn excluded(q: Box<dyn Query>) -> Box<dyn Query> {
+    match q.is::<TermQuery>() {
+        true => q,
+        false => Box::new(crate::excluded::Excluded(q)),
+    }
 }
 
 /// An aggregate that saved sums can answer: whole hours `[lo, hi)` (hour numbers) from the rows, and the rest of
