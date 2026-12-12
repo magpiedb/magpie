@@ -1,0 +1,15 @@
+---- the_merge_rule_reads_no_folder_and_looks_only_at_new_segments stdout ----
+
+thread 'the_merge_rule_reads_no_folder_and_looks_only_at_new_segments' (33903408) panicked at crates/core/tests/commit_cost.rs:52:5:
+assertion `left == right` failed: reads of the folder in 38 calls of the span rule and 42 of the traces rule, with 8 span segments
+  left: (15, 14)
+ right: (0, 0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_merge_rule_reads_no_folder_and_looks_only_at_new_segments
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+error: test failed, to rerun pass `-p magpiedb --test commit_cost`

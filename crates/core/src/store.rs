@@ -783,8 +783,8 @@ pub mod testing {
     /// nanoseconds of wall time, or a count where the name says so, since the process started. Timers of a debug
     /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them
     /// after each commit. Never a test of a time.
-    pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 34] = [const { std::sync::atomic::AtomicU64::new(0) }; 34];
-    pub const COMMIT_TIME_NAMES: [&str; 34] = [
+    pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 36] = [const { std::sync::atomic::AtomicU64::new(0) }; 36];
+    pub const COMMIT_TIME_NAMES: [&str; 36] = [
         "commits (count)",
         "commit on the writer thread, all of it",
         "rebuild of dirty hours",
@@ -805,12 +805,14 @@ pub mod testing {
         "span index merge rule: calls (count)",
         "span index merge rule: all of it",
         "span index merge rule: committed segments read (meta.json)",
-        "span index merge rule: segment sizes read from the folder",
+        // The rule keeps the bytes of each segment by its id and reads no folder (merge.rs `segment_bytes`, ANU-89
+        // step 1): the reads of the folder stay 0; a new segment's files are looked at once (34, 35).
+        "span index merge rule: segment sizes (kept; the files of new segments looked at)",
         "span index merge rule: reads of the folder (count)",
         "traces index merge rule: calls (count)",
         "traces index merge rule: all of it",
         "traces index merge rule: committed segments read (meta.json)",
-        "traces index merge rule: segment sizes read from the folder",
+        "traces index merge rule: segment sizes (kept; the files of new segments looked at)",
         "traces index merge rule: reads of the folder (count)",
         "span segments after the last commit (count, not a sum)",
         "traces segments after the last commit (count, not a sum)",
@@ -821,8 +823,10 @@ pub mod testing {
         "of them, ids found: the trace has a summary (count)",
         "dictionary lookups of those ids, one per id and traces segment (count)",
         "of them, lookups whose segment has the id in its dictionary (count)",
+        "span index merge rule: segment files looked at (count)",
+        "traces index merge rule: segment files looked at (count)",
     ];
-    pub fn commit_times() -> [u64; 34] {
+    pub fn commit_times() -> [u64; 36] {
         std::array::from_fn(|i| COMMIT_TIMES[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub(crate) fn add_time(at: usize, since: std::time::Instant) {
@@ -4877,7 +4881,7 @@ impl Store {
                 _ => None,
             };
             let space = Arc::new(crate::space::Space::new(&path, opts.min_free_bytes, testing::FREE_BYTES.get()));
-            let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone(), 26), merge_room(&space, &shared, 1));
+            let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone(), 35), merge_room(&space, &shared, 1));
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
             let retire_before = Arc::new(AtomicI64::new(opts.retention.map_or(i64::MIN, too_old)));
@@ -4899,7 +4903,7 @@ impl Store {
                 next_piece,
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
-                span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 21), merge_room(&space, &shared, 0)),
+                span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 34), merge_room(&space, &shared, 0)),
                 trace_rule,
                 retire_before,
                 commit_as,

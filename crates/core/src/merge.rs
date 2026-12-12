@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use tantivy::index::SegmentId;
+use tantivy::index::{SegmentComponent, SegmentId};
 use tantivy::merge_policy::{MergeCandidate, MergePolicy};
 use tantivy::{Index, SegmentMeta, SegmentReader};
 
@@ -130,32 +130,61 @@ pub(crate) type Room = Arc<dyn Fn(u64, u64) -> bool + Send + Sync>;
 /// at most as large as its parts. One call for every segment that a call of the rule needs.
 pub(crate) type BytesOf = Arc<dyn Fn(&[&SegmentMeta]) -> HashMap<SegmentId, u64> + Send + Sync>;
 
-/// A `BytesOf` that reads the lengths of the segments' files in the folder of their index: ONE read of the folder per
-/// call, whatever the number of segments. `reads`: the place in `testing::COMMIT_TIMES` that counts the reads.
+/// The files of a segment that never change once it is written: one per extension of Tantivy 0.27's built-in plugins
+/// (`index.rs` `builtin_plugins`: the inverted index `fieldnorm`, `term`, `idx`, `pos`; the fast fields `fast`; the doc
+/// store `store`). This crate adds no plugin of its own: a plugin with a file of its own must be added here
+/// (`kept_sizes_are_the_sizes_in_the_folder` compares with a read of the whole folder and fails without it).
+const BODY: [SegmentComponent; 6] = [
+    SegmentComponent::FieldNorms,
+    SegmentComponent::Terms,
+    SegmentComponent::Postings,
+    SegmentComponent::Positions,
+    SegmentComponent::FastFields,
+    SegmentComponent::Store,
+];
+
+/// A `BytesOf` that keeps the bytes of each segment by its id, and reads no folder (ANU-89 step 1). A segment's files
+/// never change once it is written (Tantivy publishes only finished files, and a merge writes a new segment with a
+/// new id), so the six files of `BODY` are looked at once, by name, the first time a call asks for the segment. Its
+/// deletes are a file of their own, `<id>.<opstamp>.del`: a new delete commit gives the segment a new opstamp and a
+/// new file, so that file is looked at once per opstamp that the meta names. A segment that a merge removed is never
+/// asked again (ids never come back); the ids are forgotten all at once at 100,000, like `segment_times`.
+/// `looks`: the place in `testing::COMMIT_TIMES` that counts the files looked at.
 ///
-/// It read the folder once per segment (ANU-89). Tantivy asks the rule about twenty times per commit (for each new
-/// segment, at the commit, at the end of each merge), and on the 1 B load (F106) the folder held about 4,800 files
-/// of 800 segments: each commit read an estimated 8,000 x 4,800 names, on the one thread that also commits (F125:
-/// estimated from its 101-segment row and the counts of F106, not measured at 1 B).
-pub(crate) fn segment_bytes(dir: std::path::PathBuf, reads: usize) -> BytesOf {
+/// Before, the rule read the folder of the index, once per segment and then once per call (F125). On the 1 B load
+/// of F-NEW-1 that was still 34 reads per harness commit of a folder of 4,700 files: the rule grew 8.8 times. A read
+/// of the folder also counted files that the meta no longer names (a `.del` of an older opstamp that the garbage
+/// collection has not removed yet, a `.store.temp`); these are not counted now.
+pub(crate) fn segment_bytes(dir: std::path::PathBuf, looks: usize) -> BytesOf {
+    // segment id -> (the bytes of its body files, its delete file as (opstamp, bytes))
+    let known: Mutex<HashMap<SegmentId, (u64, Option<(u64, u64)>)>> = Mutex::new(HashMap::new());
     Arc::new(move |metas: &[&SegmentMeta]| {
-        let mut out: HashMap<SegmentId, u64> = metas.iter().map(|m| (m.id(), 0)).collect();
-        if metas.is_empty() {
-            return out;
+        let len = |m: &SegmentMeta, c: SegmentComponent| -> u64 {
+            crate::store::testing::add_count(looks, 1);
+            std::fs::metadata(dir.join(m.relative_path(c))).map_or(0, |x| x.len())
+        };
+        let mut known = known.lock().unwrap();
+        if known.len() >= 100_000 {
+            known.clear();
         }
-        crate::store::testing::add_count(reads, 1);
-        // The files of a segment have its id (32 hex digits) at the start of their names.
-        let of: HashMap<String, SegmentId> = metas.iter().map(|m| (m.id().uuid_string(), m.id())).collect();
-        let Ok(list) = std::fs::read_dir(&dir) else { return out };
-        for e in list.flatten() {
-            let name = e.file_name();
-            let head = name.as_encoded_bytes().get(..32).and_then(|h| std::str::from_utf8(h).ok());
-            let Some(id) = head.and_then(|h| of.get(h)) else { continue };
-            if let Ok(m) = e.metadata() {
-                *out.entry(*id).or_default() += m.len();
-            }
-        }
-        out
+        metas
+            .iter()
+            .map(|m| {
+                let e = known.entry(m.id()).or_insert_with(|| (BODY.iter().map(|c| len(m, c.clone())).sum(), None));
+                let del = match m.delete_opstamp() {
+                    None => 0,
+                    Some(op) => match e.1 {
+                        Some((o, b)) if o == op => b,
+                        _ => {
+                            let b = len(m, SegmentComponent::Delete);
+                            e.1 = Some((op, b));
+                            b
+                        }
+                    },
+                };
+                (m.id(), e.0 + del)
+            })
+            .collect()
     })
 }
 
@@ -475,27 +504,130 @@ mod tests {
         c.0.iter().map(|id| metas.iter().find(|m| m.id() == *id).unwrap().num_docs()).collect()
     }
 
-    /// `segment_bytes` reads the folder once for all the segments asked (ANU-89) and gives each the sum of the
-    /// lengths of the files whose names start with its id: what the read per segment gave.
-    #[test]
-    fn segment_bytes_sums_the_files_of_each_segment_in_one_read() {
-        let (_i, m) = metas(&[1, 1, 1]);
-        let d = std::env::temp_dir().join(format!("magpie-merge-bytes-{}", std::process::id()));
+    /// The bytes of each segment by a read of the whole folder: what `segment_bytes` did before ANU-89 step 1 (one
+    /// read per call), the reference of the tests below.
+    fn folder_bytes(dir: &std::path::Path, metas: &[&SegmentMeta]) -> HashMap<SegmentId, u64> {
+        let mut out: HashMap<SegmentId, u64> = metas.iter().map(|m| (m.id(), 0)).collect();
+        let of: HashMap<String, SegmentId> = metas.iter().map(|m| (m.id().uuid_string(), m.id())).collect();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let name = e.file_name();
+            let head = name.as_encoded_bytes().get(..32).and_then(|h| std::str::from_utf8(h).ok());
+            let Some(id) = head.and_then(|h| of.get(h)) else { continue };
+            *out.entry(*id).or_default() += e.metadata().unwrap().len();
+        }
+        out
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("magpie-merge-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// `segment_bytes` gives each segment the sum of the files that its meta names (ANU-89 step 1): its six body
+    /// files and the delete file of its opstamp. It looks at them once, then knows them; a new delete opstamp is one
+    /// look more. It reads no folder: a file that the meta does not name (an older `.del`, a name that only starts
+    /// with the id) is not counted.
+    #[test]
+    fn segment_bytes_sums_the_files_that_each_meta_names_and_looks_once() {
+        let (_i, m) = metas(&[1, 1, 1]);
+        let d = scratch("bytes");
         let id = |k: usize| m[k].id().uuid_string();
-        let files = [(format!("{}.idx", id(0)), 100), (format!("{}.store", id(0)), 50), (format!("{}.123.del", id(0)), 3), (format!("{}.term", id(1)), 7), ("meta.json".to_string(), 9), (format!("{}x.pos", &id(1)[..31]), 11)];
+        let files = [(format!("{}.idx", id(0)), 100), (format!("{}.store", id(0)), 50), (format!("{}.123.del", id(0)), 3), (format!("{}.100.del", id(0)), 5), (format!("{}.term", id(1)), 7), ("meta.json".to_string(), 9), (format!("{}x.pos", &id(1)[..31]), 11)];
         for (name, len) in &files {
             std::fs::write(d.join(name), vec![0u8; *len]).unwrap();
         }
-        let before = crate::store::testing::COMMIT_TIMES[21].load(Relaxed);
-        let got = segment_bytes(d.clone(), 21)(&m.iter().collect::<Vec<_>>());
-        let reference = |k: usize| -> u64 { files.iter().filter(|(n, _)| n.starts_with(&id(k))).map(|(_, l)| *l as u64).sum() };
-        assert_eq!(got, (0..3).map(|k| (m[k].id(), reference(k))).collect::<HashMap<_, _>>());
-        assert_eq!((got[&m[0].id()], got[&m[1].id()], got[&m[2].id()]), (153, 7, 0));
-        // At least one read (the counter is of the whole process: other tests add to it).
-        assert!(crate::store::testing::COMMIT_TIMES[21].load(Relaxed) > before);
-        assert!(segment_bytes(d.clone(), 21)(&[]).is_empty());
+        let m0 = m[0].clone().with_delete_meta(1, 123);
+        let asked = [&m0, &m[1], &m[2]];
+        let looks = || crate::store::testing::COMMIT_TIMES[34].load(Relaxed);
+        let bytes = segment_bytes(d.clone(), 34);
+        let before = looks();
+        assert_eq!(bytes(&asked), HashMap::from([(m[0].id(), 153), (m[1].id(), 7), (m[2].id(), 0)]));
+        // 6 body files of each segment and the one delete file. (The counter is of the whole process: other tests can
+        // add to it, never take from it.)
+        let first = looks() - before;
+        assert!(first >= 19, "{first} files looked at");
+        assert_eq!(bytes(&asked), HashMap::from([(m[0].id(), 153), (m[1].id(), 7), (m[2].id(), 0)]));
+        // A new delete commit of segment 0: a new file, looked at once.
+        std::fs::write(d.join(format!("{}.124.del", id(0))), [0u8; 4]).unwrap();
+        let m0 = m[0].clone().with_delete_meta(1, 124);
+        assert_eq!(bytes(&[&m0, &m[1]]), HashMap::from([(m[0].id(), 154), (m[1].id(), 7)]));
+        assert!(bytes(&[]).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// On a real index with deletes and a merge, the kept sizes are the sizes that a read of the folder gives, and
+    /// the rule starts the same merges with either: the same candidates and the same questions about the room
+    /// (ANU-89 step 1).
+    #[test]
+    fn kept_sizes_are_the_sizes_in_the_folder_and_the_same_merges_start() {
+        use tantivy::schema::{STORED, STRING, TEXT};
+        use tantivy::{doc, IndexWriter, Term};
+        let d = scratch("same");
+        let mut b = Schema::builder();
+        let key = b.add_text_field("key", STRING);
+        let body = b.add_text_field("body", TEXT | STORED);
+        let at = b.add_i64_field("at", tantivy::schema::FAST);
+        let index = Index::create_in_dir(&d, b.build()).unwrap();
+        let mut w: IndexWriter = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+        for c in 0..12i64 {
+            for k in 0..(50 + 40 * c) {
+                w.add_document(doc!(key => format!("k{c}-{k}"), body => format!("words of document {k} in commit {c} {}", "pad ".repeat((k % 7) as usize)), at => c * 1_000 + k)).unwrap();
+            }
+            w.commit().unwrap();
+        }
+        let kept = segment_bytes(d.clone(), 34);
+        let folder: BytesOf = {
+            let d = d.clone();
+            Arc::new(move |ms: &[&SegmentMeta]| folder_bytes(&d, ms))
+        };
+        let same = |w: &mut IndexWriter, label: &str| {
+            w.garbage_collect_files().wait().unwrap();
+            let metas = index.searchable_segment_metas().unwrap();
+            let asked: Vec<&SegmentMeta> = metas.iter().collect();
+            assert_eq!(kept(&asked), folder(&asked), "{label}: the kept sizes and the folder");
+            // The rule with each: a room of half the bytes, so that some merges start and some do not.
+            let total: u64 = folder(&asked).values().sum();
+            let rule = |bytes: BytesOf, asks: Arc<Mutex<Vec<(u64, u64)>>>| {
+                let room: Room = Arc::new(move |running, wanted| {
+                    asks.lock().unwrap().push((running, wanted));
+                    running + wanted <= total / 2
+                });
+                CappedMerges::new(Cap::Docs(1_000_000), no_time(), committed_of(index.clone()), never()).with_room(bytes, room)
+            };
+            let (asks_a, asks_b) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+            let (a, b) = (rule(kept.clone(), asks_a.clone()), rule(folder.clone(), asks_b.clone()));
+            let (ca, cb) = (a.compute_merge_candidates(&metas), b.compute_merge_candidates(&metas));
+            let ids = |c: &[MergeCandidate]| c.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+            assert_eq!(ids(&ca), ids(&cb), "{label}: the same merges start");
+            assert_eq!(*asks_a.lock().unwrap(), *asks_b.lock().unwrap(), "{label}: the same questions about the room");
+            assert!(!asks_a.lock().unwrap().is_empty(), "{label}: the room was asked");
+            metas
+        };
+        let metas = same(&mut w, "12 segments");
+        assert!(metas.len() >= 12, "{} segments", metas.len());
+        // Deletes in some segments: a delete file each, then a later delete commit: a new opstamp, a new file.
+        for c in [1i64, 4, 7] {
+            for k in 0..10 {
+                w.delete_term(Term::from_field_text(key, &format!("k{c}-{k}")));
+            }
+        }
+        w.commit().unwrap();
+        same(&mut w, "with deletes");
+        for k in 10..20 {
+            w.delete_term(Term::from_field_text(key, &format!("k4-{k}")));
+        }
+        w.commit().unwrap();
+        let metas = same(&mut w, "a second delete commit");
+        assert!(metas.iter().any(|m| m.delete_opstamp().is_some()), "the test needs segments with deletes");
+        // A merge of four segments, one with deletes: a new segment, four gone.
+        let four: Vec<SegmentId> = metas.iter().take(4).map(|m| m.id()).collect();
+        w.merge(&four).wait().unwrap();
+        let metas = same(&mut w, "after a merge");
+        assert!(four.iter().all(|id| metas.iter().all(|m| m.id() != *id)), "the merged segments are gone");
+        drop(w);
         let _ = std::fs::remove_dir_all(&d);
     }
 

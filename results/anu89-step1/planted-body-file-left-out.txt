@@ -1,0 +1,5 @@
+thread 'merge::tests::kept_sizes_are_the_sizes_in_the_folder_and_the_same_merges_start' (33924093) panicked at crates/core/src/merge.rs:589:13:
+assertion `left == right` failed: 12 segments: the kept sizes and the folder
+  left: {Seg("a529443e"): 7561, Seg("02c00af7"): 8655, Seg("09d96430"): 9320, Seg("24a4b8ec"): 11605, Seg("9bd10e5f"): 7903, Seg("502d63b2"): 6936, Seg("0d7ecac7"): 6146, Seg("872e944f"): 3979, Seg("db3a98d3"): 4664, Seg("58771e2c"): 3344, Seg("4dda1cd3"): 10146, Seg("128a96c2"): 2663}
+ right: {Seg("9bd10e5f"): 13988, Seg("4dda1cd3"): 18405, Seg("0d7ecac7"): 10114, Seg("09d96430"): 16148, Seg("24a4b8ec"): 20558, Seg("872e944f"): 5797, Seg("db3a98d3"): 7900, Seg("02c00af7"): 16141, Seg("58771e2c"): 5891, Seg("128a96c2"): 3736, Seg("a529443e"): 12181, Seg("502d63b2"): 12263}
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 154 filtered out; finished in 0.72s

@@ -1,0 +1,5 @@
+thread 'merge::tests::segment_bytes_sums_the_files_that_each_meta_names_and_looks_once' (33960129) panicked at crates/core/src/merge.rs:555:9:
+assertion `left == right` failed
+  left: {Seg("d35dc33e"): 7, Seg("0258c465"): 153}
+ right: {Seg("d35dc33e"): 7, Seg("0258c465"): 154}
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 137 filtered out; finished in 0.86s
