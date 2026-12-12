@@ -22,7 +22,7 @@ use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::store::{column_text, testing};
 use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies, stored_fact};
-use crate::owners::{Counts, Texts, CALL_CACHE};
+use crate::owners::{with_texts, Counts, Texts, CALL_CACHE};
 use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
@@ -927,7 +927,13 @@ impl Store {
             for run in spans.chunk_by_mut(|a, b| key(a) == key(b)).filter(|r| r.len() > 1) {
                 let docs = run
                     .iter()
-                    .map(|x| texts.whole(s.segment_reader(x.1.segment_ord), x.1.doc_id, s.doc::<TantivyDocument>(x.1)?))
+                    .map(|(span, a)| {
+                        let d: TantivyDocument = s.doc(*a)?;
+                        Ok(match texts.pointed(s.segment_reader(a.segment_ord), a.doc_id)? {
+                            [false, false] => d,
+                            _ => with_texts(&self.fields, &d, [&span.input, &span.output]), // put together above
+                        })
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 let mut by: Vec<usize> = (0..run.len()).collect();
                 let mut ordered = Vec::with_capacity(run.len());
