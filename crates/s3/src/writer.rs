@@ -25,7 +25,11 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::{now_ms, plant, redact, Bucket, FileAt, Manifest, Moment, Res, Wire, MANIFEST_FORMAT};
 
-#[derive(Clone, Debug)]
+/// A check that `prepare` asks right before each claim (`WriterOptions::before_claim`), with the manifest that the
+/// claim would follow. `Err(reason)`: no claim; `prepare` returns an error that holds `reason`.
+pub type BeforeClaim = Arc<dyn Fn(&Manifest) -> Result<(), String> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct WriterOptions {
     /// At most one upload per this time. A longer time: fewer requests, and more lost when the disk is lost.
     pub upload_interval: Duration,
@@ -38,6 +42,16 @@ pub struct WriterOptions {
     pub gc_grace: Duration,
     /// How often the cleanup runs.
     pub gc_interval: Duration,
+    /// Asked in each round of `prepare`, after that round's download (if any) and right before the claim, with the
+    /// manifest that the claim would follow. `Err(reason)`: no claim, and `prepare` returns an error that holds
+    /// `reason`; no note is written and no manifest is made, a download of that round stays an unfinished download
+    /// (the next `prepare` on the folder fetches only what is new), and a folder that held the store is left as it
+    /// was. Not asked on a prefix with no manifest (nothing to claim). None: no check.
+    ///
+    /// For the decision of the start, asked again at the last moment: the lock of another system (etcd, a row of a
+    /// database), or `refuse_a_newer_epoch`. A download can take minutes, and another writer can take the store
+    /// meanwhile, or win the race to the claim; a `prepare` that loses the claim goes round again.
+    pub before_claim: Option<BeforeClaim>,
 }
 
 impl Default for WriterOptions {
@@ -48,8 +62,47 @@ impl Default for WriterOptions {
             take_over: false,
             gc_grace: Duration::from_secs(30 * 60),
             gc_interval: Duration::from_secs(10 * 60),
+            before_claim: None,
         }
     }
+}
+
+impl std::fmt::Debug for WriterOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        /// A function has no `Debug`: shown as `..`.
+        struct Elided;
+        impl std::fmt::Debug for Elided {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("..")
+            }
+        }
+        f.debug_struct("WriterOptions")
+            .field("upload_interval", &self.upload_interval)
+            .field("lease", &self.lease)
+            .field("take_over", &self.take_over)
+            .field("gc_grace", &self.gc_grace)
+            .field("gc_interval", &self.gc_interval)
+            .field("before_claim", &self.before_claim.as_ref().map(|_| Elided))
+            .finish()
+    }
+}
+
+/// A check for `WriterOptions::before_claim`: the decision of the start, asked again right before each claim. It
+/// notes the writer epoch of the first manifest it is asked about, and refuses a later manifest with a NEWER epoch:
+/// another writer took the store while this start downloaded, or won the race to the claim. The writer that held
+/// the store at the start keeps its epoch when it uploads or renews, so a start with `take_over` still takes the
+/// store from it. `magpie-server` passes one to every start of a writer.
+///
+/// It keeps the epoch of its first call: make a new one for each `prepare` (a clone of the options shares it).
+pub fn refuse_a_newer_epoch() -> BeforeClaim {
+    let first: Mutex<Option<u64>> = Mutex::new(None);
+    Arc::new(move |m: &Manifest| {
+        let seen = *first.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(m.writer_epoch);
+        if m.writer_epoch > seen {
+            return Err(format!("another writer took the store during this start: manifest {} has writer epoch {}, and this start saw epoch {seen} first", m.n, m.writer_epoch));
+        }
+        Ok(())
+    })
 }
 
 /// The small file in the store folder that says which bucket the folder belongs to.
@@ -341,11 +394,19 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
                 )
                 .into());
             }
-            match bucket.manifest(m.n.saturating_sub(1)) {
-                Ok(older) if plant("restore-older") => restore_locked(bucket, dir, &older)?,
-                _ => restore_locked(bucket, dir, &m)?,
-            }
+            // The manifest before this one is read for the planted bug only: a normal start sends no GET for it.
+            let older = if plant("restore-older") { bucket.manifest(m.n.saturating_sub(1)).ok() } else { None };
+            restore_locked(bucket, dir, older.as_ref().unwrap_or(&m))?;
             restored = Some(m.n);
+        }
+        // The caller's check, after this round's download and before anything of the claim (ANU-130). Refused: no
+        // note and no manifest; a download keeps its mark (the next start fetches only what is new), an own
+        // folder is as it was.
+        if let Some(check) = &opts.before_claim {
+            if let Err(why) = check(&m) {
+                let kept = if own { format!("{show} is as it was") } else { format!("{show} keeps the download, unfinished: the next start fetches only what is new") };
+                return Err(format!("{url}: the check before the claim refused manifest {} (writer epoch {}): {why}. Nothing was claimed; {kept}.", m.n, m.writer_epoch).into());
+            }
         }
         // Take the store: the same content, the next number. The note first: if this process stops right after
         // the manifest is made, the folder still knows that the manifest is its own.
@@ -1098,6 +1159,32 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         st.fence("fenced: another writer took it".into());
         assert_eq!(waiter.join().unwrap(), Err(NotInBucket::Fenced("fenced: another writer took it".into())));
+    }
+
+    /// `WriterOptions` keeps `Debug` (the server prints its arguments): the check shows as `Some(..)` or `None`.
+    #[test]
+    fn the_options_show_the_check_as_some_or_none() {
+        let none = format!("{:?}", WriterOptions::default());
+        assert!(none.contains("before_claim: None") && none.contains("take_over: false"), "{none}");
+        let some = format!("{:?}", WriterOptions { before_claim: Some(Arc::new(|_: &Manifest| Ok(()))), ..Default::default() });
+        assert!(some.contains("before_claim: Some(..)"), "{some}");
+    }
+
+    fn at_epoch(n: u64, writer_epoch: u64) -> Manifest {
+        Manifest { format: MANIFEST_FORMAT.into(), n, writer_epoch, writer_id: "w".into(), made_at_ms: 0, lease_ms: 0, wal_seq: 0, spans_meta: String::new(), traces_meta: String::new(), files: BTreeMap::new(), gc_grace_ms: 0 }
+    }
+
+    /// The check of the binary: the epoch of its first call is the decision of the start. The same epoch (the old
+    /// writer renewed or uploaded) passes; a newer one (another writer took the store) is refused with both epochs.
+    #[test]
+    fn the_epoch_check_refuses_only_a_newer_epoch_than_its_first() {
+        let check = refuse_a_newer_epoch();
+        assert_eq!(check(&at_epoch(7, 3)), Ok(()));
+        assert_eq!(check(&at_epoch(8, 3)), Ok(()), "a renewal of the writer of the start");
+        let e = check(&at_epoch(9, 4)).expect_err("a newer epoch");
+        assert!(e.contains("manifest 9") && e.contains("writer epoch 4") && e.contains("saw epoch 3 first"), "{e}");
+        // A new check knows nothing of the first one.
+        assert_eq!(refuse_a_newer_epoch()(&at_epoch(9, 4)), Ok(()));
     }
 
     #[test]

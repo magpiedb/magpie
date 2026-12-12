@@ -18,6 +18,9 @@
 //! NOT RUN without one (that is not a pass either). The script of a whole run on a real bucket:
 //! `scripts/s3-real-run.sh`.
 //!
+//! `S3_TEST_BEFORE_CLAIM=ok`: every `prepare` of this process that has no check of its own gets a check before the
+//! claim that says `Ok` (ANU-130); the run must pass as without it, and prints how often the check was asked.
+//!
 //! `S3_CRASH_KILLS=<n>` (default 20): how often `crash_loop` kills the writer. `S3_CRASH_RESULT=<file>`: where it
 //! writes its counts; `S3_COLD_RESULT=<file>`: where `cold_queries_count_requests` writes its counts (the files in
 //! `results/` are made this way).
@@ -1476,10 +1479,29 @@ fn store_opts() -> magpiedb::Options {
     magpiedb::Options { commit_interval: None, durability: magpiedb::Durability::Os, ..Default::default() }
 }
 
+/// How often the check that says `Ok` was asked: `S3_TEST_BEFORE_CLAIM=ok` gives it to every `prepare` of this
+/// process that has no check of its own. The tests of today must pass with it as with none (ANU-130).
+static OK_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+fn ok_check_on() -> bool {
+    std::env::var("S3_TEST_BEFORE_CLAIM").is_ok_and(|v| v == "ok")
+}
+
+/// `magpie_s3::prepare`, with the check that says `Ok` when `S3_TEST_BEFORE_CLAIM=ok`.
+fn prepare(b: &Arc<Bucket>, dir: &Path, mut opts: magpie_s3::WriterOptions) -> magpie_s3::Res<magpie_s3::Prepared> {
+    if opts.before_claim.is_none() && ok_check_on() {
+        opts.before_claim = Some(Arc::new(|_: &magpie_s3::Manifest| {
+            OK_CHECKS.fetch_add(1, Relaxed);
+            Ok(())
+        }));
+    }
+    magpie_s3::prepare(b, dir, opts)
+}
+
 /// A store of three traces in the bucket under `prefix`, written and uploaded by a writer of this process on `dir`.
 fn bucket_store(env: &Env, prefix: &str, dir: &Path) -> Res<magpie_s3::Manifest> {
     let b = env.bucket(prefix)?;
-    let p = magpie_s3::prepare(&b, dir, magpie_s3::WriterOptions { take_over: true, ..Default::default() }).map_err(s)?;
+    let p = prepare(&b, dir, magpie_s3::WriterOptions { take_over: true, ..Default::default() }).map_err(s)?;
     let st = magpiedb::Store::open(dir, store_opts()).map_err(s)?;
     let up = p.attach(&st).map_err(s)?;
     st.write((1..=3).map(|i| magpiedb::Span::new(&format!("door-{i}"), "r", "agent_run", i))).map_err(s)?;
@@ -1527,7 +1549,7 @@ fn prepare_changes_nothing_for_a_store_it_refuses(env: &Env) -> Res<Value> {
     ensure!(b.manifests().map_err(s)? == listed, "(a) the refused writer made a manifest");
     // The same folder and a prefix with no store: no note, no manifest.
     let b2 = env.bucket("door-a2")?;
-    let e = magpie_s3::prepare(&b2, &d, magpie_s3::WriterOptions::default()).err().ok_or("(a2) prepare took a store of a later build")?.to_string();
+    let e = prepare(&b2, &d, magpie_s3::WriterOptions::default()).err().ok_or("(a2) prepare took a store of a later build")?.to_string();
     ensure!(names_both(&e, r + 1, r), "(a2) the error does not name both versions: {e}");
     let changed = changes(&before, &tree(&d));
     ensure!(changed.is_empty(), "(a2) prepare changed the folder: {changed:?}");
@@ -1537,7 +1559,7 @@ fn prepare_changes_nothing_for_a_store_it_refuses(env: &Env) -> Res<Value> {
     ensure!(Command::new("cp").arg("-R").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v14-newer")).arg(&d).status().is_ok_and(|x| x.success()), "cp failed");
     let before = tree(&d);
     let b3 = env.bucket("door-a3")?;
-    let e = magpie_s3::prepare(&b3, &d, magpie_s3::WriterOptions::default()).err().ok_or("(a3) prepare took the newer fixture")?.to_string();
+    let e = prepare(&b3, &d, magpie_s3::WriterOptions::default()).err().ok_or("(a3) prepare took the newer fixture")?.to_string();
     ensure!(names_both(&e, u64::from(u32::MAX), r), "(a3) the error does not name both versions: {e}");
     let changed = changes(&before, &tree(&d));
     ensure!(changed.is_empty(), "(a3) prepare changed the newer fixture: {changed:?}");
@@ -1563,7 +1585,7 @@ fn prepare_changes_nothing_for_a_store_it_refuses(env: &Env) -> Res<Value> {
             let _ = later_manifest(&b, &m, r + 1);
         }));
     }
-    let res = magpie_s3::prepare(&b, &d, magpie_s3::WriterOptions { take_over: true, ..Default::default() });
+    let res = prepare(&b, &d, magpie_s3::WriterOptions { take_over: true, ..Default::default() });
     *magpie_s3::testing::BEFORE_CLAIM.lock().unwrap() = None;
     let e = res.err().ok_or("(c) prepare took the store after a later build made the next manifest")?.to_string();
     ensure!(names_both(&e, r + 1, r), "(c) the error does not name both versions: {e}");
@@ -1657,6 +1679,264 @@ fn a_restore_keeps_its_mark_until_the_store_is_whole(env: &Env) -> Res<Value> {
     ensure!(st.span_count() == 3, "the finished download has {} spans", st.span_count());
     st.close().map_err(s)?;
     Ok(json!({"steps": steps.len()}))
+}
+
+// ---------- a check right before the claim (ANU-130, docs/S3.md "A check right before the claim") ----------
+
+/// A check before the claim that refuses: no claim (the newest manifest keeps its number), the error holds the
+/// reason, the folder keeps the mark of an unfinished download and has no note. A second `prepare` with no check
+/// then downloads only what is new (its GETs counted with `wire`) and claims. On a folder that holds the store, a
+/// refused check leaves the folder as it was.
+fn a_refused_check_before_the_claim_keeps_the_download(env: &Env) -> Res<Value> {
+    let p = "claim-refused";
+    let mut w = Lib::start(env, env.endpoint.as_deref(), p, &env.dir("claim-refused-w"), quick())?;
+    for _ in 0..3 {
+        w.commit()?;
+    }
+    w.uploaded(3)?;
+    let b = env.bucket(p)?;
+    let listed = b.manifests().map_err(s)?;
+    let newest = listed.last().ok_or("no manifest")?.0;
+    let refuse: magpie_s3::BeforeClaim = Arc::new(|m: &magpie_s3::Manifest| Err(format!("refused by the test at manifest {}", m.n)));
+    let d = env.dir("claim-refused");
+    let e = prepare(&b, &d, magpie_s3::WriterOptions { before_claim: Some(refuse.clone()), ..quick() }).err().ok_or("a check that refuses: the start claimed the store")?.to_string();
+    ensure!(e.contains(&format!("refused by the test at manifest {newest}")), "the error does not hold the reason: {e}");
+    let after = b.manifests().map_err(s)?;
+    ensure!(after == listed, "a refused check made a manifest: {listed:?} before, {after:?} after");
+    ensure!(d.join("s3-restoring").exists(), "the refused start took the mark of its download away");
+    ensure!(!d.join("s3-writer.json").exists() && !d.join("store.json").exists(), "the refused start wrote a note ({}) or a record ({})", d.join("s3-writer.json").exists(), d.join("store.json").exists());
+    let opened = magpiedb::Store::open(&d, store_opts()).err().map(|e| e.to_string());
+    ensure!(opened.as_ref().is_some_and(|e| e.contains("did not finish")), "the refused download opened as a store: {opened:?}");
+    // New files in the bucket, then a start with no check.
+    for _ in 0..3 {
+        w.commit()?;
+    }
+    w.uploaded(6)?;
+    let (m2, _) = b.newest().map_err(s)?.ok_or("no manifest")?;
+    // What it must fetch: each file that is not in the folder with its size, and every delete file (never kept).
+    let fetch = m2.files.iter().filter(|(name, at)| name.ends_with(".del") || std::fs::metadata(d.join(name)).map_or(true, |md| md.len() != at.size)).count() as u64;
+    ensure!(fetch > 0 && fetch < m2.files.len() as u64, "the test needs old and new files: {fetch} of {} to fetch", m2.files.len());
+    let b2 = env.bucket(p)?; // a count of its own
+    let prepared = prepare(&b2, &d, quick()).map_err(s)?;
+    let gets = b2.wire().get.load(Relaxed);
+    // The newest manifest, the read-back of the start-up check (S08), and the files to fetch.
+    ensure!(gets == 2 + fetch, "the second start sent {gets} GETs; the newest manifest, the start-up check and {fetch} files are {}", 2 + fetch);
+    ensure!(prepared.restored == Some(m2.n) && !d.join("s3-restoring").exists(), "the second start did not finish the download: {:?}", prepared.restored);
+    let st = magpiedb::Store::open(&d, store_opts()).map_err(s)?;
+    let up = prepared.attach(&st).map_err(s)?;
+    let spans = st.span_count();
+    st.close().map_err(s)?;
+    up.finish().map_err(s)?;
+    ensure!(spans == 6, "the store of the second start has {spans} spans, not 6");
+    let Lib { store, up, .. } = w;
+    store.close().map_err(s)?;
+    let _ = up.finish(); // fenced by the second start
+    // A folder that holds the store: a refused check leaves it as it was, and the bucket too.
+    let (before, listed) = (tree(&d), b.manifests().map_err(s)?);
+    let e = prepare(&b, &d, magpie_s3::WriterOptions { before_claim: Some(refuse), ..quick() }).err().ok_or("a check that refuses: the start on its own folder claimed the store")?.to_string();
+    ensure!(e.contains("refused by the test at manifest"), "the error does not hold the reason: {e}");
+    let changed = changes(&before, &tree(&d));
+    ensure!(changed.is_empty(), "a refused check changed the folder that holds the store: {changed:?}");
+    ensure!(b.manifests().map_err(s)? == listed, "a refused check on its own folder made a manifest");
+    let again = prepare(&b, &d, quick()).map_err(s)?;
+    ensure!(again.restored.is_none(), "the next start on its own folder downloaded it again");
+    Ok(json!({"filesInManifest": m2.files.len(), "fetchedAfterTheRefusal": fetch, "gets": gets}))
+}
+
+/// Two `prepare` with `take_over` on two empty folders at once. The proxy holds both claims until both are sent
+/// (so both starts saw the same manifest, downloaded it and passed their checks), then lets them go together: one
+/// gets the number, the other goes round again. `check`: each start refuses a manifest whose writer epoch is not
+/// the first one it saw. Returns the writer epoch or the error of each start, the manifest before, the newest after.
+fn two_takeovers_at_once(env: &Env, p: &str, check: bool) -> Res<(Vec<Result<u64, String>>, magpie_s3::Manifest, magpie_s3::Manifest)> {
+    let m = bucket_store(env, p, &env.dir(&format!("{p}-0")))?;
+    let proxy = env.proxy()?;
+    let endpoint = proxy.endpoint();
+    let hold = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(Duration::from_secs(120))));
+    let (results, held) = std::thread::scope(|scope| {
+        let starts: Vec<_> = (1..=2)
+            .map(|i| {
+                let (endpoint, d) = (endpoint.clone(), env.dir(&format!("{p}-{i}")));
+                scope.spawn(move || -> Result<u64, String> {
+                    let before_claim = check.then(|| -> magpie_s3::BeforeClaim {
+                        let first = Mutex::new(None);
+                        Arc::new(move |m: &magpie_s3::Manifest| {
+                            let seen = *first.lock().unwrap().get_or_insert(m.writer_epoch);
+                            if m.writer_epoch == seen {
+                                return Ok(());
+                            }
+                            Err(format!("start {i}: manifest {} has writer epoch {}, not {seen}, the epoch this start saw first", m.n, m.writer_epoch))
+                        })
+                    });
+                    let b = env.bucket_at(p, Some(&endpoint))?;
+                    Ok(prepare(&b, &d, magpie_s3::WriterOptions { before_claim, ..quick() }).map_err(s)?.writer_epoch())
+                })
+            })
+            .collect();
+        let held = wait_for("both claims at the proxy", 60, || Ok(proxy.fired(hold) >= 2));
+        proxy.remove(hold);
+        (starts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("the start panicked".into()))).collect::<Vec<_>>(), held)
+    });
+    held.map_err(|e| format!("{e}: {results:?}"))?;
+    let (newest, _) = env.bucket(p)?.newest().map_err(s)?.ok_or("no manifest")?;
+    Ok((results, m, newest))
+}
+
+/// The race with no check: both starts claim, one after the other. The second takes the store from the first a
+/// moment after it started (a second takeover, for nothing).
+fn two_takeovers_at_once_with_no_check_before_the_claim(env: &Env) -> Res<Value> {
+    let (results, m, newest) = two_takeovers_at_once(env, "claim-race-none", false)?;
+    let mut epochs = results.iter().cloned().collect::<Result<Vec<u64>, String>>().map_err(|e| format!("a start failed: {e}"))?;
+    epochs.sort_unstable();
+    ensure!(epochs == [m.writer_epoch + 1, m.writer_epoch + 2], "writer epochs {epochs:?} after a manifest of epoch {}", m.writer_epoch);
+    ensure!((newest.n, newest.writer_epoch) == (m.n + 2, m.writer_epoch + 2), "the newest manifest is {} of epoch {}", newest.n, newest.writer_epoch);
+    Ok(json!({"epochs": epochs, "newest": newest.n}))
+}
+
+/// The race with the check: exactly one start claims; the other returns the reason, makes no manifest, and keeps
+/// its download for the next start.
+fn two_takeovers_at_once_with_the_check_before_the_claim(env: &Env) -> Res<Value> {
+    let p = "claim-race-check";
+    let (results, m, newest) = two_takeovers_at_once(env, p, true)?;
+    let won: Vec<u64> = results.iter().filter_map(|r| r.as_ref().ok().copied()).collect();
+    let lost: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    ensure!(won == [m.writer_epoch + 1] && lost.len() == 1, "exactly one start must claim (epoch {}): {results:?}", m.writer_epoch + 1);
+    ensure!(lost[0].contains(&format!("not {}, the epoch this start saw first", m.writer_epoch)), "the error does not hold the reason: {}", lost[0]);
+    ensure!((newest.n, newest.writer_epoch) == (m.n + 1, m.writer_epoch + 1), "the newest manifest is {} of epoch {}", newest.n, newest.writer_epoch);
+    let loser = results.iter().position(Result::is_err).unwrap_or(0) + 1;
+    ensure!(env.dir(&format!("{p}-{loser}")).join("s3-restoring").exists(), "the start that lost keeps no mark of its download");
+    Ok(json!({"epoch": won[0], "newest": newest.n}))
+}
+
+/// The check is asked after the download of its round: both `meta.json` and every file of the manifest are in the
+/// folder, with their bytes and sizes. Twice: right before the first claim, the writer uploads a new commit (new
+/// files), so the start loses the number, downloads what is new and asks again.
+fn the_check_before_the_claim_sees_the_whole_download(env: &Env) -> Res<Value> {
+    let p = "claim-whole";
+    let mut w = Lib::start(env, env.endpoint.as_deref(), p, &env.dir("claim-whole-w"), quick())?;
+    for _ in 0..3 {
+        w.commit()?;
+    }
+    w.uploaded(3)?;
+    let b = env.bucket(p)?;
+    let d = env.dir("claim-whole");
+    // Each ask: the manifest, and what of it was not in the folder.
+    let asked: Arc<Mutex<Vec<(u64, Vec<String>)>>> = Arc::default();
+    let check: magpie_s3::BeforeClaim = {
+        let (asked, d) = (asked.clone(), d.clone());
+        Arc::new(move |m: &magpie_s3::Manifest| {
+            let mut missing = Vec::new();
+            for (sub, meta) in [("", &m.spans_meta), ("traces", &m.traces_meta)] {
+                if std::fs::read_to_string(d.join(sub).join("meta.json")).ok().as_ref() != Some(meta) {
+                    missing.push(format!("{sub}/meta.json"));
+                }
+            }
+            missing.extend(m.files.iter().filter(|(name, at)| std::fs::metadata(d.join(name)).map_or(true, |md| md.len() != at.size)).map(|(name, _)| name.clone()));
+            asked.lock().unwrap().push((m.n, missing));
+            Ok(())
+        })
+    };
+    let w = Arc::new(Mutex::new(w));
+    {
+        let w = w.clone();
+        *magpie_s3::testing::BEFORE_CLAIM.lock().unwrap() = Some(Box::new(move || {
+            let mut w = w.lock().unwrap();
+            if let Err(e) = w.commit().and_then(|n| w.uploaded(n)) {
+                eprintln!("the commit before the claim failed: {e}");
+            }
+        }));
+    }
+    let res = prepare(&b, &d, magpie_s3::WriterOptions { before_claim: Some(check), ..quick() });
+    *magpie_s3::testing::BEFORE_CLAIM.lock().unwrap() = None;
+    let prepared = res.map_err(s)?;
+    let asked = asked.lock().unwrap().clone();
+    ensure!(asked.len() == 2 && asked[1].0 > asked[0].0, "the check must be asked in both rounds, the second with a newer manifest: {asked:?}");
+    ensure!(asked.iter().all(|(_, missing)| missing.is_empty()), "the check was asked before the download of its round was whole: {asked:?}");
+    ensure!(prepared.restored == Some(asked[1].0), "the start downloaded manifest {:?}, the check saw {}", prepared.restored, asked[1].0);
+    drop(prepared);
+    let Lib { store, up, .. } = Arc::try_unwrap(w).map_err(|_| "the writer is still shared")?.into_inner().map_err(s)?;
+    store.close().map_err(s)?;
+    let _ = up.finish(); // fenced by the start
+    Ok(json!({"asked": asked.iter().map(|a| a.0).collect::<Vec<_>>()}))
+}
+
+/// A check that says `Ok` changes nothing: on a prefix with no manifest it is not asked; on an empty folder it is
+/// asked once, after the download, and the start downloads and claims as with no check; on its own folder it is
+/// asked once, and the start claims with no download. (`S3_TEST_BEFORE_CLAIM=ok` runs every other test with it.)
+fn a_check_before_the_claim_that_says_ok_changes_nothing(env: &Env) -> Res<Value> {
+    let p = "claim-ok";
+    let asked = Arc::new(AtomicU64::new(0));
+    let ok = || -> magpie_s3::BeforeClaim {
+        let asked = asked.clone();
+        Arc::new(move |_: &magpie_s3::Manifest| {
+            asked.fetch_add(1, Relaxed);
+            Ok(())
+        })
+    };
+    let opts = || magpie_s3::WriterOptions { before_claim: Some(ok()), ..quick() };
+    let b = env.bucket(p)?;
+    let one = |dir: &Path, want_restored: bool, want_epoch: u64, spans: usize| -> Res<u64> {
+        let before = asked.load(Relaxed);
+        let prepared = prepare(&b, dir, opts()).map_err(s)?;
+        let restored = prepared.restored;
+        let epoch = prepared.writer_epoch();
+        let st = magpiedb::Store::open(dir, store_opts()).map_err(s)?;
+        let up = prepared.attach(&st).map_err(s)?;
+        st.write((0..spans).map(|i| magpiedb::Span::new(&format!("ok-{want_epoch}-{i}"), "r", "agent_run", i as i64))).map_err(s)?;
+        st.close().map_err(s)?;
+        up.finish().map_err(s)?;
+        ensure!(restored.is_some() == want_restored && epoch == want_epoch, "{}: restored {restored:?}, epoch {epoch}; expected a download {want_restored}, epoch {want_epoch}", dir.display());
+        Ok(asked.load(Relaxed) - before)
+    };
+    let first = one(&env.dir("claim-ok-1"), false, 1, 2)?;
+    ensure!(first == 0, "the check was asked {first} times on a prefix with no manifest");
+    let second = one(&env.dir("claim-ok-2"), true, 2, 3)?;
+    ensure!(second == 1, "the check was asked {second} times on an empty folder");
+    let third = one(&env.dir("claim-ok-2"), false, 3, 1)?;
+    ensure!(third == 1, "the check was asked {third} times on its own folder");
+    let (newest, _) = b.newest().map_err(s)?.ok_or("no manifest")?;
+    let st = magpiedb::Store::open(&env.dir("claim-ok-2"), magpiedb::Options { read_only: true, ..store_opts() }).map_err(s)?;
+    let spans = st.span_count();
+    ensure!(newest.writer_epoch == 3 && spans == 6, "the newest manifest has epoch {}, the store {spans} spans; expected 3 and 6", newest.writer_epoch);
+    Ok(json!({"asked": [first, second, third]}))
+}
+
+/// Two `magpie-server --s3-take-over` on two empty folders at once, through the proxy that holds both claims until
+/// both are sent. The binary passes `refuse_a_newer_epoch` to every start: exactly one server starts; the other
+/// says that another writer took the store during its start, and keeps its download for the next start.
+fn two_servers_take_over_at_once_with_the_check_before_the_claim(env: &Env) -> Res<Value> {
+    let p = "claim-race-servers";
+    let m = bucket_store(env, p, &env.dir(&format!("{p}-0")))?;
+    let proxy = env.proxy()?;
+    let endpoint = proxy.endpoint();
+    let hold = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(Duration::from_secs(120))));
+    let (results, held) = std::thread::scope(|scope| {
+        let starts: Vec<_> = (1..=2)
+            .map(|i| {
+                let endpoint = endpoint.clone();
+                scope.spawn(move || Srv::writer_at(env, Some(&endpoint), &format!("{p}-{i}"), p, &env.dir(&format!("{p}-{i}")), &["--s3-take-over"]))
+            })
+            .collect();
+        let held = wait_for("both claims at the proxy", 60, || Ok(proxy.fired(hold) >= 2));
+        proxy.remove(hold);
+        (starts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("the start panicked".into()))).collect::<Vec<Res<Srv>>>(), held)
+    });
+    let shown: Vec<String> = results.iter().map(|r| r.as_ref().map_or_else(|e| format!("refused: {e}"), |_| "started".into())).collect();
+    held.map_err(|e| format!("{e}: {shown:?}"))?;
+    ensure!(results.iter().filter(|r| r.is_ok()).count() == 1, "exactly one server must start: {shown:?}");
+    let loser = results.iter().position(Result::is_err).unwrap_or(0) + 1;
+    let e = results.iter().find_map(|r| r.as_ref().err()).cloned().unwrap_or_default();
+    ensure!(e.contains("another writer took the store during this start") && e.contains(&format!("saw epoch {} first", m.writer_epoch)), "the refusal does not say why: {e}");
+    ensure!(env.dir(&format!("{p}-{loser}")).join("s3-restoring").exists(), "the server that lost keeps no mark of its download");
+    let w = results.into_iter().find_map(Result::ok).ok_or("no server started")?;
+    let epoch = w.storage()?["writerEpoch"].as_u64();
+    ensure!(epoch == Some(m.writer_epoch + 1), "the server that started has writer epoch {epoch:?}, not {}", m.writer_epoch + 1);
+    pause(500);
+    let st = w.storage()?;
+    ensure!(st["fenced"].is_null(), "the server that started was fenced: {}", st["fenced"]);
+    let (newest, _) = env.bucket(p)?.newest().map_err(s)?.ok_or("no manifest")?;
+    ensure!(newest.writer_epoch == m.writer_epoch + 1, "the newest manifest has writer epoch {}, not {}", newest.writer_epoch, m.writer_epoch + 1);
+    w.stop()?;
+    Ok(json!({"epoch": m.writer_epoch + 1, "newest": newest.n}))
 }
 
 // ---------- faults of the S3 service (docs/S3.md section 6, F88) ----------
@@ -1814,7 +2094,7 @@ struct Lib {
 impl Lib {
     fn start(env: &Env, endpoint: Option<&str>, prefix: &str, dir: &Path, opts: magpie_s3::WriterOptions) -> Res<Lib> {
         let b = env.bucket_at(prefix, endpoint)?;
-        let prepared = magpie_s3::prepare(&b, dir, opts).map_err(s)?;
+        let prepared = prepare(&b, dir, opts).map_err(s)?;
         let store = magpiedb::Store::open(dir, store_opts()).map_err(s)?;
         let up = prepared.attach(&store).map_err(s)?;
         let status = up.status();
@@ -2322,7 +2602,7 @@ fn a_big_file_goes_up_in_parts(env: &Env) -> Res<Value> {
     let mb: usize = std::env::var("S3_LOAD_MB").ok().and_then(|v| v.parse().ok()).filter(|n| (16..=512).contains(n)).unwrap_or(32);
     let dir = env.dir("big");
     let b = env.bucket(p)?;
-    let prepared = magpie_s3::prepare(&b, &dir, quick()).map_err(s)?;
+    let prepared = prepare(&b, &dir, quick()).map_err(s)?;
     let store = magpiedb::Store::open(&dir, store_opts()).map_err(s)?;
     let up = prepared.attach(&store).map_err(s)?;
     let status = up.status();
@@ -2487,7 +2767,7 @@ fn a_fenced_writer_says_why_it_cannot_wait(env: &Env) -> Res<Value> {
     let a = w.commit()?;
     ensure!(w.up.wait_uploaded(Duration::from_secs(60 * scale())).map_err(s)?.wal_seq == a, "the first wait");
     // A second writer takes the store (as `--s3-take-over` does).
-    let other = magpie_s3::prepare(&direct, &env.dir("wait-fenced-2"), magpie_s3::WriterOptions { take_over: true, ..quick() }).map_err(s)?;
+    let other = prepare(&direct, &env.dir("wait-fenced-2"), magpie_s3::WriterOptions { take_over: true, ..quick() }).map_err(s)?;
     let b = w.commit()?;
     let r = w.up.wait_uploaded(Duration::from_secs(60 * scale()));
     let Err(NotInBucket::Fenced(why)) = &r else { return Err(format!("the wait of a writer whose store another writer took: {r:?}")) };
@@ -2658,6 +2938,12 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("restore_refuses_before_the_first_byte", restore_refuses_before_the_first_byte, Needs::Bucket),
     ("a_reader_keeps_its_manifest_and_says_why", a_reader_keeps_its_manifest_and_says_why, Needs::Bucket),
     ("a_restore_keeps_its_mark_until_the_store_is_whole", a_restore_keeps_its_mark_until_the_store_is_whole, Needs::Bucket),
+    ("a_refused_check_before_the_claim_keeps_the_download", a_refused_check_before_the_claim_keeps_the_download, Needs::Bucket),
+    ("the_check_before_the_claim_sees_the_whole_download", the_check_before_the_claim_sees_the_whole_download, Needs::Bucket),
+    ("a_check_before_the_claim_that_says_ok_changes_nothing", a_check_before_the_claim_that_says_ok_changes_nothing, Needs::Bucket),
+    ("two_takeovers_at_once_with_no_check_before_the_claim", two_takeovers_at_once_with_no_check_before_the_claim, Needs::Proxy),
+    ("two_takeovers_at_once_with_the_check_before_the_claim", two_takeovers_at_once_with_the_check_before_the_claim, Needs::Proxy),
+    ("two_servers_take_over_at_once_with_the_check_before_the_claim", two_servers_take_over_at_once_with_the_check_before_the_claim, Needs::Proxy),
     ("a_download_needs_the_folder", a_download_needs_the_folder, Needs::Bucket),
     ("a_backup_of_the_folder_of_a_writer", a_backup_of_the_folder_of_a_writer, Needs::Bucket),
     ("writer_and_reader_agree", writer_and_reader_agree, Needs::Bucket),
@@ -2758,10 +3044,13 @@ fn main() {
             }
         }
     }
+    if ok_check_on() {
+        println!("\nS3_TEST_BEFORE_CLAIM=ok: the check that says Ok was asked {} times", OK_CHECKS.load(Relaxed));
+    }
     let wire = wire_total();
     println!("\nrequests to the S3 service, each try counted (a killed server: up to the last look at its status): {} billed; {}", billed(&wire), json!(wire));
     if let Some(path) = std::env::var_os("S3_TEST_RESULT") {
-        let out = json!({"what": "crates/server/tests/s3.rs", "service": env.service(), "timeScale": scale(), "tests": results, "wire": wire, "billedRequests": billed(&wire),
+        let out = json!({"what": "crates/server/tests/s3.rs", "service": env.service(), "timeScale": scale(), "tests": results, "wire": wire, "billedRequests": billed(&wire), "okChecks": ok_check_on().then(|| OK_CHECKS.load(Relaxed)),
             "passed": tests.len() - failed.len() - not_run.len(), "failed": failed.len(), "notRun": not_run.len()});
         if let Err(e) = std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&out).unwrap_or_default())) {
             println!("cannot write the result file: {e}");

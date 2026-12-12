@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 pub use reader::{Reader, ReaderOptions, CACHE_NOTE};
 pub use redact::S3Failure;
 pub use wire::Wire;
-pub use writer::{prepare, restore, InBucket, NotInBucket, Prepared, Status, Uploader, WriterOptions};
+pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NotInBucket, Prepared, Status, Uploader, WriterOptions};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

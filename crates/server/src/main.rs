@@ -875,6 +875,9 @@ fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Resul
         let store = reader.store().map_err(|e| format!("cannot open the store in {url}: {e}"))?;
         return Ok((store, S3::Reader(reader)));
     }
+    // The decision of the start, asked again right before the claim (ANU-130): a start that sees another writer
+    // take the store during its download, or win the race to the claim, stops and keeps its download.
+    let writer = magpie_s3::WriterOptions { before_claim: Some(magpie_s3::refuse_a_newer_epoch()), ..writer };
     let prepared = magpie_s3::prepare(&bucket, dir, writer).map_err(|e| format!("cannot start as the writer of {url}: {e}"))?;
     if let Some(n) = prepared.restored {
         eprintln!("magpie-server: {} was empty: the store is downloaded from {url} (manifest {n})", dir.display());
