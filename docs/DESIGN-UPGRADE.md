@@ -1,6 +1,6 @@
 # Design: a store of an older format opens in a newer build, with no export and import (ANU-73, ANU-118). Version 3
 
-**Status: part A is BUILT (gate T 2026-12-02, F66; gates D and F 2026-12-03, F76, D250 to D255; see "Built" in each gate). Part B: gates L and R are built (2026-12-12, F135, F136), and gates N and C (2026-12-12, F143, F144: the command, the server, the packages); gates S and M are a design.** Part A below is the text of version 2.1 as it was written (design date 2026-12-02, base `00c2c58`); where the code differs, the "Built" notes say so. Part B is version 3 (2026-12-11, ANU-118, base `a585f1a0`): written again for the code of today, with its gates in build order. Every statement about the code names its file and function, read on the base commit of its part. Every time, size and memory number is **not measured**.
+**Status: part A is BUILT (gate T 2026-12-02, F66; gates D and F 2026-12-03, F76, D250 to D255; see "Built" in each gate). Part B: gates L and R are built (2026-12-12, F135, F136), and gates N and C (2026-12-12, F143, F144: the command, the server, the packages), and gates S and M with the 12 points of the last review (2026-12-13, F-U-1 to F-U-3, D-U-1 to D-U-15). Not built: the relink.** Part A below is the text of version 2.1 as it was written (design date 2026-12-02, base `00c2c58`); where the code differs, the "Built" notes say so. Part B is version 3 (2026-12-11, ANU-118, base `a585f1a0`): written again for the code of today, with its gates in build order. Every statement about the code names its file and function, read on the base commit of its part. Every time, size and memory number is **not measured**.
 
 **The document has two parts, with a hard line between them.**
 
@@ -341,7 +341,7 @@ Not designed here. On the backlog list (Anurag, 2026-12-02).
 
 # PART B. The upgrade in place (ANU-118). Version 3
 
-**A design; gates L and R are built (2026-12-12, F135, F136), the rest is not.** Version 3 (2026-12-11) is part B of version 2.1 brought to the code of today (`a585f1a0`, store format 14, release 0.1.0 published from `057a1bcc`, tag `v0.1.0`) and made buildable: the gates are in B12, in build order. Every statement about the code names its file and function, read on `a585f1a0`. Every time, size and memory number is **not measured**. The decisions are `D512` to `D525` in `docs/PLAN.md` (PROPOSED).
+**Built but the relink: gates L, R, N and C (2026-12-12), S and M (2026-12-13). The text below is the design as it was written; the "Built" notes say where the code differs.** Version 3 (2026-12-11) is part B of version 2.1 brought to the code of today (`a585f1a0`, store format 14, release 0.1.0 published from `057a1bcc`, tag `v0.1.0`) and made buildable: the gates are in B12, in build order. Every statement about the code names its file and function, read on `a585f1a0`. Every time, size and memory number is **not measured**. The decisions are `D512` to `D525` in `docs/PLAN.md` (PROPOSED).
 
 Part B of version 2.1: `git show a585f1a0:docs/DESIGN-UPGRADE.md`.
 
@@ -586,7 +586,7 @@ A kill does not test this order; a test that notes the steps does (as `magpie_s3
 - C1. Every document means what it meant. C2. A query gives over an old document the answer it would give if the new build had written it (a new field for new input: yes; a field that the writer computes for every span: no). C3. No analyzer changes. C4. No summary, sum or session row of existing data changes.
 - C5. In Tantivy's schema the change only adds fields at the end; no option of an old field changes; **a new field has no fieldnorms** (run, B0.3: with fieldnorms the first merge of an old and a new segment fails); **and a new number column is read with the optional call** (`column_opt`; run, B0.3: `u64()` is an error for a segment with no such column).
 - Built as: hard links into `gen-N+1` to every file that the two `meta.json` name (`CommitPoint::files`; a copy where a link fails, flushed: B4); new `meta.json` made from Tantivy's `IndexMeta` with the schema of the build and the payload of the new number; `.managed.json`; the tail. A source that is apart stays apart, and the open of Recover repairs it. Hard links are safe because a named file never changes (B0.2 fact 8): the old generation and the new one share bytes, and a merge of the new one writes new files.
-- Verify for a relink: the same sums as a rebuild (it reads every stored document; the cost is a walk, measured in gate M), or only the counts: decided by the number of gate M.
+- Verify for a relink: the same sums as a rebuild (it reads every stored document), or only the counts: decided when a relink is built.
 
 Losing the relink loses only the cheap way; a rebuild is a whole upgrade by itself. **The relink is NOT built in phase 2 (the review's point 10, accepted): the test format of gate N is a rebuild only. The relink stays here as an option for the first real format change that fits C1 to C5.** One more rule for that day: **never hard-link a file of the write log.** `Wal::open` truncates a file with the name of its next record (`new_file`) and appends to it: through a hard link that would change the source.
 
@@ -644,6 +644,14 @@ The example of the review of version 1: a trace with `café`; the old tokenizer 
 - **The restore of an older manifest with a newer build** (an empty folder, a bucket that the old build wrote): the download makes a store of the manifest's number in the root layout, and its record gets THAT number (`internals::write_record` gets the number as an argument; today it writes this build's). Then the local upgrade runs by the policy. No second way.
 - **Going back with a bucket** (B10): after a local `--undo` the folder is a store of the old number again, and the bucket holds manifests of the new number: the old build's `prepare` refuses the newest manifest at its door. The way back is a prefix with no store: the old build uploads the folder there. Deleting the new manifests in the bucket is not built: on the list.
 - **Tenants with S3:** not built in the server (`--s3` is for one store).
+
+**Built (gate S, 2026-12-13; F-U-2, D-U-11 to D-U-14).** Where the code differs from the text above:
+- **`prepare` never runs the upgrade.** It asks every question that needs no upgrade, changes nothing in the bucket and returns `NeedsUpgrade`; the caller (the server) upgrades the folder and calls `prepare` again. The design wanted the upgrade inside `prepare` with the writer lock held: then the server could not open its ports, say how far it is, or count the starts in one way for both kinds of store. The lock is free between the two calls, and that is safe: the second `prepare` asks every question again. So the test `auto_inside_prepare_uses_the_held_lock` does not exist.
+- **The first claim has the content of the OLDER manifest.** "Publish in the bucket" is then the first upload. A kill between the two leaves the older store in the bucket, whole, and the older readers follow the claim.
+- **An empty folder and `auto`:** the download is an older store, whose record has the older number, and the note has `download_of`: the writer whose manifest it is. After the upgrade the folder is taken only when the newest manifest is still by that writer and the folder holds its last write. Without that note a stop between the upgrade and the claim would leave a folder that belongs to nobody.
+- **A hole that the design did not see:** an upload that is longer than the lease let another writer take the store (the lease was renewed only between two uploads; also in 0.1.0). The first upload after an upgrade is the whole store. The lease is renewed while files go up now.
+- **The command on the folder of an S3 writer** is the right way and not refused (point 4 of the review): the upgrade is local, and the line says what the bucket still has and what comes next.
+- **The uploader after a relink** is not read: no relink is built.
 
 ## B10. Going back (downgrade)
 
@@ -766,10 +774,14 @@ In the normal build, format 14 to format 14: `upgrade::rebuild_same(path)` (a te
 
 ### Gate M. The measurements, and the long crash run
 
+- **Built (2026-12-13): F-U-3 has the numbers, F-U-1 the crash run (500 kills of two builds, 0 accepted writes lost).** The rebuild writes as a bulk load now, and its walk runs on several threads (D-U-4).
+
 - B13, on a quiet machine, by the main session. A new F section in `docs/FINDINGS.md`. `magpie-stress upgrade-crash` for 500 kills.
 - **Stop rule:** peak memory of a rebuild above the writer's own of a normal load of the same data (the upgrade must not need a bigger machine than the store). Peak disk above the room check of B15 (the check is then wrong: fix the factor first).
 
-## B13. What must be measured before a promise (all OPEN, all "not measured")
+## B13. What must be measured before a promise
+
+**Measured (gate M, F-U-3):** the time, the peak memory and the peak disk of a rebuild on four data sets, the window with no writes, undo and finalize. **Still open:** a relink (not built), a store with pieces, 1,000 small stores, what a real OpenTelemetry sender does in the window, a real S3.
 
 On the 10 M span store of the scale harness, and one store with pieces: a rebuild (the time of each state, spans per second, peak memory by `phys_footprint` and by a counting allocator, peak disk against the room check); a relink against the number of files; the walk of Verify alone; the first upload after a rebuild; the time a store takes no writes, and what an OpenTelemetry sender does in that time; how long a second build after a crash takes; the open of 1,000 small stores with the door of gate L. The only number today: 10 M spans were loaded at 96,373 to 111,075 spans per second (`docs/FINDINGS.md`, the line "Runs of the same binary differ here"): the write part of a rebuild alone is then 90 to 104 s by arithmetic. Not a result. A store of 1 B spans: not estimated.
 
@@ -888,11 +900,11 @@ One line each. No mechanism.
 - **Nothing of part B was run with Magpie's own folders:** a source opened with its own schema through `Pinned` and `Packed` with no `check_schema`; `Fields::new` on a schema of an older number (none exists with a record); a relinked store opened by `Store::open`; hard links through `IndexDir`. The probe of the added fields is plain Tantivy.
 - **`Index::validate_checksum` through `Packed`** (the checksum is of the logical bytes): not run.
 - **A delete of an empty list of ids as a record that does nothing** (B7): not read to the end, not run.
-- **What `Follow` does in a read-only store of the old build after `--finalize`** (B4): not read.
+- **What `Follow` does in a read-only store of the old build after `--finalize`** (B4): run in gate C: it keeps the data of before the upgrade and gives no error; the docs say to restart it.
 - **The uploader after a relink** (B9): whether a new writer id uploads every linked file again: not read.
-- **The cleanup (`gc`) of the S3 writer:** only its doc comment was read. **`crates/server/src/backup.rs`, `local.rs`, `tenants.rs`:** read in part (the opens, the failures). **The bindings (Node, Python):** not read.
-- **The factor 2 of the room check, and every time and memory number:** not measured.
-- **Linux:** every run was on this Mac (macOS, APFS).
+- **The cleanup (`gc`) of the S3 writer:** only its doc comment was read (gate S read it and tests it with an upgrade). **`crates/server/src/backup.rs`, `local.rs`, `tenants.rs`:** read in part (the opens, the failures). **The bindings (Node, Python):** not read.
+- **The factor 2 of the room check, and every time and memory number:** measured in gate M (F-U-3).
+- **Linux:** every run was on this Mac (macOS, APFS). (Gates S and M ran on Linux; gate M on xfs.)
 - **A power cut** for the order of publish: not made.
 
 ## Open questions for a review (version 2.1, part A)

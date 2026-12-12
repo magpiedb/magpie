@@ -10090,3 +10090,50 @@ The test now makes the limits of 4 CPUs on every machine (`testing::BULK_CORES`)
 **The price.** None that is clear: 5 loads each in turn on the laptop of F157 with a write log (`os`): `small` 5.80 s before (5.74 to 5.98) and 6.04 after (5.77 to 6.13), `real-wildchat` 6.00 (5.80 to 6.11) and 5.88 (5.56 to 6.16). Files: `results/load-steps-2026-12-13/log-limit.jsonl`.
 
 **Limits.** The memory of the process itself on 4 CPUs was not measured, only what the program asks for.
+
+## F-U-1. The upgrade in place, the last 12 points (ANU-118): what the person at the keyboard sees, and the test of each point
+
+**Status: BUILT and checked, 2026-12-13 (branch `t3/anu118-finish`). Counts, no times. The decisions: D-U-1 to D-U-10 and D-U-15.** The review of gate C left 12 points, found by reading. Each got a test that was seen to fail first (the planted bugs 1 to 18 of `results/planted-bugs-anu118-finish.jsonl` put each fault back: the test fails again). The tests of the server run the real binary with the test format 15 on copies of the stores that the code of 0.1.0 made (`testdata/stores/v14-*`).
+
+| Point of the review | What a person sees now | The test |
+|---|---|---|
+| 1. `--upgrade auto` opened its ports only after the upgrade, with no line in the log; a limit on the start killed it for ever | The ports are open at once. Every request gets 503 with `Retry-After` and "step 2 of 5 (copying the spans and scores), 41% of it done"; `/healthz`, gRPC, `doctor` and the health check of the image know it. The log has the start, a line every 30 s, the end. A stop leaves the store as it was. After 3 starts with no end no fourth one begins, and the log names the command. After a failed upgrade a person runs the command next to the server, and the server goes on by itself | `the_ports_are_open_while_the_store_is_upgraded`, `a_stop_in_the_middle_of_the_upgrade_of_a_server`, `an_upgrade_that_cannot_begin_stops_the_start`; core: `an_upgrade_says_how_far_it_is_and_stops_when_asked`, `an_upgrade_by_itself_that_never_ends_is_not_started_for_ever` |
+| 2. Tenants with `auto`: a stop right after the publish left the old copy | The next open of the tenant removes it | `the_old_files_of_a_killed_upgrade_of_a_tenant_go_at_its_next_open`; core: `any_writer_open_removes_the_old_files_of_an_upgrade_with_no_old_copy` |
+| 3. A command in a message had no quotes around a path with a space | Each command can be copied into a shell | `the_commands_of_the_messages_work_for_a_folder_with_a_space` (it runs the copied lines in `sh`) |
+| 4. `magpie-server upgrade` on the folder of an S3 writer | It works, and the line says that the bucket still has the old files and what to do next (gate S, D-U-14) | `upgrade_by_the_command_and_back` (`tests/s3/upgrade.rs`) |
+| 5. A panic in the upgrade of a tenant: 503 until a restart, and for every tenant that waited behind it | That tenant answers "failed" and the log names the command; the next tenant gets its turn | `a_panic_in_the_upgrade_of_a_tenant_is_a_failure_of_that_tenant` |
+| 6. Deletes that were not run were not in the log with `auto` | One line with their number and what to do | `a_delete_that_an_upgrade_by_itself_did_not_run_is_in_the_log` |
+| 7. `span_count` and `trace_count` of a read-only store stayed old | `Store::check_live`; Node and Python raise the error in both counts, as every other read does | core: `a_reader_of_a_moved_store_can_ask_before_it_counts` |
+| 8. `--max-open-tenants 1`: the others got a 503 with a wrong reason | The others work (D-U-8) | `an_upgrade_never_takes_the_last_place_of_the_open_tenants` |
+| 9. An upgrade as root left files that the server cannot open | The new files get the owner of the store; the docs say what a user who is not root must do | `the_files_of_an_upgrade_belong_to_the_owner_of_the_store` (run as root on Linux: it fails without the fix, with it a server of another user opens the store and takes a write; where the user is not root and has one group it prints SKIPPED) |
+| 10. Two messages could be untrue after a failed finalize | No undo is offered when the finalize removed a part, and "nothing was removed" is said only when it is so | `after_a_finalize_that_stopped_every_line_is_true`; core: `after_a_finalize_that_stopped_nothing_offers_an_undo` |
+| 11. A log sink and a step that changes queries | The upgrade is refused in its first step when the sink lacks a record of the log, so the copy never gets a record that the upgrade changed | core: `a_step_that_changes_queries_never_gives_the_sink_a_changed_record` |
+| 12. Docs: a 0.1.0 reader that stays open keeps the old data | `docs-site/operations/upgrade.mdx`, the READMEs of the server, Node and Python: restart every program that reads the store | a sentence, no test: 0.1.0 is published and cannot be changed |
+
+**The rebuild on several threads** (D-U-4): `a_rebuild_on_many_threads_gives_the_store_of_one_thread` compares the stores that 1 and 4 threads made with the source: every answer, and the export line by line, in its order, and the planted bugs "the walk loses the parts with an odd number of rows" and "the threads hold more memory than the limit" are caught.
+
+**The crash run** (two real builds: the older one writes and is killed, the new one upgrades and is killed or ends, every accepted write is looked for, the undo goes back): 500 kills, of them 250 with `--durability os`, 150 with `disk` (a full flush for each write), 100 with pieces. 0 acknowledged writes lost, 0 wrong stores, 500 of 500 undos gave the older build its store back, 143 kills were between the two commits of a commit, 10 after the record named the new files. Files: `results/stress-upgrade-crash-anu118-finish-two-builds-{os,disk,pieces-os}.json`. (The first run of the 500 kills lost nothing too, but said `pass: false`: the tool counted no kill between the two commits, because its counter could not read a store of the older format. The counter is fixed, and the run was made again.)
+
+**Limits.**
+- Every real upgrade here is from 14 to the test format 15: no published format needs one yet.
+- No reads while a server upgrades its store (D-U-1).
+- A failed tenant is tried again at the next start of the server, or when a person runs the command, not by itself.
+- An upgrade that was stopped begins again from zero.
+
+## F-U-2. The upgrade in place of a store in a bucket (ANU-118, gate S): the writer first, then the readers; 300 kills, 0 wrong stores
+
+**Status: BUILT and checked on MinIO (Linux arm64), 2026-12-13. Not run on Amazon S3. Counts, no times. The decisions: D-U-11 to D-U-14.** Every test has a real server of the normal build (format 14) on the old side and a server with the test format 15 on the new side: `crates/server/tests/s3/upgrade.rs`.
+
+| What | Result |
+|---|---|
+| `upgrade_of_a_writer_and_its_readers` | The new writer with `--upgrade auto` upgrades its folder. The bucket does not change until then (every object compared). The older reader answers all the time, then keeps the older store and says `refused`. A new reader that starts too early stops with "Upgrade the writer first". With `Never`, the writer stops and changes nothing, here or in the bucket |
+| `upgrade_of_an_empty_folder` | A new machine: the older store is downloaded, upgraded, uploaded. With `Never`, nothing is downloaded and no probe is written |
+| `upgrade_by_the_command_and_back` | `magpie-server upgrade` on the folder of the writer, then the server; `--undo`, and the older server on a new prefix |
+| `upgrade_while_another_writer_takes_the_bucket` | The upgraded folder is refused, and nothing is uploaded |
+| `upgrade_and_a_lost_answer` | The answer of the first manifest after the upgrade is lost (a proxy): one manifest, the same store |
+| `upgrade_killed_after_each_step` | 34 kills, one after each step of the upgrade, for a folder with the store and for an empty folder. The bucket is unchanged after each, and the next start of the new server goes on. Before the store moves the way back is free: 12 starts of the OLDER server after such a kill, and it is the writer again |
+| `upgrade_killed_at_any_moment`, 300 kills | 47 before the store was in the folder, 41 in the upgrade, 60 between the switch to the new files and the claim, 66 between the claim and the first upload, 86 after it. An older reader asked the whole time: 698,267 answers, all right. 0 wrong stores. `results/anu118-finish/s3-kills.json` |
+
+**A hole that was there before.** The lease of a writer was renewed only when nothing was uploaded. An upload that was longer than the lease let another writer take the store from one that works (seen: `a_long_upload_keeps_the_lease` fails on the code before, with a slow proxy). The first upload after an upgrade is the whole store, so this would have been a normal case. Now the lease is renewed while the files go up. Release 0.1.0 has the hole.
+
+**Limits.** MinIO only. The sizes were small (the largest upload took some seconds). Tenants have no bucket (`--s3` is for one store). Nothing deletes the manifests of the new format when a person goes back: a new prefix is the way (D-U-14).

@@ -46,6 +46,9 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 - `magpie-server upgrade` (`src/upgrade.rs`) follows `backup.rs`: the folder, not the API; no key. Stdout is one JSON object. Stderr starts with ONE plain line: what happened and what to do now, with the command to copy. Keep that rule for every new answer: a person reads it at night.
 - A real upgrade needs a store of an older format: `tests/upgrade.rs` runs those tests only in the build with `--features magpiedb/test-next-format` (its own target folder), on copies of `testdata/stores/v14-*`. In the normal build they print SKIPPED: that is not a pass.
 - Tenants never upgrade inside `Tenants::get` (it holds the lock of all tenants while a store opens): `Tenants` keeps `opts.upgrade` at `Never`, and `--upgrade auto` starts the upgrade on a thread of its own, one at a time (`needs_upgrade`). The three answers are fixed texts (`NEEDS_UPGRADE`, `UPGRADING`, `UPGRADE_FAILED`): no path, no number.
+- One store, and the writer of a bucket, with `--upgrade auto` (D-U-1, `src/upgrading.rs`): the ports open BEFORE the upgrade and a small desk answers every request with 503 until the server takes the same sockets over. A new route, port or flag of the server needs nothing there. Its texts start with `UPGRADE: ` (`WORD`); `/healthz` leaves the word out. Change together: `dist/healthcheck.sh` and `doctor.rs` read the line "the store is being upgraded".
+- An error in a line for a person goes through `upgrading::why` (no "io:", one full stop), and a command through `magpiedb::upgrade::command` or `tenants::command` (quotes).
+- With `--s3`: `magpie_s3::prepare` gives `NeedsUpgrade`, `main.rs` upgrades the folder and calls `prepare` again (D-U-11).
 - `magpie-server --read-only` is for `--s3` only (also in 0.1.0): no server reads a local store while another process upgrades it.
 
 ## Routes and answers
