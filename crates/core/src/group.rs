@@ -124,8 +124,8 @@ pub(crate) fn aggregate(st: &Store, q: &AggregateQuery) -> Result<Vec<GroupRow>>
             let rows = RollupSum { time, by: by.clone(), metrics: metrics.to_vec() };
             let mut runs = st.run(&ts, &*st.rollup_query(filter, plan.hours)?, &rows, true)?;
             for (from, to) in plan.edges {
-                let edge = Filter { from: Some(from), to: Some(to), ..filter.clone() };
-                runs.extend(st.run(&s, &*st.build(&edge)?, &sum, true)?);
+                let any_time = Filter { from: None, to: None, ..filter.clone() };
+                runs.extend(st.run(&s, &*crate::edge::within(st.build(&any_time)?, from, to), &sum, true)?);
             }
             runs
         }
