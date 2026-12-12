@@ -140,7 +140,7 @@ pub struct Options {
     /// holds all that the store has in memory during the load, its queue and its caches too, but not the files that
     /// the system maps. While a load runs, a write is in a commit after 10 seconds at the latest (not after
     /// `commit_interval`, which holds again at the first pause), or after 1 GB of text, and the merges wait for its end.
-    /// None: a quarter of the memory of the machine (or of the limit of its container), at most 4 GiB, and at most 8
+    /// None: a quarter of the memory of the machine (or of the limit of its container), at most 2 GiB, and at most 8
     /// times `max_queued_bytes` and `writer_heap_bytes` together. 0, or less than about 1.2 GB with the other
     /// options as they are, or fewer than 4 CPUs, or `pieces`: one thread, always. The threads live only while a
     /// load runs (`internals::store_threads` does not count them).
@@ -2309,6 +2309,9 @@ struct Writer {
     holding: bool,
     /// The merges of a load that ended run, and this store's readers have not followed them yet (`follow_merges`).
     joining: bool,
+    /// From this moment on a commit with no load running joins what a load left (`Writer::join`): some time after the
+    /// load, or after the open. None: done.
+    join_at: Option<Instant>,
     /// Spans applied since the last commit (`testing::COMMIT_TIMES`, ANU-89 step 4).
     applied_spans: u64,
     /// The number the next new trace gets.
@@ -3773,7 +3776,8 @@ impl Writer {
 
     /// A commit of the writer thread. `pause`: no write came for the time of the commit timer. A load ends at a pause,
     /// and when little came since the last commit. Its merges wait on until the store is calm (`end_load`), so a `close`
-    /// right after the load waits for none of them, or until the next commit, when the writes go on in small parts.
+    /// right after the load waits for none of them, or until the next commit, when the writes go on in small parts (and
+    /// `join_at`).
     fn commit_now(&mut self, pause: bool) -> Result<u64> {
         if self.holding && !self.bulk.on() {
             self.hold_merges(false);
@@ -3781,7 +3785,15 @@ impl Writer {
         let ends = pause || self.bulk.limits.is_some_and(|l| self.uncommitted_held < l.start_bytes);
         let res = self.commit();
         if ends {
+            if self.holding {
+                self.join_at = Some(Instant::now() + crate::bulk::CALM);
+            }
             self.bulk.end();
+        }
+        // A store that never gets calm joins the groups too: at the first commit some time after the load, or after the
+        // open (the load can be of the process before).
+        if res.is_ok() && !self.holding && !self.bulk.on() && self.join_at.is_some_and(|t| Instant::now() >= t) {
+            self.join();
         }
         res
     }
@@ -3791,13 +3803,17 @@ impl Writer {
     fn end_load(&mut self) {
         self.hold_merges(false);
         self.bulk.end();
-        for ids in self.span_rule.now() {
-            drop(self.index.merge(&ids));
-            self.joining = true;
-        }
-        for ids in self.trace_rule.join() {
-            drop(self.traces.merge(&ids));
-            self.joining = true;
+        self.join();
+    }
+
+    /// The merges after a load (`CappedMerges::join`), in the background.
+    fn join(&mut self) {
+        self.join_at = None;
+        for (index, rule) in [(&mut self.index, &self.span_rule), (&mut self.traces, &self.trace_rule)] {
+            for ids in rule.join() {
+                drop(index.merge(&ids));
+                self.joining = true;
+            }
         }
     }
 
@@ -5461,10 +5477,9 @@ impl Store {
                 Some(limits) => Some(limits),
                 None => crate::bulk::limits(&opts, std::thread::available_parallelism().map_or(1, |n| n.get()), waiting).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l }),
             };
-            // The replay of the log has no queue of callers, but every record of the log in memory.
-            let waiting = wal.lock().unwrap().bytes();
+            // The replay of the log has no queue of callers: what waits there is the log itself (`bulk::limits`).
             let mut w = Writer {
-                bulk: Bulk::new(load_limits(usize::try_from(waiting + waiting / 2).unwrap_or(usize::MAX)), &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
+                bulk: Bulk::new(load_limits(0), &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
                 index: spans,
                 traces,
                 fields,
@@ -5499,6 +5514,7 @@ impl Store {
                 last_op: Instant::now(),
                 holding: false,
                 joining: false,
+                join_at: Some(Instant::now() + crate::bulk::CALM),
                 applied_spans: 0,
                 next_num: next_trace_num(&treader.searcher())?,
                 rows: HashMap::new(),

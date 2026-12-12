@@ -517,7 +517,8 @@ mod tests {
                 s
             })
             .collect();
-        let (st, dir) = store("columns-many", Options { writer_heap_bytes: 1 << 30, ..Default::default() }, many)?;
+        // One segment: no bulk load (bulk.rs), which makes one per group.
+        let (st, dir) = store("columns-many", Options { writer_heap_bytes: 1 << 30, load_memory_bytes: Some(0), ..Default::default() }, many)?;
         let (checked, _, blocks) = check_columns(&st)?;
         eprintln!("400,000 spans: {checked} columns checked, an optional index of {blocks} blocks");
         assert!(blocks >= 4, "the longest optional index has {blocks} blocks: the test does not cover a long one");

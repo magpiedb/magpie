@@ -54,6 +54,20 @@ const sum = (list) => ({ n: list.length, p50: pct(list, 50), p95: pct(list, 95),
 const bad = {}
 const note = (r, list) => { if (r.status === 200) list.push(r.ms); else bad[r.status] = (bad[r.status] ?? 0) + 1 }
 
+// The seconds of CPU of each kind of thread (Linux), and of the whole process (threads that ended too).
+const cpu = () => {
+  const of = {}
+  const seconds = (f) => { const rest = f.slice(f.lastIndexOf(')') + 2).split(' '); return (+rest[11] + +rest[12]) / 100 }
+  try {
+    for (const t of readdirSync(`/proc/${server.pid}/task`)) {
+      const f = readFileSync(`/proc/${server.pid}/task/${t}/stat`, 'utf8'), s = seconds(f)
+      const name = f.slice(f.indexOf('(') + 1, f.lastIndexOf(')'))
+      of[name] = { threads: (of[name]?.threads ?? 0) + 1, s: (of[name]?.s ?? 0) + s, most: Math.max(of[name]?.most ?? 0, s) }
+    }
+    of.all = { threads: 0, s: seconds(readFileSync(`/proc/${server.pid}/stat`, 'utf8')), most: 0 }
+  } catch {}
+  return of
+}
 const writes = [], asked = Object.fromEntries(queries.map(([n]) => [n, []])), jobs = []
 const start = performance.now()
 for (let i = 0; i < bodies.length; i++) {
@@ -66,20 +80,8 @@ for (let i = 0; i < bodies.length; i++) {
   }
 }
 await Promise.all(jobs)
-// The seconds of CPU of each kind of thread (Linux): which one is the limit at full speed?
-const cpu = () => {
-  const of = {}
-  try {
-    for (const t of readdirSync(`/proc/${server.pid}/task`)) {
-      const f = readFileSync(`/proc/${server.pid}/task/${t}/stat`, 'utf8'), rest = f.slice(f.lastIndexOf(')') + 2).split(' ')
-      const name = f.slice(f.indexOf('(') + 1, f.lastIndexOf(')')), s = (+rest[11] + +rest[12]) / 100
-      of[name] = { threads: (of[name]?.threads ?? 0) + 1, s: (of[name]?.s ?? 0) + s, most: Math.max(of[name]?.most ?? 0, s) }
-    }
-  } catch {}
-  return of
-}
-const before = cpu()
-// Part 2.
+const before = cpu() // after part 1: the CPU of the whole fixed rate, with its queries
+// Part 2: which thread is the limit at full speed?
 const fast = [], until = performance.now() + 30000
 const again = Array.from({ length: 2000 }, request)
 let at = 0, sent = 0
@@ -99,6 +101,6 @@ server.removeAllListeners('exit')
 const gone = new Promise((r) => server.on('exit', r))
 server.kill('SIGTERM')
 const code = await gone
-console.log(JSON.stringify({ label, write_ms: sum(writes), query_ms: Object.fromEntries(Object.entries(asked).map(([k, v]) => [k, sum(v)])), full_speed: { requests_per_s: +(fast.length / 30).toFixed(1), spans_per_s: Math.round(fast.length * 20 / 30), mb_per_s: +(fast.length * again.reduce((n, b) => n + b.length, 0) / again.length / 30e6).toFixed(1), ms: sum(fast), threads }, not_200: bad, peak_rss_bytes: rss, exit: code }))
+console.log(JSON.stringify({ label, fixed_rate_cpu_s: before.all?.s ?? null, write_ms: sum(writes), query_ms: Object.fromEntries(Object.entries(asked).map(([k, v]) => [k, sum(v)])), full_speed: { requests_per_s: +(fast.length / 30).toFixed(1), spans_per_s: Math.round(fast.length * 20 / 30), mb_per_s: +(fast.length * again.reduce((n, b) => n + b.length, 0) / again.length / 30e6).toFixed(1), ms: sum(fast), threads }, not_200: bad, peak_rss_bytes: rss, exit: code }))
 rmSync(dir, { recursive: true, force: true })
 process.exit(0)

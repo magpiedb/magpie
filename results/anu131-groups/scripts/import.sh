@@ -1,7 +1,7 @@
 #!/bin/bash
 # `magpie-server import` of main and of the new build: into an empty store, the same file again (a second load into a full
 # store: every span replaces a stored one), and one half of the lines after the other half (most spans join a stored trace).
-# The exports must be the same, line by line. usage: import.sh <set>; needs $B/main-server and $B/groups-server.
+# The exports must be the same, line by line. usage: import.sh <set>; needs $B/main2-server (main, f86b899b) and $B/groups-server.
 . "$(dirname "$0")/lib.sh"
 SET=$1 I=$W/import; mkdir -p "$I"
 PORT=43190
@@ -38,7 +38,7 @@ P
   awk -v a="$I/$SET.odd" -v b="$I/$SET.even" 'NR % 2 {print > a; next} {print > b}' "$I/$SET.ndjson"; }
 echo "{\"digest\": \"the export itself\", \"set\": \"$SET\", \"lines_and_hash\": \"$(digest "$I/$SET.ndjson")\"}" >> "$O/import.jsonl"
 for r in 1 2 3; do
-  for k in "main main-server --memory-mb 1024" "groups groups-server" "groups1024 groups-server --memory-mb 1024" "groups256 groups-server --memory-mb 256" "main256 main-server --memory-mb 256"; do
+  for k in "main main2-server --memory-mb 1024" "groups groups-server" "groups1024 groups-server --memory-mb 1024" "groups256 groups-server --memory-mb 256" "main256 main2-server --memory-mb 256"; do
     set -- $k; n=$1 bin=$2; shift 2
     case $n in *256) [ $r = 1 ] || continue ;; esac   # once, for the table of the docs
     run "import$r-$SET-$n-empty" $bin "$I/$n" "$I/$SET.ndjson" "$@"

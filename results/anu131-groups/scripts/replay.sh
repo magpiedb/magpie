@@ -1,10 +1,10 @@
 #!/bin/bash
 # The open after a hard stop in the middle of a load with the write log on: SIGKILL after <seconds> of the load of <set>, then
-# the time until a server on the store answers. usage: replay.sh <set> <seconds for main> <seconds for the new build> ...
+# the time until a server on the store answers. usage: replay.sh <set> <seconds for main2> <seconds for the new build> ...
 . "$(dirname "$0")/lib.sh"
 set=$1; shift
 while [ $# -gt 0 ]; do
-  for bin in main groups; do
+  for bin in main2 groups; do
     after=$1; shift
     s=$W/replay-$bin; rm -rf "$s"; cat "$D/$set/spans.ndjson" > /dev/null; quiet
     MAGPIE_DURABILITY=disk "$B/$bin" ingest "$D/$set" "$s" $V > /dev/null 2>&1 & pid=$!

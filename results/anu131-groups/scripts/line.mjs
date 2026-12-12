@@ -15,9 +15,11 @@ const moment = (name) => {
   const times = (p) => Object.fromEntries(queries.map(([k, v]) => [k, at(v.warm_ms ?? [], p)]));
   return { W: bytes('folder_file_bytes'), A: bytes('folder_allocated_bytes'), L: bytes('published_file_bytes'), q_ok: queries.filter(([, v]) => v.ok === true || v.status === 'ok').length, q_n: queries.length, p50_ms: times(0.5), p99_ms: times(0.99), best_ms: times(0.001) };
 };
+const merge = read(`${store}.merge.json`), merged = moment('merged');
+if (merged) merged.L = merge?.published_file_bytes ?? null; // the files that the store names after the merges
 console.log(JSON.stringify({
   label, bin, set, durability, knobs, rc: Number(rc), seconds: i.ingest_seconds ?? null, spans: i.spans ?? null, commits: i.commits ?? null, segments: i.segments ?? null,
   groups: i.bulk_load ?? null, peak_anon_bytes: mem[0] ?? null, peak_file_bytes: mem[1] ?? null, peak_rss_bytes: i.peak_rss_bytes ?? null,
   user_s: num(/User time \(seconds\): ([\d.]+)/), sys_s: num(/System time \(seconds\): ([\d.]+)/),
-  load: moment('load'), merge: read(`${store}.merge.json`), merged: moment('merged'), ended: new Date().toISOString(),
+  load: moment('load'), merge, merged, ended: new Date().toISOString(),
 }));

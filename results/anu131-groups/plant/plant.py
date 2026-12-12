@@ -8,7 +8,7 @@ the bugs). CARGO_TARGET_DIR is the caller's."""
 import json, os, signal, subprocess, sys, time
 
 BULK, STORE, IMPORT, ORDERED = "crates/core/src/bulk.rs", "crates/core/src/store.rs", "crates/server/src/import.rs", "crates/server/src/import/ordered.rs"
-EDGE = "crates/core/src/edge.rs"
+EDGE, MERGE = "crates/core/src/edge.rs", "crates/core/src/merge.rs"
 core = lambda test: ["-p", "magpiedb", "--test", "bulk", "--", test]
 memory = ["-p", "magpiedb", "--test", "load_memory"]
 server = lambda test: ["-p", "magpie-server", "--test", "import", "--", test]
@@ -33,7 +33,9 @@ PLANTS = [
     ("delete-trace-forgets-the-group", "the delete of a trace leaves its spans in the group that is collected", STORE,
      "let ids = waiting.into_iter().flat_map(|p| p.facts.iter()).map(|x| x.span_id.as_str());", "let ids = waiting.into_iter().flat_map(|p| p.facts.iter()).map(|x| x.span_id.as_str()).take(0);", core(ORDER)),
     ("commit-does-not-wait", "a commit of the spans does not wait for the groups: it names their number and not their segments", STORE,
-     "        if !traces_only {\n            self.bulk.settle(&self.index)?;", "        if !traces_only {", core("a_hard_stop_in_the_middle_of_groups")),
+     "            self.bulk.settle(&self.index)?;\n            let prepared", "            let prepared", core("a_hard_stop_in_the_middle_of_groups")),
+    ("a-group-runs-between-the-two-commits", "a group of a load still writes its segment when the first half of the commit is out (D549)", STORE,
+     "            self.bulk.settle(&self.index)?;\n            let prepared", "            let prepared", ["-p", "magpiedb", "--test", "backup", "--", "the_span_segments_of_a_commit_are_written_before_its_first_half"]),
     ("split-loses-a-document", "a document is lost where a worker ends a segment in the middle of a group", BULK,
      "            if w.mem_usage() >= heap {\n                break;", "            if w.mem_usage() >= heap {\n                docs.next();\n                break;", core("a_group_larger_than_the_heap_of_a_worker")),
     ("error-of-a-group-is-dropped", "a group that could not be written is no error", BULK,
@@ -47,7 +49,7 @@ PLANTS = [
     ("small-commits-never-merge", "after a load, a store that goes on with small commits never merges", STORE,
      "        if self.holding && !self.bulk.on() {", "        if false && self.holding && !self.bulk.on() {", core("a_small_last_commit_of_a_load_starts_no_merge")),
     ("readers-stay-behind", "the readers of the store stay on the small segments after the merges", STORE,
-     "        if now != self.reader.searcher()", "        if false && now != self.reader.searcher()", core("the_merges_of_a_load_start_after_it")),
+     "            if now != reader.searcher()", "            if false && now != reader.searcher()", core("the_merges_of_a_load_start_after_it")),
     ("timer-waits-for-a-pause-only", "under writes that never pause, a load commits only at its limit of text", STORE,
      "Some((self.last_op + every).min(since + every.max(Duration::from_millis(l.max_wait_ms))))", "Some(self.last_op + every).filter(|_| since <= self.last_op)", core("the_timer_of_a_load_waits_for_a_pause_and_not_longer_than_its_limit")),
     ("no-commit-at-the-limit-of-text", "a load never commits by itself", STORE,
@@ -57,11 +59,15 @@ PLANTS = [
     ("no-limit-of-memory", "a group ends by its text only, not by the memory of its documents", BULK,
      "        held_bytes: held.min(2 * GROUP_TEXT),", "        held_bytes: usize::MAX,", memory),
     ("no-wait-for-the-workers", "the writer thread gives groups to the workers without an end", BULK,
-     "        while *running + slots > all {", "        while false {", memory),
+     "        while *running + slots > all {", "        while false {", core("groups_that_do_not_fill_the_heap_of_a_worker")),
     ("a-huge-text-counts-as-one-group", "a group of one huge text takes one slot of the budget, whatever it holds", BULK,
      "let slots = (held / one + usize::from(held % one >= one / 2)).clamp(1, all);", "let slots = 1.min(held / one + all);", memory),
-    ("summaries-stay-in-parts", "the few segments of trace summaries that a load leaves are joined by the normal rule only, which waits for 8", STORE,
-     "for ids in self.trace_rule.join() {", "for ids in self.trace_rule.now() {", core("the_trace_summaries_of_a_load_become_one_segment")),
+    ("summaries-stay-in-parts", "the few segments that a load leaves are joined by the normal rule only, which waits for 8", MERGE,
+     "cap }, count_dead, 2, !summaries)", "cap }, count_dead, MERGE_FACTOR, !summaries)", core("the_trace_summaries_of_a_load_become_one_segment")),
+    ("no-join-in-a-busy-store", "a store that gets small commits without a pause never joins what a load left", STORE,
+     "&& self.join_at.is_some_and(|t| Instant::now() >= t) {", "&& self.join_at.is_some_and(|_| false) {", core("the_trace_summaries_of_a_load_become_one_segment")),
+    ("join-writes-a-big-segment-again", "after every open a big segment is written again for a few new spans", MERGE,
+     "all >= 2 * docs().max().unwrap_or(0)", "all >= docs().max().unwrap_or(0)", ["-p", "magpiedb", "--lib", "merge::tests"]),
     ("edge-skips-the-last-hit", "the scan of the end of a time range passes over a block whose last span is at the start of the range", EDGE,
      "*last >= self.from && *first < self.to", "*last > self.from && *first < self.to", ["-p", "magpiedb", "--lib", "edge::tests"]),
     ("import-in-another-order", "the results of two items of an import change places", ORDERED,

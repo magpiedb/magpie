@@ -366,24 +366,47 @@ fn between_two_commits(live: &Path) -> Result<(Arc<Store>, std::thread::JoinHand
 
 /// Between its two commits a writer has only the second commit itself to do (D549): the segment of the span index for
 /// it, the texts of every span since the last commit, is on the disk before the traces index commits. Before, the
-/// span index wrote it between the two: a busy server was apart for seconds of every commit.
+/// span index wrote it between the two: a busy server was apart for seconds of every commit. The same for the segments
+/// that the groups of a bulk load make (bulk.rs).
 #[test]
 fn the_span_segments_of_a_commit_are_written_before_its_first_half() -> Result<()> {
-    let root = fresh("order");
+    segments_before_the_first_half("order", None)?;
+    let groups = testing::BulkLimits {
+        workers: 2,
+        text_bytes: 4 << 10,
+        held_bytes: usize::MAX,
+        heap_bytes: 64 << 20,
+        start_bytes: 0,
+        commit_text: usize::MAX,
+        commit_facts: usize::MAX,
+        max_wait_ms: 60_000,
+        slow_ms: 50,
+        fail_group: 0,
+    };
+    segments_before_the_first_half("order-groups", Some(groups))
+}
+
+fn segments_before_the_first_half(name: &str, groups: Option<testing::BulkLimits>) -> Result<()> {
+    let root = fresh(name);
+    testing::BULK.set(groups);
     let live = root.join("live");
     let (st, commit, held) = between_two_commits(&live)?;
+    testing::BULK.set(None);
+    assert_eq!(testing::bulk_counts(&st)[0] > 0, groups.is_some(), "the groups of a bulk load");
     let named: BTreeSet<PathBuf> = named_files(&live).into_iter().collect();
-    let new: Vec<PathBuf> = std::fs::read_dir(testing::live(&live))?
-        .flatten()
-        .map(|e| PathBuf::from(e.file_name()))
-        .filter(|f| f.extension().is_some_and(|x| x == "term") && !named.contains(f))
-        .collect();
+    let words = || -> Vec<PathBuf> {
+        let files = std::fs::read_dir(testing::live(&live)).unwrap().flatten().map(|e| PathBuf::from(e.file_name()));
+        files.filter(|f| f.extension().is_some_and(|x| x == "term") && !named.contains(f)).collect()
+    };
+    let new = words();
     // Tantivy makes the files of a segment at its first document and writes its word list at its end: an empty file
     // is a segment that is still in memory.
     let written = new.iter().filter(|f| std::fs::metadata(testing::live(&live).join(f)).is_ok_and(|m| m.len() > 0)).count();
     assert!(written > 0, "the segment of the span index for the second commit is not written yet: {new:?}");
     drop(held);
     commit.join().unwrap()?;
+    let later: Vec<PathBuf> = words().into_iter().filter(|f| !new.contains(f)).collect();
+    assert!(later.is_empty(), "a segment was made between the two commits: {later:?}");
     assert_eq!((st.span_count(), st.trace_count()), (3 * K as u64, 3));
     drop(st);
     std::fs::remove_dir_all(&root).unwrap();

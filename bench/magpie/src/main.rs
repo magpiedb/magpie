@@ -422,7 +422,8 @@ fn merge(dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let secs = t0.elapsed().as_secs_f64();
     let after = store.segment_count();
     store.close()?;
-    println!("{}", json!({"merge_seconds": secs, "segments_before": before, "segments_after": after, "peak_rss_bytes": peak_rss_bytes()}));
+    let published: u64 = named_files(dir)?.iter().map(|f| Ok(fs::metadata(f)?.len())).sum::<std::io::Result<u64>>()?;
+    println!("{}", json!({"merge_seconds": secs, "segments_before": before, "segments_after": after, "published_file_bytes": published, "peak_rss_bytes": peak_rss_bytes()}));
     Ok(())
 }
 

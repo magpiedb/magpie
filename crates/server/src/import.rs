@@ -154,9 +154,9 @@ pub fn store_options(memory_bytes: usize, durability: magpiedb::Durability) -> m
 }
 
 /// The memory limit of an import when nobody says one: a quarter of the memory of the machine (or of the limit of its
-/// container), at least 1 GiB and at most 4 GiB.
+/// container), at least 1 GiB and at most 2 GiB: more loads no faster (F-G-2).
 pub fn default_memory() -> usize {
-    magpiedb::internals::load_memory().clamp(1 << 30, 4 << 30) as usize
+    magpiedb::internals::load_memory().clamp(1 << 30, 2 << 30) as usize
 }
 
 /// One input of an import.

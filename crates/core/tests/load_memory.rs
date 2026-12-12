@@ -171,7 +171,7 @@ fn a_load_stays_in_its_memory() {
     // The open after a hard stop applies the write log again: the same limit, with every record of the log in memory.
     let _ = std::fs::remove_dir_all(&dir);
     let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
-    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory / 6 / 5_000, callers: 1, stands_still_ms: 0 };
+    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory * 2 / 7 / 5_000, callers: 1, stands_still_ms: 0 };
     write_all(&st, &k);
     let stopped = dir.with_extension("stopped");
     let _ = std::fs::remove_dir_all(&stopped);

@@ -136,7 +136,7 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  server must not run on the same store. `-` is the standard input; a `.gz` file is
                                  read as gzip. Safe to run again: a span replaces the stored span with its ids
          [--memory-mb <n>]       memory limit of the import (at least 64; default: a quarter of the memory of the
-                                 machine or its container, from 1024 to 4096). More memory: more threads, faster
+                                 machine or its container, from 1024 to 2048). More memory: more threads, faster
          [--max-list-items 10000]  most items of one list of an OTLP line (as the server's)
          [--temp-dir <dir>]      where the temporary files go (about the size of the input; default: next to the
                                  store directory)

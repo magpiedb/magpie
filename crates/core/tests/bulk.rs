@@ -322,7 +322,7 @@ fn a_delete_keeps_its_place_among_the_writes() {
 #[test]
 fn a_delete_waits_for_the_groups_before_it_while_merges_run() {
     let dir = Dir::new("merging");
-    // Each write is a group, and one of three takes 5 ms: merges run from 64 segments on.
+    // Each write is a group, and one of three takes 5 ms: merges run from 200 segments on.
     let st = open(&dir.0, manual(), BulkLimits { slow_ms: 5, ..groups_of(1) });
     for k in 0..800 {
         st.write(vec![span(&format!("t{}", k / 10), &format!("s{k}"), 1, "start")]).unwrap();
@@ -566,6 +566,22 @@ fn the_trace_summaries_of_a_load_become_one_segment() {
     wait_for("one segment of summaries after an open", || traces(&st) == 1);
     assert!(answers(&st) == want);
     st.close().unwrap();
+    // A store that gets small commits without a pause after the load joins them too.
+    let dir = Dir::new("summaries-live");
+    let st = load(&dir);
+    let start = Instant::now();
+    let most = || st.segments().unwrap().iter().filter(|s| s.index == "traces").map(|s| s.docs).max().unwrap();
+    for k in 0.. {
+        st.write(vec![span(&format!("later{k}"), "s", 20_000_000 + k, "a b")]).unwrap();
+        st.commit().unwrap(); // never calm for a second
+        if most() >= 14_000 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the summaries stay in parts: {} of them in the largest", most());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(start.elapsed() > Duration::from_millis(900), "a close right after the load waits for no merge");
+    st.close().unwrap();
 }
 
 /// A load that commits by itself shortly before its end: little is left for the last commit, which ends the load. The
@@ -593,8 +609,8 @@ fn a_small_last_commit_of_a_load_starts_no_merge() {
     let (groups, mut k) = (segments(&st), 0);
     assert!(groups > 20, "{groups} segments");
     while segments(&st) >= groups {
-        // From 64 segments on, the merges run also next to a load: that rule must not answer for this one.
-        assert!(groups + k < 62, "{} segments after {k} small commits, {groups} before", segments(&st));
+        // From 200 segments on, the merges run also next to a load: that rule must not answer for this one.
+        assert!(groups + k < 190, "{} segments after {k} small commits, {groups} before", segments(&st));
         st.write(spans(500 + k, 1)).unwrap();
         st.commit().unwrap(); // never calm for a second
         k += 1;
@@ -603,18 +619,18 @@ fn a_small_last_commit_of_a_load_starts_no_merge() {
     st.close().unwrap();
 }
 
-/// A load of any size keeps a bounded number of segments: from 64 on, merges run next to it.
+/// A load of any size keeps a bounded number of segments: from 200 on, merges run next to it.
 #[test]
 fn a_long_load_does_not_pile_up_segments() {
     let dir = Dir::new("long");
     let st = open(&dir.0, manual(), groups_of(16 << 10));
-    for batch in spans(0, 2000).chunks(4) {
-        st.write(batch.to_vec()).unwrap(); // 8 MB: about 500 groups
+    for batch in spans(0, 4000).chunks(4) {
+        st.write(batch.to_vec()).unwrap(); // 16 MB: about 1,000 groups
     }
     st.commit().unwrap();
     let (groups, left) = (testing::bulk_counts(&st)[0], segments(&st));
-    assert!(groups >= 400 && left < 150, "{groups} groups, {left} segments");
-    assert_eq!((st.span_count(), found(&st, "only1999")), (2000, 1));
+    assert!(groups >= 800 && left < 300, "{groups} groups, {left} segments");
+    assert_eq!((st.span_count(), found(&st, "only3999")), (4000, 1));
     st.close().unwrap();
 }
 

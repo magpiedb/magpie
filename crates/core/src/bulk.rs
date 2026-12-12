@@ -72,8 +72,8 @@ const COMMIT_TEXT: usize = 1 << 30;
 const MIN_CORES: usize = 4;
 /// At most this many workers, whatever the machine.
 const MAX_WORKERS: usize = 16;
-/// The most memory that a load takes with no `Options::load_memory_bytes`.
-const MAX_DEFAULT_MEMORY: u64 = 4 << 30;
+/// The most memory that a load takes with no `Options::load_memory_bytes`. 4 GiB loaded no faster (F-G-2).
+const MAX_DEFAULT_MEMORY: u64 = 2 << 30;
 /// `Limits::max_wait_ms`.
 const MAX_WAIT_MS: u64 = 10_000;
 /// A load with everything committed and no write for this long has ended: its merges start.
@@ -108,9 +108,11 @@ pub struct Limits {
 /// The limits of a load of a store with these options, on a machine with `cores` CPUs. None: no groups, every span goes
 /// the way of before.
 ///
-/// The memory is shared out from the top: what the store holds anyway (the traces index, its cache of facts), what
-/// waits (`waiting`: the queue of the callers, or at an open the records of the write log), the facts of the spans since
-/// the last commit (a quarter), and the rest for the groups. With W workers, W + 2 groups can be there at once: one at
+/// The memory is shared out from the top: what the store holds anyway (the traces index, its cache of facts), the facts
+/// of the spans since the last commit (a quarter), what waits in the queue of the callers (`waiting`), and the rest for
+/// the groups. An open that applies the write log again holds all of its records at the start and no queue (`waiting` 0):
+/// its groups come out of these records, so the two together take what the records take, about 1.5 times the text of
+/// them, and `commit_text` keeps that within the limit. With W workers, W + 2 groups can be there at once: one at
 /// each worker, one that waits, one that is collected. A worker lets go of each document when it is in the index of the
 /// segment, so a group and its index together take about as much as the larger of the two (`tests/load_memory.rs`
 /// measures it).
@@ -120,7 +122,8 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize, waiting: usize) -> Opt
     let memory = opts.load_memory_bytes.unwrap_or_else(|| small.min(default_memory() as usize));
     let cache = opts.trace_cache_spans.saturating_mul(450); // `tests::cache_memory`
     let facts = memory / 4;
-    let rest = memory.saturating_sub(BASE + cache).saturating_sub(waiting).saturating_sub(facts);
+    let free = memory.saturating_sub(BASE + cache).saturating_sub(facts);
+    let rest = free.saturating_sub(waiting);
     let of = |workers: usize| rest / (workers + 2);
     // Three of four CPUs: the writer thread and the callers need the rest, and each worker has a thread next to it that
     // compresses the stored spans. But never so many that a group gets small.
@@ -133,7 +136,7 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize, waiting: usize) -> Opt
         held_bytes: held.min(2 * GROUP_TEXT),
         heap_bytes: held.min(2 * GROUP_TEXT),
         start_bytes: START_BYTES,
-        commit_text: COMMIT_TEXT.min(memory / 4),
+        commit_text: COMMIT_TEXT.min(free / 3 * 2),
         commit_facts: facts,
         max_wait_ms: MAX_WAIT_MS,
         slow_ms: 0,
@@ -141,7 +144,7 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize, waiting: usize) -> Opt
     })
 }
 
-/// A quarter of the memory of the machine (or of the limit of its container), at most 4 GiB.
+/// A quarter of the memory of the machine (or of the limit of its container), at most `MAX_DEFAULT_MEMORY`.
 pub(crate) fn default_memory() -> u64 {
     (machine_memory().unwrap_or(4 << 30) / 4).min(MAX_DEFAULT_MEMORY)
 }
@@ -647,6 +650,8 @@ mod tests {
                 assert!(l.held_bytes >= MIN_GROUP, "{memory} {cores} {l:?}");
                 let groups = (l.workers + 2) * l.held_bytes.max(l.heap_bytes);
                 assert!(groups + l.commit_facts + (256 << 20) + BASE <= memory, "{memory} {cores} {l:?}");
+                // The open after a hard stop: every record of the log in memory.
+                assert!(l.commit_text / 2 * 3 + l.commit_facts + BASE <= memory, "{memory} {cores} {l:?}");
             }
         }
         assert_eq!(of(0, 64), None, "0 turns the groups off");
