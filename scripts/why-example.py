@@ -78,7 +78,7 @@ def main():
     try:
         port = None
         for line in server.stderr:
-            m = re.search(r"OTLP/HTTP and query API on http://127\.0\.0\.1:(\d+)", line)
+            m = re.search(r"http://127\.0\.0\.1:(\d+) \(OTLP/HTTP\)", line)
             if m:
                 port = int(m.group(1))
                 break

@@ -49,7 +49,7 @@ pub enum DeleteTraces {
     Filter(TraceFilter),
 }
 
-/// The error of a delete that does not say which traces: `{}`, two of the fields, no JSON object (D-H-3). The server
+/// The error of a delete that does not say which traces: `{}`, two of the fields, no JSON object (D591). The server
 /// shows this text (`redact.rs`): it holds nothing of the request.
 pub(crate) const WHICH_TRACES: &str = "say which traces to delete, with one of the fields userId, sessionId, traceIds or filter: {\"sessionId\": \"chat-1\"}";
 

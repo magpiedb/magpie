@@ -67,12 +67,12 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 ## What a person reads in the terminal
 
-- Its sentences are in `src/say.rs` (D-H-4 to D-H-6). A row of the start message is there only when the thing is set. An answer of the query API is `api::Json`, never `axum::Json`: it adds the newline (D-H-1).
+- Its sentences are in `src/say.rs` (D592 to D594). A row of the start message is there only when the thing is set. An answer of the query API is `api::Json`, never `axum::Json`: it adds the newline (D589).
 
 ## Tests
 
 - A test that starts the binary starts it with `tests/common/mod.rs` `start`: the server binds `127.0.0.1:0` and the test reads both ports from the LAST row of its start message, `Send traces` (`common::ports`). Also read by (change them together): `.github/server-release.sh`, `scripts/`, the two `e2e/`, `bench/launch-proof`. Never choose a port in the test (bind port 0, close, pass it on): another process can take it before the server binds, and the server ends with "Address already in use" (seen on a busy machine; `hardening.rs` `a_port_taken_before_the_bind_does_not_stop_the_start`). MinIO in `tests/s3.rs` gets `--address 127.0.0.1:0` too and names its port in its log (`API: http://127.0.0.1:PORT`, RELEASE.2025-10-15). `scripts/demo.sh` takes a fixed `--port`, so `tests/scripts.rs` tries new ports only when the log shows a taken port (its check, or the server's "Address already in use").
-- The release (`.github/server-release.sh`, `crates/server/dist/`) also reads `--version` (`version_check`) and `--http-addr`, `--tls-cert` from `/proc` (`dist/healthcheck.sh`): change them together. The image starts with `dist/entrypoint.sh` (D-H-9).
+- The release (`.github/server-release.sh`, `crates/server/dist/`) also reads `--version` (`version_check`) and `--http-addr`, `--tls-cert` from `/proc` (`dist/healthcheck.sh`): change them together. The image starts with `dist/entrypoint.sh` (D597).
 - `.gitignore` has `data/`: a folder named `data` anywhere is not committed (test samples are in `tests/samples/`).
 - How to run a setup of the docs (`setup.rs`; LangChain, LangSmith): `crates/server/docs/agent-notes.md`.
 - `docs/guide/` (the user guide): every command on it was run, and each answer is checked. Run them again when a route, a flag or an answer changes (the commands are in the pages; the S3 part needs a MinIO).

@@ -184,7 +184,7 @@ shasum -a 256 -c SHA256SUMS                                     # 4 lines "OK"
 tar -xzf magpie-server-0.1.0-macos-arm64.tar.gz && "$REPO/.github/server-release.sh" smoke magpie-server-0.1.0-macos-arm64/magpie-server
 ```
 
-It ends with `server-release: smoke of ... passed`. (`$REPO`: the folder of this repo.)
+It ends with `server-release: smoke of ... passed`. (`$REPO`: the folder of this repo, at the tag of the release. The published 0.1.0 has an older start message: check it with the script of the tag `v0.1.0`.)
 
 1. The first release only: GitHub makes a new image package private ("When you first publish a package, the default visibility is private", <https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility>, read 2026-12-04). On GitHub: the organization `magpiedb` > Packages > `magpie-server` > Package settings > Change visibility > Public (an organization owner can do it; the organization's Settings > Packages must allow public packages). In the same settings, check that the package is connected to the repository `magpiedb/magpie` (the image has the label `org.opencontainers.image.source`).
 2. Check as a stranger, without your login:

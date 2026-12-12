@@ -319,7 +319,7 @@ fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) 
     let mut it = args;
     let mut out = Vec::new();
     while let Some(arg) = it.next() {
-        if arg == "-h" || arg == "--help" {
+        if arg == "-h" || arg == "--help" || arg == "help" && out.is_empty() {
             println!("{usage}");
             std::process::exit(0);
         }
@@ -330,6 +330,8 @@ fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) 
         out.push(match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), v.to_owned()),
             None if switches.contains(&arg.as_str()) => (arg, "true".to_owned()),
+            // A word that is no command: `docker run <image> sh`, `magpie-server start`.
+            None if !arg.starts_with('-') => return Err(format!("{arg:?} is no command and no flag")),
             None => {
                 let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 (arg, v)
@@ -340,7 +342,7 @@ fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) 
 }
 
 /// `magpie-server keygen`: the key file line on stdout (so `>> keys.jsonl` appends it), the key on stderr. With
-/// `--keys-file`: the line goes into that file and the key alone on stdout (D-H-2).
+/// `--keys-file`: the line goes into that file and the key alone on stdout (D590).
 fn keygen(args: impl Iterator<Item = String>) -> Result<(), String> {
     let (mut tenant, mut rights, mut expires, mut file) = (DEFAULT_TENANT.to_string(), None, None, None);
     for (flag, value) in flags(args)? {
@@ -580,7 +582,7 @@ fn setup_args(args: impl Iterator<Item = String>) -> Result<(setup::Options, boo
 }
 
 /// `magpie-server import`: progress on stderr, one line of JSON on stdout at the end, then one line for a person on
-/// stderr (D-H-4). Exit 0: done (lines that
+/// stderr (D592). Exit 0: done (lines that
 /// were skipped are in the JSON); 1: failed, or nothing could be imported; 130: stopped by a signal.
 async fn import_cmd(a: ImportArgs) -> ExitCode {
     let fail = |m: String| {
@@ -668,7 +670,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
             out["seconds"] = time.as_secs_f64().into();
             println!("{out}");
             if report.spans + report.scores == 0 && report.skipped_lines + report.refused > 0 {
-                return fail(format!("nothing was imported: {} lines skipped. Is --format {} right? The first reason: {}", report.skipped_lines, report.format, report.first_problems.first().map_or("", |p| &p.reason)));
+                return fail(format!("nothing was imported: {} skipped. Is --format {} right? The first reason: {}", count(report.skipped_lines, "line"), report.format, report.first_problems.first().map_or("", |p| &p.reason)));
             }
             eprintln!("magpie-server import: {}", say::imported(&report, counts.0, counts.1, time));
             ExitCode::SUCCESS
@@ -1545,7 +1547,7 @@ async fn main() -> ExitCode {
         // The viewer address first (ANU-95).
         eprintln!("{}", demo::banner(&viewer, w));
     }
-    // The start message (D-H-6): what a person needs now, and what they set. The rest is in `--help`, `--version`,
+    // The start message (D594): what a person needs now, and what they set. The rest is in `--help`, `--version`,
     // `GET /v1/version`, `GET /v1/mask` and the README. Who reads it: `AGENTS.md` of this crate, "Tests".
     let spans = |n: u64| count(n, "span");
     let mut rows = vec![("Data", match (&store, &a.s3) {

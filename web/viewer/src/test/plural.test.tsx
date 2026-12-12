@@ -1,4 +1,4 @@
-// One trace is "1 trace", not "1 traces" (D-H-7): the store size at the top, its title, and the title of a bar.
+// One trace is "1 trace", not "1 traces" (D595): the store size at the top, its title, and the title of a bar.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';

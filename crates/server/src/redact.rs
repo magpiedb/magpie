@@ -46,7 +46,7 @@ const KNOWN_CUSTOM: &[&str] = &[
     "scores must be an array of score objects",
 ];
 
-/// A delete that does not say which traces (D-H-3, `DeleteTraces::read` of the engine): a fixed text, shown whole.
+/// A delete that does not say which traces (D591, `DeleteTraces::read` of the engine): a fixed text, shown whole.
 const WHICH_TRACES: &str = "say which traces to delete, with one of the fields userId, sessionId, traceIds or filter: {\"sessionId\": \"chat-1\"}";
 
 /// `score <n>: expected an object` (`api::score_objects`), and serde's place after it.

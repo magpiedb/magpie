@@ -53,7 +53,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route(crate::openapi::PATH, get(crate::openapi::serve))
 }
 
-/// The JSON answer of this API, errors too: `axum::Json` and a newline at the end (D-H-1), so that the prompt of a
+/// The JSON answer of this API, errors too: `axum::Json` and a newline at the end (D589), so that the prompt of a
 /// terminal does not stand behind the answer of curl. White space after the value is JSON, so no client reads another
 /// answer. Not for the answers of a protocol (OTLP, MCP, OAuth): those are for programs only.
 struct Json<T>(T);

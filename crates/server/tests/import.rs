@@ -740,7 +740,7 @@ fn the_command() {
     assert_eq!((&report["spans"], &report["files"], &report["spansInStore"], &report["format"]), (&json!(2000), &json!(2), &json!(2000), &json!("magpie")), "{report}");
     assert!(report["from"].as_i64() < report["to"].as_i64() && report["seconds"].is_number());
     assert!(err.contains("pass 1 (read)") && err.contains("pass 2 (write): 2,000 of 2,000 spans and scores written"), "{err}");
-    // For a person (D-H-4): the last line says what came in and what the store holds; a size has the unit that fits.
+    // For a person (D592): the last line says what came in and what the store holds; a size has the unit that fits.
     let last = err.lines().last().unwrap();
     let traces = report["tracesInStore"].as_u64().unwrap();
     assert!(last.starts_with("magpie-server import: imported 2,000 spans from 2 files in ") && last.ends_with(&format!(" s. The store now has 2,000 spans in {traces} traces.")), "{err}");

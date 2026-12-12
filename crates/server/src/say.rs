@@ -1,4 +1,4 @@
-//! What the commands say to a person on the terminal (D-H-4, D-H-6): the start message of the server, the last line of
+//! What the commands say to a person on the terminal (D592, D594): the start message of the server, the last line of
 //! an import, and the numbers in them. A program reads the JSON of a command or of the API, not these texts; the
 //! readers of the start message in this repo are in `crates/server/AGENTS.md` ("Tests").
 
@@ -91,7 +91,7 @@ pub fn imported(r: &Report, spans: u64, traces: u64, time: Duration) -> String {
     out + &format!(" The store now has {} in {}.", count(spans, "span"), count(traces, "trace"))
 }
 
-/// The line of the log for one drop of the retention (D-H-5). `tenant`: None for the server with one store.
+/// The line of the log for one drop of the retention (D593). `tenant`: None for the server with one store.
 fn dropped(r: &DropReport, tenant: Option<&str>) -> String {
     let of = tenant.map_or(String::new(), |t| format!(" of tenant {t:?}"));
     let cut = match r.traces_cut {

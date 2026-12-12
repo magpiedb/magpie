@@ -265,7 +265,7 @@ fn each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_
     let bad = lines("The settings from before stay in use");
     assert_eq!(bad.len(), 1, "a bad file is one line: {log}");
     assert!(bad[0].contains("settings.json") && bad[0].contains("is not a time span"), "{log}");
-    // One line for each drop that removed a span (D-H-5), and none for the many looks that dropped nothing.
+    // One line for each drop that removed a span (D593), and none for the many looks that dropped nothing.
     let drops = lines("retention of tenant ");
     for (id, what) in [("short", "dropped 2 spans"), ("plain", "dropped 1 span "), ("forever", "dropped 1 span "), ("later", "dropped 2 spans")] {
         assert_eq!(drops.iter().filter(|l| l.contains(&format!("retention of tenant \"{id}\": {what}"))).count(), 1, "{id}: {log}");

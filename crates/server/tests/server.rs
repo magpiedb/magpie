@@ -751,7 +751,7 @@ async fn the_text_of_agent_frameworks_is_found() {
     e.finish();
 }
 
-/// Every JSON answer of the query API ends with one newline (D-H-1), an error too, so that the prompt of a terminal
+/// Every JSON answer of the query API ends with one newline (D589), an error too, so that the prompt of a terminal
 /// does not stand behind the answer of curl. `Content-Length` counts it, also for HEAD. The answers of a protocol
 /// (OTLP) stay as they were, and `/healthz` had its newline.
 #[tokio::test]

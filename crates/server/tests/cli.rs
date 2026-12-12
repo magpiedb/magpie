@@ -45,6 +45,8 @@ fn a_wrong_flag_gives_the_reason_and_a_hint() {
         (&["--dir", d, "--http-addr", "localhost:4318"][..], "an IP address and a port"),
         (&["--dir", d, "--no-such-flag", "1"], "unknown flag --no-such-flag"),
         (&["--dir", d, "--retention"], "--retention needs a value"),
+        (&["start"], "\"start\" is no command and no flag"),
+        (&["--dir", d, "traces", "x"], "\"traces\" is no command and no flag"),
         (&["keygen", "--tenant", "Acme", "--rights", "read"], "tenant"),
         (&["keygen", "--rights", "read", "--expires", "tomorrow"], "give a date (2027-01-31)"),
         (&["import", "--dir", d, "--format", "csv", "file"], "--format \"csv\""),
@@ -60,8 +62,10 @@ fn a_wrong_flag_gives_the_reason_and_a_hint() {
     }
     assert!(!Path::new(d).exists(), "no store folder");
     // The usage itself is still there, on stdout, with exit code 0.
-    let (code, out, _) = run(&["--help"]);
-    assert!(code == Some(0) && out.starts_with("usage: magpie-server") && out.lines().count() > 50);
+    for help in ["--help", "help"] {
+        let (code, out, _) = run(&[help]);
+        assert!(code == Some(0) && out.starts_with("usage: magpie-server") && out.lines().count() > 50, "{help}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -150,7 +154,7 @@ fn too_many_open_tenants_for_the_thread_limit_is_a_warning() {
     }
 }
 
-/// `keygen --keys-file` (D-H-2): the key alone on stdout, its line in the file, and one line that says what to do.
+/// `keygen --keys-file` (D590): the key alone on stdout, its line in the file, and one line that says what to do.
 /// The file is made for its owner only; a file that is there keeps every byte, its mode and the link to it.
 #[cfg(unix)]
 #[test]
@@ -259,7 +263,7 @@ fn a_running_server_takes_a_key_of_keygen() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The start message (D-H-6): what a person needs, and a row more only for what they set. Before: one line of 500
+/// The start message (D594): what a person needs, and a row more only for what they set. Before: one line of 500
 /// characters with the price table, the mapping version and "no mask policy".
 #[test]
 fn the_start_message_is_short_and_for_a_person() {

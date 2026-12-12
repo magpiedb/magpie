@@ -1,5 +1,5 @@
 #!/bin/sh
-# The start of the Docker image (ENTRYPOINT in the Dockerfile, D-H-9). What stands after the image name:
+# The start of the Docker image (ENTRYPOINT in the Dockerfile, D597). What stands after the image name:
 #   nothing, or flags (--auth keys ...)     the server on the store in /data, with these flags added
 #   demo [flags]                            the demo, on the same addresses; its samples are not in /data
 #   a sub-command (keygen, import, ...)     the sub-command, with its own flags only

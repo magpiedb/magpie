@@ -539,7 +539,7 @@ pub fn new_key_until(tenant: &str, rights: &str, expires: Option<&str>) -> Resul
     Ok((key, line))
 }
 
-/// Puts `line` (of `new_key_until`) at the end of the key file at `path` (`keygen --keys-file`, D-H-2), which is made
+/// Puts `line` (of `new_key_until`) at the end of the key file at `path` (`keygen --keys-file`, D590), which is made
 /// with mode 0600 when it is not there. Every byte of the file stays (keys, comments), and so do its mode and its
 /// owner: a server that runs as another user must still read it. A file that is not a key file is refused and stays as
 /// it is. A crash leaves the old file or the new one, never a part: a temporary file next to it, synced, renamed.

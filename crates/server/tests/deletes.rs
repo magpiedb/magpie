@@ -101,7 +101,7 @@ async fn deletes_need_the_write_right_stay_in_the_tenant_and_answer_after_the_co
         let (status, r) = post(app, Some(&acme), "/v1/traces/delete", body.clone()).await;
         assert!(status == StatusCode::BAD_REQUEST && r["error"].as_str().unwrap().contains(why), "{body}: {status} {r}");
     }
-    // A body that does not say which traces names the four fields (D-H-3), and quotes nothing of the request.
+    // A body that does not say which traces names the four fields (D591), and quotes nothing of the request.
     let which = "bad request body: say which traces to delete, with one of the fields userId, sessionId, traceIds or filter: {\"sessionId\": \"chat-1\"}";
     for body in [json!({}), Value::Null, json!([]), json!("userId"), json!({"userId": "ann", "sessionId": "s1"})] {
         let (status, r) = post(app, Some(&acme), "/v1/traces/delete", body.clone()).await;

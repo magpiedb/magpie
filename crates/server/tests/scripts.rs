@@ -211,7 +211,7 @@ fn demo_stops_and_cleans_up_when_a_live_run_fails() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The start of the Docker image (D-H-9): flags are added to the image's own, and a sub-command gets none of them, so
+/// The start of the Docker image (D597): flags are added to the image's own, and a sub-command gets none of them, so
 /// `docker run IMAGE keygen` needs no `--entrypoint`. `.github/server-release.sh image-test` runs it in the image.
 #[test]
 fn the_docker_image_starts_the_server_or_a_sub_command() {
