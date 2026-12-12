@@ -416,6 +416,22 @@ fn a_phrase_whose_words_are_everywhere() {
     }
 }
 
+/// Long texts are read in parts: a phrase that stands on a cut is counted too.
+#[test]
+fn a_phrase_in_long_texts() {
+    let mut runs = Runs::chats(13, 400);
+    let mut r = Rng(13);
+    let a = r.some(400, 200);
+    for (i, a) in a.iter().enumerate() {
+        runs.0[i][0].input = r.words(900);
+        let good = r.chance(if *a { 0.95 } else { 0.1 });
+        runs.put_at(&mut r, i, 0, if good { "quillop wharnel vexatine" } else { "vexatine wharnel then quillop" }, false);
+    }
+    let (x, y) = runs.split(&a);
+    let w = Fixture::new("long-text", &runs).ids(&x, &y);
+    assert!(w.facts[0].parts[0].longer.as_deref().or(Some(&w.facts[0].parts[0].text)).is_some_and(|t| t.contains("quillop wharnel")), "{w:#?}");
+}
+
 #[test]
 fn a_rare_word() {
     for (name, mut runs) in both_sets(1200) {
@@ -835,6 +851,28 @@ fn the_moment_of_the_first_failure() {
     assert!(w.errors.iter().any(|f| f.parts.iter().chain(&f.same_runs).any(|p| p.kind == WhyKind::FailedStep && p.text == "pay")), "{errors}");
 }
 
+/// A sample of failed runs: the index counts the fact on every run, and in each failed run only until its failure.
+#[test]
+fn a_sample_is_counted_before_the_failure_too() {
+    let (mut runs, a) = failing(33, 1200, true);
+    // The word comes again after the failure, in many failed runs that did not have it before.
+    let mut r = Rng(33);
+    for i in (0..1200).filter(|i| a[*i]) {
+        let after = runs.add(i, "report", 2.0, "");
+        if r.chance(0.5) {
+            runs.0[i][after].input = "glumbolt".into();
+        }
+    }
+    let (x, y) = runs.split(&a);
+    let fx = Fixture::new("sample-before", &runs);
+    let w = fx.st.why_traces(&WhyQuery { compare: WhyCompare::BeforeFailure, max_runs: Some(200), ..ids(&x, &y) }).unwrap();
+    assert_eq!((w.a.read, w.b.read, w.facts[0].parts[0].text.as_str()), (200, 200, "glumbolt"), "{w:#?}");
+    assert!(w.facts[0].all_runs, "{w:#?}");
+    let fact = WhyAnswer { errors: Vec::new(), facts: w.facts[..1].to_vec(), ..w };
+    let read = |ids: &[String]| ids.iter().map(|i| fx.st.get_trace(i).unwrap()).collect::<Vec<_>>();
+    Slow::count(&fact, &read(&x), &read(&y));
+}
+
 // ---- 3. Bounds ----
 
 #[test]
@@ -1111,7 +1149,8 @@ fn words_that_a_user_wrote() {
     assert!(f.fact.starts_with("the user wrote"), "{}", f.fact);
     let f = find(&w, |p| p.text == "agentword").unwrap_or_else(|| panic!("{w:#?}"));
     assert_eq!((f.parts[0].field.as_str(), f.parts[0].by), ("input", None), "{f:#?}");
-    // On a sample the index counts the first steps of all runs, and only when it says the same as the reader.
+    // The index does not know who wrote a text: on a sample the counts stay those of the runs that were read. In one
+    // run the first step has lines of two roles, so it is not sure who wrote the word there.
     let mut plain = Runs::jobs(65, 900);
     let a = r.some(900, 450);
     for (i, a) in a.iter().enumerate() {
@@ -1120,12 +1159,13 @@ fn words_that_a_user_wrote() {
             plain.put_at(&mut r, i, 0, "giftcard", false);
         }
     }
+    let odd = a.iter().position(|a| !a).unwrap();
+    plain.0[odd][0].input = "system: say giftcard\nuser: hello".into();
     let (x, y) = plain.split(&a);
     let fx = Fixture::new("user-sample", &plain);
     let w = fx.st.why_traces(&WhyQuery { max_runs: Some(200), ..ids(&x, &y) }).unwrap();
-    assert_eq!((w.facts[0].parts[0].by, w.facts[0].all_runs, w.facts[0].a.of), (Some("user"), true, 450), "{w:#?}");
-    let read = |ids: &[String]| ids.iter().map(|i| fx.st.get_trace(i).unwrap()).collect::<Vec<_>>();
-    Slow::count(&w, &read(&x), &read(&y));
+    assert_eq!((w.facts[0].parts[0].by, w.facts[0].all_runs, w.facts[0].a.of, w.facts[0].b.of), (Some("user"), false, 200, 200), "{w:#?}");
+    assert!(!w.sample.contains("counted on every run"), "{}", w.sample);
 }
 
 /// The text of a fact ends where its line ends: the next line is in every run, and only touches it.
@@ -1192,6 +1232,17 @@ fn no_text_of_a_deleted_run() {
     fx.st.commit().unwrap();
     let w = fx.st.why_traces(&ids(&x, &y)).unwrap();
     assert!(w.facts.is_empty() && !serde_json::to_string(&w).unwrap().contains("secret"), "{w:#?}");
+    // The same trace ids come again, with other texts. The deleted spans can still be in the files.
+    let mut again: Vec<Span> = runs.0.iter().zip(&a).filter(|x| *x.1).flat_map(|x| x.0.clone()).collect();
+    for s in &mut again {
+        (s.output, s.service) = (s.output.replace("secretword", "plainword"), None);
+    }
+    fx.st.write(again).unwrap();
+    fx.st.commit().unwrap();
+    let w = fx.ids(&x, &y);
+    assert_eq!((w.a.runs, w.a.read), (250, 250));
+    let said = serde_json::to_string(&w).unwrap();
+    assert!(said.contains("plainword") && !said.contains("secret"), "{w:#?}");
 }
 
 #[test]

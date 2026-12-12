@@ -1704,6 +1704,9 @@ impl Recount<'_> {
 
     /// The spans with a part; if the part is in their output; and about how many there are.
     fn query(&self, p: &WhyPart) -> Result<Option<(Box<dyn Query>, bool, u64)>> {
+        if p.by.is_some() {
+            return Ok(None); // who wrote a text is not in the index
+        }
         let fs = &self.st.fields;
         let one = |q: Box<dyn Query>, t: Term| -> Result<Option<(Box<dyn Query>, bool, u64)>> { Ok(Some((q, false, self.spans.doc_freq(&t)?))) };
         let exact = |field, v: &str| one(term(field, v), Term::from_field_text(field, v));
@@ -1721,12 +1724,6 @@ impl Recount<'_> {
                     rows = rows.min(self.spans.doc_freq(&Term::from_field_text(field, w))?);
                 }
                 let mut q = self.st.why_phrase(field, &words);
-                if p.by.is_some() {
-                    // The first step of the run. Of other words of a user the index knows nothing: then it does not say the
-                    // same as the runs that were read, and the count stays theirs (`of`).
-                    let root: Box<dyn Query> = Box::new(tantivy::query::TermQuery::new(Term::from_field_bool(fs.is_root, true), tantivy::schema::IndexRecordOption::Basic));
-                    q = Box::new(BooleanQuery::intersection(vec![root, q]));
-                }
                 if let Some(tool) = &p.tool {
                     let mut t = Term::from_field_json_path(fs.attributes, "gen_ai.tool.name", true);
                     t.append_type_and_str(tool);

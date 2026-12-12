@@ -214,7 +214,7 @@ async fn too_many_questions_at_once_are_refused_and_nothing_else_is() {
     let body = json!({"a": {"hasError": true}});
     let held = magpie_server::why::hold_every_place();
     let (s, v, retry) = post(&app, "/v1/traces/why", &[], &body).await;
-    assert!(s == StatusCode::TOO_MANY_REQUESTS && retry.is_some() && v["error"].as_str().unwrap().starts_with("BUSY: "), "{s} {v}");
+    assert!(s == StatusCode::TOO_MANY_REQUESTS && retry.is_some() && v["error"].as_str().unwrap().starts_with("BUSY: one question of this kind runs and 3 wait"), "{s} {v}");
     let (m, error) = mcp(&app, &[], json!({"a": {"filter": {"hasError": true}}})).await;
     assert!(error && m.as_str().unwrap().starts_with("BUSY: "), "{m}");
     let (s, v, _) = post(&app, "/v1/traces/find", &[], &json!({"hasError": true})).await;
