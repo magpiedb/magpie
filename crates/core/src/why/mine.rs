@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use super::read::{fold, hash, join, spread, Chunk, Class, Found, Stop, ALT, ERROR, INPUT, OUTPUT};
-use super::score::{bound, overlap, weight, Facts, Family, Strata, ALPHA};
+use super::score::{bound, by_size, overlap, weight, Facts, Family, Strata, ALPHA};
 use crate::Result;
 
 /// The sets that take part in the search for two things together: the most even ones. No other pair is looked at.
@@ -76,6 +76,8 @@ pub(super) struct Bench {
     /// The runs of A.
     pub a: usize,
     pub in_a: Box<[u64]>,
+    /// The number of steps of each run.
+    pub spans: Vec<u64>,
     pub facts: Facts,
     pub ceilings: Vec<f64>,
     /// The strata that are used, with the name of each.
@@ -89,11 +91,17 @@ impl Bench {
 
     /// The test of a set. Err: it would pass, but not inside these strata.
     pub(super) fn test(&self, bits: &[u64], k: usize, x: usize, bar: f64, scratch: &mut Vec<u32>) -> Option<std::result::Result<f64, usize>> {
+        self.test_by(bits, k, x, bar, None, scratch)
+    }
+
+    /// `length`: these strata in the place of the length of the runs (`loops`).
+    fn test_by(&self, bits: &[u64], k: usize, x: usize, bar: f64, length: Option<&Strata>, scratch: &mut Vec<u32>) -> Option<std::result::Result<f64, usize>> {
         let mut score = self.facts.exact(x, k, self.a, self.n);
         if score < bar {
             return None;
         }
-        for (i, (_, s)) in self.strata.iter().enumerate() {
+        for (i, (what, s)) in self.strata.iter().enumerate() {
+            let s = length.filter(|_| *what == "length").unwrap_or(s);
             score = score.min(s.test(bits, x, scratch));
             if score < bar {
                 return Some(Err(i));
@@ -101,6 +109,32 @@ impl Bench {
         }
         Some(Ok(score))
     }
+}
+
+/// The strata for a step that runs again and again. Such a step makes its runs longer, so among runs of one length
+/// every run would have it: the fact would hide itself. It is compared between runs with about as many OTHER steps.
+/// Only when the runs of A have no more other steps than those of B: else A is just longer, long runs have more of
+/// every step, and that is no story. None also when the runs are made of this step (more than half of the steps in
+/// three of four runs): then it is the length. The exact test of all runs stays as it is, so a fact is never easier
+/// to get by chance with this.
+fn loops(b: &Bench, times: &HashMap<u16, u32>) -> Option<Strata> {
+    let of = |r: usize| u64::from(times.get(&(r as u16)).copied().unwrap_or(0));
+    let mostly = (0..b.n).filter(|&r| of(r) * 2 > b.spans[r]).count();
+    if mostly * 4 >= b.n * 3 {
+        return None;
+    }
+    let other: Vec<u64> = (0..b.n).map(|r| b.spans[r].saturating_sub(of(r))).collect();
+    let mut sorted = other.clone();
+    sorted.sort_unstable();
+    for i in 1..20 {
+        let than = sorted[(b.n - 1) * i / 20];
+        let set = bits_of((0..b.n).filter(|&r| other[r] > than), b.lanes());
+        if b.facts.exact(overlap(&set, &b.in_a), weight(&set), b.a, b.n) >= 5.0 {
+            return None;
+        }
+    }
+    let labels: Vec<bool> = (0..b.n).map(|r| b.in_a[r / 64] >> (r % 64) & 1 == 1).collect();
+    Some(Strata::new(by_size(&other), &labels))
 }
 
 /// What the search found.
@@ -242,10 +276,12 @@ impl Places {
         Ok(Places { buckets: buckets.into_iter().map(|b| b.1).collect(), names: field_names(classes).iter().map(|n| hash(n.as_bytes())).collect() })
     }
 
-    /// The fields that a text of `field` counts for: the result of a tool is an output too.
+    /// The fields that a text of `field` counts for: the result of a tool is an output too, and what a user wrote an
+    /// input.
     fn fields(&self, classes: &[Class], field: u16) -> [Option<u16>; 2] {
         match field.checked_sub(ERROR + 1).map(|c| &classes[c as usize]) {
             Some(Class::Tool(_)) => [Some(OUTPUT), Some(field)],
+            Some(Class::User) => [Some(INPUT), Some(field)],
             _ => [Some(field), None],
         }
     }
@@ -259,9 +295,14 @@ pub(super) fn field_names(classes: &[Class]) -> Vec<String> {
     v.extend(classes.iter().map(|c| match c {
         Class::Tool(t) => format!("toolResult:{t}"),
         Class::Attribute(p) => format!("attributes.{p}"),
+        // One name, so one key: what a user wrote, alone in an input or as one of its messages.
+        Class::User | Class::Message => BY_USER.into(),
     }));
     v
 }
+
+/// The name of the texts that a user wrote.
+pub(super) const BY_USER: &str = "input by the user";
 
 #[derive(Default)]
 struct Spread64(u64);
@@ -555,6 +596,17 @@ pub(super) fn steps(b: &Bench, found: &mut [Found], cut_orders: &mut bool) -> Mi
     common.sort_unstable_by_key(|(name, k)| (std::cmp::Reverse(*k), *name));
     *cut_orders = common.len() > ORDER_NAMES;
     let mut repeats: HashMap<(u64, u32), Box<[u64]>> = HashMap::new();
+    let mut counts: HashMap<u64, HashMap<u16, u32>> = HashMap::new();
+    for s in names.iter().filter(|s| s.4 >= REPEATS[0]) {
+        counts.entry(s.1).or_default().insert(s.0, s.4);
+    }
+    // A step that ran once in a run is in `names` too: its count matters for the other steps of that run.
+    for s in names.iter().filter(|s| s.4 < REPEATS[0]) {
+        if let Some(c) = counts.get_mut(&s.1) {
+            c.insert(s.0, s.4);
+        }
+    }
+    let loops: HashMap<u64, Strata> = if b.strata.iter().any(|s| s.0 == "length") { counts.iter().filter_map(|(name, c)| Some((*name, loops(b, c)?))).collect() } else { HashMap::new() };
     for s in &names {
         for times in REPEATS.into_iter().filter(|t| s.4 >= *t) {
             repeats.entry((s.1, times)).or_insert_with(|| vec![0; lanes].into()) [s.0 as usize / 64] |= 1 << (s.0 % 64);
@@ -595,11 +647,11 @@ pub(super) fn steps(b: &Bench, found: &mut [Found], cut_orders: &mut bool) -> Mi
             all.push((What::More { of, than }, bits_of(v.iter().enumerate().filter(|(_, v)| **v > than).map(|(r, _)| r), lanes)));
         }
     }
-    test_all(b, all)
+    test_all(b, all, &loops)
 }
 
 /// Tests sets that are all made already, as one family.
-fn test_all(b: &Bench, all: Vec<(What, Box<[u64]>)>) -> Mined {
+fn test_all(b: &Bench, all: Vec<(What, Box<[u64]>)>, loops: &HashMap<u64, Strata>) -> Mined {
     let mut out = Mined::new(b.strata.len());
     let mut family = Family::new(ALPHA[0], b.n);
     let all: Vec<(What, Box<[u64]>, usize)> = all
@@ -621,7 +673,8 @@ fn test_all(b: &Bench, all: Vec<(What, Box<[u64]>)>) -> Mined {
             continue;
         }
         let x = overlap(bits, &b.in_a);
-        match b.test(bits, *k, x, bar, &mut scratch) {
+        let own = if let What::Repeat { name, .. } = w { loops.get(name) } else { None };
+        match b.test_by(bits, *k, x, bar, own, &mut scratch) {
             None => {}
             Some(Err(s)) => out.fell[s] += 1,
             Some(Ok(score)) => {

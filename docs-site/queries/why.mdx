@@ -38,7 +38,7 @@ Failed runs give two lists. `errors` says how they fail: the words of the error 
 | `notLookedAt` | What was cut, left out or not read, one sentence each. |
 | `notes` | What else to know: the groups have other lengths, other users or other days. |
 | `compared` | `beforeFailure` (the two lists above) or `whole` (whole runs). |
-| `a`, `b` | Each group: `what`, `runs`, `read`, `failed`, and `steps` of the middle run. |
+| `a`, `b` | Each group: `name` (as the sentences call it), `what`, `runs`, `read`, `failed`, and `steps` of the middle run. |
 | `sample` | On how many runs the answer stands. |
 | `work` | Runs, bytes and things that were looked at, and the time. |
 
@@ -48,9 +48,9 @@ Each fact has these fields:
 |---|---|
 | `fact` | The fact in words. |
 | `kind` | `word`, `phrase`, `value`, `order`, `repeat`, `more`, `failedStep` or `together`. |
-| `parts` | The same as data: `kind`, `field`, `text`, and `tool`, `then` or `times`. A fact of two things has two parts. |
+| `parts` | The same as data: `kind`, `field`, `text`, and `tool`, `then` or `times`. A fact of two things has two parts. `by` is `user` when a user surely wrote the words. |
 | `a`, `b` | How many runs have it (`with`) `of` how many. A run counts once. |
-| `allRuns` | `true`: counted on every run of both groups. |
+| `allRuns` | `true`: counted on every run of both groups. `false`: on the runs that were read. |
 | `inside` | The index of a bigger fact: this one is only in some of its runs. |
 | `sameRuns`, `folded` | Other things in the same runs: up to three, and how many more. |
 | `examples` | Two runs of `a`, with the step that has it. |
@@ -116,7 +116,7 @@ println!("{}", w.summary);
 | `compare` | `auto` | | `whole` runs, or `beforeFailure`. `auto` takes `beforeFailure` when at least 80% of `a` and at most 20% of `b` failed. |
 | `limit` | 5 | 1 to 20 | Facts in the answer. |
 | `maxRuns` | 2,000 | 10 to 10,000 | Runs read of each group. |
-| `timeLimitMs` | 10,000 | 100 to 60,000 | The time for one question. |
+| `timeLimitMs` | 10,000 | 100 to 60,000 | The time for one question, from the moment it starts. |
 
 Of a bigger group, Magpie reads a fixed random sample, and `sample` says so. It then counts the shown facts again on all runs, where the index can do that.
 
@@ -125,6 +125,7 @@ One question runs at a time and three wait. The server answers the next one with
 <AccordionGroup>
   <Accordion title="What it cannot do">
     - It cannot say that the failed runs never did something. Ask again with `a` and `b` swapped to see what only the good runs have.
+    - It can seldom tell who wrote an input. `by` is there only for the plain input of the first step and for JSON messages with the role `user`.
     - It needs about ten runs in each group. With fewer, `notLookedAt` says that the groups are too small.
     - It sees only what the store holds. A run with more than 5,000 steps is not read, and the answer says so.
   </Accordion>

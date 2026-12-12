@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
 use magpiedb::internals::{with_why_limits, WhyLimits};
-use magpiedb::{Span, Store, WhyAnswer, WhyCompare, WhyFact, WhyGroup, WhyKind, WhyPart, WhyQuery};
+use magpiedb::{Options, Span, Store, WhyAnswer, WhyCompare, WhyFact, WhyGroup, WhyKind, WhyPart, WhyQuery};
 use serde_json::{json, Value};
 
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -42,7 +42,7 @@ fn main() -> Res<()> {
         let group = |a: bool| WhyGroup { trace_ids: Some(runs.iter().filter(|r| *r.1 == a).map(|r| r.0.clone()).collect()), ..Default::default() };
         WhyQuery { a: group(true), b: Some(group(false)), compare, limit: Some(top), max_runs: Some(max_runs), time_limit_ms: Some(ms as u64) }
     };
-    let st = Store::open_read_only(&store)?;
+    let st = Store::open(&store, Options { read_only: true, ..Default::default() })?;
 
     let shuffles = number("--shuffles", 0)?;
     if shuffles > 0 {

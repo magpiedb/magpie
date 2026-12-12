@@ -75,7 +75,8 @@ impl Drop for Fixture {
 
 fn ids(a: &[String], b: &[String]) -> WhyQuery {
     let group = |v: &[String]| WhyGroup { trace_ids: Some(v.to_vec()), ..Default::default() };
-    WhyQuery { a: group(a), b: Some(group(b)), compare: WhyCompare::Whole, ..Default::default() }
+    // A busy machine is no reason to fail: the longest time limit.
+    WhyQuery { a: group(a), b: Some(group(b)), compare: WhyCompare::Whole, time_limit_ms: Some(MAX_WHY_MS), ..Default::default() }
 }
 
 struct Rng(u64);
@@ -182,7 +183,7 @@ impl Runs {
                             x.user_id = Some(user.clone());
                             x.model = Some(["small", "big"][r.below(2)].into());
                             x.tags = vec![["web", "phone"][r.below(2)].into()];
-                            x.attributes = Some(json!({"region": ["eu", "us", "asia"][r.below(3)], "http": {"status": 200 + r.below(3)}, "request": format!("{:x}", r.next())}));
+                            x.attributes = Some(json!({"region": (["eu", "us", "asia"][r.below(3)]), "http": {"status": 200 + r.below(3)}, "request": format!("{:x}", r.next())}));
                             let (a, b) = (10 + r.below(40), 20 + r.below(60));
                             (x.input, x.output) = (r.words(a), r.words(b));
                             (x.input_tokens, x.output_tokens) = (x.input.len() as u64 / 4, x.output.len() as u64 / 4);
@@ -259,6 +260,17 @@ impl Slow {
         Slow::tool(s).unwrap_or_else(|| s.name.clone())
     }
 
+    /// The texts of a span that a user wrote, for the data of these tests: the plain input of the first step, and the
+    /// messages with the role `user` of a JSON list.
+    fn of_user(s: &Span) -> Vec<String> {
+        assert!(!s.input.contains("user: ") && !s.input.contains("system: "), "the data of the tests has no such lines");
+        if !s.input.starts_with('[') {
+            return if s.parent_span_id.is_none() && s.kind == "agent_run" { vec![s.input.clone()] } else { Vec::new() };
+        }
+        let list: Vec<serde_json::Value> = serde_json::from_str(&s.input).unwrap();
+        list.iter().filter(|m| m["role"] == "user").map(|m| m["content"][0]["text"].as_str().unwrap().to_owned()).collect()
+    }
+
     fn first_failed(run: &[Span]) -> Option<&Span> {
         run.iter().filter(|s| s.has_error()).min_by_key(|s| (s.ended_at.unwrap_or(s.started_at), s.started_at))
     }
@@ -282,6 +294,7 @@ impl Slow {
             WhyKind::Word | WhyKind::Phrase => {
                 let want = Slow::words(&p.text);
                 let texts: Vec<String> = match p.field.as_str() {
+                    "input" if p.by.is_some() => kept.iter().flat_map(|k| Slow::of_user(k.0)).collect(),
                     "error" => run.iter().filter_map(|s| s.error.clone()).collect(),
                     "input" => kept.iter().map(|k| k.0.input.clone()).collect(),
                     "output" => kept.iter().filter(|k| k.1).map(|k| k.0.output.clone()).collect(),
@@ -415,8 +428,8 @@ fn a_rare_word() {
         }
         let (x, y) = runs.split(&a);
         let w = Fixture::new("rare", &runs).ids(&x, &y);
-        assert!(w.facts[0].parts[0].text.contains("glimfault"), "{name}: {w:#?}");
-        assert_eq!(w.facts[0].parts[0].longer.as_deref(), Some("ERR_GLIMFAULT"));
+        // The index has two words for it, each in these runs only: the first one, and the whole text as it is stored.
+        assert_eq!((w.facts[0].parts[0].text.as_str(), w.facts[0].parts[0].longer.as_deref()), ("err", Some("ERR_GLIMFAULT")), "{name}: {w:#?}");
     }
 }
 
@@ -606,6 +619,10 @@ fn other_users_and_other_days_are_no_story() {
         for (name, mut runs) in both_sets(900) {
             let mut r = Rng(17);
             let mut a = vec![false; 900];
+            // 60 users with 15 runs each.
+            for (i, run) in runs.0.iter_mut().enumerate() {
+                run.iter_mut().for_each(|s| s.user_id = Some(format!("user-{}", i % 60)));
+            }
             for i in 0..900 {
                 let x = &runs.0[i][0];
                 let key = if by_user { x.user_id.clone().unwrap().len() as i64 * 31 + x.user_id.as_ref().unwrap().bytes().map(i64::from).sum::<i64>() } else { x.started_at.div_euclid(DAY) };
@@ -752,7 +769,7 @@ fn how_they_fail_and_what_came_before() {
     let whole = fx.why(&ids(&x, &y));
     assert!(whole.facts.iter().any(|f| f.fact.contains("sorry")), "{:#?}", whole.facts);
     // The default of B gives the same answer here: the runs that did not fail, in the same time.
-    let q = WhyQuery { a: WhyGroup { filter: TraceFilter { has_error: Some(true), ..Default::default() }, ..Default::default() }, ..Default::default() };
+    let q = WhyQuery { a: WhyGroup { filter: TraceFilter { has_error: Some(true), from: Some(T0 - DAY), to: Some(T0 + 100 * DAY), ..Default::default() }, ..Default::default() }, ..Default::default() };
     let d = fx.st.why_traces(&q).unwrap();
     assert_eq!((&d.facts, &d.errors), (&w.facts, &w.errors));
     assert_eq!(d.b.what, "every other run of the same time range that did not fail");
@@ -835,7 +852,7 @@ fn a_big_group_is_read_as_a_fixed_sample() {
     let q = WhyQuery { max_runs: Some(300), ..ids(&x, &y) };
     let w = fx.st.why_traces(&q).unwrap();
     assert_eq!((w.a.runs, w.a.read, w.b.runs, w.b.read), (1500, 300, 1500, 300));
-    assert!(w.sample.contains("300 of 1,500 runs of A"), "{}", w.sample);
+    assert!(w.sample == "Counted on 300 of 1,500 runs of the first group (20%) and 300 of 1,500 runs of the second group (20%), a fixed random sample. The facts shown were then counted on every run.", "{}", w.sample);
     assert!(!w.nothing_else && w.not_looked_at.iter().any(|t| t.contains("sample")));
     // Shown on every run, not on the sample: the same number as a reader of all runs finds.
     assert!(w.facts[0].all_runs);
@@ -942,7 +959,7 @@ fn nothing_else_is_true_only_when_all_was_seen() {
     assert!(w.facts.is_empty() && !w.nothing_else && w.not_looked_at.iter().any(|t| t.contains("too small")), "{w:#?}");
     // No run in a group.
     let w = fx.st.why_traces(&ids(&x, &["nobody".into()])).unwrap();
-    assert!(w.facts.is_empty() && !w.nothing_else && w.summary.contains("Group B has no run"), "{w:#?}");
+    assert!(w.facts.is_empty() && !w.nothing_else && w.summary.contains("There are no runs of the second group to compare"), "{w:#?}");
 }
 
 // ---- The groups ----
@@ -969,7 +986,8 @@ fn groups_by_filters_and_the_default_of_b() {
     let tag = |t: &str| WhyGroup { filter: TraceFilter { tag: Some(t.into()), ..Default::default() }, ..Default::default() };
     let w = fx.st.why_traces(&WhyQuery { a: tag("v2"), ..Default::default() }).unwrap();
     // B: every other run, also the failed ones. Else "broken" would be a fact that the question made.
-    assert_eq!((w.a.runs, w.b.runs, w.b.what.as_str()), (300, 600, "every other run of the same time range"));
+    assert_eq!((w.a.runs, w.b.runs, w.b.what.as_str()), (300, 600, "every other run"));
+    assert_eq!((w.a.name.as_str(), w.b.name.as_str()), ("runs with the tag \"v2\"", "other runs"));
     assert!(w.b.failed > 50 && w.errors.is_empty(), "{w:#?}");
     assert_eq!(w.compared, WhyCompare::Whole);
     let (x, y) = runs.split(&a);
@@ -993,8 +1011,137 @@ fn groups_by_filters_and_the_default_of_b() {
     let mut late = tag("v2");
     (late.filter.from, late.filter.to) = (Some(T0 + 5 * DAY), Some(T0 + 6 * DAY));
     let w = fx.st.why_traces(&WhyQuery { a: late, ..Default::default() }).unwrap();
+    assert_eq!(w.b.what, "every other run of the same time range");
     let inside = |want: bool| runs.0.iter().zip(&a).filter(|(v, a)| **a == want && (T0 + 5 * DAY..T0 + 6 * DAY).contains(&v[0].started_at)).count() as u64;
     assert_eq!((w.a.runs, w.b.runs), (inside(true), inside(false)));
+}
+
+/// The other runs are those of the time range of the question, not of the time between the first and the last run of A:
+/// the good runs before the first failure and after the last one count.
+#[test]
+fn good_runs_after_the_last_failure_count() {
+    let mut runs = Runs::chats(62, 400);
+    for i in 0..400 {
+        // One run a minute; the failed ones are 100 to 199.
+        let first = runs.0[i][0].started_at;
+        runs.0[i].iter_mut().for_each(|s| {
+            let at = T0 + i as i64 * 60_000 + (s.started_at - first);
+            (s.ended_at, s.started_at) = (Some(at + 10), at);
+        });
+        if (100..200).contains(&i) {
+            runs.fail(i, 0, "broken pipe");
+        }
+    }
+    let fx = Fixture::new("range", &runs);
+    let ask = |from: Option<i64>, to: Option<i64>| {
+        let a = WhyGroup { filter: TraceFilter { has_error: Some(true), from, to, ..Default::default() }, ..Default::default() };
+        let w = fx.st.why_traces(&WhyQuery { a, ..Default::default() }).unwrap();
+        (w.a.runs, w.b.runs, w.b.what)
+    };
+    let (all, some) = ("every other run that did not fail".to_string(), "every other run of the same time range that did not fail".to_string());
+    assert_eq!(ask(None, None), (100, 300, all));
+    assert_eq!(ask(Some(T0 + 50 * 60_000), None), (100, 250, some.clone()));
+    assert_eq!(ask(None, Some(T0 + 300 * 60_000)), (100, 200, some.clone()));
+    assert_eq!(ask(Some(T0 + 150 * 60_000), Some(T0 + 220 * 60_000)), (50, 20, some));
+}
+
+/// The sentences name the groups by what they are, never A and B.
+#[test]
+fn the_groups_have_names_that_a_person_knows() {
+    let (mut runs, a) = failing(63, 300, true);
+    for (i, a) in a.iter().enumerate() {
+        runs.0[i][0].tags = vec![if *a { "v2" } else { "v1" }.into()];
+    }
+    let (x, y) = runs.split(&a);
+    let fx = Fixture::new("names", &runs);
+    let tag = |t: &str| TraceFilter { tag: Some(t.into()), ..Default::default() };
+    let filter = |f: TraceFilter| WhyGroup { filter: f, ..Default::default() };
+    let failed = |v: bool| TraceFilter { has_error: Some(v), ..Default::default() };
+    let both = |f: TraceFilter, g: TraceFilter| TraceFilter { and: vec![f, g], ..Default::default() };
+    let wide = TraceFilter { from: Some(T0 - DAY), ..Default::default() };
+    for (a, b, an, bn) in [
+        (filter(failed(true)), None, "failed runs", "good runs"),
+        (filter(both(failed(true), tag("v2"))), Some(filter(failed(false))), "failed runs", "good runs"),
+        (filter(failed(false)), Some(filter(failed(true))), "good runs", "failed runs"),
+        // Every run of v2 failed and none of v1: that is what the two groups are.
+        (filter(tag("v2")), Some(filter(tag("v1"))), "failed runs", "good runs"),
+        (ids(&x, &y).a, ids(&x, &y).b, "failed runs", "good runs"),
+        (filter(tag("v1")), Some(filter(wide.clone())), "good runs", "failed runs"),
+        (filter(wide), Some(filter(tag("v2"))), "runs of the first group", "runs with the tag \"v2\""),
+        (filter(failed(true)), Some(filter(tag("not there"))), "failed runs", "runs with the tag \"not there\""),
+        (filter(tag("not there")), None, "runs with the tag \"not there\"", "other runs"),
+    ] {
+        let w = fx.st.why_traces(&WhyQuery { a, b, ..Default::default() }).unwrap();
+        assert_eq!((w.a.name.as_str(), w.b.name.as_str()), (an, bn), "{w:#?}");
+        let said = format!("{} | {} | {} | {}", w.summary, w.sample, w.notes.join(" "), w.not_looked_at.join(" "));
+        assert!(said.contains(an) || said.contains(bn), "{said}");
+        assert!(!said.split(|c: char| !c.is_alphanumeric()).any(|word| word == "B" || word == "A" && !said.contains("A sample")), "{said}");
+    }
+}
+
+/// `by: "user"`: only for words that a user surely wrote, with the counts of those words.
+#[test]
+fn words_that_a_user_wrote() {
+    let mut runs = Runs::jobs(64, 600);
+    let mut r = Rng(64);
+    let a = r.some(600, 300);
+    for (i, a) in a.iter().enumerate() {
+        // Every agent has the word in its own later prompt. Only the users of A write it.
+        let later = runs.0[i].len() - 2;
+        runs.put_at(&mut r, i, later, "giftcard", false);
+        if r.chance(if *a { 0.7 } else { 0.05 }) {
+            match i % 2 {
+                0 => runs.put_at(&mut r, i, 0, "giftcard", false),
+                _ => {
+                    // As one message of a user, in JSON, in a later step.
+                    let words = r.words(5);
+                    runs.0[i][1].input = json!([{"role": "system", "content": PROMPT}, {"role": "user", "content": [{"type": "text", "text": format!("my giftcard\nis {words}")}]}]).to_string();
+                }
+            }
+        }
+        // The same word from an agent of A and not of a user: an input, and no word about who wrote it.
+        if r.chance(if *a { 0.6 } else { 0.02 }) {
+            runs.put_at(&mut r, i, 1 + i % 2 * 2, "agentword", false);
+        }
+    }
+    let (x, y) = runs.split(&a);
+    let w = Fixture::new("user", &runs).ids(&x, &y);
+    let f = find(&w, |p| p.text == "giftcard").unwrap_or_else(|| panic!("{w:#?}"));
+    assert_eq!((f.parts[0].field.as_str(), f.parts[0].by), ("input", Some("user")), "{f:#?}");
+    assert!(f.fact.starts_with("the user wrote"), "{}", f.fact);
+    let f = find(&w, |p| p.text == "agentword").unwrap_or_else(|| panic!("{w:#?}"));
+    assert_eq!((f.parts[0].field.as_str(), f.parts[0].by), ("input", None), "{f:#?}");
+    // On a sample the index counts the first steps of all runs, and only when it says the same as the reader.
+    let mut plain = Runs::jobs(65, 900);
+    let a = r.some(900, 450);
+    for (i, a) in a.iter().enumerate() {
+        plain.put_at(&mut r, i, 2, "giftcard", false);
+        if r.chance(if *a { 0.7 } else { 0.05 }) {
+            plain.put_at(&mut r, i, 0, "giftcard", false);
+        }
+    }
+    let (x, y) = plain.split(&a);
+    let fx = Fixture::new("user-sample", &plain);
+    let w = fx.st.why_traces(&WhyQuery { max_runs: Some(200), ..ids(&x, &y) }).unwrap();
+    assert_eq!((w.facts[0].parts[0].by, w.facts[0].all_runs, w.facts[0].a.of), (Some("user"), true, 450), "{w:#?}");
+    let read = |ids: &[String]| ids.iter().map(|i| fx.st.get_trace(i).unwrap()).collect::<Vec<_>>();
+    Slow::count(&w, &read(&x), &read(&y));
+}
+
+/// The text of a fact ends where its line ends: the next line is in every run, and only touches it.
+#[test]
+fn a_text_stays_on_its_lines() {
+    let mut runs = Runs::jobs(66, 400);
+    let mut r = Rng(66);
+    let a = r.some(400, 200);
+    for (i, a) in a.iter().enumerate() {
+        let paid = if r.chance(if *a { 0.7 } else { 0.03 }) { "gift card" } else { ["visa", "cash", "transfer"][r.below(3)] };
+        runs.add(i, "lookup_order", 0.5, &format!("total: {}\npaid with: {paid}\nstatus: {}", r.below(90), ["sent", "open"][r.below(2)]));
+    }
+    let (x, y) = runs.split(&a);
+    let w = Fixture::new("lines", &runs).ids(&x, &y);
+    let p = &w.facts[0].parts[0];
+    assert_eq!((p.longer.as_deref(), p.words), (Some("paid with: gift card"), Some(4)), "{w:#?}");
 }
 
 #[test]
@@ -1036,16 +1183,12 @@ fn no_text_of_a_deleted_run() {
     let fx = Fixture::new("deleted", &runs);
     assert!(serde_json::to_string(&fx.ids(&x, &y)).unwrap().contains("secret"));
     // The first 220 runs of A are deleted: 30 are left, with fewer runs of the word.
-    for id in &x[..220] {
-        fx.st.delete_traces(&DeleteTraces { filter: TraceFilter { trace_id: Some(id.clone()), ..Default::default() }, ..Default::default() }).unwrap();
-    }
+    fx.st.delete_traces(&DeleteTraces::TraceIds(x[..220].to_vec())).unwrap();
     fx.st.commit().unwrap();
     let w = fx.ids(&x, &y);
     assert_eq!((w.a.runs, w.facts[0].a), (30, WhyCount { with: 30, of: 30 }));
     assert!(w.facts.iter().flat_map(|f| &f.examples).all(|e| !x[..220].contains(&e.trace_id)));
-    for id in &x[220..] {
-        fx.st.delete_traces(&DeleteTraces { filter: TraceFilter { trace_id: Some(id.clone()), ..Default::default() }, ..Default::default() }).unwrap();
-    }
+    fx.st.delete_traces(&DeleteTraces::TraceIds(x[220..].to_vec())).unwrap();
     fx.st.commit().unwrap();
     let w = fx.st.why_traces(&ids(&x, &y)).unwrap();
     assert!(w.facts.is_empty() && !serde_json::to_string(&w).unwrap().contains("secret"), "{w:#?}");
@@ -1101,7 +1244,7 @@ fn every_store_gives_the_same_answer() {
     let pieces = Fixture::with("pieces", &runs, Options { pieces: true, ..options() });
     assert_eq!(facts(pieces.why(&q)), plain, "pieces");
     let twice = Fixture::new("twice", &runs);
-    twice.st.write(runs.0.iter().flatten().cloned().collect()).unwrap();
+    twice.st.write(runs.0.iter().flatten().cloned().collect::<Vec<_>>()).unwrap();
     twice.st.commit().unwrap();
     assert_eq!(facts(twice.why(&q)), plain, "every span twice");
     let mut again = Fixture::new("again", &runs);
@@ -1109,7 +1252,7 @@ fn every_store_gives_the_same_answer() {
     again.st = Store::open(dir("unused"), options()).unwrap(); // closes the first
     again.st = Store::open(&path, options()).unwrap();
     assert_eq!(facts(again.why(&q)), plain, "opened again");
-    let ro = Store::open_read_only(&path).unwrap();
+    let ro = Store::open(&path, Options { read_only: true, ..options() }).unwrap();
     assert_eq!(facts(ro.why_traces(&q).unwrap()), plain, "read only");
     // While a question runs, the store takes writes and other questions wait for their turn.
     let st = &again.st;

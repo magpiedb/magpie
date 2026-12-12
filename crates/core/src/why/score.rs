@@ -134,6 +134,15 @@ impl Strata {
     }
 }
 
+/// Runs of about one size in one stratum: about 40 runs in each; runs of one size are never in two.
+pub(super) fn by_size(sizes: &[u64]) -> Vec<u32> {
+    let n = sizes.len();
+    let mut sorted = sizes.to_vec();
+    sorted.sort_unstable();
+    let parts = (n / 40).clamp(1, 64);
+    sizes.iter().map(|x| (sorted.partition_point(|s| s < x) * parts / n) as u32).collect()
+}
+
 /// The set bits: the runs of a set.
 pub(super) fn ones(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
     bits.iter().enumerate().flat_map(|(i, &w)| {

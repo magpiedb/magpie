@@ -131,6 +131,10 @@ pub(super) const ERROR: u16 = 2;
 pub(super) enum Class {
     /// The output of a step of this tool. Such a text counts as `OUTPUT` too.
     Tool(String),
+    /// A whole input that a user wrote (`by_user`). Such a text counts as `INPUT` too.
+    User,
+    /// One message of a user, out of an input with the messages of others: that input is an `INPUT` of its own.
+    Message,
     /// A long attribute, by its path.
     Attribute(String),
 }
@@ -391,7 +395,17 @@ impl<'a> Reader<'a> {
         if let Some(t) = &step.tool {
             see(Seen::Value(VALUES[7], t));
         }
-        see(Seen::Text(INPUT, &fs.text(d, 0)));
+        let input = fs.text(d, 0);
+        match by_user(&input, d.get_first(fs.parent_span_id).is_none() && step.tool.is_none(), text(d, fs.kind).unwrap_or_default(), text(d, fs.model).is_some()) {
+            Wrote::All => see(Seen::Text(self.class(Class::User).unwrap_or(INPUT), &input)),
+            Wrote::Some(messages) => {
+                see(Seen::Text(INPUT, &input));
+                if let Some(c) = self.class(Class::Message) {
+                    messages.iter().for_each(|m| see(Seen::Text(c, m)));
+                }
+            }
+            Wrote::Unknown => see(Seen::Text(INPUT, &input)),
+        }
         if after {
             let field = match &step.tool {
                 Some(t) => self.class(Class::Tool(t.to_string())).unwrap_or(OUTPUT),
@@ -507,6 +521,55 @@ fn step_of<'x>(name: &'x str, kind: &'x str, attributes: Option<&OwnedValue>) ->
     Step { tool, label }
 }
 
+/// What of an input a user surely wrote.
+enum Wrote {
+    All,
+    Some(Vec<String>),
+    Unknown,
+}
+
+/// What of an input a user wrote, when that is sure:
+/// - an input with the messages as JSON (`[{"role": "user", "content": ...}, ...]`, also under `messages`): the texts of
+///   the messages with the role `user`, and not a result of a tool inside such a message;
+/// - the plain input of the first step (`first`: no parent, no tool): what the run was asked. Not when a program can
+///   have written it: a model call (its prompt can hold instructions), JSON, or a text with the lines of other roles
+///   (`system: ...`, as the server writes messages).
+fn by_user(t: &str, first: bool, kind: &str, model: bool) -> Wrote {
+    let start = t.trim_start();
+    if start.starts_with(['[', '{']) {
+        if !t.contains("\"role\"") || !t.contains("\"user\"") {
+            return Wrote::Unknown;
+        }
+        let Ok(v) = crate::json::from_str(t) else { return Wrote::Unknown };
+        let list = v.as_array().or_else(|| v.get("messages").and_then(|m| m.as_array()));
+        let mut out = Vec::new();
+        for m in list.into_iter().flatten().filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user")) {
+            for body in ["content", "parts"].iter().filter_map(|k| m.get(k)) {
+                if let Some(t) = body.as_str() {
+                    out.push(t.to_owned());
+                }
+                for part in body.as_array().into_iter().flatten() {
+                    let plain = part.as_str().or_else(|| {
+                        let is_text = part.get("type").is_none_or(|t| t.as_str() == Some("text"));
+                        ["text", "content"].iter().filter(|_| is_text).find_map(|k| part.get(k).and_then(|t| t.as_str()))
+                    });
+                    out.extend(plain.map(str::to_owned));
+                }
+            }
+        }
+        return if out.is_empty() { Wrote::Unknown } else { Wrote::Some(out) };
+    }
+    const ROLES: [&str; 8] = ["system: ", "developer: ", "assistant: ", "tool: ", "function: ", "model: ", "ai: ", "user: "];
+    let user = start.starts_with("user: ");
+    let others = t.split('\n').skip(usize::from(user)).any(|l| ROLES.iter().any(|r| l.starts_with(r)));
+    let call = model || matches!(kind, "model_generation" | "chat" | "text_completion" | "generate_content" | "llm");
+    if first && !start.is_empty() && !others && (user || !call) {
+        Wrote::All
+    } else {
+        Wrote::Unknown
+    }
+}
+
 struct Worker<'r, 'a> {
     r: &'r Reader<'a>,
     out: Found,
@@ -617,10 +680,10 @@ pub(super) fn split(analyzer: &mut tantivy::tokenizer::TextAnalyzer, t: &str, ow
             }
         }
         if tok.position != last.wrapping_add(1) {
-            out.push(0);
             if mine.is_some() {
                 break; // no phrase of the part goes over it
             }
+            out.push(0);
         }
         out.push(h);
         last = tok.position;
@@ -651,23 +714,25 @@ pub(super) fn split_at(analyzer: &mut tantivy::tokenizer::TextAnalyzer, t: &str,
     }
 }
 
-/// Cuts a text into parts of about 64 to 400 bytes: at a line end (also the two characters `\n` of JSON text), and
-/// in a long line at a space that the 8 bytes before it choose. So the same text gives the same parts wherever it
-/// stands in a longer one. A cut is never inside a word, and the words of a part are the words of the whole text.
+/// Cuts a text into parts of about 64 to 400 bytes: at the end of a line of 64 bytes or more (also the two characters
+/// `\n` of JSON text), at the end of a shorter line when the 8 bytes before it choose so, and in a long line at a space
+/// that the 8 bytes before it choose. So the same text gives the same parts, but for the first few, wherever it stands
+/// in a longer one. A cut is never inside a word, and the words of a part are the words of the whole text.
 pub(super) fn cut(t: &str, mut part: impl FnMut(usize, usize)) {
     const LEAST: usize = 64;
     const LONG: usize = 192;
     let b = t.as_bytes();
+    // One of `n` places, by the 8 bytes before it.
+    let one_of = |n: u64, i: usize| fold(u64::from_le_bytes(b[i - 8..i].try_into().expect("8 bytes")), 0xA076_1D64_78BD_642F) >> 7 & (n - 1) == 0;
     let mut from = 0;
     let mut i = LEAST;
     while i < b.len() {
         let at = match b[i] {
-            b'\n' => true,
-            b'\\' => b.get(i + 1) == Some(&b'n') && b[i - 1] != b'\\',
-            b' ' if i - from >= LONG => {
-                let w = u64::from_le_bytes(b[i - 8..i].try_into().expect("8 bytes"));
-                fold(w, 0xA076_1D64_78BD_642F) & 7 == 0
-            }
+            // After a line of 64 bytes or more always: else the cuts of two texts with the same short lines, one line
+            // apart, would never meet.
+            b'\n' => !b[i - LEAST..i].contains(&b'\n') || one_of(4, i),
+            b'\\' if b.get(i + 1) == Some(&b'n') && b[i - 1] != b'\\' => !b[i - LEAST..i].windows(2).any(|w| w == b"\\n") || one_of(4, i),
+            b' ' => i - from >= LONG && one_of(8, i),
             _ => false,
         };
         if at {
@@ -786,6 +851,35 @@ mod tests {
         let (a, b) = (parts(&long), parts(&format!("x{long}")));
         let same = a.iter().filter(|x| b.contains(x)).count();
         assert!(same + 3 >= a.len() && a.len() > 30, "{same} of {}", a.len());
+    }
+
+    /// Only what is sure to be of a user.
+    #[test]
+    fn what_a_user_wrote() {
+        let said = |t: &str, first: bool, kind: &str| match by_user(t, first, kind, false) {
+            Wrote::All => vec!["all".to_string()],
+            Wrote::Some(v) => v,
+            Wrote::Unknown => Vec::new(),
+        };
+        assert_eq!(said("refund my gift card", true, "agent_run"), ["all"]);
+        assert_eq!(said("user: refund my gift card\nnow", true, "model_generation"), ["all"]);
+        for (t, first, kind) in [
+            ("refund my gift card", false, "agent_run"),            // a later step: an agent can have written it
+            ("You help. The customer says: hi", true, "chat"),      // a prompt
+            ("system: you help\nuser: hi", true, "agent_run"),      // two authors in one text
+            ("user: hi\nassistant: hello", true, "agent_run"),
+            (r#"{"ticket": "gift card"}"#, true, "agent_run"),      // a program made it
+            (r#"[{"role": "system", "content": "the word \"user\""}]"#, true, "agent_run"),
+            (r#"[{"role": "user", "content": "cut off"#, true, "agent_run"),
+            ("", true, "agent_run"),
+        ] {
+            assert!(said(t, first, kind).is_empty(), "{t}");
+        }
+        let messages = r#"[{"role": "system", "content": "be nice"}, {"role": "user", "content": "one"}, {"role": "assistant", "content": "two"},
+            {"role": "user", "content": [{"type": "text", "text": "three"}, {"type": "tool_result", "content": "four"}]},
+            {"role": "user", "parts": [{"type": "text", "content": "five"}, {"type": "tool_call_response", "content": "six"}]}]"#;
+        assert_eq!(said(messages, false, "chat"), ["one", "three", "five"]);
+        assert_eq!(said(&format!(r#"{{"messages": {messages}}}"#), false, "chat"), ["one", "three", "five"]);
     }
 
     #[test]

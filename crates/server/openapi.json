@@ -8039,6 +8039,13 @@
             "type": "string",
             "description": "The words (lower case, as the search takes them), the value, the name of the first step, or the number."
           },
+          "by": {
+            "type": "string",
+            "enum": [
+              "user"
+            ],
+            "description": "`user`: a user wrote these words. They are in the input of the first step of the run (a plain text, not of a tool or a model call) or in a message with the role `user`. Left out when that is not sure."
+          },
           "tool": {
             "type": "string",
             "description": "Of `toolResult`: the tool."
@@ -8168,6 +8175,7 @@
         "type": "object",
         "description": "One group.",
         "required": [
+          "name",
           "what",
           "runs",
           "read",
@@ -8175,6 +8183,10 @@
           "steps"
         ],
         "properties": {
+          "name": {
+            "type": "string",
+            "description": "How the sentences of the answer call the runs of the group: `failed runs`, `good runs`, `runs with the tag \"v2\"`."
+          },
           "what": {
             "type": "string",
             "description": "The group in words (the fields of its conditions, never their values)."

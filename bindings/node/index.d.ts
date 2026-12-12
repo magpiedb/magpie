@@ -635,6 +635,11 @@ export interface WhyPart {
   field: string
   /** The words (lower case, as the search takes them), the value, the name of the first step, or the number. */
   text: string
+  /**
+   * 'user': a user wrote these words. They are in the input of the first step of the run (a plain text, not of a tool
+   * or a model call) or in a message with the role 'user'. Left out when that is not sure.
+   */
+  by?: 'user'
   /** Of 'toolResult': the tool. */
   tool?: string
   /** Of an order: the step that starts after it. */
@@ -672,6 +677,8 @@ export interface WhyFact {
 }
 
 export interface WhyRuns {
+  /** How the sentences of the answer call the runs of the group: 'failed runs', 'good runs', 'runs with the tag "v2"'. */
+  name: string
   /** The group in words. */
   what: string
   /** Runs in the group. */

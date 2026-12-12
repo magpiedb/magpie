@@ -1,4 +1,4 @@
-//! "Why?" (ANU-135, D-W-1 to D-W-12): two groups of runs, and a short list of plain facts that the runs of A have
+//! "Why?" (ANU-135, D-W-1 to D-W-15): two groups of runs, and a short list of plain facts that the runs of A have
 //! and the runs of B do not: words, phrases, results of a tool, values, steps in an order, repeated steps, and two
 //! of these together. Each fact has its counts and two example runs. When nothing separates the groups, the answer
 //! says so. No model is called, and the answer never says what led to what: it shows what goes together.
@@ -6,7 +6,8 @@
 //! The rules (the docs page `docs-site/queries/why.mdx` and `crates/server/README.md` say the same):
 //! - A run counts once for a fact, however often it has the thing. A text matches as in the search: the words of the
 //!   index, a phrase in one text of one step. A run that is in both groups counts in A only.
-//! - B left out: every other run of the same time range; and when most runs of A failed (80%), only those that did
+//! - B left out: every other run of the time range of the question (the one that A asks for, not the time from its
+//!   first to its last run; with none, every other run); and when most runs of A failed (80%), only those that did
 //!   not fail. Never that last part alone: with an A that is not about failures, every error word would be a "fact"
 //!   that the question made itself.
 //! - When most runs of A failed (80%) and few of B (20%), the answer has two parts. `errors`: how they fail (the
@@ -23,6 +24,8 @@
 //!   is one fact with the start of its text. A thing in clearly fewer runs inside a fact is shown too, with `inside`:
 //!   a defect behind a release. Not shown are the phrases on the edge of a text that is a fact already (its last
 //!   word and the next one).
+//! - What a user wrote is told apart from other inputs (`by: "user"`) only where that is sure (`read::by_user`).
+//! - No sentence of the answer says A or B: a person did not give these names (`names`).
 //! - `nothingElse` is true only when nothing at all was cut, left out or not looked at. `notLookedAt` says what was.
 //!
 //! The bounds (`WhyLimits`): only the spans of the two groups are read, at most `maxRuns` runs of each group (a fixed
@@ -52,7 +55,7 @@ mod read;
 mod score;
 
 use mine::{Bench, Mined, Set, What};
-use read::{hash, join, value_key, Reader, SpanTexts, Stop, ERROR, OUTPUT};
+use read::{hash, join, value_key, Reader, SpanTexts, Stop, ERROR, INPUT, OUTPUT};
 use score::{ones, overlap, weight, Strata};
 
 /// Runs read of each group when `max_runs` is left out.
@@ -138,7 +141,7 @@ pub struct WhyQuery {
     #[serde(default)]
     pub max_runs: Option<usize>,
     /// 100 to `MAX_WHY_MS`; `DEFAULT_WHY_MS` when left out. At the limit the answer has what was found until then,
-    /// and says so.
+    /// and says so. It starts when the question starts: before that it waits for another one, at most as long.
     #[serde(default)]
     pub time_limit_ms: Option<u64>,
 }
@@ -194,7 +197,7 @@ pub struct WhyAnswer {
     pub compared: WhyCompare,
     pub a: WhyRuns,
     pub b: WhyRuns,
-    /// On how many runs the answer stands: "Read every run: 477 of A, 1,023 of B."
+    /// On how many runs the answer stands: "Read every run: 477 failed runs and 1,023 good runs."
     pub sample: String,
     /// What was compared, for a person.
     pub looked_at: Vec<&'static str>,
@@ -205,6 +208,9 @@ pub struct WhyAnswer {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WhyRuns {
+    /// How the sentences of the answer call the runs of the group: `failed runs`, `good runs`, `runs with the tag
+    /// "v2"`.
+    pub name: String,
     /// The group in words.
     pub what: String,
     /// Runs in the group.
@@ -230,7 +236,8 @@ pub struct WhyFact {
     /// Runs of A with it.
     pub a: WhyCount,
     pub b: WhyCount,
-    /// True: the counts are of every run of both groups. False: of the runs that were read.
+    /// True: the counts are of every run of both groups (every run was read, or the index counted the rest). False: of
+    /// the runs that were read.
     pub all_runs: bool,
     /// This fact is in runs of another fact of the list only (its index): a smaller thing inside it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -274,6 +281,10 @@ pub struct WhyPart {
     pub field: String,
     /// The words as the search takes them, the value, the name of the (first) step, or the number.
     pub text: String,
+    /// `user`: a user wrote these words. They are in the input of the first step of the run (a plain text, not of a
+    /// tool or a model call), or in a message with the role `user`. Left out when that is not sure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<&'static str>,
     /// `toolResult`: the tool.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
@@ -385,9 +396,6 @@ struct Group {
     /// Runs that the other group has too.
     both: u64,
     failed: u64,
-    /// The first and the last start.
-    first: i64,
-    last: i64,
     /// Runs with more spans than a run may have.
     long: u64,
     /// The runs with the smallest hashes: a random sample that is always the same. By hash.
@@ -407,7 +415,6 @@ struct GroupSeg {
     run_spans: u64,
     seg: SegmentOrdinal,
     num: Column<u64>,
-    start: Column<i64>,
     errors: Column<u64>,
     spans: Column<u64>,
     nums: Vec<u64>,
@@ -426,19 +433,18 @@ impl Collector for GroupRuns {
             run_spans: self.run_spans,
             seg,
             num: ff.u64(f::TRACE_NUM)?,
-            start: ff.i64(f::TR_STARTED_AT)?,
             errors: ff.u64(f::TR_ERROR_COUNT)?,
             spans: ff.u64(f::TR_SPAN_COUNT)?,
             nums: Vec::new(),
             best: BinaryHeap::new(),
-            out: Group { first: i64::MAX, last: i64::MIN, ..Default::default() },
+            out: Group::default(),
         })
     }
     fn requires_scoring(&self) -> bool {
         false
     }
     fn merge_fruits(&self, fruits: Vec<(Vec<u64>, Group)>) -> tantivy::Result<Group> {
-        let mut out = Group { first: i64::MAX, last: i64::MIN, ..Default::default() };
+        let mut out = Group::default();
         for (nums, g) in fruits {
             for n in nums {
                 out.nums.insert(n);
@@ -446,7 +452,6 @@ impl Collector for GroupRuns {
             out.both += g.both;
             out.failed += g.failed;
             out.long += g.long;
-            (out.first, out.last) = (out.first.min(g.first), out.last.max(g.last));
             out.picked.extend(g.picked);
         }
         out.count = out.nums.len;
@@ -465,9 +470,7 @@ impl SegmentCollector for GroupSeg {
             return;
         }
         self.nums.push(n);
-        let start = self.start.first(doc).unwrap_or(0);
         self.out.failed += u64::from(self.errors.first(doc).unwrap_or(0) > 0);
-        (self.out.first, self.out.last) = (self.out.first.min(start), self.out.last.max(start));
         if self.spans.first(doc).unwrap_or(0) > self.run_spans {
             self.out.long += 1;
             return;
@@ -504,7 +507,6 @@ impl Store {
     /// Reads the spans of the runs of both groups as of one commit. An error: a wrong argument, or no run of a group
     /// could be read inside the time limit. A group with no run is not an error: the answer says so.
     pub fn why_traces(&self, q: &WhyQuery) -> Result<WhyAnswer> {
-        let began = Instant::now();
         let lim = LIMITS.with(Cell::get);
         let range = |v: Option<u64>, lo: u64, hi: u64, or: u64, what: &str| match v {
             Some(n) if n < lo || n > hi => Err(bad(format!("why: {what} must be {lo} to {hi}"))),
@@ -524,8 +526,10 @@ impl Store {
             let conds = g.root.iter().chain(&g.any_span).chain(crate::steps::filters(&g.steps));
             check_levels([(Levels::Trace(&g.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
         }
+        let _turn = turn(Instant::now() + time)?;
+        // The time limit is for the work: the wait for other questions, at most as long, does not take from it.
+        let began = Instant::now();
         let until = began + time;
-        let _turn = turn(until)?;
         let stop = Stop { until, off: AtomicBool::new(false) };
         let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
         let threads = if lim.threads > 0 { lim.threads } else { (cpus / 2).clamp(1, 8) };
@@ -540,19 +544,13 @@ impl Store {
             None if a.count == 0 => (Group::default(), "every other run".into()),
             None => {
                 let (from, to) = time_range(&q.a.filter);
-                let g = WhyGroup {
-                    filter: TraceFilter {
-                        from: Some(from.unwrap_or(a.first)),
-                        to: to.or(a.last.checked_add(1)),
-                        has_error: mostly_failed.then_some(false),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                };
-                let what = format!("every other run of the same time range{}", if mostly_failed { " that did not fail" } else { "" });
+                let g = WhyGroup { filter: TraceFilter { from, to, has_error: mostly_failed.then_some(false), ..Default::default() }, ..Default::default() };
+                let what = format!("every other run{}{}", if (from, to) == (None, None) { "" } else { " of the same time range" }, if mostly_failed { " that did not fail" } else { "" });
                 (self.why_group(&spans, &ts, &g, Some(a_nums), keep, &lim)?, what)
             }
         };
+        let [an, bn] = names(q, &a, &b);
+        let (an, bn) = (an.as_str(), bn.as_str());
         let mut out = WhyAnswer {
             summary: String::new(),
             errors: Vec::new(),
@@ -561,34 +559,34 @@ impl Store {
             not_looked_at: Vec::new(),
             notes: Vec::new(),
             compared: WhyCompare::Whole,
-            a: WhyRuns { what: describe(&q.a), runs: a.count, failed: a.failed, ..Default::default() },
-            b: WhyRuns { what: b_what, runs: b.count, failed: b.failed, ..Default::default() },
+            a: WhyRuns { name: an.into(), what: describe(&q.a), runs: a.count, failed: a.failed, ..Default::default() },
+            b: WhyRuns { name: bn.into(), what: b_what, runs: b.count, failed: b.failed, ..Default::default() },
             sample: String::new(),
             looked_at: LOOKED_AT.to_vec(),
             work: WhyWork { threads: threads as u64, ..Default::default() },
         };
-        for (g, q, name) in [(&a, Some(&q.a), "A"), (&b, q.b.as_ref(), "B")] {
+        for (g, q, name) in [(&a, Some(&q.a), an), (&b, q.b.as_ref(), bn)] {
             if let Some(ids) = q.and_then(|q| q.trace_ids.as_ref()) {
                 let mut ids: Vec<&String> = ids.iter().collect();
                 ids.sort_unstable();
                 ids.dedup();
                 let missing = (ids.len() as u64).saturating_sub(g.count + g.both);
                 if missing > 0 {
-                    out.not_looked_at.push(format!("{} of the {} given for {name} {} not in the store, or a condition of the group leaves {} out.", number(missing), many(ids.len() as u64, "trace id"), if missing == 1 { "is" } else { "are" }, if missing == 1 { "it" } else { "them" }));
+                    out.not_looked_at.push(format!("{} of the {} given for the {name} {} not in the store, or a condition of the group leaves {} out.", number(missing), many(ids.len() as u64, "trace id"), if missing == 1 { "is" } else { "are" }, if missing == 1 { "it" } else { "them" }));
                 }
             }
             if g.both > 0 {
-                out.notes.push(format!("{} in both groups: counted in A only.", many_are(g.both, "run")));
+                out.notes.push(format!("{} in both groups: counted with the {an} only.", many_are(g.both, "run")));
             }
             if g.long > 0 {
-                out.not_looked_at.push(format!("{} of {name} {} more than {} steps and {} not read.", many(g.long, "run"), if g.long == 1 { "has" } else { "have" }, number(lim.run_spans), if g.long == 1 { "was" } else { "were" }));
+                out.not_looked_at.push(format!("{} of the {name} {} more than {} steps and {} not read.", number(g.long), if g.long == 1 { "has" } else { "have" }, number(lim.run_spans), if g.long == 1 { "was" } else { "were" }));
             }
         }
         if a.picked.is_empty() || b.picked.is_empty() {
-            let which = if a.picked.is_empty() { "A" } else { "B" };
-            out.summary = format!("Group {which} has no run to compare. Nothing was compared.");
+            let which = if a.picked.is_empty() { an } else { bn };
+            out.summary = format!("There are no {which} to compare. Nothing was compared.");
             out.sample = "Read no run.".into();
-            out.not_looked_at.push(format!("Nothing was compared: group {which} has no run to read."));
+            out.not_looked_at.push(format!("Nothing was compared: there are no {which} to read."));
             out.work.ms = began.elapsed().as_millis() as u64;
             return Ok(out);
         }
@@ -636,7 +634,7 @@ impl Store {
             out.work.new_text_bytes += f.new_bytes;
         }
         if read_a == 0 || read_a == n {
-            out.summary = "The runs that could be read are all of one group. Nothing was compared.".into();
+            out.summary = format!("The runs that could be read are all {}. Nothing was compared.", if read_a == 0 { bn } else { an });
             out.work.ms = began.elapsed().as_millis() as u64;
             return Ok(out);
         }
@@ -646,19 +644,23 @@ impl Store {
         let facts = score::Facts::new(n);
         let ceilings = (0..=n).map(|k| facts.ceiling(k, read_a, n)).collect();
         let lanes = n.div_ceil(64);
-        let mut bench = Bench { n, a: read_a, in_a: mine::bits_of((0..n).filter(|r| labels[*r]), lanes), facts, ceilings, strata: Vec::new() };
+        let mut bench = Bench { n, a: read_a, spans: runs.iter().map(|r| r.spans).collect(), in_a: mine::bits_of((0..n).filter(|r| labels[*r]), lanes), facts, ceilings, strata: Vec::new() };
         self.why_strata(&runs, &labels, &mut bench, &mut out);
 
         // The things that the runs have, and those that separate the groups.
         let chunks = reader.chunk_table(&mut found);
-        let classes = std::mem::take(&mut *reader.classes.lock().unwrap());
-        let names = mine::field_names(&classes.list);
+        // A copy: the reader still needs its own numbers of the fields for the texts of the example runs.
+        let (classes, classes_full) = {
+            let c = reader.classes.lock().unwrap();
+            (c.list.clone(), c.full)
+        };
+        let names = mine::field_names(&classes);
         let mut cut_orders = false;
         let mut steps = mine::steps(&bench, &mut found, &mut cut_orders);
-        let places = mine::Places::new(&mut found, &classes.list, chunks.len(), n, threads)?;
+        let places = mine::Places::new(&mut found, &classes, chunks.len(), n, threads)?;
         let held = reader.held.load(std::sync::atomic::Ordering::Relaxed);
         let room = (lim.memory_bytes / 4).max(1 << 20);
-        let [mut words, errors] = mine::words(&bench, &places, &classes.list, &chunks, &found, threads, room, &stop)?;
+        let [mut words, errors] = mine::words(&bench, &places, &classes, &chunks, &found, threads, room, &stop)?;
         drop((places, chunks, found));
         out.work.memory_bytes = (held + room) as u64;
         let (pool_steps, pool_words) = (std::mem::take(&mut steps.pool), std::mem::take(&mut words.pool));
@@ -666,7 +668,7 @@ impl Store {
         let (pairs, paired) = mine::pairs(&bench, pool_steps, pool_words, threads, &stop)?;
         out.work.things = steps.columns + words.columns + errors.columns;
         out.work.pairs = pairs.asked;
-        self.why_left_out(&mut out, &bench, &[&steps, &words, &errors, &pairs], alone + pairs.unpaired, paired, cut_orders, classes.full);
+        self.why_left_out(&mut out, &bench, &[&steps, &words, &errors, &pairs], alone + pairs.unpaired, paired, cut_orders, classes_full);
 
         // The choice, and its words.
         let mut teller = Teller { reader: &reader, runs: &runs, bench: &bench, names: &names, texts: HashMap::new(), analyzer: crate::tokenizer::analyzer(), edges: 0, unsure: 0 };
@@ -699,7 +701,10 @@ impl Store {
         out.facts = teller.tell(&facts)?;
 
         // The counts on every run, where the index has them.
-        if out.a.read < out.a.runs || out.b.read < out.b.runs {
+        let every = out.a.read == out.a.runs && out.b.read == out.b.runs;
+        if every {
+            out.errors.iter_mut().chain(&mut out.facts).for_each(|f| f.all_runs = true);
+        } else {
             let groups = [&a, &b];
             let mut recount = Recount { st: self, spans: &spans, groups, runs: &runs, cut, cuts: None, stop: &stop };
             for (sets, facts, errors) in [(&errors, &mut out.errors, true), (&facts, &mut out.facts, false)] {
@@ -709,6 +714,9 @@ impl Store {
                     }
                 }
             }
+        }
+        if !every && out.facts.iter().chain(&out.errors).next().is_some() && out.facts.iter().chain(&out.errors).all(|f| f.all_runs) {
+            out.sample.push_str(" The facts shown were then counted on every run.");
         }
         out.nothing_else = out.not_looked_at.is_empty();
         out.summary = summary(&out);
@@ -733,12 +741,11 @@ impl Store {
         if let Some(p) = &steps {
             self.plan_steps(p, &mut all)?;
         }
-        let none = Group { first: i64::MAX, last: i64::MIN, ..Default::default() };
-        let Some(mut q) = self.resolve(spans, ts, Plan::All(all))? else { return Ok(none) };
+        let Some(mut q) = self.resolve(spans, ts, Plan::All(all))? else { return Ok(Group::default()) };
         if let Some(p) = &steps {
             let found = self.check_steps(spans, ts, &*q, p)?;
             if found.is_empty() {
-                return Ok(none);
+                return Ok(Group::default());
             }
             q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
         }
@@ -830,6 +837,7 @@ impl Store {
     /// Splits the runs by what is not a story: their length, user, day and name.
     fn why_strata(&self, runs: &[Run], labels: &[bool], bench: &mut Bench, out: &mut WhyAnswer) {
         let n = runs.len();
+        let (an, bn) = (out.a.name.clone(), out.b.name.clone());
         let middle = |a: bool| {
             let mut v: Vec<u64> = runs.iter().filter(|r| r.a == a).map(|r| r.spans).collect();
             v.sort_unstable();
@@ -838,13 +846,9 @@ impl Store {
         (out.a.steps, out.b.steps) = (middle(true), middle(false));
         let (la, lb) = (out.a.steps, out.b.steps);
         if la.max(lb) as f64 >= la.min(lb) as f64 * 1.25 {
-            out.notes.push(format!("The runs of A are {}: the middle run has {} in A and {} in B. Facts are compared between runs of about one length.", if la > lb { "longer" } else { "shorter" }, many(la, "step"), many(lb, "step")));
+            out.notes.push(format!("The {an} are {}: the middle one has {}, the middle one of the {bn} {}. Facts are compared between runs of about one length.", if la > lb { "longer" } else { "shorter" }, many(la, "step"), number(lb)));
         }
-        // About 40 runs of nearly one length in each part; runs of one length are in one part.
-        let mut sorted: Vec<u64> = runs.iter().map(|r| r.spans).collect();
-        sorted.sort_unstable();
-        let parts = (n / 40).clamp(1, 64);
-        let length: Vec<u32> = runs.iter().map(|r| (sorted.partition_point(|s| *s < r.spans) * parts / n) as u32).collect();
+        let length = score::by_size(&bench.spans);
         fn codes<T: std::hash::Hash + Eq>(keys: impl Iterator<Item = T>) -> Vec<u32> {
             let mut seen = HashMap::new();
             keys.map(|k| {
@@ -857,10 +861,10 @@ impl Store {
         let day = codes(runs.iter().map(|r| r.start.div_euclid(86_400_000)));
         let name = codes(runs.iter().map(|r| r.name.as_str()));
         for (what, codes, note) in [
-            ("length", length, "The two groups have runs of other lengths. Most runs of A have no run of B of about the same length to compare with, so a fact here can go with the length."),
-            ("user", user, "Most runs of A are of users with no run in B, so facts are not compared inside one user. A fact here can go with the users."),
-            ("day", day, "The two groups ran on other days. Most runs of A have no run of B on the same day, so a fact here can go with the day."),
-            ("name", name, "Most runs of A have a name that no run of B has, so facts are not compared inside one name."),
+            ("length", length, format!("Most of the {an} have a length that none of the {bn} has, so a fact here can go with the length.")),
+            ("user", user, format!("Most of the {an} are of users with none of the {bn}, so a fact here can go with the users.")),
+            ("day", day, format!("Most of the {an} ran on days with none of the {bn}, so a fact here can go with the day.")),
+            ("name", name, format!("Most of the {an} have a name that none of the {bn} has, so a fact here can go with the name.")),
         ] {
             let s = Strata::new(codes, labels);
             if s.count() < 2 {
@@ -868,8 +872,9 @@ impl Store {
             }
             if s.mixed_a * 2 >= bench.a {
                 bench.strata.push((what, s));
-            } else {
-                out.notes.push(note.into());
+            } else if s.count() * 2 <= n {
+                // Else nearly every run has one of its own (a user with one run): that says nothing about the groups.
+                out.notes.push(note);
             }
         }
     }
@@ -896,7 +901,7 @@ impl Store {
         }
         // The smallest perfect fact that a few thousand questions leave standing.
         if bench.ceilings.iter().cloned().fold(0.0, f64::max) < (3_000.0 / score::ALPHA[1]).ln() {
-            not.push(format!("The groups are too small to tell: with {} of A and {} of B, even a word in every run of A and in no run of B could be chance.", many(out.a.read, "run"), many(out.b.read, "run")));
+            not.push(format!("The groups are too small to tell: {} and {}. Even a word in all of the first and in none of the second could be chance.", some(out.a.read, &out.a.name), some(out.b.read, &out.b.name)));
         }
         for (i, (what, _)) in bench.strata.iter().enumerate() {
             let n: u64 = mined.iter().map(|m| m.fell[i]).sum();
@@ -976,39 +981,118 @@ fn describe(g: &WhyGroup) -> String {
     parts.join(", ")
 }
 
-fn sample_line(a: &WhyRuns, b: &WhyRuns) -> String {
-    let one = |r: &WhyRuns, name: &str| if r.read == r.runs { format!("all {} of {name}", number(r.runs)) } else { format!("{} of {} runs of {name}", number(r.read), number(r.runs)) };
-    if a.read == a.runs && b.read == b.runs {
-        format!("Read every run: {} of A, {} of B.", number(a.runs), number(b.runs))
-    } else {
-        format!("Counted on {} and {} (a fixed random sample).", one(a, "A"), one(b, "B"))
-    }
+/// "3 failed runs", "1 run with the tag "v2"".
+fn some(n: u64, name: &str) -> String {
+    format!("{} {}", number(n), if n == 1 { name.replacen("runs", "run", 1) } else { name.to_string() })
 }
 
-fn counts(f: &WhyFact) -> String {
-    format!("{} of {} runs of A, {} of {} runs of B", number(f.a.with), number(f.a.of), number(f.b.with), number(f.b.of))
+fn sample_line(a: &WhyRuns, b: &WhyRuns) -> String {
+    if a.read == a.runs && b.read == b.runs {
+        return format!("Read every run: {} and {}.", some(a.runs, &a.name), some(b.runs, &b.name));
+    }
+    let one = |r: &WhyRuns| {
+        if r.read == r.runs {
+            return format!("all {}", some(r.runs, &r.name));
+        }
+        // Never "100%" for a part, and never "0%".
+        let share = r.read as f64 * 100.0 / r.runs.max(1) as f64;
+        let share = if share < 1.0 { "less than 1%".into() } else { format!("{:.0}%", share.min(99.0)) };
+        format!("{} of {} ({share})", number(r.read), some(r.runs, &r.name))
+    };
+    format!("Counted on {} and {}, a fixed random sample.", one(a), one(b))
+}
+
+fn counts(f: &WhyFact, a: &WhyRuns, b: &WhyRuns) -> String {
+    format!("{} of {}, {} of {}", number(f.a.with), some(f.a.of, &a.name), number(f.b.with), some(f.b.of, &b.name))
 }
 
 fn summary(a: &WhyAnswer) -> String {
     let before = a.compared == WhyCompare::BeforeFailure;
+    let (an, bn) = (&a.a.name, &a.b.name);
     let mut out = match a.facts.first() {
         Some(f) => {
             let n = a.facts.len();
             format!(
-                "{} {} of A have and the runs of B do not{}. The surest: {} ({}).",
+                "{} the {an} have and the {bn} do not{}. The surest: {} ({}).",
                 if n == 1 { "One thing that".to_string() } else { format!("{n} things that") },
-                if before { "the failed runs" } else { "the runs" },
                 if before { ", from before the first failed step" } else { "" },
                 f.fact,
-                counts(f)
+                counts(f, &a.a, &a.b)
             )
         }
-        None => format!("Nothing that was compared separates the {}.", if before { "failed runs of A from the runs of B before the first failed step" } else { "runs of A from the runs of B" }),
+        None => format!("Nothing that was compared separates the {an} from the {bn}{}.", if before { " before the first failed step" } else { "" }),
     };
     if let Some(e) = a.errors.first() {
-        out.push_str(&format!(" How the runs of A fail: {} ({}).", e.fact, counts(e)));
+        out.push_str(&format!(" How the {an} fail: {} ({}).", e.fact, counts(e, &a.a, &a.b)));
     }
     out
+}
+
+/// What the sentences of the answer call the runs of each group. `failed runs` and `good runs` when all runs of one
+/// group failed and none of the other; else by the one condition of the group (`runs with the tag "v2"`); else the
+/// first and the second group, as they stand in the question. Always with the word `runs` (`some`).
+fn names(q: &WhyQuery, a: &Group, b: &Group) -> [String; 2] {
+    let wants = |g: &WhyGroup, failed: bool| {
+        let mut f = Vec::new();
+        fields_of(&g.filter, &mut f);
+        f.iter().any(|f| f == if failed { "failed" } else { "did not fail" })
+    };
+    let failed = |g: &Group, q: Option<&WhyGroup>| if g.count > 0 { g.failed == g.count } else { q.is_some_and(|q| wants(q, true)) };
+    let good = |g: &Group, q: Option<&WhyGroup>| if g.count > 0 { g.failed == 0 } else { q.is_none_or(|q| wants(q, false)) };
+    if failed(a, Some(&q.a)) && good(b, q.b.as_ref()) {
+        return ["failed runs".into(), "good runs".into()];
+    }
+    if good(a, Some(&q.a)) && q.b.as_ref().is_some_and(|g| failed(b, Some(g))) {
+        return ["good runs".into(), "failed runs".into()];
+    }
+    let an = name_of(&q.a).unwrap_or_else(|| "runs of the first group".into());
+    match &q.b {
+        None => [an, "other runs".into()],
+        Some(g) => match name_of(g) {
+            Some(bn) if bn != an => [an, bn],
+            Some(_) => ["runs of the first group".into(), "runs of the second group".into()],
+            None => [an, "runs of the second group".into()],
+        },
+    }
+}
+
+/// The name of a group with one condition (a time range is none). None: it has more, or another kind.
+fn name_of(g: &WhyGroup) -> Option<String> {
+    /// The conditions of a filter, also of its `and` and of a single `anySpan`.
+    fn walk(v: Value, out: &mut Vec<(String, Value)>) {
+        let Value::Object(o) = v else { return };
+        for (k, v) in o {
+            match (k.as_str(), v) {
+                ("from" | "to", _) | (_, Value::Null) => {}
+                (_, Value::Array(a)) if a.is_empty() => {}
+                ("and", Value::Array(a)) => a.into_iter().for_each(|v| walk(v, out)),
+                ("anySpan", Value::Array(mut a)) if a.len() == 1 => walk(a.remove(0), out),
+                (_, v) => out.push((k, v)),
+            }
+        }
+    }
+    if g.trace_ids.is_some() || g.root.is_some() || !g.any_score.is_empty() || !g.steps.is_empty() {
+        return None;
+    }
+    let mut all = Vec::new();
+    walk(serde_json::to_value(&g.filter).ok()?, &mut all);
+    walk(serde_json::json!({ "anySpan": serde_json::to_value(&g.any_span).ok()? }), &mut all);
+    let [(key, value)] = &all[..] else { return None };
+    if let ("hasError", Value::Bool(failed)) = (key.as_str(), value) {
+        return Some(if *failed { "failed runs" } else { "good runs" }.into());
+    }
+    let Value::String(value) = value else { return None };
+    let with = match key.as_str() {
+        "tag" => "with the tag",
+        "service" => "of the service",
+        "environment" => "of the environment",
+        "userId" => "of the user",
+        "sessionId" => "of the session",
+        "name" => "with the name",
+        "model" => "with the model",
+        _ => return None,
+    };
+    (value.chars().count() <= 60).then(|| format!("runs {with} {value:?}"))
 }
 
 /// A fact that was chosen.
@@ -1062,9 +1146,25 @@ impl Teller<'_, '_> {
         join(gram, hash(self.names[field as usize].as_bytes()))
     }
 
-    /// Is this text field the result of a tool? Such a text is an output too.
-    fn is_result(&self, field: u16) -> bool {
-        field > ERROR && self.names[field as usize].starts_with("toolResult:")
+    /// The field that a text of this field counts for too: the result of a tool is an output, the words of a user are an
+    /// input.
+    fn also(&self, field: u16) -> Option<u16> {
+        let name = (field > ERROR).then(|| self.names[field as usize].as_str())?;
+        if name == mine::BY_USER {
+            Some(INPUT)
+        } else {
+            name.starts_with("toolResult:").then_some(OUTPUT)
+        }
+    }
+
+    /// Does a text of the field `text` count for the field `field`? (Two numbers can have one name: `BY_USER`.)
+    fn counts_for(&self, text: u16, field: u16) -> bool {
+        text == field || self.also(text) == Some(field) || self.names[text as usize] == self.names[field as usize]
+    }
+
+    /// Is this phrase of a text of `field` one of `phrases`?
+    fn is_in(&self, phrases: &HashSet<u64>, field: u16, gram: u64) -> bool {
+        phrases.contains(&self.key(field, gram)) || self.also(field).is_some_and(|f| phrases.contains(&self.key(f, gram)))
     }
 
     fn phrases<'w>(&'w self, whats: &'w [What]) -> impl Iterator<Item = u64> + 'w {
@@ -1232,7 +1332,7 @@ impl Teller<'_, '_> {
             examples.dedup();
             for r in examples {
                 let told = self.told(r as u16)?;
-                let free = told.texts.iter().filter(|t| t.field == *field || *field == OUTPUT && self.is_result(t.field)).any(|t| {
+                let free = told.texts.iter().filter(|t| self.counts_for(t.field, *field)).any(|t| {
                     let spans = |want: &dyn Fn(u8, u64) -> bool| {
                         let mut v = Vec::new();
                         mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
@@ -1350,7 +1450,10 @@ impl Teller<'_, '_> {
             })
             .collect();
         let mut best: Option<(usize, What)> = None;
-        for t in &told.texts {
+        // Words of a user are told as such, not as words of the whole input that holds them.
+        let users = |field: u16| self.names[field as usize] == mine::BY_USER;
+        let by_user = mine.values().any(|w| matches!(w, What::Words { field, .. } if users(*field)));
+        for t in told.texts.iter().filter(|t| !by_user || users(t.field)) {
             for (from, to) in self.blocks(t, &c.phrases) {
                 if best.as_ref().is_some_and(|b| b.0 >= to - from) {
                     continue;
@@ -1360,7 +1463,7 @@ impl Teller<'_, '_> {
                 mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
                     let p = t.at.partition_point(|x| x.0 < at);
                     if p >= from && p + l as usize <= to && lead.is_none_or(|x| (l, p) < (x.0, x.1)) {
-                        let w = [t.field, OUTPUT].into_iter().filter(|f| *f == t.field || self.is_result(t.field)).find_map(|f| mine.get(&self.key(f, g)));
+                        let w = [Some(t.field), self.also(t.field)].into_iter().flatten().find_map(|f| mine.get(&self.key(f, g)));
                         if let Some(w) = w {
                             lead = Some((l, p, w));
                         }
@@ -1378,7 +1481,7 @@ impl Teller<'_, '_> {
     fn blocks(&self, t: &Split, phrases: &HashSet<u64>) -> Vec<(usize, usize)> {
         let mut out: Vec<(usize, usize)> = Vec::new();
         mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
-            if phrases.contains(&self.key(t.field, g)) || self.is_result(t.field) && phrases.contains(&self.key(OUTPUT, g)) {
+            if self.is_in(phrases, t.field, g) {
                 let p = t.at.partition_point(|x| x.0 < at);
                 match out.last_mut() {
                     Some(b) if p <= b.1 => b.1 = b.1.max(p + l as usize),
@@ -1389,16 +1492,42 @@ impl Teller<'_, '_> {
         out
     }
 
+    /// The text of a fact without the lines at its ends that only touch it. Words that every run has stand next to those
+    /// that separate the groups: `paid: gift card` and the next line `status: ...` give the phrase `card status`, which is
+    /// in exactly the same runs. A line is kept when it has one of the shortest phrases of the fact.
+    fn lines(&self, t: &Split, text: &str, block: (usize, usize), own: (usize, usize), phrases: &HashSet<u64>) -> (usize, usize) {
+        let (mut least, mut first, mut last) = (u8::MAX, own.0, own.1);
+        mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
+            let p = t.at.partition_point(|x| x.0 < at);
+            let to = p + l as usize;
+            if l > least || p < block.0 || to > block.1 || !self.is_in(phrases, t.field, g) {
+                return;
+            }
+            if l < least {
+                (least, first, last) = (l, own.0.min(p), own.1.max(to));
+            } else {
+                (first, last) = (first.min(p), last.max(to));
+            }
+        });
+        let ends = |q: usize| {
+            let gap = &text[t.at[q].2..t.at[q + 1].1];
+            gap.contains('\n') || gap.contains("\\n")
+        };
+        let from = (block.0..first).rev().find(|q| ends(*q)).map_or(block.0, |q| q + 1);
+        let to = (last - 1..block.1 - 1).find(|q| ends(*q)).map_or(block.1, |q| q + 1);
+        (from, to)
+    }
+
     /// A thing in words, as an example run has it, and the span that has it. None: the run does not have it.
     fn part(&self, told: &Told, w: &What, phrases: Option<&HashSet<u64>>) -> Option<(WhyPart, Option<String>)> {
-        let part = |kind, field: &str, text: String| WhyPart { kind, field: field.into(), text, tool: None, then: None, times: None, words: None, longer: None };
+        let part = |kind, field: &str, text: String| WhyPart { kind, field: field.into(), text, by: None, tool: None, then: None, times: None, words: None, longer: None };
         let label = |key: u64| told.spans.iter().rev().find(|s| s.label.as_ref().is_some_and(|l| hash(l.as_bytes()) == key));
         match w {
             What::Words { field, len, words, .. } => {
                 let want = mine::gram(&words[..*len as usize]);
                 // Of all places the one in the longest text of the fact.
                 let mut best: Option<(usize, usize, (usize, usize))> = None; // (text, position, its block)
-                for (i, t) in told.texts.iter().enumerate().filter(|(_, t)| t.field == *field || *field == OUTPUT && self.is_result(t.field)) {
+                for (i, t) in told.texts.iter().enumerate().filter(|(_, t)| self.counts_for(t.field, *field)) {
                     let blocks = phrases.map(|p| self.blocks(t, p)).unwrap_or_default();
                     mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
                         if l == *len && g == want {
@@ -1414,10 +1543,12 @@ impl Teller<'_, '_> {
                 let t = &told.texts[i];
                 let text = &told.spans[t.span].texts.iter().filter(|x| x.0 == t.field).nth(told.texts[..i].iter().filter(|x| x.span == t.span && x.field == t.field).count())?.1;
                 let names = self.names[*field as usize].as_str();
-                let (name, tool) = names.strip_prefix("toolResult:").map_or((names, None), |t| ("toolResult", Some(t.to_string())));
+                let by = (names == mine::BY_USER).then_some("user");
+                let (name, tool) = names.strip_prefix("toolResult:").map_or((if by.is_some() { "input" } else { names }, None), |t| ("toolResult", Some(t.to_string())));
+                let block = phrases.map_or(block, |f| self.lines(t, text, block, (p, p + *len as usize), f));
                 let said: Vec<String> = (p..p + *len as usize).map(|q| text[t.at[q].1..t.at[q].2].to_lowercase()).collect();
                 let mut out = part(if *len == 1 { WhyKind::Word } else { WhyKind::Phrase }, name, said.join(" "));
-                out.tool = tool;
+                (out.by, out.tool) = (by, tool);
                 if block.1 - block.0 > *len as usize {
                     let whole = &text[t.at[block.0].1..t.at[block.1 - 1].2];
                     let cut = whole.char_indices().nth(TEXT_CHARS).map(|c| c.0);
@@ -1467,17 +1598,18 @@ enum Edge {
 fn say(p: &WhyPart) -> String {
     let text = &p.text;
     let place = match (p.field.as_str(), &p.tool) {
-        (_, Some(t)) => format!("a result of the tool {t:?}"),
-        ("input", _) => "an input".into(),
-        ("output", _) => "an output".into(),
-        ("error", _) => "an error".into(),
-        (f, _) => format!("the attribute {:?} of a step", f.strip_prefix("attributes.").unwrap_or(f)),
+        _ if p.by.is_some() => "the user wrote".into(),
+        (_, Some(t)) => format!("a result of the tool {t:?} has"),
+        ("input", _) => "an input has".into(),
+        ("output", _) => "an output has".into(),
+        ("error", _) => "an error has".into(),
+        (f, _) => format!("the attribute {:?} of a step has", f.strip_prefix("attributes.").unwrap_or(f)),
     };
     match p.kind {
         WhyKind::Word | WhyKind::Phrase => match (&p.longer, p.words) {
-            (Some(t), Some(n)) if t.len() > text.len() + 3 => format!("{place} has the text {t:?} ({})", many(n as u64, "word")),
-            _ if p.kind == WhyKind::Word => format!("{place} has the word {text:?}"),
-            _ => format!("{place} has the words {text:?}"),
+            (Some(t), Some(n)) if t.len() > text.len() + 3 => format!("{place} the text {t:?} ({})", many(n as u64, "word")),
+            _ if p.kind == WhyKind::Word => format!("{place} the word {text:?}"),
+            _ => format!("{place} the words {text:?}"),
         },
         WhyKind::Value => match p.field.as_str() {
             "name" => format!("a step has the name {text:?}"),
@@ -1550,6 +1682,12 @@ impl Recount<'_> {
                     rows = rows.min(self.spans.doc_freq(&Term::from_field_text(field, w))?);
                 }
                 let mut q = self.st.why_phrase(field, &words);
+                if p.by.is_some() {
+                    // The first step of the run. Of other words of a user the index knows nothing: then it does not say the
+                    // same as the runs that were read, and the count stays theirs (`of`).
+                    let root: Box<dyn Query> = Box::new(tantivy::query::TermQuery::new(Term::from_field_bool(fs.is_root, true), tantivy::schema::IndexRecordOption::Basic));
+                    q = Box::new(BooleanQuery::intersection(vec![root, q]));
+                }
                 if let Some(tool) = &p.tool {
                     let mut t = Term::from_field_json_path(fs.attributes, "gen_ai.tool.name", true);
                     t.append_type_and_str(tool);

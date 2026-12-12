@@ -661,6 +661,9 @@ class _WhyPartRequired(TypedDict):
 class WhyPart(_WhyPartRequired, total=False):
     """One thing that a run has."""
 
+    #: "user": a user wrote these words. They are in the input of the first step of the run (a plain text, not of a
+    #: tool or a model call) or in a message with the role "user". Left out when that is not sure.
+    by: Literal["user"]
     #: Of "toolResult": the tool.
     tool: str
     #: Of an order: the step that starts after it.
@@ -707,6 +710,8 @@ class WhyFact(_WhyFactRequired, total=False):
     sameRuns: List[WhyPart]
 
 class WhyRuns(TypedDict):
+    #: How the sentences of the answer call the runs of the group: "failed runs", "good runs", 'runs with the tag "v2"'.
+    name: str
     #: The group in words.
     what: str
     #: Runs in the group.
