@@ -1137,8 +1137,10 @@ struct Teller<'t, 'a> {
     unsure: u64,
 }
 
-/// Most example texts that are read to tell the edge of a text from a new thing.
+/// Most example runs that are read to tell the edge of a text from a new thing.
 const ASKS: usize = 200;
+/// The example runs of one such question; four are enough when they agree.
+const EXAMPLES: usize = 16;
 
 impl Teller<'_, '_> {
     /// The key of a phrase in a field.
@@ -1308,55 +1310,86 @@ impl Teller<'_, '_> {
     fn edge(&mut self, s: &Set, c: &Chosen, asks: &mut usize) -> Result<Edge> {
         let mut result = Edge::Longer;
         for w in &s.whats {
-            let What::Words { field, len, words, natural } = w else { return Ok(Edge::New) };
-            if !natural && s.whats.iter().any(|w| matches!(w, What::Words { natural: true, .. })) {
+            let pair = match w {
+                What::Both(x, y) => vec![&**x, &**y],
+                w => vec![w],
+            };
+            let mut ask: Vec<(u16, usize, &[u64])> = Vec::new();
+            let (mut skip, mut on_edge) = (false, false);
+            for w in &pair {
+                let What::Words { field, len, words, natural } = w else { continue };
+                let len = *len as usize;
+                let wide = self.also(*field);
+                skip |= !natural && s.whats.iter().any(|w| matches!(w, What::Words { natural: true, .. }));
+                // The fact says it of every input (or output), this set of some of them.
+                skip |= wide.is_some_and(|f| c.phrases.contains(&self.key(f, mine::gram(&words[..len]))));
+                // It has words of the fact, and others.
+                let parts = (1..len).flat_map(|l| (0..=len - l).map(move |i| (i, l)));
+                on_edge |= parts.into_iter().any(|(i, l)| self.is_in(&c.phrases, *field, mine::gram(&words[i..i + l])));
+                // A word of the fact's own field that is not in all its runs stands in no text of the fact. In a
+                // narrower field it can: the new text of a release has common words, and where a user wrote it they
+                // are rare.
+                if len > 1 || wide.is_some() {
+                    ask.push((*field, len, &words[..len]));
+                }
+            }
+            if skip || on_edge {
+                result = if on_edge || pair.len() > 1 { Edge::Edge } else { result };
                 continue;
             }
-            let len = *len as usize;
-            let parts = (1..len).flat_map(|l| (0..=len - l).map(move |i| (i, l)));
-            if parts.into_iter().any(|(i, l)| c.phrases.contains(&self.key(*field, mine::gram(&words[i..i + l])))) {
-                result = Edge::Edge; // it has words of the fact, and others
-                continue;
-            }
-            if len == 1 {
+            if ask.is_empty() {
                 return Ok(Edge::New);
             }
             // No part of it is a phrase of the fact, as each of its words is common. But it can still stand on the
-            // edge: every place of it in an example run goes over a phrase of the fact.
-            if *asks >= ASKS {
-                return Ok(Edge::Unsure);
-            }
-            *asks += 1;
-            let gram = mine::gram(&words[..len]);
-            let mut examples: Vec<usize> = ones(&s.bits).filter(|r| self.runs[*r].a).take(2).collect();
-            examples.dedup();
-            for r in examples {
-                let told = self.told(r as u16)?;
-                let free = told.texts.iter().filter(|t| self.counts_for(t.field, *field)).any(|t| {
-                    let spans = |want: &dyn Fn(u8, u64) -> bool| {
-                        let mut v = Vec::new();
-                        mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
-                            if want(l, g) {
-                                let p = t.at.partition_point(|x| x.0 < at);
-                                v.push((p, p + l as usize));
-                            }
-                        });
-                        v
-                    };
-                    let mine = spans(&|l, g| l as usize == len && g == gram);
-                    if mine.is_empty() {
-                        return false;
+            // edge, where every place of it goes over a phrase of the fact. A run can have it in another place by
+            // chance. So: does it still hold with only the share of its runs that have it in a free place?
+            let mut examples: Vec<usize> = ones(&s.bits).filter(|r| self.runs[*r].a && c.bits[*r / 64] >> (*r % 64) & 1 == 1).collect();
+            examples.sort_by_key(|r| !self.texts.contains_key(&(*r as u16)));
+            examples.truncate(EXAMPLES);
+            let (mut free, mut seen) = (0, 0);
+            for &r in &examples {
+                if !self.texts.contains_key(&(r as u16)) {
+                    if *asks >= ASKS {
+                        return Ok(Edge::Unsure);
                     }
-                    let theirs = spans(&|_, g| c.phrases.contains(&self.key(*field, g)) || c.phrases.contains(&self.key(t.field, g)));
-                    mine.iter().any(|m| !theirs.iter().any(|o| o.0 < m.1 && m.0 < o.1))
-                });
-                if free {
-                    return Ok(Edge::New);
+                    *asks += 1;
                 }
+                let told = self.told(r as u16)?;
+                free += usize::from(ask.iter().all(|(field, len, words)| self.is_free(&told, *field, *len, mine::gram(words), c)));
+                seen += 1;
+                if seen == 4 && (free == 0 || free == seen) {
+                    break; // clear enough
+                }
+            }
+            let x = s.x * free / seen.max(1);
+            if self.bench.facts.exact(x, s.k - s.x + x, self.bench.a, self.bench.n) >= s.bar {
+                return Ok(Edge::New);
             }
             result = Edge::Edge;
         }
         Ok(result)
+    }
+
+    /// Has a run this phrase in a place that no phrase of the fact touches?
+    fn is_free(&self, told: &Told, field: u16, len: usize, gram: u64, c: &Chosen) -> bool {
+        told.texts.iter().filter(|t| self.counts_for(t.field, field)).any(|t| {
+            let spans = |want: &dyn Fn(u8, u64) -> bool| {
+                let mut v = Vec::new();
+                mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
+                    if want(l, g) {
+                        let p = t.at.partition_point(|x| x.0 < at);
+                        v.push((p, p + l as usize));
+                    }
+                });
+                v
+            };
+            let mine = spans(&|l, g| l as usize == len && g == gram);
+            if mine.is_empty() {
+                return false;
+            }
+            let theirs = spans(&|_, g| self.is_in(&c.phrases, field, g) || self.is_in(&c.phrases, t.field, g));
+            mine.iter().any(|m| !theirs.iter().any(|o| o.0 < m.1 && m.0 < o.1))
+        })
     }
 
     /// The texts of an example run.

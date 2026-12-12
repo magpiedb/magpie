@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
-use magpiedb::internals::{with_why_limits, WhyLimits};
+use magpiedb::internals::{plain_json, with_why_limits, WhyLimits};
 use magpiedb::{Options, Span, Store, WhyAnswer, WhyCompare, WhyFact, WhyGroup, WhyKind, WhyPart, WhyQuery};
 use serde_json::{json, Value};
 
@@ -89,8 +89,8 @@ fn main() -> Res<()> {
         let part = |p: &WhyPart| {
             let field = p.tool.as_ref().map_or_else(|| p.field.clone(), |t| format!("{}:{t}", p.field));
             match flag("--no-text") {
-                true => json!({"kind": p.kind, "field": p.field, "words": p.words}),
-                false => json!({"kind": p.kind, "field": field, "value": p.text, "then": p.then, "times": p.times, "words": p.words}),
+                true => json!({"kind": p.kind, "field": p.field, "by": p.by, "words": p.words}),
+                false => json!({"kind": p.kind, "field": field, "by": p.by, "value": p.text, "then": p.then, "times": p.times, "words": p.words}),
             }
         };
         let mut o = json!({"kind": f.kind, "parts": f.parts.iter().map(part).collect::<Vec<_>>(), "a": f.a, "b": f.b, "allRuns": f.all_runs, "inside": f.inside, "folded": f.folded});
@@ -162,6 +162,33 @@ fn label(s: &Span) -> String {
     tool(s).unwrap_or_else(|| if s.name.is_empty() { s.kind.clone() } else { s.name.clone() })
 }
 
+/// What a user surely wrote in an input: the text of the messages of the role user, or the plain input of a first
+/// step that is no call of a tool or of a model and has no line of another role.
+fn of_user(s: &Span) -> Vec<String> {
+    let t = s.input.trim_start();
+    if t.starts_with('[') || t.starts_with('{') {
+        let Ok(v) = plain_json(&s.input) else { return Vec::new() };
+        let list = v.as_array().or_else(|| v["messages"].as_array()).cloned().unwrap_or_default();
+        let mut out = Vec::new();
+        for m in list.iter().filter(|m| m["role"] == "user") {
+            for body in [&m["content"], &m["parts"]] {
+                out.extend(body.as_str().map(str::to_owned));
+                for part in body.as_array().into_iter().flatten() {
+                    let text = part["text"].as_str().or(part["content"].as_str());
+                    out.extend(part.as_str().or(text.filter(|_| part.get("type").is_none_or(|t| t == "text"))).map(str::to_owned));
+                }
+            }
+        }
+        return out;
+    }
+    let says = |l: &str, roles: &[&str]| roles.iter().any(|r| l.strip_prefix(r).is_some_and(|l| l.starts_with(": ")));
+    let user = says(t, &["user"]);
+    let lines = || s.input.split('\n').enumerate().filter(|(i, _)| *i > 0 || !user).map(|l| l.1);
+    let other = lines().any(|l| says(l, &["system", "developer", "assistant", "tool", "function", "model", "ai", "user"]));
+    let call = s.model.is_some() || ["model_generation", "chat", "text_completion", "generate_content", "llm"].contains(&s.kind.as_str());
+    if s.parent_span_id.is_some() || tool(s).is_some() || other || (call && !user) { Vec::new() } else { vec![s.input.clone()] }
+}
+
 fn has(run: &[Span], cut: bool, p: &WhyPart) -> bool {
     let first = run.iter().filter(|s| s.has_error()).min_by_key(|s| (s.ended_at.unwrap_or(s.started_at), s.started_at));
     let kept: Vec<(&Span, bool)> = match first.filter(|_| cut) {
@@ -176,6 +203,7 @@ fn has(run: &[Span], cut: bool, p: &WhyPart) -> bool {
             let in_it = |t: &str| words(t).windows(want.len()).any(|w| w == want);
             match p.field.as_str() {
                 "error" => run.iter().any(|s| s.error.as_deref().is_some_and(in_it)),
+                "input" if p.by.is_some() => kept.iter().any(|k| of_user(k.0).iter().any(|t| in_it(t))),
                 "input" => kept.iter().any(|k| in_it(&k.0.input)),
                 "output" => kept.iter().any(|k| k.1 && in_it(&k.0.output)),
                 "toolResult" => kept.iter().any(|k| k.1 && tool(k.0) == p.tool && in_it(&k.0.output)),
