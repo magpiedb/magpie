@@ -364,6 +364,32 @@ fn between_two_commits(live: &Path) -> Result<(Arc<Store>, std::thread::JoinHand
     Ok((st, commit, held))
 }
 
+/// Between its two commits a writer has only the second commit itself to do (D-B-5): the segment of the span index for
+/// it, the texts of every span since the last commit, is on the disk before the traces index commits. Before, the
+/// span index wrote it between the two: a busy server was apart for seconds of every commit.
+#[test]
+fn the_span_segments_of_a_commit_are_written_before_its_first_half() -> Result<()> {
+    let root = fresh("order");
+    let live = root.join("live");
+    let (st, commit, held) = between_two_commits(&live)?;
+    let named: BTreeSet<PathBuf> = named_files(&live).into_iter().collect();
+    let new: Vec<PathBuf> = std::fs::read_dir(testing::live(&live))?
+        .flatten()
+        .map(|e| PathBuf::from(e.file_name()))
+        .filter(|f| f.extension().is_some_and(|x| x == "term") && !named.contains(f))
+        .collect();
+    // Tantivy makes the files of a segment at its first document and writes its word list at its end: an empty file
+    // is a segment that is still in memory.
+    let written = new.iter().filter(|f| std::fs::metadata(testing::live(&live).join(f)).is_ok_and(|m| m.len() > 0)).count();
+    assert!(written > 0, "the segment of the span index for the second commit is not written yet: {new:?}");
+    drop(held);
+    commit.join().unwrap()?;
+    assert_eq!((st.span_count(), st.trace_count()), (3 * K as u64, 3));
+    drop(st);
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
 /// ANU-136. A writer that stands between its two commits for longer than the old wait of a backup (`READ_WAIT_MS`,
 /// 10 s in the product, 200 ms here): the backup waits for it, says why it waits, and then holds that commit. Before,
 /// it ended with "no whole commit to copy in 10s": a busy server had no backup.

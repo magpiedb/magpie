@@ -1623,7 +1623,7 @@ pub mod testing {
     }
     /// The next `n` commits of this store fail as a commit fails when the system gives Tantivy no new thread (its
     /// indexing worker is started again in every `prepare_commit`; `EAGAIN`: the thread limit of the process, or
-    /// `pids.max` of a container): `at` 0 at the commit of the traces index, 1 at the commit of the span index (the
+    /// `pids.max` of a container): `at` 0 before both commits, 1 between the two, as a second commit that fails (the
     /// traces index is then one commit ahead). Returns what was left of the last count. (ANU-88)
     pub fn fail_commits(store: &super::Store, n: u64, at: usize) -> u64 {
         store.front.as_ref().map_or(0, |f| f.shared.fail_commits[at].swap(n, std::sync::atomic::Ordering::Relaxed))
@@ -3026,8 +3026,8 @@ impl Writer {
 
     /// `testing::fail_commits`: the error of a `prepare_commit` of Tantivy 0.27 that got no thread for its indexing
     /// worker (`index_writer.rs`, `add_indexing_worker`: the error of the spawn, as an `IoError`).
-    fn no_thread(&self, at: usize) -> Result<()> {
-        let count = &self.shared.fail_commits[at];
+    fn no_thread(shared: &Shared, at: usize) -> Result<()> {
+        let count = &shared.fail_commits[at];
         let left = count.load(Relaxed);
         if left > 0 && count.compare_exchange(left, left - 1, Relaxed, Relaxed).is_ok() {
             return Err(Error::Index(tantivy::TantivyError::IoError(Arc::new(std::io::Error::from(std::io::ErrorKind::WouldBlock)))));
@@ -3429,7 +3429,18 @@ impl Writer {
         let payload = payload(self.commit_as.unwrap_or(seq), self.text_bytes, self.spans, self.next_piece);
         testing::add_time(7, part);
         let committing = testing::Committing::new();
-        self.no_thread(0)?;
+        Self::no_thread(&self.shared, 0)?;
+        // Both indexes end their segments BEFORE the first commit (D-B-5): for the span index that is most of the work
+        // (its workers write the texts of every span since the last commit). Between the two commits a reader has no
+        // whole commit to open and a crash needs the repair, so only the second commit itself may be in there.
+        let spans = if traces_only {
+            None
+        } else {
+            let part = Instant::now();
+            let prepared = self.index.prepare_commit()?;
+            testing::add_time(10, part);
+            Some(prepared)
+        };
         let part = Instant::now();
         let mut prepared = self.traces.prepare_commit()?;
         testing::add_time(8, part);
@@ -3437,7 +3448,6 @@ impl Writer {
         prepared.set_payload(&payload);
         prepared.commit()?;
         testing::add_time(9, part);
-        drop(committing);
         let abort_alone = (dropped.is_some() && testing::ABORT_IN_DROP.load(Relaxed)) || (erased.is_some() && testing::ABORT_IN_DELETE.load(Relaxed));
         if testing::ABORT_BETWEEN_COMMITS.load(Relaxed) || abort_alone {
             std::process::abort();
@@ -3446,17 +3456,15 @@ impl Writer {
         if let Some(hold) = hold {
             hold.wait();
         }
-        if !traces_only {
-            let committing = testing::Committing::new();
-            self.no_thread(1)?;
-            let part = Instant::now();
-            let mut prepared = self.index.prepare_commit()?;
-            testing::add_time(10, part);
+        if let Some(mut prepared) = spans {
+            Self::no_thread(&self.shared, 1)?;
             let part = Instant::now();
             prepared.set_payload(&payload);
             self.last_opstamp = prepared.commit()?;
             testing::add_time(11, part);
-            drop(committing);
+        }
+        drop(committing);
+        if !traces_only {
             let part = Instant::now();
             self.reader.reload()?;
             testing::add_time(12, part);

@@ -1554,6 +1554,13 @@ fn crash(a: &[String]) -> R<()> {
         if let Some(place) = place {
             cmd.env("STRESS_ABORT_REBUILD", format!("{place}:{}", r.range(1, 8)));
         }
+        // One kill in four is between the two commits of a commit: the child stops itself there (an abort) at its
+        // first commit after the delay. By chance a kill hardly ever falls there since D-B-5 (ANU-136).
+        let halfway = place.is_none() && i % 4 == 3;
+        let delay = r.range(120, 1000);
+        if halfway {
+            cmd.env("STRESS_STOP_BETWEEN_COMMITS_MS", s(delay));
+        }
         let mut ch = cmd.spawn()?;
         let ack = std::sync::Arc::new(Mutex::new((pos, 0u64)));
         let (ack2, out) = (ack.clone(), ch.stdout.take().unwrap());
@@ -1580,16 +1587,17 @@ fn crash(a: &[String]) -> R<()> {
                 }
             }
         });
-        let delay = r.range(120, 1000);
-        let until = Instant::now() + Duration::from_millis(if place.is_some() { 4000 } else { delay });
+        let itself = place.is_some() || halfway; // the child stops itself; killed as the others if it does not in time
+        let until = Instant::now() + Duration::from_millis(if itself { 4000 } else { delay });
         let mut stopped_itself = None;
         while Instant::now() < until && stopped_itself.is_none() {
-            thread::sleep(Duration::from_millis(if place.is_some() { 5 } else { delay }));
+            thread::sleep(Duration::from_millis(if itself { 5 } else { delay }));
             stopped_itself = ch.try_wait()?;
         }
         match (stopped_itself, place) {
             // The abort of the kill point: the kill of this iteration.
             (Some(st), Some(place)) if std::os::unix::process::ExitStatusExt::signal(&st) == Some(libc::SIGABRT) => in_rebuild[place] += 1,
+            (Some(st), None) if halfway && std::os::unix::process::ExitStatusExt::signal(&st) == Some(libc::SIGABRT) => {}
             (Some(st), _) => {
                 fails.push(format!("iter {i}: child exited by itself before the kill ({st}); the writer could not open or died"));
                 let _ = rd.join();
@@ -1819,6 +1827,9 @@ fn crash(a: &[String]) -> R<()> {
     let places_hit = rebuild.is_none() || n < 9 || in_rebuild.iter().all(|k| *k > 0);
     if !places_hit {
         fails.push(format!("no child stopped at a kill point inside a rebuild: {in_rebuild:?} (after the delete, between two adds)"));
+    }
+    if n >= 9 && between == 0 {
+        fails.push("no kill between the two commits of a commit: the repair at the open was not tested".into());
     }
     // A run of 9 kills or more must have both: a rebuild that ended and a rebuild that was killed.
     if upgrade && n >= 9 && (upgrades[0] == 0 || upgrades[1] == 0) {
@@ -3873,6 +3884,13 @@ fn main() {
     // A child of `crash --rebuild` that stops itself inside a rebuild: "<place>:<n>" (`testing::ABORT_IN_REBUILD`).
     if let Some((place, n)) = std::env::var("STRESS_ABORT_REBUILD").ok().and_then(|v| v.split_once(':').and_then(|(p, n)| Some((p.parse::<usize>().ok()?, n.parse::<u64>().ok()?)))) {
         testing::ABORT_IN_REBUILD[place].store(n, Relaxed);
+    }
+    // A child of `crash` that stops itself between the two commits of its first commit after so many ms.
+    if let Some(ms) = std::env::var("STRESS_STOP_BETWEEN_COMMITS_MS").ok().and_then(|v| v.parse().ok()) {
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(ms));
+            testing::ABORT_BETWEEN_COMMITS.store(true, Relaxed);
+        });
     }
     if sink() {
         assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "upgrade-crash" | "child-crash" | "child-upgrade")), "--sink is for `crash` and `upgrade-crash` only");
