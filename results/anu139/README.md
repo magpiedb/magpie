@@ -3,7 +3,7 @@
 What they say: `docs/RELEASE-BAR.md`, `docs/FINDINGS.md` F-R-1 to F-R-3. Every text in the data is made up (`gen.py`).
 
 - `summary.txt`: the result line of every check on the Mac (new code: `b49e940e`).
-- `linux-f86b899b.txt`: every check again, from nothing, on Linux arm64 (AWS) with `main` at `f86b899b`: the output of `all_linux.sh`.
+- `linux-11265888.txt`: every check again, from nothing, on Linux arm64 (AWS) with `main` at `11265888`: the output of `all_linux.sh`.
 - `not-in-debug.txt`: the checks of F-R-3, without and with the fix.
 - `scripts/`: the checks as they ran, in a work folder `/tmp/rel-bar`. They name folders of that day: read them before a run.
 

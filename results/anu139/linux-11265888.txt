@@ -1,0 +1,297 @@
+new code: d98658be 2 changed files
+magpie-server-0.1.0-linux-arm64.tar.gz: OK
+npm 0.1.0
+PyPI 0.1.0
+rbuild: runs on the machine in /work/wt/t3-86bd7ec2-0cd404e6da13d1da-d71851e2/src (waited 0 s)
+15:48:58 build-server exit 0 (39 s)
+15:49:09 build-rs010 exit 0 (50 s)
+15:49:12 build-rsnew exit 0 (53 s)
+15:49:24 build-node exit 0 (26 s)
+15:49:47 build-python exit 0 (23 s)
+magpie-server 0.1.0 (store format 14, GenAI mapping v3)
+magpie-server 0.1.0 (store format 14, GenAI mapping v4)
+runs 1203 spans 6263 calls 203 questions 1753
+243 read examples
+0.1.0: data/otlp.jsonl exit 0
+0.1.0: data/queries.jsonl exit 0
+0.1.0: data/acme/otlp.jsonl exit 0
+0.1.0: data/acme/queries.jsonl exit 0
+0.1.0: data/beta/otlp.jsonl exit 0
+0.1.0: data/beta/queries.jsonl exit 0
+0.1.0: data/gamma/otlp.jsonl exit 0
+0.1.0: data/gamma/queries.jsonl exit 0
+0.1.0: data/more-otlp.jsonl exit 0
+0.1.0: data/more-queries.jsonl exit 0
+0.1.0: npm exit 0
+0.1.0: PyPI exit 0
+0.1.0: examples exit 0
+== the server
+15:52:12 a3-server exit 0 (43 s)
+15:51:31 ask srv010 plain exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+15:51:32 compare srv010 plain exit 0
+15:51:43 write more into srv010 plain exit 0
+15:51:45 ask more, live, plain exit 0
+15:51:48 ask more, after a reopen, plain exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "byCall": {}}
+15:51:48 compare live against reopened plain exit 0
+15:51:50 ask srv010 pieces exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+15:51:51 compare srv010 pieces exit 0
+15:52:02 write more into srv010 pieces exit 0
+15:52:04 ask more, live, pieces exit 0
+15:52:07 ask more, after a reopen, pieces exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "byCall": {}}
+15:52:07 compare live against reopened pieces exit 0
+15:52:09 ask tenant acme exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+15:52:09 compare tenant acme exit 0
+15:52:10 ask tenant beta exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+15:52:11 compare tenant beta exit 0
+15:52:12 ask tenant gamma exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+15:52:12 compare tenant gamma exit 0
+more writes by the new server, against 0.1.0 with the same writes:
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+== the library doors
+15:52:57 a3-node exit 0 (30 s)
+-- node
+15:52:29 new asks the store of 0.1.0 ({"durability":"os"}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:52:31 new asks the store of 0.1.0 ({"durability":"os","pieces":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:52:34 new asks the store of 0.1.0 ({"readOnly":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:52:38 crosswise srv010, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41640, "empty": 564, "refused": 10, "byCall": {}}
+15:52:40 crosswise ten010/acme, exit 0
+{"questions": 1756, "equal": 1756, "onlyOrder": 0, "different": 0, "rows": 18831, "empty": 584, "refused": 10, "byCall": {}}
+15:52:41 crosswise ex, exit 0
+{"questions": 243, "equal": 243, "onlyOrder": 0, "different": 0, "rows": 174, "empty": 98, "refused": 57, "byCall": {}}
+15:52:42 0.1.0 writes more, exit 0
+15:52:44 new writes more, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+15:52:51 the way back: 0.1.0 asks the store of the new code, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+15:52:53 new makes a store with pieces, exit 0
+15:52:57 0.1.0 asks it, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:52:57 errors in the write answers: 0 by 0.1.0, 0 by the new code
+15:53:26 a3-python exit 0 (29 s)
+-- python
+15:52:59 new asks the store of 0.1.0 ({"durability":"os"}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:02 new asks the store of 0.1.0 ({"durability":"os","pieces":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:04 new asks the store of 0.1.0 ({"readOnly":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:08 crosswise srv010, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41640, "empty": 564, "refused": 10, "byCall": {}}
+15:53:10 crosswise ten010/acme, exit 0
+{"questions": 1756, "equal": 1756, "onlyOrder": 0, "different": 0, "rows": 18831, "empty": 584, "refused": 10, "byCall": {}}
+15:53:11 crosswise ex, exit 0
+{"questions": 243, "equal": 243, "onlyOrder": 0, "different": 0, "rows": 174, "empty": 98, "refused": 57, "byCall": {}}
+15:53:11 0.1.0 writes more, exit 0
+15:53:12 new writes more, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+15:53:19 the way back: 0.1.0 asks the store of the new code, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+15:53:21 new makes a store with pieces, exit 0
+15:53:25 0.1.0 asks it, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:26 errors in the write answers: 0 by 0.1.0, 0 by the new code
+15:53:52 a3-rust exit 0 (26 s)
+-- rust
+15:53:27 0.1.0 (rust) writes, exit 0
+15:53:29 0.1.0 (rust) answers, exit 0
+15:53:30 new asks the store of 0.1.0 ({"durability":"os"}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:32 new asks the store of 0.1.0 ({"durability":"os","pieces":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:34 new asks the store of 0.1.0 ({"readOnly":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:37 crosswise srv010, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41640, "empty": 564, "refused": 10, "byCall": {}}
+15:53:40 crosswise ten010/acme, exit 0
+{"questions": 1756, "equal": 1756, "onlyOrder": 0, "different": 0, "rows": 18831, "empty": 584, "refused": 10, "byCall": {}}
+15:53:40 crosswise ex, exit 0
+{"questions": 243, "equal": 243, "onlyOrder": 0, "different": 0, "rows": 174, "refused": 58, "empty": 99, "byCall": {}}
+15:53:40 0.1.0 writes more, exit 0
+15:53:41 new writes more, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+15:53:47 the way back: 0.1.0 asks the store of the new code, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+15:53:48 new makes a store with pieces, exit 0
+15:53:52 0.1.0 asks it, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+15:53:52 errors in the write answers: 0 by 0.1.0, 0 by the new code
+== the way back
+15:54:42 a6 exit 0 (50 s)
+15:54:03 plain: the new code writes more, exit 0
+15:54:08 plain: 0.1.0 opens it and answers, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+15:54:09 plain: compared
+15:54:15 plain: the new code opens it again, exit 0
+{"count":1}
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41850, "empty": 487, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+15:54:17 plain: compared again
+15:54:28 pieces: the new code writes more, exit 0
+15:54:32 pieces: 0.1.0 opens it and answers, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+15:54:34 pieces: compared
+15:54:40 pieces: the new code opens it again, exit 0
+{"count":1}
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41850, "empty": 487, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+15:54:42 pieces: compared again
+== a hard stop: 0.1.0 killed
+{"i": 13, "killedAfterS": 1.392, "durability": "disk", "writes": 777, "answered": 771, "spansAnswered": 3707, "scores": 103, "deletes": 56}
+{"i": 3, "killedAfterS": 8.476, "durability": "disk", "writes": 11157, "answered": 11151, "spansAnswered": 52727, "scores": 2344, "deletes": 170}
+{"i": 7, "killedAfterS": 11.703, "durability": "disk", "writes": 15704, "answered": 15698, "spansAnswered": 73015, "scores": 3211, "deletes": 238}
+{"i": 4, "killedAfterS": 7.79, "durability": "os", "writes": 20433, "answered": 20427, "spansAnswered": 95845, "scores": 4182, "deletes": 283}
+kill-one  exit 0: {"stores": 14, "badStores": 0, "writes": 6598, "spans": 39985, "scores": 1112, "deletes": 617, "wordCounts": 2796, "noAnswerThere": 2, "noAnswer": 2}
+kill-pieces  exit 0: {"stores": 4, "badStores": 0, "writes": 40670, "spans": 246017, "scores": 10766, "deletes": 783, "wordCounts": 800, "noAnswer": 2}
+kill-long  exit 0: {"stores": 8, "badStores": 0, "writes": 78346, "spans": 471382, "scores": 20667, "deletes": 1496, "wordCounts": 1600, "noAnswer": 9, "noAnswerThere": 3}
+kill-tenants --tenants exit 0: {"stores": 5, "badStores": 0, "writes": 88799, "spans": 534474, "scores": 23195, "deletes": 1695, "wordCounts": 2000, "noAnswer": 12, "noAnswerThere": 2}
+kill-one --pieces exit 0: {"stores": 14, "badStores": 0, "writes": 6598, "spans": 39985, "scores": 1112, "deletes": 617, "wordCounts": 2796, "noAnswerThere": 2, "noAnswer": 2}
+kill-pieces --pieces exit 0: {"stores": 4, "badStores": 0, "writes": 40670, "spans": 246017, "scores": 10766, "deletes": 783, "wordCounts": 800, "noAnswer": 2}
+kill-long --pieces exit 0: {"stores": 8, "badStores": 0, "writes": 78346, "spans": 471382, "scores": 20667, "deletes": 1496, "wordCounts": 1600, "noAnswer": 9, "noAnswerThere": 3}
+kill-tenants --tenants --pieces exit 0: {"stores": 5, "badStores": 0, "writes": 88799, "spans": 534474, "scores": 23195, "deletes": 1695, "wordCounts": 2000, "noAnswer": 12, "noAnswerThere": 2}
+== a hard stop: the new server killed, opened by 0.1.0
+own-one  exit 0: {"stores": 6, "badStores": 0, "writes": 38331, "spans": 230831, "scores": 10064, "deletes": 753, "wordCounts": 1200, "noAnswer": 8, "noAnswerThere": 4}
+own-pieces --pieces exit 0: {"stores": 4, "badStores": 0, "writes": 33908, "spans": 205156, "scores": 9016, "deletes": 668, "wordCounts": 800, "noAnswerThere": 1, "noAnswer": 3}
+own-tenants --tenants exit 0: {"stores": 2, "badStores": 0, "writes": 37747, "spans": 226570, "scores": 9835, "deletes": 709, "wordCounts": 800, "noAnswer": 7}
+and by the new server:
+own-one  exit 0: {"stores": 6, "badStores": 0, "writes": 38331, "spans": 230831, "scores": 10064, "deletes": 753, "wordCounts": 1200, "noAnswer": 8, "noAnswerThere": 4}
+own-pieces --pieces exit 0: {"stores": 4, "badStores": 0, "writes": 33908, "spans": 205156, "scores": 9016, "deletes": 668, "wordCounts": 800, "noAnswerThere": 1, "noAnswer": 3}
+own-tenants --tenants exit 0: {"stores": 2, "badStores": 0, "writes": 37747, "spans": 226570, "scores": 9835, "deletes": 709, "wordCounts": 800, "noAnswer": 7}
+== backups
+16:08:32 a7 exit 0 (46 s)
+{"bytes":3294995,"files":70,"from":"work-bak-linux/s1","seconds":0.015,"spans":5785,"to":"work-bak-linux/b1","traces":1115,"walSeq":155}
+16:07:47 1. backup of a closed store of 0.1.0, exit 0
+16:07:47 1. the store did not change
+16:07:49 1-restored-new: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+{"bytes":3294995,"files":70,"from":"work-bak-linux/s1","seconds":0.02,"spans":5785,"to":"work-bak-linux/b1old","traces":1115,"walSeq":155}
+16:07:52 1-restored-by-0.1.0: asked, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+{"bytes":3294995,"files":70,"from":"work-bak-linux/s2","seconds":0.016,"spans":5785,"to":"work-bak-linux/b2","traces":1115,"walSeq":155}
+16:07:53 2. backup while 0.1.0 runs, exit 0
+16:07:55 2-restored-new: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+{"bytes":3769636,"files":42,"from":"work-bak-linux/s3","seconds":0.013,"spans":7129,"to":"work-bak-linux/b3","traces":1376,"walSeq":200}
+16:08:08 3. backup while the new server runs, exit 0
+16:08:10 3-restored-new: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36,
+{"failed":[],"from":"work-bak-linux/t","noStore":[],"seconds":0.076,"tenants":[{"bytes":960536,"files":70,"spans":1389,"tenant":"acme","traces":279,"walSeq":42},{"bytes":960301,"files":70,"spans":1389,"tenant":"beta","traces":279,"walSeq":42},{"bytes":960299,"
+16:08:12 4. backup of every tenant, exit 0
+16:08:13 4. acme asked, exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36,
+16:08:15 4. beta asked, exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36,
+16:08:16 4. gamma asked, exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36,
+16:08:17 5. backup of a killed store of 0.1.0, exit 1 (it must refuse: accepted writes are only in the log)
+16:08:17 6. killed after .002 s: no folder
+16:08:19 6. killed after .005 s (1 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-linux/by: io: work-bak-linux/by: a backup into this folder did not finish (the file backup-unfini
+16:08:20 6. killed after .005 s (1 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-linux/by: io: work-bak-linux/by: the folder has files and no store.json: it is not a Magpie store
+16:08:22 6. killed after .01 s (28 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-linux/by: io: work-bak-linux/by: a backup into this folder did not finish (the file backup-unfini
+16:08:23 6. killed after .01 s (28 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-linux/by: io: work-bak-linux/by: the folder has files and no store.json: it is not a Magpie store
+16:08:25 6. killed after .02 s (39 files, mark: no, record: yes): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":7129}: magpie-server: store work-bak-linux/by, 7129 spans; no API keys; price table: 65 models (the table in the box); no mask pol
+16:08:26 6. killed after .02 s (39 files, mark: no, record: yes): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":7129}: magpie-server: store work-bak-linux/by, 7129 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on
+16:08:28 6. killed after .03 s (39 files, mark: no, record: yes): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":7129}: magpie-server: store work-bak-linux/by, 7129 spans; no API keys; price table: 65 models (the table in the box); no mask pol
+16:08:29 6. killed after .03 s (39 files, mark: no, record: yes): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":7129}: magpie-server: store work-bak-linux/by, 7129 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on
+16:08:31 6. killed after .05 s (39 files, mark: no, record: yes): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":7129}: magpie-server: store work-bak-linux/by, 7129 spans; no API keys; price table: 65 models (the table in the box); no mask pol
+16:08:32 6. killed after .05 s (39 files, mark: no, record: yes): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":7129}: magpie-server: store work-bak-linux/by, 7129 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on
+16:08:32 done
+== S3 on MinIO
+16:09:36 a8 exit 0 (64 s)
+16:08:33 bucket, exit 0
+16:09:06 0.1.0 writes, exit 0
+16:09:08 0.1.0 answers, exit 0
+16:09:11 new-reader-of-a-0.1.0-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+16:09:14 new-writer-from-a-0.1.0-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+16:09:26 the new code writes more, exit 0
+16:09:31 back-0.1.0-reader-of-a-new-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 2, "rows": 41845, "empty": 487, "refused": 36,
+16:09:34 back-0.1.0-writer-from-a-new-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 2, "rows": 41845, "empty": 487, "refused": 36,
+16:09:36 done
+== a bigger store
+16:11:33 a9 exit 0 (117 s)
+{"spansWritten":390180}
+16:11:17 0.1.0 writes, exit 0, 159 MB
+{"spanCount":375302,"traceCount":72092,"export":{"lines":375302,"hash":"45d652a1604fbaab9e9a087ca972c10c"},"exportScores":{"lines":1337,"hash":"ae29dca8b084c05156b97e629544d354"}}
+16:11:24 0.1.0 hash, exit 0
+16:11:33 0.1.0 answers 1750 questions, exit 0
+16:11:33 done
+{"spanCount":375302,"traceCount":72092,"export":{"lines":375302,"hash":"45d652a1604fbaab9e9a087ca972c10c"},"exportScores":{"lines":1337,"hash":"ae29dca8b084c05156b97e629544d354"}}
+the new Node package, exit 0
+{"questions": 1750, "equal": 1750, "onlyOrder": 0, "different": 0, "rows": 232529, "empty": 490, "refused": 10, "byCall": {}}
+the server, new against 0.1.0:
+{"questions": 1750, "equal": 1748, "onlyOrder": 0, "different": 0, "rows": 222528, "empty": 432, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+== the limits of the READMEs
+true  approx p50 is at most 1% off exact 352, sketch 352, 0.000%
+true  approx p90 is at most 1% off exact 49547, sketch 49766, 0.442%
+true  approx p95 is at most 1% off exact 89539, sketch 89777, 0.266%
+true  approx p99 is at most 1% off exact 144390, sketch 145087, 0.483%
+true  approx p99.9 is at most 1% off exact 161485, sketch 161957, 0.292%
+true  limit: default 50 (search, findTraces)
+true  a span of 64 levels is taken
+true  a span of 65 levels is refused invalid span: attributes is nested deeper than 64 levels (a list or an object inside another is one level) (trace "t1000001", span "s1000001")
+true  a filter has at most 32 levels the deepest one taken has 32 times "not" over the filter
+true  a second writer is refused io: /tmp/magpie-claims-mbGhnQ/s: another writer has this store open (one store = one writer process)
+true  a read-only open next to the writer is fine
+true  a sum above 2^53 is an error 9007199254741001 is larger than 2^53, so a JavaScript number cannot hold it exactly
+true  the cutoff goes down to a whole hour {"cutoff":1763985600000,"spansDropped":1,"tracesDropped":1,"tracesCut":0,"segmentsRemoved":0}
+true  no file holds the text that was masked (plain bytes; compressed blocks are read by the store below)
+true  no search finds it
+all true
+== a new user
+magpie install: downloading magpie-server-0.2.0-linux-arm64.tar.gz
+magpie install: checksum OK
+magpie install: installed magpie-server 0.1.0 (store format 14, GenAI mapping v4) in /tmp/rel-bar/home/.local/bin
+magpie install: /tmp/rel-bar/home/.local/bin is not on your PATH. Add it (in ~/.zshrc or ~/.bashrc to keep it):
+
+  export PATH="/tmp/rel-bar/home/.local/bin:$PATH"
+
+magpie install: next: /tmp/rel-bar/home/.local/bin/magpie-server demo     (sample agent runs, then open the viewer address it prints)
+magpie install: your own traces: /tmp/rel-bar/home/.local/bin/magpie-server     (then point your app at http://127.0.0.1:4318)
+install exit 0
+magpie-server doctor 0.1.0: http://127.0.0.1:24718
+PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
+PASS  auth     the server takes requests with no API key
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v4)
+PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace c46debc58631b66b5e3ad99c0d867729
+PASS  query    the test span is found by its word, 0.6 s after it was sent
+All 5 checks passed.
+The test span stays in the store (trace c46debc58631b66b5e3ad99c0d867729, service magpie-doctor). To delete it:
+  curl -sS --noproxy '*' 'http://127.0.0.1:24718/v1/traces/delete' -H 'content-type: application/json' -d '{"traceIds":["c46debc58631b66b5e3ad99c0d867729"]}'
+doctor exit 0
+viewer 200
+== the repo test
+test damaged_child ... ok
+test make_the_fixtures ... ignored
+test fixtures_are_not_changed ... ok
+test a_later_build_keeps_the_release_fixtures ... ok
+test every_open_refuses_the_newer_fixture_and_changes_no_byte ... ok
+test fixtures_are_what_their_seed_makes ... ok
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change ... ok
+test after_an_undo_to_another_format_a_restore_from_the_copy_is_refused ... ok
+test a_store_of_two_numbers_is_not_upgraded ... ok
+test an_upgrade_with_no_old_copy_leaves_no_old_file ... ok
+test make_more_fixtures ... ignored
+test check_of_a_release_fixture_only_reads ... ok
+test each_release_fixture_is_upgraded_in_place ... ok
+test more_child ... ok
+test with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes ... ok
+test a_later_build_keeps_the_more_fixtures ... ok
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test a_store_of_0_1_0_takes_new_writes_a_purge_and_a_backup ... ok
+test a_killed_store_of_0_1_0_gives_its_answers ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+end
+rbuild: exit 0 after 1462 s on the machine (job 211813-12fce9)

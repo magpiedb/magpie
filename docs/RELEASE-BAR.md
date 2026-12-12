@@ -6,9 +6,9 @@ Three questions for a real user (ANU-139). Each answer has its proof, and the li
 
 ## A. Does a store of 0.1.0 open in the new code with the same answers?
 
-**Yes.** 1,753 questions to a store of each door of 0.1.0 (the server, Node, Python, Rust), asked in the new code: every answer is equal, but for two wrong requests whose error text is longer now (D403). 31 stores whose 0.1.0 server was killed in a load: every answered write is there, once. The way back works too: 0.1.0 opens what the new code wrote. The numbers: F-R-1. Every check ran on a Mac (`b49e940e`) and, from nothing, on Linux arm64 with `main` at `f86b899b`.
+**Yes.** 1,753 questions to a store of each door of 0.1.0 (the server, Node, Python, Rust), asked in the new code: every answer is equal, but for two wrong requests whose error text is longer now (D403). 31 stores whose 0.1.0 server was killed in a load: every answered write is there, once. The way back works too: 0.1.0 opens what the new code wrote. The numbers: F-R-1. Every check ran on a Mac (`b49e940e`) and, from nothing, on Linux arm64 with `main` at `11265888`.
 
-A test keeps it: `crates/core/tests/release_0_1_0.rs` opens a killed store of the published 0.1.0 and asks 361 questions (D-R-1).
+A test keeps it: `crates/core/tests/release_0_1_0.rs` opens a killed store of the published 0.1.0 and asks 361 questions (D-R-1). In the build with the test format 15 the same store is upgraded in place first, with the same answers.
 
 What a user will see that is new (all in `CHANGELOG.md`, "If you upgrade from 0.1.0"):
 
@@ -25,7 +25,7 @@ The biggest store of the check: 375,302 spans, 159 MB. A store made on macOS ope
 
 - `curl .../scripts/install.sh | sh` finds the newest release on GitHub. Today that is 0.1.0: it has no `demo`.
 - `npm install`, `pip install`, `cargo add` and the Docker image give 0.1.0 today.
-- The marks "not in 0.1.0, it comes with the next release" must go from the pages. Five of the places are inside the packages: they go before the tag (`docs/RELEASE.md` step 1).
+- The marks "not in 0.1.0, it comes with the next release" must go from the pages. Five of the files are inside the packages: there they go before the tag (`docs/RELEASE.md` step 1).
 
 Not tested: x64 machines, Windows (there is no file for it).
 
