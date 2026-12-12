@@ -123,6 +123,7 @@ Node.js takes an options object, Python takes keyword arguments, Rust takes the 
 | `finalSegmentBytes` | `final_segment_bytes` | 1 GiB | A segment with more span text than this is not merged again. |
 | `traceCacheSpans` | `trace_cache_spans` | 500000 | Spans of recent traces that the writer remembers. |
 | not available | Rust only: `min_free_bytes` | 5% of the volume, at least 16 MiB, at most 1 GiB | The free space that writes keep on the volume. `Some(0)`: no reserve. See [errors](/libraries/errors). |
+| not available | Rust only: `on_retention_drop` | not set | From the next release. A function that gets the `DropReport` each time `retention` dropped spans. |
 
 In Rust, `durability` is `Durability::None`, `Os` or `Disk`, and `compression` is `Compression::Lz4` or `Compression::Zstd(level)`.
 
@@ -134,7 +135,7 @@ In Rust, `durability` is `Durability::None`, `Os` or `Disk`, and `compression` i
 | With async code | `await` each call | No asyncio API: use `await asyncio.to_thread(store.search, query)` | |
 | Names | camelCase: `findTraces`, `traceId` | snake_case methods, camelCase keys: `find_traces`, `"traceId"` | snake_case: `find_traces`, `trace_id` |
 | JSON values | `true`, `null` | `True`, `None` | typed structs, `Option` |
-| Types | `index.d.ts` | `magpiedb/__init__.pyi` | [docs.rs/magpiedb](https://docs.rs/magpiedb), or `cargo doc -p magpiedb --open` in your project |
+| Types | `index.d.ts` | `from magpiedb import Span` ([Python](/libraries/python)) | [docs.rs/magpiedb](https://docs.rs/magpiedb), or `cargo doc -p magpiedb --open` in your project |
 
 ## What each language has
 

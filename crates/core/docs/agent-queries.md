@@ -91,7 +91,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - Percentile `p` is kept in ten-thousandths of a percent and ranks are integer math: never compute ranks in floats (99.9 x 1000 / 100 lands above 999). With many small groups (group by trace) the sketch uses more memory than exact.
 - `thenBy` in an aggregate works only with a time bucket in `groupBy` (D43). `sort` and `limit` then rank the series, not the rows. The rule is in `aggregate_query` and in `State::series` of `tests/model.rs`: change them together.
 - A group by attribute has no column. The collector only marks the matching spans; `GroupSumSeg::by_attribute` makes the groups at the end of a segment from the terms of the path. The tags column has many values per span: `SegKey::each` gives every value once.
-- A new `GroupBy` or `StrField` variant also goes into `rollup_plan`, `group_keys` in `tests/model.rs`, the `.d.ts`, the `.pyi` and the three READMEs. A sum that does not fit 64 bits is an error also in a row that `limit` cuts.
+- A new `GroupBy` or `StrField` variant also goes into `rollup_plan`, `group_keys` in `tests/model.rs`, the `.d.ts`, the Python `_types.py` and the three READMEs. A sum that does not fit 64 bits is an error also in a row that `limit` cuts.
 - `cargo test --release -p magpiedb --test model model_small -- --nocapture` prints how often each aggregate shape was checked; the test fails when a shape is below 1%.
 - `model_small` run with only one or two other model tests can fail its 1% shape rule: run it alone or with the whole file.
 
@@ -107,7 +107,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 ## Scores
 
 - A score on a session has no `trace_id` field. A segment of the traces index can have no trace id column: never `expect` it.
-- A new `Score` field goes into `normalized`, `score_to_doc`, `score_from_doc`, the key (if it tells two scores apart), `score_key` in `tests/model.rs`, `Op::Scores` in `stress/src/main.rs`, the `.d.ts`, the `.pyi`.
+- A new `Score` field goes into `normalized`, `score_to_doc`, `score_from_doc`, the key (if it tells two scores apart), `score_key` in `tests/model.rs`, `Op::Scores` in `stress/src/main.rs`, the `.d.ts`, the Python `_types.py`.
 - `write_scores` normalizes before the log record: a record never holds a NaN.
 - Sums of scores (D57, D58): the rule is in `score_agg.rs` and in `State::score_groups` of `tests/model.rs`. Change them together. The trace side is a join at query time: never copy trace fields onto a score.
 - See `crates/core/docs/agent-storage.md`: the cascade of session scores.

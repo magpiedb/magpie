@@ -44,7 +44,18 @@ run-1 2 steps, 1 failed
 
 ## API
 
-Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `magpiedb/__init__.pyi` of the installed package.
+Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. The types of every call are in `magpiedb/__init__.pyi` of the installed package, the types of every key in `magpiedb/_types.py`.
+
+A span is a plain dict. For your editor and a type checker, import its type, and the type of each query and answer. Not in 0.1.0, it comes with the next release: the types are there at run time. With 0.1.0, import them under `if TYPE_CHECKING:`.
+
+```python
+from magpiedb import Span, TraceQuery
+
+def step(run: str, number: int, at: int) -> Span:
+    return {"traceId": run, "spanId": str(number), "kind": "tool_call", "startedAt": at}
+
+failed: TraceQuery = {"filter": {"hasError": True}, "limit": 20}
+```
 
 | call | returns |
 |---|---|

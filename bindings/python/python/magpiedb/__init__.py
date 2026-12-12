@@ -3,7 +3,7 @@ queries, and sums.
 
 Each call sends its argument to the native module as JSON text. The native module parses it, runs the store call
 and makes the answer with the GIL released (src/lib.rs), so other Python threads run while the engine works.
-Types for every call and every field: __init__.pyi. Examples with answers: testdata/query-examples.json.
+Types of every call: __init__.pyi; of every field: _types.py. Examples with answers: testdata/query-examples.json.
 """
 
 import json
@@ -12,7 +12,9 @@ import os
 from ._native import MagpieError
 from ._native import open as _open
 from ._native import upgrade as _upgrade
+from ._types import *  # noqa: F403  (Span, TraceQuery, ...: its __all__)
 
+# `from magpiedb import *` gives these three only: names such as `Text` and `Filter` are too common for it.
 __all__ = ["Store", "MagpieError", "upgrade"]
 
 # Compact JSON. NaN and infinity are refused (ValueError): they are not JSON, and no span field means them.
