@@ -1869,7 +1869,7 @@ fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
 fn child_upgrade(a: &[String]) -> R<()> {
     magpiedb::upgrade::finalize(&a[2])?;
     // With `--sink`: the sink of the store, on the same copy. The rebuild gives it the records that it lacks.
-    let log_sink = sink().then(|| std::sync::Arc::new(DirSink { dir: sink_dir(Path::new(&a[2])), next: Mutex::new(0), slow: Duration::ZERO }) as std::sync::Arc<dyn LogSink>);
+    let log_sink = sink().then(|| std::sync::Arc::new(DirSink::new(sink_dir(Path::new(&a[2])), Duration::ZERO, Duration::ZERO)) as std::sync::Arc<dyn LogSink>);
     magpiedb::upgrade::rebuild_same(&a[2], &Options { log_sink, ..base_opts() })?;
     Ok(())
 }
