@@ -11,7 +11,7 @@ Every published number has a source file and an answer checked against a known c
 | Test | Magpie's result | Details |
 |---|---|---|
 | Disk, 3 data sets | **4% smaller** on `small`, **17% smaller** on `heavy` (pieces on: 48% smaller), **6.5% larger: a loss** on `real-wildchat` | [Disk](#disk) |
-| Load | **3.5x to 4.6x slower** than the fastest engine: Magpie's clear loss | [Load](#load) |
+| Load | **3.5x to 4.6x slower** than the fastest engine: Magpie's clear loss (release 0.1.0; the next release loads 3 to 7 times as fast) | [Load](#load) |
 | 8 queries, 3 data sets | **Wins** on Q2, Q6 and Q8 on every data set, and Q7 on `small` and `heavy`. **Losses** on Q1, Q3, Q4 and Q5, and Q7 on `real-wildchat` | [Queries](#queries) |
 | One billion spans in one store | All 17 checked queries right in all 8 runs; 786 bytes per span on disk | [One billion spans](#one-billion-spans-in-one-store) |
 
@@ -54,6 +54,8 @@ Seconds for the whole file; lower is better. This is Magpie's clear loss.
 | `heavy` | 158.7 | 166.8 | Tantivy 34.3 | **4.6x slower** |
 
 Magpie loaded with 1 indexing thread (its default), Tantivy with 8, DuckDB with one per core; whether more threads close the gap is not measured. Stores with no text index load faster than Magpie too (DuckDB as a plain table, `duckdb/scan`: 6.4 s on `small`, 1.9 s on `real-wildchat`, 38.3 s on `heavy`).
+
+The next release loads 3 to 7 times as fast with nothing to set: 11.7 s on `small`, 8.9 s on `real-wildchat` and 17.9 s on `heavy`, on the same machine type on 2026-12-12 (release 0.1.0 is the table above). That day DuckDB took 12.2, 12.0 and 173.4 s there, and Tantivy 13.5, 21.2 and 32.6 s. Their times hold all of their work; after its load Magpie joins its files in the background for 6 to 26 s more (`docs/FINDINGS.md` F-G-1).
 
 ### Queries
 

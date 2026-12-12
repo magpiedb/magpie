@@ -442,7 +442,7 @@ Into the store of one tenant: `--tenants-dir tenants --tenant acme` in the place
 | `--dir`, or `--tenants-dir` with `--tenant` | (required) | The store. Made if it does not exist. With tenants: the store `<tenants-dir>/<tenant>`. |
 | `--format` | (required) | `magpie`, `otlp` or `langsmith`: see "Formats" below. |
 | files | (at least one) | Read in the order given. `-` is the standard input. A name that ends in `.gz` is read as gzip. |
-| `--memory-mb` | `1024` | The memory limit of the import, at least 64. See "Memory". |
+| `--memory-mb` | a quarter of the memory of the machine or of its container, 1024 to 2048 (0.1.0: `1024`) | The memory limit of the import, at least 64. See "Memory". |
 | `--temp-dir` | next to the store | Where the temporary folder `<store name>.import-tmp` goes. |
 | `--strict` | off | Stop at the first bad line. |
 | `--durability` | `none` | As for the server. `none` is right for an import: after a crash, run it again. |
@@ -489,37 +489,35 @@ Into the store of one tenant: `--tenants-dir tenants --tenant acme` in the place
 
 (The numbers of the import in `results/import-small.json`, a run made before the key `replacedCharacters`, which is always 0 for `magpie` lines.) A bad line is `{"file": "export.ndjson", "line": 17, "reason": "not JSON: ..."}` in `firstProblems`. `skippedLines`: lines that gave nothing. `refused`: spans and scores refused inside lines that were read. `replacedCharacters`: in `otlp` lines, halves of UTF-16 surrogate pairs (a text cut inside an emoji), stored as U+FFFD, as live ingest does. `from`, `to`: the earliest and the latest start time (ms) of the spans written. `runs`: temporary files. `tempBytes`: the most bytes the temporary folder held. `seconds`: how long the import took. Exit code 0: done (also with skipped lines; they are in the JSON). 1: an error, or no line could be imported (then check `--format`). 2: wrong flags. 130: stopped by SIGINT or SIGTERM.
 
-**Memory.** `--memory-mb` is the limit of the import's own buffers: half of it holds the spans in memory while the files are read. It also sets the store's write buffers for the second pass (a quarter each for the index writer and the write queue). It is not a limit of the store: while the store takes writes it merges its files in the background, and its memory for that does not follow these numbers. One line must fit in memory several times (an OTLP line is a whole request). More memory makes fewer temporary files and bigger first files in the store.
+**Memory.** `--memory-mb` is the limit of the whole import, the store that it writes too (0.1.0: of the import's own buffers only). While the files are read, half of it holds the spans. In the second pass three quarters of it (seven eighths with less than about 1.2 GB) are for the store, which takes the spans as a bulk load (ANU-131, D-G-6, `Options::load_memory_bytes`): more memory means more threads that write, up to three quarters of the CPUs. With less than about 1 GB the store writes on one thread, with a quarter of the limit each for its index writer and its write queue. One line must fit in memory several times (an OTLP line is a whole request).
 
-Measured with `--memory-mb 256` on 809,982 spans, 1.23 GB of lines (`bench/import/run.sh small 256`; the peak `phys_footprint` of each process; two runs, `results/import-small.json` and `results/import-small-run2.json`):
+Measured on 809,982 spans, 1.13 GB of lines, on an AWS machine with 16 CPUs and 64 GB (F-G-1, `results/anu131-groups/last/import.jsonl`). The peak is the memory of the process without the files that it reads, in MiB:
 
-| import | peak memory, MiB |
-|---|---|
-| the reading pass alone | 159 and 160 |
-| into an empty store | 256 and 232 |
-| the older half of the time range, into a store that has the newer half | 222 and 246 |
-| one half of the lines, into a store that has the other half (most spans join a trace that the store has) | 809 and 842 |
-| the same file a second time (every span replaces a stored span) | 1,851 and 1,488 |
-| for comparison: a plain load of the same data with `write` and the store's default buffers (`bench/magpie`) | 432 and 436 |
+| import | time, no `--memory-mb` (2,048) | peak | time, `--memory-mb 1024` | peak |
+|---|---|---|---|---|
+| into an empty store | 9.6 s | 1,929 | 21.7 s | 1,114 |
+| one half of the lines, into a store that has the other half (most spans join a trace that the store has) | 17.7 s | 1,886 | 20.9 s | 1,240 |
+| the same file a second time (every span replaces a stored span) | 29.7 s | 2,216 | 34.6 s | 1,271 |
 
-So an import of traces that the store does not have stays near the limit; it is not a hard bound (one of the two runs was 0.3 MiB above it). The limit does not hold when the import replaces spans or adds spans to stored traces: each such `upsert` is a delete in the index, and the index keeps every delete in memory while one of its merges runs. A span of a new trace needs no delete (`store.rs`, `apply`); before that rule was in the store, the import into an empty store took 613 MiB (`results/import-small-before-the-upsert-fix.json`, from the code before that rule).
+The limit is what the import plans with. The process took up to a quarter more of it at 1,024 MB and up to 8% more at 2,048, most when the import replaces stored spans: the allocator of the system keeps some memory that was freed, and each replaced span is a delete that the index holds until its next commit. The import before this change, with its default of 1,024: 39.6 s and 1,033 MiB, 36.3 s and 1,953, 65.7 s and 1,801. With `--memory-mb 256` (one thread writes): 38.3 s and 303 MiB, 26.0 s and 403, 50.6 s and 441.
 
 **Disk.** The temporary folder holds every span once as JSON: about the size of the input (for `otlp` and `langsmith`: of the spans after the mapping). With more than 64 temporary files, 64 of them are first merged into one, and the folder holds that one twice for a moment. The folder is removed at the end, also after an error or Ctrl-C. After a kill it stays; the next import of the same store removes it. The import never removes a folder that holds anything but its own files.
 
-**A store that already has data.** The import gives the right answers on any store. What changes is how well the store's files follow time. Measured on the same data (`magpie-scale segments`, `results/segments-import-small-*.json`): the number of span files that cover one moment, as a mean over the time range (1.00 is the best) and at most.
+**A store that already has data.** The import gives the right answers on any store. What changes is how well the store's files follow time. Measured on 809,982 spans, after the merges that follow a load (`results/anu131-groups/segments.jsonl`, made by `results/anu131-groups/scripts/segments.sh`): the number of span files that cover one moment, as a mean over the time range (1.00 is the best) and at most.
 
 | store | span files | files that cover one moment: mean (most) |
 |---|---|---|
 | a plain load in the order of the file (traces at random times) | 3 | 3.00 (3) |
 | the same spans, shuffled, imported into an empty store | 4 | 1.00 (1) |
-| the newer half of the time range imported, then the older half | 12 | 1.21 (2) |
-| one half of the lines imported, then the other half (the same time range) | 5 | 1.18 (2) |
-| the whole file imported two times | 11 | 1.00 (1) |
+| the newer half of the time range imported, then the older half | 5 | 1.00 (1) |
+| one half of the lines imported, then the other half (the same time range) | 5 | 1.03 (2) |
+| the whole file imported two times | 4 | 1.00 (1) |
 
+- Right after the import there are 24 to 26 span files. The next writer of the store joins them in the background: the server, some seconds after its start.
 - Into an empty store: every moment is in one file.
-- Old data into a store that has newer data: not as good (1.21). The cause: while the import runs, the store merges the first imported files with its own oldest file, because at that moment these are neighbours in time. The rest of the import then lies inside the time range of that merged file.
+- Old data into a store that has newer data: the same. 0.1.0 left 12 files there, and two of them on a part of the time (1.21): it merged the first imported files with the oldest file of the store while the import ran. Now the merges wait for the end of the load. Only from 200 files on (about 11 GB of text with the default memory) they run next to it, and the same can happen again; with too little memory for a bulk load it is as in 0.1.0.
 - Data of the time range that the store already has: two files cover a part of the time.
-- So: **import first, into an empty store, then go live.** If the server is live already: export the live store, import the history and that export into a new store, and point the server at the new store. An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both.
+- So for a large history: **import first, into an empty store, then go live.** If the server is live already: export the live store, import the history and that export into a new store, and point the server at the new store. An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both.
 - The server's `--retention` holds for imported spans too: spans older than the limit are dropped when the server opens the store.
 
 ### Formats
@@ -532,10 +530,10 @@ Why LangSmith and not Langfuse, Phoenix, Opik, Helicone or MLflow: it is the one
 
 ### Limits of the import
 
-- Speed is not measured. Each span is read as JSON twice (once for its place in the order and the checks, once for the write).
-- Memory: `--memory-mb` does not bound an import that replaces stored spans or adds spans to stored traces (table above).
-- No resume: an import that stopped starts again from the first line. The spans it wrote before are replaced, which costs the memory of the row "the same file a second time".
-- Old data into a store that has newer data leaves two files on a part of the time range (table above). Writing such an import newest first may avoid it; that is not built and not tested.
+- Each span is read as JSON twice (once for its place in the order and the checks, once for the write).
+- `--memory-mb` is a plan, not a wall: see the peaks in "Memory". Give a container a quarter more than the limit, and at least 200 MB more.
+- No resume: an import that stopped starts again from the first line. The spans it wrote before are replaced, which takes the time and the memory of the row "the same file a second time".
+- A large import (from about 11 GB of text) of old data into a store that has newer data can leave two files on a part of the time range (above). That size is not measured.
 - Not through the server: there is no HTTP route, and the server must be stopped. Only the `magpie-server` binary has it: not the `magpiedb` crate, nor the Node and Python packages. Inside this repo it is a library call of the `magpie-server` crate, which is not published: `magpie_server::import::import(&store, inputs, &options, &mut progress)`.
 - LangSmith: a score is the average of a run's feedback; the single feedback rows are another export and are not read. The sample of LangSmith's docs has empty inputs and outputs, so the text of real LangChain messages was not checked against a real export.
 - A span with a wrong time (year 1970, year 3000) is written as it is. It makes one file of the store cover a long time.
@@ -1595,7 +1593,7 @@ assert_eq!(route_access(&Method::GET, "/v1/traces/4bf92f3577b34da6"), Some(Acces
 assert_eq!(route_access(&Method::GET, "/healthz"), None);
 ```
 
-(The example is also a test: `src/write_door.rs`.)
+(The example is also a test: `src/write_door.rs`.) Open the store with `magpiedb::Options { .., ..magpie_server::store_options() }`, as the binary does: a server takes many small writes and answers queries meanwhile, so its store makes no bulk load (`load_memory_bytes: Some(0)`).
 
 - **The write door** (`WriteDoor`, `Server::with_write_door`): stop the writes and keep the queries, for a move, a planned stop, or a writer that must hand over. `close(reason)`: every write gets `503` with `Retry-After: 1` and `WRITES_CLOSED: <reason>` in the error body of its route (gRPC: `UNAVAILABLE`), so an OTLP client sends the batch again later. That is OTLP traces over HTTP and gRPC (also the Langfuse path), the log events that are stored, `/v1/scores`, `/v1/traces/delete` and `/v1/purge`. A write that passed the check before `close` ends as before: a `200` is stored, a `503` is not. It is a switch for new writes, not a wait: after `close`, a write that came before can still be in progress. The check comes after the key check (a caller with no valid key gets `401` and never the reason) and after the server's own reasons (a read-only server stays `405`, a fenced S3 writer keeps its text). Every caller with a key can read the reason, of every tenant: put no secret in it. `GET /v1/storage` shows `"writeDoor": {"open": false, "reason": ".."}`; a server with no door has no such field. `/healthz` does not change: queries still answer.
 - **Routes of the program** (`Server::with_route(method, path, access, handler)`): behind the same host check, cross-site rule, body limit, CORS, key check and request metrics as the open routes (a route merged into the router after `http()` has none of them). `Access::Read` and `Access::Write` need a key with that right, `Access::Public` none; with tenants, the handler finds the key's tenant in `x-magpie-tenant`. It panics for a path of the server itself, and for one that would take requests from it (`/v1/traces/mine` from `/v1/traces/{id}`). A route that changes something is a `POST`, `PUT`, `DELETE` or `PATCH` with `Access::Write`: a page of another site can make a browser send a `GET`. A handler that reads a body with an extractor of axum (`Bytes`, `Json`) has the body limit, not the deadline of `--body-timeout`: set one for a body that can be slow.

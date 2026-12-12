@@ -35,7 +35,7 @@ The server must not run on the same store: the import is a writer, and with a se
 | `--dir`, or `--tenants-dir` with `--tenant` | required | The store. Made if it does not exist. With tenants: `<tenants-dir>/<tenant>`. |
 | `--format` | required | `magpie`, `otlp` or `langsmith` ([Formats](#formats)). |
 | files | at least one | Read in the order given. `-` is the standard input. A name that ends in `.gz` is read as gzip. |
-| `--memory-mb` | `1024` | The memory limit of the import, at least 64 ([Memory](#memory)). |
+| `--memory-mb` | a quarter of the memory of the machine or of its container, 1024 to 2048 (0.1.0: `1024`) | The memory limit of the import, at least 64 ([Memory](#memory)). |
 | `--max-list-items` | `10000` | The most items of one list of an OTLP line, as the server's flag ([Request limits](/reference/server-limits#lists)). |
 | `--temp-dir` | next to the store | Where the temporary folder `<store name>.import-tmp` goes. |
 | `--strict` | off | Stop at the first bad line. |
@@ -155,20 +155,19 @@ At the end, one line of JSON goes to stdout, its keys in alphabetical order. Fro
 
 ## Memory
 
-`--memory-mb` limits the import's own buffers: half of it holds the spans in memory while the files are read. It also sets the store's write buffers for the second pass (a quarter each for the index writer and the write queue). It does not limit the store's background merges. One line must fit in memory several times (an OTLP line is a whole request). More memory makes fewer temporary files and bigger first files in the store.
+`--memory-mb` limits the whole import, the store that it writes too. While the files are read, half of it holds the spans. In the second pass three quarters of it (seven eighths with less than about 1.2 GB) are for the store, which takes the spans as a [bulk load](/libraries/write-spans#load-a-lot-of-spans): more memory means more threads that write, up to three quarters of the CPUs. With less than about 1 GB the store writes on one thread. One line must fit in memory several times (an OTLP line is a whole request).
 
-Measured with `--memory-mb 256` on 809,982 spans, 1.23 GB of lines (`bench/import/run.sh small 256`; peak `phys_footprint`; two runs, `results/import-small.json` and `results/import-small-run2.json`):
+Measured on 809,982 spans, 1.13 GB of lines, on an AWS machine with 16 CPUs and 64 GB (`results/anu131-groups/`, finding F-G-1). The peak is the memory of the process without the files that it reads, in MiB:
 
-| import | peak memory, MiB |
-|---|---|
-| the reading pass alone | 159 and 160 |
-| into an empty store | 256 and 232 |
-| the older half of the time range, into a store that has the newer half | 222 and 246 |
-| one half of the lines, into a store that has the other half (most spans join a stored trace) | 809 and 842 |
-| the same file a second time (every span replaces a stored span) | 1,851 and 1,488 |
-| for comparison: a plain load with `write` and the default buffers (`bench/magpie`) | 432 and 436 |
+| import | time, no `--memory-mb` (2,048) | peak | time, `--memory-mb 1024` | peak |
+|---|---|---|---|---|
+| into an empty store | 9.6 s | 1,929 | 21.7 s | 1,114 |
+| one half of the lines, into a store that has the other half (most spans join a stored trace) | 17.7 s | 1,886 | 20.9 s | 1,240 |
+| the same file a second time (every span replaces a stored span) | 29.7 s | 2,216 | 34.6 s | 1,271 |
 
-An import of traces that the store does not have stays near the limit; it is not a hard bound (one run was 0.3 MiB above it). The limit does not hold when the import replaces spans or adds spans to stored traces. Each such `upsert` is a delete in the index, and the index keeps every delete in memory while one of its merges runs. Before a span of a new trace needed no delete, the import into an empty store took 613 MiB (`results/import-small-before-the-upsert-fix.json`).
+The limit is what the import plans with. The process took up to a quarter more of it at 1,024 MB and up to 8% more at 2,048, most when the import replaces stored spans. With `--memory-mb 256` it took 303 to 441 MiB. Give a container a quarter more than the limit, and with a limit under 1,024, at least 200 MB more.
+
+0.1.0 works on one thread, and its `--memory-mb` limits only the import's own buffers.
 
 ## Disk
 
@@ -176,26 +175,28 @@ The temporary folder holds every span once as JSON: about the size of the input 
 
 ## A store that has data already
 
-The answers are right on any store. What changes is how well the store's files follow time. Measured on the same data (`magpie-scale segments`, `results/segments-import-small-*.json`): the span files that cover one moment, as a mean over the time range (1.00 is the best) and at most.
+The answers are right on any store. What changes is how well the store's files follow time. Measured on 809,982 spans, after the store has joined its files (`results/anu131-groups/segments.jsonl`): the span files that cover one moment, as a mean over the time range (1.00 is the best) and at most.
 
 | store | span files | files that cover one moment: mean (most) |
 |---|---|---|
 | a plain load in the order of the file (traces at random times) | 3 | 3.00 (3) |
 | the same spans, shuffled, imported into an empty store | 4 | 1.00 (1) |
-| the newer half of the time range imported, then the older half | 12 | 1.21 (2) |
-| one half of the lines imported, then the other half | 5 | 1.18 (2) |
-| the whole file imported two times | 11 | 1.00 (1) |
+| the newer half of the time range imported, then the older half | 5 | 1.00 (1) |
+| one half of the lines imported, then the other half | 5 | 1.03 (2) |
+| the whole file imported two times | 4 | 1.00 (1) |
 
-Old data into a store with newer data is not as good (1.21). While the import runs, the store merges the first imported files with its own oldest file, and the rest lies inside that merged file's time range.
+Right after the import there are more files (24 to 26 here). The store joins them in the background the next time a writer opens it, for example when the server starts.
 
-So **import first, into an empty store, then go live.** If the server is live already, export the live store. Import the history and that export into a new store, and point the server at the new store. An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both. The server's `--retention` holds for imported spans too.
+Old data into a store with newer data is as good as an import into an empty store, if the import is under about 11 GB of text. A larger import joins files while it runs, and two files can then cover a part of the time. 0.1.0 does that at any size (12 files, 1.21 here).
+
+So for a large history, **import first, into an empty store, then go live.** If the server is live already, export the live store. Import the history and that export into a new store, and point the server at the new store. An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both. The server's `--retention` holds for imported spans too.
 
 ## Limits of the import
 
-- Speed is not measured. Each span is read as JSON twice.
-- `--memory-mb` does not bound an import that replaces stored spans or adds spans to stored traces.
-- No resume: a stopped import starts again from the first line, and replacing the spans it wrote costs the memory of "the same file a second time".
-- Old data into a store with newer data leaves two files on part of the time range. Writing such an import newest first may avoid it; not built, not tested.
+- Each span is read as JSON twice.
+- `--memory-mb` is a plan, not a wall: the process can take more ([Memory](#memory)).
+- No resume: a stopped import starts again from the first line, and replacing the spans it wrote takes the time and the memory of "the same file a second time".
+- A large import (from about 11 GB of text) of old data into a store with newer data can leave two files on part of the time range.
 - Not through the server: no HTTP route, and the server must be stopped. Only the `magpie-server` binary has it: not the `magpiedb` crate, nor the Node and Python packages.
 - LangSmith: a score is the average of a run's feedback; the single feedback rows are another export and are not read. The LangSmith sample has empty inputs and outputs, so real LangChain message text was not checked.
 - A span with a wrong time (year 1970, year 3000) is written as it is, and makes one file of the store cover a long time.

@@ -89,6 +89,46 @@ Both return the number of spans. A batch with one invalid span is refused whole.
 
 A span is in the write log when `write` returns. Queries find it after the next commit: call `commit()`, or wait for the timer (`commitInterval`, 500 ms by default). `commit()` returns the operation stamp of the commit. What a write survives depends on the option `durability` ([options](/libraries/overview#set-options)).
 
+## Load a lot of spans
+
+<Note>
+Not in 0.1.0, it comes with the next release. In 0.1.0 the same code works, on one thread.
+</Note>
+
+<CodeGroup>
+```js Node.js
+const store = await Store.open('./traces', { durability: 'none' }) // or 'disk', the default: as safe as every write
+for (const spans of batches) await store.write(spans) // some thousand spans at a time
+await store.commit() // once, at the end
+await store.close()
+```
+```python Python
+with Store.open("traces", durability="none") as store:  # or "disk", the default: as safe as every write
+    for spans in batches:
+        store.write(spans)  # some thousand spans at a time
+    store.commit()  # once, at the end
+```
+```rust Rust
+let store = Store::open("traces", Options { durability: Durability::None, ..Default::default() })?; // or Disk, the default
+for spans in batches {
+    store.write(spans)?; // some thousand spans at a time
+}
+store.commit()?; // once, at the end
+store.close()?;
+```
+</CodeGroup>
+
+A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side, until the first pause of the writes. There is nothing to set.
+
+| | During a load |
+|---|---|
+| Memory | A quarter of the memory of the machine or of its container, at most 2 GiB. Another limit: `loadMemoryBytes` (`load_memory_bytes`). `0`: one thread, as for small writes. |
+| When a span can be found | After 10 seconds at the latest, not after `commitInterval`: the store commits after 10 seconds, or after 700 MB of text at the latest (with a limit of 2 GiB; 1 GB at most). Your own `commit()` in the middle works, and makes the load slower. |
+| A crash | With a write log (`'os'`, `'disk'`), every write that returned is there after the next open, which takes some seconds longer: it writes up to 10 seconds of the load again. With `'none'`, the writes after the last commit are gone: load them again. |
+| After it | The store joins its files in the background. `close()` does not wait for that: the next open goes on with it. |
+
+One thread does the load with `pieces`, with fewer than 4 CPUs, or with a limit under about 1.2 GB. For old traces in files, use [`magpie-server import`](/reference/import).
+
 ## Span fields
 
 Node.js and Python use these camelCase names. Rust uses the same names in snake_case (`trace_id`), and `Span::new(trace_id, span_id, kind, started_at)` sets the four that every span needs.

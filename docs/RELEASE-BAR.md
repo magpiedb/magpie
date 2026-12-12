@@ -39,7 +39,7 @@ Not tested: x64 machines, Windows (there is no file for it).
 |---|---|---|
 | Disk, 3 data sets, pieces off | F105 | the code of 0.1.0 wrote the same sizes to the byte (F107). Main after that: the file format is the same, but the merge rule (ANU-89) and the merge threads (ANU-91) changed, and the merges decide the size. **Measure again** |
 | Disk, pieces on | F105 | **measure again**: the pieces code changed (gates 5 and 6) |
-| Load, pieces off and on | F105 | 0.1.0: the same (F107, a laptop A/B). Main: merge threads (ANU-91), the merge rule and the filter of known traces (ANU-89), and the order of the work in a commit (ANU-136) changed. **Measure again** |
+| Load, pieces off and on | F105 | 0.1.0: the same (F107, a laptop A/B). Main: merge threads (ANU-91), the merge rule and the filter of known traces (ANU-89), the order of the work in a commit (ANU-136), and bulk loads in groups (ANU-131, measured in F-G-1) changed. **Measure again** |
 | Q1 to Q8, pieces off | F105 | 0.1.0: within 5% but Q8, 6.7% slower on `small` (F107, ANU-92, still open). Main: the search pool (ANU-51) and the sums (ANU-53) changed. **Measure again**. The win of Q8 on `heavy` is by 2% only: it can turn |
 | Q4 and Q8, pieces on | F105 | **measure again** |
 | The other 13 engines | F105 | their files stay; a new Magpie run next to them is another session on another machine of the same type, and the table must say so (F21) |

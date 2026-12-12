@@ -122,6 +122,7 @@ Node.js takes an options object, Python takes keyword arguments, Rust takes the 
 | `clusterByTrace` | `cluster_by_trace` | `false` | Keep every segment sorted by trace. Chosen when the store is made. |
 | `finalSegmentBytes` | `final_segment_bytes` | 1 GiB | A segment with more span text than this is not merged again. |
 | `traceCacheSpans` | `trace_cache_spans` | 500000 | Spans of recent traces that the writer remembers. |
+| `loadMemoryBytes` | `load_memory_bytes` | a quarter of the memory, at most 2 GiB | Memory a bulk load may use ([load a lot of spans](/libraries/write-spans#load-a-lot-of-spans)). Not in 0.1.0, it comes with the next release. |
 | not available | Rust only: `min_free_bytes` | 5% of the volume, at least 16 MiB, at most 1 GiB | The free space that writes keep on the volume. `Some(0)`: no reserve. See [errors](/libraries/errors). |
 | not available | Rust only: `on_retention_drop` | not set | From the next release. A function that gets the `DropReport` each time `retention` dropped spans. |
 

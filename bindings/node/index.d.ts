@@ -1051,7 +1051,7 @@ export interface Options {
   traceCacheSpans?: number
   /**
    * The memory a bulk load may use, in bytes. A store that takes 32 MB of spans with no commit in
-   * between builds its files on several threads side by side (3 to 6 times faster), until the first pause. For the
+   * between builds its files on several threads side by side (2 to 7 times as fast), until the first pause. For the
    * most speed write in batches and call `commit()` once, at the end. A write is then in a commit (and searchable)
    * after 10 seconds at the latest, not after `commitInterval`. Default: a quarter of the memory of the machine or of
    * its container, at most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.2 GB: one thread, as for a small write.

@@ -321,7 +321,7 @@ jq -c . trace.json > old-traces.json
 - An import is safe to run again: every span replaces the stored span with the same ids. There is no resume: a stopped import starts from the first line again.
 - The import writes in time order. So import old traces first, into an empty store, then go live.
 - `--prices` and `--mask` work as on the server: give the import the same files.
-- Memory (`--memory-mb`, default 1024), disk, and formats in full: [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).
+- Memory (`--memory-mb`, default a quarter of the memory of the machine, 1024 to 2048; 0.1.0: 1024), disk, and formats in full: [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).
 
 ## Backup
 
