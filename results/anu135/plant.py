@@ -41,7 +41,7 @@ CORE+=[
  ('only the first notes are used',MI,'        while next.load(Relaxed) < tasks.len() {','        while next.load(Relaxed) == 0 {',T+' --lib','small_room'),
  ('only the first parts are looked at',MI,"for pass in 0..passes {","for pass in 0..1 {",T+' --lib','small_room'),
  ('a limit with a word is a new fact',MI,'(What::Both(x, y), _) => x.same_measure(other) || y.same_measure(other),','',T,'one_measure'),
- # The fixes after the review (D-W-16 to D-W-20).
+ # The fixes after the review (D584 to D588).
  ('a difference next to a release is hidden',W,'Beside::CannotTell => ask.push(i),','Beside::CannotTell => {\n                        self.along += 1;\n                        continue \'sets;\n                    }',T,'release'),
  ('next to a fact the share itself is enough',W,'let least = if seen == examples.len() { free as f64 / seen as f64 } else { score::at_least(free, seen) };','let least = free as f64 / seen as f64;',T,''),
  ('a common word next to a fact is new at once',W,'if len > 1 || wide.is_some() || both * 10 >= c.k * 9 {','if len > 1 || wide.is_some() {',T,'release'),

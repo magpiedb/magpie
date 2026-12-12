@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The cases and the shuffles of "why?" (ANU-135, F-W-1). No timed numbers: many questions run side by side.
+# The cases and the shuffles of "why?" (ANU-135, F149). No timed numbers: many questions run side by side.
 # usage: cases.sh <target/release> <dir with one folder per set: store/ and groups/*.tsv> <out dir>
 set -u
 export B=$1 S=$2 O=$3; mkdir -p "$O/c" "$O/s"
