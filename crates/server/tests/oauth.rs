@@ -239,7 +239,7 @@ async fn login<H: Http>(h: &H, credential: &str) -> Tokens {
     let p = page(h, &client_id, &challenge).await;
     let r = post_form(h, &p, &[("action", "check"), ("credential", credential)]).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert!(r.body.contains("Allow Test Agent to read the traces of"), "{}", r.body);
+    assert!(r.body.contains("<h1>Let <bdi>Test Agent</bdi> read <bdi>"), "{}", r.body);
     let code = code_of(&post_form(h, &p, &[("action", "allow")]).await);
     let r = token(h, &[("grant_type", "authorization_code"), ("code", &code), ("code_verifier", &verifier), ("redirect_uri", REDIRECT), ("client_id", &client_id), ("resource", &format!("{PUBLIC}/mcp"))]).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -624,7 +624,7 @@ async fn made_up_api_keys_block_no_one_with_a_good_key() {
     let (_, challenge) = pkce();
     let p = page(h, &t.client_id, &challenge).await;
     let r = post_form(h, &p, &[("action", "check"), ("credential", &s.acme)]).await;
-    assert!(r.status == StatusCode::OK && r.body.contains("Allow Test Agent to read the traces of acme"), "{} {}", r.status, r.body);
+    assert!(r.status == StatusCode::OK && r.body.contains("<h1>Let <bdi>Test Agent</bdi> read <bdi>acme</bdi>?</h1>"), "{} {}", r.status, r.body);
 }
 
 #[tokio::test]

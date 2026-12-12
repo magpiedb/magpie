@@ -698,7 +698,7 @@ What happens:
 1. The agent calls `/mcp` with no key and gets `401` with `WWW-Authenticate: Bearer resource_metadata="https://magpie.acme.com/.well-known/oauth-protected-resource/mcp", scope="read"`.
 2. It reads that document and `/.well-known/oauth-authorization-server`, registers itself (`POST /oauth/register`), and opens the browser on `/oauth/authorize` with PKCE.
 3. The page asks for an API key with the `read` right, or a login code from the admin. It is typed into the page (a password field), never put in a URL.
-4. The page then asks "Allow <app> to read the traces of <tenant>?". Allow sends a one-time code back to the agent (a program on this computer, or the page of the app).
+4. The page then asks "Let <app> read <tenant>?". Allow sends a one-time code back to the agent (a program on this computer, or the page of the app).
 5. The agent trades the code for an access token (1 hour) and a refresh token (30 days; a new one at each use), and calls `/mcp` with it.
 
 The routes (public: no key; only with `--public-url`; in `openapi.json` under the tag "MCP login"):

@@ -2291,7 +2291,7 @@
         },
         "responses": {
           "200": {
-            "description": "The next step: the question with the tenant (\"Allow ... to read the traces of ...?\").",
+            "description": "The next step: the question with the tenant (\"Let ... read ...?\").",
             "content": {
               "text/html": {
                 "schema": {

@@ -114,7 +114,12 @@ magpie-server --tenants-dir ./tenants --auth keys --keys-file /etc/magpie/keys.j
 
 `magpie-server mcp configure --url https://magpie.acme.com` with no `--key-env` writes these entries for Claude Code, Codex and Cursor.
 
-The page asks "Allow Claude Code to read the traces of acme?". You type the key or code into the page; it is not put in any URL. Allow sends the agent back a one-time code, and the agent trades it for a token (1 hour) and a refresh token (30 days, a new one at each use).
+<Frame>
+  <img className="block dark:hidden" src="/images/mcp-login-light.png" alt="The login page: Codex wants to read your traces, read only, from a program on this computer to magpie.acme.com, with a field for the API key and the buttons Continue and Cancel" />
+  <img className="hidden dark:block" src="/images/mcp-login-dark.png" alt="The login page: Codex wants to read your traces, read only, from a program on this computer to magpie.acme.com, with a field for the API key and the buttons Continue and Cancel" />
+</Frame>
+
+Type the key or code into the page; it is not put in any URL, and the agent never sees it. The page then asks "Let Codex read acme?". Allow sends the agent back a one-time code, and the agent trades it for a token (1 hour) and a refresh token (30 days, a new one at each use).
 
 ### For the admin
 

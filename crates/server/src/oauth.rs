@@ -889,7 +889,7 @@ async fn authorize_form(State(srv): State<Server>, h: HeaderMap, body: Body) -> 
                 return match approver(&o, &keys, credential) {
                     Ok((a, tenant)) => {
                         p.approved = Some((a, tenant.clone()));
-                        page::confirm(&page::Ask { client: &p.client_name, server: &o.public, redirect: &p.redirect_uri, request, csrf: &p.csrf, error: None }, &tenant)
+                        page::confirm(&page::Ask { client: &p.client_name, server: &o.public, redirect: &p.redirect_uri, request, csrf: &p.csrf, error: None }, &tenant, if code { "code" } else { "key" })
                     }
                     Err(()) => {
                         if code {
@@ -900,7 +900,12 @@ async fn authorize_form(State(srv): State<Server>, h: HeaderMap, body: Body) -> 
                             pending.remove(&key);
                             return page::message(StatusCode::BAD_REQUEST, "Too many wrong tries", "This login page took 5 wrong keys or codes and has ended. Start the login again from your AI agent.");
                         }
-                        let error = "This key or code was not accepted. Give an API key with the read right, or a login code from your admin that has not been used and has not ended.";
+                        // By its form only: the answer is the same for a wrong, used or ended one, and a key with no read right.
+                        let error = if code && oauth_book::normal_code(credential).is_some() {
+                            "This code was not accepted. A code works once. Ask your admin for a new one."
+                        } else {
+                            "This key was not accepted. Use a Magpie key that can read."
+                        };
                         page::ask(&page::Ask { client: &p.client_name, server: &o.public, redirect: &p.redirect_uri, request, csrf: &p.csrf, error: Some(error) })
                     }
                 };

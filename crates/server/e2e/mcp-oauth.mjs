@@ -4,7 +4,7 @@
 //
 //   1. the client calls /mcp with no token: 401, and the SDK finds the login by itself (the metadata of the 401,
 //      registration, the authorization URL with PKCE, `resource` and `state`);
-//   2. Chromium opens that URL, types a read key of tenant acme, sees "Allow ... to read the traces of acme?",
+//   2. Chromium opens that URL, types a read key of tenant acme, sees "Let ... read acme?",
 //      clicks Allow; the browser lands on the client's loopback redirect URI with the code;
 //   3. the SDK trades the code (`finishAuth`), connects again and calls the tools: it reads acme's trace, and never
 //      globex's;
@@ -141,12 +141,12 @@ async function approve(page, url, credential, tenant, callback) {
   await page.goto(url.href);
   check((await page.title()).includes('Magpie'), `the page title: ${await page.title()}`);
   check((await page.content()).includes('Magpie e2e agent'), 'the page names the app');
-  await page.getByLabel('API key or login code').fill(credential);
+  await page.getByLabel('Your API key').fill(credential);
   await page.getByRole('button', { name: 'Continue' }).click();
-  const heading = page.getByRole('heading', { name: /to read the traces of/ });
+  const heading = page.getByRole('heading', { name: /^Let .* read / });
   await heading.waitFor();
   const question = await heading.textContent();
-  check(question === `Allow Magpie e2e agent to read the traces of ${tenant}?`, `the question names the tenant: ${question}`);
+  check(question === `Let Magpie e2e agent read ${tenant}?`, `the question names the tenant: ${question}`);
   await page.getByRole('button', { name: 'Allow' }).click();
   return landed;
 }
