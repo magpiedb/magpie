@@ -50,7 +50,7 @@ magpie-server --tenants-dir tenants \
 
 [Secure the server](/operations/keys-tls) makes the three files. Every flag: [Server flags](/reference/server).
 
-The commands of these pages were run on 2026-12-12 with release 0.1.0 on macOS, unless a page says otherwise.
+A server with API keys wants a key with each question. Add this to every `curl` of the pages here: `-H "authorization: Bearer $MAGPIE_KEY"`.
 
 <Columns cols={2}>
   <Card title="Secure the server" icon="key" href="/operations/keys-tls">

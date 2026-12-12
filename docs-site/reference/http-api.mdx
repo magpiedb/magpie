@@ -15,7 +15,7 @@ curl localhost:4318/v1/count -d '{"filter": {"hasError": true}}'
 {"count": 1}
 ```
 
-The server answers in one line; the API pages show it formatted. The answers come from the [sample data](/queries/overview#the-sample-data). The delete, purge and storage answers are those of a fresh sample, before any other write.
+The server answers in one line; the API pages show it formatted. The answers come from the [sample data](/queries/overview#the-sample-data). The delete, purge and storage answers are those of a fresh sample, before any other write. The example of [Ingest traces](/reference/api/otlp) adds a trace, so the other answers change after it.
 
 ## Routes
 
