@@ -1,0 +1,7 @@
+# Compaction of the SpurDB Iceberg table by Spark (its README names Spark), then the sizes and the questions again.
+070-spark uv venv -q --python 3.12 $W/venv-spark && uv pip install -q --python $W/venv-spark/bin/python -r $W/magpie/bench/spurdb/requirements-compact.txt
+071-compact D=$W/store/spurdb-iceberg-local-long/db; $W/venv-spark/bin/python $W/magpie/bench/spurdb/compact.py $D/catalog.db file://$D $OUT/compact--long.json && $BENCH disk spurdb-iceberg@local long --label compacted
+072-queries-compacted $BENCH queries spurdb-iceberg@local long --runs 20 --cold 20 --label compacted
+# Our addition, not in SpurDB's docs: the same table with the rows in the order of the trace id.
+073-compact-sort D=$W/store/spurdb-iceberg-local-long/db; $W/venv-spark/bin/python $W/magpie/bench/spurdb/compact.py $D/catalog.db file://$D $OUT/compact-sort--long.json sort && $BENCH disk spurdb-iceberg@local long --label sorted
+074-queries-sorted $BENCH queries spurdb-iceberg@local long --runs 20 --cold 20 --label sorted

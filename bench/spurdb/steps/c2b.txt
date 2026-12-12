@@ -1,0 +1,2 @@
+# The requests of `heavy` are 8.5 MB each: other connection counts.
+036-conns-heavy for c in 64 128 256 512; do $BENCH load spurdb-iceberg+conns$c@local heavy --conns $c --drop 1; done; for c in 8 16 32; do $BENCH load magpie+conns$c@local heavy --conns $c --drop 1; done

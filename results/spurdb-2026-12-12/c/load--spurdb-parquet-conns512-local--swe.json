@@ -1,0 +1,97 @@
+{
+ "step": "load",
+ "engine": "spurdb-parquet+conns512@local",
+ "data": "swe",
+ "unix": 1797079035.7896347,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "start_seconds": 1.044,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   169214144,
+   628117774
+  ],
+  "bytes": 1122397971,
+  "connections_broken": 0,
+  "conns": 512,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 1353.816,
+   "p50": 772.535,
+   "p95": 1305.33,
+   "p99": 1348.863
+  },
+  "mb_per_s": 426.31576649222103,
+  "offered_mbps": null,
+  "requests": 1511,
+  "requests_per_s": 573.916863548701,
+  "seconds": 2.6327855060000003,
+  "spans": 341370,
+  "spans_per_s": 129661.15136308411,
+  "status": {
+   "200": 1511
+  },
+  "steady": null,
+  "unix_start": 1797079027.4863997
+ },
+ "sender_cpu_seconds": 0.77,
+ "sender_mean_cpus": 0.29,
+ "during_send": {
+  "seconds": 2.5,
+  "cpu_seconds": 7.9,
+  "mean_cpus": 3.158,
+  "anon_max_mb": 2402.0,
+  "memory_current_max_mb": 2826.7,
+  "disk_written_mb": 234.0,
+  "disk_read_mb": 3.4,
+  "disk_busy_share": 0.028
+ },
+ "found": {
+  "spans_accepted": 341370,
+  "spans_found": 341370,
+  "seconds_after_the_last_200": 0.331,
+  "ok": true,
+  "errors": {}
+ },
+ "seconds_until_all_found": 2.967,
+ "quiet_seconds_after_the_last_200": 0.3,
+ "until_quiet": {
+  "seconds": 7.5,
+  "cpu_seconds": 8.25,
+  "mean_cpus": 1.099,
+  "anon_max_mb": 2418.9,
+  "memory_current_max_mb": 2858.3,
+  "disk_written_mb": 249.0,
+  "disk_read_mb": 4.6,
+  "disk_busy_share": 0.011
+ },
+ "memory_peak_mb": 2858.5,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "stop": {
+  "seconds": 0.328,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 248004608,
+  "file_bytes": 247454284,
+  "files": 206,
+  "live_bytes": 247454284,
+  "live_files": 206,
+  "live_is": "every .parquet file (a plain Parquet table has no list of files)"
+ }
+}

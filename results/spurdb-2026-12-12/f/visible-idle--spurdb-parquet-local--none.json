@@ -1,0 +1,24 @@
+{
+ "step": "visible-idle",
+ "engine": "spurdb-parquet@local",
+ "data": "none",
+ "unix": 1797075926.1892276,
+ "machine": "f: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "offered_mbps": null,
+ "until_200_ms": {
+  "runs": 20,
+  "median_ms": 252.987,
+  "p95_ms": 253.443,
+  "min_ms": 251.889,
+  "max_ms": 257.072
+ },
+ "found_after_the_200_ms": {
+  "runs": 20,
+  "median_ms": 125.551,
+  "p95_ms": 129.172,
+  "min_ms": 84.252,
+  "max_ms": 130.265
+ },
+ "polls": 20,
+ "load": null
+}

@@ -1,0 +1,22 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 93K of event 'cycles'
+# Event count (approx.): 442526582365
+#
+# Overhead  Command        
+# ........  ...............
+#
+    28.62%  thrd-tantivy-in
+    18.94%  tokio-rt-worker
+    14.78%  magpie-writer  
+    13.73%  docstore-compre
+    11.95%  merge_thread_0 
+    11.85%  merge_thread_1 
+
+
+#
+# (Tip: To report cacheline events from previous recording: perf c2c report)
+#

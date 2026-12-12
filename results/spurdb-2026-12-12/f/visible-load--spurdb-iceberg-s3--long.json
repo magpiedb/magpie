@@ -1,0 +1,54 @@
+{
+ "step": "visible-load",
+ "engine": "spurdb-iceberg@s3",
+ "data": "long",
+ "unix": 1797076193.5792742,
+ "machine": "f: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "offered_mbps": 25.0,
+ "until_200_ms": {
+  "runs": 20,
+  "median_ms": 204.136,
+  "p95_ms": 326.93,
+  "min_ms": 92.964,
+  "max_ms": 329.235
+ },
+ "found_after_the_200_ms": {
+  "runs": 20,
+  "median_ms": 2322.948,
+  "p95_ms": 3536.323,
+  "min_ms": 1088.234,
+  "max_ms": 3859.675
+ },
+ "polls": 616,
+ "load": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "bytes": 3560827548,
+  "connections_broken": 0,
+  "conns": 2048,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 475.208,
+   "p50": 282.581,
+   "p95": 355.005,
+   "p99": 392.239
+  },
+  "mb_per_s": 24.95483612731614,
+  "offered_mbps": 25.0,
+  "requests": 4790,
+  "requests_per_s": 33.5690688297956,
+  "seconds": 142.690880831,
+  "spans": 1082192,
+  "spans_per_s": 7584.170717130304,
+  "status": {
+   "200": 4790
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 24.99237769465649,
+   "requests_per_s": 33.6793893129771,
+   "seconds": 131.0,
+   "spans_per_s": 7608.885496183206
+  },
+  "unix_start": 1797076048.4768713
+ }
+}

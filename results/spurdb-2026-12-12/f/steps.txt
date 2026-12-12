@@ -1,0 +1,26 @@
+2026-12-12T11:12:50Z start 220-kills-magpie
+2026-12-12T11:14:54Z end 220-kills-magpie exit 0 after 124 s
+2026-12-12T11:14:55Z start 221-kills-iceberg
+2026-12-12T11:19:59Z end 221-kills-iceberg exit 0 after 304 s
+2026-12-12T11:20:00Z start 222-kills-parquet
+2026-12-12T11:24:38Z end 222-kills-parquet exit 0 after 278 s
+2026-12-12T11:24:38Z start 223-kills-iceberg-s3
+2026-12-12T11:30:11Z end 223-kills-iceberg-s3 exit 0 after 333 s
+2026-12-12T11:30:12Z start 224-kills-pieces
+2026-12-12T11:32:50Z end 224-kills-pieces exit 1 after 158 s
+2026-12-12T11:32:51Z start 225-kills-magpie-full
+2026-12-12T11:36:05Z end 225-kills-magpie-full exit 1 after 194 s
+2026-12-12T11:36:06Z start 226-kills-iceberg-full
+2026-12-12T11:41:23Z end 226-kills-iceberg-full exit 0 after 317 s
+2026-12-12T11:41:24Z start 240-visible-magpie-local
+2026-12-12T11:42:38Z end 240-visible-magpie-local exit 0 after 74 s
+2026-12-12T11:42:39Z start 241-visible-spurdb-iceberg-local
+2026-12-12T11:45:01Z end 241-visible-spurdb-iceberg-local exit 0 after 142 s
+2026-12-12T11:45:02Z start 242-visible-spurdb-parquet-local
+2026-12-12T11:46:35Z end 242-visible-spurdb-parquet-local exit 0 after 93 s
+2026-12-12T11:46:35Z start 243-visible-spurdb-iceberg-s3
+2026-12-12T11:50:00Z end 243-visible-spurdb-iceberg-s3 exit 0 after 205 s
+2026-12-12T11:50:00Z start 244-visible-spurdb-parquet-s3
+2026-12-12T11:51:42Z end 244-visible-spurdb-parquet-s3 exit 1 after 102 s
+2026-12-12T11:51:43Z start 245-visible-magpie-s3
+2026-12-12T11:54:42Z end 245-visible-magpie-s3 exit 0 after 179 s

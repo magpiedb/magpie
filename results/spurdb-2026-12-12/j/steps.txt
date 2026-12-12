@@ -1,0 +1,24 @@
+2026-12-12T12:21:40Z start 080-steady-8cpu
+2026-12-12T12:33:20Z end 080-steady-8cpu exit 0 after 700 s
+2026-12-12T12:33:29Z start 0801-conns-8cpu
+2026-12-12T12:40:12Z end 0801-conns-8cpu exit 0 after 403 s
+2026-12-12T12:40:20Z start 081-load-long-8cpu
+2026-12-12T12:50:39Z end 081-load-long-8cpu exit 0 after 619 s
+2026-12-12T12:50:48Z start 082-queries-8cpu
+2026-12-12T12:54:03Z end 082-queries-8cpu exit 0 after 195 s
+2026-12-12T12:54:12Z start 083-load-threads-8cpu
+2026-12-12T13:02:18Z end 083-load-threads-8cpu exit 0 after 486 s
+2026-12-12T13:02:26Z start 0821-steady-8cpu
+2026-12-12T13:19:14Z end 0821-steady-8cpu exit 0 after 1008 s
+2026-12-12T13:19:22Z start 0822-load-parquet-8cpu
+2026-12-12T13:23:27Z end 0822-load-parquet-8cpu exit 0 after 245 s
+2026-12-12T13:23:37Z start 084-queries-iceberg-s3
+2026-12-12T13:42:41Z end 084-queries-iceberg-s3 exit 0 after 1144 s
+2026-12-12T13:42:50Z start 085-queries-magpie-s3
+2026-12-12T13:49:57Z end 085-queries-magpie-s3 exit 0 after 427 s
+2026-12-12T13:50:05Z start 092-queries-parquet-s3
+2026-12-12T14:16:54Z end 092-queries-parquet-s3 exit 0 after 1609 s
+2026-12-12T14:17:03Z start 093-steady-parquet-s3
+2026-12-12T14:23:36Z end 093-steady-parquet-s3 exit 0 after 393 s
+2026-12-12T14:23:44Z start 094-many-files-s3
+2026-12-12T14:30:21Z end 094-many-files-s3 exit 1 after 397 s

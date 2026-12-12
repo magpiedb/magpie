@@ -1,0 +1,63 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 77K of event 'cycles'
+# Event count (approx.): 362382523449
+#
+# Overhead  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  ...............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+    15.98%  [.] ZSTD_RowFindBestMatch_noDict_5_4.constprop.0
+     9.26%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe
+     6.13%  [.] __GI___memcpy_sve
+     5.62%  [.] <magpiedb::tokenizer::WordTokenStream as tantivy_tokenizer_api::TokenStream>::advance
+     3.38%  [.] <tantivy_fst::raw::registry::Registry>::entry
+     2.95%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe::{closure#0}
+     2.51%  [.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterStream<magpiedb::tokenizer::GlueStream<magpiedb::tokenizer::WordTokenStream>>> as tantivy_tokenizer_api::TokenStream>::advance
+     2.33%  [.] _int_malloc
+     2.27%  [.] tantivy::postings::merger::next_mapped_doc
+     2.15%  [.] serde_json::ser::format_escaped_str::<&mut magpiedb::wal::Bytes, serde_json::ser::CompactFormatter>
+     2.05%  [.] <tantivy::postings::segment_postings::SegmentPostings as tantivy::postings::postings::Postings>::append_positions_with_offset
+     1.56%  [.] ZSTD_compressBlock_fast_noDict_5_1
+     1.34%  [.] ZSTD_compressBlock_lazy2_row
+     1.30%  [.] _int_free
+     1.28%  [.] malloc
+     1.17%  [.] <tantivy_fst::inner_map::Stream as tantivy_fst::stream::Streamer>::next
+     1.14%  [.] <tantivy::positions::reader::PositionReader>::read
+     1.08%  [.] unlink_chunk.constprop.0
+     1.06%  [.] tantivy_common::vint::read_u32_vint
+     1.00%  [.] magpiedb::tokenizer::push_folded
+     0.90%  [.] memcmp
+     0.83%  [.] tantivy_stacker::fastcmp::fast_short_slice_compare
+     0.81%  [.] <tantivy::index::inverted_index_plugin::InvertedIndexPlugin as tantivy::plugin::SegmentPlugin>::merge
+     0.79%  [.] HUF_decompress4X1_usingDTable_internal_fast_c_loop
+     0.78%  [.] HIST_count_parallel_wksp
+     0.78%  [.] cfree@GLIBC_2.17
+     0.65%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::index_text::{closure#0}
+     0.65%  [.] malloc_consolidate
+     0.65%  [.] HUF_compress1X_usingCTable_internal.constprop.0
+     0.61%  [.] <tantivy::postings::serializer::PostingsSerializer>::write_doc
+     0.59%  [.] ZSTD_encodeSequences
+     0.58%  [.] realloc
+     0.55%  [.] __GI___memset_generic
+     0.48%  [.] crc32fast::specialized::aarch64::calculate_pmull
+     0.48%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe
+     0.46%  [.] <tantivy::postings::recorder::TfAndPositionRecorder as tantivy::postings::recorder::Recorder>::serialize
+     0.45%  [.] HUF_buildCTable_wksp
+     0.45%  [.] <tantivy::index::inverted_index_plugin::DeltaComputer>::compute_delta
+     0.43%  [.] <tantivy::index::inverted_index_plugin::InvertedIndexPluginWriter>::index_document::<tantivy::schema::document::default_document::CompactDoc>
+     0.40%  [.] __aarch64_ldadd8_relax
+     0.34%  [.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>::write_doc
+     0.34%  [.] __aarch64_ldadd8_rel
+     0.33%  [.] tantivy::core::json_utils::index_json_value::<tantivy::schema::document::default_document::CompactDocValue>
+     0.33%  [k] __arch_copy_from_user
+     0.32%  [.] <tantivy::schema::document::default_document::CompactDocValue as tantivy::schema::document::value::Value>::as_value
+     0.32%  [.] <tantivy_fst::raw::build::UnfinishedNodes>::pop_freeze
+     0.30%  [.] <magpiedb::packed::PackedFile>::block
+
+
+#
+# (Tip: To change sampling frequency to 100 Hz: perf record -F 100)
+#

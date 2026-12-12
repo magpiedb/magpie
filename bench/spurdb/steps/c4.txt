@@ -1,0 +1,5 @@
+# The questions at 4 CPUs on the local disk: warm 20 runs after 2 not counted, cold 20 runs.
+060-queries-long for e in spurdb-iceberg spurdb-parquet magpie magpie+pieces; do $BENCH queries $e@local long --runs 20 --cold 20; done
+# SpurDB's view with one row per span (a span that is sent twice shows once; Magpie always answers so).
+061-queries-long-latest $BENCH queries spurdb-iceberg@local long --runs 20 --table traces_latest --label latest
+062-queries-threads for e in magpie+t3 magpie+pieces+t2; do $BENCH queries $e@local long --runs 20 --cold 20; done

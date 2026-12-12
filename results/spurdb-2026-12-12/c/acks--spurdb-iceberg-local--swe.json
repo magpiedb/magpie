@@ -1,0 +1,321 @@
+{
+ "step": "acks",
+ "engine": "spurdb-iceberg@local",
+ "data": "swe",
+ "unix": 1797070968.6411128,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "status": 200,
+ "answer_after_ms_with_strace": 265.57,
+ "calls": [
+  {
+   "ms": 258.93,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-0-0000000001.parquet.parquet.tmp\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/.spur",
+   "times": 1
+  },
+  {
+   "ms": 259.17,
+   "call": "write(23<<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-0-0000000001.parquet.parquet.tmp>, \"\"..., 4166) = 4166",
+   "times": 1
+  },
+  {
+   "ms": 259.34,
+   "call": "fsync(23<<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-0-0000000001.parquet.parquet.tmp> <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 260.28,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-0-0000000001.parquet.parquet.tmp\", AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_da",
+   "times": 1
+  },
+  {
+   "ms": 261.02,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-2-0000000000.parquet.parquet.tmp\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/.spur",
+   "times": 2
+  },
+  {
+   "ms": 261.43,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-3-0000000000.parquet.parquet.tmp\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666 <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 261.52,
+   "call": "<... openat resumed>) = 25<<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-3-0000000000.parquet.parquet.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 261.69,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-0-0000000001.parquet.tmp\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 26<<store>/db/default_db/traces/traces_table/data/start_time_day=2026",
+   "times": 1
+  },
+  {
+   "ms": 261.83,
+   "call": "write(24<<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-1-0000000000.parquet.parquet.tmp>, \"\"..., 4215 <unfinished ...>",
+   "times": 3
+  },
+  {
+   "ms": 262.09,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-1-0000000000.parquet.parquet.tmp> <unfinished ...>",
+   "times": 3
+  },
+  {
+   "ms": 262.44,
+   "call": "write(26<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-0-0000000001.parquet.tmp>, \"\"..., 59613) = 59613",
+   "times": 1
+  },
+  {
+   "ms": 262.52,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-1-0000000000.parquet.parquet.tmp\", AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_da",
+   "times": 1
+  },
+  {
+   "ms": 262.59,
+   "call": "fsync(26<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-0-0000000001.parquet.tmp> <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 263.01,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_day=2026-10-02_traces-cc4e52ed-0000-3-0000000000.parquet.parquet.tmp\", AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/.spurdb/markers/start_time_da",
+   "times": 2
+  },
+  {
+   "ms": 263.04,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-1-0000000000.parquet.tmp\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666 <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 263.11,
+   "call": "<... openat resumed>) = 23<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-1-0000000000.parquet.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 263.14,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-0-0000000001.parquet.tmp\", AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0",
+   "times": 1
+  },
+  {
+   "ms": 263.51,
+   "call": "write(23<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-1-0000000000.parquet.tmp>, \"\"..., 71099) = 71099",
+   "times": 1
+  },
+  {
+   "ms": 263.74,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-3-0000000000.parquet.tmp\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 24<<store>/db/default_db/traces/traces_table/data/start_time_day=2026",
+   "times": 1
+  },
+  {
+   "ms": 263.84,
+   "call": "fsync(23<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-1-0000000000.parquet.tmp> <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 263.92,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-2-0000000000.parquet.tmp\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666 <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 263.98,
+   "call": "write(24<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-3-0000000000.parquet.tmp>, \"\"..., 75840 <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 264.01,
+   "call": "<... openat resumed>) = 25<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-2-0000000000.parquet.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 264.21,
+   "call": "write(25<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-2-0000000000.parquet.tmp>, \"\"..., 60551 <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 264.32,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-3-0000000000.parquet.tmp> <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 264.45,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-1-0000000000.parquet.tmp\", AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0",
+   "times": 1
+  },
+  {
+   "ms": 264.57,
+   "call": "fsync(25<<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-2-0000000000.parquet.tmp> <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 264.71,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0000-3-0000000000.parquet.tmp\", AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/data/start_time_day=2026-10-02/traces-cc4e52ed-0",
+   "times": 2
+  },
+  {
+   "ms": 270.51,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/metadata/*-m0.avro\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/metadata/*-m0.avro>",
+   "times": 1
+  },
+  {
+   "ms": 270.81,
+   "call": "pwrite64(24<<store>/db/default_db/traces/traces_table/metadata/*-m0.avro>, \"\"..., 7958, 0) = 7958",
+   "times": 1
+  },
+  {
+   "ms": 271.0,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/metadata/*-m0.avro>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 271.47,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro>",
+   "times": 1
+  },
+  {
+   "ms": 271.68,
+   "call": "pwrite64(24<<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro>, \"\"..., 1848, 0) = 1848",
+   "times": 1
+  },
+  {
+   "ms": 271.85,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 273.79,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/metadata/00002-*.metadata.json\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/metadata/00002-*.metadata.json>",
+   "times": 1
+  },
+  {
+   "ms": 274.05,
+   "call": "pwrite64(24<<store>/db/default_db/traces/traces_table/metadata/00002-*.metadata.json>, \"\"..., 5688, 0) = 5688",
+   "times": 1
+  },
+  {
+   "ms": 274.22,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/metadata/00002-*.metadata.json>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 275.03,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/catalog.db-journal\", O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0644) = 23<<store>/db/catalog.db-journal>",
+   "times": 1
+  },
+  {
+   "ms": 275.16,
+   "call": "pwrite64(23<<store>/db/catalog.db-journal>, \"\"..., 512, 0) = 512",
+   "times": 7
+  },
+  {
+   "ms": 275.47,
+   "call": "fsync(23<<store>/db/catalog.db-journal>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 275.81,
+   "call": "fsync(24<<store>/db>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 275.85,
+   "call": "pwrite64(23<<store>/db/catalog.db-journal>, \"\"..., 12, 0) = 12",
+   "times": 1
+  },
+  {
+   "ms": 275.88,
+   "call": "fsync(23<<store>/db/catalog.db-journal>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 275.94,
+   "call": "pwrite64(13<<store>/db/catalog.db>, \"\"..., 4096, 0) = 4096",
+   "times": 2
+  },
+  {
+   "ms": 276.0,
+   "call": "fsync(13<<store>/db/catalog.db>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 2285.76,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/metadata/*-m0.avro\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/metadata/*-m0.avro>",
+   "times": 1
+  },
+  {
+   "ms": 2286.03,
+   "call": "pwrite64(24<<store>/db/default_db/traces/traces_table/metadata/*-m0.avro>, \"\"..., 10803, 0) = 10803",
+   "times": 1
+  },
+  {
+   "ms": 2286.24,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/metadata/*-m0.avro>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 2286.77,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro>",
+   "times": 1
+  },
+  {
+   "ms": 2287.06,
+   "call": "pwrite64(24<<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro>, \"\"..., 2030, 0) = 2030",
+   "times": 1
+  },
+  {
+   "ms": 2287.25,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/metadata/snap-*-0-*.avro>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 2289.17,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/default_db/traces/traces_table/metadata/00003-*.metadata.json\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/default_db/traces/traces_table/metadata/00003-*.metadata.json>",
+   "times": 1
+  },
+  {
+   "ms": 2289.46,
+   "call": "pwrite64(24<<store>/db/default_db/traces/traces_table/metadata/00003-*.metadata.json>, \"\"..., 6562, 0) = 6562",
+   "times": 1
+  },
+  {
+   "ms": 2289.67,
+   "call": "fsync(24<<store>/db/default_db/traces/traces_table/metadata/00003-*.metadata.json>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 2290.39,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/catalog.db-journal\", O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0644) = 23<<store>/db/catalog.db-journal>",
+   "times": 1
+  },
+  {
+   "ms": 2290.51,
+   "call": "pwrite64(23<<store>/db/catalog.db-journal>, \"\"..., 512, 0) = 512",
+   "times": 7
+  },
+  {
+   "ms": 2290.81,
+   "call": "fsync(23<<store>/db/catalog.db-journal>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 2291.0,
+   "call": "fsync(24<<store>/db>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 2291.04,
+   "call": "pwrite64(23<<store>/db/catalog.db-journal>, \"\"..., 12, 0) = 12",
+   "times": 1
+  },
+  {
+   "ms": 2291.07,
+   "call": "fsync(23<<store>/db/catalog.db-journal>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 2291.12,
+   "call": "pwrite64(14<<store>/db/catalog.db>, \"\"..., 4096, 0) = 4096",
+   "times": 2
+  },
+  {
+   "ms": 2291.18,
+   "call": "fsync(14<<store>/db/catalog.db>) = 0",
+   "times": 1
+  }
+ ]
+}

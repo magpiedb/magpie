@@ -1,0 +1,24 @@
+{
+ "step": "visible-idle",
+ "engine": "magpie@s3",
+ "data": "none",
+ "unix": 1797076333.0293012,
+ "machine": "f: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "offered_mbps": null,
+ "until_200_ms": {
+  "runs": 20,
+  "median_ms": 0.586,
+  "p95_ms": 4.176,
+  "min_ms": 0.384,
+  "max_ms": 19.016
+ },
+ "found_after_the_200_ms": {
+  "runs": 20,
+  "median_ms": 503.872,
+  "p95_ms": 912.841,
+  "min_ms": 144.21,
+  "max_ms": 2226.82
+ },
+ "polls": 1145,
+ "load": null
+}

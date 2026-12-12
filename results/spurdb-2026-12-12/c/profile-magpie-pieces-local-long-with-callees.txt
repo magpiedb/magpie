@@ -1,0 +1,168 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 93K of event 'cycles'
+# Event count (approx.): 442526582365
+#
+# Children      Self  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  ........  .............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+   100.00%     0.00%  [.] start_thread
+   100.00%     0.00%  [.] thread_start
+   100.00%     0.00%  [.] <std::sys::thread::unix::Thread>::new::thread_start
+    28.61%     0.00%  [.] <std::thread::lifecycle::spawn_unchecked<<tantivy::indexer::index_writer::IndexWriter>::add_indexing_worker::{closure#0}, core::result::Result<(), tantivy::error::TantivyError>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+    28.61%     0.00%  [.] std::sys::backtrace::__rust_begin_short_backtrace::<<tantivy::indexer::index_writer::IndexWriter>::add_indexing_worker::{closure#0}, core::result::Result<(), tantivy::error::TantivyError>>
+    28.61%     0.01%  [.] tantivy::indexer::index_writer::index_documents::<tantivy::schema::document::default_document::CompactDoc>
+    23.93%     0.00%  [.] <rayon_core::registry::ThreadBuilder>::run
+    23.93%     0.00%  [.] <rayon_core::registry::WorkerThread>::wait_until_cold
+    23.93%     0.00%  [.] <std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+    23.93%     0.00%  [.] std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>
+    23.80%     0.00%  [.] <rayon_core::job::HeapJob<rayon_core::spawn::spawn_job<<tantivy::indexer::segment_updater::SegmentUpdater>::start_merge::{closure#0}>::{closure#0}> as rayon_core::job::Job>::execute
+    23.80%     0.00%  [.] tantivy::indexer::segment_updater::merge
+    23.80%     0.00%  [.] <tantivy::indexer::merger::IndexMerger>::write
+    22.38%     0.77%  [.] <tantivy::index::inverted_index_plugin::InvertedIndexPlugin as tantivy::plugin::SegmentPlugin>::merge
+    20.58%     0.03%  [.] <tantivy::indexer::segment_writer::SegmentWriter>::add_document::<tantivy::schema::document::default_document::CompactDoc>
+    18.94%     0.00%  [.] <tokio::runtime::blocking::pool::Inner>::run
+    18.94%     0.00%  [.] <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+    18.94%     0.00%  [.] std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>
+    18.89%     0.36%  [.] <tantivy::index::inverted_index_plugin::InvertedIndexPluginWriter>::index_document::<tantivy::schema::document::default_document::CompactDoc>
+    18.28%     0.00%  [.] <tokio::runtime::task::harness::Harness<tokio::runtime::blocking::task::BlockingTask<<magpie_server::Server>::blocking<core::result::Result<(i64, alloc::string::String), (http::status::StatusCode, alloc::string::String)>, magpie_server::otlp_http::{closure#0}::{closure#3}>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>>::poll
+    18.28%     0.00%  [.] <tokio::runtime::task::core::Core<tokio::runtime::blocking::task::BlockingTask<<magpie_server::Server>::blocking<core::result::Result<(i64, alloc::string::String), (http::status::StatusCode, alloc::string::String)>, magpie_server::otlp_http::{closure#0}::{closure#3}>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>>::poll
+    18.28%     0.00%  [.] <tokio::runtime::blocking::task::BlockingTask<<magpie_server::Server>::blocking<core::result::Result<(i64, alloc::string::String), (http::status::StatusCode, alloc::string::String)>, magpie_server::otlp_http::{closure#0}::{closure#3}>::{closure#0}::{closure#0}> as core::future::future::Future>::poll
+    16.61%     0.00%  [.] ZSTD_compress2
+    16.56%     0.00%  [.] magpie_server::ingest
+    16.43%     0.00%  [.] ZSTD_compressStream_generic
+    16.42%     0.01%  [.] ZSTD_compressEnd_public
+    16.41%     0.00%  [.] ZSTD_compress_frameChunk
+    16.17%     0.01%  [.] ZSTD_compressBlock_internal
+    14.78%     0.00%  [.] <magpiedb::store::Writer>::run
+    14.78%     0.00%  [.] <std::thread::lifecycle::spawn_unchecked<<magpiedb::store::Store>::open_live::{closure#8}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+    14.78%     0.00%  [.] std::sys::backtrace::__rust_begin_short_backtrace::<<magpiedb::store::Store>::open_live::{closure#8}, ()>
+    14.12%     0.01%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::index_text
+    13.82%     0.04%  [.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterStream<magpiedb::tokenizer::GlueStream<magpiedb::tokenizer::WordTokenStream>>> as tantivy_tokenizer_api::TokenStream>::process
+    13.77%     0.00%  [.] ZSTD_buildSeqStore
+    13.73%     0.00%  [.] std::sys::backtrace::__rust_begin_short_backtrace::<<tantivy::store::store_compressor::DedicatedThreadBlockCompressorImpl>::new::{closure#0}, core::result::Result<(), core::io::error::Error>>
+    13.73%     0.00%  [.] <std::thread::lifecycle::spawn_unchecked<<tantivy::store::store_compressor::DedicatedThreadBlockCompressorImpl>::new::{closure#0}, core::result::Result<(), core::io::error::Error>>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+    13.67%     0.00%  [.] <tantivy::store::store_compressor::BlockCompressorImpl>::compress_block_and_write
+    13.62%     0.00%  [.] zstd::bulk::compress_to_buffer
+    13.39%     0.00%  [.] <magpiedb::store::Store>::add::<alloc::vec::Vec<magpiedb::span::Span>>
+    12.54%     0.24%  [.] <magpiedb::store::Writer>::apply
+    12.34%     0.92%  [.] ZSTD_compressBlock_lazy2_row
+    11.26%    11.25%  [.] ZSTD_RowFindBestMatch_noDict_5_4.constprop.0
+    10.96%     8.94%  [.] <magpiedb::tokenizer::WordTokenStream as tantivy_tokenizer_api::TokenStream>::advance
+    10.64%     0.00%  [.] magpiedb::store::prepare_spans_how
+    10.64%     0.01%  [.] <alloc::vec::into_iter::IntoIter<magpiedb::span::Span> as core::iter::traits::iterator::Iterator>::try_fold::<alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>, core::iter::adapters::map::map_try_fold<magpiedb::span::Span, core::result::Result<magpiedb::store::Item, magpiedb::Error>, alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>, core::ops::control_flow::ControlFlow<core::result::Result<alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>, !>, alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>>, magpiedb::store::prepare_spans_how::{closure#1}, <core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<magpiedb::span::Span>, magpiedb::store::prepare_spans_how::{closure#1}>, core::result::Result<core::convert::Infallible, magpiedb::Error>> as core::iter::traits::iterator::Iterator>::try_fold<alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>, alloc::vec::in_place_collect::write_in_place_with_drop<magpiedb::store::Item>::{closure#0}, core::result::Result<alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>, !>>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<core::result::Result<alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>, !>, alloc::vec::in_place_drop::InPlaceDrop<magpiedb::store::Item>>>
+    10.64%     0.00%  [.] alloc::vec::in_place_collect::from_iter_in_place::<core::iter::adapters::GenericShunt<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<magpiedb::span::Span>, magpiedb::store::prepare_spans_how::{closure#1}>, core::result::Result<core::convert::Infallible, magpiedb::Error>>, magpiedb::store::Item>
+    10.64%     0.00%  [.] core::iter::adapters::try_process::<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<magpiedb::span::Span>, magpiedb::store::prepare_spans_how::{closure#1}>, magpiedb::store::Item, core::result::Result<core::convert::Infallible, magpiedb::Error>, <core::result::Result<alloc::vec::Vec<magpiedb::store::Item>, magpiedb::Error> as core::iter::traits::collect::FromIterator<core::result::Result<magpiedb::store::Item, magpiedb::Error>>>::from_iter<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<magpiedb::span::Span>, magpiedb::store::prepare_spans_how::{closure#1}>>::{closure#0}, alloc::vec::Vec<magpiedb::store::Item>>
+    10.11%     0.04%  [.] <magpiedb::span::Fields>::to_doc_as_it_is
+     8.84%     0.08%  [.] magpiedb::plan::plan
+     8.58%     0.32%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::index_text::{closure#0}
+     7.93%     0.00%  [.] <tantivy::indexer::segment_writer::SegmentWriter>::finalize_inner
+     7.93%     0.00%  [.] <tantivy::indexer::segment_writer::SegmentWriter>::finalize
+     7.91%     5.69%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe
+     7.59%     0.95%  [.] <magpiedb::cut::Cutter>::cut
+     7.37%     0.00%  [.] <tantivy::index::inverted_index_plugin::InvertedIndexPluginWriter as tantivy::plugin::PluginWriter>::serialize
+     7.35%     2.99%  [.] magpiedb::plan::words
+     6.03%     0.14%  [.] <tantivy_fst::raw::build::Builder<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>>::insert::<&[u8]>
+     5.77%     5.75%  [.] __GI___memcpy_sve
+     5.59%     0.07%  [.] <tantivy_fst::raw::build::Builder<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>>::compile_from
+     5.43%     1.38%  [.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterStream<magpiedb::tokenizer::GlueStream<magpiedb::tokenizer::WordTokenStream>>> as tantivy_tokenizer_api::TokenStream>::advance
+     4.74%     0.04%  [.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>::new_term
+     4.46%     2.98%  [.] _int_malloc
+     4.32%     0.13%  [.] <tantivy_fst::raw::build::Builder<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>>::compile
+     4.15%     0.05%  [.] <tantivy::index::inverted_index_reader::InvertedIndexReader>::read_postings_from_terminfo
+     3.97%     0.13%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::serialize
+     3.95%     0.29%  [.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>::close_term
+     3.90%     1.40%  [.] malloc
+     3.58%     0.01%  [.] <tantivy::directory::footer::FooterProxy<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>> as core::io::write::Write>::write
+     3.51%     3.19%  [.] <tantivy_fst::raw::registry::Registry>::entry
+     3.47%     0.00%  [.] <alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>::write_all_cold
+     3.30%     0.00%  [.] <magpiedb::packed::PackWriter as core::io::write::Write>::write
+     3.28%     0.00%  [.] <magpiedb::packed::PackWriter>::seal
+     3.12%     0.63%  [.] realloc
+     2.96%     0.01%  [.] magpie_server::genai::spans_with
+     2.90%     0.13%  [.] magpie_server::genai::map
+     2.89%     1.57%  [.] <tantivy::postings::segment_postings::SegmentPostings as tantivy::postings::postings::Postings>::append_positions_with_offset
+     2.84%     0.00%  [.] <zstd_safe::CCtx>::compress2::<alloc::vec::Vec<u8>>
+     2.72%     2.72%  [.] tantivy::postings::merger::next_mapped_doc
+     2.70%     0.09%  [.] <magpiedb::packed::PackedFile as tantivy_common::file_slice::FileHandle>::read_bytes
+     2.68%     0.91%  [.] cfree@GLIBC_2.17
+     2.53%     0.25%  [.] <tantivy::index::inverted_index_reader::InvertedIndexReader>::read_block_postings_from_terminfo
+     2.46%     0.17%  [.] _int_realloc
+     2.46%     0.55%  [.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterStream<magpiedb::tokenizer::WordTokenStream>> as tantivy_tokenizer_api::TokenStream>::advance
+     2.45%     0.09%  [.] <magpiedb::span::Fields>::put_texts
+     2.20%     1.81%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe
+     2.19%     0.00%  [.] <magpiedb::store::Store>::record
+     2.18%     0.01%  [.] <magpiedb::wal::Wal>::encode
+     2.16%     0.09%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder> as tantivy::postings::postings_writer::PostingsWriter>::index_text::{closure#0}
+     2.12%     0.01%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder> as tantivy::postings::postings_writer::PostingsWriter>::index_text
+     2.11%     0.02%  [.] <tantivy::termdict::fst_termdict::merger::TermMerger>::advance
+     2.09%     0.00%  [.] <alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>::flush_buf
+     2.06%     0.05%  [.] <tantivy_fst::raw::ops::Union as tantivy_fst::stream::Streamer>::next
+     2.04%     0.01%  [.] <magpiedb::span::Span as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut magpiedb::wal::Bytes>>
+     2.01%     0.38%  [.] <magpiedb::packed::PackedFile>::block
+     1.97%     1.52%  [.] _int_free
+     1.95%     1.50%  [.] magpiedb::tokenizer::push_folded
+     1.94%     0.11%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder> as tantivy::postings::postings_writer::PostingsWriter>::serialize
+     1.87%     0.00%  [.] <magpiedb::store::Writer>::commit
+     1.87%     0.05%  [.] <magpiedb::store::Writer>::commit_inner
+     1.83%     1.63%  [.] serde_json::ser::format_escaped_str::<&mut magpiedb::wal::Bytes, serde_json::ser::CompactFormatter>
+     1.83%     0.34%  [.] <tantivy::postings::recorder::TfAndPositionRecorder as tantivy::postings::recorder::Recorder>::serialize
+     1.80%     0.00%  [.] <tantivy::tokenizer::whitespace_tokenizer::WhitespaceTokenStream as tantivy_tokenizer_api::TokenStream>::process
+     1.79%     0.09%  [.] <tantivy_fst::raw::ops::StreamHeap>::refill
+     1.77%     1.76%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe::{closure#0}
+     1.71%     0.00%  [.] <opentelemetry_proto::proto::tonic::collector::trace::v1::ExportTraceServiceRequest as prost::message::Message>::decode::<&[u8]>
+     1.71%     0.00%  [.] prost::encoding::message::merge_repeated::<opentelemetry_proto::proto::tonic::trace::v1::ResourceSpans, &mut &[u8]>
+     1.71%     0.00%  [.] <opentelemetry_proto::proto::tonic::trace::v1::ResourceSpans as prost::message::Message>::merge_field::<&mut &[u8]>
+     1.71%     0.00%  [.] prost::encoding::merge_loop::<opentelemetry_proto::proto::tonic::trace::v1::ResourceSpans, prost::encoding::message::merge<opentelemetry_proto::proto::tonic::trace::v1::ResourceSpans, &mut &[u8]>::{closure#0}, &mut &[u8]>
+     1.70%     0.00%  [.] prost::encoding::message::merge_repeated::<opentelemetry_proto::proto::tonic::trace::v1::ScopeSpans, &mut &[u8]>
+     1.69%     0.00%  [.] prost::encoding::merge_loop::<opentelemetry_proto::proto::tonic::trace::v1::ScopeSpans, prost::encoding::message::merge<opentelemetry_proto::proto::tonic::trace::v1::ScopeSpans, &mut &[u8]>::{closure#0}, &mut &[u8]>
+     1.69%     0.00%  [.] <opentelemetry_proto::proto::tonic::trace::v1::ScopeSpans as prost::message::Message>::merge_field::<&mut &[u8]>
+     1.69%     0.00%  [.] prost::encoding::message::merge_repeated::<opentelemetry_proto::proto::tonic::trace::v1::Span, &mut &[u8]>
+     1.69%     1.68%  [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     1.67%     0.03%  [.] <alloc::raw_vec::RawVecInner>::finish_grow
+     1.67%     0.02%  [.] <tantivy::positions::serializer::PositionSerializer<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>>::close_term
+     1.63%     0.02%  [.] <alloc::raw_vec::RawVecInner>::finish_grow
+     1.62%     0.11%  [.] <tantivy::schema::document::default_document::CompactDoc>::add_value_leaf
+     1.61%     0.02%  [.] prost::encoding::merge_loop::<opentelemetry_proto::proto::tonic::trace::v1::Span, prost::encoding::message::merge<opentelemetry_proto::proto::tonic::trace::v1::Span, &mut &[u8]>::{closure#0}, &mut &[u8]>
+     1.60%     0.00%  [k] el0t_64_sync
+     1.60%     0.00%  [k] el0t_64_sync_handler
+     1.58%     0.03%  [.] <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+     1.58%     0.02%  [.] <opentelemetry_proto::proto::tonic::trace::v1::Span as prost::message::Message>::merge_field::<&mut &[u8]>
+     1.52%     0.02%  [.] <tantivy_fst::inner_map::StreamOutput<tantivy_fst::inner_map::Stream> as tantivy_fst::stream::Streamer>::next
+     1.51%     0.03%  [k] el0_svc
+     1.50%     1.29%  [.] <tantivy_fst::inner_map::Stream as tantivy_fst::stream::Streamer>::next
+     1.50%     0.00%  [.] <tantivy::directory::footer::FooterProxy<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>> as core::io::write::Write>::write_all
+     1.46%     0.00%  [.] ZSTD_compressLiterals
+     1.45%     0.00%  [.] HUF_compress4X_repeat
+     1.45%     0.01%  [.] HUF_compress_internal
+     1.44%     0.02%  [.] <serde_json::ser::Compound<&mut magpiedb::wal::Bytes, serde_json::ser::CompactFormatter> as serde_core::ser::SerializeMap>::serialize_entry::<str, alloc::string::String>
+     1.42%     0.00%  [k] do_el0_svc
+     1.42%     0.01%  [k] el0_svc_common.constprop.0
+     1.41%     1.41%  [.] <magpiedb::cut::Cutter>::piece_end
+     1.41%     0.01%  [k] invoke_syscall
+     1.37%     0.00%  [.] <tantivy::fastfield::plugin::FastFieldsPlugin as tantivy::plugin::SegmentPlugin>::merge
+     1.37%     0.00%  [.] tantivy_columnar::columnar::merge::merge_columnar::<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>
+     1.29%     0.01%  [.] prost::encoding::message::merge_repeated::<opentelemetry_proto::proto::tonic::common::v1::KeyValue, &mut &[u8]>
+     1.25%     1.25%  [.] ZSTD_compressBlock_fast_noDict_5_1
+     1.19%     0.00%  [.] ZSTD_decompressDCtx
+     1.19%     0.01%  [.] ZSTD_decompressMultiFrame
+     1.17%     0.00%  [.] ZSTD_decompressBlock_internal
+     1.17%     0.09%  [.] alloc::fmt::format::format_inner
+     1.15%     1.15%  [.] unlink_chunk.constprop.0
+     1.14%     0.03%  [.] prost::encoding::merge_loop::<opentelemetry_proto::proto::tonic::common::v1::KeyValue, prost::encoding::message::merge<opentelemetry_proto::proto::tonic::common::v1::KeyValue, &mut &[u8]>::{closure#0}, &mut &[u8]>
+     1.14%     0.00%  [.] <std::thread::local::LocalKey<core::cell::RefCell<core::option::Option<zstd::bulk::decompressor::Decompressor>>>>::with::<<magpiedb::packed::PackedFile>::zstd_block::{closure#1}, core::result::Result<usize, core::io::error::Error>>
+     1.12%     0.01%  [.] <opentelemetry_proto::proto::tonic::common::v1::KeyValue as prost::message::Message>::merge_field::<&mut &[u8]>
+     1.09%     0.02%  [.] <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+     1.06%     0.00%  [.] <magpiedb::store::Facts>::summary
+     1.05%     0.06%  [.] core::fmt::write
+     1.02%     0.08%  [.] tantivy::schema::document::default_document::write_bytes_into
+     1.00%     0.00%  [.] <magpiedb::trace::Running>::of::<core::iter::adapters::flatten::Flatten<core::slice::iter::Iter<core::option::Option<magpiedb::trace::SpanFact>>>>
+     1.00%     0.03%  [.] <magpiedb::trace::Running>::add
+
+
+#
+# (Tip: List events using substring match: perf list <keyword>)
+#

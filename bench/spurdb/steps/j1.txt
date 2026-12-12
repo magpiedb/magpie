@@ -1,0 +1,10 @@
+# The 8 CPU steps of c6.txt and the S3 steps of c7.txt, on a second on-demand m7gd.4xlarge (machine j): the dead-man switch of
+# machine c would have ended it before them. Each pair that is compared ran on one machine.
+080-steady-8cpu for e in spurdb-iceberg+c8 spurdb-parquet+c8; do $BENCH load $e@local long --conns 4096 --seconds 320 --window 300 --drop 1; done
+081-load-long-8cpu for e in spurdb-iceberg+c8 magpie+c8 magpie+pieces+c8; do $BENCH load $e@local long; done
+082-queries-8cpu for e in magpie+c8 magpie+pieces+c8 spurdb-iceberg+c8; do $BENCH queries $e@local long --runs 20; done
+083-load-threads-8cpu for e in magpie+t4+c8 magpie+t6+c8 magpie+pieces+t4+c8; do $BENCH load $e@local long --drop 1; done
+084-queries-iceberg-s3 $BENCH load spurdb-iceberg@s3 long; $BENCH queries spurdb-iceberg@s3 long --runs 20 --cold 20
+085-queries-magpie-s3 mkdir -p $W/store/magpie-s3-long; $BENCH queries magpie@s3 long --runs 20 --cold 20
+092-queries-parquet-s3 $BENCH load spurdb-parquet@s3 long; $BENCH queries spurdb-parquet@s3 long --runs 20 --cold 20
+093-steady-parquet-s3 $BENCH load spurdb-parquet+steady@s3 long --seconds 320 --window 300

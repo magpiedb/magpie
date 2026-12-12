@@ -1,0 +1,19 @@
+{
+ "step": "disk-compacted",
+ "engine": "spurdb-iceberg@local",
+ "data": "long",
+ "unix": 1797081792.8230362,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 6416830464,
+  "file_bytes": 6416107082,
+  "files": 308,
+  "live_bytes": 3147274068,
+  "live_files": 8,
+  "live_rows": 4096440,
+  "day_partitions": 8,
+  "snapshots": 14,
+  "live_is": "the data files of the current Iceberg snapshot"
+ }
+}

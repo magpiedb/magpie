@@ -1,0 +1,6 @@
+2026-12-12T12:15:26Z start 224-kills-pieces
+2026-12-12T12:18:07Z end 224-kills-pieces exit 0 after 161 s
+2026-12-12T12:18:08Z start 225-kills-magpie-full
+2026-12-12T12:21:23Z end 225-kills-magpie-full exit 0 after 195 s
+2026-12-12T12:21:24Z start 244-visible-spurdb-parquet-s3
+2026-12-12T12:24:15Z end 244-visible-spurdb-parquet-s3 exit 0 after 171 s

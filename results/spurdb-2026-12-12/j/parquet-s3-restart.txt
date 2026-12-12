@@ -1,0 +1,5 @@
+/mnt/nvme/venv/lib/python3.12/site-packages/adbc_driver_manager/dbapi.py:371: Warning: Cannot disable autocommit; conn will not be DB-API 2.0 compliant
+  warnings.warn(
+1,935 Parquet files in the bucket, the server started again; the count of all rows:
+refused: InternalError INTERNAL: [FlightSQL] query failed (Internal; Prepare)
+2026-12-12T14:31:56.644419Z ERROR spurdb::query_service::flight_sql_service: read query failed detail=Permission Error: Cannot access "s3://magpie-spurdb-20261212t0937-6d56cf/" - file system operations are disabled by configuration

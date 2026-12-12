@@ -1,0 +1,274 @@
+{
+ "step": "queries",
+ "engine": "magpie+pieces+t2@local",
+ "data": "long",
+ "unix": 1797081631.851111,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "store_of": "magpie+pieces+t2@local",
+ "label": "",
+ "read_only_from_the_bucket": false,
+ "table": null,
+ "queries": {
+  "trace_by_id": [
+   {
+    "how": "GET /v1/traces/:id",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 9.075,
+     "p95_ms": 16.789,
+     "min_ms": 5.334,
+     "max_ms": 21.871
+    },
+    "texts_equal": 5182,
+    "texts_equal_by_words": 602,
+    "texts_different": 0,
+    "request": [
+     "GET",
+     "/v1/traces/565f577751e34cb11bb52442c267f974",
+     null
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 32.014,
+     "p95_ms": 39.505,
+     "min_ms": 24.053,
+     "max_ms": 44.976
+    }
+   }
+  ],
+  "count_rare_word": [
+   {
+    "how": "POST /v1/count",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 0.222,
+     "p95_ms": 0.268,
+     "min_ms": 0.216,
+     "max_ms": 0.322
+    },
+    "request": [
+     "POST",
+     "/v1/count",
+     {
+      "filter": {
+       "text": {
+        "words": "zqrareword"
+       }
+      }
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 108.364,
+     "p95_ms": 163.553,
+     "min_ms": 108.09,
+     "max_ms": 163.871
+    }
+   }
+  ],
+  "newest50_common_word": [
+   {
+    "how": "POST /v1/search",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 1.284,
+     "p95_ms": 1.343,
+     "min_ms": 1.266,
+     "max_ms": 1.345
+    },
+    "request": [
+     "POST",
+     "/v1/search",
+     {
+      "filter": {
+       "text": {
+        "words": "zqcommonword"
+       }
+      },
+      "sort": "newest",
+      "limit": 50
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 12.77,
+     "p95_ms": 12.853,
+     "min_ms": 12.671,
+     "max_ms": 12.856
+    }
+   }
+  ],
+  "count_phrase": [
+   {
+    "how": "POST /v1/count",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 1.212,
+     "p95_ms": 1.285,
+     "min_ms": 1.193,
+     "max_ms": 1.368
+    },
+    "request": [
+     "POST",
+     "/v1/count",
+     {
+      "filter": {
+       "text": {
+        "phrase": "zqalpha zqbeta zqgamma"
+       }
+      }
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 432.538,
+     "p95_ms": 433.126,
+     "min_ms": 408.696,
+     "max_ms": 433.169
+    }
+   }
+  ],
+  "newest50_traces_of_user": [
+   {
+    "how": "POST /v1/traces/find",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 1.563,
+     "p95_ms": 1.604,
+     "min_ms": 1.527,
+     "max_ms": 1.623
+    },
+    "request": [
+     "POST",
+     "/v1/traces/find",
+     {
+      "filter": {
+       "userId": "user_7"
+      },
+      "limit": 50
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 7.624,
+     "p95_ms": 8.774,
+     "min_ms": 5.826,
+     "max_ms": 8.784
+    }
+   }
+  ],
+  "tokens_per_model": [
+   {
+    "how": "POST /v1/aggregate",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 0.307,
+     "p95_ms": 0.329,
+     "min_ms": 0.299,
+     "max_ms": 0.339
+    },
+    "request": [
+     "POST",
+     "/v1/aggregate",
+     {
+      "filter": {
+       "kind": "model_generation",
+       "from": 1795910400000
+      },
+      "groupBy": {
+       "field": "model"
+      },
+      "metrics": [
+       "totalTokens"
+      ]
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 2.924,
+     "p95_ms": 2.981,
+     "min_ms": 2.823,
+     "max_ms": 3.046
+    }
+   }
+  ],
+  "traces_failed_tool_and_model": [
+   {
+    "how": "POST /v1/traces/find",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 1.958,
+     "p95_ms": 1.98,
+     "min_ms": 1.939,
+     "max_ms": 1.985
+    },
+    "request": [
+     "POST",
+     "/v1/traces/find",
+     {
+      "anySpan": [
+       {
+        "kind": "tool_call",
+        "hasError": true
+       },
+       {
+        "kind": "model_generation",
+        "model": "claude-3-7-sonnet-20250219"
+       }
+      ],
+      "limit": 50
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 6.542,
+     "p95_ms": 6.578,
+     "min_ms": 6.473,
+     "max_ms": 6.579
+    }
+   }
+  ],
+  "count_common_tool_since": [
+   {
+    "how": "POST /v1/count",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 2.586,
+     "p95_ms": 2.628,
+     "min_ms": 2.565,
+     "max_ms": 2.648
+    },
+    "request": [
+     "POST",
+     "/v1/count",
+     {
+      "filter": {
+       "text": {
+        "words": "zqcommonword"
+       },
+       "kind": "tool_call",
+       "from": 1795910400000
+      }
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 91.118,
+     "p95_ms": 91.43,
+     "min_ms": 90.816,
+     "max_ms": 91.45
+    }
+   }
+  ]
+ },
+ "start_seconds": 0.233
+}

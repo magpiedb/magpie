@@ -1,0 +1,54 @@
+{
+ "step": "visible-load",
+ "engine": "spurdb-parquet@local",
+ "data": "long",
+ "unix": 1797075994.9502041,
+ "machine": "f: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "offered_mbps": 25.0,
+ "until_200_ms": {
+  "runs": 20,
+  "median_ms": 151.975,
+  "p95_ms": 253.757,
+  "min_ms": 32.492,
+  "max_ms": 259.159
+ },
+ "found_after_the_200_ms": {
+  "runs": 20,
+  "median_ms": 175.9,
+  "p95_ms": 222.02,
+  "min_ms": 122.22,
+  "max_ms": 247.401
+ },
+ "polls": 20,
+ "load": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "bytes": 1681071182,
+  "connections_broken": 0,
+  "conns": 1024,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 341.946,
+   "p50": 203.407,
+   "p95": 262.169,
+   "p99": 267.137
+  },
+  "mb_per_s": 24.952929994477774,
+  "offered_mbps": 25.0,
+  "requests": 2254,
+  "requests_per_s": 33.45718183131219,
+  "seconds": 67.369690949,
+  "spans": 509288,
+  "spans_per_s": 7559.601251333328,
+  "status": {
+   "200": 2254
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 25.02542525,
+   "requests_per_s": 33.67857142857143,
+   "seconds": 56.0,
+   "spans_per_s": 7609.285714285715
+  },
+  "unix_start": 1797075927.0891004
+ }
+}

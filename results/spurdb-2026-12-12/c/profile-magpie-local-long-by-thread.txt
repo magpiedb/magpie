@@ -1,0 +1,22 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 77K of event 'cycles'
+# Event count (approx.): 362382523449
+#
+# Overhead  Command        
+# ........  ...............
+#
+    38.60%  thrd-tantivy-in
+    19.89%  docstore-compre
+    14.74%  merge_thread_0 
+    13.57%  tokio-rt-worker
+     9.20%  merge_thread_1 
+     3.88%  magpie-writer  
+
+
+#
+# (Tip: To change sampling frequency to 100 Hz: perf record -F 100)
+#

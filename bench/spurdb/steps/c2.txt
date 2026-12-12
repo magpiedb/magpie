@@ -1,0 +1,5 @@
+# How many connections each server needs for its best rate (short loads; the store is deleted after each).
+030-conns-spurdb for c in 64 256 1024 2048; do $BENCH load spurdb-iceberg+conns$c@local long --conns $c --seconds 45 --window 30 --drop 1; done
+031-conns-magpie for c in 4 8 16 32 64; do $BENCH load magpie+conns$c@local swe --conns $c --drop 1; done
+# The best number of indexing threads of Magpie at 4 CPUs (the store default is 1).
+035-threads-magpie for t in 1 2 3 4; do for p in "" +pieces; do $BENCH load magpie$p+t$t@local swe --drop 1; done; done

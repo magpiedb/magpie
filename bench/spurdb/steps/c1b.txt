@@ -1,0 +1,2 @@
+# The results of the short pass go out of the way.
+025-smoke-away mkdir -p $OUT/smoke && cd $OUT && mv load--*.json queries-smoke--*.json kills--*.json visible-*.json smoke/; ls $OUT

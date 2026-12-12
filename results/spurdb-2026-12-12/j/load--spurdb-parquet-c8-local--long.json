@@ -1,0 +1,113 @@
+{
+ "step": "load",
+ "engine": "spurdb-parquet+c8@local",
+ "data": "long",
+ "unix": 1797081584.4404726,
+ "machine": "j: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-7",
+ "start_seconds": 0.929,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   63959066,
+   1079483924,
+   2163313629,
+   3156092526,
+   4197077534,
+   5266678893,
+   6382532718,
+   7523048732,
+   8580336929,
+   9622762967,
+   10756200860,
+   12257029385
+  ],
+  "bytes": 13468775652,
+  "connections_broken": 0,
+  "conns": 2048,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 2928.885,
+   "p50": 1395.889,
+   "p95": 1817.306,
+   "p99": 2265.332
+  },
+  "mb_per_s": 1047.5282025242648,
+  "offered_mbps": null,
+  "requests": 18132,
+  "requests_per_s": 1410.2084598424171,
+  "seconds": 12.85767354,
+  "spans": 4096440,
+  "spans_per_s": 318598.8497262779,
+  "status": {
+   "200": 18132
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 1500.828525,
+   "requests_per_s": 2026.0,
+   "seconds": 1.0,
+   "spans_per_s": 457760.0
+  },
+  "unix_start": 1797081565.6161175
+ },
+ "sender_cpu_seconds": 4.74,
+ "sender_mean_cpus": 0.37,
+ "during_send": {
+  "seconds": 12.01,
+  "cpu_seconds": 90.65,
+  "mean_cpus": 7.545,
+  "anon_max_mb": 10621.9,
+  "memory_current_max_mb": 14072.0,
+  "disk_written_mb": 3236.9,
+  "disk_read_mb": 1.1,
+  "disk_busy_share": 0.067
+ },
+ "found": {
+  "spans_accepted": 4096440,
+  "spans_found": 4096440,
+  "seconds_after_the_last_200": 0.458,
+  "ok": true,
+  "errors": {}
+ },
+ "seconds_until_all_found": 13.318,
+ "quiet_seconds_after_the_last_200": 0.5,
+ "until_quiet": {
+  "seconds": 17.52,
+  "cpu_seconds": 91.48,
+  "mean_cpus": 5.223,
+  "anon_max_mb": 10621.9,
+  "memory_current_max_mb": 14166.2,
+  "disk_written_mb": 3350.6,
+  "disk_read_mb": 2.4,
+  "disk_busy_share": 0.049
+ },
+ "memory_peak_mb": 14166.3,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "stop": {
+  "seconds": 0.498,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 3348598784,
+  "file_bytes": 3348045652,
+  "files": 277,
+  "live_bytes": 3348045652,
+  "live_files": 277,
+  "live_is": "every .parquet file (a plain Parquet table has no list of files)"
+ }
+}

@@ -1,0 +1,46 @@
+# 2026-12-12T14:37:52Z cleanup of run spurdb-20261212T0937-6d56cf
+## instances
+i-07769f80dcfdc050b	m7gd.4xlarge	None	terminated	User initiated (2026-12-12 14:32:22 GMT)
+i-0f8bf0c6462ad4b84	m7gd.4xlarge	None	terminated	User initiated (2026-12-12 14:26:59 GMT)
+## spot requests of this run that are open or active (none expected)
+## volumes tagged Owner=magpie-spurdb (none expected)
+## network interfaces of the security group (none expected)
+## security group sg-0940cfe7f2c942f73
+
+aws: [ERROR]: An error occurred (InvalidGroup.NotFound) when calling the DescribeSecurityGroups operation: The security group 'sg-0940cfe7f2c942f73' does not exist
+## instance profile magpie-test-spurdb-20261212T0937-6d56cf
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetInstanceProfile operation: Instance Profile magpie-test-spurdb-20261212T0937-6d56cf cannot be found.
+## role magpie-test-spurdb-20261212T0937-6d56cf
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name magpie-test-spurdb-20261212T0937-6d56cf cannot be found.
+## bucket magpie-spurdb-20261212t0937-6d56cf
+
+aws: [ERROR]: An error occurred (404) when calling the HeadBucket operation: Not Found
+## the spot service role (there before this run: no)
+AWSServiceRoleForEC2Spot
+## everything tagged Owner=magpie-spurdb (the tagging API can list an ended instance for about an hour)
+arn:aws:ec2:us-east-1:<account>:instance/i-06aa6ffa9a00f6a46	arn:aws:ec2:us-east-1:<account>:instance/i-0d0ef91e71b05ea1b	arn:aws:ec2:us-east-1:<account>:network-interface/eni-07e215fcd38fc62f9	arn:aws:ec2:us-east-1:<account>:volume/vol-02a8d832f1a508834	arn:aws:ec2:us-east-1:<account>:network-interface/eni-059bc6bc915a58681	arn:aws:ec2:us-east-1:<account>:network-interface/eni-0501aca99bf539567	arn:aws:ec2:us-east-1:<account>:instance/i-0f2ccc9a013557461	arn:aws:ec2:us-east-1:<account>:volume/vol-014604a8543952f55	arn:aws:ec2:us-east-1:<account>:instance/i-07769f80dcfdc050b	arn:aws:ec2:us-east-1:<account>:network-interface/eni-00c60c8dd3bb6641b	arn:aws:ec2:us-east-1:<account>:network-interface/eni-059b8f8f9d4edd7ae	arn:aws:ec2:us-east-1:<account>:instance/i-03d233c93c7c6fc65	arn:aws:ec2:us-east-1:<account>:instance/i-0f8bf0c6462ad4b84	arn:aws:ec2:us-east-1:<account>:network-interface/eni-083ecb17ecab1dd86	arn:aws:ec2:us-east-1:<account>:instance/i-0448908bc62cec885	arn:aws:ec2:us-east-1:<account>:network-interface/eni-065f148c85b9d109c
+
+# 2026-12-12T14:39:39Z each resource that the tagging list still names, asked one by one
+eni-00c60c8dd3bb6641b InvalidNetworkInterfaceID.NotFound
+eni-0501aca99bf539567 InvalidNetworkInterfaceID.NotFound
+eni-059bc6bc915a58681 InvalidNetworkInterfaceID.NotFound
+eni-065f148c85b9d109c InvalidNetworkInterfaceID.NotFound
+eni-07e215fcd38fc62f9 InvalidNetworkInterfaceID.NotFound
+eni-083ecb17ecab1dd86 InvalidNetworkInterfaceID.NotFound
+vol-014604a8543952f55 InvalidVolume.NotFound
+vol-02a8d832f1a508834 InvalidVolume.NotFound
+## every instance of this run
+a i-092f5f2a49ee49384 AWS has no record of it any more
+b i-0d0ef91e71b05ea1b AWS has no record of it any more
+c i-0f8bf0c6462ad4b84 terminated
+d i-0f145b8141e181ca2 AWS has no record of it any more
+e i-0f2ccc9a013557461 AWS has no record of it any more
+f i-03d233c93c7c6fc65 AWS has no record of it any more
+g i-0448908bc62cec885 AWS has no record of it any more
+h i-06aa6ffa9a00f6a46 AWS has no record of it any more
+j i-07769f80dcfdc050b terminated
+## running instances tagged Owner=magpie-spurdb: 0
+## running spot instances of other runs: 1
+AWSServiceRoleForEC2Spot: AWS made this role at the first spot request of the account, in this run. It costs nothing. It was not deleted: see the line above.

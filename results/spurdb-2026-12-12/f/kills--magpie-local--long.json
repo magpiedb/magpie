@@ -1,0 +1,64 @@
+{
+ "step": "kills",
+ "engine": "magpie@local",
+ "data": "long",
+ "unix": 1797074094.4991684,
+ "machine": "f: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "kills": 10,
+ "restart_seconds": [
+  0.426,
+  0.263,
+  0.476,
+  0.419,
+  0.418,
+  0.232,
+  0.524,
+  0.616,
+  0.574,
+  0.275
+ ],
+ "send": {
+  "accepted_after_a_try_with_no_answer": 320,
+  "bytes": 2328420558,
+  "connections_broken": 320,
+  "conns": 32,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 1120.58,
+   "p50": 5.02,
+   "p95": 344.079,
+   "p99": 741.117
+  },
+  "mb_per_s": 25.00504651647958,
+  "offered_mbps": 25.0,
+  "requests": 3133,
+  "requests_per_s": 33.64547287944472,
+  "seconds": 93.118025454,
+  "spans": 707826,
+  "spans_per_s": 7601.385408990053,
+  "status": {
+   "200": 3133
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 24.99691187804878,
+   "requests_per_s": 33.71951219512195,
+   "seconds": 82.0,
+   "spans_per_s": 7617.780487804878
+  },
+  "unix_start": 1797073971.4553149
+ },
+ "spans_accepted": 707826,
+ "spans_found": 707826,
+ "accepted_and_not_found": 0,
+ "found_and_not_accepted": 0,
+ "rows_stored": 707826,
+ "rows_more_than_once": 0,
+ "rows_of_the_table_with_one_row_per_span": 707826,
+ "count_over_time_after_the_load": [
+  [
+   0.0,
+   707826
+  ]
+ ]
+}

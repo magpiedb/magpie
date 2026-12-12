@@ -1,0 +1,142 @@
+{
+ "step": "load",
+ "engine": "magpie+t2@local",
+ "data": "swe",
+ "unix": 1797071521.9561584,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "start_seconds": 0.289,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   188230646,
+   267951271,
+   346274249,
+   426934595,
+   499576116,
+   560811934,
+   617511177,
+   684500580,
+   730359509,
+   780048097,
+   849738524,
+   918209330,
+   995417984,
+   1063941019
+  ],
+  "bytes": 1122397971,
+  "connections_broken": 0,
+  "conns": 32,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 1130.694,
+   "p50": 159.872,
+   "p95": 869.545,
+   "p99": 1006.187
+  },
+  "mb_per_s": 75.91395305709949,
+  "offered_mbps": null,
+  "requests": 1511,
+  "requests_per_s": 102.19724735165022,
+  "seconds": 14.785134034,
+  "spans": 341370,
+  "spans_per_s": 23088.732182946944,
+  "status": {
+   "200": 1511
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 71.40083166666666,
+   "requests_per_s": 96.33333333333333,
+   "seconds": 3.0,
+   "spans_per_s": 21771.333333333332
+  },
+  "unix_start": 1797071493.856512
+ },
+ "sender_cpu_seconds": 0.59,
+ "sender_mean_cpus": 0.04,
+ "during_send": {
+  "seconds": 14.01,
+  "cpu_seconds": 48.61,
+  "mean_cpus": 3.47,
+  "anon_max_mb": 1099.3,
+  "memory_current_max_mb": 1730.6,
+  "disk_written_mb": 1665.6,
+  "disk_read_mb": 0.5,
+  "disk_busy_share": 0.101
+ },
+ "found": {
+  "spans_accepted": 341370,
+  "spans_found": 341370,
+  "seconds_after_the_last_200": 2.581,
+  "ok": true
+ },
+ "seconds_until_all_found": 17.366,
+ "quiet_seconds_after_the_last_200": 7.6,
+ "until_quiet": {
+  "seconds": 27.02,
+  "cpu_seconds": 59.99,
+  "mean_cpus": 2.221,
+  "anon_max_mb": 1161.6,
+  "memory_current_max_mb": 1810.6,
+  "disk_written_mb": 2017.7,
+  "disk_read_mb": 1.0,
+  "disk_busy_share": 0.066
+ },
+ "memory_peak_mb": 1837.7,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "server_metrics": [
+  "magpie_build_info{version=\"0.1.0\",store_format=\"14\",genai_mapping=\"4\"} 1",
+  "process_start_time_seconds 1797071492.0841498",
+  "magpie_health{state=\"ok\"} 1",
+  "magpie_health{state=\"nearly_full\"} 0",
+  "magpie_health{state=\"cannot_write\"} 0",
+  "magpie_store_spans 341370",
+  "magpie_store_traces 6026",
+  "magpie_store_segments 11",
+  "magpie_store_disk_bytes 394966966",
+  "magpie_store_refused_writes_total 0",
+  "magpie_volume_free_bytes 922002337792",
+  "magpie_volume_size_bytes 949536096256",
+  "magpie_threads 36",
+  "magpie_threads_per_store 9",
+  "magpie_thread_limit 75742",
+  "magpie_thread_limit_used 36",
+  "magpie_thread_limit_reserve 512",
+  "magpie_ingest_writes_running 0",
+  "magpie_ingest_writes_running_limit 16",
+  "magpie_ingest_writes_waiting 0",
+  "magpie_ingest_writes_waiting_limit 64",
+  "magpie_ingest_memory_bytes 0",
+  "magpie_ingest_memory_limit_bytes 536870912",
+  "magpie_http_requests_in_flight 1"
+ ],
+ "stop": {
+  "seconds": 0.727,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 395087872,
+  "file_bytes": 394966966,
+  "files": 48,
+  "live_bytes": 394909955,
+  "live_files": 37,
+  "span_segments": 4,
+  "log_bytes": 0,
+  "live_is": "the segment files that both meta.json name"
+ }
+}

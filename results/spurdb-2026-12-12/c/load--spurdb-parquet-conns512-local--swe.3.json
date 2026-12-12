@@ -1,0 +1,97 @@
+{
+ "step": "load",
+ "engine": "spurdb-parquet+conns512@local",
+ "data": "swe",
+ "unix": 1797079215.0292277,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "start_seconds": 1.029,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   162322429,
+   681536439
+  ],
+  "bytes": 1122397971,
+  "connections_broken": 0,
+  "conns": 512,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 1287.447,
+   "p50": 689.937,
+   "p95": 1242.57,
+   "p99": 1281.62
+  },
+  "mb_per_s": 435.63109427738203,
+  "offered_mbps": null,
+  "requests": 1511,
+  "requests_per_s": 586.4573889657577,
+  "seconds": 2.576487275,
+  "spans": 341370,
+  "spans_per_s": 132494.3473668039,
+  "status": {
+   "200": 1511
+  },
+  "steady": null,
+  "unix_start": 1797079206.6772778
+ },
+ "sender_cpu_seconds": 0.77,
+ "sender_mean_cpus": 0.3,
+ "during_send": {
+  "seconds": 2.5,
+  "cpu_seconds": 8.07,
+  "mean_cpus": 3.227,
+  "anon_max_mb": 2502.0,
+  "memory_current_max_mb": 2937.7,
+  "disk_written_mb": 244.5,
+  "disk_read_mb": 3.4,
+  "disk_busy_share": 0.028
+ },
+ "found": {
+  "spans_accepted": 341370,
+  "spans_found": 341370,
+  "seconds_after_the_last_200": 0.387,
+  "ok": true,
+  "errors": {}
+ },
+ "seconds_until_all_found": 2.966,
+ "quiet_seconds_after_the_last_200": 0.4,
+ "until_quiet": {
+  "seconds": 7.5,
+  "cpu_seconds": 8.26,
+  "mean_cpus": 1.101,
+  "anon_max_mb": 2520.6,
+  "memory_current_max_mb": 2960.3,
+  "disk_written_mb": 248.8,
+  "disk_read_mb": 4.6,
+  "disk_busy_share": 0.009
+ },
+ "memory_peak_mb": 2960.5,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "stop": {
+  "seconds": 0.378,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 247816192,
+  "file_bytes": 247277380,
+  "files": 204,
+  "live_bytes": 247277380,
+  "live_files": 204,
+  "live_is": "every .parquet file (a plain Parquet table has no list of files)"
+ }
+}

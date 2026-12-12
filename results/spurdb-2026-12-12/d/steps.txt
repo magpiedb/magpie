@@ -1,0 +1,10 @@
+2026-12-12T10:16:05Z start 100-conns-s3
+2026-12-12T10:19:12Z end 100-conns-s3 exit 0 after 187 s
+2026-12-12T10:19:13Z start 110-steady-iceberg-s3
+2026-12-12T10:20:31Z end 110-steady-iceberg-s3 exit 143 after 78 s
+2026-12-12T10:20:36Z start 110-steady-iceberg-s3
+2026-12-12T10:26:21Z end 110-steady-iceberg-s3 exit 0 after 345 s
+2026-12-12T10:26:22Z start 111-steady-parquet-s3
+2026-12-12T10:31:48Z end 111-steady-parquet-s3 exit 1 after 326 s
+2026-12-12T10:31:49Z start 120-load-long-s3
+2026-12-12T10:38:43Z end 120-load-long-s3 exit 0 after 414 s

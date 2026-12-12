@@ -1,0 +1,2 @@
+# Step 074 of c5.txt, without the text questions (a scan of every text does not gain from an order by trace id): to save machine time.
+074-queries-sorted $BENCH queries spurdb-iceberg@local long --runs 20 --cold 20 --label sorted --only trace_by_id,newest50_traces_of_user,tokens_per_model,traces_failed_tool_and_model

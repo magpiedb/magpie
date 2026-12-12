@@ -1,0 +1,101 @@
+{
+ "step": "load",
+ "engine": "spurdb-parquet@local",
+ "data": "heavy",
+ "unix": 1797073851.5079732,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "start_seconds": 1.048,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   453272399,
+   992597857,
+   2053037975,
+   3047820841,
+   3586038327,
+   4314904321
+  ],
+  "bytes": 4751535953,
+  "connections_broken": 0,
+  "conns": 64,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 1423.17,
+   "p50": 659.227,
+   "p95": 969.268,
+   "p99": 1388.243
+  },
+  "mb_per_s": 757.9230493943942,
+  "offered_mbps": null,
+  "requests": 560,
+  "requests_per_s": 89.32625404904745,
+  "seconds": 6.26915352,
+  "spans": 126502,
+  "spans_per_s": 20178.48176734393,
+  "status": {
+   "200": 560
+  },
+  "steady": null,
+  "unix_start": 1797073839.267828
+ },
+ "sender_cpu_seconds": 3.31,
+ "sender_mean_cpus": 0.53,
+ "during_send": {
+  "seconds": 5.51,
+  "cpu_seconds": 17.92,
+  "mean_cpus": 3.252,
+  "anon_max_mb": 3733.9,
+  "memory_current_max_mb": 5316.1,
+  "disk_written_mb": 1389.7,
+  "disk_read_mb": 0.7,
+  "disk_busy_share": 0.125
+ },
+ "found": {
+  "spans_accepted": 126502,
+  "spans_found": 126502,
+  "seconds_after_the_last_200": 0.55,
+  "ok": true,
+  "errors": {}
+ },
+ "seconds_until_all_found": 6.864,
+ "quiet_seconds_after_the_last_200": 0.6,
+ "until_quiet": {
+  "seconds": 11.01,
+  "cpu_seconds": 19.0,
+  "mean_cpus": 1.725,
+  "anon_max_mb": 3754.4,
+  "memory_current_max_mb": 5427.8,
+  "disk_written_mb": 1480.2,
+  "disk_read_mb": 1.9,
+  "disk_busy_share": 0.066
+ },
+ "memory_peak_mb": 5427.8,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "stop": {
+  "seconds": 0.369,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 1479254016,
+  "file_bytes": 1478741120,
+  "files": 176,
+  "live_bytes": 1478741120,
+  "live_files": 176,
+  "live_is": "every .parquet file (a plain Parquet table has no list of files)"
+ }
+}

@@ -1,0 +1,237 @@
+{
+ "step": "queries-compacted",
+ "engine": "spurdb-iceberg@local",
+ "data": "long",
+ "unix": 1797083344.5112207,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "store_of": "spurdb-iceberg@local",
+ "label": "compacted",
+ "read_only_from_the_bucket": false,
+ "table": "traces",
+ "queries": {
+  "trace_by_id": [
+   {
+    "how": "with the days of the trace",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 463.85,
+     "p95_ms": 588.274,
+     "min_ms": 305.218,
+     "max_ms": 719.669
+    },
+    "texts_equal": 5784,
+    "texts_equal_by_words": 0,
+    "texts_different": 0,
+    "sql": "SELECT span_id, parent_span_id, name, type, user_id, provided_model_name, start_time, end_time, usage_input, usage_output, observation_level, input, output FROM traces WHERE trace_id = '565f577751e34cb11bb52442c267f974' AND start_time >= TIMESTAMP '2026-11-28 00:00:00' AND start_time < TIMESTAMP '2026-11-29 00:00:00'",
+    "cold": {
+     "runs": 20,
+     "median_ms": 560.579,
+     "p95_ms": 740.56,
+     "min_ms": 339.151,
+     "max_ms": 900.69
+    }
+   },
+   {
+    "how": "no time filter",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 478.965,
+     "p95_ms": 629.258,
+     "min_ms": 370.089,
+     "max_ms": 768.033
+    },
+    "texts_equal": 5784,
+    "texts_equal_by_words": 0,
+    "texts_different": 0,
+    "sql": "SELECT span_id, parent_span_id, name, type, user_id, provided_model_name, start_time, end_time, usage_input, usage_output, observation_level, input, output FROM traces WHERE trace_id = '565f577751e34cb11bb52442c267f974'"
+   }
+  ],
+  "count_rare_word": [
+   {
+    "how": "LIKE",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 9909.962,
+     "p95_ms": 9930.152,
+     "min_ms": 9809.96,
+     "max_ms": 9949.956
+    },
+    "sql": "SELECT count(*) AS n FROM traces WHERE (input LIKE '%zqrareword%' OR output LIKE '%zqrareword%')",
+    "cold": {
+     "runs": 20,
+     "median_ms": 10219.915,
+     "p95_ms": 10259.894,
+     "min_ms": 10129.929,
+     "max_ms": 10289.927
+    }
+   },
+   {
+    "how": "whole word by a regular expression",
+    "ok": true,
+    "warm": {
+     "runs": 5,
+     "median_ms": 21199.984,
+     "p95_ms": 21229.983,
+     "min_ms": 21190.001,
+     "max_ms": 21229.983
+    },
+    "sql": "SELECT count(*) AS n FROM traces WHERE (input ~ '\\bzqrareword\\b' OR output ~ '\\bzqrareword\\b')"
+   }
+  ],
+  "newest50_common_word": [
+   {
+    "how": "LIKE, the last 24 hours",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 1639.955,
+     "p95_ms": 1650.068,
+     "min_ms": 1629.933,
+     "max_ms": 1659.991
+    },
+    "sql": "SELECT span_id AS id FROM traces WHERE (input LIKE '%zqcommonword%' OR output LIKE '%zqcommonword%') AND start_time >= TIMESTAMP '2026-11-30 00:04:37.686000' ORDER BY start_time DESC, span_id LIMIT 50",
+    "cold": {
+     "runs": 20,
+     "median_ms": 1829.942,
+     "p95_ms": 1869.551,
+     "min_ms": 1829.611,
+     "max_ms": 1869.925
+    }
+   },
+   {
+    "how": "LIKE, no time filter",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 2390.022,
+     "p95_ms": 2449.972,
+     "min_ms": 2359.975,
+     "max_ms": 2479.989
+    },
+    "sql": "SELECT span_id AS id FROM traces WHERE (input LIKE '%zqcommonword%' OR output LIKE '%zqcommonword%') ORDER BY start_time DESC, span_id LIMIT 50"
+   }
+  ],
+  "count_phrase": [
+   {
+    "how": "LIKE",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 9919.989,
+     "p95_ms": 9990.017,
+     "min_ms": 9830.021,
+     "max_ms": 10020.006
+    },
+    "sql": "SELECT count(*) AS n FROM traces WHERE (input LIKE '%zqalpha zqbeta zqgamma%' OR output LIKE '%zqalpha zqbeta zqgamma%')",
+    "cold": {
+     "runs": 20,
+     "median_ms": 10209.927,
+     "p95_ms": 10249.912,
+     "min_ms": 10139.92,
+     "max_ms": 10259.952
+    }
+   }
+  ],
+  "newest50_traces_of_user": [
+   {
+    "how": "no time filter",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 109.978,
+     "p95_ms": 129.956,
+     "min_ms": 99.959,
+     "max_ms": 129.966
+    },
+    "sql": "SELECT trace_id AS id FROM traces WHERE user_id = 'user_7' AND is_app_root ORDER BY start_time DESC, trace_id LIMIT 50",
+    "cold": {
+     "runs": 20,
+     "median_ms": 189.892,
+     "p95_ms": 199.903,
+     "min_ms": 189.838,
+     "max_ms": 199.946
+    }
+   }
+  ],
+  "tokens_per_model": [
+   {
+    "how": "the time filter of the question",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 219.981,
+     "p95_ms": 220.027,
+     "min_ms": 219.935,
+     "max_ms": 220.036
+    },
+    "sql": "SELECT provided_model_name AS m, CAST(sum(usage_input + usage_output) AS BIGINT) AS n FROM traces WHERE type = 'GENERATION' AND start_time >= TIMESTAMP '2026-11-29 00:00:00.000000' GROUP BY provided_model_name",
+    "cold": {
+     "runs": 20,
+     "median_ms": 279.512,
+     "p95_ms": 280.201,
+     "min_ms": 269.877,
+     "max_ms": 289.929
+    }
+   }
+  ],
+  "traces_failed_tool_and_model": [
+   {
+    "how": "one pass, grouped by trace",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 189.979,
+     "p95_ms": 200.0,
+     "min_ms": 189.941,
+     "max_ms": 200.001
+    },
+    "sql": "SELECT trace_id AS id, count(*) OVER () AS n FROM traces GROUP BY trace_id HAVING max(CASE WHEN type = 'TOOL' AND observation_level = 'ERROR' THEN 1 ELSE 0 END) = 1 AND max(CASE WHEN type = 'GENERATION' AND provided_model_name = 'claude-3-7-sonnet-20250219' THEN 1 ELSE 0 END) = 1 ORDER BY min(start_time) DESC, trace_id LIMIT 50",
+    "cold": {
+     "runs": 20,
+     "median_ms": 249.922,
+     "p95_ms": 259.915,
+     "min_ms": 249.862,
+     "max_ms": 419.909
+    }
+   },
+   {
+    "how": "two lists of traces",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 389.977,
+     "p95_ms": 399.979,
+     "min_ms": 389.951,
+     "max_ms": 399.998
+    },
+    "sql": "SELECT trace_id AS id, count(*) OVER () AS n FROM traces WHERE is_app_root AND trace_id IN (SELECT trace_id FROM traces WHERE type = 'TOOL' AND observation_level = 'ERROR') AND trace_id IN (SELECT trace_id FROM traces WHERE type = 'GENERATION' AND provided_model_name = 'claude-3-7-sonnet-20250219') ORDER BY start_time DESC, trace_id LIMIT 50"
+   }
+  ],
+  "count_common_tool_since": [
+   {
+    "how": "LIKE",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 3130.009,
+     "p95_ms": 3159.997,
+     "min_ms": 3120.017,
+     "max_ms": 3160.026
+    },
+    "sql": "SELECT count(*) AS n FROM traces WHERE (input LIKE '%zqcommonword%' OR output LIKE '%zqcommonword%') AND type = 'TOOL' AND start_time >= TIMESTAMP '2026-11-29 00:00:00.000000'",
+    "cold": {
+     "runs": 20,
+     "median_ms": 3439.92,
+     "p95_ms": 3479.867,
+     "min_ms": 3419.91,
+     "max_ms": 3509.577
+    }
+   }
+  ]
+ },
+ "start_seconds": 0.908
+}

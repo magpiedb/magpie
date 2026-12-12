@@ -1,0 +1,3 @@
+# 8 CPUs: 4,096 connections (step 080) were too many for SpurDB Iceberg (165.9 MB/s, less than with 4 CPUs): the test of the
+# number of connections, as it was done for 4 CPUs (step 030).
+0801-conns-8cpu for c in 512 1024 2048; do $BENCH load spurdb-iceberg+conns$c+c8@local long --conns $c --seconds 70 --window 45 --drop 1; done; for c in 1024 2048; do $BENCH load spurdb-parquet+conns$c+c8@local long --conns $c --seconds 70 --window 45 --drop 1; done

@@ -1,0 +1,26 @@
+{
+ "step": "compact",
+ "strategy": "bin-pack (the default)",
+ "call": "options => map('min-input-files','2')",
+ "spark": "4.0.1",
+ "before": {
+  "files": 218,
+  "bytes": 3243327093,
+  "rows_": 4096440
+ },
+ "after": {
+  "files": 8,
+  "bytes": 3147274068,
+  "rows_": 4096440
+ },
+ "result": {
+  "rewritten_data_files_count": 218,
+  "added_data_files_count": 8,
+  "rewritten_bytes_count": 3243327093,
+  "failed_data_files_count": 0,
+  "removed_delete_files_count": 0
+ },
+ "seconds_of_the_call": 128.1,
+ "seconds_with_the_start_of_spark": 137.8,
+ "cpus": "16 (the whole machine; the server is stopped)"
+}

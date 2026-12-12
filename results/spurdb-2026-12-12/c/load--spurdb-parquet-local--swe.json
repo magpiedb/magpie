@@ -1,0 +1,97 @@
+{
+ "step": "load",
+ "engine": "spurdb-parquet@local",
+ "data": "swe",
+ "unix": 1797072372.1009176,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "start_seconds": 1.136,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   84037216,
+   545907717
+  ],
+  "bytes": 1122397971,
+  "connections_broken": 0,
+  "conns": 1024,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 2414.853,
+   "p50": 1510.553,
+   "p95": 2216.231,
+   "p99": 2360.94
+  },
+  "mb_per_s": 396.9635090811456,
+  "offered_mbps": null,
+  "requests": 1511,
+  "requests_per_s": 534.4021262682868,
+  "seconds": 2.82745881,
+  "spans": 341370,
+  "spans_per_s": 120733.85429795174,
+  "status": {
+   "200": 1511
+  },
+  "steady": null,
+  "unix_start": 1797072363.5113435
+ },
+ "sender_cpu_seconds": 0.91,
+ "sender_mean_cpus": 0.32,
+ "during_send": {
+  "seconds": 2.0,
+  "cpu_seconds": 7.7,
+  "mean_cpus": 3.845,
+  "anon_max_mb": 3486.5,
+  "memory_current_max_mb": 3885.2,
+  "disk_written_mb": 203.9,
+  "disk_read_mb": 3.4,
+  "disk_busy_share": 0.055
+ },
+ "found": {
+  "spans_accepted": 341370,
+  "spans_found": 341370,
+  "seconds_after_the_last_200": 0.362,
+  "ok": true,
+  "errors": {}
+ },
+ "seconds_until_all_found": 3.192,
+ "quiet_seconds_after_the_last_200": 0.4,
+ "until_quiet": {
+  "seconds": 7.5,
+  "cpu_seconds": 9.08,
+  "mean_cpus": 1.21,
+  "anon_max_mb": 3519.2,
+  "memory_current_max_mb": 3965.4,
+  "disk_written_mb": 253.5,
+  "disk_read_mb": 4.4,
+  "disk_busy_share": 0.019
+ },
+ "memory_peak_mb": 3965.4,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "stop": {
+  "seconds": 0.388,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 251170816,
+  "file_bytes": 250343024,
+  "files": 340,
+  "live_bytes": 250343024,
+  "live_files": 340,
+  "live_is": "every .parquet file (a plain Parquet table has no list of files)"
+ }
+}

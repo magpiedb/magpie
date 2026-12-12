@@ -1,0 +1,274 @@
+{
+ "step": "queries",
+ "engine": "magpie+pieces@local",
+ "data": "heavy",
+ "unix": 1797085553.9512632,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "store_of": "magpie+pieces@local",
+ "label": "",
+ "read_only_from_the_bucket": false,
+ "table": null,
+ "queries": {
+  "trace_by_id": [
+   {
+    "how": "GET /v1/traces/:id",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 3.011,
+     "p95_ms": 4.288,
+     "min_ms": 0.902,
+     "max_ms": 4.301
+    },
+    "texts_equal": 928,
+    "texts_equal_by_words": 300,
+    "texts_different": 0,
+    "request": [
+     "GET",
+     "/v1/traces/13ebc4c62399eed47b30d20a19a6190f",
+     null
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 9.847,
+     "p95_ms": 13.373,
+     "min_ms": 7.237,
+     "max_ms": 15.339
+    }
+   }
+  ],
+  "count_rare_word": [
+   {
+    "how": "POST /v1/count",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 0.145,
+     "p95_ms": 0.168,
+     "min_ms": 0.14,
+     "max_ms": 0.189
+    },
+    "request": [
+     "POST",
+     "/v1/count",
+     {
+      "filter": {
+       "text": {
+        "words": "zqrareword"
+       }
+      }
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 35.701,
+     "p95_ms": 42.537,
+     "min_ms": 27.652,
+     "max_ms": 44.751
+    }
+   }
+  ],
+  "newest50_common_word": [
+   {
+    "how": "POST /v1/search",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 1.208,
+     "p95_ms": 1.265,
+     "min_ms": 1.164,
+     "max_ms": 1.272
+    },
+    "request": [
+     "POST",
+     "/v1/search",
+     {
+      "filter": {
+       "text": {
+        "words": "zqcommonword"
+       }
+      },
+      "sort": "newest",
+      "limit": 50
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 17.336,
+     "p95_ms": 19.694,
+     "min_ms": 16.275,
+     "max_ms": 21.39
+    }
+   }
+  ],
+  "count_phrase": [
+   {
+    "how": "POST /v1/count",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 0.285,
+     "p95_ms": 0.327,
+     "min_ms": 0.278,
+     "max_ms": 0.37
+    },
+    "request": [
+     "POST",
+     "/v1/count",
+     {
+      "filter": {
+       "text": {
+        "phrase": "zqalpha zqbeta zqgamma"
+       }
+      }
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 90.621,
+     "p95_ms": 92.867,
+     "min_ms": 73.364,
+     "max_ms": 93.125
+    }
+   }
+  ],
+  "newest50_traces_of_user": [
+   {
+    "how": "POST /v1/traces/find",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 0.861,
+     "p95_ms": 0.907,
+     "min_ms": 0.82,
+     "max_ms": 0.931
+    },
+    "request": [
+     "POST",
+     "/v1/traces/find",
+     {
+      "filter": {
+       "userId": "user_7"
+      },
+      "limit": 50
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 3.286,
+     "p95_ms": 3.411,
+     "min_ms": 3.245,
+     "max_ms": 3.547
+    }
+   }
+  ],
+  "tokens_per_model": [
+   {
+    "how": "POST /v1/aggregate",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 0.716,
+     "p95_ms": 0.75,
+     "min_ms": 0.703,
+     "max_ms": 0.756
+    },
+    "request": [
+     "POST",
+     "/v1/aggregate",
+     {
+      "filter": {
+       "kind": "model_generation",
+       "from": 1792886400000
+      },
+      "groupBy": {
+       "field": "model"
+      },
+      "metrics": [
+       "totalTokens"
+      ]
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 2.951,
+     "p95_ms": 2.996,
+     "min_ms": 2.927,
+     "max_ms": 3.002
+    }
+   }
+  ],
+  "traces_failed_tool_and_model": [
+   {
+    "how": "POST /v1/traces/find",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 1.704,
+     "p95_ms": 1.79,
+     "min_ms": 1.67,
+     "max_ms": 1.846
+    },
+    "request": [
+     "POST",
+     "/v1/traces/find",
+     {
+      "anySpan": [
+       {
+        "kind": "tool_call",
+        "hasError": true
+       },
+       {
+        "kind": "model_generation",
+        "model": "gpt-6-luna"
+       }
+      ],
+      "limit": 50
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 4.289,
+     "p95_ms": 4.376,
+     "min_ms": 4.256,
+     "max_ms": 4.403
+    }
+   }
+  ],
+  "count_common_tool_since": [
+   {
+    "how": "POST /v1/count",
+    "ok": true,
+    "warm": {
+     "runs": 20,
+     "median_ms": 0.357,
+     "p95_ms": 0.391,
+     "min_ms": 0.346,
+     "max_ms": 0.399
+    },
+    "request": [
+     "POST",
+     "/v1/count",
+     {
+      "filter": {
+       "text": {
+        "words": "zqcommonword"
+       },
+       "kind": "tool_call",
+       "from": 1792886400000
+      }
+     }
+    ],
+    "cold": {
+     "runs": 20,
+     "median_ms": 25.044,
+     "p95_ms": 25.319,
+     "min_ms": 24.899,
+     "max_ms": 25.333
+    }
+   }
+  ]
+ },
+ "start_seconds": 0.222
+}

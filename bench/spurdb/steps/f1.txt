@@ -1,0 +1,15 @@
+# Small steps for spot machines (spot-loop.sh): 10 times SIGKILL during a load, and the time until a span is found.
+# A pair that is compared runs on one machine type (c7gd.4xlarge), each step alone on the machine.
+220-kills-magpie $BENCH kills magpie@local long --mbps 25
+221-kills-iceberg $BENCH kills spurdb-iceberg@local long --mbps 25
+222-kills-parquet $BENCH kills spurdb-parquet@local long --mbps 25
+223-kills-iceberg-s3 $BENCH kills spurdb-iceberg@s3 long --mbps 25
+224-kills-pieces $BENCH kills magpie+pieces@local long --mbps 25
+225-kills-magpie-full $BENCH kills magpie@local long
+226-kills-iceberg-full $BENCH kills spurdb-iceberg@local long
+240-visible-magpie-local $BENCH visible magpie@local --n 20; $BENCH visible magpie@local long --n 20 --mbps 25
+241-visible-spurdb-iceberg-local $BENCH visible spurdb-iceberg@local --n 20; $BENCH visible spurdb-iceberg@local long --n 20 --mbps 25
+242-visible-spurdb-parquet-local $BENCH visible spurdb-parquet@local --n 20; $BENCH visible spurdb-parquet@local long --n 20 --mbps 25
+243-visible-spurdb-iceberg-s3 $BENCH visible spurdb-iceberg@s3 --n 20; $BENCH visible spurdb-iceberg@s3 long --n 20 --mbps 25
+244-visible-spurdb-parquet-s3 $BENCH visible spurdb-parquet@s3 --n 20; $BENCH visible spurdb-parquet@s3 long --n 20 --mbps 25
+245-visible-magpie-s3 $BENCH visible magpie@s3 --n 20; $BENCH visible magpie@s3 long --n 20 --mbps 25

@@ -1,0 +1,8 @@
+# S3 for both, 4 CPUs. How many connections SpurDB needs there; the steady load of 300 s; the loads; the questions.
+100-conns-s3 for c in 512 1024 2048; do $BENCH load spurdb-iceberg+conns$c@s3 long --conns $c --seconds 45 --window 30 --drop 1; done
+110-steady-iceberg-s3 $BENCH load spurdb-iceberg@s3 long --seconds 320 --window 300 --drop 1
+111-steady-parquet-s3 $BENCH load spurdb-parquet@s3 long --seconds 320 --window 300 --drop 1
+120-load-long-s3 for e in spurdb-iceberg spurdb-parquet magpie; do $BENCH load $e@s3 long; done
+130-queries-magpie-s3 $BENCH queries magpie@s3 long --runs 20 --cold 20
+131-queries-iceberg-s3 $BENCH queries spurdb-iceberg@s3 long --runs 20 --cold 20
+132-queries-parquet-s3 $BENCH queries spurdb-parquet@s3 long --runs 20 --cold 20

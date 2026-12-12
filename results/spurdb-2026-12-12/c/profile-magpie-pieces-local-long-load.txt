@@ -1,0 +1,2 @@
+12:11:13 -> /mnt/nvme/out/load--magpie-pieces-local--long.2.json
+12:11:13 magpie+pieces@local long 41.6 MB/s 12638 spans/s found {'spans_accepted': 4096440, 'spans_found': 4096440, 'seconds_after_the_last_200': 3.253, 'ok': True, 'errors': {}} disk 3979845959 cpu 2.882

@@ -1,0 +1,60 @@
+{
+ "step": "visible-load",
+ "engine": "spurdb-parquet@s3",
+ "data": "long",
+ "unix": 1797078250.3000536,
+ "machine": "h: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "offered_mbps": 25.0,
+ "until_200_ms": {
+  "runs": 16,
+  "median_ms": 156.817,
+  "p95_ms": 376.4,
+  "min_ms": 55.493,
+  "max_ms": 376.4
+ },
+ "found_after_the_200_ms": {
+  "runs": 16,
+  "median_ms": 2087.733,
+  "p95_ms": 3279.504,
+  "min_ms": 1273.375,
+  "max_ms": 3279.504
+ },
+ "polls": 16,
+ "refused": {
+  "probe": 16,
+  "why": "InternalError: INTERNAL: [FlightSQL] query failed (Internal; Prepare)",
+  "server_log": "erver::query_service\u001b[0m\u001b[2m:\u001b[0m read and dashboard listening \u001b[3mread\u001b[0m\u001b[2m=\u001b[0m127.0.0.1:24501 \u001b[3mui\u001b[0m\u001b[2m=\u001b[0m127.0.0.1:24502\n\u001b[2m2026-12-12T12:23:08.569269Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mspurdb::query_service::flight_sql_service\u001b[0m\u001b[2m:\u001b[0m read query failed \u001b[3mdetail\u001b[0m\u001b[2m=\u001b[0mPermission Error: Cannot access \"s3://magpie-spurdb-20261212t0937-6d56cf/\" - file system operations are disabled by configuration\n\nLINE 1: SELECT count(*) FROM glob('s3://magpie-spurdb-20261212t0937-6d56cf/spurdb-parquet...\n                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+  "files": 1010
+ },
+ "load": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "bytes": 3175808371,
+  "connections_broken": 0,
+  "conns": 2048,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 431.609,
+   "p50": 236.278,
+   "p95": 324.581,
+   "p99": 364.484
+  },
+  "mb_per_s": 24.96802220180042,
+  "offered_mbps": 25.0,
+  "requests": 4274,
+  "requests_per_s": 33.6019414348017,
+  "seconds": 127.195031522,
+  "spans": 965692,
+  "spans_per_s": 7592.214793649163,
+  "status": {
+   "200": 4274
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 24.975788146551725,
+   "requests_per_s": 33.672413793103445,
+   "seconds": 116.0,
+   "spans_per_s": 7607.9655172413795
+  },
+  "unix_start": 1797078122.4646049
+ }
+}

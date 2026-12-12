@@ -1,0 +1,5 @@
+# My mistake: step 055 (the profile) used the same store names as step 050 and deleted the two Magpie stores of `long`,
+# so the Magpie part of step 060 asked an empty store. Those answers are thrown away; the loads run again (a second pass
+# of `long` for every engine) and the questions follow.
+0601-reload mkdir -p $OUT/profile-load $OUT/not-valid; mv $OUT/load--magpie-local--long.2.json $OUT/load--magpie-pieces-local--long.2.json $OUT/profile-load/; mv $OUT/queries--magpie-local--long.json $OUT/queries--magpie-pieces-local--long.json $OUT/not-valid/; for e in magpie+pieces magpie; do $BENCH load $e@local long; done; for e in spurdb-parquet+pass2 spurdb-iceberg+pass2; do $BENCH load $e@local long --drop 1; done
+0602-queries-long-magpie for e in magpie magpie+pieces; do $BENCH queries $e@local long --runs 20 --cold 20; done

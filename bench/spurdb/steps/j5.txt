@@ -1,0 +1,1 @@
+0822-load-parquet-8cpu $BENCH load spurdb-parquet+c8@local long; $BENCH queries spurdb-parquet+c8@local long --runs 20

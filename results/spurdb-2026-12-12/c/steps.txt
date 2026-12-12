@@ -1,0 +1,68 @@
+2026-12-12T10:00:22Z start 010-sender-alone
+2026-12-12T10:01:24Z end 010-sender-alone exit 0 after 62 s
+2026-12-12T10:01:25Z start 020-smoke
+2026-12-12T10:03:50Z end 020-smoke exit 0 after 145 s
+2026-12-12T10:03:52Z start 021-smoke-s3
+2026-12-12T10:07:53Z end 021-smoke-s3 exit 0 after 241 s
+2026-12-12T10:07:55Z start 022-smoke-kills
+2026-12-12T10:19:14Z end 022-smoke-kills exit 0 after 679 s
+2026-12-12T10:19:15Z start 023-smoke-visible
+2026-12-12T10:22:31Z end 023-smoke-visible exit 0 after 196 s
+2026-12-12T10:22:32Z start 024-acks
+2026-12-12T10:23:34Z end 024-acks exit 0 after 62 s
+2026-12-12T10:23:35Z start 025-smoke-away
+2026-12-12T10:23:35Z end 025-smoke-away exit 0 after 0 s
+2026-12-12T10:23:36Z start 030-conns-spurdb
+2026-12-12T10:27:26Z end 030-conns-spurdb exit 0 after 230 s
+2026-12-12T10:27:27Z start 031-conns-magpie
+2026-12-12T10:30:20Z end 031-conns-magpie exit 0 after 173 s
+2026-12-12T10:30:22Z start 035-threads-magpie
+2026-12-12T10:34:46Z end 035-threads-magpie exit 0 after 264 s
+2026-12-12T10:34:47Z start 036-conns-heavy
+2026-12-12T10:45:35Z end 036-conns-heavy exit 0 after 648 s
+2026-12-12T10:45:37Z start 040-load-swe-1
+2026-12-12T10:47:56Z end 040-load-swe-1 exit 0 after 139 s
+2026-12-12T10:47:58Z start 041-load-swe-2
+2026-12-12T10:50:22Z end 041-load-swe-2 exit 0 after 144 s
+2026-12-12T10:50:24Z start 042-load-swe-3
+2026-12-12T10:52:46Z end 042-load-swe-3 exit 0 after 142 s
+2026-12-12T10:52:48Z start 043-load-heavy-1
+2026-12-12T11:01:57Z end 043-load-heavy-1 exit 0 after 549 s
+2026-12-12T11:01:59Z start 044-load-heavy-2
+2026-12-12T11:11:10Z end 044-load-heavy-2 exit 0 after 551 s
+2026-12-12T11:11:12Z start 050-load-long
+2026-12-12T11:24:42Z end 050-load-long exit 0 after 810 s
+2026-12-12T11:24:44Z start 052-steady-spurdb
+2026-12-12T11:35:47Z end 052-steady-spurdb exit 0 after 663 s
+2026-12-12T11:35:49Z start 053-steady-magpie
+2026-12-12T11:47:02Z end 053-steady-magpie exit 0 after 673 s
+2026-12-12T11:47:04Z start 054-load-threads
+2026-12-12T12:00:00Z end 054-load-threads exit 0 after 776 s
+2026-12-12T12:00:01Z start 055-profile
+2026-12-12T12:11:13Z end 055-profile exit 0 after 672 s
+2026-12-12T12:11:15Z start 060-queries-long
+2026-12-12T12:35:44Z end 060-queries-long exit 0 after 1469 s
+2026-12-12T12:35:46Z start 0600-conns-swe
+2026-12-12T12:40:15Z end 0600-conns-swe exit 0 after 269 s
+2026-12-12T12:40:16Z start 0601-reload
+2026-12-12T12:53:02Z end 0601-reload exit 0 after 766 s
+2026-12-12T12:53:03Z start 0602-queries-long-magpie
+2026-12-12T12:56:18Z end 0602-queries-long-magpie exit 0 after 195 s
+2026-12-12T12:56:20Z start 061-queries-long-latest
+2026-12-12T13:17:18Z end 061-queries-long-latest exit 0 after 1258 s
+2026-12-12T13:17:19Z start 062-queries-threads
+2026-12-12T13:20:31Z end 062-queries-threads exit 0 after 192 s
+2026-12-12T13:20:33Z start 070-spark
+2026-12-12T13:20:52Z end 070-spark exit 0 after 19 s
+2026-12-12T13:20:53Z start 071-compact
+2026-12-12T13:23:12Z end 071-compact exit 0 after 139 s
+2026-12-12T13:23:13Z start 072-queries-compacted
+2026-12-12T13:49:04Z end 072-queries-compacted exit 0 after 1551 s
+2026-12-12T13:49:06Z start 073-compact-sort
+2026-12-12T13:51:11Z end 073-compact-sort exit 0 after 125 s
+2026-12-12T13:51:12Z start 074-queries-sorted
+2026-12-12T13:53:44Z end 074-queries-sorted exit 0 after 152 s
+2026-12-12T13:53:45Z start 090-queries-swe
+2026-12-12T14:07:31Z end 090-queries-swe exit 0 after 826 s
+2026-12-12T14:07:33Z start 091-queries-heavy
+2026-12-12T14:25:53Z end 091-queries-heavy exit 0 after 1100 s

@@ -1,0 +1,24 @@
+{
+ "step": "visible-idle",
+ "engine": "spurdb-iceberg@s3",
+ "data": "none",
+ "unix": 1797076045.9092627,
+ "machine": "f: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "offered_mbps": null,
+ "until_200_ms": {
+  "runs": 20,
+  "median_ms": 312.641,
+  "p95_ms": 343.853,
+  "min_ms": 303.368,
+  "max_ms": 367.89
+ },
+ "found_after_the_200_ms": {
+  "runs": 20,
+  "median_ms": 1248.454,
+  "p95_ms": 2172.597,
+  "min_ms": 565.749,
+  "max_ms": 2238.614
+ },
+ "polls": 377,
+ "load": null
+}

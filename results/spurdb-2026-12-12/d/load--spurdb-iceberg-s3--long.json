@@ -1,0 +1,127 @@
+{
+ "step": "load",
+ "engine": "spurdb-iceberg@s3",
+ "data": "long",
+ "unix": 1797071545.631224,
+ "machine": "d: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "start_seconds": 1.336,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   0,
+   251441642,
+   543426877,
+   1279936623,
+   1678366889,
+   2426633943,
+   2859356879,
+   3217698273,
+   3826764670,
+   4326233601,
+   5200967608,
+   5688943762,
+   6194918974,
+   6708146256,
+   7209572844,
+   8150284800,
+   8661321262,
+   9108846744,
+   10118053404,
+   10626103345,
+   11118925825,
+   11943670220,
+   12430654959,
+   13457770142
+  ],
+  "bytes": 13468775652,
+  "connections_broken": 0,
+  "conns": 2048,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 4598.057,
+   "p50": 2526.91,
+   "p95": 3365.198,
+   "p99": 3969.983
+  },
+  "mb_per_s": 560.218936554967,
+  "offered_mbps": null,
+  "requests": 18132,
+  "requests_per_s": 754.180633791038,
+  "seconds": 24.041985683,
+  "spans": 4096440,
+  "spans_per_s": 170386.9245249812,
+  "status": {
+   "200": 18132
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 635.1386564615385,
+   "requests_per_s": 855.6153846153846,
+   "seconds": 13.0,
+   "spans_per_s": 193297.6923076923
+  },
+  "unix_start": 1797071512.5865846
+ },
+ "sender_cpu_seconds": 4.71,
+ "sender_mean_cpus": 0.2,
+ "during_send": {
+  "seconds": 23.52,
+  "cpu_seconds": 89.58,
+  "mean_cpus": 3.809,
+  "anon_max_mb": 9328.1,
+  "memory_current_max_mb": 9888.0,
+  "disk_written_mb": 0.5,
+  "disk_read_mb": 3.2,
+  "disk_busy_share": 0.001
+ },
+ "found": {
+  "spans_accepted": 4096440,
+  "spans_found": 4096440,
+  "seconds_after_the_last_200": 1.67,
+  "ok": true
+ },
+ "seconds_until_all_found": 25.714,
+ "quiet_seconds_after_the_last_200": 1.7,
+ "until_quiet": {
+  "seconds": 30.52,
+  "cpu_seconds": 90.06,
+  "mean_cpus": 2.951,
+  "anon_max_mb": 9328.1,
+  "memory_current_max_mb": 9888.0,
+  "disk_written_mb": 0.8,
+  "disk_read_mb": 3.6,
+  "disk_busy_share": 0.001
+ },
+ "memory_peak_mb": 10117.0,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "stop": {
+  "seconds": 0.458,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": null,
+  "file_bytes": 3262448297,
+  "files": 228,
+  "live_bytes": 3261949045,
+  "live_files": 194,
+  "live_rows": 4096440,
+  "day_partitions": 8,
+  "snapshots": 11,
+  "live_is": "the data files of the current Iceberg snapshot"
+ }
+}

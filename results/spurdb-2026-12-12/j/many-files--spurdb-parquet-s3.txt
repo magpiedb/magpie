@@ -1,0 +1,19 @@
+# The log of step 094 (bench/spurdb/steps/j2.txt). Its JSON was not written: the script did not close a connection, the stop of SpurDB waited for it, and the step ended with an error after I killed the server. The state after a restart: parquet-s3-restart.txt.
+14:24:02 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 148, 'parquet_files_after': 186, 'answered': True, 'why': None}
+14:24:05 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 208, 'parquet_files_after': 232, 'answered': True, 'why': None}
+14:24:09 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 256, 'parquet_files_after': 280, 'answered': True, 'why': None}
+14:24:12 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 300, 'parquet_files_after': 328, 'answered': True, 'why': None}
+14:24:15 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 352, 'parquet_files_after': 380, 'answered': True, 'why': None}
+14:24:19 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 404, 'parquet_files_after': 435, 'answered': True, 'why': None}
+14:24:23 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 456, 'parquet_files_after': 492, 'answered': True, 'why': None}
+14:24:27 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 512, 'parquet_files_after': 551, 'answered': True, 'why': None}
+14:24:31 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 572, 'parquet_files_after': 612, 'answered': True, 'why': None}
+14:24:35 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 636, 'parquet_files_after': 678, 'answered': True, 'why': None}
+14:24:40 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 700, 'parquet_files_after': 748, 'answered': True, 'why': None}
+14:24:45 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 770, 'parquet_files_after': 822, 'answered': True, 'why': None}
+14:24:50 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 846, 'parquet_files_after': 901, 'answered': True, 'why': None}
+14:24:56 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 924, 'parquet_files_after': 981, 'answered': True, 'why': None}
+14:24:58 spurdb-parquet@s3 {'when': 'load', 'parquet_files_before': 1006, 'parquet_files_after': 1018, 'answered': False, 'why': 'ery_service::flight_sql_service: read query failed detail=Permission Error: Cannot access "s3://magpie-spurdb-20261212t0937-6d56cf/" - file system operations are disabled by configurationLINE 1: SELECT count(*) FROM glob(\'s3://magpie-spurdb-20261212t0937-6d56cf/spurdb-parquet...
+14:26:05 spurdb-parquet@s3 {'when': '5 s after the load, a new connection', 'parquet_files_before': 1935, 'parquet_files_after': 1935, 'answered': False, 'why': 'ery_service::flight_sql_service: read query failed detail=Permission Error: Cannot access "s3://magpie-spurdb-20261212t0937-6d56cf/" - file system operations are disabled by configurationLINE 1: SELECT count(*) FROM glob(\'s3://magpie-spurdb-20261212t0937-6d56cf/spurdb-parquet...
+14:26:07 spurdb-parquet@s3 {'when': 'the same with a filter on one hour', 'parquet_files_before': 1935, 'parquet_files_after': 1935, 'answered': False, 'why': 'ery_service::flight_sql_service: read query failed detail=Permission Error: Cannot access "s3://magpie-spurdb-20261212t0937-6d56cf/" - file system operations are disabled by configurationLINE 1: SELECT count(*) FROM glob(\'s3://magpie-spurdb-20261212t0937-6d56cf/spurdb-parquet...
+2026-12-12T14:30:21.030301Z ERROR spurdb::query_service::flight_sql_service: read query failed detail=Permission Error: Cannot access "s3://magpie-spurdb-20261212t0937-6d56cf/" - file system operations are disabled by configuration

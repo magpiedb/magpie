@@ -1,0 +1,2 @@
+# The steady load of 300 s at 8 CPUs again, with the best number of connections of step 0801 (2,048); and Magpie's.
+0821-steady-8cpu for e in spurdb-iceberg+c8+steady spurdb-parquet+c8+steady; do $BENCH load $e@local long --conns 2048 --seconds 320 --window 300 --drop 1; done; for e in magpie+c8+steady; do $BENCH load $e@local long --seconds 320 --window 300 --drop 1; done

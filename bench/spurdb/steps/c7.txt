@@ -1,0 +1,7 @@
+# The questions from S3, 4 CPUs (machine c: the spot machines did not live long enough for SpurDB's cold runs). The
+# store of Magpie in the bucket is the one of step 120 on machine d.
+084-queries-iceberg-s3 $BENCH load spurdb-iceberg@s3 long; $BENCH queries spurdb-iceberg@s3 long --runs 20 --cold 20
+085-queries-magpie-s3 mkdir -p $W/store/magpie-s3-long; $BENCH queries magpie@s3 long --runs 20 --cold 20
+092-queries-parquet-s3 $BENCH load spurdb-parquet@s3 long; $BENCH queries spurdb-parquet@s3 long --runs 20 --cold 20
+# Again: the first try (step 111 on machine d) ended at the count after the load: SpurDB refused it (see FINDINGS).
+093-steady-parquet-s3 $BENCH load spurdb-parquet+steady@s3 long --seconds 320 --window 300

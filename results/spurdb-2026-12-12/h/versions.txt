@@ -1,0 +1,22 @@
+commit=b49e940e94881b5e03781b1940c7c856500a75af
+magpie-server 0.1.0 (store format 14, GenAI mapping v4)
+Using Python 3.12.13 environment at: /mnt/nvme/venv
+spurdb                0.1.0
+rustc 1.99.1 (58cf8f9c3 2026-10-13)
+29c474e238ea054fc76a917c39f2a913e4ab72ea05e37c5c7547ca1adb9e003f  /mnt/nvme/bin/magpie-server
+eba8acfc0ab27906b0062b422e67ffe5153bffb98b25dfbbb839e9a2280cc267  /mnt/nvme/bin/magpie-server-perf
+83abc128c4a126075a47e0e13677ba15ed190cede0a8574458212c89f0740c5f  /mnt/nvme/bin/magpie-server-threads
+69da9ceb4f84c26c4cd9f717b633d7b35b8d1f84f3912e7e1ce872cdba6b74f1  /mnt/nvme/bin/spurload
+total 6869000
+-rw-r--r--. 1 root root 4751535953 Dec 12 12:12 heavy.bin
+-rw-r--r--. 1 root root    5566088 Dec 12 12:12 heavy.idx
+-rw-r--r--. 1 root root      14125 Dec 12 12:12 heavy.json
+-rw-r--r--. 1 root root     176974 Dec 12 12:12 heavy.truth.json
+-rw-r--r--. 1 root root 1122397971 Dec 12 12:12 long.bin
+-rw-r--r--. 1 root root   15020280 Dec 12 12:12 long.idx
+-rw-r--r--. 1 root root      35070 Dec 12 12:12 long.json
+-rw-r--r--. 1 root root     816590 Dec 12 12:12 long.truth.json
+-rw-r--r--. 1 root root 1122397971 Dec 12 12:11 swe.bin
+-rw-r--r--. 1 root root   15020280 Dec 12 12:11 swe.idx
+-rw-r--r--. 1 root root      35102 Dec 12 12:11 swe.json
+-rw-r--r--. 1 root root     815170 Dec 12 12:11 swe.truth.json

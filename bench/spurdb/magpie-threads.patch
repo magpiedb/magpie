@@ -1,0 +1,13 @@
+diff --git a/crates/core/src/store.rs b/crates/core/src/store.rs
+index 9885dc3d..cd44b627 100644
+--- a/crates/core/src/store.rs
++++ b/crates/core/src/store.rs
+@@ -194,7 +194,7 @@ impl Default for Options {
+             commit_interval: Some(Duration::from_millis(500)),
+             max_queued_bytes: 256 << 20,
+             writer_heap_bytes: 256 << 20,
+-            indexing_threads: 1,
++            indexing_threads: std::env::var("MAGPIE_BENCH_INDEXING_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(1),
+             merge_threads: None,
+             // zstd: 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15). Level 9 with
+             // blocks of 1 MB: 9 to 42% less disk than level 3 with 16 KB blocks, the same write speed (F46, F50).

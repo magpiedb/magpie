@@ -1,0 +1,68 @@
+{
+ "step": "kills",
+ "engine": "spurdb-iceberg@local",
+ "data": "long",
+ "unix": 1797075680.9092,
+ "machine": "f: c7gd.4xlarge 16 CPUs 31 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "kills": 10,
+ "restart_seconds": [
+  0.619,
+  0.601,
+  0.681,
+  0.688,
+  0.709,
+  0.7,
+  0.668,
+  0.809,
+  0.841,
+  0.85
+ ],
+ "send": {
+  "accepted_after_a_try_with_no_answer": 10240,
+  "bytes": 43935372541,
+  "connections_broken": 16507,
+  "conns": 1024,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 7464.52,
+   "p50": 1378.988,
+   "p95": 4916.968,
+   "p99": 5866.556
+  },
+  "mb_per_s": 444.12179810599486,
+  "offered_mbps": null,
+  "requests": 59144,
+  "requests_per_s": 597.8585842800983,
+  "seconds": 98.926404262,
+  "spans": 13362020,
+  "spans_per_s": 135070.3090816035,
+  "status": {
+   "200": 59144
+  },
+  "steady": {
+   "from_s": 11,
+   "mb_per_s": 444.0925109885057,
+   "requests_per_s": 597.7241379310345,
+   "seconds": 87.0,
+   "spans_per_s": 135040.32183908045
+  },
+  "unix_start": 1797075367.4168043
+ },
+ "spans_accepted": 13362020,
+ "spans_found": 13362020,
+ "accepted_and_not_found": 0,
+ "found_and_not_accepted": 0,
+ "rows_stored": 13838149,
+ "rows_more_than_once": 476129,
+ "rows_of_the_table_with_one_row_per_span": 13362020,
+ "count_over_time_after_the_load": [
+  [
+   0.1,
+   12848626
+  ],
+  [
+   45.0,
+   13838149
+  ]
+ ]
+}

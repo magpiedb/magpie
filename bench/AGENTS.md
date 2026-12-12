@@ -15,6 +15,7 @@ bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, th
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/launch-proof/ the launch proof: docs/launch-proof.md; its lessons: docs/agents/lessons.md
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
+bench/spurdb/       SpurDB next to Magpie on EC2, the same request bytes to both (ANU-137): README.md there
 bench/report.mjs    results/*.json -> results/TABLES-old-laptop.md (TABLES.md: AWS race)
 bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches read back, exit 1
 bench/fair-disk.mjs the disk contract: three sizes (W files, A allocated, L published) per store, one implementation (CLI for Rust/Python)
@@ -48,6 +49,8 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 - A query a harness cannot answer in the engine is declared `unsupported` on purpose (`runQueries(Q, { unsupported })`, status `unsupported`; report n/a), not timed: summing rows in the client is not the engine (LanceDB Q6; OpenObserve Q7 where no span has an error, gate `ALLOWED_UNSUPPORTED_IF`). Never decide by the text of a note: an error message can say "not supported" too. Every other failure, a missing query and an empty Q4 sample exit 1 and show FAIL. Every record of a new result file must have a status (the Rust harnesses set it too): `bench/report.mjs` shows FAIL without one. Only the old files pinned by sha256 in `bench/report-legacy.json` are read by the old rule; never add a file there. `bench/fair-test.mjs` and `bench/fair_test.py` test these rules.
 - A message of an engine, a driver or a parser can quote the data. In a result file write `errorNote(e, CODE)` (`bench/fair.mjs`, `error_note` in `bench/fair.py`): a fixed code, the sha256 and the length; the text goes to stderr only. `bench/run-fair.sh` keeps the harness output of a `real-*` profile (or `PRIVATE=1`) in `data/<profile>/run-fair-raw.log`, never in `results/`.
 - GreptimeDB 1.3 (docs and source v1.3.1; untimed runs on dev, small, real-wildchat, 2026-12-05): `matches_term` does not use the Tantivy index, and an OR of two `matches()` scans; the harness uses one indexed select per field in a UNION.
+- A rival gets its best number of connections for each data set and each number of CPUs, by a test, before its timed loads: with the number that was best on another data set SpurDB Iceberg looked 2.4x slower on `swe` and 7x slower on 8 CPUs than it is (F145).
+- A script that sends spans refuses a port that is in use. A Magpie that a developer uses every day can listen there: a first try of `bench/spurdb` sent 59,766 test spans into one (2026-12-12).
 
 ## Generated data
 

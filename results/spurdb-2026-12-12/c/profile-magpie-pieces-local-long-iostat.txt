@@ -1,0 +1,18 @@
+Linux 6.18.65-133.195.amzn2023.aarch64 (<host>) 	12/12/26 	_aarch64_	(16 CPU)
+
+avg-cpu:  %user   %nice %system %iowait  %steal   %idle
+          13.36    0.00    1.20    0.21    0.00   85.24
+
+Device            r/s     rMB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wMB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dMB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+nvme0n1        191.17     20.67     0.01   0.00    0.17   110.74  539.73     58.33     3.25   0.60    1.95   110.66    0.05    111.29     0.00   0.00    0.60 2094208.52    0.00    0.00    1.09   5.39
+nvme1n1         15.21      0.54     0.00   0.01    0.70    36.13    5.38      0.40     2.79  34.13    3.28    76.48    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.03   1.10
+
+
+avg-cpu:  %user   %nice %system %iowait  %steal   %idle
+          20.67    0.00   12.06    0.19    0.00   67.08
+
+Device            r/s     rMB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wMB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dMB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+nvme0n1          0.30      0.00     0.00   0.00    0.33    12.00  954.40     96.82     0.00   0.00    1.73   103.88    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.65   5.50
+nvme1n1         13.40      0.71     0.00   0.00    0.73    54.21    0.50      0.00     0.00   0.00    1.00     4.80    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.01   0.70
+
+

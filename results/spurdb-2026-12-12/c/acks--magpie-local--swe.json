@@ -1,0 +1,646 @@
+{
+ "step": "acks",
+ "engine": "magpie@local",
+ "data": "swe",
+ "unix": 1797070999.8011682,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "status": 200,
+ "answer_after_ms_with_strace": 6.55,
+ "calls": [
+  {
+   "ms": 5.5,
+   "call": "write(17<<store>/db/wal/*.log>, \"\"..., 851843) = 851843",
+   "times": 1
+  },
+  {
+   "ms": 5.69,
+   "call": "fdatasync(17<<store>/db/wal/*.log> <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 5.91,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.28.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 12<<store>/db/..managed.json.127787.28.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 6.02,
+   "call": "write(12<<store>/db/..managed.json.127787.28.tmp>, \"\"..., 303) = 303",
+   "times": 1
+  },
+  {
+   "ms": 6.06,
+   "call": "fdatasync(12<<store>/db/..managed.json.127787.28.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 6.27,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.28.tmp\", AT_FDCWD<<store>>, \"<store>/db/.managed.json\" <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 6.34,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/*.fieldnorm\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666 <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 6.38,
+   "call": "<... openat resumed>) = 12<<store>/db/*.fieldnorm>",
+   "times": 1
+  },
+  {
+   "ms": 7.02,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.29.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 18<<store>/db/..managed.json.127787.29.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 7.1,
+   "call": "write(18<<store>/db/..managed.json.127787.29.tmp>, \"\"..., 343) = 343",
+   "times": 1
+  },
+  {
+   "ms": 7.13,
+   "call": "fdatasync(18<<store>/db/..managed.json.127787.29.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 7.29,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.29.tmp\", AT_FDCWD<<store>>, \"<store>/db/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 7.34,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/*.term\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 18<<store>/db/*.term>",
+   "times": 1
+  },
+  {
+   "ms": 7.4,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.30.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 19<<store>/db/..managed.json.127787.30.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 7.44,
+   "call": "write(19<<store>/db/..managed.json.127787.30.tmp>, \"\"..., 382) = 382",
+   "times": 1
+  },
+  {
+   "ms": 7.46,
+   "call": "fdatasync(19<<store>/db/..managed.json.127787.30.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 7.59,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.30.tmp\", AT_FDCWD<<store>>, \"<store>/db/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 7.63,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/*.idx\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 19<<store>/db/*.idx>",
+   "times": 1
+  },
+  {
+   "ms": 7.7,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.31.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 20<<store>/db/..managed.json.127787.31.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 7.74,
+   "call": "write(20<<store>/db/..managed.json.127787.31.tmp>, \"\"..., 421) = 421",
+   "times": 1
+  },
+  {
+   "ms": 7.77,
+   "call": "fdatasync(20<<store>/db/..managed.json.127787.31.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 7.88,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.31.tmp\", AT_FDCWD<<store>>, \"<store>/db/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 7.92,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/*.pos\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 20<<store>/db/*.pos>",
+   "times": 1
+  },
+  {
+   "ms": 9.93,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.32.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 21<<store>/db/..managed.json.127787.32.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 10.0,
+   "call": "write(21<<store>/db/..managed.json.127787.32.tmp>, \"\"..., 461) = 461",
+   "times": 1
+  },
+  {
+   "ms": 10.03,
+   "call": "fdatasync(21<<store>/db/..managed.json.127787.32.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 10.18,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.32.tmp\", AT_FDCWD<<store>>, \"<store>/db/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 10.22,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/*.fast\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 21<<store>/db/*.fast>",
+   "times": 1
+  },
+  {
+   "ms": 10.28,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.33.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 22<<store>/db/..managed.json.127787.33.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 10.32,
+   "call": "write(22<<store>/db/..managed.json.127787.33.tmp>, \"\"..., 502) = 502",
+   "times": 1
+  },
+  {
+   "ms": 10.35,
+   "call": "fdatasync(22<<store>/db/..managed.json.127787.33.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 10.46,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/..managed.json.127787.33.tmp\", AT_FDCWD<<store>>, \"<store>/db/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 10.5,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/*.store\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 22<<store>/db/*.store>",
+   "times": 1
+  },
+  {
+   "ms": 506.71,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.34.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/traces/..managed.json.127787.34.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 506.89,
+   "call": "write(23<<store>/db/traces/..managed.json.127787.34.tmp>, \"\"..., 303) = 303",
+   "times": 1
+  },
+  {
+   "ms": 506.95,
+   "call": "fdatasync(23<<store>/db/traces/..managed.json.127787.34.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 509.07,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.34.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/.managed.json\" <unfinished ...>",
+   "times": 1
+  },
+  {
+   "ms": 509.14,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/*.fieldnorm\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 23<<store>/db/traces/*.fieldnorm>",
+   "times": 1
+  },
+  {
+   "ms": 509.85,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.35.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 24<<store>/db/traces/..managed.json.127787.35.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 509.93,
+   "call": "write(24<<store>/db/traces/..managed.json.127787.35.tmp>, \"\"..., 343) = 343",
+   "times": 1
+  },
+  {
+   "ms": 509.97,
+   "call": "fdatasync(24<<store>/db/traces/..managed.json.127787.35.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 512.15,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.35.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 512.21,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/*.term\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 24<<store>/db/traces/*.term>",
+   "times": 1
+  },
+  {
+   "ms": 512.28,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.36.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 25<<store>/db/traces/..managed.json.127787.36.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 512.32,
+   "call": "write(25<<store>/db/traces/..managed.json.127787.36.tmp>, \"\"..., 382) = 382",
+   "times": 1
+  },
+  {
+   "ms": 512.35,
+   "call": "fdatasync(25<<store>/db/traces/..managed.json.127787.36.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 514.64,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.36.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 514.69,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/*.idx\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 25<<store>/db/traces/*.idx>",
+   "times": 1
+  },
+  {
+   "ms": 514.76,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.37.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 26<<store>/db/traces/..managed.json.127787.37.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 514.8,
+   "call": "write(26<<store>/db/traces/..managed.json.127787.37.tmp>, \"\"..., 421) = 421",
+   "times": 1
+  },
+  {
+   "ms": 514.83,
+   "call": "fdatasync(26<<store>/db/traces/..managed.json.127787.37.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 516.64,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.37.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 516.69,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/*.pos\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 26<<store>/db/traces/*.pos>",
+   "times": 1
+  },
+  {
+   "ms": 518.69,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.38.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 27<<store>/db/traces/..managed.json.127787.38.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 518.77,
+   "call": "write(27<<store>/db/traces/..managed.json.127787.38.tmp>, \"\"..., 461) = 461",
+   "times": 1
+  },
+  {
+   "ms": 518.81,
+   "call": "fdatasync(27<<store>/db/traces/..managed.json.127787.38.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 521.04,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.38.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 521.09,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/*.fast\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 27<<store>/db/traces/*.fast>",
+   "times": 1
+  },
+  {
+   "ms": 521.16,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.39.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 28<<store>/db/traces/..managed.json.127787.39.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 521.19,
+   "call": "write(28<<store>/db/traces/..managed.json.127787.39.tmp>, \"\"..., 502) = 502",
+   "times": 1
+  },
+  {
+   "ms": 521.22,
+   "call": "fdatasync(28<<store>/db/traces/..managed.json.127787.39.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 523.54,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.39.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 523.57,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/*.store\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 28<<store>/db/traces/*.store>",
+   "times": 1
+  },
+  {
+   "ms": 523.83,
+   "call": "write(23<<store>/db/traces/*.fieldnorm>, \"\"..., 5) = 5",
+   "times": 4
+  },
+  {
+   "ms": 523.94,
+   "call": "fdatasync(23<<store>/db/traces/*.fieldnorm>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 527.12,
+   "call": "write(24<<store>/db/traces/*.term>, \"\"..., 57) = 57",
+   "times": 14
+  },
+  {
+   "ms": 529.33,
+   "call": "fdatasync(24<<store>/db/traces/*.term>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 531.55,
+   "call": "write(25<<store>/db/traces/*.idx>, \"\"..., 16) = 16",
+   "times": 2
+  },
+  {
+   "ms": 531.64,
+   "call": "fdatasync(25<<store>/db/traces/*.idx>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 532.71,
+   "call": "write(26<<store>/db/traces/*.pos>, \"\"..., 16) = 16",
+   "times": 2
+  },
+  {
+   "ms": 532.78,
+   "call": "fdatasync(26<<store>/db/traces/*.pos>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 534.2,
+   "call": "write(27<<store>/db/traces/*.fast>, \"\"..., 4852) = 4852",
+   "times": 4
+  },
+  {
+   "ms": 534.31,
+   "call": "fdatasync(27<<store>/db/traces/*.fast>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 535.79,
+   "call": "write(28<<store>/db/traces/*.store>, \"\"..., 1262) = 1262",
+   "times": 4
+  },
+  {
+   "ms": 535.91,
+   "call": "fdatasync(28<<store>/db/traces/*.store>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 539.73,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.40.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/traces/..managed.json.127787.40.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 539.83,
+   "call": "write(23<<store>/db/traces/..managed.json.127787.40.tmp>, \"\"..., 544) = 544",
+   "times": 1
+  },
+  {
+   "ms": 539.86,
+   "call": "fdatasync(23<<store>/db/traces/..managed.json.127787.40.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 541.76,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/..managed.json.127787.40.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/.managed.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 541.82,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/*.30.del\", O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0666) = 23<<store>/db/traces/*.30.del>",
+   "times": 1
+  },
+  {
+   "ms": 541.88,
+   "call": "write(23<<store>/db/traces/*.30.del>, \"\"..., 12) = 12",
+   "times": 4
+  },
+  {
+   "ms": 541.99,
+   "call": "fdatasync(23<<store>/db/traces/*.30.del>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 543.94,
+   "call": "fdatasync(23<<store>/db/traces>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 544.0,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/.meta.json.127787.41.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 23<<store>/db/traces/.meta.json.127787.41.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 544.05,
+   "call": "write(23<<store>/db/traces/.meta.json.127787.41.tmp>, \"\"..., 27608) = 27608",
+   "times": 1
+  },
+  {
+   "ms": 544.09,
+   "call": "fdatasync(23<<store>/db/traces/.meta.json.127787.41.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 546.44,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/traces/.meta.json.127787.41.tmp\", AT_FDCWD<<store>>, \"<store>/db/traces/meta.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 546.52,
+   "call": "fdatasync(23<<store>/db/traces>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 546.89,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/.tantivy-meta.lock\", O_WRONLY|O_CREAT|O_CLOEXEC, 0666) = 23<<store>/db/traces/.tantivy-meta.lock>",
+   "times": 1
+  },
+  {
+   "ms": 548.74,
+   "call": "write(12<<store>/db/*.fieldnorm>, \"\"..., 5) = 5",
+   "times": 4
+  },
+  {
+   "ms": 548.87,
+   "call": "fdatasync(12<<store>/db/*.fieldnorm>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 552.56,
+   "call": "write(18<<store>/db/*.term>, \"\"..., 50) = 50",
+   "times": 11
+  },
+  {
+   "ms": 556.7,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 16) = 16",
+   "times": 1
+  },
+  {
+   "ms": 556.74,
+   "call": "write(18<<store>/db/*.term>, \"\"..., 237) = 237",
+   "times": 1
+  },
+  {
+   "ms": 557.8,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 13867) = 13867",
+   "times": 1
+  },
+  {
+   "ms": 558.42,
+   "call": "write(18<<store>/db/*.term>, \"\"..., 8192) = 8192",
+   "times": 1
+  },
+  {
+   "ms": 559.31,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 14085) = 14085",
+   "times": 2
+  },
+  {
+   "ms": 560.53,
+   "call": "write(18<<store>/db/*.term>, \"\"..., 8192) = 8192",
+   "times": 4
+  },
+  {
+   "ms": 561.6,
+   "call": "write(19<<store>/db/*.idx>, \"\"..., 5259) = 5259",
+   "times": 1
+  },
+  {
+   "ms": 561.91,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 13820) = 13820",
+   "times": 1
+  },
+  {
+   "ms": 562.83,
+   "call": "write(19<<store>/db/*.idx>, \"\"..., 7690) = 7690",
+   "times": 1
+  },
+  {
+   "ms": 562.99,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 13971) = 13971",
+   "times": 1
+  },
+  {
+   "ms": 563.12,
+   "call": "write(18<<store>/db/*.term>, \"\"..., 8192) = 8192",
+   "times": 1
+  },
+  {
+   "ms": 563.83,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 14112) = 14112",
+   "times": 1
+  },
+  {
+   "ms": 564.52,
+   "call": "write(19<<store>/db/*.idx>, \"\"..., 5852) = 5852",
+   "times": 1
+  },
+  {
+   "ms": 564.56,
+   "call": "write(18<<store>/db/*.term>, \"\"..., 8192) = 8192",
+   "times": 1
+  },
+  {
+   "ms": 564.75,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 13615) = 13615",
+   "times": 1
+  },
+  {
+   "ms": 564.79,
+   "call": "write(18<<store>/db/*.term>, \"\"..., 1057) = 1057",
+   "times": 8
+  },
+  {
+   "ms": 565.49,
+   "call": "fdatasync(18<<store>/db/*.term>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 567.67,
+   "call": "write(19<<store>/db/*.idx>, \"\"..., 7712) = 7712",
+   "times": 2
+  },
+  {
+   "ms": 567.83,
+   "call": "fdatasync(19<<store>/db/*.idx>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 569.06,
+   "call": "write(20<<store>/db/*.pos>, \"\"..., 2793) = 2793",
+   "times": 1
+  },
+  {
+   "ms": 569.09,
+   "call": "fdatasync(20<<store>/db/*.pos>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 571.0,
+   "call": "write(21<<store>/db/*.fast>, \"\"..., 8192) = 8192",
+   "times": 5
+  },
+  {
+   "ms": 571.19,
+   "call": "fdatasync(21<<store>/db/*.fast>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 583.17,
+   "call": "write(22<<store>/db/*.store>, \"\"..., 76809) = 76809",
+   "times": 5
+  },
+  {
+   "ms": 583.37,
+   "call": "fdatasync(22<<store>/db/*.store>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 586.53,
+   "call": "fdatasync(12<<store>/db>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 586.59,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/.meta.json.127787.42.tmp\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 12<<store>/db/.meta.json.127787.42.tmp>",
+   "times": 1
+  },
+  {
+   "ms": 586.67,
+   "call": "write(12<<store>/db/.meta.json.127787.42.tmp>, \"\"..., 27554) = 27554",
+   "times": 1
+  },
+  {
+   "ms": 586.71,
+   "call": "fdatasync(12<<store>/db/.meta.json.127787.42.tmp>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 588.85,
+   "call": "renameat(AT_FDCWD<<store>>, \"<store>/db/.meta.json.127787.42.tmp\", AT_FDCWD<<store>>, \"<store>/db/meta.json\") = 0",
+   "times": 1
+  },
+  {
+   "ms": 588.94,
+   "call": "fdatasync(12<<store>/db>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 589.25,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/.tantivy-meta.lock\", O_WRONLY|O_CREAT|O_CLOEXEC, 0666) = 12<<store>/db/.tantivy-meta.lock>",
+   "times": 2
+  },
+  {
+   "ms": 592.19,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/traces/.tantivy-meta.lock\", O_WRONLY|O_CREAT|O_CLOEXEC, 0666) = 12<<store>/db/traces/.tantivy-meta.lock>",
+   "times": 1
+  },
+  {
+   "ms": 593.38,
+   "call": "fdatasync(17<<store>/db/wal/*.log>) = 0",
+   "times": 1
+  },
+  {
+   "ms": 593.41,
+   "call": "openat(AT_FDCWD<<store>>, \"<store>/db/wal/*.log\", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 12<<store>/db/wal/*.log>",
+   "times": 1
+  }
+ ]
+}

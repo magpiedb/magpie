@@ -1,0 +1,102 @@
+{
+ "step": "load",
+ "engine": "spurdb-iceberg+conns256@local",
+ "data": "swe",
+ "unix": 1797079174.8846803,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "cpus": "0-3",
+ "start_seconds": 0.94,
+ "send": {
+  "accepted_after_a_try_with_no_answer": 0,
+  "accepted_bytes_each_second": [
+   192846132,
+   385371328,
+   763847354,
+   952043698
+  ],
+  "bytes": 1122397971,
+  "connections_broken": 0,
+  "conns": 256,
+  "from_request": 0,
+  "latency_ms": {
+   "max": 1467.087,
+   "p50": 442.959,
+   "p95": 1463.821,
+   "p99": 1465.794
+  },
+  "mb_per_s": 247.61377265582178,
+  "offered_mbps": null,
+  "requests": 1511,
+  "requests_per_s": 333.3438050940193,
+  "seconds": 4.532857599,
+  "spans": 341370,
+  "spans_per_s": 75310.10903040724,
+  "status": {
+   "200": 1511
+  },
+  "steady": null,
+  "unix_start": 1797079161.8158994
+ },
+ "sender_cpu_seconds": 0.74,
+ "sender_mean_cpus": 0.16,
+ "during_send": {
+  "seconds": 4.0,
+  "cpu_seconds": 7.8,
+  "mean_cpus": 1.949,
+  "anon_max_mb": 1636.5,
+  "memory_current_max_mb": 2167.5,
+  "disk_written_mb": 250.3,
+  "disk_read_mb": 3.8,
+  "disk_busy_share": 0.037
+ },
+ "found": {
+  "spans_accepted": 341370,
+  "spans_found": 341370,
+  "seconds_after_the_last_200": 2.683,
+  "ok": true,
+  "errors": {}
+ },
+ "seconds_until_all_found": 7.266,
+ "quiet_seconds_after_the_last_200": 2.7,
+ "until_quiet": {
+  "seconds": 12.01,
+  "cpu_seconds": 8.36,
+  "mean_cpus": 0.697,
+  "anon_max_mb": 1665.0,
+  "memory_current_max_mb": 2195.2,
+  "disk_written_mb": 250.6,
+  "disk_read_mb": 4.2,
+  "disk_busy_share": 0.012
+ },
+ "memory_peak_mb": 2229.8,
+ "oom_kills": [
+  "low",
+  "0",
+  "high",
+  "0",
+  "max",
+  "0",
+  "oom",
+  "0",
+  "oom_kill",
+  "0",
+  "oom_group_kill",
+  "0"
+ ],
+ "stop": {
+  "seconds": 0.399,
+  "code": 0
+ },
+ "disk": {
+  "state": "the server is stopped",
+  "allocated_bytes": 247029760,
+  "file_bytes": 246601604,
+  "files": 154,
+  "live_bytes": 246312922,
+  "live_files": 140,
+  "live_rows": 341370,
+  "day_partitions": 30,
+  "snapshots": 4,
+  "live_is": "the data files of the current Iceberg snapshot"
+ }
+}

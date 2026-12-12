@@ -1,0 +1,8 @@
+# The sender against a server that does nothing: the most that it can send.
+010-sender-alone $BENCH sender-alone
+# One short pass over every path, to find errors of the scripts. Not results.
+020-smoke for e in spurdb-iceberg@local spurdb-parquet@local magpie@local; do $BENCH load $e swe --conns 64; $BENCH queries $e swe --runs 3 --cold 1 --label smoke; done
+021-smoke-s3 for e in spurdb-iceberg@s3 spurdb-parquet@s3 magpie@s3; do $BENCH load $e swe --conns 64; $BENCH queries $e swe --runs 3 --cold 1 --label smoke; done
+022-smoke-kills for e in spurdb-iceberg@local magpie@local spurdb-iceberg@s3; do $BENCH kills $e swe --mbps 25 --kills 2; done
+023-smoke-visible for e in spurdb-iceberg@local magpie@local spurdb-parquet@s3; do $BENCH visible $e swe --n 5; $BENCH visible $e long --n 5 --mbps 20; done
+024-acks for e in spurdb-iceberg@local spurdb-parquet@local magpie@local magpie+os@local; do $BENCH acks $e swe; done

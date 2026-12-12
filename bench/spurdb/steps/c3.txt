@@ -1,0 +1,13 @@
+# Loads at 4 CPUs on the local disk, each data set, the engines in turn and the other way round. The store of the last
+# pass stays for the questions.
+040-load-swe-1 for e in spurdb-iceberg spurdb-parquet magpie magpie+pieces magpie+os; do $BENCH load $e@local swe; done
+041-load-swe-2 for e in magpie+os magpie+pieces magpie spurdb-parquet spurdb-iceberg; do $BENCH load $e@local swe; done
+042-load-swe-3 for e in spurdb-iceberg spurdb-parquet magpie magpie+pieces magpie+os; do $BENCH load $e@local swe; done
+043-load-heavy-1 for e in spurdb-iceberg spurdb-parquet magpie magpie+pieces magpie+os; do $BENCH load $e@local heavy; done
+044-load-heavy-2 for e in magpie+os magpie+pieces magpie spurdb-parquet spurdb-iceberg; do $BENCH load $e@local heavy; done
+050-load-long for e in spurdb-iceberg spurdb-parquet magpie magpie+pieces; do $BENCH load $e@local long; done
+# A steady load of 300 s at 4 CPUs (another store, deleted after it: the store of 050 is for the questions).
+052-steady-spurdb for e in spurdb-iceberg spurdb-parquet; do $BENCH load $e+steady@local long --seconds 320 --window 300 --drop 1; done
+053-steady-magpie for e in magpie magpie+pieces; do $BENCH load $e+steady@local long --seconds 320 --window 300 --drop 1; done
+# The best numbers of indexing threads at 4 CPUs (step 035): 3, and 2 with pieces.
+054-load-threads for d in swe heavy long; do for e in magpie+t3 magpie+pieces+t2; do $BENCH load $e@local $d; done; done

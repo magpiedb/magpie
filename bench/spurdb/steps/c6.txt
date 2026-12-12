@@ -1,0 +1,11 @@
+# 8 CPUs for the server: how each scales.
+080-steady-8cpu for e in spurdb-iceberg+c8 spurdb-parquet+c8; do $BENCH load $e@local long --conns 4096 --seconds 320 --window 300 --drop 1; done
+081-load-long-8cpu for e in spurdb-iceberg+c8 magpie+c8 magpie+pieces+c8; do $BENCH load $e@local long; done
+082-queries-8cpu for e in magpie+c8 magpie+pieces+c8 spurdb-iceberg+c8; do $BENCH queries $e@local long --runs 20; done
+# The questions on the two other data sets, 4 CPUs.
+090-queries-swe for e in spurdb-iceberg spurdb-parquet magpie magpie+pieces; do $BENCH queries $e@local swe --runs 20 --cold 20; done
+091-queries-heavy for e in spurdb-iceberg spurdb-parquet magpie magpie+pieces; do $BENCH queries $e@local heavy --runs 20 --cold 20; done
+# Where the time of Magpie's load goes.
+055-profile for e in magpie magpie+pieces; do bash $W/magpie/bench/spurdb/profile.sh $e@local long; done
+# More indexing threads with 8 CPUs.
+083-load-threads-8cpu for e in magpie+t4+c8 magpie+t6+c8 magpie+pieces+t4+c8; do $BENCH load $e@local long --drop 1; done

@@ -1,0 +1,7 @@
+# The three steps of f1.txt that stopped with an error (a connection that Magpie had closed while it was idle; a question that SpurDB
+# refused), again with the corrected bench.py, and with how many files SpurDB refuses the questions on plain Parquet in S3.
+224-kills-pieces $BENCH kills magpie+pieces@local long --mbps 25
+225-kills-magpie-full $BENCH kills magpie@local long
+244-visible-spurdb-parquet-s3 $BENCH visible spurdb-parquet@s3 --n 20; $BENCH visible spurdb-parquet@s3 long --n 20 --mbps 25
+250-many-files-s3 $BENCH many-files spurdb-parquet@s3 long --mbps 25 --seconds 240
+251-many-files-local $BENCH many-files spurdb-parquet@local long --mbps 25 --seconds 240

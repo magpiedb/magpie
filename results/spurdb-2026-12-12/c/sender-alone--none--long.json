@@ -1,0 +1,103 @@
+{
+ "step": "sender-alone",
+ "engine": null,
+ "data": "long",
+ "unix": 1797069684.811178,
+ "machine": "c: m7gd.4xlarge 16 CPUs 62 GiB kernel 6.18.65-133.195.amzn2023.aarch64",
+ "null_server_cpus": "0-7",
+ "conns": {
+  "32": {
+   "accepted_after_a_try_with_no_answer": 0,
+   "bytes": 652301675578,
+   "connections_broken": 0,
+   "conns": 32,
+   "from_request": 0,
+   "latency_ms": {
+    "max": 7.755,
+    "p50": 0.669,
+    "p95": 1.09,
+    "p99": 1.292
+   },
+   "mb_per_s": 32600.546789209882,
+   "offered_mbps": null,
+   "requests": 878141,
+   "requests_per_s": 43887.480026257166,
+   "seconds": 20.008918249,
+   "spans": 198392470,
+   "spans_per_s": 9915202.187900148,
+   "status": {
+    "200": 878141
+   },
+   "steady": {
+    "from_s": 4,
+    "mb_per_s": 32721.322727866664,
+    "requests_per_s": 44050.73333333333,
+    "seconds": 15.0,
+    "spans_per_s": 9952086.266666668
+   },
+   "unix_start": 1797069623.7864516
+  },
+  "256": {
+   "accepted_after_a_try_with_no_answer": 0,
+   "bytes": 611368010595,
+   "connections_broken": 0,
+   "conns": 256,
+   "from_request": 0,
+   "latency_ms": {
+    "max": 267.74,
+    "p50": 5.945,
+    "p95": 10.868,
+    "p99": 13.394
+   },
+   "mb_per_s": 30550.4516002194,
+   "offered_mbps": null,
+   "requests": 823035,
+   "requests_per_s": 41127.5868168432,
+   "seconds": 20.011750353,
+   "spans": 185942806,
+   "spans_per_s": 9291681.27325379,
+   "status": {
+    "200": 823035
+   },
+   "steady": {
+    "from_s": 4,
+    "mb_per_s": 30948.98464593333,
+    "requests_per_s": 41664.46666666667,
+    "seconds": 15.0,
+    "spans_per_s": 9412967.866666667
+   },
+   "unix_start": 1797069644.1930718
+  },
+  "1024": {
+   "accepted_after_a_try_with_no_answer": 0,
+   "bytes": 601958217456,
+   "connections_broken": 0,
+   "conns": 1024,
+   "from_request": 0,
+   "latency_ms": {
+    "max": 473.166,
+    "p50": 18.13,
+    "p95": 58.198,
+    "p99": 70.319
+   },
+   "mb_per_s": 30051.194816446732,
+   "offered_mbps": null,
+   "requests": 810365,
+   "requests_per_s": 40455.360158298514,
+   "seconds": 20.031090981,
+   "spans": 183080314,
+   "spans_per_s": 9139807.421056414,
+   "status": {
+    "200": 810365
+   },
+   "steady": {
+    "from_s": 4,
+    "mb_per_s": 30700.076173533333,
+    "requests_per_s": 41329.0,
+    "seconds": 15.0,
+    "spans_per_s": 9337191.066666666
+   },
+   "unix_start": 1797069664.6274087
+  }
+ }
+}

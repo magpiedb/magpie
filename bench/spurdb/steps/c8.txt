@@ -1,0 +1,3 @@
+# `swe` with other numbers of connections, three passes each: on `swe` (its traces lie over 30 days, so each batch of SpurDB
+# makes files for many days) 64 connections were faster in step 020 (152 MB/s) than the 1,024 of steps 040 to 042 (102 to 129).
+0600-conns-swe for i in 1 2 3; do for c in 64 128 256 512; do $BENCH load spurdb-iceberg+conns$c@local swe --conns $c --drop 1; done; for c in 256 512; do $BENCH load spurdb-parquet+conns$c@local swe --conns $c --drop 1; done; done
