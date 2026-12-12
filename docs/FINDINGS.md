@@ -8961,3 +8961,43 @@ It grows with the count of segments (correlation 0.96 over 3,708 rows). The trac
 **What way 1 must prove.** (a) The readers opened per commit are counted: only the new segments, and the ones with new deletes (a test that fails today). (b) The two indexes still change together (`snap`). (c) A segment that left the index gives its files back: no reader of it stays. (d) The memory: today each commit empties the caches of unpacked blocks (up to about 4 MB per segment, `doc_cache_blocks`); with readers that stay they are no longer emptied, so a store with 753 segments could hold 3 GB. One limit for the whole store comes with the change.
 
 **Limits.** No new time was measured here: the times are those of the one run of F137. How the time of one open splits into its parts is not measured.
+
+## F-B-1. A backup of a busy server (ANU-136): how long the two indexes of a store are apart, and what the tests prove
+
+**Status: the tests PASS, 2026-12-12. The times are a diagnosis on a busy laptop, not a benchmark.** A commit of a store writes the traces index first and the span index second. Between the two there is no whole commit: a backup and a read-only open must wait.
+
+**The cause.** Nearly all of the time between the two was the span index writing its segments (`prepare_commit`: its workers write the texts of every span since the last commit). That work now runs before the first commit (D-B-5).
+
+Source: `results/anu136/compare.txt`, made by `results/anu136/apart-backup.py <magpie-server> 45 8000 disk` for three builds in turn, two rounds. The script runs a server with `--durability disk` and 4 clients that send spans with a text of 8,000 words, reads both `meta.json` each millisecond, and makes one backup after the other.
+
+| Build | Time apart per commit, median (round 1 / 2) | Longest | Part of the 45 s apart | A backup, median | Longest backup | Refused |
+|---|---|---|---|---|---|---|
+| main ea620126 | 5,862 / 4,612 ms | 9,421 / 6,944 ms | 37.6 / 30.9 s | 3.4 / 4.7 s | 11.3 / 7.4 s | 0 of 17 |
+| with the longer wait only (D-B-1) | 4,626 / 5,520 ms | 6,800 / 6,809 ms | 33.2 / 32.7 s | 4.6 / 6.0 s | 6.3 / 8.1 s | 0 of 17 |
+| with the wait and the new order (D-B-5) | 36 / 73 ms | 256 / 146 ms | 0.6 / 0.6 s | 0.9 / 1.8 s | 3.1 / 5.3 s | 0 of 32 |
+
+No backup was refused here, also on main: the longest time apart was 9.4 s, just under its 10 s. The error of the ticket ("no whole commit to copy in 10s") came with four backup tests side by side.
+
+**What the tests prove.** Each failed on the code before its fix.
+
+| Case | Before | Now | Test |
+|---|---|---|---|
+| `magpie-server backup` of a server that stays 12 s between its two commits | exit 1, "no whole commit to copy in 10s" | exit 0, the copy is whole; stderr says why it waits | `a_backup_waits_for_a_busy_server_and_not_for_a_dead_one` (server) |
+| the indexes apart, no writer runs | refused after the whole wait | refused at once, with the way out | the same, and `a_backup_of_a_store_that_a_dead_writer_left_apart_is_refused_at_once` (core) |
+| a writer that never ends its commit | (the same 10 s) | the backup ends at its limit and leaves no copy | `the_wait_of_a_backup_for_a_live_writer_has_an_end` (core) |
+| a read-only open while a writer is between its two commits | an error after 10 s | it waits (60 s at most), then opens | `a_read_only_open_waits_for_a_writer_between_its_two_commits` (core) |
+| a writer opens a store 2,000 times next to three threads that look if a writer runs | 76 opens refused as a second writer | 0 refused | `a_look_at_the_writer_lock_never_stops_a_writer` (core) |
+| the segments of the span index at the moment between the two commits | not written yet | written | `the_span_segments_of_a_commit_are_written_before_its_first_half` (core) |
+
+**The kill test on a busy machine.** `a_backup_killed_at_any_moment_leaves_no_copy_that_looks_whole` (server) passed 20 of 20 times next to a server under the load of the script above, at a machine load of 15 to 43 (`results/anu136/kill-test-20.txt`). Before, all 40 kills of a run came in the wait, none in the copy, and it failed.
+
+**The crash test after the new order.** A kill by chance hardly ever falls between the two commits any more: 0 of 60 in the first three runs. So `magpie-stress crash` now stops one child in four there (an abort between the two commits), and a run of 9 kills or more with no such kill fails. Four runs (`results/anu136/crash-*.json`), all PASS:
+
+| Run | Kills | Between the two commits | Acknowledged writes | Lost |
+|---|---|---|---|---|
+| `--durability none` | 40 | 15 | 584 | 193 (allowed: no write log) |
+| `--durability os` | 40 | 13 | 694 | 0 |
+| `--durability disk` | 40 | 12 | 496 | 0 |
+| `--durability os --pieces --rebuild 7` | 24 | 3 | 277 | 0 |
+
+**Limits.** One laptop (Apple M5, 10 CPUs, macOS 26.5.2) that other work used at the same time: the writes per run differ by 1.5 times between the rounds (`compare.txt`), so nothing here says how fast a load is. Synthetic text. Not measured: Linux, a slow network disk, the rate of a load on a quiet machine with the new order, a store in a bucket.

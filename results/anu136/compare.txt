@@ -1,0 +1,30 @@
+== round 1 base-ea620126, load { 12.41 13.73 16.46 }
+same commit: 8 times, median 824 ms, max 1359 ms, total 6.8 s
+apart: 8 times, median 5862 ms, max 9421 ms, total 37.6 s
+backups: 9, refused 0, seconds of a whole one: median 3.4, max 11.3
+writes 7780
+== round 1 wait, load { 19.13 16.38 17.31 }
+same commit: 9 times, median 1068 ms, max 1406 ms, total 9.9 s
+apart: 8 times, median 4626 ms, max 6800 ms, total 33.2 s
+backups: 9, refused 0, seconds of a whole one: median 4.6, max 6.3
+writes 6221
+== round 1 order, load { 8.51 13.83 16.28 }
+same commit: 9 times, median 4196 ms, max 8059 ms, total 41.5 s
+apart: 9 times, median 36 ms, max 256 ms, total 0.6 s
+backups: 18, refused 0, seconds of a whole one: median 0.9, max 3.1
+writes 7721
+== round 2 base-ea620126, load { 5.54 12.04 15.44 }
+same commit: 8 times, median 1258 ms, max 2559 ms, total 11.5 s
+apart: 7 times, median 4612 ms, max 6944 ms, total 30.9 s
+backups: 8, refused 0, seconds of a whole one: median 4.7, max 7.4
+writes 5302
+== round 2 wait, load { 6.33 10.85 14.70 }
+same commit: 8 times, median 1306 ms, max 1920 ms, total 10.9 s
+apart: 7 times, median 5520 ms, max 6809 ms, total 32.7 s
+backups: 8, refused 0, seconds of a whole one: median 6.0, max 8.1
+writes 5733
+== round 2 order, load { 5.69 9.44 13.81 }
+same commit: 7 times, median 5398 ms, max 7798 ms, total 37.5 s
+apart: 7 times, median 73 ms, max 146 ms, total 0.6 s
+backups: 14, refused 0, seconds of a whole one: median 1.8, max 5.3
+writes 4901
