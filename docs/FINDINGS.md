@@ -9562,9 +9562,9 @@ The output: `results/anu139/not-in-debug.txt`.
 
 **Limits.** One machine type (Linux arm64). Which other scorers of Tantivy check the rule was not listed. Nobody told the Tantivy project: that is a public step.
 
-## F-W-1. "Why?" (ANU-135): the planted differences on three data sets, a defect behind a release, and the failed runs of a real data set
+## F149. "Why?" (ANU-135): the planted differences on three data sets, a defect behind a release, and the failed runs of a real data set
 
-What is built: `Store::why_traces` (`POST /v1/traces/why`, MCP `why_traces`, Node `whyTraces`, Python `why_traces`), decisions D-W-1 to D-W-20 in `docs/PLAN.md`. This section has checked answers and counts of the code after the review (F-W-4). It has no time: many questions ran side by side on a Mac that did other work too.
+What is built: `Store::why_traces` (`POST /v1/traces/why`, MCP `why_traces`, Node `whyTraces`, Python `why_traces`), decisions D569 to D588 in `docs/PLAN.md`. This section has checked answers and counts of the code after both reviews (F152). It has no time: many questions ran side by side on a Mac that did other work too.
 
 The data sets. Each has a planted difference for each case, and the two groups are made by the plant, not by the text:
 
@@ -9574,7 +9574,7 @@ The data sets. Each has a planted difference for each case, and the two groups a
 | `wildchat` | short made runs with texts of `real-wildchat` | 3,200 | 53,842 | `results/anu135/set2.py` (the cases of the prototype) |
 | `swe` | the same with texts of `real-swe-smith` | 3,200 | 223,134 | `results/anu135/set2.py` |
 
-`results/anu135/cases.sh` asks all of them, `results/anu135/cases.jsonl` has each answer in kinds, fields and counts (no text). **35 questions, 50 facts shown, and for each of the 50 the slow reader (whole runs through `get_trace`, its own rule for words, no code of the engine) counts the same runs in both groups.**
+`results/anu135/cases.sh` asks all of them, `results/anu135/cases.jsonl` has each answer in kinds, fields and counts (no text). **35 questions, 49 facts shown, and for each of the 49 the slow reader (whole runs through `get_trace`, its own rule for words, no code of the engine) counts the same runs in both groups.**
 
 | Planted | Answer | Runs of A | Runs of B |
 |---|---|---|---|
@@ -9594,39 +9594,39 @@ The data sets. Each has a planted difference for each case, and the two groups a
 
 The prototype that came before showed the prompt and not the defect. Its other fault was on the runs that really failed (`judge`, the labels of the data, 477 failed and 1,023 good). Now the answer has two lists:
 - **How they fail:** the name of the first step that failed (378 failed runs, 0 good ones), and two words of the errors (330 and 0; 284 and 0). 44 more facts about the errors are counted and not shown.
-- **What came before the first failure:** four phrases of tool results and outputs, in 30 to 47 of the 477 failed runs and in 1 or 2 of the 1,023 good ones (three of them inside the first one). So each covers 6% to 10% of the failed runs. No single thing is in most of them. The notes say that the failed runs are longer (71 steps against 44 in the middle), and that 1,235 differences are gone when only runs of the same user are compared: most of what the failed runs have is a thing of their users. 77 weaker ones come only together with a fact that is shown.
+- **What came before the first failure:** a phrase in 45 of the 477 failed runs and 1 of the 1,023 good ones, and inside it one in 32 and 1. So they cover 7% to 9% of the failed runs. No single thing is in most of them. The notes say that the failed runs are longer (71 steps against 44 in the middle), and that 1,235 differences are gone when only runs of the same user are compared: most of what the failed runs have is a thing of their users. 98 weaker ones come only together with a fact that is shown.
 
 `nothingElse` was false in all 35: the search for two things together takes only the 2,048 things that split the runs most evenly, and real text has more. It is true in the tests on small groups.
 
-**Found by reading these answers, each with a test that failed first:** a fact "inside" another one with as many runs (48 runs inside 47); several limits of one measure as several facts ("more than 10,000 tokens", "more than 20,000"); a word together with a lower limit of a measure whose higher limit was the fact above it. All three are one fact now (D-W-5).
+**Found by reading these answers, each with a test that failed first:** a fact "inside" another one with as many runs (48 runs inside 47); several limits of one measure as several facts ("more than 10,000 tokens", "more than 20,000"); a word together with a lower limit of a measure whose higher limit was the fact above it. All three are one fact now (D573).
 
 **The tests** (`crates/core/tests/why.rs`, 38; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. PLANTED Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
 
 **Limits.**
-- The plants are clear ones (A has the thing 3.5 times as often as B, or more). How weak a difference can be and still be found was not measured for each kind. The bar is in D-W-6.
+- The plants are clear ones (A has the thing 3.5 times as often as B, or more). How weak a difference can be and still be found was not measured for each kind. The bar is in D574.
 - Words and phrases of up to three words. A longer text is found by its phrases.
 - A thing that is in very few runs can not pass the bar, and the answer can only say that for small groups. The least planted one was in 58 of 1,500 runs (`judge`, the rare word).
-- `by: "user"` is said only for the plain input of the first step and for JSON messages with the role `user`. OTLP messages that the server wrote as one text (`user: ...`) are left out (D-W-13).
+- `by: "user"` is said only for the plain input of the first step and for JSON messages with the role `user`. OTLP messages that the server wrote as one text (`user: ...`) are left out (D581).
 - After a sample, the counts of an order, a repeat, a total, an attribute and of what a user wrote stay those of the sample (`allRuns: false`).
 - The slow reader of the cases knows no Thai or Korean word rule, and no fact of these sets needed it.
 
-## F-W-2. "Why?" on groups made by chance: 0 of 720 random splits gave a story
+## F150. "Why?" on groups made by chance: 0 of 720 random splits gave a story
 
-`examples/why --shuffles 40 --seed N`, six seeds on each of the three stores of F-W-1 (`results/anu135/shuffles.txt`). The groups have the sizes of the word case, and the members are random. **0 of 720 answers had a fact** (0 of 240 on each store). With 0 of 720, the true rate is below 0.5% (95% confidence, the rule of three), and the design bar is 5% (D-W-6). The core test makes 240 more on made-up data on each run (`random_groups_have_no_story`), and it fails when the bar is lower by 6 nats (a planted bug).
+`examples/why --shuffles 40 --seed N`, six seeds on each of the three stores of F149 (`results/anu135/shuffles.txt`). The groups have the sizes of the word case, and the members are random. **0 of 720 answers had a fact** (0 of 240 on each store). With 0 of 720, the true rate is below 0.5% (95% confidence, the rule of three), and the design bar is 5% (D574). The core test makes 240 more on made-up data on each run (`random_groups_have_no_story`), and it fails when the bar is lower by 6 nats (a planted bug).
 
-**Limits.** Runs of one store that belong together (one user, one task sent many times) are not random to each other. The strata of D-W-6 (length, user, day, name) are the only guard for that, and another hidden group (a region, a customer tier in no field) can still make a true difference that is not the reason.
+**Limits.** Runs of one store that belong together (one user, one task sent many times) are not random to each other. The strata of D574 (length, user, day, name) are the only guard for that, and another hidden group (a region, a customer tier in no field) can still make a true difference that is not the reason.
 
-## F-W-3. "Why?": what one question reads and holds
+## F151. "Why?": what one question reads and holds
 
 Counts, not times, from `work` of the answers in `results/anu135/cases.jsonl`:
 
 | Set | Runs | Text of the runs | Text that is new (read into words) | Things tested | Memory counted |
 |---|---|---|---|---|---|
-| `wildchat` | 3,200 | 59 MB | 16 MB | 21,777 | 241 to 246 MB |
-| `judge` | 1,500 | 200 to 253 MB | 71 to 89 MB | 137,288 to 222,344 | 384 to 405 MB |
-| `swe` | 3,200 | 584 MB | 173 MB | 319,606 to 334,876 | 597 to 631 MB |
+| `wildchat` | 3,200 | 59 MB | 16 MB | 21,777 | 240 to 242 MB |
+| `judge` | 1,500 | 200 to 253 MB | 71 to 89 MB | 137,288 to 222,344 | 372 to 419 MB |
+| `swe` | 3,200 | 584 MB | 173 MB | 319,606 to 334,876 | 564 to 631 MB |
 
-Agents send the same history again in each step, so only 27% to 35% of the text has to be split into words. Only the spans of the two groups are read (`spansRead`). The bounds are in D-W-8: 2 GiB of text, 768 MiB of memory; on the server a quarter of the memory of the machine, if that is less (D-W-19). The memory is what the call counts for itself (the words, the places, and the room of the sets), not the memory of the process.
+Agents send the same history again in each step, so only 27% to 35% of the text has to be split into words. Only the spans of the two groups are read (`spansRead`). The bounds are in D576: 2 GiB of text, 768 MiB of memory; on the server a quarter of the memory of the machine, if that is less (D587). The memory is what the call counts for itself (the words, the places, and the room of the sets), not the memory of the process.
 
 The words of the texts are met twice, whatever the number of threads: once to count, once to make the sets. The first build met them once more for each thread, and it read the example runs of a fact one after the other.
 
@@ -9638,20 +9638,32 @@ pmset -g batt   # AC Power
 target/release/examples/why --store <store> --groups <groups>/natural.tsv --max-runs 1000 --times 10 --no-text
 ```
 
-## F-W-4. "Why?" after its review: a release hid a difference next to it
+## F152. "Why?" after two reviews: a release hid the differences next to it
 
-Another model reviewed the branch before the merge. What it found and what is changed, each with a test that failed first (D-W-16 to D-W-20):
+Another model reviewed the branch twice before the merge. What it found and what is changed, each with a test that failed first (D584 to D588):
 
 | Found | Now | Test |
 |---|---|---|
-| Group A is a new release (its tag is on every run of A). A word in 109 of 200 runs of A and 16 of 200 of B was not shown, and the answer said `nothingElse: true`. The rule "it must hold among the runs with no fact" had only runs of B left to ask. | Where the other runs are too few to tell, the set is asked against the fact itself. The word is shown (109 and 16). | `a_difference_next_to_a_release_is_shown` |
-| The tag that the question asks for was the first fact of the answer. | A value that group A asks for is no fact. | the same |
-| A short time limit, or a slow disk, gave an error and no answer. | The first read is 100 runs. The answer is a sample and says so. | `a_short_time_limit_gives_a_sample` |
+| Group A is a new release: its tag, or its new prompt, is in every run of A. A word in 109 of 200 runs of A and 16 of 200 of B was not shown, and the answer said `nothingElse: true`. | The word is shown (109 and 16). | `a_difference_next_to_a_release_is_shown` |
+| After the first fix: of three such words only one was shown, and so it was next to a release in 181 of 200 runs, or one that 39 runs of B have too. And common words of the new prompt were facts of their own. | Each of them is shown, and no word of the prompt. | `a_release_hides_no_other_difference`, `a_release_hides_none_of_three_differences` |
+| The tag that the question asks for was the first fact of the answer. | A value that group A asks for, also by a step, is no fact. | `groups_by_filters_and_the_default_of_b` |
+| A short time limit, a slow disk, or runs of some megabytes on a small machine gave an error and no answer. | The runs that were read whole are the sample, and the answer says so. | `a_short_time_limit_gives_a_sample`, `a_small_memory_and_big_runs_give_a_sample` |
 | The client went away, and its question went on and held the only place. | It ends at once. With the fix taken out, four questions whose clients were gone held the places for 1.05 s, where one whole question takes 0.27 s (one run of the test, not a timed number). | `a_question_ends_when_the_client_goes_away` |
 | One question could take 960 MiB on a machine with 1 GB. | A quarter of the memory of the container or the machine (`--why-memory-mb`). | `a_small_memory_gives_a_sample` |
 
-**The first fix was wrong, and the real data set showed it, not the tests.** It showed common words of the new prompt as differences next to the release (a new text of 300 words has hundreds of common words, and in 16 example runs some stand in a free place by chance). Now up to 64 example runs are read, and the lower end of the exact interval of the share must hold (one mistake in 10,000). The second one showed a near copy of a fact on the failed runs of `judge`. Now the good and bad runs without the facts are asked first: if a difference of this size would pass there, then its absence counts, and it is not shown (the note says how many).
+**The measure of a release** (`a_release_hides_no_other_difference`). 400 runs, 200 in each group. One word in 40 to 109 runs of A and 3 to 24 of B. Next to it a release: a tag, an attribute, or a new prompt of 120 or 300 common words, in 181 to 200 runs of A and 0 to 100 of B. That is 336 cases for one seed (6 words, 7 releases, 4 kinds, 2 data sets). A case counts as hidden when the same word in the same runs is shown next to a release that tells nothing (in 100 runs of each group).
 
-**Checked again with the code after all fixes:** the 35 questions of F-W-1 have the same facts and the same counts as before, with one change (the third error of the failed runs is a word in 284 of 477, before an error line in 245 of 477). 720 random splits gave 0 facts (F-W-2).
+| Code | Seeds | Cases | The word is hidden | With `nothingElse: true` | Words of the prompt as facts |
+|---|---|---|---|---|---|
+| after the first review | 1 | 336 | 54 (measured against the word with no release) | 18 | 28 |
+| now | 5 | 1,680 | 0 | 0 | 0 |
 
-**Limits.** "Too few to tell" is judged at the usual rate of the set: a difference that is weaker among the runs without the fact than in all runs can be counted as "comes only together with a fact" and not shown. The answer says the number of them.
+With labels at random and a new prompt in every run of A, 0 of 120 answers had another fact (`random_groups_with_a_release_have_one_story`); without a release, 0 of 240.
+
+**Why two fixes were needed.** The first fix asked all runs with any shown fact as one group. A fact with a few runs of B then decided about another fact that has nothing to do with it. The rule now takes each shown fact by itself (D584).
+
+**Checked again on the real data sets:** the 35 questions of F149, and 720 random splits with 0 facts (F150). On the runs that really failed, two phrases inside the first one are gone: they were near copies of it.
+
+**Limits.**
+- A weak difference (a word in 78 and 24 of 200 runs) is at the edge of the bar with or without a release, and a larger number of other things in the runs can take it under the bar. The answer does not say that.
+- One in a hundred true differences can be called "only together with a fact" by mistake, as the rule says (D584). `notes` gives the number of these, never their names.

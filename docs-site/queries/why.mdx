@@ -3,11 +3,13 @@ title: "Why?"
 description: "Compare two groups of runs: the words, tool results and steps that the failed runs have and the good runs do not."
 ---
 
-Not in 0.1.0, it comes with the next release. `POST /v1/traces/why` compares two groups of runs (traces). Give the runs to explain as `a`. With no `b`, Magpie takes the other runs of the same time range that did not fail:
+From the next release. `POST /v1/traces/why` compares two groups of runs (traces). Give the runs to explain as `a`. With no `b`, Magpie takes the other runs of the same time range that did not fail:
 
 ```sh
-curl -s localhost:4318/v1/traces/why -d '{"a": {"hasError": true, "from": "24h"}}' | jq '.summary'
+curl localhost:4318/v1/traces/why -d '{"a": {"hasError": true, "from": "24h"}}'
 ```
+
+The answer starts with `summary`:
 
 ```json
 "One thing that the failed runs have and the good runs do not, from before the first failed step. The surest: a result of the tool \"lookup_order\" has the text \"paid_with: gift card\" (4 words) (113 of 150 failed runs, 7 of 450 good runs). How the failed runs fail: the first step that failed is \"issue_refund\", and an error has the text \"refund refused: no card on this payment\" (7 words) (150 of 150 failed runs, 0 of 450 good runs)."
@@ -86,10 +88,10 @@ When nothing separates the groups, `facts` is empty and the summary says so. Wit
 Give both groups. The tag is your question, so it is not in the answer. A new prompt is one fact, however long it is. A word that only some runs of the new release have is a fact of its own:
 
 ```sh
-curl -s localhost:4318/v1/traces/why -d '{
+curl localhost:4318/v1/traces/why -d '{
   "a": {"tag": "v2", "from": "7d"},
   "b": {"tag": "v1", "from": "14d"}
-}' | jq -r '.facts[].fact'
+}'
 ```
 
 A group takes the conditions of [trace search](/queries/traces), or `traceIds`. A run in both groups counts in `a` only.

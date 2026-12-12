@@ -17,7 +17,7 @@ Open `http://127.0.0.1:4318/`, the HTTP port (also with TLS). The viewer is read
 | the table | Newest first, 50 at a time ("Load 50 more"). Each trace: start, name, the first line of its input or output with the first match marked yellow, models, tokens, cost and duration (the bar is full at the slow 1 in 20). In 0.1.0, when only a deeper step matches, the row shows that first line with no mark. From the next release: the row then shows the first step that matches, by its name, with the words around the match. |
 | a trace | Name, id, start, duration, spans, failed spans, tokens, cost, first token, user, session and scores. The span tree with a bar per span on the trace's time axis (first 2,000 spans, a button loads more, arrow keys move the selection) and the search hits per span. |
 | the selected span | Model, duration, tokens, cost, "Copy JSON", "Open in new tab", and the tabs Messages (the input by role, the answer, the error), Raw (JSON), Attributes, and Events and Scores when it has them. "Find in this span" marks every hit (Enter, Shift+Enter). It reads the [search syntax](#search-syntax), so in 0.1.0 `refu` finds nothing: type `refu*` or `*efun*`. A text over 1,400 characters is folded ("Show all N words"). |
-| Why did it break? | Not in 0.1.0, it comes with the next release. The failed runs of a search against its good runs: what the failed runs had [before they failed](#why-did-it-break), and how they fail. |
+| Why did it break? | From the next release. The failed runs of a search against its good runs: what the failed runs had [before they failed](#why-did-it-break), and how they fail. |
 | Sessions | Newest first, by user and time. A session shows its totals, scores and traces. |
 | the store (top right) | Traces, spans and bytes on disk, from `GET /v1/storage`, every 15 s. |
 
@@ -29,7 +29,7 @@ In 0.1.0, press Enter to search. Each search is one step of Back. From the next 
 
 ## Why did it break?
 
-Not in 0.1.0, it comes with the next release. The button "Why did it break?" is on the trace list when the search has failed runs. The page asks [`POST /v1/traces/why`](/queries/why) for the failed runs of your search against the good runs of the same search and time range.
+From the next release. The button "Why did it break?" is on the trace list when the search has failed runs. The page asks [`POST /v1/traces/why`](/queries/why) for the failed runs of your search against the good runs of the same search and time range.
 
 | On the page | What it is |
 |---|---|
@@ -63,7 +63,7 @@ The engine decides which traces match. The browser places the yellow marks in th
 
 ## Routes it calls
 
-Only query routes: `/v1/traces/find`, `/v1/traces/stats`, `/v1/traces/why` and `/v1/traces/diff` (both not in 0.1.0), `/v1/aggregate` (the models), `/v1/search` (the spans that match in a trace), `/v1/traces/:id/spans`, `/v1/traces/:id/spans/:spanId`, `/v1/traces/:id/scores`, `/v1/sessions/find`, `/v1/sessions/:id`, `/v1/sessions/:id/scores`, `/v1/storage`. It never writes. The model column costs one sum of a trace's spans per row; the hits of the tree read at most 30 matching spans.
+Only query routes: `/v1/traces/find`, `/v1/traces/stats`, `/v1/traces/why` and `/v1/traces/diff` (both from the next release), `/v1/aggregate` (the models), `/v1/search` (the spans that match in a trace), `/v1/traces/:id/spans`, `/v1/traces/:id/spans/:spanId`, `/v1/traces/:id/scores`, `/v1/sessions/find`, `/v1/sessions/:id`, `/v1/sessions/:id/scores`, `/v1/storage`. It never writes. The model column costs one sum of a trace's spans per row; the hits of the tree read at most 30 matching spans.
 
 ## Security
 
