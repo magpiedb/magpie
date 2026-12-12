@@ -1253,21 +1253,17 @@ impl Teller<'_, '_> {
         Ok(c.parts.as_ref().is_some_and(|p| self.is_in(p, *field, mine::gram(&words[..*len as usize]))))
     }
 
-    /// When a set is only two things together, and one of them is always a fact that was chosen, and the other one is in
-    /// `single` (a difference by itself): that fact.
+    /// When a set is only two things together, and one of them is always a fact that was chosen, and the other one is a
+    /// part of it too or a difference by itself (`single`): that fact.
     fn alone(&mut self, s: &Set, single: &HashSet<&What>, chosen: &mut [Chosen]) -> Result<Option<usize>> {
         let mut fact = None;
         'pairs: for w in &s.whats {
             let What::Both(x, y) = w else { return Ok(None) };
-            for (told, other) in [(x, y), (y, x)] {
-                if !single.contains(&**other) {
-                    continue;
-                }
-                for (i, c) in chosen.iter_mut().enumerate() {
-                    if self.is_told(told, c)? && !self.is_told(other, c)? {
-                        fact.get_or_insert(i);
-                        continue 'pairs;
-                    }
+            for (i, c) in chosen.iter_mut().enumerate() {
+                let (a, b) = (self.is_told(x, c)?, self.is_told(y, c)?);
+                if a && (b || single.contains(&**y)) || b && single.contains(&**x) {
+                    fact.get_or_insert(i);
+                    continue 'pairs;
                 }
             }
             return Ok(None);
@@ -1292,7 +1288,8 @@ impl Teller<'_, '_> {
     ///
     /// And the runs with any of the facts are asked together as one `c`: an error word of two kinds of failure.
     ///
-    /// Two things together are no fact when one of them was chosen and the other one is a difference by itself.
+    /// Two things together are no fact when one of them is told by a fact that was chosen, and the other one is a difference
+    /// by itself or told by it too.
     ///
     /// A set that would be taken waits for a purer one in nearly the same runs of A (`purer`), and is asked again after it.
     fn choose(&mut self, mut sets: Vec<Set>, limit: usize) -> Result<(Vec<Chosen>, u64)> {
