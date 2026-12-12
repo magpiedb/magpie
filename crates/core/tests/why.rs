@@ -1055,10 +1055,10 @@ fn a_sign_inside_a_release_is_said() {
     let (mut new, mut with) = ([0, 0], [0, 0]);
     for (i, a) in a.iter().enumerate() {
         let g = usize::from(!a);
-        if new[g] < [150, 60][g] {
+        if new[g] < [180, 60][g] {
             new[g] += 1;
             runs.0[i].iter_mut().for_each(|s| s.tags.push("v2".into()));
-            if with[g] < [60, 8][g] {
+            if with[g] < [50, 4][g] {
                 with[g] += 1;
                 runs.put(&mut r, i, "snagglewort", true);
             }
