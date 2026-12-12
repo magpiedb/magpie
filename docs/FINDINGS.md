@@ -8774,22 +8774,29 @@ The tests count on a clock of the test (`testing::SINK_CLOCK`, `TestClock`): it 
 
 What is built (docs/DESIGN-UPGRADE.md B3, B12 gate L): the record `store.json` can name a generation (`"generation":N`), and the live files of the store are then in `gen-<N>/` of the store folder. Every path goes through `door::live`. No user can make a generation with gate L alone: the test switch does (`testing::GEN_LAYOUT`, `MAGPIE_TESTING_GEN_LAYOUT`: 1 puts every new store in generation 2 with a whole other store, the decoy, in the store folder; 2 the same with no decoy). `SCHEMA_VERSION` stays 14.
 
-Checked answers, not times (2026-12-11 and 12, one Mac, nothing timed):
+Checked answers, not times (2026-12-12, one Mac, nothing timed; the code of both gates after the rebase onto main `e7cb0e2e`, which has the log sink, the run diff and the Grafana plugin):
 
 | Run | Command | Result |
 |---|---|---|
-| Core suite, root layout | `cargo test --release -p magpiedb -- --test-threads=4` | 618 passed, 0 failed, 37 ignored |
-| Core suite, generation layout | the same with `MAGPIE_TESTING_GEN_LAYOUT=1` | 618 passed, 0 failed, 37 ignored |
-| Server suite, root layout, with MinIO | `MINIO_BIN=<binary> S3_TESTS=require cargo test --release -p magpie-server` | 379 passed, 0 failed, 3 ignored |
-| Server suite, generation layout, with MinIO | the same with `MAGPIE_TESTING_GEN_LAYOUT=1 --features magpiedb/test-gen-layout --target-dir target/test-feature-test-gen-layout` | 379 passed, 0 failed, 3 ignored |
-| Crash test, generation layout | `results/stress-crash-anu118-gen-os.json`, `-disk.json` | pass, 0 accepted writes lost |
-| Planted bugs | `results/planted-bugs-anu118.jsonl`, the rows of gate L (`results/anu118/plant.py L`) | 14 of 14 caught |
+| Core suite, root layout | `cargo test --release -p magpiedb -- --test-threads=4` | 694 passed, 0 failed, 39 ignored |
+| Core suite, generation layout | the same with `MAGPIE_TESTING_GEN_LAYOUT=1` | 694 passed, 0 failed, 39 ignored |
+| Server suite, root layout, with MinIO | `MINIO_BIN=<binary> S3_TESTS=require cargo test --release -p magpie-server` | 423 passed, 0 failed, 3 ignored (the second run; in the first, one test of `tests/disk_full.rs` failed, below) |
+| Server suite, generation layout, with MinIO | the same with `MAGPIE_TESTING_GEN_LAYOUT=1 --features magpiedb/test-gen-layout --target-dir target/test-feature-test-gen-layout` | 423 passed, 0 failed, 3 ignored |
+| Crash test, generation layout, 20 kills each | `results/stress-crash-anu118-gen-os.json`, `-gen-disk.json`, `-gen-sink-os.json` (`crash --sink`) | pass; 0 of 697, 332 and 419 accepted writes lost; with the sink 20 of 20 restores from the backup and the copy equal the store |
+| Node suite | `(cd bindings/node && npm ci && npm run build && npm test)` | 308 passed, 0 failed |
+| Python suite | the command of the root `AGENTS.md` | 29 tests, OK |
+| The dev benchmark, for its answers only | `bench/magpie/run.sh dev zstd9-b1048576`, and `... live` (with `RESULTS=<a scratch folder>`: no result file) | exit 0 both; 22 and 12 checks `ok=true`, none false |
+| Planted bugs | `results/planted-bugs-anu118.jsonl`, the rows of gate L (`results/anu118/plant.py L`, run before the rebase) | 14 of 14 caught |
 
-(The counts are of the code with gate R in it: the same suites, run after both gates.)
+Before the rebase the server suite had 405 tests; a count of 379 in a report was wrong (the count script did not read the result line of `tests/s3.rs`, which has no "ignored" part: 26 tests). The names of both runs were compared: the same 408 lines, none lost.
+
+Two tests of main failed once and passed when run again, both with no code of the upgrade in them: `a_server_killed_after_its_writer_failed_and_killed_again_while_it_recovers_loses_no_accepted_span` (`crates/server/tests/disk_full.rs`: a 503 where it wants a 200, in the full run under load; then 3 of 3 alone and in the second full run) and `the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds` (`crates/core/tests/log_sink.rs`: the open gave the sink its 4 records in two calls, the test wants one; once, then 6 of 6 alone and in every later run). Not fixed here: OPEN.
+
+The tests that main added for the log sink read the write log of a store in its store folder. They now find it through `testing::live` (`tests/log_sink.rs`, the sink code of `tests/model.rs`, `magpie-stress crash --sink`), so they pass in both layouts. The decoy check lets a folder with a dot at the start of its name through (`.log-copy` and `.base` of `crash --sink`).
 
 One false alarm of the test switch, fixed: the decoy check took `s3-writer.json.tmp` (the temporary file of the S3 writer's note, which is in the store folder by design) as a new file of the old store when a close fell in the moment of its write. It failed one S3 test once, in the last run of the planted bugs on the unchanged code (`a_reader_that_refreshes_too_slowly_does_not_start`). The check now lets that name through; the S3 list then passed in the generation layout (26 of 26, in the server suite above).
 
-**Limits.** The time of one open and of 1,000 small stores opened in a row against `main` (gate L, "Measured"): not measured (a timed run; the owner runs it in a quiet window). macOS only. The Node and the Python suites were not run in the generation layout.
+**Limits.** The time of one open and of 1,000 small stores opened in a row against `main` (gate L, "Measured"): not measured (a timed run; the owner runs it in a quiet window). macOS only. The Node and the Python suites were not run in the generation layout. The planted bugs of gate L were not run again after the rebase (its code did not change but for two lines of the test switch).
 
 ## F-NEW-2. The upgrade in place, gate R (ANU-118): the rebuild of a store to the same format, with finalize and undo
 
@@ -8799,25 +8806,33 @@ Checked answers, not times (one Mac, nothing timed):
 
 | What | Where | Result |
 |---|---|---|
-| The tests of the rebuild | `cargo test --release -p magpiedb --test upgrade -- --test-threads=4` | 21 passed, 0 failed; the same with `MAGPIE_TESTING_GEN_LAYOUT=1` and `=2` |
+| The tests of the rebuild | `cargo test --release -p magpiedb --test upgrade -- --test-threads=4` | 25 passed, 0 failed; the same with `MAGPIE_TESTING_GEN_LAYOUT=1` and `=2` |
 | `Store::replay` carries a span and a score as they are | `cargo test --release -p magpiedb --lib -- replay_carries` | 1 passed |
 | A real small volume (APFS image) | `cargo test --release -p magpiedb --test disk_space -- --test-threads=2 upgrade a_disk_that_fills_in_the_build` | 2 passed |
-| The model test with the new operation (a rebuild of the whole store after a commit, an undo and a second rebuild, a rebuild of a crash copy) | `cargo test --release -p magpiedb --test model -- --test-threads=4` | 22 passed, 0 failed. Each of the seven kinds of case has a floor of 12 rebuilds in its test, or the test fails |
-| A kill after each of the 14 steps, of the 3 steps of finalize and of the 5 of undo | `a_kill_at_every_step_leaves_a_store_that_opens`, `a_kill_in_finalize_and_in_undo` (in the 21) | after every kill the store opens with every answer, and the next call finishes |
-| The crash test with a rebuild after each kill | `results/stress-upgrade-crash-anu118-os.json`, `-disk.json`, `-pieces-os.json` (`magpie-stress upgrade-crash --n 20`) | pass; 0 of 1,041, 728 and 900 accepted writes lost; rebuilds ended 12, 11, 9; killed 8, 9, 11 |
-| Planted bugs | `results/planted-bugs-anu118.jsonl`, the rows of gate R (`results/anu118/plant.py R`) | 43 of 43 caught |
+| The model test with the new operation (a rebuild of the whole store after a commit, with the log sink of the case, an undo and a second rebuild, a rebuild of a crash copy) | in the core suite above (`--test model`) | passed in both layouts. Each of the seven kinds of case has a floor of 12 rebuilds in its test, or the test fails |
+| A kill after each of the 14 steps, of the 3 steps of finalize and of the 5 of undo | `a_kill_at_every_step_leaves_a_store_that_opens`, `a_kill_in_finalize_and_in_undo` (in the 25) | after every kill the store opens with every answer, and the next call finishes |
+| The crash test with a rebuild after each kill | `results/stress-upgrade-crash-anu118-os.json`, `-disk.json`, `-pieces-os.json`, `-sink-os.json` (`magpie-stress upgrade-crash --n 20`, also `--pieces`, `--sink`) | pass; 0 of 382, 332, 443 and 329 accepted writes lost; rebuilds ended 3, 4, 3, 4; killed 17, 16, 17, 16; with the sink 20 of 20 restores equal the store |
+| Planted bugs | `results/planted-bugs-anu118.jsonl`, the rows of gate R (`results/anu118/plant.py R`) | 46 of 46 caught (43 before the rebase; after it the three of the new code, and bug 18 again on its new code) |
 
 The planted bugs found three holes in the tests first (in the file: rows 5, 23 and 31 of the first run are "not caught"): a store that stopped in a drop or a delete got a lower commit number and its drop was applied a second time from the log (the same answers); a finalize that did not remove `meta.json` of the old copy first; an upgrade call on a generation folder took a writer lock there. Each got an assertion, and the second run of the file catches all three.
 
 Not planted, with the reason: "the walk reads a text with `get_first`", "the walk carries dead documents", "the costs go through a float". The walk has no read code of its own: it is the read path of `Export` (`Export::spans_of`, `scores_of`), and the tests of the export are its tests. "The record is renamed before the generation folder is flushed": the order of the steps is asserted by name and by the list of flushes (`publish_flushes_in_order`); the bug "publish does not flush the generation folder" is planted in its place.
 
+**The log sink (ANU-122), after the rebase onto `e7cb0e2e`.** Two defects, each seen to fail first:
+- A rebuild with a sink in its options failed at the step `build` (the build store got the sink of the caller; a sink needs a write log, and the build store has none). `a_rebuild_gives_the_sink_the_records_that_it_lacks` failed with "the log sink (Options::log_sink) holds the records up to 16, and the write log of this store no longer has record 17", and `an_undo_after_writes_that_the_sink_kept_leaves_a_copy_that_is_ahead` with "a store with a log sink takes no record number without a record". Now the build store has no sink, and the open that applies the tail has the sink of the caller.
+- A rebuild that failed and then could not remove its generation folder gave the error of the clean-up in place of the cause (`a_cleanup_that_fails_does_not_hide_the_cause`: the error was only "this folder of an upgrade that failed cannot be removed"). Now the cause comes first and the clean-up error after it ("ALSO: ...").
+
+What the three sink tests of `tests/upgrade.rs` prove, on a store that stopped while `keep` waited for a record that a commit holds (its log file stays for the sink): a rebuild with the sink gives the sink every record that it lacks, and the copy is then the copy of a normal open of the same store, byte for byte; after a finalize the store opens with the sink and goes on with no gap. A rebuild WITHOUT the sink is an open without the sink: the new generation does not keep that log file, the next open with the sink is refused ("the write log no longer has record ...") and changes nothing, and an `undo` before the finalize puts the file back (the open with the sink then gives it the record). After an `undo` that loses writes which the sink kept, the copy is ahead and the open with the sink is refused and names the restore from the copy. The model test rebuilds with the sink of its case, and `magpie-stress upgrade-crash --sink` kills rebuilds with a sink (`results/stress-upgrade-crash-anu118-sink-os.json`).
+
 **Limits.**
-- No time, no size on a big store and no memory number: not measured (gate M). The source check reads every file whole (`Index::validate_checksum`): its memory on a big store is not measured.
+- No time, no size on a big store and no memory number: not measured (gate M).
+- A rebuild with no sink on a store that has a sink loses nothing of the store, but the copy of the sink gets a gap that only a new backup and a new copy mend (after a finalize). The rebuild cannot know that a store has a sink: nothing in the store folder says so. The source check reads every file whole (`Index::validate_checksum`): its memory on a big store is not measured.
 - A kill is `abort` of the process. A power cut (what the drive holds after a loss of power) is not tested; the flush order is asserted, not its effect on a drive.
 - A store that stopped in a plain commit: the trace count of the new generation is not compared with the source (the source holds summaries of the commit that is taken back). Its spans and scores are compared.
-- A read-only store that was open over the upgrade: it answers from the old files until the finalize; after the finalize its next refresh fails with "the store moved to another generation: open it again" (`a_reader_of_the_source_answers_until_finalize`). A reader of an OLDER build (0.1.0) over an upgrade is gate N.
+- A read-only store that was open over the upgrade answers the state BEFORE the upgrade, with no error, for as long as it lives, also after a finalize (it holds its files open): it looks for a new commit only in the folder that it opened, and that folder does not change again. Only an explicit `Store::refresh()` fails with "the store moved to another generation: open it again" (`a_reader_fails_loudly_when_the_generation_changes`, `a_reader_of_the_source_answers_until_finalize`). Found by the review of gate R; a MUST of gate C (docs/DESIGN-UPGRADE.md B12, gate C). A reader of an OLDER build (0.1.0) over an upgrade is gate N.
+- A generation folder of a rebuild that was killed stays until the next writer open of a build that knows generations. It holds a full copy of the text. A build of 0.1.0 opens the store (the record names the old files) and does not know the folder: its purge leaves that text on the disk. A MUST of gate C (the same place).
 - One old copy at most: a second upgrade is refused until the first is finalized or undone.
-- The upgrade crash test has small stores: 1 kill of 28 fell after the record named the new generation. The kill at every step is the test above, not that run.
+- The upgrade crash test has small stores: in the four runs above no kill of 66 fell after the record named the new generation (before the rebase: 1 of 28), and on a busy machine few rebuilds end before their kill. The kill at every step is the test above, not that run.
 - A store with no write log AND pieces (a spool file) has no rebuild test of its own.
 - Not built in this gate (moved to gate C with the command): the old copy in `Store::health` and the daily log line of the server. `Store::old_copy()` gives the bytes and the time.
-- macOS only. Node and Python: only the type of the new field `oldCopyBytesRemoved` of the purge answer was added; their suites were not run.
+- macOS only. Node and Python: only the type of the new field `oldCopyBytesRemoved` of the purge answer was added; their suites pass (F-NEW-1).

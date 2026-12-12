@@ -476,6 +476,20 @@ fn remove_build(gen: &Path) -> Result<()> {
     }
 }
 
+/// `first` with the words of a second error after it. The kind of an `Io` error stays (a full disk stays
+/// `StorageFull`); another error becomes an `Io` error with its words.
+fn also(first: Error, second: &Error) -> Error {
+    let kind = match &first {
+        Error::Io(e) => e.kind(),
+        _ => std::io::ErrorKind::Other,
+    };
+    let words = match &first {
+        Error::Io(e) => e.to_string(),
+        other => other.to_string(),
+    };
+    Error::Io(std::io::Error::new(kind, format!("{words}. ALSO: {second}")))
+}
+
 /// The rebuild of the store in `root` to the format of this build, into the next generation folder: states 1 to 6
 /// of B4. `opts`: the options of the store (the doc store settings, `min_free_bytes`, the durability of the open
 /// that applies the tail). The mask, the price table, the retention and the commit timer of `opts` are not used:
@@ -502,7 +516,7 @@ pub(crate) fn rebuild(root: &Path, opts: &Options) -> Result<UpgradeReport> {
     let (source, tail, source_bytes) = steps.run("inspect", || {
         let source = Source::open(&live)?;
         // The whole tail, read as an open reads it: a whole record that cannot be read stops the upgrade here.
-        let tail = wal::tail(&live, source.base_seq())?;
+        let tail = wal::tail(&live, source.base_seq(), opts.strict_log)?;
         let source_bytes = source.bytes(&live)?;
         room(root, source_bytes, tail.bytes, opts.min_free_bytes)?;
         source.checksums(&what)?;
@@ -563,8 +577,11 @@ pub(crate) fn rebuild(root: &Path, opts: &Options) -> Result<UpgradeReport> {
         Ok(state) => state,
         Err(e) => {
             let _ = fs::remove_file(root.join(door::RECORD_TMP_NAME));
-            remove_build(&gen)?;
-            return Err(e);
+            // The cause stays the error of the call: a clean-up that fails too is added to it, never in its place.
+            return Err(match remove_build(&gen) {
+                Ok(()) => e,
+                Err(clean) => also(e, &clean),
+            });
         }
     };
     // Publish, steps 5 to 7. An error here is reported and nothing is removed: both generations are whole, and
@@ -590,6 +607,11 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options) -> Result<Sum
         retention: None,
         prices: None,
         mask: None,
+        // No log sink (ANU-122) and no strict log: the build store has no write log, and what it writes are not
+        // new records. The sink of the caller is the sink of the open that applies the tail (`recover`): that
+        // open gives it every record of the copied log files that it lacks, as every open of the store does.
+        log_sink: None,
+        strict_log: false,
         // The new store has pieces when the SOURCE has them, whatever the caller says: an upgrade does not change
         // what a store is.
         pieces: source.next_piece > 0,

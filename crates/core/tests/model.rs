@@ -3885,12 +3885,14 @@ impl CopySink {
 
     /// The sink's files, written into the `wal/` of a store folder in place of what it has there.
     fn put_log(&self, store: &Path) {
-        for e in std::fs::read_dir(store.join("wal")).unwrap().flatten() {
+        // The log of a store is in its live folder: the store folder, or the generation that its record names.
+        let wal = testing::live(store).join("wal");
+        for e in std::fs::read_dir(&wal).unwrap().flatten() {
             std::fs::remove_file(e.path()).unwrap();
         }
         for e in std::fs::read_dir(&self.dir.0).unwrap().flatten() {
             if e.path().extension().is_some_and(|x| x == "log") {
-                std::fs::copy(e.path(), store.join("wal").join(e.file_name())).unwrap();
+                std::fs::copy(e.path(), wal.join(e.file_name())).unwrap();
             }
         }
     }
@@ -4158,7 +4160,7 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
     if let Some(sink) = sink {
         sink.check(ctx);
         let kept = sink.records();
-        for (seq, bytes) in sink_records_of(&copy.0.join("wal")) {
+        for (seq, bytes) in sink_records_of(&testing::live(&copy.0).join("wal")) {
             assert_eq!(kept.get(&seq), Some(&bytes), "{ctx}: record {seq} of the log file is not the bytes that the log sink got");
             SINK_COUNTS[2].fetch_add(1, Ordering::Relaxed);
         }
@@ -4174,7 +4176,7 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
         // opens the normal way with it; then a restore from the crash copy's commit and that copy alone (the disk of
         // the store lost) must hold every accepted write. Before the fix the open applied those records and the copy
         // never got them.
-        let local = sink_records_of(&copy.0.join("wal"));
+        let local = sink_records_of(&testing::live(&copy.0).join("wal"));
         if let Some(&(first_local, _)) = local.first() {
             let lag = CopySink::new("lag", Duration::ZERO);
             lag.fill(&kept.range(..first_local).map(|(q, b)| (*q, b.clone())).collect::<Vec<_>>());
@@ -4517,20 +4519,22 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             n @ (2 | 3) if control.is_none() => {
                 log!("REBUILD of the whole store");
                 st.close().unwrap();
-                whole_rebuild(&ctx(c, "rebuild"), &dir.0, &reopen);
+                // With the log sink of the case (ANU-122), as every open of this store: the rebuild gives the sink
+                // the records that it lacks, and the opens after it find a copy with no gap.
+                whole_rebuild(&ctx(c, "rebuild"), &dir.0, &sinked(reopen.clone()));
                 if n == 3 {
                     let ro = Store::open(&dir.0, Options { read_only: true, ..opts.clone() }).unwrap();
                     verify(&ctx(c, "rebuilt (read-only, before the undo)"), &ro, &m.vis, &g.tids, &[]);
                     drop(ro);
                     let report = upgrade::undo(&dir.0, false).unwrap_or_else(|e| panic!("{}: {e}", ctx(c, "the undo of a rebuild failed")));
                     assert_eq!(report.writes_lost, 0, "{}", ctx(c, "undo"));
-                    let back = Store::open(&dir.0, reopen.clone()).unwrap();
+                    let back = Store::open(&dir.0, sinked(reopen.clone())).unwrap();
                     verify(&ctx(c, "after the undo of a rebuild"), &back, &m.vis, &g.tids, &qs);
                     back.close().unwrap();
-                    whole_rebuild(&ctx(c, "rebuild after an undo"), &dir.0, &reopen);
+                    whole_rebuild(&ctx(c, "rebuild after an undo"), &dir.0, &sinked(reopen.clone()));
                 }
                 count_whole_rebuild((n - 2) as usize);
-                st = Store::open(&dir.0, Options { pieces: cfg.cut || reopen.pieces, ..reopen.clone() }).unwrap();
+                st = Store::open(&dir.0, sinked(Options { pieces: cfg.cut || reopen.pieces, ..reopen.clone() })).unwrap();
                 verify(&ctx(c, "after a rebuild of the whole store"), &st, &m.vis, &g.tids, &qs);
             }
             1 => {

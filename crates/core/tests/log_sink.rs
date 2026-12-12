@@ -36,7 +36,7 @@ impl Drop for Dir {
 
 /// The records of the log files of a store folder (`wal/`, in name order): (number, bytes), as the files hold them.
 fn log_records(store: &Path) -> Vec<(u64, Vec<u8>)> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(store.join("wal")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(testing::live(&store).join("wal")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
     files.sort();
     files.iter().flat_map(|f| split(&std::fs::read(f).unwrap())).collect()
 }
@@ -474,6 +474,9 @@ impl LogSink for Panics {
 
 /// A copy of a quiet store folder (no commit runs, nothing merges): every file but the locks, the commits last.
 fn copy_store(from: &Path, to: &Path) {
+    // The files of a store are in its live folder (the store folder, or the generation that its record names,
+    // ANU-118): the copy has the same layout.
+    let (from, to) = (&testing::live(from), &testing::copy_layout(from, to).unwrap());
     for sub in ["", "wal", "traces"] {
         std::fs::create_dir_all(to.join(sub)).unwrap();
         for e in std::fs::read_dir(from.join(sub)).unwrap().flatten() {
@@ -629,13 +632,13 @@ fn a_store_made_from_the_bytes_of_the_sink_holds_the_accepted_writes() -> Result
     assert!(want.len() > 3, "the test is wrong: {} traces", want.len());
     st.close()?;
     Store::open(&b, Options { durability: Durability::Os, ..Default::default() })?.close()?;
-    for e in std::fs::read_dir(b.join("wal"))?.flatten() {
+    for e in std::fs::read_dir(testing::live(&b).join("wal"))?.flatten() {
         std::fs::remove_file(e.path())?;
     }
     let mut n = 0;
     for e in std::fs::read_dir(&copy)?.flatten() {
         if e.path().extension().is_some_and(|x| x == "log") {
-            std::fs::copy(e.path(), b.join("wal").join(e.file_name()))?;
+            std::fs::copy(e.path(), testing::live(&b).join("wal").join(e.file_name()))?;
             n += 1;
         }
     }
@@ -672,7 +675,7 @@ fn strict_case(dir: &Dir) -> Result<(PathBuf, BTreeMap<u64, Vec<u8>>)> {
 fn with_files(dir: &Dir, base: &Path, tag: &str, recs: &BTreeMap<u64, Vec<u8>>, files: &[(u64, Vec<u64>)], damage: impl Fn(&mut Vec<u8>)) -> PathBuf {
     let to = dir.join(tag);
     copy_store(base, &to);
-    for e in std::fs::read_dir(to.join("wal")).unwrap().flatten() {
+    for e in std::fs::read_dir(testing::live(&to).join("wal")).unwrap().flatten() {
         std::fs::remove_file(e.path()).unwrap();
     }
     for (i, (name, seqs)) in files.iter().enumerate() {
@@ -680,7 +683,7 @@ fn with_files(dir: &Dir, base: &Path, tag: &str, recs: &BTreeMap<u64, Vec<u8>>, 
         if i + 1 == files.len() {
             damage(&mut bytes);
         }
-        std::fs::write(to.join("wal").join(format!("{name:020}.log")), bytes).unwrap();
+        std::fs::write(testing::live(&to).join("wal").join(format!("{name:020}.log")), bytes).unwrap();
     }
     to
 }
@@ -694,7 +697,7 @@ fn renumbered(recs: &BTreeMap<u64, Vec<u8>>, q: u64) -> Vec<u8> {
 }
 
 fn files_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    std::fs::read_dir(dir.join("wal")).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap())).collect()
+    std::fs::read_dir(testing::live(&dir).join("wal")).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap())).collect()
 }
 
 /// `Options::strict_log`: above the commit, a missing record, a step back, a jump forward, a cut record and a bad
@@ -809,12 +812,12 @@ fn restores_hold(dir: &Dir, base: &Path, copy: &Path, want: &[(String, Vec<Span>
     for strict in [true, false] {
         let to = dir.join(&format!("restore-{strict}"));
         copy_store(base, &to);
-        for e in std::fs::read_dir(to.join("wal")).unwrap().flatten() {
+        for e in std::fs::read_dir(testing::live(&to).join("wal")).unwrap().flatten() {
             std::fs::remove_file(e.path()).unwrap();
         }
         for e in std::fs::read_dir(copy).unwrap().flatten() {
             if e.path().extension().is_some_and(|x| x == "log") {
-                std::fs::copy(e.path(), to.join("wal").join(e.file_name())).unwrap();
+                std::fs::copy(e.path(), testing::live(&to).join("wal").join(e.file_name())).unwrap();
             }
         }
         match Store::open(&to, Options { durability: Durability::Os, strict_log: strict, ..Default::default() }) {

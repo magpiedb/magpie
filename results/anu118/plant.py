@@ -88,7 +88,7 @@ BUGS = {"L": [
     ("publish does not flush the store folder after the rename", [(UP, 'steps.run("publish-flush-store-folder-again", || flush(root))?;\n    report.generation', 'steps.run("publish-flush-store-folder-again", || Ok(()))?;\n    report.generation')], R),
     ("the temporary record of publish is not flushed",
      [(UP, "            file.write_all(&door::record_of(Some(from_gen + 1)))?;\n            flushed(&file, &root.join(door::RECORD_TMP_NAME))", "            file.write_all(&door::record_of(Some(from_gen + 1)))?;\n            Ok(())")], R),
-    ("a rebuild that fails leaves its generation folder", [(UP, "            remove_build(&gen)?;\n            return Err(e);", "            return Err(e);")], R + ["upgrade_disk"]),
+    ("a rebuild that fails leaves its generation folder", [(UP, "            return Err(match remove_build(&gen) {\n                Ok(()) => e,\n                Err(clean) => also(e, &clean),\n            });", "            return Err(e);")], R + ["upgrade_disk"]),
     ("the room check never refuses", [(UP, "    if free < need {", "    if free < need && need == 0 {")], R + ["upgrade_disk"]),
     ("the room check reads the volume of the temporary folder of the system", [(UP, "crate::space::volume(root) else { return Ok(()) };", "crate::space::volume(&std::env::temp_dir()) else { return Ok(()) };")], ["upgrade_disk"]),
     ("the checksums of the source are not looked at", [(UP, "        source.checksums(&what)?;\n        Ok((source, tail, source_bytes))", "        Ok((source, tail, source_bytes))")], R),
@@ -120,6 +120,11 @@ BUGS = {"L": [
     ("publish removes `meta.json` of the old store",
      [(UP, 'steps.run("publish-flush-store-folder-again", || flush(root))?;\n    report.generation', 'steps.run("publish-flush-store-folder-again", || flush(root))?;\n    let _ = fs::remove_file(live.join("meta.json"));\n    report.generation')], R),
     ("the build store is opened as a store of its own (`Store::open` on the generation folder)", [(UP, "Store::open_in(root, gen, build, Some(source.base_seq()))?;", "Store::open(gen, build)?;")], R),
+    # After the rebase onto the log sink (ANU-122).
+    ("the build store gets the log sink of the caller", [(UP, "        log_sink: None,\n        strict_log: false,\n", "")], R),
+    ("the open that applies the tail has no log sink (the copy of the sink gets a gap)",
+     [(UP, "mask: None, prices: None, pieces: source.next_piece > 0, ..opts.clone() };\n            Store::open_in(root, &gen, opts, None)?.close()", "mask: None, prices: None, log_sink: None, pieces: source.next_piece > 0, ..opts.clone() };\n            Store::open_in(root, &gen, opts, None)?.close()")], R),
+    ("a clean-up that fails hides the cause of the failed rebuild", [(UP, "                Err(clean) => also(e, &clean),", "                Err(clean) => clean,")], R),
 ]}[gate]
 
 

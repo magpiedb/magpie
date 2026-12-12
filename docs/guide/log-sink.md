@@ -69,6 +69,10 @@ The open checks the answer of `start` against its write log before it changes an
 
 `purge_deleted` commits first, so the write log holds nothing deleted from before the call. With a sink, one log file can stay longer: a file whose later records the sink has not kept yet stays until the sink has them, at the next commit or `close`. If that file holds a span that was deleted, its text stays on the store's disk until then. After a purge for privacy, wait for the writes in flight, then `commit` or `close`. Your copy holds the deleted record too: it is a copy of the write log, so delete or replace old copy files by your own rule.
 
+## An upgrade in place and the sink
+
+Not in 0.1.0, and not a public call yet (ANU-118). A later build can rebuild a store in place for a new file format. The rebuild copies the write log into the new files and opens them once. Give that call the same `Options` as your normal open, with your sink: its open gives the sink every record that the copy lacks, as every open does, and the copy has no gap. A rebuild without the sink is an open without the sink (below, "The copy has a gap"): the next open with the sink is refused and says so. Before the old files are removed (`finalize`), an `undo` puts the store back with its log, and an open with the sink then gives it the records. An `undo` after new writes loses them in the store; the copy has them, so the copy is ahead, and the open says to restore from the copy.
+
 ## What a write waits for
 
 These calls return success only after `keep` returned `Ok` for their record, with `Durability::Os` and with `Durability::Disk`: `write`, `upsert`, `write_scores`, `delete_trace`, `delete_traces` and `drop_before` (the deletes and the drop: after their commit and after `keep`). The drop of the retention timer (`Options::retention`) goes to the sink in its place too, but no caller waits for it.

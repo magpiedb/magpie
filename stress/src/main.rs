@@ -244,6 +244,12 @@ fn sink() -> bool {
     *SINK.get_or_init(|| std::env::args().any(|a| a == "--sink"))
 }
 
+/// The folder of the write log of a store: in its store folder, or in the generation that its record names (a store
+/// after an upgrade in place, ANU-118).
+fn wal_of(store: &Path) -> PathBuf {
+    magpiedb::internals::live_folder(store).unwrap_or_else(|_| store.to_path_buf()).join("wal")
+}
+
 /// The folder of the copy of the log of `crash --sink`.
 fn sink_dir(store: &Path) -> PathBuf {
     store.join(".log-copy")
@@ -273,12 +279,13 @@ fn restore_from_copy(dir: &Path) -> R<Store> {
     let to = dir.join(".restore");
     let _ = fs::remove_dir_all(&to);
     copy_store_folder(&dir.join(".base"), &to)?;
-    for e in fs::read_dir(to.join("wal"))?.flatten() {
+    let wal = wal_of(&to);
+    for e in fs::read_dir(&wal)?.flatten() {
         fs::remove_file(e.path())?;
     }
     for e in fs::read_dir(sink_dir(dir))?.flatten() {
         if e.path().extension().is_some_and(|x| x == "log") {
-            fs::copy(e.path(), to.join("wal").join(e.file_name()))?;
+            fs::copy(e.path(), wal.join(e.file_name()))?;
         }
     }
     Ok(Store::open(&to, Options { strict_log: true, ..base_opts() })?)
@@ -1615,7 +1622,7 @@ fn crash(a: &[String]) -> R<()> {
             // record whose call returned; the store's log can have one more, and none that a commit removed).
             let copy: std::collections::BTreeMap<u64, Vec<u8>> = log_records_of(&sink_dir(&dir)).into_iter().collect();
             let mut lacked = false;
-            for (seq, bytes) in log_records_of(&dir.join("wal")) {
+            for (seq, bytes) in log_records_of(&wal_of(&dir)) {
                 match copy.get(&seq) {
                     Some(b) if *b == bytes => sunk[0] += 1,
                     Some(_) => fails.push(format!("iter {i}: record {seq} of the log is not the bytes of the copy of the log sink")),
@@ -1627,14 +1634,15 @@ fn crash(a: &[String]) -> R<()> {
         if sink() && !normal_reopen {
             // The copy in place of the store's log: the local records that the copy does not have were never
             // acknowledged, and they go.
-            for e in fs::read_dir(dir.join("wal"))?.flatten() {
+            let wal = wal_of(&dir);
+            for e in fs::read_dir(&wal)?.flatten() {
                 if e.path().extension().is_some_and(|x| x == "log") {
                     fs::remove_file(e.path())?;
                 }
             }
             for e in fs::read_dir(sink_dir(&dir))?.flatten() {
                 if e.path().extension().is_some_and(|x| x == "log") {
-                    fs::copy(e.path(), dir.join("wal").join(e.file_name()))?;
+                    fs::copy(e.path(), wal.join(e.file_name()))?;
                     sunk[1] += 1;
                 }
             }
@@ -1860,7 +1868,9 @@ fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
 /// The child of `upgrade-crash`: the old copy of an earlier rebuild goes, then the whole store is rebuilt in place.
 fn child_upgrade(a: &[String]) -> R<()> {
     magpiedb::upgrade::finalize(&a[2])?;
-    magpiedb::upgrade::rebuild_same(&a[2], &base_opts())?;
+    // With `--sink`: the sink of the store, on the same copy. The rebuild gives it the records that it lacks.
+    let log_sink = sink().then(|| std::sync::Arc::new(DirSink { dir: sink_dir(Path::new(&a[2])), next: Mutex::new(0), slow: Duration::ZERO }) as std::sync::Arc<dyn LogSink>);
+    magpiedb::upgrade::rebuild_same(&a[2], &Options { log_sink, ..base_opts() })?;
     Ok(())
 }
 
@@ -3865,7 +3875,7 @@ fn main() {
         testing::ABORT_IN_REBUILD[place].store(n, Relaxed);
     }
     if sink() {
-        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash")), "--sink is for `crash` only");
+        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "upgrade-crash" | "child-crash" | "child-upgrade")), "--sink is for `crash` and `upgrade-crash` only");
     }
     if has(&a, "--writer-bytes") {
         // Gate 6, row F4 (G6-D26): the hidden W of the writer (`testing::WRITER_BYTES`), never a user option.

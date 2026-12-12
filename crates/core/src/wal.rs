@@ -630,7 +630,7 @@ pub(crate) struct Tail {
     pub deletes_by_filter: u64,
 }
 
-pub(crate) fn tail(store_dir: &Path, committed_seq: u64) -> Result<Tail> {
+pub(crate) fn tail(store_dir: &Path, committed_seq: u64, strict: bool) -> Result<Tail> {
     refuse_damaged(store_dir)?;
     refuse_other_forms(store_dir)?;
     let dir = store_dir.join("wal");
@@ -644,7 +644,7 @@ pub(crate) fn tail(store_dir: &Path, committed_seq: u64) -> Result<Tail> {
     for f in &files {
         bytes += fs::metadata(f)?.len();
     }
-    let (replay, _) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false))??;
+    let (replay, _, _) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false, strict))??;
     let deletes_by_filter = replay.iter().filter(|r| matches!(r.op, Op::Delete(DeleteTraces::Filter(_)))).count() as u64;
     Ok(Tail { files, bytes, records: replay.len() as u64, deletes_by_filter })
 }

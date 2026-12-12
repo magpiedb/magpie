@@ -1842,8 +1842,10 @@ pub mod testing {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let key = if sub.is_empty() { name.clone() } else { format!("{sub}/{name}") };
                 if !e.file_type()?.is_file() {
-                    // The folders of the decoy and of the generations; any other folder is new.
-                    if !(sub.is_empty() && (["traces", "wal", "spool"].contains(&name.as_str()) || crate::door::gen_number(&name).is_some())) {
+                    // The folders of the decoy and of the generations, and a folder with a dot at the start of its
+                    // name (never a folder of a store: a tool's own, as `.log-copy` of `magpie-stress crash --sink`);
+                    // any other folder is new.
+                    if !(sub.is_empty() && (name.starts_with('.') || ["traces", "wal", "spool"].contains(&name.as_str()) || crate::door::gen_number(&name).is_some())) {
                         changes.push(format!("{key}: a new folder"));
                     }
                     continue;
@@ -4662,7 +4664,7 @@ impl Store {
         // A log sink needs a log: with `Durability::None` scores, deletes and drops make no record but take a number,
         // and spans make none (or one of the spool), so the copy would have gaps. Refused before anything is made.
         if opts.log_sink.is_some() && !opts.read_only && opts.durability == Durability::None {
-            return Err(Error::InvalidQuery(format!("{}: a log sink (Options::log_sink) needs a write log: Durability::None has none", path.display())));
+            return Err(Error::InvalidQuery(format!("{}: a log sink (Options::log_sink) needs a write log: Durability::None has none", root.display())));
         }
         if opts.read_only {
             // The door first (door.rs): the mark of a download, the record, both payloads, the names of the log.

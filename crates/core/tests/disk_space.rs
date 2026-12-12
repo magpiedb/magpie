@@ -812,15 +812,17 @@ mod real_disk {
         let o = Options { min_free_bytes: Some(MIB), durability: Durability::Disk, ..Default::default() };
         let dir = disk.mnt.join("store");
         let st = Store::open(&dir, o.clone())?;
-        // The store takes spans until it refuses one for room: then no second copy of it has room there.
+        // The store grows until two more copies of it have no room on the volume (far from a full volume: the
+        // writes and the commits of the store itself have room).
         let mut taken = 0;
         for i in 1..=400 {
-            if st.write(vec![big(i, 256 << 10)]).is_err() {
-                break;
-            }
+            st.write(vec![big(i, 256 << 10)])?;
             taken = i;
             if i % 4 == 0 {
                 st.commit()?;
+                if 2 * st.disk_bytes()? > disk.free() {
+                    break;
+                }
             }
         }
         assert!((8..400).contains(&taken), "the store took {taken} spans");

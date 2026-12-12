@@ -361,6 +361,24 @@ fn upgrade_child() -> Result<()> {
     let dir = Path::new(dir);
     match job {
         // A store that stops between the two commits of a commit.
+        // A store with a log sink that stops while `keep` waits for a record that a commit holds: its log file
+        // stays for the sink (ANU-122). `arg`: the folder of the copy.
+        "sink-held" => {
+            small(dir, 0, 6)?;
+            let sink = CopySink::on(Path::new(arg));
+            let st = Store::open(dir, Options { log_sink: Some(sink.clone()), ..opts() })?;
+            st.write(trace(40))?;
+            st.commit()?;
+            sink.hold.store(true, Relaxed);
+            std::thread::scope(|s| {
+                s.spawn(|| st.write(trace(41)));
+                while !sink.waits.load(Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                st.commit().unwrap(); // the commit holds the record; `keep` still waits for it
+                st.write(trace(42)).ok(); // never returns: behind the held call
+            });
+        }
         "apart-plain" | "apart-drop" | "apart-delete" | "apart-plain-none" => {
             small(dir, 0, 12)?;
             let st = Store::open(dir, Options { durability: if job == "apart-plain-none" { Durability::None } else { Durability::Os }, ..opts() })?;
@@ -1023,6 +1041,205 @@ fn verify_finds_a_span_that_changed_on_the_way() -> Result<()> {
         assert!(e.contains("the sums of their lines differ") && steps.last().map(String::as_str) == Some("verify"), "change {change}: {e}; {steps:?}");
         assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "change {change}: after the failed upgrade the folder is the source");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// A log sink of these tests (ANU-122): each `keep` call becomes a file `<first record>.log` of its folder (a
+/// temporary file, then a rename). With `hold`, a `keep` call says that it waits and then ends the process: the
+/// state of a kill while the sink has not kept a record.
+struct CopySink {
+    dir: PathBuf,
+    hold: std::sync::atomic::AtomicBool,
+    waits: std::sync::atomic::AtomicBool,
+}
+
+impl CopySink {
+    fn on(dir: &Path) -> std::sync::Arc<CopySink> {
+        std::fs::create_dir_all(dir).unwrap();
+        std::sync::Arc::new(CopySink { dir: dir.to_path_buf(), hold: false.into(), waits: false.into() })
+    }
+}
+
+impl magpiedb::LogSink for CopySink {
+    fn start(&self) -> std::io::Result<magpiedb::SinkHolds> {
+        let recs = log_records(&self.dir);
+        if let Some(w) = recs.windows(2).find(|w| w[1].0 != w[0].0 + 1) {
+            return Err(std::io::Error::other(format!("the copy has record {} after {}", w[1].0, w[0].0)));
+        }
+        Ok(recs.last().map_or(magpiedb::SinkHolds::Nothing, |r| magpiedb::SinkHolds::UpTo(r.0)))
+    }
+    fn keep(&self, first: u64, _last: u64, records: &magpiedb::LogRecords<'_>) -> std::io::Result<()> {
+        if self.hold.load(Relaxed) {
+            self.waits.store(true, Relaxed);
+            // The commit of the main thread, then the end of the process, as a kill.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::process::abort();
+        }
+        use std::io::Write;
+        let tmp = self.dir.join(format!("{first:020}.tmp"));
+        let mut f = std::fs::File::create(&tmp)?;
+        records.blocks().try_for_each(|b| f.write_all(b))?;
+        std::fs::rename(&tmp, self.dir.join(format!("{first:020}.log")))
+    }
+}
+
+/// The whole records of the `*.log` files of a folder, in name order: (number, bytes). The header of a record is
+/// `len u32 | crc32 u32 | seq u64` (wal.rs).
+fn log_records(dir: &Path) -> Vec<(u64, Vec<u8>)> {
+    let mut names: Vec<PathBuf> = std::fs::read_dir(dir).map_or(Vec::new(), |d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect());
+    names.sort();
+    let mut out = Vec::new();
+    for bytes in names.iter().map(|f| std::fs::read(f).unwrap()) {
+        let mut at = 0;
+        while at + 16 <= bytes.len() {
+            let end = at + 16 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            if end > bytes.len() {
+                break;
+            }
+            out.push((u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap()), bytes[at..end].to_vec()));
+            at = end;
+        }
+    }
+    out
+}
+
+/// The folder of the live files of a store: the generation that its record names, or the store folder.
+fn live_of(dir: &Path) -> PathBuf {
+    match record(dir).split(r#""generation":"#).nth(1) {
+        Some(n) => dir.join(format!("gen-{:010}", n.trim_end_matches('}').trim().parse::<u64>().unwrap())),
+        None => dir.to_path_buf(),
+    }
+}
+
+/// A store that stopped while its sink had not kept a record that a commit holds (the child `sink-held`): the
+/// store, the folder of the copy, and the numbers of the records that the log has and the copy lacks.
+fn held_by_the_sink(root: &Path) -> (PathBuf, PathBuf, Vec<u64>) {
+    let (store, copy) = (root.join("store"), root.join("copy"));
+    stopped("sink-held", &store, copy.to_str().unwrap());
+    let has: Vec<u64> = log_records(&copy).iter().map(|r| r.0).collect();
+    let lacks: Vec<u64> = log_records(&live_of(&store).join("wal")).iter().map(|r| r.0).filter(|q| !has.contains(q)).collect();
+    assert!(!has.is_empty() && !lacks.is_empty(), "the test is wrong: the copy has {has:?} and lacks {lacks:?}");
+    (store, copy, lacks)
+}
+
+/// The log sink and the rebuild (ANU-122 with ANU-118). A log file that a commit covers stays while the sink has
+/// not kept its records. A rebuild with the sink in its options carries those files, and its open of the new
+/// generation gives the sink every record that it lacks: the copy is then the copy that a normal open of the store
+/// would have made, byte for byte, with no gap. After a finalize the store opens with the same sink and goes on.
+#[test]
+fn a_rebuild_gives_the_sink_the_records_that_it_lacks() -> Result<()> {
+    let root = fresh("sink");
+    let (store, copy, lacks) = held_by_the_sink(&root);
+    // The control: a copy of the store and of the sink's folder, opened the normal way with the sink.
+    let (control, control_copy) = (root.join("control"), root.join("control-copy"));
+    copy_dir(&store, &control);
+    copy_dir(&copy, &control_copy);
+    let st = Store::open(&control, Options { log_sink: Some(CopySink::on(&control_copy)), ..opts() })?;
+    let want = answers(&st)?;
+    st.close()?;
+    let want_copy = log_records(&control_copy);
+    assert!(lacks.iter().all(|q| want_copy.iter().any(|r| r.0 == *q)) && want.contains("t0041"), "the test is wrong: the normal open did not give the sink {lacks:?}");
+
+    let report = rebuild_same(&store, &Options { log_sink: Some(CopySink::on(&copy)), ..opts() })?;
+    assert_eq!(report.steps, STEPS);
+    assert_eq!(answers_of(&store)?, want, "the store after the rebuild");
+    assert!(log_records(&copy) == want_copy, "the copy of the sink after the rebuild is not the copy after a normal open: it has {:?}", log_records(&copy).iter().map(|r| r.0).collect::<Vec<_>>());
+    finalize(&store)?;
+    let st = Store::open(&store, Options { log_sink: Some(CopySink::on(&copy)), ..opts() })?;
+    st.write(trace(50))?;
+    st.close()?;
+    let recs = log_records(&copy);
+    assert!(recs.len() > want_copy.len() && recs.windows(2).all(|w| w[1].0 == w[0].0 + 1), "the copy after a new write: {:?}", recs.iter().map(|r| r.0).collect::<Vec<_>>());
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A rebuild WITHOUT the sink in its options is an open without the sink (docs/guide/log-sink.md, "The copy has a
+/// gap"): the new generation does not keep the log file for the sink. It is never silent: the next open with the
+/// sink is refused and says so, and it changes nothing. Until the finalize the old copy still has the file: an
+/// undo puts the store back, and an open with the sink then gives it the record.
+#[test]
+fn a_rebuild_without_the_sink_is_loud_at_the_next_open_and_undo_gets_the_records_back() -> Result<()> {
+    let root = fresh("sink-none");
+    let (store, copy, lacks) = held_by_the_sink(&root);
+    let old_log = log_records(&live_of(&store).join("wal"));
+    rebuild_same(&store, &opts())?;
+    let (before, copy_before) = (files(&store), files(&copy));
+    let e = Store::open(&store, Options { log_sink: Some(CopySink::on(&copy)), ..opts() }).err().expect("an open with a sink whose copy has a gap").to_string();
+    assert!(e.contains("no longer has record") && e.contains("new copy"), "{e}");
+    let mut after = files(&store);
+    after.remove(Path::new(".magpie-writer.lock"));
+    let mut want = before;
+    want.remove(Path::new(".magpie-writer.lock"));
+    assert!(after == want && files(&copy) == copy_before, "the refused open changed the store or the copy");
+    // The way back, before a finalize.
+    undo(&store, false)?;
+    assert!(log_records(&live_of(&store).join("wal")) == old_log, "after the undo the log is not the log of the source");
+    let st = Store::open(&store, Options { log_sink: Some(CopySink::on(&copy)), ..opts() })?;
+    assert!(answers(&st)?.contains("t0041"));
+    st.close()?;
+    let recs = log_records(&copy);
+    assert!(lacks.iter().all(|q| recs.iter().any(|r| r.0 == *q)) && recs.windows(2).all(|w| w[1].0 == w[0].0 + 1), "the copy after the undo and an open: {:?}", recs.iter().map(|r| r.0).collect::<Vec<_>>());
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// An undo loses the writes after the upgrade in the store, and the sink has kept them: the copy is then ahead of
+/// the store, and the next open with the sink is refused and says to restore from the copy (the writes are not
+/// lost: the copy has them).
+#[test]
+fn an_undo_after_writes_that_the_sink_kept_leaves_a_copy_that_is_ahead() -> Result<()> {
+    let root = fresh("sink-undo");
+    let (store, copy) = (root.join("store"), root.join("copy"));
+    small(&store, 0, 6)?;
+    let with_sink = || Options { log_sink: Some(CopySink::on(&copy) as std::sync::Arc<dyn magpiedb::LogSink>), ..opts() };
+    Store::open(&store, with_sink())?.close()?;
+    rebuild_same(&store, &with_sink())?;
+    let st = Store::open(&store, with_sink())?;
+    st.write(trace(60))?;
+    st.close()?;
+    let kept = log_records(&copy);
+    assert!(!kept.is_empty());
+    assert!(undo(&store, false).is_err(), "an undo with a later write and no flag");
+    assert_eq!(undo(&store, true)?.writes_lost, 1);
+    let e = Store::open(&store, with_sink()).err().expect("an open with a copy that is ahead").to_string();
+    assert!(e.contains("ahead") && e.to_lowercase().contains("restore"), "{e}");
+    assert!(log_records(&copy) == kept, "the refused open changed the copy");
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A rebuild that fails and then cannot remove its generation folder says BOTH: the cause first, then the folder
+/// that stays (before, the error of the clean-up took the place of the cause). The next writer open removes the
+/// folder (the leftover rule).
+#[test]
+fn a_cleanup_that_fails_does_not_hide_the_cause() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fresh("cleanup");
+    small(&dir, 0, 6)?;
+    let new_gen = dir.join(format!("gen-{:010}", gens(&dir).len() + 2));
+    let stuck = new_gen.clone();
+    testing::UPGRADE_HOOK.with_borrow_mut(|h| {
+        *h = Some(std::rc::Rc::new(move |step: &str| {
+            if step == "verify" {
+                std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o555)).unwrap();
+            }
+        }))
+    });
+    testing::UPGRADE_FAIL_AT.set(4); // verify
+    let res = rebuild_same(&dir, &opts());
+    testing::UPGRADE_FAIL_AT.set(0);
+    testing::UPGRADE_HOOK.with_borrow_mut(|h| *h = None);
+    let could_write = std::fs::write(new_gen.join("probe"), b"").is_ok(); // a user who may write everywhere (root)
+    std::fs::set_permissions(&new_gen, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let e = res.expect_err("the rebuild must fail").to_string();
+    if !could_write {
+        assert!(e.contains("testing::UPGRADE_FAIL_AT: step 4 (verify)") && e.contains("cannot be removed") && e.find("UPGRADE_FAIL_AT") < e.find("cannot be removed"), "{e}");
+        assert!(new_gen.exists());
+    }
+    Store::open(&dir, opts())?.close()?;
+    assert!(!new_gen.exists(), "the writer open removes the leftover");
     std::fs::remove_dir_all(&dir).unwrap();
     Ok(())
 }
