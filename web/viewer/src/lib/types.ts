@@ -246,6 +246,8 @@ export interface WhyFact {
   allRuns: boolean;
   /** The index of another fact: this one is in some of the runs of that one. */
   inside?: number;
+  /** Other things in exactly the same runs, at most three: the counts of the fact are theirs too. */
+  sameRuns?: WhyPart[];
   examples: WhyExample[];
 }
 

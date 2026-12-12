@@ -9,7 +9,7 @@ import { api } from '../lib/api';
 import { dateTime, int, started, took } from '../lib/format';
 import { questionOf, type WhySearch } from '../lib/search';
 import type { DiffStep, TraceDiff, TraceList, TraceRef, WhyAnswer, WhyCount, WhyExample, WhyFact } from '../lib/types';
-import { answerTitle, clip, countText, emptyText, factBits, factKind, factText, filterTexts, labelWidth, markOf, notLookedAt, ordered, rangeText, sampleText, share, SHOWN, whyProblem, whyQuery, type Bit } from '../lib/why';
+import { answerTitle, bitsText, clip, countText, emptyText, errorBits, factBits, factKind, filterTexts, labelWidth, markOf, notLookedAt, ordered, rangeText, sampleText, share, SHOWN, whyProblem, whyQuery, type Bit } from '../lib/why';
 import { Button } from '../components/ui';
 
 const route = getRouteApi('/why');
@@ -222,7 +222,7 @@ function Foot({ a, done }: { a: WhyAnswer; done: boolean }) {
 // ---- a fact ----
 
 /** A fact in words: the found words in yellow, the names strong. `bdi`: a right-to-left word moves nothing else. */
-function Words({ bits, mono }: { bits: Bit[]; mono: boolean }) {
+function Words({ bits }: { bits: Bit[] }) {
   // The words between two yellow boxes are one line of text with plain spaces.
   const groups: (Bit | Bit[])[] = [];
   for (const b of bits) {
@@ -243,10 +243,6 @@ function Words({ bits, mono }: { bits: Bit[]; mono: boolean }) {
               </span>
             ))}
           </span>
-        ) : mono ? (
-          <bdi key={i} className="min-w-0">
-            {g.text}
-          </bdi>
         ) : (
           <bdi key={i} className="min-w-0 rounded-[3px] bg-hit px-1.5 font-semibold text-hit-ink">
             {g.text}
@@ -259,18 +255,25 @@ function Words({ bits, mono }: { bits: Bit[]; mono: boolean }) {
 
 function Row({ fact, inside, error, label, open, toggle, question }: { fact: WhyFact; inside: boolean; error: boolean; label: number; open: boolean; toggle: () => void; question: WhySearch }) {
   const id = useId();
-  const bits = factBits(fact);
-  // An error is shown as itself: "order not found", not "An error says".
-  const own = error && bits.length === 2 && bits[1].as === 'found' && fact.parts[0].field === 'error';
+  const fail = error ? errorBits(fact) : undefined;
+  const bits = fail?.step ?? factBits(fact);
   const n = fact.examples.length;
   return (
     <li className="border-b border-line" data-testid={error ? 'why-error' : 'why-fact'}>
-      <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 py-4 lg:gap-x-0 lg:py-3 ${error ? 'lg:min-h-[55px]' : 'lg:min-h-[91px]'} ${COLS}`}>
+      <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 py-4 lg:gap-x-0 ${error ? 'lg:min-h-[55px] lg:py-1' : 'lg:min-h-[91px] lg:py-3'} ${COLS}`}>
         <div className={`flex min-w-0 flex-col gap-1.5 lg:pr-8 ${inside ? 'pl-6' : ''}`}>
-          <h3 id={id} className={error ? 'font-mono text-[14px] leading-5' : 'text-[18px] leading-[26px] tracking-[-0.01em]'} data-testid="why-words">
-            <Words bits={own ? bits.slice(1) : bits} mono={own} />
+          <h3 id={id} className={error ? 'text-[14px] leading-5' : 'text-[18px] leading-[26px] tracking-[-0.01em]'} data-testid="why-words">
+            {fail?.error ? <bdi className="font-mono [overflow-wrap:anywhere]">{fail.error}</bdi> : <Words bits={bits} />}
           </h3>
-          {error ? null : <p className="text-[13px] leading-[18px] text-muted">{factKind({ ...fact, inside: inside ? fact.inside : undefined })}</p>}
+          {error ? (
+            fail?.error && bits.length ? (
+              <div className="text-[13px] leading-[18px] text-muted" data-testid="why-step">
+                <Words bits={bits} />
+              </div>
+            ) : null
+          ) : (
+            <p className="text-[13px] leading-[18px] text-muted">{factKind({ ...fact, inside: inside ? fact.inside : undefined })}</p>
+          )}
         </div>
         <div className="order-last col-span-2 flex min-w-0 flex-col gap-2 lg:order-none lg:col-span-1">
           <Bar who="failed runs" count={fact.a} label={label} failed />
@@ -282,7 +285,7 @@ function Row({ fact, inside, error, label, open, toggle, question }: { fact: Why
             onClick={toggle}
             aria-expanded={open}
             aria-controls={`${id}x`}
-            aria-label={`Show ${n} example run${n === 1 ? '' : 's'}: ${factText(fact)}`}
+            aria-label={`Show ${n} example run${n === 1 ? '' : 's'}: ${[fail?.error, bitsText(bits)].filter(Boolean).join(', ')}`}
             className="justify-self-end py-1 text-[14px] leading-5 font-semibold whitespace-nowrap underline underline-offset-[3px] hover:decoration-2"
             data-testid="why-show"
           >

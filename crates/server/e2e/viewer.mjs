@@ -443,10 +443,11 @@ async function whyReal(base) {
   check((await text(page, 'why-title')) === '60 failed runs against 180 good ones, last 24 hours', await text(page, 'why-title'));
   const fact = page.getByTestId('why-fact').first();
   const words = await fact.getByTestId('why-words').textContent();
-  check(/^lookup_order said.*gift card/.test(words), `the first fact: ${words}`);
+  check(words === 'lookup_order saidpaid_with: gift card', `the first fact: ${words}`);
   check((await fact.getByTestId('bar-failed').textContent()).endsWith('75%45 of 60') && (await fact.getByTestId('bar-good').textContent()).endsWith('0%0 of 180'), 'the counts of the first fact');
   check((await page.getByTestId('why-fact').count()) === Math.min(5, a.facts.length) && (await page.getByTestId('why-error').count()) === a.errors.length, 'every fact and error of the API');
-  check((await page.getByTestId('why-error').first().getByTestId('why-words').textContent()).includes('refund refused'), 'how they fail');
+  check((await text(page, 'why-error')).startsWith('refund refused: no card on this paymentissue_refund failed first'), `how they fail: ${await text(page, 'why-error')}`);
+  check((await page.getByTestId('why-error').first().boundingBox()).height === 56, 'the height of a way to fail with two lines');
   check((await pageText(page)).includes('Nothing else separates these runs.') === (a.nothingElse && a.facts.length <= 5), '"nothing else" as the API says');
   if (shots && engine === 'chromium') await page.screenshot({ path: join(shots, 'why-real.png') });
   // The example run: the step of the fact, its words marked.
@@ -454,7 +455,7 @@ async function whyReal(base) {
   await click(page.getByTestId('why-compare').first());
   await waitFor('the compared run', async () => /^First difference: /.test(await text(page, 'why-compared')));
   await click(page.getByTestId('why-open').first());
-  await waitFor('the marked words', async () => (await page.locator('[data-testid=span-detail] mark').allTextContents()).some((m) => /gift card/i.test(m)));
+  await waitFor('the marked words', async () => (await page.locator('[data-testid=span-detail] mark').allTextContents()).some((m) => /^gift/i.test(m)));
   check((await text(page, 'span-name')) === 'execute_tool lookup_order', `the step: ${await text(page, 'span-name')}`);
   // Runs that did not fail have no such button, and a link to them says it in one line.
   await page.goto(base + '/#/why?range=24h&service=nothing');

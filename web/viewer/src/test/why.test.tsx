@@ -1,7 +1,8 @@
 // The page "Why did it break?" (ANU-135) in the whole app against a fake API: the way to it, one question and no
 // second one, the request that stops when the user leaves, each state in plain words, the example runs.
 // The answer is src/test/why-answer.json (made-up runs of a support agent, the shape of crates/core/src/why.rs).
-// The same page against the real route: crates/server/e2e/viewer.mjs, `whyChecks`.
+// why-real-answer.json is the answer of the real route to the made-up runs of scripts/why-example.py.
+// The same page against the real route: crates/server/e2e/viewer.mjs, `whyReal`.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -10,6 +11,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { retry } from '../lib/api';
 import { routeTree } from '../router';
 import answer from './why-answer.json';
+import real from './why-real-answer.json';
 
 type Reply = { status?: number; body: unknown } | 'never';
 interface Call {
@@ -149,6 +151,22 @@ describe('the answer', () => {
     expect(within(errors[0]).queryByTestId('bar-good')).toBeNull();
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(expect.arrayContaining(['Why did it break?', 'Before the failure', 'How they fail']));
     expect(screen.getByTestId('why-foot').textContent).toBe('Nothing else separates these runs.This shows what goes together, not a proof.');
+  });
+
+  it('shows an answer of the real route: the words of one line, the error and the step that failed', async () => {
+    why = () => ({ body: real });
+    await show('/why?range=24h');
+    const fact = await screen.findByTestId('why-fact');
+    expect(screen.getByTestId('why-title').textContent).toBe('150 failed runs against 450 good ones, last 24 hours');
+    expect(within(fact).getByTestId('why-words').textContent).toBe('lookup_order saidpaid_with: gift card');
+    expect(within(fact).getByTestId('bar-failed').textContent).toBe('failed runs: 75%113 of 150');
+    expect(within(fact).getByTestId('bar-good').textContent).toBe('good runs: 1.6%7 of 450');
+    const error = screen.getByTestId('why-error');
+    expect(within(error).getByTestId('why-words').textContent).toBe('refund refused: no card on this payment');
+    expect(within(error).getByTestId('why-step').textContent).toBe('issue_refund failed first');
+    expect(within(error).getByTestId('why-show').getAttribute('aria-label')).toBe('Show 2 example runs: refund refused: no card on this payment, issue_refund failed first');
+    expect(screen.getByTestId('why-more').querySelector('summary')?.textContent).toBe('1 thing not looked at');
+    expect(page()).not.toContain('Nothing else');
   });
 
   it('says "nothing else" only when the answer says it, and what was not read', async () => {

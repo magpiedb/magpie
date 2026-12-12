@@ -3,13 +3,17 @@
 
 import { describe, expect, it } from 'vitest';
 import answer from '../test/why-answer.json';
+import real from '../test/why-real-answer.json';
 import { ApiError } from './api';
 import { questionOf } from './search';
 import type { WhyAnswer, WhyFact, WhyPart } from './types';
-import { answerTitle, clip, countText, emptyText, factBits, factKind, factText, filterTexts, labelWidth, markOf, notLookedAt, ordered, rangeText, sampleText, share, whyProblem, whyQuery } from './why';
+import { answerTitle, bitsText, clip, countText, emptyText, errorBits, factBits, factKind, filterTexts, labelWidth, markOf, notLookedAt, ordered, rangeText, sampleText, share, whyProblem, whyQuery } from './why';
 
 const NOW = 1_800_000_000_000;
 const A = answer as WhyAnswer;
+/** The answer of the real route to the made-up runs of scripts/why-example.py (2026-12-12). */
+const REAL = real as WhyAnswer;
+const factText = (f: WhyFact) => bitsText(factBits(f));
 const part = (p: Partial<WhyPart>): WhyPart => ({ kind: 'word', field: 'input', text: 'quota', ...p });
 const fact = (...parts: Partial<WhyPart>[]): WhyFact => ({ ...A.facts[0], fact: 'the words of the engine', kind: parts.length > 1 ? 'together' : (parts[0]?.kind ?? 'word'), parts: parts.map(part) });
 
@@ -47,7 +51,9 @@ describe('a fact in words', () => {
   });
   it.each<[Partial<WhyPart>, string, string]>([
     [{ field: 'output' }, 'An output has quota', 'a word in an output'],
-    [{ kind: 'phrase', field: 'error', text: 'no card on', longer: 'refund refused:\nno card on this payment', words: 7 }, 'An error says refund refused: no card on this payment', 'words in an error'],
+    [{ kind: 'phrase', field: 'error', text: 'no card on', longer: 'refund refused: no card on this payment', words: 7 }, 'An error says refund refused: no card on this payment', 'words in an error'],
+    [{ kind: 'phrase', text: 'card on this', longer: 'Cause:\n  no card   on this payment\nstatus', words: 7 }, 'An input has no card on this payment', 'words in an input'],
+    [{ kind: 'phrase', text: 'refused no card', longer: 'refund refused:\nno card', words: 4 }, 'An input has refund refused: no card', 'words in an input'],
     [{ kind: 'phrase', longer: 'You are a helpful agent', words: 300 }, 'An input has You are a helpful agent', 'a text of 300 words in an input'],
     [{ field: 'attributes.prompt.version', text: 'v12' }, 'prompt.version has v12', 'a word in an attribute'],
     [{ kind: 'value', field: 'model', text: 'gpt-x' }, 'Model is gpt-x', 'value of a field'],
@@ -69,6 +75,23 @@ describe('a fact in words', () => {
     expect(factText(fact({ kind: 'newKind' }))).toBe('the words of the engine');
     expect(factText(fact({ kind: 'more', field: 'cost' }))).toBe('the words of the engine');
     expect(factText(fact())).toBe('the words of the engine');
+  });
+  it('of a stored text with more lines shows the line with the words, never two lines as one', () => {
+    expect(REAL.facts[0].parts[0].longer).toBe('paid_with: gift card\nstatus');
+    expect(factText(REAL.facts[0])).toBe('lookup_order said paid_with: gift card');
+  });
+  it('shows a way to fail as the text of its error, and the step that the same runs have', () => {
+    expect(errorBits(A.errors[0])).toEqual({ error: 'order not found', step: [] });
+    const r = errorBits(REAL.errors[0]);
+    expect([r.error, bitsText(r.step)]).toEqual(['refund refused: no card on this payment', 'issue_refund failed first']);
+    // The other way round, with no error text, and two things as one fact.
+    const [step, error] = [part({ kind: 'failedStep', field: 'step', text: 'pay' }), part({ field: 'error', text: 'timeout' })];
+    const turned = errorBits({ ...fact(error), sameRuns: [step] });
+    expect([turned.error, bitsText(turned.step)]).toEqual(['timeout', 'pay failed first']);
+    const only = errorBits(fact(step));
+    expect([only.error, bitsText(only.step)]).toEqual([undefined, 'pay failed first']);
+    expect(errorBits({ ...fact(step), sameRuns: [part({ field: 'output', text: 'sorry' })] }).error).toBeUndefined();
+    expect(errorBits({ ...fact(step, { kind: 'value', field: 'model', text: 'm' }), sameRuns: [error] }).error).toBeUndefined();
   });
   it('cuts a long text between characters', () => {
     expect(clip('abc', 3)).toBe('abc');

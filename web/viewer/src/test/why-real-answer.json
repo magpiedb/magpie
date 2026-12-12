@@ -1,0 +1,123 @@
+{
+  "summary": "One thing that the failed runs of A have and the runs of B do not, from before the first failed step. The surest: a result of the tool \"lookup_order\" has the text \"paid_with: gift card\\nstatus\" (5 words) (113 of 150 runs of A, 7 of 450 runs of B). How the runs of A fail: the first step that failed is \"issue_refund\" (150 of 150 runs of A, 0 of 450 runs of B).",
+  "errors": [
+    {
+      "fact": "the first step that failed is \"issue_refund\"",
+      "kind": "failedStep",
+      "parts": [
+        {
+          "kind": "failedStep",
+          "field": "step",
+          "text": "issue_refund"
+        }
+      ],
+      "a": {
+        "with": 150,
+        "of": 150
+      },
+      "b": {
+        "with": 0,
+        "of": 450
+      },
+      "allRuns": false,
+      "sameRuns": [
+        {
+          "kind": "word",
+          "field": "error",
+          "text": "no",
+          "words": 7,
+          "longer": "refund refused: no card on this payment"
+        }
+      ],
+      "folded": 18,
+      "examples": [
+        {
+          "traceId": "e161a10f8b5163df4e0a44ee946ea4c8",
+          "spanId": "05e161a10f8b5163"
+        },
+        {
+          "traceId": "b8696d7be42d26d1582997a5351faae0",
+          "spanId": "05b8696d7be42d26"
+        }
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "fact": "a result of the tool \"lookup_order\" has the text \"paid_with: gift card\\nstatus\" (5 words)",
+      "kind": "word",
+      "parts": [
+        {
+          "kind": "word",
+          "field": "toolResult",
+          "text": "gift",
+          "tool": "lookup_order",
+          "words": 5,
+          "longer": "paid_with: gift card\nstatus"
+        }
+      ],
+      "a": {
+        "with": 113,
+        "of": 150
+      },
+      "b": {
+        "with": 7,
+        "of": 450
+      },
+      "allRuns": false,
+      "folded": 15,
+      "examples": [
+        {
+          "traceId": "b8696d7be42d26d1582997a5351faae0",
+          "spanId": "03b8696d7be42d26"
+        },
+        {
+          "traceId": "cfc880f441cba339cd9f57d0868e92f8",
+          "spanId": "03cfc880f441cba3"
+        }
+      ]
+    }
+  ],
+  "nothingElse": false,
+  "notLookedAt": [
+    "3 phrases on the edge of a text that is shown (its last words and the next ones) are not shown."
+  ],
+  "notes": [],
+  "compared": "beforeFailure",
+  "a": {
+    "what": "runs that failed, in a time range",
+    "runs": 150,
+    "read": 150,
+    "failed": 150,
+    "steps": 5
+  },
+  "b": {
+    "what": "runs that did not fail, in a time range",
+    "runs": 450,
+    "read": 450,
+    "failed": 0,
+    "steps": 5
+  },
+  "sample": "Read every run: 150 of A, 450 of B.",
+  "lookedAt": [
+    "words and phrases of up to three words in inputs, outputs, errors and long attributes",
+    "the same in the results of each tool",
+    "the values of the fields and of the attributes",
+    "the first step that failed",
+    "steps in an order",
+    "steps that ran again and again",
+    "tokens and time of a run",
+    "two of these together"
+  ],
+  "work": {
+    "spansLookedAt": 3292,
+    "spansRead": 3292,
+    "textBytes": 104126,
+    "newTextBytes": 65794,
+    "things": 346,
+    "pairs": 7750,
+    "memoryBytes": 201981952,
+    "threads": 8,
+    "ms": 10
+  }
+}

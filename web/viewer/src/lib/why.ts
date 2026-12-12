@@ -69,8 +69,19 @@ export function clip(text: string, max: number): string {
 const NAME = 80;
 const FOUND = 160;
 
-/** The words of a word or phrase: the text as it is stored when the engine gives one, else as the search takes it. */
-const wordsOf = (p: WhyPart) => (p.longer ?? p.text).replace(/\s+/g, ' ').trim();
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** The words of a text with nothing between them, for a compare. */
+const bare = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+/**
+ * The words of a word or phrase: the text as it is stored when the engine gives one, else as the search takes it. Of
+ * a stored text with more lines, the line that has the words: `paid_with: gift card` and the next line, `status`,
+ * must not become "gift card status". The count is of the words, so it is the count of that line too.
+ */
+function wordsOf(p: WhyPart): string {
+  const longer = p.longer ?? p.text;
+  return oneLine(longer.split('\n').find((l) => bare(l).includes(bare(p.text))) ?? longer);
+}
 
 const VALUES: Record<string, string> = { model: 'Model is', userId: 'User is', service: 'Service is', environment: 'Environment is', tag: 'Tag is', kind: 'A step of kind' };
 const attribute = (field: string) => (field.startsWith('attributes.') ? field.slice('attributes.'.length) : field);
@@ -116,7 +127,19 @@ export function factBits(f: WhyFact): Bit[] {
 }
 
 /** The same as one text (a label for a screen reader). */
-export const factText = (f: WhyFact) => factBits(f).map((b) => b.text).join(' ');
+export const bitsText = (bits: Bit[]) => bits.map((b) => b.text).join(' ');
+
+/**
+ * A way to fail: the text of the error, as itself ("order not found"), and under it the step that failed first. The
+ * route gives one of the two as the fact and the other, when exactly the same runs have it, in `sameRuns`.
+ */
+export function errorBits(f: WhyFact): { error?: string; step: Bit[] } {
+  const all = f.parts.length === 1 ? [f.parts[0], ...(f.sameRuns ?? [])] : [];
+  const error = all.find((p) => (p.kind === 'word' || p.kind === 'phrase') && p.field === 'error');
+  const step = all.find((p) => p.kind === 'failedStep');
+  if (error && (f.parts[0] === error || f.parts[0] === step)) return { error: clip(wordsOf(error), FOUND), step: step ? partBits(step) : [] };
+  return { step: factBits(f) };
+}
 
 const PLACES: Record<string, string> = { input: 'an input', output: 'an output', error: 'an error' };
 
