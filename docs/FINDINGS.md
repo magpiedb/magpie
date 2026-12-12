@@ -10071,3 +10071,22 @@ D549 wrote "the speed of the load: not measured". Before it, the small traces in
 **Found by the review of the groups, and fixed** (`crates/core/tests/bulk.rs`): a script that opens a store, loads, commits and closes within a second, again and again, left every group of every run on its own: 6, 12, 18, 24, 30, 36 span segments after 6 loads of 240 MB (64 CPUs), because the merges after a load start 1 second after it. Now a load that starts in a store with 32 span segments or more joins first what the loads before it left (D606). The test has 20 loads of 8 groups: 160 segments without the change, at most 48 with it.
 
 **Limits.** One laptop, one night; the last rounds of the six had some other work on the machine (the slow ends of the ranges). `heavy` was not part of it. The times on AWS in F155 are of the code without this fix and without the join of 32 segments; they were not measured again.
+
+## F158. The open after a hard stop could go over the memory of a load on a machine with 4 CPUs: found by GitHub's test machine, fixed
+
+**Status: SEEN FAILING, FIXED, TESTED, 2026-12-13.** `tests/load_memory.rs` counts every byte that is allocated. Its step "the replay of the longest log" (a load of small spans with a write log, stopped at the last moment before the store commits by itself, then opened again) must stay under four fifths of the limit, because the allocator of the system adds about a fifth to so many small pieces (F155). On the build machine it did (1,218 of 1,536 MB, the line is 1,228). On GitHub's machine with 4 CPUs it did not: 1,336 MB. The answers were right and nothing was lost.
+
+**Why.** A load commits where a group ends, so that no group is cut short, and it looked for such a place only from three eighths of the limit on. With few CPUs there are few workers with large groups: one more group is 85 MiB of documents there, and 53 MiB on a machine with 8 CPUs and more. The log held 382,000 spans in place of 348,000, about 3.5 KB of memory each at the open. The peak follows from the length of the log alone: a worker that stands still for 4 s changes nothing.
+
+**The fix.** The store looks for the end of a group one group earlier, so the log ends before three eighths of the limit, not after it (D601).
+
+| the open after the longest log, limit 1,536 MB | before | after |
+|---|---|---|
+| 4 CPUs | 382,000 spans, 1,335 MB | 330,000 spans, 1,156 MB |
+| 8 CPUs and more | 348,000 spans, 1,218 MB | 315,000 spans, 1,104 MB |
+
+The test now makes the limits of 4 CPUs on every machine (`testing::BULK_CORES`), and a unit test holds the rule for 2 to 192 CPUs. It failed on the build machine before the fix. After the fix the whole suite of the engine passes there, and again held to 4 CPUs (`taskset -c 0-3`), and 80 hard stops (`magpie-stress crash --n 40 --durability os`, seeds 21 and 22) lost 0 of 5,553 accepted writes.
+
+**The price.** None that is clear: 5 loads each in turn on the laptop of F157 with a write log (`os`): `small` 5.80 s before (5.74 to 5.98) and 6.04 after (5.77 to 6.13), `real-wildchat` 6.00 (5.80 to 6.11) and 5.88 (5.56 to 6.16). Files: `results/load-steps-2026-12-13/log-limit.jsonl`.
+
+**Limits.** The memory of the process itself on 4 CPUs was not measured, only what the program asks for.

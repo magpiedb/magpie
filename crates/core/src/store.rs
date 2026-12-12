@@ -1122,6 +1122,8 @@ pub mod testing {
         pub static BULK: std::cell::Cell<Option<BulkLimits>> = const { std::cell::Cell::new(None) };
         /// `BulkLimits::slow_ms` for the product limits of a store that this thread opens.
         pub static BULK_SLOW_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The CPUs that the product limits of a store that this thread opens are made for. 0: those of the machine.
+        pub static BULK_CORES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
@@ -5521,7 +5523,10 @@ impl Store {
             let load_limits = match testing::BULK.get() {
                 _ if !groups => None,
                 Some(limits) => Some(limits),
-                None => crate::bulk::limits(&opts, std::thread::available_parallelism().map_or(1, |n| n.get())).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l }),
+                None => crate::bulk::limits(&opts, match testing::BULK_CORES.get() {
+                    0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+                    n => n,
+                }).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l }),
             };
             let mut w = Writer {
                 bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
