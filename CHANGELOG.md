@@ -19,7 +19,7 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 
 ### `magpie-server`
 
-- A stop (SIGTERM or Ctrl-C) that comes right after the start line is a clean stop, exit code 0. Before, the server heard the signal only a moment after it wrote that line, and a signal that came sooner killed it (exit by signal 15). No accepted write was lost: it took none yet.
+- On Linux and macOS a stop (SIGTERM or Ctrl-C) that comes right after the start line is a clean stop, exit code 0. Before, the server heard the signal only a moment after it wrote that line, and a signal that came sooner killed it (exit by signal 15). No accepted write was lost: it took none yet.
 - The page of the MCP browser login has a new design: a pass from the app to your traces, "<app> wants to read your traces.", then "Let <app> read <tenant>?". Few words, light and dark, desktop and phone; everything else is behind "Details". A wrong key and a wrong login code get their own message. Still no script on the page (ANU-134, D537).
 - `POST /v1/traces/stats`: each bucket also has the sums of its traces, `inputTokens`, `outputTokens` and `costNanos`. Every read trace is in exactly one bucket, so the buckets add up to the numbers of the answer (ANU-115, D507).
 - `POST /v1/traces/diff` (read right) and the MCP tool `diff_traces`: two runs lined up step by step, and the first step where they differ ("it worked yesterday, it fails today, why?"). A trace with no span is a `404`. The MCP answer has a `note` when a run was cut at `maxSteps`. The prompt `why_did_this_run_fail` now ends with a run of the same agent that worked and a diff of the two (ANU-110).
