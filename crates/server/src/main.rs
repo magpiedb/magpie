@@ -610,7 +610,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
     // The store first: a second writer on the directory (a running server) is refused here, before any work.
     let mut opts = Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) };
     if a.pieces {
-        opts.max_queued_bytes = a.memory / 4; // no bulk load with pieces (D-G-2): the queue has its quarter
+        opts.max_queued_bytes = a.memory / 4; // no bulk load with pieces (D599): the queue has its quarter
     }
     let store = match Store::open(&a.dir, opts) {
         Ok(s) => s,

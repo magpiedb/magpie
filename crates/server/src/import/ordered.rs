@@ -1,4 +1,4 @@
-//! Work side by side with the results in order, in a fixed amount of memory (ANU-131, D-G-7).
+//! Work side by side with the results in order, in a fixed amount of memory (ANU-131, D604).
 //!
 //! One thread reads the items, some threads work on them, and the caller takes the results: item after item, and of
 //! one item in the order it gave them. So the report of an import, the winner of two copies of a span, and the order

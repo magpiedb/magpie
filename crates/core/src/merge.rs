@@ -121,13 +121,13 @@ pub(crate) struct CappedMerges {
     /// The merge of each segment in `in_merge` that this rule started: segment -> the first segment of its merge.
     /// For `running` (a count of merges, `testing::COMMIT_TIMES`, ANU-89 step 4).
     merge_of: Arc<Mutex<HashMap<SegmentId, SegmentId>>>,
-    /// A load runs (bulk.rs, D-G-5): its segments wait, and the rule starts no merge while the index has fewer than
+    /// A load runs (bulk.rs, D602): its segments wait, and the rule starts no merge while the index has fewer than
     /// `HOLD_SEGMENTS`. A merge next to a load takes the CPUs that make the segments, and a `close` waits for it.
     hold: Arc<AtomicBool>,
 }
 
 /// With a load running, merges start from this many segments on: a load of any size keeps a bounded number. (With 64
-/// the merges ran next to most of a load of 4.8 GB, and it took 34.6 s in place of 21.5 s, F-G-2.)
+/// the merges ran next to most of a load of 4.8 GB, and it took 34.6 s in place of 21.5 s, F156.)
 const HOLD_SEGMENTS: usize = 200;
 
 /// What `CappedMerges::join` makes in the traces index has at most this many documents: some seconds of one thread.
@@ -281,11 +281,11 @@ impl CappedMerges {
         self.hold.store(on, Relaxed);
     }
 
-    /// The merges after a load (bulk.rs, D-G-9), of the committed segments that no merge holds: those of the rule, and
+    /// The merges after a load (bulk.rs, D606), of the committed segments that no merge holds: those of the rule, and
     /// also fewer than 8 neighbours. The rule waits for 8 because the next commit brings one more; after a load nothing
     /// may come. Without it up to 7 groups stayed apart: 1.6% more disk (`small`). And a load makes few commits, so its
     /// summaries lie in a few segments, next to the old versions that its later commits replaced, where the 60 small
-    /// commits of the same load before became one: a sum over 7 days took 1.6 times as long (`heavy`, F-G-1).
+    /// commits of the same load before became one: a sum over 7 days took 1.6 times as long (`heavy`, F155).
     ///
     /// A store that opens and closes often must not write the same documents again and again: a merge that the rule
     /// would not make yet is made only when it doubles its largest segment at least.
@@ -1264,7 +1264,7 @@ mod tests {
         assert_eq!(rule(upto(1001 + RETIRE_WITHIN_MS)).compute_merge_candidates(&m).len(), 1);
     }
 
-    /// After a load (D-G-9): the groups that are left over join with fewer than 8 neighbours. But a store that opens
+    /// After a load (D606): the groups that are left over join with fewer than 8 neighbours. But a store that opens
     /// often does not write a big segment again for a few new spans, and a finished one stays.
     #[test]
     fn the_merges_after_a_load() {

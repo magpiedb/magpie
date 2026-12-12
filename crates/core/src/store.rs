@@ -291,7 +291,7 @@ struct CommitInfo {
     /// store: a number is never used again, also after a delete.
     #[serde(default)]
     next_piece: u64,
-    /// A bulk load left segments that nobody has joined yet (`Writer::join_due`, D-G-9): a writer that opens the store
+    /// A bulk load left segments that nobody has joined yet (`Writer::join_due`, D606): a writer that opens the store
     /// does it. Left out when it is not so: the payload of a store with no load is that of 0.1.0.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     after_load: bool,
@@ -1779,7 +1779,7 @@ pub mod testing {
         }
     }
     /// In the next commit of this store the two indexes meet here, once, before they end their segments: two that do it
-    /// one after the other never meet (D-S-1).
+    /// one after the other never meet (D610).
     pub fn meet_in_commit(store: &super::Store, meet: std::sync::Arc<std::sync::Barrier>) {
         if let Some(f) = &store.front {
             *f.shared.meet.lock().unwrap() = Some(meet);
@@ -3655,7 +3655,7 @@ impl Writer {
         // Both indexes end their segments BEFORE the first commit (D549): for the span index that is most of the work
         // (its workers write the texts of every span since the last commit). Between the two commits a reader has no
         // whole commit to open and a crash needs the repair, so only the second commit itself may be in there.
-        // And they end them side by side (D-S-1): one after the other made a load 6% slower.
+        // And they end them side by side (D610): one after the other made a load 6% slower.
         fn end(traces: &mut IndexWriter) -> tantivy::Result<tantivy::indexer::PreparedCommit<'_>> {
             let part = Instant::now();
             let prepared = traces.prepare_commit()?;
@@ -5638,7 +5638,7 @@ impl Store {
             let replay = if apply_log { replay } else { Vec::new() };
             let replayed = !replay.is_empty();
             // The records are all in memory here, and what this loop makes of them comes next to them: with no more
-            // than this the allocator keeps the memory of the records that are done (`give_back`, F-G-2).
+            // than this the allocator keeps the memory of the records that are done (`give_back`, F156).
             const GIVE_BACK_EVERY: usize = 64 << 20;
             let mut done = 0;
             for Replayed { seq, op, file, at, spans: places } in replay {

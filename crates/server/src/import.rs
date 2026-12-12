@@ -23,7 +23,7 @@
 //! - **A bad line** (not JSON, another format, a span the store refuses) is skipped and counted, with the file,
 //!   the line number and the reason of the first few. With `strict` it stops the import. Bad lines are found in
 //!   pass 1, before the store is written to; only a score that the store refuses is found in pass 2.
-//! - **Several threads, one order (ANU-131, D-G-7).** Parsing is the slow part of both passes next to the store, so
+//! - **Several threads, one order (ANU-131, D604).** Parsing is the slow part of both passes next to the store, so
 //!   some threads parse and prepare, and the results come back in the order of the input (`ordered.rs`): the report,
 //!   the winner of two copies and the order of the writes are those of one thread.
 //! - **Memory:** `Options::memory_bytes` bounds pass 1. In pass 2 the store has three quarters of it (`store_options`).
@@ -33,7 +33,7 @@
 //!
 //! Formats: `Format`. The library call is `import`; the command is `magpie-server import` (README.md).
 // ponytail: every span is parsed twice (pass 1 for its key and the checks, pass 2 for the write). A binary run format
-// if the speed of F-G-1 is not enough.
+// if the speed of F155 is not enough.
 
 mod langsmith;
 mod ordered;
@@ -134,7 +134,7 @@ impl Options {
 /// The store options of an import with this memory limit: three quarters of it for the bulk load of the store
 /// (segments side by side, `load_memory_bytes`). The rest is for the batches of pass 2 and for what the allocator of the
 /// system loses with that many threads: with seven eighths the process had 2,380 MiB of a limit of 2,048, with three
-/// quarters 2,000, and the load took as long (D-G-6). Under about 1.2 GB the store keeps seven eighths: with less it
+/// quarters 2,000, and the load took as long (D603). Under about 1.2 GB the store keeps seven eighths: with less it
 /// makes no bulk load. A store that makes none has a quarter each for the index writer and the write queue (the queue at
 /// most 128 MB: a bulk load has better use for the rest). No commit timer: the import commits. No price table: set
 /// `prices` to the table of the server, and a span with tokens and no cost gets the cost that live ingest gives it. One
@@ -158,7 +158,7 @@ pub fn store_options(memory_bytes: usize, durability: magpiedb::Durability) -> m
 }
 
 /// The memory limit of an import when nobody says one: a quarter of the memory of the machine (or of the limit of its
-/// container), at least 1 GiB and at most 2 GiB: more loads no faster (F-G-2).
+/// container), at least 1 GiB and at most 2 GiB: more loads no faster (F156).
 pub fn default_memory() -> usize {
     magpiedb::internals::load_memory().clamp(1 << 30, 2 << 30) as usize
 }

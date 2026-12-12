@@ -95,7 +95,7 @@ impl Sorter {
         }
         w.into_inner().map_err(|e| e.into_error())?;
         self.recs = Vec::new(); // gives the memory back: the merge needs it
-        magpiedb::internals::give_back(); // and to the system: the threads that parse made these records (F-G-1)
+        magpiedb::internals::give_back(); // and to the system: the threads that parse made these records (F155)
         self.held = 0;
         self.runs_written += 1;
         self.add_run(path, bytes);

@@ -3,7 +3,7 @@
 //!
 //! An intersection of two `TermQuery` took 2.1 KB: Tantivy prepares a query when it gets the delete, and a prepared
 //! `TermQuery` has a table of 256 scores, also when nothing is scored. A second load of 810,000 spans into a full store
-//! held 1.7 GB of them (ANU-131, F-G-1). This one holds the two ids and finds the documents when it is asked.
+//! held 1.7 GB of them (ANU-131, F155). This one holds the two ids and finds the documents when it is asked.
 
 use std::fmt;
 

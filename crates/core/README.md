@@ -73,8 +73,8 @@ A store that takes 32 MB of spans with no commit in between builds its files on 
 
 - **Memory.** A load uses a quarter of the memory of the machine (or of its container), at most 2 GiB. `Options::load_memory_bytes` sets another limit; `Some(0)` turns the threads off. With fewer than 4 CPUs, less than about 1.2 GB, or `pieces`, the store loads on one thread, as before.
 - **Commits.** The store commits by itself after 10 seconds, or after 700 MB of text at the latest (with a limit of 2 GiB; 1 GB at most). So while the load runs, a query finds a span after 10 seconds at the latest, not after `commit_interval`. With no timer (`commit_interval: None`) only the text limit and your own `commit` count.
-- **A crash.** With a write log, every write that returned is there after the next open, which applies up to 10 seconds of the load again (5 to 10 s on a machine with 16 CPUs, F-G-1). With `Durability::None`, the writes after the last commit are gone: load them again.
-- **After the load** the store joins its files in the background. That starts 1 second after the load: a `close` before it waits for nothing, a later one waits for the joins that run. What is left goes on when a program opens the store to write, `magpie-server` too. A store that is loaded, closed and then only read keeps its many files, and short questions take longer there (F-G-1).
+- **A crash.** With a write log, every write that returned is there after the next open, which applies up to 10 seconds of the load again (5 to 10 s on a machine with 16 CPUs, F155). With `Durability::None`, the writes after the last commit are gone: load them again.
+- **After the load** the store joins its files in the background. That starts 1 second after the load: a `close` before it waits for nothing, a later one waits for the joins that run. What is left goes on when a program opens the store to write, `magpie-server` too. A store that is loaded, closed and then only read keeps its many files, and short questions take longer there (F155).
 
 ## Status
 

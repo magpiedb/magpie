@@ -1,4 +1,4 @@
-// The table of the loads (F-G-1) from runs.jsonl: medians per data set, write log off and on, and per build.
+// The table of the loads (F155) from runs.jsonl: medians per data set, write log off and on, and per build.
 // usage: node results/anu131-groups/scripts/table.mjs <runs.jsonl> [cpus]
 import fs from 'node:fs';
 const runs = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(r => r.load);

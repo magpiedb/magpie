@@ -63,7 +63,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tonic::codec::CompressionEncoding;
 
 /// The options of a store that a server has open, where a flag says nothing else: no bulk loads
-/// (`Options::load_memory_bytes`, D-G-2). A server takes many small writes and answers while it does; a load would
+/// (`Options::load_memory_bytes`, D599). A server takes many small writes and answers while it does; a load would
 /// hold its spans back for seconds and take its memory. `magpie-server import` turns them on.
 pub fn store_options() -> magpiedb::Options {
     magpiedb::Options { load_memory_bytes: Some(0), ..magpiedb::Options::default() }

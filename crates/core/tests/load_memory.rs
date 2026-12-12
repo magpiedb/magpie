@@ -2,7 +2,7 @@
 //! process has allocated at one time stays under it, whatever the spans are made of.
 //!
 //! An allocator counts the bytes of the whole process, so this file has one test only. It counts what the program asked
-//! for. The memory that the system gives the process is some more (the allocator's own loss: measured on AWS, F-G-2),
+//! for. The memory that the system gives the process is some more (the allocator's own loss: measured on AWS, F156),
 //! and mapped files are not in it. `LOAD_MEMORY_MB=4096` runs it with another limit; it prints the peaks.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -194,7 +194,7 @@ fn a_load_stays_in_its_memory() {
 
     // The same with small spans and with the longest log that a load leaves: the hard stop comes when the store is about
     // to commit by itself, with full queues. A span in memory is much more than its text then, and the allocator of the
-    // system adds about a fifth to so many small pieces (2,773 MiB for 2,270 MB counted, F-G-1): a fifth stays free.
+    // system adds about a fifth to so many small pieces (2,773 MiB for 2,270 MB counted, F155): a fifth stays free.
     let k = Kind { name: "the replay of the longest log", input: 1_100, new_words: false, attributes: 2, batch: 1000, spans: 2_000_000, callers: 1, stands_still_ms: 0 };
     let until_its_commit = |stop: usize| -> usize {
         for d in [&dir, &stopped] {

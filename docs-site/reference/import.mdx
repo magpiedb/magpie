@@ -157,7 +157,7 @@ At the end, one line of JSON goes to stdout, its keys in alphabetical order. Fro
 
 `--memory-mb` limits the whole import, the store that it writes too. While the files are read, half of it holds the spans. In the second pass three quarters of it (seven eighths with less than about 1.2 GB) are for the store, which takes the spans as a [bulk load](/libraries/write-spans#load-a-lot-of-spans): more memory means more threads that write, up to three quarters of the CPUs. With less than about 1 GB the store writes on one thread. One line must fit in memory several times (an OTLP line is a whole request).
 
-Measured on 809,982 spans, 1.13 GB of lines, on an AWS machine with 16 CPUs and 64 GB (`results/anu131-groups/`, finding F-G-1). The peak is the memory of the process without the files that it reads, in MiB:
+Measured on 809,982 spans, 1.13 GB of lines, on an AWS machine with 16 CPUs and 64 GB (`results/anu131-groups/`, finding F155). The peak is the memory of the process without the files that it reads, in MiB:
 
 | import | time, no `--memory-mb` (2,048) | peak | time, `--memory-mb 1024` | peak |
 |---|---|---|---|---|

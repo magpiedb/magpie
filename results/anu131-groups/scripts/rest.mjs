@@ -1,4 +1,4 @@
-// The other tables of F-G-1, from the files of one folder: live writes (server-live.jsonl, lib-live.jsonl), the import
+// The other tables of F155, from the files of one folder: live writes (server-live.jsonl, lib-live.jsonl), the import
 // (import.jsonl), the open after a hard stop (replay.jsonl), queries over many traces (traces.jsonl).
 // usage: node results/anu131-groups/scripts/rest.mjs <folder>
 import fs from 'node:fs';

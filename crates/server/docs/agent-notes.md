@@ -19,5 +19,5 @@ Read with `crates/server/AGENTS.md`.
 
 ## Import and bulk loads (ANU-131)
 
-- "An import must write with one indexing thread" (D53) is about the threads of Tantivy (`indexing_threads`). The speed comes from the groups of a bulk load (`crates/core/src/bulk.rs`: each covers one stretch of time) and from `import/ordered.rs` (parse on several threads, results in the order of the input, in a fixed amount of memory; D-G-7). `--memory-mb` is for both passes and the store (`import::store_options`).
-- A live server makes no bulk load: open every store of the server with `..magpie_server::store_options()` (D-G-2).
+- "An import must write with one indexing thread" (D53) is about the threads of Tantivy (`indexing_threads`). The speed comes from the groups of a bulk load (`crates/core/src/bulk.rs`: each covers one stretch of time) and from `import/ordered.rs` (parse on several threads, results in the order of the input, in a fixed amount of memory; D604). `--memory-mb` is for both passes and the store (`import::store_options`).
+- A live server makes no bulk load: open every store of the server with `..magpie_server::store_options()` (D599).

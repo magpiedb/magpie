@@ -414,8 +414,8 @@ fn segments_before_the_first_half(name: &str, groups: Option<testing::BulkLimits
     Ok(())
 }
 
-/// The two indexes of a commit end their segments side by side (D-S-1): each waits here until the other one is there
-/// too. One after the other, a load of `real-wildchat` took 6% more time (F-S-1).
+/// The two indexes of a commit end their segments side by side (D610): each waits here until the other one is there
+/// too. One after the other, a load of `real-wildchat` took 6% more time (F157).
 #[test]
 fn the_two_indexes_of_a_commit_end_their_segments_side_by_side() -> Result<()> {
     let root = fresh("side");

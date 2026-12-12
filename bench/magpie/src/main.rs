@@ -268,7 +268,7 @@ fn durability_fields(d: &str) -> (&'static str, String) {
     match d {
         "os" => ("OS-buffered", format!("MAGPIE_DURABILITY=os (Durability::Os): each write is in the write log in the OS's memory when write returns: it survives a crash of the process, not of the machine. {commit}")),
         "disk" => ("disk-synced", format!("MAGPIE_DURABILITY=disk (Durability::Disk): each write is in the write log on disk ({}) before write returns. {commit}", if cfg!(target_os = "macos") { "F_FULLFSYNC on macOS" } else { "fdatasync on Linux" })),
-        _ => ("disk-synced", format!("Durability::None (no write log, the bench default): the load is acknowledged by the Store::commit at its end (the store commits in between by itself, F-G-1). {commit} A write that no commit holds is in memory only.")),
+        _ => ("disk-synced", format!("Durability::None (no write log, the bench default): the load is acknowledged by the Store::commit at its end (the store commits in between by itself, F155). {commit} A write that no commit holds is in memory only.")),
     }
 }
 
@@ -367,7 +367,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let (mut spans, mut commits) = (0u64, 0u64);
     let (mut batch, mut line) = (Vec::with_capacity(BATCH), String::new());
     // As a user loads (crates/core/README.md "Load a lot"): one caller, batches, and one commit at the end. In between
-    // the store commits by itself, where it costs least (Options::load_memory_bytes). Until F-G-1 this harness
+    // the store commits by itself, where it costs least (Options::load_memory_bytes). Until F155 this harness
     // committed every 64 MiB.
     while r.read_line(&mut line)? > 0 {
         batch.push(to_span(serde_json::from_str::<In>(&line).expect("bad span line")));
@@ -410,7 +410,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     Ok(())
 }
 
-/// The merges after a bulk load (F-G-1): `ingest` closes its store and does not wait for them; the next process that
+/// The merges after a bulk load (F155): `ingest` closes its store and does not wait for them; the next process that
 /// writes starts them by itself. Opens the store, waits until they are done, closes. One line of JSON.
 fn merge(dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let t0 = Instant::now();
@@ -429,7 +429,7 @@ fn merge(dir: &Path, variant: &str) -> magpiedb::Result<()> {
     Ok(())
 }
 
-/// Q4 over many traces (F-G-1): the 20 traces of `truth.q4_traces` say little of two stores whose blocks lie in another
+/// Q4 over many traces (F155): the 20 traces of `truth.q4_traces` say little of two stores whose blocks lie in another
 /// place. Reads up to `n` traces, spread evenly over the ids, in 8 rounds. One line of JSON, counts and times only.
 fn many_traces(dir: &Path, variant: &str, n: usize) -> magpiedb::Result<()> {
     let store = Store::open(dir, opts(variant, true))?;

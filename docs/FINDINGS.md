@@ -9725,7 +9725,7 @@ This is also the time that F142 did not have: Q5 takes 0.72, 0.52 and 0.60 of th
 
 **Limits.** One laptop, one night. The warm runs only: a first question after a start has its time in the files (`cold_ms`) and was not compared with a rule. `pieces` on, S3 and the live load were not part of it.
 
-## F-L-1. Where the load spends its time (ANU-131): work in parallel inside one segment has a ceiling of 3.5x on `small`, 4.4x on `real-wildchat`, 7.0x on `heavy`; whole segments side by side gave a measured 4.0x, 3.4x, 5.1x with Tantivy unchanged
+## F154. Where the load spends its time (ANU-131): work in parallel inside one segment has a ceiling of 3.5x on `small`, 4.4x on `real-wildchat`, 7.0x on `heavy`; whole segments side by side gave a measured 4.0x, 3.4x, 5.1x with Tantivy unchanged
 
 **Status: MEASURED, timed, every answer right (172 loads: Q1 to Q8 after each, no failed step). The fast loader is a try, not in the product** (branch `t3/anu131-try`, append-only and upsert loads of the bench). Date: 2026-12-12. Machine: one m7gd.4xlarge in us-east-1 (16 vCPU Graviton3, 64 GiB, local NVMe, the type of F105), Amazon Linux 2023, kernel 6.18.65, rustc 1.99.1, nothing else running, each load under a 1-minute load of 2. Code: main `32da972b`. Settings of F105: zstd 9 in blocks of 1 MiB, no write log, one calling thread, a commit every 64 MiB of raw lines, the clock from open through close. Raw files, scripts and how to run them again: `results/anu131-check/` (`README.md` there). Every number below is printed by `python3 results/anu131-check/scripts/tables.py` (its output: `tables.txt`), except where another file is named.
 
@@ -9837,11 +9837,11 @@ Three rounds, main and the try in turn, medians. The second try also reads the J
 
 **Limits.** One machine, one session; `small` and `heavy` are synthetic. A short status command ran on the machine every few minutes, also next to a timed load. The first looks are one load each; the base and the final rounds are three. The walk of the path has one free choice, a wait under 0.2 ms stays with its thread (a lock of the allocator is not work that must come first); limits from 0.05 to 0.4 ms move the indexer's share of `small` between 59% and 62% (`short-wait.txt`). NOT measured: live traffic (a commit every 500 ms never fills a group, so the groups do not help it), upserts of spans that are already stored (each one ends a group early), pieces on, a second load into a full store, files much larger than 5 GB. NOT run on the try code: the crash test, the model test, the test suite. One version of the try stood still for ever when a group did not fill the memory budget of its worker (`scan.sh`, list `second`): the real limit of point 1 must not depend on that.
 
-## F-G-1. Bulk loads in groups (ANU-131): 3.3 to 7.1 times as fast as main on 16 CPUs, the same answers and spans; no place of the race is lost after the merges, and one column is over the line of 10%
+## F155. Bulk loads in groups (ANU-131): 3.3 to 7.1 times as fast as main on 16 CPUs, the same answers and spans; no place of the race is lost after the merges, and one column is over the line of 10%
 
 **Status: MEASURED, timed, every answer right (112 loads: Q1 to Q8 after each load, and again after the merges of the new build: 0 wrong answers, 0 failed steps).** Date: 2026-12-12. Machine: one m7gd.4xlarge in us-east-1 (16 vCPU Graviton3, 64 GiB, local NVMe, the type of F105), nothing else running, each timed step after 5 s with the CPUs at most 2% busy. Settings of F105: zstd 9 in blocks of 1 MiB, one calling thread, the clock from open through close. The builds ran in turn, in another order each round. Raw files, scripts and how to run them: `results/anu131-groups/` (`README.md` there).
 
-**What changed.** A load is cut into groups of spans that follow each other; each group becomes one segment on a thread of its own, up to 12 at a time on this machine (D-G-1 to D-G-12). Nothing to set: it starts by itself when 32 MB of spans come with no commit in between, and it takes a quarter of the memory of the machine, at most 2 GiB.
+**What changed.** A load is cut into groups of spans that follow each other; each group becomes one segment on a thread of its own, up to 12 at a time on this machine (D598 to D609). Nothing to set: it starts by itself when 32 MB of spans come with no commit in between, and it takes a quarter of the memory of the machine, at most 2 GiB.
 
 **The builds.** "Main before" is `dbb91eb9`; "main" is `f86b899b` (3 rounds) and `2855c2f3` (the later rounds), which have the filter of known trace ids and the new order of a commit (D531 to D550). The groups ran in five states, each with the small changes that the tests asked for: 3 rounds of `7a456922`, 1 of `d6efbe9a`, 2 of `58fc8367`, 1 of `d8b930b9` (log on), and of the final code `60a15cc7` 1 with the log off (no load of main next to it) and 1 with it on (`small` and `real-wildchat`). All five hashes are of the branch before its rebases; the final code is the commit "The open after a hard stop gives the memory of the applied records back", and after these runs the branch got main `213f4bfc` ("Why?" and the first hour), which changes nothing on the path of a load. `results/anu131-groups/machine.txt` has the sha256 of the programs. The rounds of one column agree with each other, so the tables take them together.
 
@@ -9885,7 +9885,7 @@ The list of the first and second places that Magpie holds in F105 was written be
 - **After the merges: no place is lost**, every answer is right, and the disk is within +0.6% (line: +1%).
 - **One column is over the line of 10%: `heavy` Q4, +10.3% in the median (0.705 to 0.778 ms) and +15.2% in the p99.** It is third of 15 in F105, so no place of the list, and it stays third. The next section says why it is not a slower read. By the letter of the gate this is a miss.
 - Next: `real-wildchat` Q2 +8.1% (p99 +12.0%), `small` Q6 +6.1% (p99 +8.7%). Both stay first by far.
-- Many are faster, because the store has fewer segments and the ends of a time range are found by block (D-G-10): `real-wildchat` Q7 -89%, Q6 -30%, Q3 -32%, Q1 -22%, Q5 -17%, Q8 -13%; `heavy` Q1 -33%, Q3 -29%, Q8 -15%; `small` Q2 -19%; `real-swe-smith` Q6 -34%.
+- Many are faster, because the store has fewer segments and the ends of a time range are found by block (D607): `real-wildchat` Q7 -89%, Q6 -30%, Q3 -32%, Q1 -22%, Q5 -17%, Q8 -13%; `heavy` Q1 -33%, Q3 -29%, Q8 -15%; `small` Q2 -19%; `real-swe-smith` Q6 -34%.
 - **Right after the load, before the merges, 10 columns lose their place** (21 to 127 segments in place of 3 to 8):
 
 | column | today | right after the load | the place is lost at |
@@ -9917,7 +9917,7 @@ Q4 reads 20 traces, always the same ones (`truth.q4_traces`). On `heavy` it is t
 
 ### Live writes
 
-A live store with small commits never turns a group on (D-G-2). Measured all the same, main next to the new build:
+A live store with small commits never turns a group on (D599). Measured all the same, main next to the new build:
 
 | | main | new |
 |---|---|---|
@@ -9957,7 +9957,7 @@ A load with the write log on (`small`), killed, and the store opened again. The 
 | new | 8 s | 1,079 MB, a part of it in a commit | the library | 4.9 s | 1,262 MiB |
 | new | 8 s | the same | a server | 11.7 s | 920 MiB |
 
-- **This is worse than before:** 5 to 7 s and up to 2 GiB when the library opens the store, where main takes 2 s. No write is lost (crash test). The longest one measured was 9.3 s, for a log of 984 MB, before a load with a log also committed at three eighths of the limit (D-G-4).
+- **This is worse than before:** 5 to 7 s and up to 2 GiB when the library opens the store, where main takes 2 s. No write is lost (crash test). The longest one measured was 9.3 s, for a log of 984 MB, before a load with a log also committed at three eighths of the limit (D601).
 - A server that opens such a store has no groups, so it takes three times as long as the library. That happens only after a load by the library, or an import with a write log, was killed: the log of a server itself stays short as before.
 - The limit of 2,048 MiB holds now. The same log of 759 MB took 2,417 MiB before the last change (the open gives the memory of the applied records back, and its groups are as large as those of a load), and a log of 984 MB 2,773 MiB (`log-limit/`, `last/`, `final/`).
 
@@ -9991,19 +9991,19 @@ A server that gets 100 MB/s and more has full groups waiting in its queue too. W
 - **36 planted bugs**, one or more for each rule, each found by its test (`plant/plant.jsonl`). One was not found at first (`no-join-in-a-busy-store`: the test was true by the normal rule of the merges too); the test was made again.
 - **Crash test** with groups in every second process: 6 runs of 40 kills (`crash/`). With the write log (os and disk) 0 of 5,906 acknowledged writes lost; with none 698 of 2,227, as a store with no log does.
 - The model test and the crash test choose the groups at random, with small limits and with a slow worker, so that later groups are ready before earlier ones.
-- **Found on the way, and fixed:** the first version joined the segments of stores that never had a load, after every open (an older test failed); a second import of the same file took 3.9 GB in place of 2, because the delete of one span held 2.1 KB (D-G-12); the longest log of a load needed 2.8 GB at the next open in place of 2 (D-G-4, "The open after a hard stop").
+- **Found on the way, and fixed:** the first version joined the segments of stores that never had a load, after every open (an older test failed); a second import of the same file took 3.9 GB in place of 2, because the delete of one span held 2.1 KB (D609); the longest log of a load needed 2.8 GB at the next open in place of 2 (D601, "The open after a hard stop").
 
 **Limits.**
 - One machine type, Linux. On macOS the speed and the memory of the process were not measured (the allocator gives memory back in another way there).
-- **A server does not load faster with this:** live writes over OTLP go the old way, with one indexing thread (D-G-2). The numbers are of the library and of `magpie-server import`.
+- **A server does not load faster with this:** live writes over OTLP go the old way, with one indexing thread (D599). The numbers are of the library and of `magpie-server import`.
 - Not for a store with pieces, with fewer than 4 CPUs, or with less than about 1.2 GB for the load: as fast as before.
 - The store must be opened by a writer for the merges to run. A store that is loaded, closed and then only read keeps its many small segments.
 - While a load runs, a query finds a span after up to 10 s, not after 0.5 s. With no write log a crash loses what came since the last commit: up to 10 s of writes or 700 MB of text.
 - The largest load here is `heavy` (4.8 GB of lines). From 200 segments on (about 11 GB of text) merges run next to the load: not measured.
 
-## F-G-2. How large a group of a bulk load should be (ANU-131): 58 MiB with 12 workers; with twice the memory the load is not faster
+## F156. How large a group of a bulk load should be (ANU-131): 58 MiB with 12 workers; with twice the memory the load is not faster
 
-**Status: MEASURED, one load per cell (the direction, not the last digit); the answers were not checked here, they are in F-G-1.** Date: 2026-12-12. The machine of F-G-1 (m7gd.4xlarge, 16 vCPU, 64 GiB, local NVMe), nothing else running. No write log, the clock from open through close. The code of the groups as in F-G-1 but for the limit of text between two commits (see below). Raw lines: `results/anu131-groups/calibration.jsonl`.
+**Status: MEASURED, one load per cell (the direction, not the last digit); the answers were not checked here, they are in F155.** Date: 2026-12-12. The machine of F155 (m7gd.4xlarge, 16 vCPU, 64 GiB, local NVMe), nothing else running. No write log, the clock from open through close. The code of the groups as in F155 but for the limit of text between two commits (see below). Raw lines: `results/anu131-groups/calibration.jsonl`.
 
 The question: which group gives the speed, keeps the disk within +1% of today after the merges, and takes the least memory? Each group is in memory once per worker, and once more for the group that waits and for the one that is collected.
 
@@ -10030,7 +10030,7 @@ The question: which group gives the speed, keeps the disk within +1% of today af
 - **The choice: a limit of 2 GiB when nobody says one**, or a quarter of the memory of the machine when that is less. On 16 CPUs that is 12 workers with groups of 58 MiB. It loads as fast as 4 GiB, with 0.4 to 0.9 GB less memory. (`real-wildchat` was 1.5 s faster with 84 and 96 MiB; those two also had 1 GiB of text between two commits, below.)
 - **Fewer commits are worth more than larger groups.** A commit waits for every group that is still in work. With 58 MiB and 1 GiB of text between two commits in place of 512 MiB: `heavy` 18.1 s in place of 21.5, `real-wildchat` 8.9 in place of 11.6, `real-swe-smith` 5.5 in place of 6.1, `small` 11.4 and 11.0 (no gain: there the one thread that reads the JSON is the limit). The open after a crash holds the log since the last commit in memory, so the product takes as much text as fits the limit then: 710 MB at 2 GiB, 1 GiB from about 2.6 GiB on.
 - **The merges must stay out of the load.** The first version let them start at 64 segments. On `heavy` a group is one batch of 1,000 spans (37 MB), so they ran next to more than half of the load: 34.6 s. With 200 segments: 21.5 s. A load of any size still has a bounded number of segments.
-- **The groups that are left over must join.** The normal rule waits for 8 neighbours of about one size, because the next commit brings one more; after a load nothing may come. `small` with 58 MiB stayed at 8 segments and +1.57% of disk, over the limit of +1%. The join after the load (D-G-9) gives 3 segments and +0.53%.
+- **The groups that are left over must join.** The normal rule waits for 8 neighbours of about one size, because the next commit brings one more; after a load nothing may come. `small` with 58 MiB stayed at 8 segments and +1.57% of disk, over the limit of +1%. The join after the load (D606) gives 3 segments and +0.53%.
 - Memory under the allocator's count, for spans of other kinds (long texts, every word new, many attributes, texts of 120 MB, a worker that stands still, the open after a crash): `tests/load_memory.rs`, every kind under its limit of 1.5 GiB.
 
 **Limits.** One machine, one load per cell: differences under about 10% say nothing. The two middle settings with 1 GiB between commits are not limits that a user can set; they are numbers of the test hook. macOS was not measured.

@@ -1,7 +1,7 @@
-//! Fast loads: whole segments side by side (ANU-131, F-G-1, D-G-1 to D-G-8).
+//! Fast loads: whole segments side by side (ANU-131, F155, D598 to D605).
 //!
 //! One Tantivy worker builds the span index, and on a load it is the slow part: 2.6 to 4.9 times slower than the rest
-//! (F-L-1). More workers of Tantivy's own do not fit us: each takes every n-th document, so every segment covers the
+//! (F154). More workers of Tantivy's own do not fit us: each takes every n-th document, so every segment covers the
 //! whole time range (D53), and a list that stops early or a drop of old data (D35, D36) needs segments that follow
 //! time. So a load is cut into GROUPS: documents that follow each other in the order of the writes. One group goes to
 //! one worker of this module and becomes one segment. A segment then covers one stretch of the load, as today.
@@ -56,23 +56,23 @@ use crate::{Error, Result};
 /// This much since the last commit, with the write that comes, turns the groups on (`held_bytes`: the attributes count
 /// too). A live store with the default timer commits twice a second: it gets here at 64 MB of spans in a second, which is near what one worker can index.
 const START_BYTES: usize = 32 << 20;
-/// A group never holds more text than this, whatever the memory: F-L-1 measured the sizes.
+/// A group never holds more text than this, whatever the memory: F154 measured the sizes.
 const GROUP_TEXT: usize = 128 << 20;
 /// A group of less than this is not worth a segment of its own: with less memory there are fewer workers. (A third of
 /// the memory of a segment is its table of words from the start: with parts of 17 MiB a load made 2,221 segments and
-/// took 3.5 times as long as with 60 MiB, and with 34 MiB two segments per group, F-G-2.)
+/// took 3.5 times as long as with 60 MiB, and with 34 MiB two segments per group, F156.)
 const MIN_GROUP: usize = 48 << 20;
 /// What a store of a load has in memory next to its cache, its queue, its facts and its groups: the traces index, the
-/// commit, and what the allocator of the system loses (measured: F-G-2).
+/// commit, and what the allocator of the system loses (measured: F156).
 const BASE: usize = 256 << 20;
 /// A load commits by itself after this much text: it bounds what the open after a crash applies again, and what a store
-/// with no write log loses (D-G-4).
+/// with no write log loses (D601).
 const COMMIT_TEXT: usize = 1 << 30;
 /// With fewer CPUs there is nothing to share out: the writer thread, the callers and one worker use them.
 const MIN_CORES: usize = 4;
 /// At most this many workers, whatever the machine.
 const MAX_WORKERS: usize = 16;
-/// The most memory that a load takes with no `Options::load_memory_bytes`. 4 GiB loaded no faster (F-G-2).
+/// The most memory that a load takes with no `Options::load_memory_bytes`. 4 GiB loaded no faster (F156).
 const MAX_DEFAULT_MEMORY: u64 = 2 << 30;
 /// `Limits::max_wait_ms`.
 const MAX_WAIT_MS: u64 = 10_000;
@@ -281,7 +281,7 @@ impl Drop for Pool {
 
 /// Gives the free memory of the allocator back to the system. A document is made by the thread of a caller and freed by a
 /// worker, and the allocator of glibc keeps such memory for the threads of the caller: a load that held 1.1 GB had 2.0 GB
-/// from the system, and 1.4 GB with this (F-G-2). Other allocators: nothing.
+/// from the system, and 1.4 GB with this (F156). Other allocators: nothing.
 pub(crate) fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: a call with no pointer. It takes the locks of the allocator one after the other.
