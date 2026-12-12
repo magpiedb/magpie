@@ -37,6 +37,7 @@ A command on a page is what a person types at their own terminal, not what a tes
 - **Say what to wait for in words** ("A new span is searchable after about a second"), not with `sleep`.
 - **Put a side road on its own page.** Checksums, a download by hand and a build from source are on [Install](/install); other pages link to it.
 - **Nothing to set is the best setup.** Magpie listens on the standard OpenTelemetry ports, so an app on the same machine needs no address. Show an address or a key only where the reader needs one.
+- **One form of the address.** `localhost:4318` after `curl`. `http://127.0.0.1:4318` in the browser, in code and in a setting: the server listens on `127.0.0.1`, and some clients try `::1` first for `localhost`.
 - A check of the pages (a script that runs them) adds what it needs by itself. It never changes the page.
 
 ## Facts

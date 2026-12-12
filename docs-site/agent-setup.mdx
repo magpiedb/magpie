@@ -202,9 +202,11 @@ Most OpenTelemetry SDKs read these environment variables, with no code change:
 
 ```sh
 # OTLP/HTTP with protobuf (the default of most SDKs) or JSON
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 # or OTLP/gRPC
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+export OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 ```
 
 The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). Every setup below makes an HTTP exporter in its code: with it, use the first line and port 4318, or no span is stored.
@@ -307,7 +309,8 @@ The app calls the `openai` package itself, with no agent framework. The setup ch
 
 ```sh
 pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
 opentelemetry-instrument python app.py
 ```
 
@@ -321,7 +324,8 @@ The app calls the `anthropic` package itself, with no agent framework. The same 
 
 ```sh
 pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
 opentelemetry-instrument python app.py
 ```
 

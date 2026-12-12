@@ -40,8 +40,8 @@ Its start line says how many spans are in the store: `store traces-backup, 9 spa
 The server keeps running. The export is the commit of the moment of the request, one span or one score per line:
 
 ```sh
-curl http://127.0.0.1:4318/v1/export -d '{}' > spans.ndjson
-curl http://127.0.0.1:4318/v1/export/scores -d '{}' > scores.ndjson
+curl localhost:4318/v1/export -d '{}' > spans.ndjson
+curl localhost:4318/v1/export/scores -d '{}' > scores.ndjson
 ```
 
 To restore, import both files into a new folder:

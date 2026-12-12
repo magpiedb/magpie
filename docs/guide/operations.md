@@ -138,7 +138,7 @@ This keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans 
 It prints no line about it: the start line counts the spans before the drop. To see what is left, ask the store:
 
 ```sh
-curl http://127.0.0.1:4318/v1/storage
+curl localhost:4318/v1/storage
 ```
 
 ```json
@@ -170,7 +170,7 @@ curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-t
 See what will go. `count` is the number of traces that have a span of this user, and the delete takes the same ones:
 
 ```sh
-curl http://127.0.0.1:4318/v1/traces/find -d '{
+curl localhost:4318/v1/traces/find -d '{
   "anySpan": [{"userId": "user-42"}],
   "limit": 0
 }'
@@ -187,7 +187,7 @@ curl http://127.0.0.1:4318/v1/traces/find -d '{
 Delete them:
 
 ```sh
-curl http://127.0.0.1:4318/v1/traces/delete \
+curl localhost:4318/v1/traces/delete \
   -H 'content-type: application/json' \
   -d '{"userId": "user-42"}'
 ```
@@ -205,7 +205,7 @@ curl http://127.0.0.1:4318/v1/traces/delete \
 Then take the bytes off the disk:
 
 ```sh
-curl -X POST http://127.0.0.1:4318/v1/purge \
+curl -X POST localhost:4318/v1/purge \
   -H 'content-type: application/json'
 ```
 
@@ -273,7 +273,7 @@ curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-t
 Open the run in the viewer (`http://127.0.0.1:4318`): the prompt is `My mail is [EMAIL]`. `GET /v1/mask` counts the matches of each rule:
 
 ```sh
-curl http://127.0.0.1:4318/v1/mask
+curl localhost:4318/v1/mask
 ```
 
 ```json
@@ -340,8 +340,8 @@ magpie-server --dir traces-backup
 **2. Export, then import.** The server keeps running. The export is the commit of the moment of the request:
 
 ```sh
-curl http://127.0.0.1:4318/v1/export -d '{}' > spans.ndjson
-curl http://127.0.0.1:4318/v1/export/scores -d '{}' > scores.ndjson
+curl localhost:4318/v1/export -d '{}' > spans.ndjson
+curl localhost:4318/v1/export/scores -d '{}' > scores.ndjson
 ```
 
 To restore, import both files into a new folder:
@@ -428,7 +428,7 @@ magpie-server --dir traces --s3 s3://my-bucket/traces
 Run your app once, wait about 10 seconds for the upload, and ask the server:
 
 ```sh
-curl http://127.0.0.1:4318/v1/storage
+curl localhost:4318/v1/storage
 ```
 
 ```json

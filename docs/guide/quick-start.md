@@ -42,7 +42,7 @@ Open <http://127.0.0.1:4318> in your browser. Type `refund` in the search box, p
 Everything in the browser is also a JSON API on the same port:
 
 ```sh
-curl http://127.0.0.1:4318/v1/traces/find -d '{
+curl localhost:4318/v1/traces/find -d '{
   "anySpan": [{"text": {"words": "refund"}}],
   "limit": 10
 }'

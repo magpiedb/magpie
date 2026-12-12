@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-t
 <Steps>
 <Step title="See what will go">
   ```sh
-  curl http://127.0.0.1:4318/v1/traces/find -d '{
+  curl localhost:4318/v1/traces/find -d '{
     "anySpan": [{"userId": "user-42"}],
     "limit": 0
   }'
@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-t
 </Step>
 <Step title="Delete the traces">
   ```sh
-  curl http://127.0.0.1:4318/v1/traces/delete \
+  curl localhost:4318/v1/traces/delete \
     -H 'content-type: application/json' \
     -d '{"userId": "user-42"}'
   ```
@@ -53,7 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-t
 </Step>
 <Step title="Purge the bytes">
   ```sh
-  curl -X POST http://127.0.0.1:4318/v1/purge \
+  curl -X POST localhost:4318/v1/purge \
     -H 'content-type: application/json'
   ```
 
