@@ -166,8 +166,8 @@ pub async fn upgrade(dir: &Path, opts: Options, ports: Ports, how: &How, stop: i
             // The stop came too late when the upgrade is done: the next start opens the new store.
             match done {
                 Ok(Ok(_)) => {}
-                Ok(Err(e)) if waiting.progress.stopped() => eprintln!("magpie-server: {e}"),
-                Ok(Err(e)) => eprintln!("magpie-server: the upgrade FAILED: {e}"),
+                Ok(Err(e)) if waiting.progress.stopped() => eprintln!("magpie-server: {}", why(&e)),
+                Ok(Err(e)) => eprintln!("magpie-server: the upgrade FAILED: {}", why(&e)),
                 Err(_) => eprintln!("magpie-server: the upgrade stopped by a panic (above): the next start begins it again"),
             }
             close.send_replace(true);
@@ -179,7 +179,7 @@ pub async fn upgrade(dir: &Path, opts: Options, ports: Ports, how: &How, stop: i
         Ok(Ok(_)) => true,
         failed => {
             let why = match failed {
-                Ok(Err(e)) => e.to_string(),
+                Ok(Err(e)) => why(&e),
                 _ => "it stopped by a panic (above)".into(),
             };
             waiting.failed.store(true, Relaxed);
@@ -214,6 +214,12 @@ pub async fn upgrade(dir: &Path, opts: Options, ports: Ports, how: &How, stop: i
     } else {
         End::Stopped
     }
+}
+
+/// An error of the engine as a part of a sentence of the log: with no word for programs in front, and no full stop.
+pub(crate) fn why(e: &magpiedb::Error) -> String {
+    let text = e.to_string();
+    text.strip_prefix("io: ").unwrap_or(&text).trim_end_matches('.').to_string()
 }
 
 /// The upgrade of one store with no old copy kept, with its lines in the log: every `SAY_EVERY` how far it is, and at

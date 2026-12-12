@@ -310,7 +310,7 @@ fn failed_line(action: Action, dir: &Path, e: &magpiedb::Error) -> String {
         (Action::Finalize, _) => "Fix the cause and run the command again.".into(),
         _ => format!("Run {} to see where the store is now.", cmd("--check", dir)),
     };
-    format!("{what}: {e}. {now}")
+    format!("{what}: {}. {now}", crate::upgrading::why(e))
 }
 
 /// A run of the command, for `main`: Ctrl-C ends it (`stop`).

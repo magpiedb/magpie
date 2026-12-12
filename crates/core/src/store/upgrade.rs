@@ -209,7 +209,7 @@ impl Starts {
         let before = old.as_ref().and_then(|b| serde_json::from_slice::<Starts>(b).ok()).filter(|s| (s.from, s.to) == (from, SCHEMA_VERSION)).map_or(0, |s| s.starts);
         if before >= MAX_STARTS {
             return Err(refuse(format!(
-                "{}: the upgrade of this store was started {before} times and never came to its end (a kill, no memory, a limit on the time of a start, or an error: the logs of those starts say it), so it does not start by itself again. The store is as it was. Run it by hand, where nothing stops it: `{}`. (Or delete {} to let it start by itself again.)",
+                "{}: the upgrade of this store was started {before} times and never came to its end (a kill, no memory, a limit on the time of a start, or an error: the logs of those starts say it), so it does not start by itself again. The store is as it was. Run it by hand, where nothing stops it: `{}`. Or delete {} to let it start by itself again.",
                 root.display(),
                 crate::upgrade::command("", root),
                 path.display()
