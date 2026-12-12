@@ -528,6 +528,46 @@ fn the_merges_of_a_load_start_after_it() {
     st.close().unwrap();
 }
 
+/// A load makes few commits, so it leaves a few segments of trace summaries: fewer than the rule of the merges waits for.
+/// They become one after the load too, here and after an open. (With 5 of them a sum over 7 days took 1.6 times as long.)
+#[test]
+fn the_trace_summaries_of_a_load_become_one_segment() {
+    let traces = |st: &Store| st.segments().unwrap().iter().filter(|s| s.index == "traces").count();
+    let load = |dir: &Dir| {
+        let st = open(&dir.0, manual(), groups_of(64 << 10));
+        for part in 0..4 {
+            // 3,500 traces of one span, and a new version of 500 of the part before.
+            let from = part * 3500 - if part > 0 { 500 } else { 0 };
+            st.write((from..(part + 1) * 3500).map(|i| span(&format!("t{i}"), "s", i as i64 * 1000, "a b")).collect::<Vec<_>>()).unwrap();
+            st.commit().unwrap();
+        }
+        assert!(testing::bulk_counts(&st)[0] >= 4 && st.trace_count() == 14_000);
+        st
+    };
+    // Every summary, in its order, and a sum.
+    let answers = |st: &Store| {
+        let all = st.find_traces(&TraceQuery { limit: 100_000, ..Default::default() }).unwrap().traces;
+        assert_eq!((all.len(), all.iter().filter(|t| t.span_count == 2).count()), (14_000, 1500));
+        (serde_json::to_string(&all).unwrap(), format!("{:?}", st.aggregate(&Filter::default(), GroupBy::All, &[Metric::DurationMs]).unwrap()))
+    };
+    let dir = Dir::new("summaries");
+    let st = load(&dir);
+    assert!(traces(&st) >= 4, "{} segments of summaries after the load", traces(&st));
+    let want = answers(&st);
+    wait_for("one segment of summaries after a load", || traces(&st) == 1);
+    assert!(answers(&st) == want);
+    st.close().unwrap();
+    let dir = Dir::new("summaries-open");
+    load(&dir).close().unwrap();
+    let ro = Store::open(&dir.0, Options { read_only: true, ..Default::default() }).unwrap();
+    assert!(traces(&ro) >= 4, "the close waits for no merge: {} segments", traces(&ro));
+    drop(ro);
+    let st = Store::open(&dir.0, manual()).unwrap();
+    wait_for("one segment of summaries after an open", || traces(&st) == 1);
+    assert!(answers(&st) == want);
+    st.close().unwrap();
+}
+
 /// A load that commits by itself shortly before its end: little is left for the last commit, which ends the load. The
 /// `close` after it still waits for no merge. But a store that goes on with small commits merges again.
 #[test]

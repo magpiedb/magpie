@@ -9,7 +9,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use magpiedb::testing::bulk_counts;
+use magpiedb::testing::{self, bulk_counts};
 use magpiedb::*;
 
 struct Counting;
@@ -73,6 +73,8 @@ struct Kind {
     spans: usize,
     /// Threads that write at the same time: enough of them that the writes wait for the store, not the store for them.
     callers: usize,
+    /// The worker of every third group, the first one too, stands still for this long before it starts.
+    stands_still_ms: u64,
 }
 
 fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
@@ -135,10 +137,12 @@ fn a_load_stays_in_its_memory() {
     let dir = std::env::temp_dir().join(format!("magpie-load-memory-{}", std::process::id()));
     let opts = || Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(memory), ..Default::default() };
     let kinds = [
-        Kind { name: "long texts", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 48_000, callers: 6 },
-        Kind { name: "every word is new", input: 2_000, new_words: true, attributes: 0, batch: 1000, spans: 60_000, callers: 4 },
-        Kind { name: "small spans with many attributes", input: 60, new_words: false, attributes: 12, batch: 1000, spans: 900_000, callers: 4 },
-        Kind { name: "one write larger than a group", input: 30_000, new_words: false, attributes: 0, batch: 5_000, spans: 20_000, callers: 1 },
+        Kind { name: "long texts", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 48_000, callers: 6, stands_still_ms: 0 },
+        Kind { name: "long texts, and a worker that stands still", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 24_000, callers: 6, stands_still_ms: 4_000 },
+        Kind { name: "texts larger than a group", input: 120_000_000, new_words: false, attributes: 0, batch: 1, spans: 16, callers: 2, stands_still_ms: 0 },
+        Kind { name: "every word is new", input: 2_000, new_words: true, attributes: 0, batch: 1000, spans: 60_000, callers: 4, stands_still_ms: 0 },
+        Kind { name: "small spans with many attributes", input: 60, new_words: false, attributes: 12, batch: 1000, spans: 900_000, callers: 4, stands_still_ms: 0 },
+        Kind { name: "one write larger than a group", input: 30_000, new_words: false, attributes: 0, batch: 5_000, spans: 20_000, callers: 1, stands_still_ms: 0 },
     ];
     let mut over = Vec::new();
     for k in kinds {
@@ -146,7 +150,9 @@ fn a_load_stays_in_its_memory() {
         let mut counts = [0; 6];
         let took = std::time::Instant::now();
         let peak = peak_of(|| {
+            testing::BULK_SLOW_MS.set(k.stands_still_ms);
             let st = Store::open(&dir, opts()).unwrap();
+            testing::BULK_SLOW_MS.set(0);
             write_all(&st, &k);
             st.commit().unwrap();
             assert_eq!(st.span_count() as usize, k.spans);
@@ -165,7 +171,7 @@ fn a_load_stays_in_its_memory() {
     // The open after a hard stop applies the write log again: the same limit, with every record of the log in memory.
     let _ = std::fs::remove_dir_all(&dir);
     let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
-    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory / 4 / 5_000, callers: 1 };
+    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory / 6 / 5_000, callers: 1, stands_still_ms: 0 };
     write_all(&st, &k);
     let stopped = dir.with_extension("stopped");
     let _ = std::fs::remove_dir_all(&stopped);

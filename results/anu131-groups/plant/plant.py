@@ -8,6 +8,7 @@ the bugs). CARGO_TARGET_DIR is the caller's."""
 import json, os, signal, subprocess, sys, time
 
 BULK, STORE, IMPORT, ORDERED = "crates/core/src/bulk.rs", "crates/core/src/store.rs", "crates/server/src/import.rs", "crates/server/src/import/ordered.rs"
+EDGE = "crates/core/src/edge.rs"
 core = lambda test: ["-p", "magpiedb", "--test", "bulk", "--", test]
 memory = ["-p", "magpiedb", "--test", "load_memory"]
 server = lambda test: ["-p", "magpie-server", "--test", "import", "--", test]
@@ -18,8 +19,8 @@ ORDER = "a_delete_keeps_its_place_among_the_writes"
 # name, what it breaks, file, the text, the text in its place, the test that must fail
 PLANTS = [
     ("group-waits-for-a-full-heap", "the first try: a worker gives its place back only when a group filled its heap (the load stands still for ever)", BULK,
-     "                let _ = done.send(built.unwrap_or_else(|_| Err(\"a worker of a load panicked\".into())));\n                give_back();\n                *running.0.lock().unwrap() -= 1;",
-     "                let full = matches!(&built, Ok(Ok(s)) if s.len() > 1);\n                let _ = done.send(built.unwrap_or_else(|_| Err(\"a worker of a load panicked\".into())));\n                *running.0.lock().unwrap() -= usize::from(full);",
+     "                let _ = done.send(built.unwrap_or_else(|_| Err(\"a worker of a load panicked\".into())));\n                give_back();\n                *running.0.lock().unwrap() -= slots;",
+     "                let full = matches!(&built, Ok(Ok(s)) if s.len() > 1);\n                let _ = done.send(built.unwrap_or_else(|_| Err(\"a worker of a load panicked\".into())));\n                *running.0.lock().unwrap() -= slots * usize::from(full);",
      core("groups_that_do_not_fill_the_heap_of_a_worker")),
     ("delete-reaches-later-groups", "a delete also takes the documents of the groups that were written after it", BULK,
      ".is_some_and(|group| *group > self.groups)", ".is_some_and(|group| *group > self.groups && false)", core(ORDER)),
@@ -56,7 +57,13 @@ PLANTS = [
     ("no-limit-of-memory", "a group ends by its text only, not by the memory of its documents", BULK,
      "        held_bytes: held.min(2 * GROUP_TEXT),", "        held_bytes: usize::MAX,", memory),
     ("no-wait-for-the-workers", "the writer thread gives groups to the workers without an end", BULK,
-     "        while *running > pool.threads.len() {", "        while false {", memory),
+     "        while *running + slots > all {", "        while false {", memory),
+    ("a-huge-text-counts-as-one-group", "a group of one huge text takes one slot of the budget, whatever it holds", BULK,
+     "let slots = (held / one + usize::from(held % one >= one / 2)).clamp(1, all);", "let slots = 1.min(held / one + all);", memory),
+    ("summaries-stay-in-parts", "the few segments of trace summaries that a load leaves are joined by the normal rule only, which waits for 8", STORE,
+     "for ids in self.trace_rule.join() {", "for ids in self.trace_rule.now() {", core("the_trace_summaries_of_a_load_become_one_segment")),
+    ("edge-skips-the-last-hit", "the scan of the end of a time range passes over a block whose last span is at the start of the range", EDGE,
+     "*last >= self.from && *first < self.to", "*last > self.from && *first < self.to", ["-p", "magpiedb", "--lib", "edge::tests"]),
     ("import-in-another-order", "the results of two items of an import change places", ORDERED,
      "            for next in items {\n", "            let mut items = items.into_iter();\n            for next in std::iter::from_fn(|| items.next().map(|a| [items.next(), Some(a)])).flatten().flatten() {\n", ordered("the_results_come_in_order_and_the_memory_holds")),
     ("import-stands-still", "the item whose turn it is waits for the others, which wait for it", ORDERED,

@@ -32,6 +32,12 @@
 //! closes a segment only when its heap is full: with a group that did not fill it, the worker waited for one more group
 //! and the writer thread for the worker, for ever. Test: `groups_that_do_not_fill_the_heap_of_a_worker`.) A worker ends
 //! its segment when its heap holds `Limits::heap_bytes`, in the middle of a group too, and goes on in a new one.
+//!
+//! One budget for all of it: `Limits::workers` + 1 SLOTS, each for `held_bytes` of documents. A huge text needs three
+//! times its size at its worker (the document, the stored form, and that compressed, next to its words): a group of one
+//! takes the slots for it, so huge texts run one after the other and not one per worker (`send`). A group that
+//! stands still keeps its slot and no more: the groups behind it have ended, and what waits of them in the queue is the
+//! name of a segment, until the load commits (`commit_text`). Test: `tests/load_memory.rs`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -201,12 +207,14 @@ type Built = std::result::Result<Vec<SegmentMeta>, String>;
 
 struct Job {
     docs: Vec<Doc>,
+    /// The slots of the budget that the group takes.
+    slots: usize,
     /// The number of the group in its store, from 1.
     group: u64,
     done: mpsc::Sender<Built>,
 }
 
-/// The groups that the workers have and have not ended.
+/// The slots of the groups that the workers have and have not ended.
 type Running = Arc<(Mutex<usize>, Condvar)>;
 
 struct Pool {
@@ -226,7 +234,7 @@ impl Pool {
             let (index, rx, running, stop, limits) = (index.clone(), rx.clone(), pool.running.clone(), pool.stop.clone(), *limits);
             let work = move || loop {
                 let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                let Ok(Job { docs, group, done }) = job else { return };
+                let Ok(Job { docs, slots, group, done }) = job else { return };
                 if limits.slow_ms > 0 && group % 3 == 1 {
                     std::thread::sleep(Duration::from_millis(limits.slow_ms));
                 }
@@ -238,7 +246,7 @@ impl Pool {
                 }));
                 let _ = done.send(built.unwrap_or_else(|_| Err("a worker of a load panicked".into())));
                 give_back();
-                *running.0.lock().unwrap() -= 1;
+                *running.0.lock().unwrap() -= slots;
                 running.1.notify_all();
             };
             match std::thread::Builder::new().name(format!("magpie-load-{i}")).spawn(work) {
@@ -375,10 +383,11 @@ pub(crate) struct Bulk {
     /// The fields of the trace id and of the span id of a document.
     ids: [Field; 2],
     pool: Option<Pool>,
-    /// The group that is collected: its documents, their text and what they hold.
+    /// The group that is collected: its documents, their text, what they hold, and what the largest one holds.
     docs: Vec<Doc>,
     text: usize,
     held: usize,
+    largest: usize,
     /// The places in `docs` of each span, by the hash of its trace id and its span id: made at the first delete that
     /// asks for a span of the group, and kept up from then on.
     places: Option<HashMap<u64, Vec<u32>>>,
@@ -390,12 +399,12 @@ pub(crate) struct Bulk {
 }
 
 /// What a store did with its groups (`testing::bulk_counts`): groups, their segments, documents taken out of a group by a
-/// delete, deletes that waited for a group, loads, the most groups at the workers at once.
+/// delete, deletes that waited for a group, loads, the most slots of the budget in use at once.
 pub(crate) type Counts = Arc<[std::sync::atomic::AtomicU64; 6]>;
 
 impl Bulk {
     pub fn new(limits: Option<Limits>, index: &Index, ids: [Field; 2], counts: Counts) -> Bulk {
-        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts }
+        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts }
     }
 
     /// Do the documents go into groups now?
@@ -420,7 +429,7 @@ impl Bulk {
     pub fn end(&mut self) {
         self.pool = None;
         self.queue.clear();
-        (self.docs, self.text, self.held, self.places) = (Vec::new(), 0, 0, None);
+        (self.docs, self.text, self.held, self.largest, self.places) = (Vec::new(), 0, 0, 0, None);
     }
 
     /// Is no group collected now? Then a commit cuts none short.
@@ -452,7 +461,7 @@ impl Bulk {
             self.places.as_mut().expect("looked at above").entry(key).or_default().push(self.docs.len() as u32);
         }
         self.docs.push(Some(doc));
-        (self.text, self.held) = (self.text + text, self.held + held);
+        (self.text, self.held, self.largest) = (self.text + text, self.held + held, self.largest.max(held));
         if self.text >= limits.text_bytes || self.held >= limits.held_bytes {
             self.send(w)?;
         }
@@ -471,17 +480,22 @@ impl Bulk {
 
     /// Gives the collected group to a worker, when there is room for it (module doc, "The memory").
     pub fn send(&mut self, w: &IndexWriter) -> Result<()> {
-        (self.text, self.held, self.places) = (0, 0, None);
+        let held = std::mem::take(&mut self.held) + 2 * std::mem::take(&mut self.largest);
+        (self.text, self.places) = (0, None);
         let docs = std::mem::take(&mut self.docs);
         if docs.iter().all(Option::is_none) {
             return Ok(());
         }
         let pool = self.pool.as_ref().expect("the groups are on");
+        let all = pool.threads.len() + 1;
+        // To the nearest: a group ends with the document that fills it. One that is larger than the budget runs alone.
+        let one = self.limits.map_or(usize::MAX, |l| l.held_bytes);
+        let slots = (held / one + usize::from(held % one >= one / 2)).clamp(1, all);
         let mut running = pool.running.0.lock().unwrap();
-        while *running > pool.threads.len() {
+        while *running + slots > all {
             running = pool.running.1.wait(running).unwrap();
         }
-        *running += 1;
+        *running += slots;
         let now = *running as u64;
         drop(running);
         self.counts[5].fetch_max(now, Relaxed);
@@ -489,7 +503,7 @@ impl Bulk {
         self.groups += 1;
         self.count(0, 1);
         // The receiver lives as long as the pool holds one worker, and the pool has one.
-        let _ = pool.jobs.as_ref().expect("the pool runs").send(Job { docs, group: self.groups, done });
+        let _ = pool.jobs.as_ref().expect("the pool runs").send(Job { docs, slots, group: self.groups, done });
         self.queue.push_back(Step::Group(self.groups, built));
         self.pump(w, false)
     }
@@ -567,6 +581,10 @@ impl Bulk {
     /// A delete that the index writer gets at once: of documents that it has already. Every delete of the span index
     /// goes through here or through the queue (module doc).
     pub fn delete_now(&self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
+        if self.limits.is_none() && self.groups == 0 {
+            w.delete_query(query)?; // a store that never makes a group (a server)
+            return Ok(());
+        }
         w.delete_query(Box::new(Before { query: query.into(), groups: self.groups, born: self.born.clone() }))?;
         Ok(())
     }

@@ -129,6 +129,11 @@ pub(crate) struct CappedMerges {
 /// With a load running, merges start from this many segments on: a load of any size keeps a bounded number.
 const HOLD_SEGMENTS: usize = 64;
 
+/// What `CappedMerges::join` makes has at most this many documents: some seconds of one thread ..
+const JOIN_DOCS: usize = 1 << 20;
+/// .. and at least this many: with fewer, the number of segments costs a query nothing.
+const JOIN_FROM: usize = MIN_LEVEL_DOCS;
+
 /// Is there room on the volume for one more merge (space.rs, docs/agent-storage.md "A full disk")? A merge writes
 /// its whole new segment before the old ones go. Asked with the bytes of the segments that the running merges
 /// hold, and with the bytes of the segments of one merge that the rule wants to start (0: only to say what runs).
@@ -278,12 +283,25 @@ impl CappedMerges {
     /// The merges of the rule for the committed segments that no merge holds, as after a commit: for a store whose
     /// merges waited (`hold`).
     pub fn now(&self) -> Vec<Vec<SegmentId>> {
+        self.asked(false)
+    }
+
+    /// The merges after a load in the traces index: also two neighbours, where the rule waits for 8. A load makes few
+    /// commits (bulk.rs), so its summaries lie in a few segments, next to the old versions of the summaries and of the
+    /// saved sums that its later commits replaced. The rule joined the 60 small commits that the same load made before
+    /// into one segment without any of these: with 5 segments a sum over 7 days took 1.6 times as long, and a list by
+    /// two conditions 1.3 times (`heavy`, F-G-1). Bounded: `JOIN_DOCS`.
+    pub fn join(&self) -> Vec<Vec<SegmentId>> {
+        self.asked(true)
+    }
+
+    fn asked(&self, join: bool) -> Vec<Vec<SegmentId>> {
         let mut segments = (self.committed)();
         if let Some(free) = &*self.free.lock().unwrap() {
             let in_merge = self.in_merge.lock().unwrap();
             segments.retain(|s| free.contains(&s.id()) && !in_merge.contains_key(&s.id()));
         }
-        self.compute_merge_candidates(&segments).into_iter().map(|c| c.0).collect()
+        self.candidates(&segments, join).into_iter().map(|c| c.0).collect()
     }
 
     /// The cap in documents, and whether deleted documents count for "finished" (`Seg::open`).
@@ -340,7 +358,7 @@ impl CappedMerges {
             (s.max_doc, s.dead) = (s.docs, false); // as it is after the purge
         }
         loop {
-            let mut next = merges(&order, cap, count_dead);
+            let mut next = merges(&order, cap, count_dead, MERGE_FACTOR);
             if next.is_empty() {
                 break;
             }
@@ -365,8 +383,9 @@ impl CappedMerges {
     }
 }
 
-/// The merges of the rule for segments in time order (`CappedMerges::order`): each is a stretch of `order`.
-fn merges(order: &[Seg], cap: usize, count_dead: bool) -> Vec<Range<usize>> {
+/// The merges of the rule for segments in time order (`CappedMerges::order`): each is a stretch of `order`. `least`:
+/// the neighbours that a merge needs, when the cap does not stop it (`MERGE_FACTOR`; fewer: sizes do not matter).
+fn merges(order: &[Seg], cap: usize, count_dead: bool, least: usize) -> Vec<Range<usize>> {
     let mut out = vec![];
     let mut start = 0; // the run of open segments is `order[start..i]`
     for (i, s) in order.iter().enumerate() {
@@ -380,10 +399,10 @@ fn merges(order: &[Seg], cap: usize, count_dead: bool) -> Vec<Range<usize>> {
             }
         }
         // A finished segment, or one in a running merge, ends the run: only neighbours merge.
-        merge_run(order, start..i, cap, &mut out);
+        merge_run(order, start..i, cap, least, &mut out);
         start = i + 1;
     }
-    merge_run(order, start..order.len(), cap, &mut out);
+    merge_run(order, start..order.len(), cap, least, &mut out);
     out
 }
 
@@ -397,7 +416,7 @@ fn merges(order: &[Seg], cap: usize, count_dead: bool) -> Vec<Range<usize>> {
 /// look, and was slower at 10 M spans and no faster at 100 M (F29).
 // ponytail: a few small segments with an old time, between two finished ones (a late import of old spans), wait for
 // neighbours that may never come. Give such a run its own rule if `Store::segments` shows them pile up.
-fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, out: &mut Vec<Range<usize>>) {
+fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, least: usize, out: &mut Vec<Range<usize>>) {
     let run = &order[at.clone()];
     if let [one] = run {
         if one.dead {
@@ -409,7 +428,7 @@ fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, out: &mut Vec<Range<us
     let mut start = 0;
     while start < run.len() {
         let top = levels[start..].iter().copied().fold(f64::MIN, f64::max);
-        let upto = (start..run.len()).rev().find(|&i| levels[i] >= top - LEVEL_SPAN).expect("the biggest is in its own level");
+        let upto = (start..run.len()).rev().find(|&i| least < MERGE_FACTOR || levels[i] >= top - LEVEL_SPAN).expect("the biggest is in its own level");
         let mut i = start;
         while i <= upto {
             let rest = &run[i..=upto];
@@ -420,7 +439,7 @@ fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, out: &mut Vec<Range<us
                 n += 1;
             }
             // `n < most`: the cap stopped it (never before two segments: each is at most half the cap).
-            if n == most && n < MERGE_FACTOR {
+            if n == most && n < least {
                 break; // too few neighbours yet
             }
             out.push(at.start + i..at.start + i + n);
@@ -432,6 +451,12 @@ fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, out: &mut Vec<Range<us
 
 impl MergePolicy for CappedMerges {
     fn compute_merge_candidates(&self, segments: &[SegmentMeta]) -> Vec<MergeCandidate> {
+        self.candidates(segments, false)
+    }
+}
+
+impl CappedMerges {
+    fn candidates(&self, segments: &[SegmentMeta], join: bool) -> Vec<MergeCandidate> {
         // The timers of `testing::COMMIT_TIMES` (ANU-89): the span index has a cap in documents, the traces index a share.
         let base = if matches!(self.cap, Cap::Docs(_)) { 17 } else { 22 };
         let all = Instant::now();
@@ -442,7 +467,14 @@ impl MergePolicy for CappedMerges {
         let listed: HashSet<SegmentId> = segments.iter().map(|s| s.id()).collect();
         let held: Vec<SegmentMeta> = committed.iter().filter(|s| !listed.contains(&s.id())).cloned().collect();
         let order = self.order(segments, &held);
-        let mut out: Vec<MergeCandidate> = merges(&order, cap, count_dead).into_iter().map(|r| MergeCandidate(order[r].iter().map(|s| s.ids[0]).collect())).collect();
+        let found = match join {
+            false => merges(&order, cap, count_dead, MERGE_FACTOR),
+            true => {
+                let docs = |r: &Range<usize>| order[r.clone()].iter().map(|s| s.docs).sum::<usize>();
+                merges(&order, cap.min(JOIN_DOCS), count_dead, 2).into_iter().filter(|r| r.len() > 1 && docs(r) >= JOIN_FROM).collect()
+            }
+        };
+        let mut out: Vec<MergeCandidate> = found.into_iter().map(|r| MergeCandidate(order[r].iter().map(|s| s.ids[0]).collect())).collect();
         if self.hold.load(Relaxed) && held.len() + segments.len() < HOLD_SEGMENTS {
             out.clear();
         }

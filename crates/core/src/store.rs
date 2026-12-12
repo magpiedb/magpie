@@ -1115,6 +1115,8 @@ pub mod testing {
         /// The limits of the bulk loads of a store that this thread opens (bulk.rs), in place of those that its
         /// options and the machine give. None: those.
         pub static BULK: std::cell::Cell<Option<BulkLimits>> = const { std::cell::Cell::new(None) };
+        /// `BulkLimits::slow_ms` for the product limits of a store that this thread opens.
+        pub static BULK_SLOW_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
@@ -1709,7 +1711,8 @@ pub mod testing {
     /// `bulk_counts` of every store of this process (but for the last number, which is of one store).
     pub static BULK_DONE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
     /// What a writer store did with the groups of its bulk loads: groups, their segments, documents that a delete took
-    /// out of a group, deletes that waited for a group, loads, the most groups at the workers at once.
+    /// out of a group, deletes that waited for a group, loads, the most slots of the budget in use at once (a slot: a
+    /// group, or a part of one that holds more than a group may).
     pub fn bulk_counts(store: &super::Store) -> [u64; 6] {
         let shared = &store.front.as_ref().expect("a writer store").shared;
         std::array::from_fn(|i| shared.bulk[i].load(std::sync::atomic::Ordering::Relaxed))
@@ -3792,17 +3795,23 @@ impl Writer {
             drop(self.index.merge(&ids));
             self.joining = true;
         }
+        for ids in self.trace_rule.join() {
+            drop(self.traces.merge(&ids));
+            self.joining = true;
+        }
     }
 
     /// Moves the readers of this store to the segments that the merges after a load made: no commit comes that would
     /// do it, and until then every query reads the many small segments, and their files keep their place on the disk.
     /// Says if a merge still runs.
     fn follow_merges(&self) -> Result<bool> {
-        let running = self.span_rule.running().0 > 0; // asked first: a merge that ends now is looked at again
-        let now: HashSet<SegmentId> = self.index.index().searchable_segment_ids()?.into_iter().collect();
-        if now != self.reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
-            self.reader.reload()?;
-            *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        let running = self.span_rule.running().0 + self.trace_rule.running().0 > 0; // asked first: a merge that ends now is looked at again
+        for (index, reader) in [(&self.index, &self.reader), (&self.traces, &self.treader)] {
+            let now: HashSet<SegmentId> = index.index().searchable_segment_ids()?.into_iter().collect();
+            if now != reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
+                reader.reload()?;
+                *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+            }
         }
         Ok(running)
     }
@@ -5450,7 +5459,7 @@ impl Store {
             let load_limits = |waiting: usize| match testing::BULK.get() {
                 _ if !groups => None,
                 Some(limits) => Some(limits),
-                None => crate::bulk::limits(&opts, std::thread::available_parallelism().map_or(1, |n| n.get()), waiting),
+                None => crate::bulk::limits(&opts, std::thread::available_parallelism().map_or(1, |n| n.get()), waiting).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l }),
             };
             // The replay of the log has no queue of callers, but every record of the log in memory.
             let waiting = wal.lock().unwrap().bytes();
