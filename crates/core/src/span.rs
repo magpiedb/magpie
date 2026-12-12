@@ -1302,11 +1302,10 @@ mod tests {
     fn the_fields_of_pieces() {
         let (all, before) = (schema(), before_pieces().build());
         let names = |s: &Schema| s.fields().map(|(_, e)| e.name().to_string()).collect::<Vec<_>>();
-        let mut new = vec!["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"];
-        // The test format 15 (the test feature `test-next-format`): one more column, the last field.
-        if cfg!(feature = "test-next-format") {
-            new.push(f::X_NEXT);
-        }
+        let new = vec!["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"];
+        // The test format 15 (the test feature `test-next-format`): one more column, the FIRST field, so every field
+        // has another number than in format 14.
+        assert_eq!(names(&before)[0], if cfg!(feature = "test-next-format") { f::X_NEXT } else { f::DOC_TYPE });
         assert_eq!(names(&all), names(&before).into_iter().chain(new.into_iter().map(str::to_string)).collect::<Vec<_>>());
         let options: Vec<serde_json::Value> = all.fields().skip(before.fields().count()).map(|(_, e)| serde_json::to_value(e).unwrap()["options"].clone()).collect();
         let column = serde_json::json!({"indexed": false, "fieldnorms": false, "fast": true, "stored": false});
@@ -1314,8 +1313,7 @@ mod tests {
         let words = serde_json::json!({"indexing": {"record": "basic", "fieldnorms": false, "tokenizer": "whitespace"}, "stored": false, "fast": false});
         let terms = serde_json::json!({"indexed": true, "fieldnorms": false, "fast": false, "stored": false});
         let stitches = serde_json::json!({"indexing": {"record": "position", "fieldnorms": false, "tokenizer": "raw"}, "stored": false, "fast": false});
-        let next = vec![column.clone(); cfg!(feature = "test-next-format") as usize];
-        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end.clone(); 2], vec![terms], vec![words; 2], vec![stitches; 2], vec![end; 2], next].concat();
+        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end.clone(); 2], vec![terms], vec![words; 2], vec![stitches; 2], vec![end; 2]].concat();
         assert_eq!(options, want);
     }
 }

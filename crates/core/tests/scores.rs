@@ -584,12 +584,13 @@ fn old_scores_stay_valid() -> Result<()> {
     // read-only open both refuse it. The way up is `export` with the old build and `magpie-server import` with this one.
     for meta in [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")] {
         let text = std::fs::read_to_string(&meta)?;
-        assert!(text.contains(r#"\"schema_version\":14"#), "{text}");
-        std::fs::write(&meta, text.replace(r#"\"schema_version\":14"#, r#"\"schema_version\":13"#))?;
+        let this = format!(r#"\"schema_version\":{}"#, magpiedb::internals::SCHEMA_VERSION);
+        assert!(text.contains(&this), "{text}");
+        std::fs::write(&meta, text.replace(&this, r#"\"schema_version\":13"#))?;
     }
     for read_only in [false, true] {
         let e = Store::open(&d, Options { read_only, ..manual() }).err().expect("a store of schema 13 opened").to_string();
-        assert!(e.contains("format version 13, and this build of magpiedb reads format version 14"), "read_only {read_only}: {e}");
+        assert!(e.contains(&format!("format version 13, and this build of magpiedb reads format version {}", magpiedb::internals::SCHEMA_VERSION)), "read_only {read_only}: {e}");
     }
     std::fs::remove_dir_all(&d)?;
     Ok(())

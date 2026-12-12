@@ -434,8 +434,9 @@ fn a_store_of_schema_13_is_refused_and_not_changed() -> Result<()> {
     // Schema 13.
     let to13 = |p: &Path| {
         let s = std::fs::read_to_string(p).unwrap();
-        let t = s.replace(r#""compat":14"#, r#""compat":13"#).replace(r#"\"schema_version\":14"#, r#"\"schema_version\":13"#);
-        assert_ne!(s, t, "{}: no 14 in it", p.display());
+        let this = magpiedb::internals::SCHEMA_VERSION;
+        let t = s.replace(&format!(r#""compat":{this}"#), r#""compat":13"#).replace(&format!(r#"\"schema_version\":{this}"#), r#"\"schema_version\":13"#);
+        assert_ne!(s, t, "{}: no {this} in it", p.display());
         std::fs::write(p, t).unwrap();
     };
     for p in [d.join("store.json"), magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")] {
@@ -453,7 +454,7 @@ fn a_store_of_schema_13_is_refused_and_not_changed() -> Result<()> {
     ];
     for (how, open) in ways {
         let e = open().err().unwrap_or_else(|| panic!("{how} opened a store of schema 13"));
-        assert!(e.to_string().contains("format version 13, and this build of magpiedb reads format version 14"), "{how}: {e}");
+        assert!(e.to_string().contains(&format!("format version 13, and this build of magpiedb reads format version {}", magpiedb::internals::SCHEMA_VERSION)), "{how}: {e}");
         assert_eq!(changes(&before, &files(&d)), Vec::<String>::new(), "{how} changed the folder");
     }
     std::fs::remove_dir_all(&d)?;
