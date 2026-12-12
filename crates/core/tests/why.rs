@@ -1412,8 +1412,10 @@ fn every_store_gives_the_same_answer() {
     assert_eq!(facts(twice.why(&q)), plain, "every span twice");
     let mut again = Fixture::new("again", &runs);
     let path = again.dir.clone();
-    again.st = Store::open(dir("unused"), options()).unwrap(); // closes the first
+    let unused = dir("unused");
+    again.st = Store::open(&unused, options()).unwrap(); // closes the first
     again.st = Store::open(&path, options()).unwrap();
+    std::fs::remove_dir_all(&unused).unwrap();
     assert_eq!(facts(again.why(&q)), plain, "opened again");
     let ro = Store::open(&path, Options { read_only: true, ..options() }).unwrap();
     assert_eq!(facts(ro.why_traces(&q).unwrap()), plain, "read only");
