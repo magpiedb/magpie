@@ -1,5 +1,5 @@
 //! A store of the published release 0.1.0 opens in this build and gives the same answers (ANU-139, docs/PLAN.md
-//! D-R-1). Unlike the `v14-*` fixtures of `fixtures.rs`, which a build of this repo made, every byte and every saved
+//! D567). Unlike the `v14-*` fixtures of `fixtures.rs`, which a build of this repo made, every byte and every saved
 //! answer here comes from the npm package `magpiedb@0.1.0` as users got it. Made-up data only.
 //!
 //! - `testdata/stores/v0.1.0-killed`: 33 made-up runs (157 spans) with scores, upserts, deletes by trace, user,

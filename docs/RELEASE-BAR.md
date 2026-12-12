@@ -1,14 +1,14 @@
 # The bar before release 0.2.0
 
-Three questions for a real user (ANU-139). Each answer has its proof, and the list of what is still open. The measurements of part A and B: `docs/FINDINGS.md` F-R-1 and F-R-2.
+Three questions for a real user (ANU-139). Each answer has its proof, and the list of what is still open. The measurements of part A and B: `docs/FINDINGS.md` F146 and F147.
 
-**Found on the way:** a Rust program built without `--release` panics on some filters with a `not` (F-R-3). The worst case is a delete with such a filter: the store then opens only with a release build, with no loss. 0.1.0 does the same; the server, Node and Python do not. Fixed here (D-R-2); the speed of such a `not` is not measured. For users of 0.1.0 the docs give three lines for `Cargo.toml` that stop it.
+**Found on the way:** a Rust program built without `--release` panics on some filters with a `not` (F148). The worst case is a delete with such a filter: the store then opens only with a release build, with no loss. 0.1.0 does the same; the server, Node and Python do not. Fixed here (D568); the speed of such a `not` is not measured. For users of 0.1.0 the docs give three lines for `Cargo.toml` that stop it.
 
 ## A. Does a store of 0.1.0 open in the new code with the same answers?
 
-**Yes.** 1,753 questions to a store of each door of 0.1.0 (the server, Node, Python, Rust), asked in the new code: every answer is equal, but for two wrong requests whose error text is longer now (D403). 31 stores whose 0.1.0 server was killed in a load: every answered write is there, once. The way back works too: 0.1.0 opens what the new code wrote. The numbers: F-R-1. Every check ran on a Mac (`b49e940e`) and, from nothing, on Linux arm64 with `main` at `11265888`.
+**Yes.** 1,753 questions to a store of each door of 0.1.0 (the server, Node, Python, Rust), asked in the new code: every answer is equal, but for two wrong requests whose error text is longer now (D403). 31 stores whose 0.1.0 server was killed in a load: every answered write is there, once. The way back works too: 0.1.0 opens what the new code wrote. The numbers: F146. Every check ran on a Mac (`b49e940e`) and, from nothing, on Linux arm64 with `main` at `11265888`.
 
-A test keeps it: `crates/core/tests/release_0_1_0.rs` opens a killed store of the published 0.1.0 and asks 361 questions (D-R-1). In the build with the test format 15 the same store is upgraded in place first, with the same answers.
+A test keeps it: `crates/core/tests/release_0_1_0.rs` opens a killed store of the published 0.1.0 and asks 361 questions (D567). In the build with the test format 15 the same store is upgraded in place first, with the same answers.
 
 What a user will see that is new (all in `CHANGELOG.md`, "If you upgrade from 0.1.0"):
 
@@ -19,7 +19,7 @@ The biggest store of the check: 375,302 spans, 159 MB. A store made on macOS ope
 
 ## B. Is a new user on a clean machine running in 2 minutes?
 
-**Yes for 0.1.0, on macOS and on Linux with glibc**: the server runs in 5 s, Node and Python in 3 to 31 s. Rust takes 68 to 89 s: it compiles the crate. The times and the places where a new user stopped: F-R-2.
+**Yes for 0.1.0, on macOS and on Linux with glibc**: the server runs in 5 s, Node and Python in 3 to 31 s. Rust takes 68 to 89 s: it compiles the crate. The times and the places where a new user stopped: F147.
 
 **0.2.0: the parts that can be tested before the publish work on the Mac and on Linux arm64** (the install script with a local archive, `demo`, `doctor`: 6 s and 1 s). Only after the publish:
 
@@ -56,7 +56,7 @@ Not tested: x64 machines, Windows (there is no file for it).
 | A span has at most 64 levels, a filter 32; default `limit` 50; a percentile with `approx` at most 1% off; a sum above 2^53 is an error in Node; a retention cutoff goes down to a whole hour; a second writer is refused, a reader is not; masked text in no file | `results/anu139/scripts/claims.mjs`, run on the package itself | true: 15 checks on the npm package 0.1.0 and on the new Node package |
 | glibc 2.17 or newer | F96 (run on CentOS 7); the files on PyPI are `manylinux_2_17` | true for 0.1.0; the new files are made by the same workflows |
 | Node 18 or newer, Python 3.9 or newer | 0.1.0 run in clean containers (part B) | true for 0.1.0 |
-| Rust 1.89 or newer (`crates/core/README.md`) | had no source | true: the quick start of 0.1.0 and the README example on the new crate run with 1.89.0; 1.88.0 does not compile the crate (F-R-2) |
+| Rust 1.89 or newer (`crates/core/README.md`) | had no source | true: the quick start of 0.1.0 and the README example on the new crate run with 1.89.0; 1.88.0 does not compile the crate (F147) |
 
 ### Must be measured again before the release
 

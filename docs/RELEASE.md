@@ -50,7 +50,7 @@ The workflow has its own check too, whatever the settings: with `publish=true`, 
 ```sh
 git switch main && git pull --ff-only
 gh run list --branch main --limit 5                 # the last run of `ci` on this commit: success
-cargo test --release -p magpiedb --test fixtures --test release_0_1_0   # the release fixtures fit this build (D255), and a store of the published 0.1.0 gives its answers (D-R-1)
+cargo test --release -p magpiedb --test fixtures --test release_0_1_0   # the release fixtures fit this build (D255), and a store of the published 0.1.0 gives its answers (D567)
 ```
 
 - Version: one line for every package. For 0.1.0 nothing changes. For a later version: `version` in `[workspace.package]` of the root `Cargo.toml` (the crate, the server and the Python package take it from there), `version` in `bindings/node/package.json`, then `(cd bindings/node && npx napi version)` (the four `npm/*/package.json`), then `info.version` in `crates/server/openapi.json` (`cargo test -p magpie-server` checks it: `openapi::tests::the_document_names_this_build`), then `cargo check --workspace` (`Cargo.lock`). Check: `grep -rn '"version"' bindings/node/package.json bindings/node/npm/*/package.json` shows one number.
@@ -207,7 +207,7 @@ A push to `main` deploys the docs site, so this commit goes to `main` right afte
 
 ```sh
 MARKS='not in 0\.1\.0|next release|next image|after 0\.1\.0|in 0\.1\.0|with 0\.1\.0'    # the last published version
-grep -rnEi "$MARKS" README.md docs/guide docs-site deploy integrations skills scripts crates/server/README.md   # about 200 lines on 2026-12-12
+grep -rnEi "$MARKS" README.md docs/guide docs-site deploy integrations skills scripts crates/server/README.md   # about 250 lines on 2026-12-12
 grep -rnF "0.1.0" README.md docs/guide docs-site deploy crates/*/README.md bindings/*/README.md | grep -v "v0.1.0/LICENSE"   # download lines, image tags, sample answers
 ```
 

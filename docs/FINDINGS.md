@@ -9465,7 +9465,7 @@ More limits, found by the review of a second model (it computed all 898 cells of
 - **Compression:** each at its default: SpurDB `zstd` with no level given, Magpie `zstd` level 9.
 - **The sender ran on the same machine,** on other CPUs. SpurDB's own test had a second machine.
 
-## F-R-1. A store of the published 0.1.0 opens in the new code with the same answers (ANU-139)
+## F146. A store of the published 0.1.0 opens in the new code with the same answers (ANU-139)
 
 **What ran (2026-12-12, made-up data only).** Every check ran two times, but the ones marked "Mac only": on a Mac with the new code at `b49e940e`, and from nothing on a Linux arm64 machine (AWS) with `main` at `11265888`, which has a new order of work in a commit (D549), the filter of known traces (D531) and the upgrade in place (D555) (`results/anu139/scripts/all_linux.sh`; the same run at `f86b899b` before it gave the same). Both runs gave the same result in every line below; where the counts differ, both are there. Version 0.1.0 as users got it: the server of the GitHub release, `magpiedb@0.1.0` from npm, `magpiedb==0.1.0` from PyPI, the crate 0.1.0 from crates.io. Each door of 0.1.0 wrote 6,503 spans in 48 commits (5,785 spans in 1,115 runs stay after the upserts and deletes) (runs, tool calls, errors, sessions, scores, upserts, deletes by trace, user, session and filter, a mask policy, prices) and answered 1,753 questions (words, phrases, filters, pages, whole runs, sums, groups, sessions, scores, exports, wrong requests). Merges had happened: 48 commits were 6 or 7 span segments. Then the new code opened a copy and got the same questions. The scripts: `results/anu139/scripts/`. The result lines: `results/anu139/summary.txt` (Mac), `results/anu139/linux-11265888.txt`.
 
@@ -9494,7 +9494,7 @@ The checker can fail (Mac only): with a missing span, a span there twice, and a 
 
 **Limits.** The kills are SIGKILL of the process, not a power cut. The load of the kill runs is small spans: Mac at most 4,068 answered writes for each store, Linux 6,916 on average. x64 was not tested. Amazon S3 itself was not used. The biggest store has 375,302 spans: no store of some GB was tested. Retention with a full day of old data was not tested across the versions.
 
-## F-R-2. A new user on a clean machine (ANU-139)
+## F147. A new user on a clean machine (ANU-139)
 
 **What ran (2026-12-12).** The README and the quick start, word by word, with an empty home folder on the Mac and in clean Linux arm64 containers. The published version: 0.1.0. The Mac was busy (other builds), so a time is an upper line, not a benchmark.
 
@@ -9513,7 +9513,7 @@ The checker can fail (Mac only): with a missing span, a span there twice, and a 
 
 **Limits.** The install script of 0.2.0 reads the newest release on GitHub: it can only be tested from there after the publish (`docs/RELEASE.md` step 7). x64 machines were not tested. A slow network was not tested.
 
-## F-R-3. A `not` in a filter stops a Rust debug build (ANU-139)
+## F148. A `not` in a filter stops a Rust debug build (ANU-139)
 
 **What a user sees.** A Rust program with the crate, built without `--release` (`cargo run`, `cargo test`), asks for "every span without this phrase". The program panics: `target (0) should be greater than or equal to doc (21)` (`phrase_scorer.rs:578` of Tantivy 0.27.0). A `not` around a range (a time, tokens, a cost) can panic with `attempt to subtract with overflow` (`fast_field_range_doc_set.rs:113`). It is not new: the published 0.1.0 does the same.
 
@@ -9543,7 +9543,7 @@ overflow-checks = false
 
 With them a debug build of the new crate gives the right counts, and one of 0.1.0 does 60 such deletes with no panic and opens the store that a delete had stopped.
 
-**The fix (D-R-2).** `crates/core/src/excluded.rs`: a query of our own stands around each `not` that is more than one term. It keeps the next document that the scorer inside can have, and answers every document before it alone. So the scorer is never asked about a document before its place.
+**The fix (D568).** `crates/core/src/excluded.rs`: a query of our own stands around each `not` that is more than one term. It keeps the next document that the scorer inside can have, and answers every document before it alone. So the scorer is never asked about a document before its place.
 
 | check, `main` at `f86b899b`, Linux arm64 | without the fix | with the fix |
 |---|---|---|

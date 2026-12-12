@@ -533,7 +533,7 @@ A server, the Node package and the Python package refuse the store with the same
 
 So, today:
 
-- **From 0.1.0 to the next release there is nothing to upgrade.** Both use format 14: make a copy of the store, stop the server, change the program, start it on the same folder. The way back is the same: 0.1.0 opens a store that the new build wrote. What is different in the answers: [`CHANGELOG.md`](../../CHANGELOG.md), "If you upgrade from 0.1.0". The check: `docs/FINDINGS.md` F-R-1.
+- **From 0.1.0 to the next release there is nothing to upgrade.** Both use format 14: make a copy of the store, stop the server, change the program, start it on the same folder. The way back is the same: 0.1.0 opens a store that the new build wrote. What is different in the answers: [`CHANGELOG.md`](../../CHANGELOG.md), "If you upgrade from 0.1.0". The check: `docs/FINDINGS.md` F146.
 - **In 0.1.0 there is no upgrade in place.** A store of another format is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)). The import keeps one copy of a span that the library's `write` stored twice.
 - From the next release: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
 - A newer store in an older build is refused too, and nothing is changed: go back to the newer build.

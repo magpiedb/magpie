@@ -254,4 +254,4 @@ The design, written before the code (2026-12-04). The decisions are D-FULL-a to 
 
 ## Stores of a published release
 
-- `testdata/stores/v0.1.0-killed` was written and killed by the published `magpiedb@0.1.0` (D-R-1, `tests/release_0_1_0.rs`): its 361 answers are those of 0.1.0. It never changes and is never made again, also not with a new format: stores like it are on the disks of users. `make_the_fixtures` does not make it: copy the new `v14-*` files next to it, do not replace the folder.
+- `testdata/stores/v0.1.0-killed` was written and killed by the published `magpiedb@0.1.0` (D567, `tests/release_0_1_0.rs`): its 361 answers are those of 0.1.0. It never changes and is never made again, also not with a new format: stores like it are on the disks of users. `make_the_fixtures` does not make it: copy the new `v14-*` files next to it, do not replace the folder, and keep the lines of `v0.1.0-killed` in `SHA256SUMS`.

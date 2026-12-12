@@ -5,7 +5,7 @@
 //! happens, in a build with debug assertions or overflow checks: a phrase (`phrase_scorer.rs:578`) and a range
 //! (`fast_field_range_doc_set.rs:113`). Such a build is what a user of the crate gets from `cargo run` and
 //! `cargo test`: there "every span without this phrase" stopped the program. A release build has no such check, and its
-//! answers were right (ANU-139, docs/FINDINGS.md F-R-3). The main branch of Tantivy has the same code (2026-12-12).
+//! answers were right (ANU-139, docs/FINDINGS.md F148). The main branch of Tantivy has the same code (2026-12-12).
 //!
 //! `Excluded` keeps the first document that the scorer can still have, and answers every document before it alone.
 
