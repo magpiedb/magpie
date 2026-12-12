@@ -310,8 +310,16 @@ fn a_writer_that_failed_on_a_full_disk_is_opened_again_by_the_server() {
     std::fs::remove_file(&small).unwrap();
     std::thread::sleep(Duration::from_secs(4)); // four looks of the server
     assert_eq!(count(bin.http).0, 200, "a query with a little room: the failed store must stay open");
-    assert_eq!(http(bin.http, "GET", "/healthz", ""), (503, "writes are refused: the store cannot write\n".to_string()));
-    assert_eq!(http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000)).0, 503);
+    // On a slow disk the timer has committed most of the writes before the disk is full: the log that the open applies
+    // is short, the little room is enough, and the server writes again already (2 of 24 whole runs of this file on a
+    // busy machine, 2026-12-12). Then the writes must be taken from now on, and the counts below check every span.
+    let health = http(bin.http, "GET", "/healthz", "");
+    if health.0 == 200 {
+        eprintln!("the little room was enough: the server opened the store again before the filler went");
+    } else {
+        assert_eq!(health, (503, "writes are refused: the store cannot write\n".to_string()));
+        assert_eq!(http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000)).0, 503);
+    }
     std::fs::remove_file(&filler).unwrap();
     let mut last = (0, String::new());
     let back = within(90, || {
@@ -350,11 +358,20 @@ fn a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers() 
     // repair must write a little); the server then starts with no store and says so (the README, "A full disk").
     let free_at_the_start = disk.free();
     let bin = try_start(&store, &["--min-free-mb", "0"]).unwrap_or_else(|log| panic!("the server did not start on the full disk ({free_at_the_start} bytes free): {log}"));
-    let on_disk = counted(bin.http);
-    assert!(on_disk <= accepted, "the last commit has {on_disk} spans, {accepted} were accepted");
+    // Read-only is the usual answer. The open for writing that fails can stop between its two commits and leave no
+    // block for the repair: then no store is open, a query is a 503 that says so, and the same recovery must follow
+    // (the README, "A start on a full disk"; seen once in a whole suite and in 1 of 72 runs of this test on a busy
+    // machine, 2026-12-12, and in none of 40 runs of this test alone).
+    let (status, body) = count(bin.http);
+    let no_store = status == 503 && body.contains("the store is not open") && body.contains("opens it again by itself");
+    eprintln!("the hard start: {free_at_the_start} bytes free, {}", if no_store { "no store is open" } else { "read-only" });
+    if !no_store {
+        let on_disk = counted(bin.http);
+        assert!(on_disk <= accepted, "the last commit has {on_disk} spans, {accepted} were accepted: {status} {body}");
+    }
     assert_eq!(http(bin.http, "GET", "/healthz", ""), (503, "writes are refused: the store cannot write\n".to_string()));
     let (status, body) = http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000));
-    assert!(status == 503 && body.contains("the store cannot write"), "a write on a store that is held read-only: {status} {body}");
+    assert!(status == 503 && body.contains("the store cannot write"), "a write on a server that cannot write: {status} {body}");
     std::fs::remove_file(&filler).unwrap();
     let mut last = (0, String::new());
     let back = within(90, || {
@@ -369,7 +386,8 @@ fn a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers() 
     })
     .is_some(), "{accepted} spans were accepted before the disk was full and 1 after: the store has {got}");
     let log = bin.stop();
-    assert!(log.contains("The server starts read-only") && log.contains("writes are taken again"), "{log}");
+    let said = if no_store { "The server starts with no store" } else { "The server starts read-only" };
+    assert!(log.contains(said) && log.contains("writes are taken again"), "{log}");
 }
 
 /// A kill at the bad moment, with the reserve (the default): the server is killed (SIGKILL: no commit, no close)
