@@ -26,7 +26,7 @@ With `--tenants-dir`, each tenant has its own store in its own folder. No query 
 
 ### Threads
 
-In 0.1.0 an open store holds 13 threads and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. From the next release a tenant store holds 8, and the process has one search pool of up to 8 threads for all stores (Not in 0.1.0, it comes with the next release). It takes about 7 MB of memory with no data, and 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process: the 293rd open store failed, and the next commit of an open store failed too.
+In 0.1.0 an open store holds 13 threads and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. From the next release a tenant store holds 8, and the process has one search pool of up to 8 threads for all stores. An open store takes about 7 MB of memory with no data, and 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process: the 293rd open store failed, and the next commit of an open store failed too.
 
 | rule | value |
 |---|---|
@@ -50,9 +50,9 @@ The line for the key file goes to stdout, the key to stderr, only this once. The
 | rule | value |
 |---|---|
 | how to send it | `Authorization: Bearer <key>` (HTTP), or the gRPC metadata `authorization: Bearer <key>`. OpenTelemetry SDKs: `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`. |
-| `Basic` | Not in 0.1.0, it comes with the next release. Only on `POST /v1/traces` and `POST /api/public/otel/v1/traces` (the Langfuse SDK): `Authorization: Basic base64(<any name>:<key>)` is checked as `Bearer <key>`. Other routes and gRPC: `401`. |
-| an ended key | Not in 0.1.0, it comes with the next release. `401` with `this API key expired at <time>: ...`, before its rights are looked at |
-| `read` right | Queries: search, count, find, aggregate, a trace, its span list, one span, scores, sums of scores, the two exports, MCP, `GET /v1/version`, `GET /v1/openapi.json` (not in 0.1.0, it comes with the next release). A dashboard in a browser needs only this right ([Build your own UI](/guides/build-your-own-ui)) |
+| `Basic` | From the next release. Only on `POST /v1/traces` and `POST /api/public/otel/v1/traces` (the Langfuse SDK): `Authorization: Basic base64(<any name>:<key>)` is checked as `Bearer <key>`. Other routes and gRPC: `401`. |
+| an ended key | From the next release. `401` with `this API key expired at <time>: ...`, before its rights are looked at |
+| `read` right | Queries: search, count, find, aggregate, a trace, its span list, one span, scores, sums of scores, the two exports, MCP, `GET /v1/version`, `GET /v1/openapi.json` (from the next release). A dashboard in a browser needs only this right ([Build your own UI](/guides/build-your-own-ui)) |
 | `write` right | OTLP exports, `POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge` |
 | no key, an unknown key, not `Bearer <key>` | `401` with `WWW-Authenticate: Bearer` |
 | a key without the right | `403` |
@@ -72,8 +72,8 @@ JSON Lines, one key per line. Blank lines and lines that start with `#` are skip
 
 | rule | value |
 |---|---|
-| `expires` | Not in 0.1.0, it comes with the next release. Optional. A date (`2027-01-31`, 00:00 UTC of that day) or an RFC 3339 time with `Z` or an offset. The key works up to that time, not at it. No `expires`: the key never ends. `keygen --expires` writes it. |
-| refused file | Unknown fields, a bad `sha256`, an empty `rights`, a bad tenant id, a bad `expires` (not in 0.1.0: 0.1.0 refuses any `expires` as an unknown field), or the same key twice |
+| `expires` | From the next release. Optional. A date (`2027-01-31`, 00:00 UTC of that day) or an RFC 3339 time with `Z` or an offset. The key works up to that time, not at it. No `expires`: the key never ends. `keygen --expires` writes it. |
+| refused file | Unknown fields, a bad `sha256`, an empty `rights`, a bad tenant id, a bad `expires` (from the next release; 0.1.0 refuses any `expires` as an unknown field), or the same key twice |
 | reload | Every 2 s. A new line works, and a removed line stops working, within about 2 s, with no restart. |
 | a bad file while running | Reported once on stderr; the keys from before stay in use |
 | a bad file at start | The server does not start |
@@ -110,7 +110,7 @@ JSON, not TOML: the server reads JSON already, and a new key is one line that `>
 
 Why TLS in the server and not only a proxy: an API key sent without TLS can be read on the network. One binary with keys and TLS is a complete setup. A proxy that ends TLS (nginx, Caddy, a cloud load balancer) still works: run the server without `--tls-*` on a private address, and pass the `authorization` header through. For gRPC the proxy must speak HTTP/2 to the server (nginx `grpc_pass grpc://...`).
 
-A test certificate: with OpenSSL 3 or newer, `openssl req -x509` makes a CA certificate (the LibreSSL `openssl` of macOS does not), and a rustls client (`magpie-server doctor` is one) refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`). So make a test CA, and sign with it a server certificate with `basicConstraints=CA:FALSE`, as [Turn on TLS](/operations/keys-tls#turn-on-tls) does. Those steps work with both tools.
+A test certificate: with OpenSSL 3 or newer, `openssl req -x509` makes a CA certificate (the LibreSSL `openssl` of macOS does not), and a rustls client (`magpie-server doctor` is one) refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`). So the command in [Turn on TLS](/operations/keys-tls#turn-on-tls) says `basicConstraints=CA:FALSE`. It works with both tools.
 
 <Columns cols={2}>
   <Card title="Secure the server" icon="key" href="/operations/keys-tls">

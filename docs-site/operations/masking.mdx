@@ -4,8 +4,13 @@ sidebarTitle: "Masking"
 description: "Replace emails, card numbers, keys and your own patterns in every span and score before they are stored, with --mask."
 ---
 
-```sh
-cat > mask.json <<'EOF'
+With `--mask`, the server replaces private data in every span and score **before** it stores them. No file of the store holds the original text, and no search finds it. Masking is off by default.
+
+## Write a policy
+
+Say what to replace in a JSON file:
+
+```json mask.json
 {
   "rules": [
     {"builtin": "email"},
@@ -15,40 +20,56 @@ cat > mask.json <<'EOF'
   ],
   "dropAttributes": ["customer.address"]
 }
-EOF
-printf 'Card 4111 1111 1111 1111, mail bob@example.com, order ORD-12345678\n' | magpie-server mask-test --mask mask.json 2> /dev/null
+```
+
+## Try it on a text
+
+`mask-test` masks a text and stores nothing:
+
+```sh
+echo 'Card 4111 1111 1111 1111, mail bob@example.com, order ORD-12345678' |
+  magpie-server mask-test --mask mask.json
 ```
 
 ```text
 Card <card>, mail [EMAIL], order [ORDER]
 ```
 
-With `--mask`, the server replaces private data in every span and score **before** it stores them. No file of the store holds the original text, and no search finds it. Masking is off by default.
-
-`mask-test` tries a policy on a text and stores nothing.
+It also prints how many matches each rule had. Use texts of your own here: what no rule matches is stored as it is.
 
 ## Start the server with the policy
 
 ```sh
-magpie-server --dir ./masked --mask mask.json
+magpie-server --dir traces --mask mask.json
 ```
+
+Run your app once, or send a sample run with an address in its prompt:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
-./send-trace.sh --url http://127.0.0.1:4318 --text "My mail is bob@example.com" > /dev/null
-sleep 2
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"phrase": "bob example com"}}}'; echo
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "EMAIL"}}}'; echo
-curl -s localhost:4318/v1/mask
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
+  bash -s -- --text "My mail is bob@example.com"
 ```
 
-```text
-{"count":0}
-{"count":2}
-{"droppedAttributes":0,"enabled":true,"rules":[{"masked":2,"name":"email"},{"masked":0,"name":"secret"},{"masked":0,"name":"credit_card"},{"masked":0,"name":"order"}]}
+Open the run in the [viewer](http://127.0.0.1:4318): the prompt is `My mail is [EMAIL]`. `GET /v1/mask` counts the matches of each rule, and never shows a value:
+
+```sh
+curl http://127.0.0.1:4318/v1/mask
 ```
 
-`send-trace.sh` puts the text into two spans (the agent run and the model call), so `email` has two matches. No search finds the address. `GET /v1/mask` gives counts only: it holds no value.
+```json
+{
+  "droppedAttributes": 0,
+  "enabled": true,
+  "rules": [
+    {"masked": 2, "name": "email"},
+    {"masked": 0, "name": "secret"},
+    {"masked": 0, "name": "credit_card"},
+    {"masked": 0, "name": "order"}
+  ]
+}
+```
+
+The sample run has the text in two steps (the agent and the model call), so `email` has two matches.
 
 ## Know what is masked
 

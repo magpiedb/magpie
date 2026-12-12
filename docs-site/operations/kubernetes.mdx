@@ -4,11 +4,21 @@ sidebarTitle: "Kubernetes"
 description: "Install magpie-server on Kubernetes with its Helm chart: one pod with a volume, API keys and TLS from Secrets, tenants, and metrics for Prometheus."
 ---
 
-Not in 0.1.0, it comes with the next release: the Helm chart. It is in the repo (`deploy/helm/magpie-server`), not yet in a Helm repository. It runs the image 0.1.0.
+The Helm chart comes with the next release. Until then you take it from the repo (`deploy/helm/magpie-server`): it is not yet in a Helm repository. It runs the image 0.1.0.
 
 ```sh
-git clone https://github.com/magpiedb/magpie && cd magpie
-helm install magpie-server deploy/helm/magpie-server -n observability --create-namespace
+git clone https://github.com/magpiedb/magpie
+cd magpie
+```
+
+```sh
+helm install magpie-server deploy/helm/magpie-server \
+  -n observability --create-namespace
+```
+
+Wait until the pod runs:
+
+```sh
 kubectl -n observability rollout status statefulset/magpie-server
 ```
 
@@ -24,48 +34,60 @@ Apps in the cluster send OpenTelemetry traces to `http://magpie-server.observabi
 | probes | The startup, readiness and liveness probes connect to the port; none uses `/healthz`. On a nearly full disk `/healthz` is `503`, but queries, the viewer, deletes and purges still work ([Disk full](/operations/disk-full)), so the pod stays in the Service; writes get `503` with `Retry-After` from the server. A restart makes no room, so liveness does not use `/healthz` either. The pods start in parallel (`podManagementPolicy: Parallel`): a pod that is not Ready does not stop a `helm upgrade`. |
 | a pod as uid 10001 | Not root, a read-only root file system, no Linux capabilities, `fsGroup: 10001` for a new volume. |
 
-Check it from your machine:
+To see it from your machine, forward the port and leave the command running:
 
 ```sh
 kubectl -n observability port-forward svc/magpie-server 4318:4318
-curl -s http://127.0.0.1:4318/healthz   # ok
 ```
 
-Open `http://127.0.0.1:4318/` for the [viewer](/reference/viewer).
+Then open [http://127.0.0.1:4318](http://127.0.0.1:4318) for the [viewer](/reference/viewer).
 
 ## Add API keys and TLS
 
 Make the key file and the certificate first ([Secure the server](/operations/keys-tls)). The certificate must name the Service, for example `subjectAltName=DNS:magpie-server.observability,DNS:magpie-server.observability.svc,DNS:magpie-server.observability.svc.cluster.local`. Put them in two Secrets:
 
 ```sh
-kubectl -n observability create secret generic magpie-keys --from-file=keys.jsonl=keys.jsonl
+kubectl -n observability create secret generic magpie-keys --from-file=keys.jsonl
 kubectl -n observability create secret tls magpie-tls --cert=cert.pem --key=key.pem
+```
+
+Then tell the chart their names:
+
+```sh
 helm upgrade magpie-server deploy/helm/magpie-server -n observability \
   --set auth.mode=keys --set auth.keys.existingSecret=magpie-keys \
   --set tls.enabled=true --set tls.existingSecret=magpie-tls
 ```
 
-The server reads the key file again every 2 s. After `kubectl apply` of a changed Secret, the kubelet updates the file in the pod, and the new keys work with no restart. A new certificate needs a restart: `kubectl -n observability rollout restart statefulset/magpie-server`.
+The server reads the key file again every 2 s. After `kubectl apply` of a changed Secret, the kubelet updates the file in the pod, and the new keys work with no restart. A new certificate needs a restart:
+
+```sh
+kubectl -n observability rollout restart statefulset/magpie-server
+```
 
 ## Give each customer a store
 
 ```sh
-helm upgrade magpie-server deploy/helm/magpie-server -n observability --reuse-values \
+helm upgrade magpie-server deploy/helm/magpie-server \
+  -n observability --reuse-values \
   --set tenants.enabled=true --set tenants.maxOpen=100
 ```
 
 Turn tenants on for a new install. Traces stored before without tenants stay in `/data`, but no tenant sees them: every query of a tenant answers `404` for them.
 
-Each key then names its tenant ([Tenants](/operations/tenants)). `tenants.enabled` needs `auth.mode` `keys` or `trusted-header`. Each open store holds 14 to 21 threads: set the pids limit of the node (`podPidsLimit`) to at least `maxOpen` x 21 + 1,064, so 3,164 for 100 ([Threads, with tenants](/operations/errors-memory#threads-with-tenants)). From the next release a tenant store holds 8 threads: `maxOpen` x 8 + 1,072, so 1,872 for 100 (Not in 0.1.0, it comes with the next release). The server cannot see the pids limit of a pod.
+Each key then names its tenant ([Tenants](/operations/tenants)). `tenants.enabled` needs `auth.mode` `keys` or `trusted-header`. Each open store holds 14 to 21 threads: set the pids limit of the node (`podPidsLimit`) to at least `maxOpen` x 21 + 1,064, so 3,164 for 100 ([Threads, with tenants](/operations/errors-memory#threads-with-tenants)). From the next release a tenant store holds 8 threads: `maxOpen` x 8 + 1,072, so 1,872 for 100. The server cannot see the pids limit of a pod.
 
 ## Scrape the metrics
 
-Not in 0.1.0, it comes with the next release: `metrics.enabled`. It needs an image after 0.1.0, and the chart refuses it with the tag `0.1.0`.
+From the next release. `metrics.enabled` needs an image after 0.1.0, and the chart refuses it with the tag `0.1.0`. Put the number of that release in place of `NEXT_RELEASE`:
 
 ```sh
-helm upgrade magpie-server deploy/helm/magpie-server -n observability --reuse-values \
-  --set image.tag=<next release> --set metrics.enabled=true \
-  --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.labels.release=prometheus
+helm upgrade magpie-server deploy/helm/magpie-server \
+  -n observability --reuse-values \
+  --set image.tag=NEXT_RELEASE \
+  --set metrics.enabled=true \
+  --set metrics.serviceMonitor.enabled=true \
+  --set metrics.serviceMonitor.labels.release=prometheus
 ```
 
 `/metrics` is then on port `9464` of the Service `magpie-server-metrics`, with no key. With no API keys, the chart adds the names of that Service to the host check too. The `ServiceMonitor` needs the Prometheus Operator; its labels must match the `serviceMonitorSelector` of your Prometheus. Then import the dashboard: [Metrics and Grafana](/operations/metrics).

@@ -4,10 +4,14 @@ sidebarTitle: "Amazon S3"
 description: "The bucket, the IAM policy, the credentials and the lifecycle rules that a Magpie store on Amazon S3 needs, and what is not supported."
 ---
 
+On a machine with a role that may use the bucket, this is all:
+
 ```sh
-export AWS_REGION=us-east-1     # the region of the bucket: it is never looked up
-magpie-server --dir ./writer --s3 s3://BUCKETNAME/PREFIX
+export AWS_REGION=us-east-1
+magpie-server --dir traces --s3 s3://BUCKETNAME/PREFIX
 ```
+
+`AWS_REGION` is the region of the bucket: it is never looked up. This page makes the bucket, the policy of the role and the lifecycle rules.
 
 This setup ran once on AWS, from EC2 with an instance role and the writer policy below. It ran a writer, a restarted writer, a read-only server and a new writer from the bucket ([`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/FINDINGS.md) F95).
 
@@ -45,7 +49,13 @@ What `magpie-server` can use, in the order it tries them:
 | ECS, a task role ([container credentials](https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html)) | Nothing: ECS sets `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`. |
 | EKS Pod Identity | Nothing: `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`. |
 | EC2, an [instance role](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-security-credentials.html) | Nothing: read from IMDSv2 and renewed. Set no keys in the environment, or they win. |
-| a laptop with a profile or `aws sso login` | Export the profile's keys: `eval "$(aws configure export-credentials --profile <name> --format env)"`. They end with the session: for a server that runs long, use a role. |
+| a laptop with a profile or `aws sso login` | Export the profile's keys (the command is below). They end with the session: for a server that runs long, use a role. |
+
+The command for a profile:
+
+```sh
+eval "$(aws configure export-credentials --profile my-profile --format env)"
+```
 
 The EC2 row was run (IMDSv2 only). A renewal of the role's keys was not seen: they lived 6.5 hours, the run 20 minutes. The other role rows are read from the source.
 
@@ -121,8 +131,16 @@ A file uploaded again after a failed try adds a version too. After you turn vers
 `scripts/s3-real-run.sh` runs the whole S3 test list against a bucket that exists, under one new prefix, and deletes everything it made. Run it in a clone of the repo at the tag of your server:
 
 ```sh
-git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie && cd magpie
-S3_BUCKET=<bucket> AWS_REGION=<region> AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... scripts/s3-real-run.sh --out results/s3-real-<date>.json
+git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie
+cd magpie
+```
+
+Name the bucket and its region. The keys must be in the environment too (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`):
+
+```sh
+export S3_BUCKET=BUCKETNAME
+export AWS_REGION=us-east-1
+scripts/s3-real-run.sh --out s3-real.json
 ```
 
 It builds the S3 tests of the server and runs them, so it needs Rust (`cargo`) too. It also needs a bucket, a region, credentials in the environment, the AWS CLI and `jq`. A profile alone is refused, with the command that exports its keys.

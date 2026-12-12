@@ -30,7 +30,7 @@ Over HTTP the `429` comes at once. The server then reads the refused body to its
 
 A body that says it is longer than `--max-body-bytes`, or a request with `Expect: 100-continue`, is not read. gRPC needs no such read: HTTP/2 ends the one stream (`tests/busy.rs`). Before this rule, the launch proof with 128 clients got 2,585 answers `429` and 797 exports with no answer.
 
-Not in 0.1.0, it comes with the next release: every answer sent before the body is read works the same way. That is a wrong, unknown or expired key (`401`), a key without the right, another tenant or a page of another site (`403`), a content type (`415`), an unknown path (`404`) and a wrong method (`405`). The server reads at most `--max-body-bytes` of the body in all, and only until `--body-timeout` after its headers; then the connection stays open for the next request. In 0.1.0, a client that sends its whole body first (such as Python's `urllib`) got `Connection reset by peer` or `Broken pipe` for these answers, every time at 1 MB, 4 MB and 20 MB (`tests/early_answer.rs`).
+From the next release: every answer sent before the body is read works the same way. That is a wrong, unknown or expired key (`401`), a key without the right, another tenant or a page of another site (`403`), a content type (`415`), an unknown path (`404`) and a wrong method (`405`). The server reads at most `--max-body-bytes` of the body in all, and only until `--body-timeout` after its headers; then the connection stays open for the next request. In 0.1.0, a client that sends its whole body first (such as Python's `urllib`) got `Connection reset by peer` or `Broken pipe` for these answers, every time at 1 MB, 4 MB and 20 MB (`tests/early_answer.rs`).
 
 </Accordion>
 

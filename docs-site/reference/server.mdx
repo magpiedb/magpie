@@ -7,14 +7,18 @@ description: "Every command and flag of magpie-server, grouped by topic, with it
 `magpie-server` takes OpenTelemetry traces over OTLP and serves the JSON query API. It is the one writer of one store, or of one store per tenant. The routes are in the [HTTP API](/reference/http-api).
 
 ```sh
-magpie-server --dir ./traces                       # one store, no keys, local connections only
-magpie-server keygen --tenant acme --rights read,write >> keys.jsonl   # shows the key once
-magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
-magpie-server --dir ./traces --s3 s3://my-bucket/traces                # the writer: the store is also in the bucket
-magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319   # queries from the bucket
+magpie-server --dir traces
 ```
 
-Get `magpie-server` from [GitHub Releases](https://github.com/magpiedb/magpie/releases) ([Quickstart](/quickstart)) or as the [Docker image](#docker). From the sources: `cargo build --release -p magpie-server` makes `target/release/magpie-server`.
+That is a whole server: one store in the folder `traces`, for programs on this machine only. The flags below add the rest:
+
+| you want | page |
+|---|---|
+| API keys and TLS, and other machines that can reach it | [Secure the server](/operations/keys-tls) |
+| one store per customer | [Tenants](/operations/tenants) |
+| the store also in a bucket, and readers on other machines | [S3](/operations/s3) |
+
+To get `magpie-server`: [Install](/install).
 
 A flag takes `--flag value` or `--flag=value`. A time is a whole number and a unit: `--retention` takes `s`, `m`, `h` or `d`; the timeouts and the S3 times also take `ms`. `--tenant-idle-secs` takes whole seconds.
 
@@ -23,13 +27,13 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 | command | what it does |
 |---|---|
 | `magpie-server --dir <dir>` | Run the server. Instead of `--dir`: `--tenants-dir <dir>`, or `--s3 <url> --read-only --cache-dir <dir>`. |
-| `magpie-server demo` | Write made-up sample agent runs into a store of their own, then run the server on it and print the viewer address first. Takes the flags of the server; not `--tenants-dir`, `--s3` or `--no-ui`. A second run replaces the samples. A `--dir` with real traces and no samples is refused, and nothing is written. Ports in use: free ports. Not in 0.1.0. |
-| `magpie-server keygen [--tenant default] --rights read\|write\|read,write [--expires 2027-01-31]` | Make an API key. `--expires`: an end date (a date or an RFC 3339 time); Not in 0.1.0, it comes with the next release. The line for the key file goes to stdout, the key to stderr, only this once. See [API keys](/reference/tenants-and-keys#api-keys). |
+| `magpie-server demo` | Write made-up sample agent runs into a store of their own, then run the server on it and print the viewer address first. Takes the flags of the server; not `--tenants-dir`, `--s3` or `--no-ui`. A second run replaces the samples. A `--dir` with real traces and no samples is refused, and nothing is written. Ports in use: free ports. From the next release. |
+| `magpie-server keygen [--tenant default] --rights read\|write\|read,write [--expires 2027-01-31]` | Make an API key. `--expires` (from the next release): an end date, as a date or an RFC 3339 time. The line for the key file goes to stdout, the key to stderr, only this once. See [API keys](/reference/tenants-and-keys#api-keys). |
 | `magpie-server import ...` | Load old traces from files into a store. Flags: [Import](/reference/import). |
-| `magpie-server backup [--dir <dir> \| --tenants-dir <dir> [--tenant <id>]] --to <new folder> [--min-free-mb N]` | Not in 0.1.0, it comes with the next release. Copy a store while the server runs on it and takes writes: its last commit, into a new folder that opens as a store. It reads the folder and needs no API key. See [Backup](/operations/backup-import#the-backup-command). |
+| `magpie-server backup [--dir <dir> \| --tenants-dir <dir> [--tenant <id>]] --to <new folder> [--min-free-mb N]` | From the next release. Copy a store while the server runs on it and takes writes: its last commit, into a new folder that opens as a store. It reads the folder and needs no API key. See [Backup](/operations/backup-import#the-backup-command). |
 | `magpie-server doctor [--url http://127.0.0.1:4318] [--json]` | Check a running server: it answers, the API key, the version, and one test span sent and found again. Flags: [doctor](/reference/doctor-setup). |
 | `magpie-server setup [--dir .] [--json]` | Print how the app in a folder sends its traces, by its language and agent framework. Writes no file. See [setup](/reference/doctor-setup). |
-| `magpie-server mcp login-code --tenant <id> \| logins \| revoke ... --keys-file <file>` | The MCP browser login of a server with `--public-url`: a one-time login code for a person with no key, the list of logins, take logins back. Not in 0.1.0, it comes with the next release. See [For the admin](/guides/mcp#for-the-admin). |
+| `magpie-server mcp login-code --tenant <id> \| logins \| revoke ... --keys-file <file>` | The MCP browser login of a server with `--public-url`: a one-time login code for a person with no key, the list of logins, take logins back. From the next release. See [For the admin](/guides/mcp#for-the-admin). |
 | `magpie-server mask-test --mask <file>` | Read a text on stdin. Print it masked (stdout) and the matches per rule (stderr, JSON). Stores nothing. |
 | `magpie-server --version` (`-V`) | Print the build, the store format and the GenAI mapping: `magpie-server 0.1.0 (store format 14, GenAI mapping v3)`. |
 | `magpie-server --help` (`-h`) | Print every flag. |
@@ -44,7 +48,7 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 | `--tenants-dir` | one of `--dir` and `--tenants-dir` | One store per tenant, in `<dir>/<tenant id>`. Needs `--auth`. See [Tenants](/operations/tenants). |
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`; `/v1/metrics` and `/v1/logs` are answered and not stored), the query API and the viewer. An IP address and a port: the server looks up no host name. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
-| `--metrics-addr` | none | Also serve `GET /metrics` (Prometheus) on this address, alone and with no key. Not in 0.1.0, it comes with the next release. See [Metrics and Grafana](/operations/metrics). |
+| `--metrics-addr` | none | Also serve `GET /metrics` (Prometheus) on this address, alone and with no key. From the next release. See [Metrics and Grafana](/operations/metrics). |
 | `--durability` | `disk` | What an accepted write survives: `disk` a machine crash, `os` a crash of the server process, `none` nothing after the last commit. See [Durability](/operations/durability-upgrades#durability). |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume. Under it, new spans and scores get `503` (in 0.1.0, scores get `500`; fixed after 0.1.0). `0`: no reserve. See [When the disk is full](/operations/disk-full). |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
@@ -57,8 +61,8 @@ The default addresses accept local connections only. Before you accept traces fr
 |---|---|---|
 | `--auth` | none | `keys`: every request needs an API key. `trusted-header`: the server trusts `x-magpie-tenant` (tenants only). With `--tenants-dir`, one of the two is required. |
 | `--keys-file` | none | The key file (JSON Lines), with `--auth keys`. The server reads it again every 2 s. See [the key file](/reference/tenants-and-keys#api-keys). |
-| `--public-url` | none | With `--auth keys`: the MCP browser login. The address your agents use (`https://...`; `http://` only for `127.0.0.1`, `[::1]` or `localhost`; no path). An agent then connects to `<url>/mcp` by its URL alone. Not in 0.1.0, it comes with the next release. See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
-| `--logins-file` | `mcp-logins.json` next to `--keys-file` | Where the MCP logins are kept: hashes only, mode 600. Only with `--public-url`. Not in 0.1.0, it comes with the next release. |
+| `--public-url` | none | With `--auth keys`: the MCP browser login. The address your agents use (`https://...`; `http://` only for `127.0.0.1`, `[::1]` or `localhost`; no path). An agent then connects to `<url>/mcp` by its URL alone. From the next release. See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
+| `--logins-file` | `mcp-logins.json` next to `--keys-file` | Where the MCP logins are kept: hashes only, mode 600. Only with `--public-url`. From the next release. |
 | `--tls-cert`, `--tls-key` | none | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). Give both. When the server's own certificate is not valid now, the server does not start. See [TLS](/reference/tenants-and-keys#tls). |
 | `--max-open-tenants` | `100` | Tenant stores open at once. The one used longest ago closes first. |
 | `--tenant-idle-secs` | `300` | A tenant store that no request used for this long closes. |
@@ -86,12 +90,14 @@ The default addresses accept local connections only. Before you accept traces fr
 | flag | default | meaning |
 |---|---|---|
 | `--retention` | keep everything | Keep spans this long, in every store: `30d`, `12h`. The server drops older spans by itself, when a store opens and then every 10 minutes. It prints no line about it: the start line counts the spans before the drop, and `GET /v1/storage` shows what is left. See [Retention](/operations/data-lifecycle). |
-| `--tenant-settings` | every tenant has `--retention` | Not in 0.1.0, it comes with the next release. With `--tenants-dir`: a JSON file with a retention per tenant, `{"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}}}`, each value at least `1h`. Read again within 2 seconds of a change; a wrong file stops the start, and at a later read it is logged and the settings before stay. See [Retention](/operations/data-lifecycle#a-retention-per-tenant). |
-| `--prices` | no cost is computed (next release: the table in the box) | A price table (JSON): a model call that comes with tokens and no cost gets a cost from it. Not in 0.1.0, it comes with the next release: the table in the box, the file over it, and the file read again within 2 seconds of a change. See [Cost](/reference/mapping-cost-masking#cost). |
-| `--no-builtin-prices` | off | Not in 0.1.0, it comes with the next release: no table in the box: only `--prices`, or no cost is computed. |
+| `--tenant-settings` | every tenant has `--retention` | From the next release. With `--tenants-dir`: a JSON file with a retention per tenant, `{"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}}}`, each value at least `1h`. Read again within 2 seconds of a change; a wrong file stops the start, and at a later read it is logged and the settings before stay. See [Retention](/operations/data-lifecycle#a-retention-per-tenant). |
+| `--prices` | no cost is computed (from the next release: the table in the box) | A price table (JSON): a model call that comes with tokens and no cost gets a cost from it. From the next release: the table in the box, the file over it, and the file read again within 2 seconds of a change. See [Cost](/reference/mapping-cost-masking#cost). |
+| `--no-builtin-prices` | off | From the next release. No table in the box: only `--prices`, or no cost is computed. |
 | `--mask` | nothing is masked | A mask policy (JSON). The server replaces private data in every span and score before it stores them. See [Masking](/operations/masking). |
 
-The server reads the price table and the mask policy once, at the start. Not in 0.1.0, it comes with the next release: the server reads the `--prices` file again when it changes. One price table and one mask policy hold for all tenants, and one retention unless `--tenant-settings` gives a tenant its own (after 0.1.0).
+The server reads the price table and the mask policy once, at the start. From the next release it reads the `--prices` file again when it changes.
+
+One price table and one mask policy hold for all tenants. One retention holds too, unless `--tenant-settings` (from the next release) gives a tenant its own.
 
 ## Limits
 
@@ -149,7 +155,7 @@ A refused request gets `403 HOST_NOT_ALLOWED` (gRPC `PERMISSION_DENIED`), on eve
 
 ## Browser apps (CORS)
 
-Not in 0.1.0, it comes with the next release. With no flag the server sends no CORS header. Guide: [Build your own UI](/guides/build-your-own-ui).
+From the next release. With no flag the server sends no CORS header. Guide: [Build your own UI](/guides/build-your-own-ui).
 
 | flag | default | meaning |
 |---|---|---|
@@ -184,7 +190,7 @@ The S3 flags have their own table: [S3 flags](/reference/server-s3#flags). They 
 | platforms | amd64 and arm64 |
 | contents | Debian 13 slim, the server and `ca-certificates` (for `--s3` on an `https` endpoint) |
 | user | uid and gid 10001 (named `magpie`), given as numbers, so `runAsNonRoot: true` accepts it |
-| flags it sets | `--dir /data --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost`. Arguments after the image name are added. For tenants (`--tenants-dir`) or an S3 reader, which need other flags than `--dir /data`, replace the image's flags and give them all: `docker run ... --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 --tenants-dir /data --auth trusted-header --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost`. |
+| flags it sets | `--dir /data --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost`. Arguments after the image name are added. For tenants (`--tenants-dir`) or an S3 reader, which need other flags than `--dir /data`, replace the image's flags and give them all ([the command](/operations/docker#open-it-to-other-machines)). |
 | volume | `/data` (a bind mount must be writable by uid 10001) |
 | ports | `4318` (HTTP), `4317` (gRPC) |
 | health check | `magpie-healthcheck` every 30 s: `GET /healthz` on the HTTP port. It reads `--http-addr` and `--tls-cert`, so it follows another port and TLS. |

@@ -9,7 +9,7 @@ Three things happen to every span between the OTLP request and the store: the ma
 
 | item | value |
 |---|---|
-| code | `src/genai.rs`, `MAPPING_VERSION = 3` in 0.1.0, 4 in the next release (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost. 3: the text of four agent frameworks, see [Text of agent frameworks](#text-of-agent-frameworks); spans stored with mapping 2 keep that text only in their attributes or events, so it is not in their `input` or `output`. 4, Not in 0.1.0, it comes with the next release: the names of the Langfuse SDK ([Coming from Langfuse](/guides/from-langfuse)), and the own cost of a span ([Cost of a tool](#cost-of-a-tool-or-another-service)); spans stored with mapping 3 keep them only in their attributes) |
+| code | `src/genai.rs`, `MAPPING_VERSION = 3` in 0.1.0, 4 in the next release (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost. 3: the text of four agent frameworks, see [Text of agent frameworks](#text-of-agent-frameworks); spans stored with mapping 2 keep that text only in their attributes or events, so it is not in their `input` or `output`. 4, from the next release: the names of the Langfuse SDK ([Coming from Langfuse](/guides/from-langfuse)), and the own cost of a span ([Cost of a tool](#cost-of-a-tool-or-another-service)); spans stored with mapping 3 keep them only in their attributes) |
 | conventions | The OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21), still marked "Development". So the mapping has its own version, and every stored span has `magpie.mapping` in its attributes (3 in 0.1.0). |
 | other names | Older GenAI names, a few clear names of the Vercel AI SDK and OpenInference, and the names where four agent frameworks keep their text ([the table](#text-of-agent-frameworks)). The first name found wins. |
 
@@ -19,7 +19,7 @@ Three things happen to every span between the OTLP request and the store: the ma
 | `startedAt`, `endedAt` | the OTLP times, ns -> ms (rounded down). End time 0: still running (`endedAt` null). |
 | `name` | the span name |
 | `kind` | `gen_ai.operation.name`: `chat`, `generate_content`, `text_completion`, `realtime_inference` -> `model_generation`; `execute_tool` -> `tool_call`; `invoke_agent` -> `agent_run`; other operations as they are (`embeddings`, `retrieval`, `invoke_workflow`, ...). Without it: the first word of the span name if it is `chat`, `generate_content`, `text_completion`, `realtime_inference`, `execute_tool` or `invoke_agent` (not another word: `embeddings e` is `internal`, so its tokens are not read); else OpenInference `openinference.span.kind` (`LLM`, `TOOL`, `AGENT`, `EMBEDDING`, else lowercase); else Vercel `ai.operationId` (`*.doGenerate`, `*.doStream` -> `model_generation`, `*.doEmbed` -> `embeddings`, `ai.toolCall` -> `tool_call`, else the id); else the OTel span kind (`internal`, `server`, `client`, `producer`, `consumer`). |
-| `model` | `gen_ai.response.model`, `gen_ai.request.model`, `llm.model_name`, `ai.response.model`, `ai.model.id`, `langfuse.observation.model.name` (not in 0.1.0) |
+| `model` | `gen_ai.response.model`, `gen_ai.request.model`, `llm.model_name`, `ai.response.model`, `ai.model.id`, `langfuse.observation.model.name` (from the next release) |
 | `inputTokens` | only for `model_generation` and `embeddings` spans: `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens`, `llm.token_count.prompt`, `ai.usage.inputTokens`, `ai.usage.promptTokens`, `ai.usage.tokens` |
 | `outputTokens` | same rule: `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens`, `llm.token_count.completion`, `ai.usage.outputTokens`, `ai.usage.completionTokens` |
 | `cacheReadTokens` | same rule: `gen_ai.usage.cache_read.input_tokens` (semconv 1.40 and later), `gen_ai.usage.cache_read_input_tokens` (OpenLLMetry), `llm.token_count.prompt_details.cache_read` (OpenInference), `ai.usage.inputTokenDetails.cacheReadTokens`, `ai.usage.cachedInputTokens` (Vercel AI SDK) |
@@ -27,8 +27,8 @@ Three things happen to every span between the OTLP request and the store: the ma
 | `reasoningTokens` | same rule: `gen_ai.usage.reasoning.output_tokens` (semconv 1.41 and later), `gen_ai.usage.reasoning_tokens` (OpenLLMetry), `llm.token_count.completion_details.reasoning`, `ai.usage.outputTokenDetails.reasoningTokens`, `ai.usage.reasoningTokens` |
 | `timeToFirstTokenMs` | same rule: `gen_ai.response.time_to_first_chunk` (seconds, semconv 1.41 and later) x 1000; `ai.response.msToFirstChunk`, `ai.stream.msToFirstChunk` (ms) on the span or on its `ai.stream.firstChunk` event. Rounded to whole ms. Not read (they stay in the attributes): AI SDK 7's `gen_ai.client.operation.time_to_first_chunk`, Claude Code's `ttft_ms`. |
 | `cost`, `inputCost`, `outputCost` | same rule, US dollars: `gen_ai.usage.cost` or `llm.cost.total`; `llm.cost.prompt`; `llm.cost.completion`. The GenAI conventions have no cost attribute. With no cost: the price table (see [Cost](/reference/mapping-cost-masking#cost)). A value that is not a number from 0 to 1.8e10 stays in the attributes. A span that is not a model call: see [Cost of a tool](/reference/mapping-cost-masking#cost-of-a-tool-or-another-service). |
-| `input` | `gen_ai.system_instructions` + (`gen_ai.input.messages`, `pydantic_ai.all_messages` or `mastra.<type>.input`); else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`, `langfuse.observation.input` (not in 0.1.0), `user_prompt`, `tool_input`, `full_command`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message`, the LlamaIndex start events; else Claude Code `new_context`. The names of agent frameworks: the next table. |
-| `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`, `langfuse.observation.output` (not in 0.1.0), `response.model_output`, `final_result`; else `mastra.<type>.output`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice`, the LlamaIndex end events, Claude Code `tool.output`; else Claude Code `new_context` of a tool |
+| `input` | `gen_ai.system_instructions` + (`gen_ai.input.messages`, `pydantic_ai.all_messages` or `mastra.<type>.input`); else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`, `langfuse.observation.input` (from the next release), `user_prompt`, `tool_input`, `full_command`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message`, the LlamaIndex start events; else Claude Code `new_context`. The names of agent frameworks: the next table. |
+| `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`, `langfuse.observation.output` (from the next release), `response.model_output`, `final_result`; else `mastra.<type>.output`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice`, the LlamaIndex end events, Claude Code `tool.output`; else Claude Code `new_context` of a tool |
 | `userId` | span `user.id`, `enduser.id`, `ai.telemetry.metadata.userId` (AI SDK 5 and 6); else the same on the resource. A resource value that loses to a span value is not kept. Not read: LangChain's `langsmith.metadata.user_id`, AI SDK 7's `ai.settings.context.userId` ([how to set the ids](/guides/opentelemetry#set-up-your-framework)). |
 | `sessionId` | span `session.id`, `gen_ai.conversation.id`, `ai.telemetry.metadata.sessionId` (AI SDK 5 and 6); else the same on the resource. Not read: LangChain's `langsmith.metadata.session_id` and `thread_id`, AI SDK 7's `ai.settings.context.sessionId`. |
 | `service` | resource `service.name` |
@@ -84,14 +84,14 @@ A span has `cost` (the total, US dollars) and its two parts `inputCost` and `out
 |---|---|
 | a cost comes with the span | Kept (see the mapping table). When only parts come, `cost` is their sum. |
 | a model call with tokens and no cost | Computed from the price table: `inputCost`, `outputCost`, `cost`, and `costComputed: true`. |
-| a model with no price, or no tokens | No cost. The server never guesses a price. Not in 0.1.0, it comes with the next release: it logs the model names once a minute. |
-| a tool call or another paid service | Not in 0.1.0, it comes with the next release: its own cost attribute, if it sends one: [Cost of a tool](#cost-of-a-tool-or-another-service). |
+| a model with no price, or no tokens | No cost. The server never guesses a price. From the next release: it logs the model names once a minute. |
+| a tool call or another paid service | From the next release: its own cost attribute, if it sends one: [Cost of a tool](#cost-of-a-tool-or-another-service). |
 
-In 0.1.0 no price table comes with the server: a cost is computed only with `--prices <file>`, by the exact `model` of the span, and the file is read once, at the start. Not in 0.1.0, it comes with the next release: the table in the box, the names with a date or a cloud prefix, `above` and `from` in the file, the reload with no restart, the log of models with no price, the cost of a tool, and the prices of an import.
+In 0.1.0 no price table comes with the server: a cost is computed only with `--prices <file>`, by the exact `model` of the span, and the file is read once, at the start. From the next release: the table in the box, the names with a date or a cloud prefix, `above` and `from` in the file, the reload with no restart, the log of models with no price, the cost of a tool, and the prices of an import.
 
 ### The price table
 
-Not in 0.1.0, it comes with the next release: this section. In 0.1.0 use `--prices <file>` with the exact model names of your spans.
+From the next release. In 0.1.0 use `--prices <file>` with the exact model names of your spans.
 
 The server has a price table in the box ([`crates/server/prices/default.json`](https://github.com/magpiedb/magpie/blob/main/crates/server/prices/default.json)): the list price of each text model below, from the provider's own price page, read on 2026-12-10. A server with no flag computes the cost of these 65 models:
 
@@ -147,8 +147,8 @@ US dollars per one million tokens, as the providers' price pages give them. At m
 |---|---|
 | `input`, `output` | The price of input and output tokens. |
 | `cacheRead`, `cacheWrite` | The price of input tokens read from and written to the provider's cache. Left out: `input`. |
-| `above` (Not in 0.1.0, it comes with the next release) | A call with more than `inputTokens` input tokens costs these prices, the whole call (a long-context price). |
-| a list with `from` (Not in 0.1.0, it comes with the next release) | Prices that change on a day (UTC, `YYYY-MM-DD`). The span's start picks the price; the entry with no `from` holds before every date. |
+| `above` (from the next release) | A call with more than `inputTokens` input tokens costs these prices, the whole call (a long-context price). |
+| a list with `from` (from the next release) | Prices that change on a day (UTC, `YYYY-MM-DD`). The span's start picks the price; the entry with no `from` holds before every date. |
 | `source`, `checked` | Notes: the page of the price and the day it was read. No effect. |
 
 | part | formula |
@@ -162,7 +162,7 @@ The table in the box has list prices only: the standard tier and the global endp
 
 ### Cost of a tool or another service
 
-Not in 0.1.0, it comes with the next release: this section. In 0.1.0 the cost attributes are read on model calls only.
+From the next release. In 0.1.0 the cost attributes are read on model calls only.
 
 A tool call or a paid API (search, maps, another model provider) can send its own cost, so a sum per trace, per user or per step holds every cost:
 
@@ -175,7 +175,7 @@ An agent or workflow span that sends `gen_ai.usage.cost` repeats the sum of the 
 
 ### Old spans
 
-A span that was stored with tokens and no cost keeps no cost: a cost is computed only when a span is written. To price old spans, export them and import them again into a new store with the server's table. Not in 0.1.0, it comes with the next release: `magpie-server import` prices them as live ingest does (in 0.1.0 an import computes a cost only with `--prices`). [Backup and import](/operations/backup-import).
+A span that was stored with tokens and no cost keeps no cost: a cost is computed only when a span is written. To price old spans, export them and import them again into a new store with the server's table. From the next release: `magpie-server import` prices them as live ingest does (in 0.1.0 an import computes a cost only with `--prices`). [Backup and import](/operations/backup-import).
 
 ## Masking
 
@@ -252,13 +252,18 @@ With tenants, the counts are of the tenant's store, and a store that was closed 
 
 ### Try a policy
 
-`mask-test` reads a text from stdin, prints it masked, and prints the counts on stderr. It stores nothing.
+`mask-test` reads a text from stdin and prints it masked. It stores nothing.
 
 ```sh
-printf 'Card 4111 1111 1111 1111, mail bob@example.com\n' | magpie-server mask-test --mask mask.json
-# stdout: Card <card>, mail [EMAIL]
-# stderr: {"rules":[{"name":"email","masked":1},{"name":"secret","masked":0},{"name":"credit_card","masked":1},{"name":"order","masked":0}],"droppedAttributes":0}
+echo 'Card 4111 1111 1111 1111, mail bob@example.com' |
+  magpie-server mask-test --mask mask.json
 ```
+
+```text
+Card <card>, mail [EMAIL]
+```
+
+The counts per rule go to stderr, as one line of JSON in the shape of [Counts](#counts).
 
 Tested in `tests/mask.rs`: the real server binary (OTLP in, then every search and read), `import --mask`, `mask-test`, wrong policies. The core tests (`crates/core/src/mask.rs`, `crates/core/tests/mask.rs`) check that no file of the store folder holds a masked value, also before the first commit and after a stop before the commit.
 

@@ -14,7 +14,7 @@ Open `http://127.0.0.1:4318/`, the HTTP port (also with TLS). The viewer is read
 | screen | what it shows |
 |---|---|
 | Traces | The count of the search and the time range; a live switch (new traces every 5 s); the search box; chips for the time range (any time, 15 minutes to 30 days, or from ... to) and `+ Filter` (model, kind, service, environment, user, session, trace name, tag, trace id, failed only); a summary strip (failed traces, typical time, the slow 1 in 20, tokens, cost, and bars of traces per time bucket with their failed part, from `POST /v1/traces/stats`); the table. |
-| the table | Newest first, 50 at a time ("Load 50 more"). Each trace: start, name, the first line of its input or output with the first match marked yellow, models, tokens, cost and duration (the bar is full at the slow 1 in 20). In 0.1.0, when only a deeper step matches, the row shows that first line with no mark. Not in 0.1.0, it comes with the next release: the row then shows the first step that matches, by its name, with the words around the match. |
+| the table | Newest first, 50 at a time ("Load 50 more"). Each trace: start, name, the first line of its input or output with the first match marked yellow, models, tokens, cost and duration (the bar is full at the slow 1 in 20). In 0.1.0, when only a deeper step matches, the row shows that first line with no mark. From the next release: the row then shows the first step that matches, by its name, with the words around the match. |
 | a trace | Name, id, start, duration, spans, failed spans, tokens, cost, first token, user, session and scores. The span tree with a bar per span on the trace's time axis (first 2,000 spans, a button loads more, arrow keys move the selection) and the search hits per span. |
 | the selected span | Model, duration, tokens, cost, "Copy JSON", "Open in new tab", and the tabs Messages (the input by role, the answer, the error), Raw (JSON), Attributes, and Events and Scores when it has them. "Find in this span" marks every hit (Enter, Shift+Enter). It reads the [search syntax](#search-syntax), so in 0.1.0 `refu` finds nothing: type `refu*` or `*efun*`. A text over 1,400 characters is folded ("Show all N words"). |
 | Sessions | Newest first, by user and time. A session shows its totals, scores and traces. |
@@ -22,7 +22,7 @@ Open `http://127.0.0.1:4318/`, the HTTP port (also with TLS). The viewer is read
 
 Next to the count: the time from the request to the answer, measured in the browser (with the network). While a new search runs, the previous rows stay dimmed under "Searching…".
 
-In 0.1.0, press Enter to search. Each search is one step of Back. Not in 0.1.0, it comes with the next release: the list follows the search box as you type, after a pause of 0.3 s, with no Enter. Enter still searches at once, and a run of typing is one step of Back.
+In 0.1.0, press Enter to search. Each search is one step of Back. From the next release: the list follows the search box as you type, after a pause of 0.3 s, with no Enter. Enter still searches at once, and a run of typing is one step of Back.
 
 `/` puts the cursor in the search box. Light or dark follows the system, or the switch in the top bar (kept in this browser).
 
@@ -30,7 +30,7 @@ In 0.1.0, press Enter to search. Each search is one step of Back. Not in 0.1.0, 
 
 | you type | finds |
 |---|---|
-| `refund policy` | every word, in one span. In 0.1.0 each word is a whole word: `refund polic` finds nothing, `refund polic*` finds "refund policy". Not in 0.1.0, it comes with the next release: the last word, when it ends in 3 or more letters or digits, is also the start of a word (`polic` finds `policy`). |
+| `refund policy` | every word, in one span. In 0.1.0 each word is a whole word: `refund polic` finds nothing, `refund polic*` finds "refund policy". From the next release: the last word, when it ends in 3 or more letters or digits, is also the start of a word (`polic` finds `policy`). |
 | `"refund policy"` | the phrase |
 | `"refund"` | the whole word only |
 | `refu*` | a prefix |
@@ -57,7 +57,7 @@ Only query routes: `/v1/traces/find`, `/v1/traces/stats`, `/v1/aggregate` (the m
 | public files | Like `/healthz`, the files hold no data. Every `/v1` route keeps its rules ([API keys](/reference/tenants-and-keys#api-keys)). |
 | `--auth keys` | On a `401` the page asks for a key with the `read` right, keeps it in the tab's `sessionStorage` (not in a URL, not in a cookie) and sends it as `Authorization: Bearer`. A key without the `read` right shows `403: this API key may not read`: click "Forget key" to give another. "Forget key" drops the key and every answer of it, and asks for a key again. A script in the page could read the key: the CSP and the text-only rule stop such a script. |
 | `--auth trusted-header` | The proxy in front sets `x-magpie-tenant`, as for any client. |
-| other sites | A page of another site cannot make the browser send a write (`CROSS_SITE`, see [Errors](/reference/api/errors)). The viewer is on the same origin, so its requests pass. A dashboard of your own on another origin needs `--cors-origin` ([Build your own UI](/guides/build-your-own-ui); not in 0.1.0, it comes with the next release). |
+| other sites | A page of another site cannot make the browser send a write (`CROSS_SITE`, see [Errors](/reference/api/errors)). The viewer is on the same origin, so its requests pass. A dashboard of your own on another origin needs `--cors-origin` ([Build your own UI](/guides/build-your-own-ui); from the next release). |
 
 ## How it is built
 

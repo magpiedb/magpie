@@ -4,35 +4,72 @@ sidebarTitle: "Deletes and purge"
 description: "Delete every trace of one user for a privacy request, then purge the bytes from the disk."
 ---
 
-```sh
-curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-42"}'
-curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'
-```
+A person asks you to delete their data (a GDPR request). You look what there is, delete it, and then purge: the delete removes the data from all answers, and the purge takes the bytes off the disk.
 
-A person asks you to delete their data (a GDPR request). The delete removes every trace of that user from all answers. The purge then takes the bytes off the disk.
-
-## Try it
+The commands use the user id `user-42`. With [API keys](/operations/keys-tls), add `-H "authorization: Bearer $MAGPIE_KEY"` to each one, with a key that may read and write. To try it on made-up data first, send a sample run of that user:
 
 ```sh
-magpie-server --dir ./traces
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
+  bash -s -- --user user-42
 ```
 
-```sh
-curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
-./send-trace.sh --url http://127.0.0.1:4318 --user user-42 > /dev/null
-./send-trace.sh --url http://127.0.0.1:4318 --user user-7 > /dev/null
-curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-42"}'; echo
-curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json' | jq -c '{segmentsWithDeleted}'
-curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "limit": 0}'
-```
+<Steps>
+<Step title="See what will go">
+  ```sh
+  curl http://127.0.0.1:4318/v1/traces/find -d '{
+    "anySpan": [{"userId": "user-42"}],
+    "limit": 0
+  }'
+  ```
 
-```text
-{"tracesDeleted":1,"spansDeleted":3,"scoresDeleted":0,"segmentsTouched":...,"segmentsWithDeleted":...}
-{"segmentsWithDeleted":0}
-{"count":0,"traces":[],"nextCursor":null}
-```
+  ```json
+  {
+    "count": 1,
+    "traces": [],
+    "nextCursor": null
+  }
+  ```
 
-`segmentsTouched` and `segmentsWithDeleted` count files of the store, so they depend on the commits before. The purge also answers `bytesBefore` and `bytesAfter`. On a very small store, as here, `bytesAfter` can be the larger one.
+  `count` is the number of traces that have a span of this user: the delete takes the same ones. With `"limit": 10` you also see the newest ones.
+</Step>
+<Step title="Delete the traces">
+  ```sh
+  curl http://127.0.0.1:4318/v1/traces/delete \
+    -H 'content-type: application/json' \
+    -d '{"userId": "user-42"}'
+  ```
+
+  ```json
+  {
+    "tracesDeleted": 1,
+    "spansDeleted": 3,
+    "scoresDeleted": 0,
+    "segmentsTouched": 1,
+    "segmentsWithDeleted": 2
+  }
+  ```
+
+  From now on no query returns the data. The last two numbers count files of the store, so yours are different.
+</Step>
+<Step title="Purge the bytes">
+  ```sh
+  curl -X POST http://127.0.0.1:4318/v1/purge \
+    -H 'content-type: application/json'
+  ```
+
+  ```json
+  {
+    "segmentsWithDeleted": 0,
+    "bytesBefore": 87710,
+    "bytesAfter": 87880
+  }
+  ```
+
+  `"segmentsWithDeleted": 0` says that no file of the store holds deleted data any more. The answer has more fields. On a very small store, as here, `bytesAfter` can be the larger one.
+</Step>
+</Steps>
+
+To check the result, run the first command again: `count` is `0`.
 
 ## How the two routes work
 

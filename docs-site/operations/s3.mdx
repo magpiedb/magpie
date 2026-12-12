@@ -4,25 +4,43 @@ sidebarTitle: "S3"
 description: "Keep a Magpie store in an S3 bucket, run read-only servers on it, and watch what the bucket is missing."
 ---
 
+The server takes the keys and the region from the usual AWS variables. (On AWS, a role of the machine needs no keys: [credentials](/operations/s3-aws#give-it-credentials).)
+
 ```sh
-export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_REGION=us-east-1
-magpie-server --dir ./writer --s3 s3://my-bucket/traces
+export AWS_ACCESS_KEY_ID=...
+export AWS_SECRET_ACCESS_KEY=...
+export AWS_REGION=us-east-1
 ```
 
-The writer keeps the store on its local disk, as without S3, and uploads its commits to the bucket, at most once per 10 s. For Amazon S3, set up the bucket and the IAM policy first: [Set up Amazon S3](/operations/s3-aws). For MinIO or another service, add `--s3-endpoint http://host:9000`.
+Then name the bucket and a prefix:
+
+```sh
+magpie-server --dir traces --s3 s3://my-bucket/traces
+```
+
+This server is the **writer**. It keeps the store on its local disk, as without S3, and uploads its commits to the bucket, at most once per 10 s.
+
+For Amazon S3, set up the bucket and the IAM policy first: [Set up Amazon S3](/operations/s3-aws). For MinIO or another service, add `--s3-endpoint http://host:9000`.
 
 ## Check the writer
 
+Run your app once, wait about 10 seconds for the upload, and ask the server:
+
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
-./send-trace.sh --url http://127.0.0.1:4318 > /dev/null
-sleep 12
-curl -s localhost:4318/v1/storage | jq -c '{mode, spans, uploads: (.uploads > 0), fenced, lastError}'
+curl http://127.0.0.1:4318/v1/storage
 ```
 
 ```json
-{"mode":"s3-writer","spans":3,"uploads":true,"fenced":null,"lastError":null}
+{
+  "mode": "s3-writer",
+  "spans": 3,
+  "uploads": 2,
+  "notUploadedForMs": null,
+  "lastError": null
+}
 ```
+
+`"notUploadedForMs": null` says that the bucket has every commit, and `lastError` would say why an upload failed. These are some of the fields.
 
 An empty `--dir` with a store in the bucket downloads the store and goes on. At the start the server checks that the bucket refuses a second create of one object (`If-None-Match`); without that it does not start.
 
@@ -31,18 +49,10 @@ An empty `--dir` with a store in the bucket downloads the store and goes on. At 
 A read-only server answers queries from the bucket, on any machine, with a block cache on its disk. Run as many as you need:
 
 ```sh
-magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319
+magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir cache
 ```
 
-In a second terminal:
-
-```sh
-curl -s localhost:4320/v1/count -d '{}'
-```
-
-```json
-{"count":3}
-```
+Open its viewer at [http://127.0.0.1:4318](http://127.0.0.1:4318), or send it any [query](/queries/overview). To run it on the machine of the writer, give it other ports, for example `--http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319`.
 
 A read-only server is behind the writer by up to the upload interval plus 5 s. Each answer is from one commit of the writer.
 

@@ -1,14 +1,14 @@
 # Run Magpie for a company
 
-This page is for the person who runs `magpie-server` for a team or for many customers. It shows how to turn on each part, with commands that were run on 2026-12-04 (macOS, the code of `main`). Every flag, with its default: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it).
+This page is for the person who runs `magpie-server` for a team or for many customers. It shows how to turn on each part. The commands were run on 2026-12-12 with release 0.1.0 on macOS, unless the text says otherwise. Every flag, with its default: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it).
 
-You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)), and `curl`. The commands below run in an empty folder.
+You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)).
 
 ## The basics
 
-- **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](#backup)). From the next release (not in 0.1.0), `magpie-server backup` copies it while the server runs.
+- **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](#backup)). From the next release, `magpie-server backup` copies it while the server runs.
 - **One writer per folder.** Only one process may write to a store at a time. A second one is refused. With many app instances, they all send to one server: that server is the writer.
-- **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands below wait 2 s after a send.
+- **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran.
 - **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
 - **Health check:** `GET /healthz` answers `ok`. It needs no key.
 - **Containers:** from release 0.1.0 on, the image is `ghcr.io/magpiedb/magpie-server` (amd64 and arm64); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose file was run on 2026-12-06 and the Kubernetes file on 2026-12-07 (k3s v1.31, one node), both with the image 0.1.0: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
@@ -17,72 +17,68 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)), and 
 
 Without keys, the server has no authentication. So by default it listens on `127.0.0.1` only. Before you open it to other machines, turn on keys and TLS.
 
-Make a key. The line for the key file goes to stdout; the key goes to stderr, and only this once. The file holds a SHA-256 of the key, not the key.
+Make a key:
 
 ```sh
-magpie-server keygen --tenant default --rights read,write >> keys.jsonl 2> key.txt
-chmod 600 key.txt   # it holds the key: for you only
-KEY=$(tail -n 1 key.txt)
-echo "${KEY:0:4}... is ${#KEY} characters"
+magpie-server keygen --rights read,write >> keys.jsonl
 ```
 
 ```text
-mgp_... is 68 characters
+magpie-server: a new API key of tenant "default" (read,write). It is shown only now; the key file holds its hash:
+mgp_34d3c9aba8b3859f...
 ```
 
-When your app has the key, delete `key.txt`. Start the server with the key file:
+The last line is the key: `mgp_` and 64 hex characters (cut here). Copy it now, because it is printed only this once. `keys.jsonl` holds a SHA-256 of the key, not the key.
+
+Start the server with that file:
 
 ```sh
-magpie-server --dir ./traces --auth keys --keys-file keys.jsonl
+magpie-server --dir traces --auth keys --keys-file keys.jsonl
 ```
 
-Keep the server open. In a second terminal, in the same folder, read the key and send a request without it (`401`) and with it:
+In a second terminal, let `doctor` try your key:
 
 ```sh
-KEY=$(tail -n 1 key.txt)
-curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -d '{}'
-curl -s localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
+export MAGPIE_KEY=mgp_...
+magpie-server doctor
 ```
 
-```text
-401
-{"count":0}
-```
+When the key works, it says `All 5 checks passed.` It leaves one test span in the store, and prints the command that deletes it. With `curl`, send the key as `-H "authorization: Bearer $MAGPIE_KEY"`.
 
+- With no key, or an unknown one, the answer is `401`.
 - A key has the right `read` (queries and exports), `write` (OTLP, scores, deletes, purge), or both. An app that sends traces needs `write`; a dashboard needs `read`.
 - A key with no right for a route gets `403`.
 - The server reads the key file every 2 s. A new line works, and a removed line stops working, within about 2 s, with no restart. To revoke a key, delete its line.
 - With one store (`--dir`), keys belong to the tenant `default`.
 - OpenTelemetry SDKs send the key with `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."` ([opentelemetry.md](opentelemetry.md)).
 
-<!-- check: stop -->
-
 ## TLS
 
-`--tls-cert` and `--tls-key` turn on TLS on both ports. Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost` with `openssl`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`): rustls clients, `magpie-server doctor` among them, refuse it (`CaUsedAsEndEntity`):
+`--tls-cert` and `--tls-key` turn on TLS on both ports. Give the certificate chain (PEM, the server's certificate first) and its private key (PEM):
 
 ```sh
-printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > ext.cnf
-openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj /CN=my-test-ca 2> /dev/null
-openssl req -newkey rsa:2048 -nodes -keyout key.pem -out server.csr -subj /CN=localhost 2> /dev/null
-openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -set_serial 1 -days 30 -extfile ext.cnf -out cert.pem 2> /dev/null
+magpie-server --dir traces \
+  --auth keys --keys-file keys.jsonl \
+  --tls-cert cert.pem --tls-key key.pem
 ```
 
-Stop the server (Ctrl-C) and start it again with keys and TLS:
+Apps then send to `https://<host>:4318`.
+
+For a test, this makes `cert.pem` and `key.pem` for `localhost`, for 30 days. Keep `basicConstraints=CA:FALSE`: rustls clients, `magpie-server doctor` among them, refuse a server certificate that is a CA (`CaUsedAsEndEntity`).
 
 ```sh
-magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost \
+  -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=CA:FALSE \
+  -keyout key.pem -out cert.pem
 ```
 
-In the second terminal, use `https://` and trust your CA:
+No system trusts this certificate, so each client must be told to: `doctor` with `--ca cert.pem`, an OpenTelemetry SDK with `OTEL_EXPORTER_OTLP_CERTIFICATE=cert.pem`, `curl` with `--cacert cert.pem`. With a certificate that your own CA signed, give the file of that CA. With one of a public CA, give nothing.
+
+Check it with your key. The same five checks pass, now over TLS:
 
 ```sh
-KEY=$(tail -n 1 key.txt)
-curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
-```
-
-```json
-{"count":0}
+magpie-server doctor --url https://localhost:4318 --ca cert.pem
 ```
 
 - TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only: a plain `http://` request fails (curl: `Received HTTP/0.9 when not allowed`), and the server logs `InvalidContentType`.
@@ -92,113 +88,136 @@ curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Beare
 - A proxy that ends TLS (nginx, Caddy, a cloud load balancer) works too: run the server without `--tls-*` on a private address behind it, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
 - To accept connections from other machines: `--http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317`.
 
-<!-- check: stop -->
-
 ## Tenants: one store per customer
 
 With `--tenants-dir`, each tenant has its own store in its own folder. No query sees the spans of another tenant. To delete a tenant, stop the server and delete its folder.
 
-The tenant of a request comes from its API key. Make keys for two tenants:
+The tenant of a request comes from its API key. Make a key for each customer:
 
 ```sh
-magpie-server keygen --tenant acme --rights write >> tenant-keys.jsonl 2> acme-app.txt
-magpie-server keygen --tenant acme --rights read >> tenant-keys.jsonl 2> acme-dashboard.txt
-magpie-server keygen --tenant globex --rights read,write >> tenant-keys.jsonl 2> globex.txt
-chmod 600 acme-app.txt acme-dashboard.txt globex.txt   # they hold the keys: for you only
+magpie-server keygen --tenant acme --rights write >> keys.jsonl
+magpie-server keygen --tenant acme --rights read >> keys.jsonl
+magpie-server keygen --tenant globex --rights read,write >> keys.jsonl
 ```
+
+Each command prints one key, only this once: copy it. Here the app of `acme` gets the key that writes, and the dashboard of `acme` the key that reads. Start the server:
 
 ```sh
-magpie-server --tenants-dir ./tenants --auth keys --keys-file tenant-keys.jsonl
+magpie-server --tenants-dir tenants --auth keys --keys-file keys.jsonl
 ```
 
-Keep the server open. In a second terminal, in the same folder, read the keys. Then the app of `acme` sends one agent run. `scripts/send-trace.sh` makes a run with three spans:
+Run the app of `acme` once with its key, or send a sample run in its place:
 
 ```sh
-ACME_APP=$(tail -n 1 acme-app.txt) ACME_DASHBOARD=$(tail -n 1 acme-dashboard.txt) GLOBEX=$(tail -n 1 globex.txt)
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --key "$ACME_APP" > /dev/null
-sleep 2   # the next commit makes it searchable
+export MAGPIE_KEY=mgp_...
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
 ```
 
-`acme`'s dashboard sees it. `globex` has no store yet (`404`). The app key cannot read (`403`):
+Then open `http://127.0.0.1:4318`. The viewer asks for a key:
 
-```sh
-curl -s localhost:4318/v1/count -H "authorization: Bearer $ACME_DASHBOARD" -d '{}'; echo
-curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorization: Bearer $GLOBEX" -d '{}'
-curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorization: Bearer $ACME_APP" -d '{}'
-```
-
-```text
-{"count":3}
-404
-403
-```
-
-When each app has its key, delete the three `.txt` files.
+| key | what you see |
+|---|---|
+| the read key of `acme` | the runs of `acme`, and nothing else |
+| the key of `globex` | `404`, `this tenant has no data`: `globex` has no store yet |
+| the write key of `acme` | `403`, `this API key may not read` |
 
 - A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only.
 - A tenant's store is made at its first write, opens at its first request, and closes after `--tenant-idle-secs` (300) with no request. At most `--max-open-tenants` (100) stores are open at once ([Memory and threads](#memory-and-threads)).
 - `--auth trusted-header` is the other way: the server trusts the header `x-magpie-tenant`. Use it only behind a proxy or a Collector that checks the caller and sets the header.
-- One mask policy, one price table and one retention for all tenants in this version.
+- One mask policy and one price table for all tenants. One retention too in 0.1.0; from the next release `--tenant-settings` gives a tenant its own ([`crates/server/README.md`, "Retention"](../../crates/server/README.md#retention)).
 - Not with `--s3` ([limits.md](limits.md#server)).
-
-<!-- check: stop -->
 
 ## Retention
 
-`--retention 30d` keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans by itself: when a store opens, and then every 10 minutes. With tenants, it opens each tenant's store once an hour to do it. It prints no line about it: the start line counts the spans before the drop, and `GET /v1/storage` shows what is left.
+```sh
+magpie-server --dir traces --retention 30d
+```
 
-The sample data of [queries.md](queries.md) has times in 1970. So with any retention, it all goes when the server opens the store:
+This keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans by itself: when a store opens, and then every 10 minutes. With tenants, it opens each tenant's store once an hour to do it.
+
+It prints no line about it: the start line counts the spans before the drop. To see what is left, ask the store:
 
 ```sh
-jq -c '.spans[], .scores[]' "$REPO/testdata/query-examples.json" > sample.ndjson
-magpie-server import --dir ./old --format magpie sample.ndjson > /dev/null
-magpie-server --dir ./old --retention 30d
+curl http://127.0.0.1:4318/v1/storage
 ```
 
-```sh
-sleep 2   # the drop runs in the background after the start
-curl -s localhost:4318/v1/count -d '{}'; echo
-curl -s localhost:4318/v1/traces/find -d '{"limit": 0}'; echo
-curl -s localhost:4318/v1/storage | jq -c '{spans, traces}'
-curl -sN localhost:4318/v1/export/scores -d '{}' | jq -c '{traceId, name}'
+```json
+{
+  "diskBytes": 87880,
+  "mode": "local",
+  "spans": 3,
+  "traces": 1
+}
 ```
 
-```text
-{"count":0}
-{"count":0,"traces":[],"nextCursor":null}
-{"spans":0,"traces":0}
-{"traceId":"t9","name":"helpful"}
-```
-
-- The drop at the start runs in the background. For a moment after the start (about 1 s with this small store), queries can still find the old spans.
-- The score on `t9` stays: the sample has no span of `t9`. A score on a trace id that has no span, or on a session that never had a trace, is never dropped: nothing says how old it is. Delete it with `{"traceIds": [...]}` or `{"sessionId": ...}` (below).
+- The drop at the start runs in the background. For a moment after the start (about 1 s with a small store), queries can still find the old spans.
+- A score on a trace id that has no span, or on a session that never had a trace, is never dropped: nothing says how old it is. Delete it with `{"traceIds": [...]}` or `{"sessionId": ...}` (below).
 - The cutoff is `now - retention`, rounded down to a whole hour. A span is gone at most 1 hour and 10 minutes after it got too old (about 2 hours and 10 minutes for a tenant with no requests), plus the time of the drop.
 - A trace with no span left goes with its summary and its scores. A session with no trace left loses its scores. A trace with spans on both sides of the cutoff keeps the newer spans.
 - Old data goes as whole files. The one file that crosses the cutoff keeps its old spans on disk (not in any answer) until all of it is old. So there is no fixed time by which the bytes of a dropped span leave the disk. For a privacy request, use a delete and a purge (below).
 
-<!-- check: stop -->
-
 ## Deletes for privacy, and purge
 
-A person asks you to delete their data (a GDPR request). Delete every trace of that user, then take the bytes off the disk.
+A person asks you to delete their data (a GDPR request). You look what there is, delete it, and then purge: the delete removes the data from all answers, and the purge takes the bytes off the disk.
+
+The commands use the user id `user-42`. With [API keys](#api-keys), add `-H "authorization: Bearer $MAGPIE_KEY"` to each one. To try it on made-up data first, send a sample run of that user:
 
 ```sh
-magpie-server --dir ./traces
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
+  bash -s -- --user user-42
 ```
+
+See what will go. `count` is the number of traces that have a span of this user, and the delete takes the same ones:
 
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-42 > /dev/null
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-7 > /dev/null
-curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-42"}'; echo
-curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json' | jq -c '{segmentsWithDeleted}'
-curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "limit": 0}'
+curl http://127.0.0.1:4318/v1/traces/find -d '{
+  "anySpan": [{"userId": "user-42"}],
+  "limit": 0
+}'
 ```
 
-```text
-{"tracesDeleted":1,"spansDeleted":3,"scoresDeleted":0,"segmentsTouched":...,"segmentsWithDeleted":...}
-{"segmentsWithDeleted":0}
-{"count":0,"traces":[],"nextCursor":null}
+```json
+{
+  "count": 1,
+  "traces": [],
+  "nextCursor": null
+}
 ```
+
+Delete them:
+
+```sh
+curl http://127.0.0.1:4318/v1/traces/delete \
+  -H 'content-type: application/json' \
+  -d '{"userId": "user-42"}'
+```
+
+```json
+{
+  "tracesDeleted": 1,
+  "spansDeleted": 3,
+  "scoresDeleted": 0,
+  "segmentsTouched": 1,
+  "segmentsWithDeleted": 2
+}
+```
+
+Then take the bytes off the disk:
+
+```sh
+curl -X POST http://127.0.0.1:4318/v1/purge \
+  -H 'content-type: application/json'
+```
+
+```json
+{
+  "segmentsWithDeleted": 0,
+  "bytesBefore": 87710,
+  "bytesAfter": 87880
+}
+```
+
+To check the result, run the first command again: `count` is `0`. (The answer of the purge has more fields.)
 
 - `segmentsTouched` and `segmentsWithDeleted` count files of the store; they depend on the commits before.
 - `POST /v1/traces/delete` takes one of `{"userId": ...}`, `{"sessionId": ...}`, `{"traceIds": [...]}` or `{"filter": traceFilter}` (the filters of [queries.md](queries.md)). It deletes whole traces: every span, the summary and the scores. A trace with spans of two users goes whole. With none of the four (`{}`) or with two, the answer is `400` with `bad request body: expected value at line 1 column ...`: the message does not name the four.
@@ -209,14 +228,13 @@ curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "lim
 - Copies outside the store folder (backups, exports, S3) are not touched.
 - Both routes need the `write` right, and `Content-Type: application/json` (`curl -d` alone sends another type: `415`).
 
-<!-- check: stop -->
-
 ## Masking private data
 
 With `--mask`, the server replaces private data in every span and score **before** it is stored. No file of the store holds the original text, and no search finds it. It is off by default.
 
-```sh
-cat > mask.json <<'EOF'
+Say what to replace in a JSON file, `mask.json`:
+
+```json
 {
   "rules": [
     {"builtin": "email"},
@@ -226,35 +244,52 @@ cat > mask.json <<'EOF'
   ],
   "dropAttributes": ["customer.address"]
 }
-EOF
-printf 'Card 4111 1111 1111 1111, mail bob@example.com, order ORD-12345678\n' | magpie-server mask-test --mask mask.json 2> /dev/null
+```
+
+`mask-test` masks a text and stores nothing:
+
+```sh
+echo 'Card 4111 1111 1111 1111, mail bob@example.com, order ORD-12345678' |
+  magpie-server mask-test --mask mask.json
 ```
 
 ```text
 Card <card>, mail [EMAIL], order [ORDER]
 ```
 
-`mask-test` tries a policy on a text and stores nothing. Then start the server with it:
+It also prints how many matches each rule had. Then start the server with the policy:
 
 ```sh
-magpie-server --dir ./masked --mask mask.json
+magpie-server --dir traces --mask mask.json
 ```
+
+Run your app once, or send a sample run with an address in its prompt:
 
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --text "My mail is bob@example.com" > /dev/null
-sleep 2
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"phrase": "bob example com"}}}'; echo
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "EMAIL"}}}'; echo
-curl -s localhost:4318/v1/mask
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
+  bash -s -- --text "My mail is bob@example.com"
 ```
 
-```text
-{"count":0}
-{"count":2}
-{"droppedAttributes":0,"enabled":true,"rules":[{"masked":2,"name":"email"},{"masked":0,"name":"secret"},{"masked":0,"name":"credit_card"},{"masked":0,"name":"order"}]}
+Open the run in the viewer (`http://127.0.0.1:4318`): the prompt is `My mail is [EMAIL]`. `GET /v1/mask` counts the matches of each rule:
+
+```sh
+curl http://127.0.0.1:4318/v1/mask
 ```
 
-`send-trace.sh` puts the text into two spans (the agent run and the model call): two matches of `email`, and the address is found by no search.
+```json
+{
+  "droppedAttributes": 0,
+  "enabled": true,
+  "rules": [
+    {"masked": 2, "name": "email"},
+    {"masked": 0, "name": "secret"},
+    {"masked": 0, "name": "credit_card"},
+    {"masked": 0, "name": "order"}
+  ]
+}
+```
+
+The sample run has the text in two steps (the agent and the model call), so `email` has two matches.
 
 - Built-in rules: `email`, `credit_card` (with the Luhn check), `ipv4`, `phone` (only numbers that start with `+`), `secret` (key shapes such as `sk-...`, AWS key ids, GitHub and Slack tokens, JWTs, `Bearer ...`, PEM keys). Each is narrow on purpose. None finds names of people. A `pattern` is a regex of the Rust `regex` crate.
 - Masked: `input`, `output`, `error`, every text value in `attributes` and `events`, and the `label` and `comment` of a score. **Not masked:** ids (also `userId` and `sessionId`), `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers. Do not put private data there.
@@ -263,23 +298,20 @@ curl -s localhost:4318/v1/mask
 - `GET /v1/mask` gives counts only, never a value.
 - What each rule does not find, and the other limits: [`crates/server/README.md`, "Masking"](../../crates/server/README.md#masking).
 
-<!-- check: stop -->
-
 ## Import
 
 `magpie-server import` loads traces from files into a store: a Magpie export, OTLP/JSON files of the OpenTelemetry Collector's `file` exporter, or LangSmith runs. **Stop the server first**, or import into a new folder: an import is a writer.
 
-An OTLP/JSON file has one request per line (`jq -c . trace.json` makes one line of a request that is printed on many lines; else every line is skipped, and the import ends with exit 1 and `nothing was imported: ... Is --format otlp right?`):
-
 ```sh
-cat > old-traces.json <<'EOF'
-{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"support-bot"}}]},"scopeSpans":[{"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174","name":"chat gpt-4o","startTimeUnixNano":"1764500000000000000","endTimeUnixNano":"1764500002000000000","attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},{"key":"gen_ai.prompt","value":{"stringValue":"Where is my refund?"}}]}]}]}]}
-EOF
-magpie-server import --dir ./imported --format otlp old-traces.json 2> /dev/null | jq -c '{format, lines, spans, skippedLines, spansInStore, tracesInStore}'
+magpie-server import --dir traces --format otlp old-traces.json
 ```
 
-```json
-{"format":"otlp","lines":1,"spans":1,"skippedLines":0,"spansInStore":1,"tracesInStore":1}
+In the JSON at the end, `spans` is how many spans were imported, `skippedLines` how many lines were bad, and `spansInStore` what the store has now.
+
+An OTLP/JSON file has one request per line. A request that is printed over many lines must be one line first; else every line is skipped, and the import ends with exit 1 and `nothing was imported: ... Is --format otlp right?`:
+
+```sh
+jq -c . trace.json > old-traces.json
 ```
 
 - Formats: `magpie` (the lines of `POST /v1/export` and `/v1/export/scores`), `otlp`, `langsmith`. A file that ends in `.gz` is read as gzip; `-` is the standard input.
@@ -291,103 +323,84 @@ magpie-server import --dir ./imported --format otlp old-traces.json 2> /dev/null
 
 ## Backup
 
-Three ways work and were run here: `magpie-server backup` while the server runs (not in 0.1.0, it comes with the next release), export and import while the server runs, or a copy of the folder while it is stopped.
+Three ways work and were run here: a copy of the folder while the server is stopped, export and import while the server runs, and `magpie-server backup` while the server runs (from the next release).
 
-**1. `magpie-server backup`** (not in 0.1.0, it comes with the next release). It copies a store into a new folder while the server runs on it and takes writes. The copy is the last commit of the store, and a store of its own. Nothing in the store folder changes. The command reads the folder, not the API, so it needs no API key: run it on the machine of the store, as a user who can read the store folder.
+**1. Stop the server, copy the folder.** A store folder that no process has open is a whole store:
 
 ```sh
-magpie-server --dir ./store
+cp -R traces traces-backup
 ```
 
+To restore, start a server on the copy. Its start line says how many spans are in the store:
+
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --count 3 > /dev/null
-sleep 2
-magpie-server backup --dir ./store --to ./backup-1 | jq -c '{spans, traces}'
+magpie-server --dir traces-backup
+```
+
+**2. Export, then import.** The server keeps running. The export is the commit of the moment of the request:
+
+```sh
+curl http://127.0.0.1:4318/v1/export -d '{}' > spans.ndjson
+curl http://127.0.0.1:4318/v1/export/scores -d '{}' > scores.ndjson
+```
+
+To restore, import both files into a new folder:
+
+```sh
+magpie-server import --dir restored --format magpie spans.ndjson scores.ndjson
+```
+
+The last line of the output is JSON. Here are the fields that say it worked:
+
+```json
+{
+  "spans": 9,
+  "skippedLines": 0,
+  "spansInStore": 9,
+  "tracesInStore": 3
+}
+```
+
+The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`. A store that the library's `write` filled can hold two copies of a span. Its export has both, but the restored store keeps one, so it has fewer spans and other sums. A copy of the stopped folder keeps both.
+
+**3. `magpie-server backup`** (from the next release). It copies a store into a new folder while the server runs on it and takes writes:
+
+```sh
+magpie-server backup --dir traces --to backup-1
 ```
 
 ```json
-{"spans":9,"traces":3}
+{
+  "spans": 9,
+  "traces": 3,
+  "walSeq": 3,
+  "files": 14,
+  "bytes": 71084,
+  "seconds": 0.028,
+  "from": "traces",
+  "to": "backup-1"
+}
 ```
 
-Each backup goes into a new folder or an empty one, for example one folder per run: `magpie-server backup --dir ./store --to "./backups/$(date -u +%Y-%m-%dT%H%M%SZ)"`. The JSON on stdout has `walSeq` (the last write in the copy), `spans`, `traces`, `files`, `bytes`, `seconds`, `from` and `to`. Exit code 0: the copy is whole; 1: there is no copy; 2: a wrong flag.
+`walSeq` is the last write in the copy. Exit code 0: the copy is whole; 1: there is no copy; 2: a wrong flag.
+
+The copy is the last commit of the store, and a store of its own. Nothing in the store folder changes. The command reads the folder, not the API, so it needs no API key: run it on the machine of the store, as a user who can read the store folder. Each backup goes into a new folder or an empty one. For a job that runs every night, put the date in the name: `--to "backups/$(date +%F)"`.
 
 The copy holds every write of one commit of the store, the last one when the copy starts, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing from it. A trace that was deleted or purged before that commit is not in the copy.
 
-To restore, stop the server of `store` (Ctrl-C in its terminal). Then start a server on the copy, or put the copy in the place of the store folder and start the server as before (the `curl` in a second terminal):
+To restore, stop the server of `traces`. Then start a server on the copy (`magpie-server --dir backup-1`), or put the copy in the place of the store folder and start the server as before.
 
-```sh
-magpie-server --dir ./backup-1
-```
-
-```sh
-curl -s localhost:4318/v1/count -d '{}'
-```
-
-```json
-{"count":9}
-```
-
-<!-- check: stop -->
+More about `magpie-server backup`:
 
 - **When a backup fails** (a full disk, a read error), the command deletes what it copied and ends with exit code 1 and the reason. Before it copies, it looks at the free space of the target volume: a backup that does not fit ends with `DISK_FULL:` at once. On the volume of the store it also leaves free the space that the store keeps there: give the backup the `--min-free-mb` of your server (by default 5% of the volume, at most 1 GiB).
 - **After a crash of the server**, with writes that it had accepted but not committed: they are only in its write log. A backup with no server running copies nothing and ends with exit code 1 (`1 accepted write is only in the write log`). Start the server on the store once (it applies the log when it starts), then make the backup. With `--tenants-dir`, the server opens a tenant's store only at the first request for that tenant: after the restart, send one request for that tenant (for example a count as that tenant), then make the backup.
 - **On a busy server** the backup can wait before it copies, while the server is in the middle of a commit. The command says so on stderr, after 2 s and then every 30 s, and starts to copy by itself. It gives up after 10 minutes, with exit code 1. With no server running it does not wait: a server that was killed in the middle of a commit leaves a store that only the next start repairs, so the backup ends at once with `no writer runs`. Start the server on the store once, then make the backup.
 - **A backup that is killed** leaves the file `backup-unfinished` in its folder, and no server opens that folder (`a backup into this folder did not finish (the file backup-unfinished is there): it is not a whole store`). Delete the folder, and run the backup again.
-- **Tenants.** `magpie-server backup --tenants-dir ./tenants --to ./tenants-backup` copies every tenant into `<to>/<tenant>`, each at its own last commit; `--tenant <id>` copies one tenant into `<to>`. A server starts on the copy with the same flags. Until every tenant is copied, the folder `<to>` holds the file `backup-unfinished`, and a server does not start on it as `--tenants-dir`. A tenant that fails does not stop the others: the JSON names it in `failed`, the exit code is 1, and the file stays.
+- **Tenants.** `magpie-server backup --tenants-dir tenants --to tenants-backup` copies every tenant into `<to>/<tenant>`, each at its own last commit; `--tenant <id>` copies one tenant into `<to>`. A server starts on the copy with the same flags. Until every tenant is copied, the folder `<to>` holds the file `backup-unfinished`, and a server does not start on it as `--tenants-dir`. A tenant that fails does not stop the others: the JSON names it in `failed`, the exit code is 1, and the file stays.
 - **S3.** On the writer of `--s3`, back up its `--dir`: the copy is a local store, not a writer of the bucket. The `--cache-dir` of a read-only server is not a store, and the command refuses it.
 - **Limits.** Linux and macOS only: on another system the command refuses. Each backup copies the whole store; there is no incremental backup. While a copy runs, the files that a merge of the server removes keep their disk space until the copy ends.
 
-**2. Export, then import.** The server keeps running. The export is the commit of the moment of the request.
-
-```sh
-magpie-server --dir ./live
-```
-
-```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --count 3 > /dev/null
-sleep 2
-curl -sN localhost:4318/v1/export -d '{}' > backup-spans.ndjson
-curl -sN localhost:4318/v1/export/scores -d '{}' > backup-scores.ndjson
-wc -l < backup-spans.ndjson | tr -d ' '
-```
-
-```text
-9
-```
-
-<!-- check: stop -->
-
-To restore, import both files into an empty folder:
-
-```sh
-magpie-server import --dir ./restored --format magpie backup-spans.ndjson backup-scores.ndjson 2> /dev/null | jq -c '{spansInStore, tracesInStore}'
-```
-
-```json
-{"spansInStore":9,"tracesInStore":3}
-```
-
-The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`. A store that the library's `write` filled can hold two copies of a span. Its export has both, but the restored store keeps one, so it has fewer spans and other sums. A copy of the stopped folder keeps both.
-
-**3. Stop the server, copy the folder.** A store folder that no process has open is a whole store. Stop the server of `live` first (Ctrl-C in its terminal). Then copy the folder, and start a server on the copy (the `curl` in a second terminal):
-
-```sh
-cp -R live live-copy
-```
-
-```sh
-magpie-server --dir ./live-copy
-```
-
-```sh
-curl -s localhost:4318/v1/count -d '{}'
-```
-
-```json
-{"count":9}
-```
-
-<!-- check: stop -->
+Not backups, or with a limit:
 
 - A copy of the folder with `cp` **while the server writes** is not tested. Do not rely on it: use `magpie-server backup` (from the next release), the export, or stop the server.
 - A disk snapshot of the whole volume (for example an EBS snapshot) is not tested either.
@@ -400,42 +413,43 @@ curl -s localhost:4318/v1/count -d '{}'
 
 The keys and the region come from the usual AWS variables:
 
-<!-- check: skip -->
 ```sh
-export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_REGION=us-east-1
+export AWS_ACCESS_KEY_ID=...
+export AWS_SECRET_ACCESS_KEY=...
+export AWS_REGION=us-east-1
 ```
 
 **The writer** has the store on its local disk, as without S3, and uploads its commits to the bucket (at most one upload per 10 s):
 
 ```sh
-magpie-server --dir ./writer --s3 s3://my-bucket/traces
+magpie-server --dir traces --s3 s3://my-bucket/traces
 ```
 
+Run your app once, wait about 10 seconds for the upload, and ask the server:
+
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 > /dev/null
-sleep 12
-curl -s localhost:4318/v1/storage | jq -c '{mode, spans, uploads: (.uploads > 0), fenced, lastError}'
+curl http://127.0.0.1:4318/v1/storage
 ```
 
 ```json
-{"mode":"s3-writer","spans":3,"uploads":true,"fenced":null,"lastError":null}
+{
+  "mode": "s3-writer",
+  "spans": 3,
+  "uploads": 2,
+  "notUploadedForMs": null,
+  "lastError": null
+}
 ```
+
+`"notUploadedForMs": null` says that the bucket has every commit. These are some of the fields.
 
 **A read-only server** answers queries from the bucket, on any machine, with a block cache on its disk. Run as many as you need:
 
 ```sh
-magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319
+magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir cache
 ```
 
-```sh
-curl -s localhost:4320/v1/count -d '{}'
-```
-
-```json
-{"count":3}
-```
-
-<!-- check: stop -->
+Its viewer is at `http://127.0.0.1:4318`. To run it on the machine of the writer, give it other ports, for example `--http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319`.
 
 - For a service that is not AWS (MinIO, others): `--s3-endpoint http://host:9000`.
 - **One writer per prefix.** A second writer is refused while the first one's lease (60 s) is fresh. `--s3-take-over` starts it anyway; the old writer then refuses writes (`503`, "fenced"). A clean stop does not end the lease: to move the writer, wait up to 60 s, or give `--s3-take-over` after the old one printed `the last commit is in the bucket` (nothing is lost then).
@@ -456,14 +470,12 @@ Read from the AWS documentation and from the code, and **run once on AWS** from 
 
 **Credentials.** Keys in the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`), or a role: of an EC2 instance, of an ECS task, of an EKS service account. Keys in the environment win over a role and are never renewed. **A profile or an `aws sso login` alone does not work**: the server does not read `~/.aws`. From a profile:
 
-<!-- check: skip -->
 ```sh
 eval "$(aws configure export-credentials --profile my-profile --format env)"
 ```
 
 **The least permissions of a writer** (bucket `BUCKETNAME`, prefix `PREFIX`). A read-only server needs only the first statement for `PREFIX/manifest/*` and `s3:GetObject` on `manifest/*` and `seg/*`.
 
-<!-- check: skip -->
 ```json
 {
   "Version": "2012-10-17",
@@ -507,19 +519,14 @@ A restart replays the write log. The crash tests (`kill -9` in the middle of wri
 
 On macOS, `disk` flushes with `F_FULLFSYNC`. It is slow, and it slows every other writer on the machine.
 
-To survive the loss of the disk too, an app that uses the Rust library can give every record of the write log to a second place before a write returns (a log sink; not in 0.1.0, it comes with the next release): [log-sink.md](log-sink.md).
+To survive the loss of the disk too, an app that uses the Rust library can give every record of the write log to a second place before a write returns (a log sink; from the next release): [log-sink.md](log-sink.md).
 
 ## Upgrades and the store version
 
 A store has a format version. The file `store.json` in the folder holds it, and so does each commit. Every build checks it before it changes a byte (the "door"). A build opens only a store of its own version. It refuses an older or a newer one, and says what to do:
 
-<!-- check: sh mkdir -p other-version && printf '{"format":"magpie-store","compat":12}' > other-version/store.json -->
-```sh
-magpie-server import --dir ./other-version --format magpie /dev/null 2>&1 | head -n 1
-```
-
 ```text
-magpie-server import: cannot open store ./other-version: io: ./other-version/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.
+magpie-server: cannot open store traces: io: traces/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.
 ```
 
 A server, the Node package and the Python package refuse the store with the same message.
@@ -528,7 +535,7 @@ So, today:
 
 - **From 0.1.0 to the next release there is nothing to upgrade.** Both use format 14: stop the server, change the program, start it on the same folder. The way back is the same.
 - **In 0.1.0 there is no upgrade in place.** A store of another format is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)). The import keeps one copy of a span that the library's `write` stored twice.
-- Not in 0.1.0, it comes with the next release: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
+- From the next release: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
 - A newer store in an older build is refused too, and nothing is changed: go back to the newer build.
 - A folder with files and no `store.json` is refused. A new store needs an empty folder.
 - The design of the upgrade in place: [`docs/DESIGN-UPGRADE.md`](../DESIGN-UPGRADE.md), part B.

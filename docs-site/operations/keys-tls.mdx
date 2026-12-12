@@ -4,74 +4,116 @@ sidebarTitle: "API keys and TLS"
 description: "Turn on API keys and TLS for magpie-server, open it to other machines, or run it behind a proxy."
 ---
 
-```sh
-magpie-server keygen --tenant default --rights read,write >> keys.jsonl 2> key.txt
-chmod 600 key.txt   # it holds the key: for you only
-magpie-server --dir ./traces --auth keys --keys-file keys.jsonl
-```
-
-`keygen` writes the line for the key file to stdout and the key to stderr, only this once. The file holds a SHA-256 of the key, not the key. The key is `mgp_` and 64 hex characters. When your app has the key, delete `key.txt`.
-
-<Warning>
 Without keys, the server has no authentication, so by default it listens on `127.0.0.1` only. Turn on keys and TLS before you open it to other machines.
-</Warning>
 
-## Check the key
+## Turn on API keys
 
-Keep the server open. In a second terminal, in the same folder, read the key and send a request without it and with it:
+Make a key:
 
 ```sh
-KEY=$(tail -n 1 key.txt)
-curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -d '{}'
-curl -s localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
+magpie-server keygen --rights read,write >> keys.jsonl
 ```
 
 ```text
-401
-{"count":0}
+magpie-server: a new API key of tenant "default" (read,write). It is shown only now; the key file holds its hash:
+mgp_34d3c9aba8b3859f...
 ```
 
-An OpenTelemetry SDK sends the key with `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."` ([OpenTelemetry guide](/guides/opentelemetry)).
+The last line is the key: `mgp_` and 64 hex characters (cut here). Copy it now, because it is printed only this once. `keys.jsonl` holds a SHA-256 of the key, not the key.
+
+Start the server with that file:
+
+```sh
+magpie-server --dir traces --auth keys --keys-file keys.jsonl
+```
+
+### Check the key
+
+In a second terminal, let `doctor` try your key:
+
+```sh
+export MAGPIE_KEY=mgp_...
+magpie-server doctor
+```
+
+```text
+PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
+PASS  auth     the server needs an API key, and takes this one
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v3)
+PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace e1ddf88e177d3da682b38c524ae20702
+PASS  query    the test span is found by its word, 0.6 s after it was sent
+All 5 checks passed.
+```
+
+It leaves one test span in the store, and prints the command that deletes it.
+
+### Use the key
+
+| where | how |
+|---|---|
+| your app | An OpenTelemetry SDK reads it from `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."` (`%20` is the space). More: [OpenTelemetry guide](/guides/opentelemetry). |
+| the browser | The [viewer](/reference/viewer) asks for a key with the `read` right. |
+| `curl` | `-H "authorization: Bearer $MAGPIE_KEY"` |
+
+### Know the rules
 
 | key fact | value |
 |---|---|
 | rights | `read` (queries and exports), `write` (OTLP, scores, deletes, purge), or both. An app that sends traces needs `write`; a dashboard needs `read`. |
+| no key, or an unknown one | `401` |
 | a key with no right for the route | `403` |
 | add or revoke a key | Add or delete its line. The server reads the file every 2 s: no restart. |
 | tenant | With one store (`--dir`), keys belong to the tenant `default`. With tenants, see [Tenants](/operations/tenants). |
-| end date | Not in 0.1.0, it comes with the next release. Optional: `magpie-server keygen --rights write --expires 2027-01-31` writes `"expires": "2027-01-31"` (00:00 UTC of that day; an RFC 3339 time works too, `2027-01-31T18:00:00+05:30`). From that time the key gets `401`: `this API key expired at 2027-01-31T00:00:00Z: make a new key (magpie-server keygen) and put its line in the key file`. A line with no `expires` never ends, so old key files work as before. The start line counts ended keys (`API keys: 3 (1 expired) in keys.jsonl`), and so does the line of a reload (`key file changed, 3 keys (1 expired)`). |
-| the Langfuse SDK | Not in 0.1.0, it comes with the next release. It sends `Authorization: Basic base64(public key:secret key)`. On the two trace paths (`/v1/traces`, `/api/public/otel/v1/traces`) the server reads the secret key as a Magpie key, with the same check as `Bearer`. Everywhere else only `Bearer` works ([Coming from Langfuse](/guides/from-langfuse)). |
+| end date | From the next release. `magpie-server keygen --rights write --expires 2027-01-31` writes `"expires": "2027-01-31"` (00:00 UTC of that day; an RFC 3339 time works too, `2027-01-31T18:00:00+05:30`). From that time the key gets `401`: `this API key expired at 2027-01-31T00:00:00Z: make a new key (magpie-server keygen) and put its line in the key file`. A line with no `expires` never ends, so old key files work as before. The start line counts ended keys (`API keys: 3 (1 expired) in keys.jsonl`), and so does the line of a reload (`key file changed, 3 keys (1 expired)`). |
+| the Langfuse SDK | From the next release. It sends `Authorization: Basic base64(public key:secret key)`. On the two trace paths (`/v1/traces`, `/api/public/otel/v1/traces`) the server reads the secret key as a Magpie key, with the same check as `Bearer`. Everywhere else only `Bearer` works ([Coming from Langfuse](/guides/from-langfuse)). |
 | limits per key | None |
 
 The key file format and every rule: [API keys](/reference/tenants-and-keys#api-keys).
 
 ## Turn on TLS
 
-Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`): rustls clients, `magpie-server doctor` among them, refuse it (`CaUsedAsEndEntity`):
+Give the server the certificate chain (PEM, the server's certificate first) and its private key (PEM):
 
 ```sh
-printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > ext.cnf
-openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj /CN=my-test-ca 2> /dev/null
-openssl req -newkey rsa:2048 -nodes -keyout key.pem -out server.csr -subj /CN=localhost 2> /dev/null
-openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -set_serial 1 -days 30 -extfile ext.cnf -out cert.pem 2> /dev/null
+magpie-server --dir traces \
+  --auth keys --keys-file keys.jsonl \
+  --tls-cert cert.pem --tls-key key.pem
 ```
 
-Stop the server (Ctrl-C) and start it again with TLS:
+Apps then send to `https://<host>:4318`, and the viewer is at the same address.
+
+### Make a certificate for a test
+
+This makes `cert.pem` and `key.pem` for `localhost`, for 30 days:
 
 ```sh
-magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost \
+  -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+  -addext basicConstraints=CA:FALSE \
+  -keyout key.pem -out cert.pem
 ```
 
-In the second terminal, use `https://` and trust your CA:
+Keep `basicConstraints=CA:FALSE`: rustls clients, `magpie-server doctor` among them, refuse a server certificate that is a CA (`CaUsedAsEndEntity`).
+
+No system trusts this certificate, so each client must be told to:
+
+| client | how |
+|---|---|
+| `doctor` | `--ca cert.pem` |
+| an OpenTelemetry SDK | `OTEL_EXPORTER_OTLP_CERTIFICATE=cert.pem` |
+| `curl` | `--cacert cert.pem` |
+
+With a certificate that your own CA signed, give the file of that CA. With one of a public CA, give nothing.
+
+### Check TLS
 
 ```sh
-KEY=$(tail -n 1 key.txt)
-curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
+magpie-server doctor --url https://localhost:4318 --ca cert.pem
 ```
 
-```json
-{"count":0}
-```
+The same five checks pass, now over TLS.
+
+### Know the TLS rules
 
 TLS covers both ports: TLS 1.2 and 1.3 (rustls). There are no client certificates (mTLS). The HTTP port then speaks HTTPS only: a plain `http://` request fails (curl: `Received HTTP/0.9 when not allowed`), and the server logs `InvalidContentType`.
 
@@ -89,10 +131,13 @@ TLS covers both ports: TLS 1.2 and 1.3 (rustls). There are no client certificate
 ## Open it to other machines
 
 ```sh
-magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
+magpie-server --dir traces \
+  --auth keys --keys-file keys.jsonl \
+  --tls-cert cert.pem --tls-key key.pem \
+  --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
 ```
 
-Not in 0.1.0, it comes with the next release: with no keys, on an address that is not `127.0.0.1`, the server prints a `WARNING:` line after its start line, with the fix. It still starts: a private network or a firewall can be the guard. For log-in with company accounts (SSO), see [Security, single sign-on](/security#single-sign-on-through-a-proxy).
+From the next release: with no keys, on an address that is not `127.0.0.1`, the server prints a `WARNING:` line after its start line, with the fix. It still starts: a private network or a firewall can be the guard. For log-in with company accounts (SSO), see [Security, single sign-on](/security#single-sign-on-through-a-proxy).
 
 A proxy can end TLS instead (nginx, Caddy, a cloud load balancer). Then run the server without `--tls-*` on a private address, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
 

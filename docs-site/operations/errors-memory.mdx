@@ -35,7 +35,7 @@ Each limit is a flag: [Server flags](/reference/server#limits). In the library (
 
 | | measured | source |
 |---|---|---|
-| threads of one open store | In 0.1.0: 13, and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. The same before any write and after a commit, whatever the options. From the next release: 8 for a tenant store, and one search pool of up to 8 threads for the whole process (Not in 0.1.0, it comes with the next release). | `crates/server/tests/threads.rs` (it fails when the number changes); [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F25, F100 |
+| threads of one open store | In 0.1.0: 13, and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. The same before any write and after a commit, whatever the options. From the next release: 8 for a tenant store, and one search pool of up to 8 threads for the whole process. | `crates/server/tests/threads.rs` (it fails when the number changes); [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F25, F100 |
 | memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
 | memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
 | open stores in one process on a Mac | 292 with no reserve (the 293rd failed: macOS stops a process at 6,144 threads). With the server's reserve of 512 threads: about 266 (8 or more CPUs) in 0.1.0; about 698 from the next release (a computation of the server's count, not a run of 698 stores). | F25, F100 |
@@ -61,7 +61,7 @@ On a small machine (or a container with 1 GB of memory), lower the SDK's batch (
 
 Count `--max-open-tenants` x the threads of one store. Add the server's own threads and the reserve. The server's own: 12 or 13 when idle, and 33 to 38 under the load of F100, so count 40. Up to 512 more come while many requests wait for a store.
 
-The idle number was measured with 0.1.0 on a Mac with 10 CPUs (`ps -M`, two runs), with no store open. One open tenant store added 21 threads (8 from the next release, plus the search pool of the process once; not in 0.1.0).
+The idle number was measured with 0.1.0 on a Mac with 10 CPUs (`ps -M`, two runs), with no store open. One open tenant store added 21 threads (from the next release 8, plus the search pool of the process once).
 
 For the default of 100 open stores, set the pids limit to 4,096 or more, or leave it unlimited. The count in 0.1.0: 100 x 21 + 40 + 512 + 512 = 3,164. From the next release: 100 x 8 + 8 (the search pool) + 40 + 512 + 512 = 1,872.
 

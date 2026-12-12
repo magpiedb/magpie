@@ -4,39 +4,15 @@ sidebarTitle: "Overview"
 description: "What to turn on before magpie-server takes traces for a team or for many customers: keys, TLS, tenants, retention, masking, backup and S3."
 ---
 
-```sh
-magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
-```
-
-That is a server for many customers: one store per tenant, API keys, TLS, open to other machines. It needs `keys.jsonl`, `cert.pem` and `key.pem` first: [Secure the server](/operations/keys-tls) makes them.
-
-This section is for the person who runs `magpie-server` for a team or for customers. Each page is one task. Its commands were run on 2026-12-04 (macOS, the code of `main`), unless the page says otherwise.
-
-Every flag: [Server flags](/reference/server).
-
-You need `magpie-server` on your `PATH` ([Quickstart](/quickstart)), `curl` and `jq`. The commands run in an empty folder. Some send made-up agent runs with `send-trace.sh` (it needs `bash` and `curl`). Get it once into that folder:
-
-```sh
-curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh
-```
-
-## Know the basics
-
-| fact | what it means for you |
-|---|---|
-| One store is one folder | It holds every span, index and log. Back up the folder, and you back up the store ([Backup](/operations/backup-import#backup)). From the next release (not in 0.1.0), `magpie-server backup` copies it while the server runs. |
-| One writer per folder | A second process that writes to it is refused. With many app instances, they all send to one server: that server is the writer. |
-| A write shows after the next commit | The server commits every 0.5 s, and a commit takes time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands here wait 2 s after a send. |
-| SIGINT or SIGTERM stops it cleanly | Ctrl-C, `kill`, `docker stop`: the server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](/operations/durability-upgrades#durability)). |
-| `GET /healthz` answers `ok` | It needs no key. It answers `503` while writes are refused ([When the disk is full](/operations/disk-full)). |
+This section is for the person who runs `magpie-server` for a team or for customers. Start with the server of the [quick start](/quickstart), then turn on what you need. Each part is a flag, and each page is one task.
 
 ## Go live
 
 | task | page |
 |---|---|
 | Run the image with Docker, Compose or Kubernetes | [Run in Docker](/operations/docker) |
-| Install it on Kubernetes with the Helm chart (Not in 0.1.0, it comes with the next release) | [Run on Kubernetes](/operations/kubernetes) |
-| Watch it with Prometheus and Grafana (Not in 0.1.0, it comes with the next release) | [Metrics and Grafana](/operations/metrics) |
+| Install it on Kubernetes with the Helm chart (from the next release) | [Run on Kubernetes](/operations/kubernetes) |
+| Watch it with Prometheus and Grafana (from the next release) | [Metrics and Grafana](/operations/metrics) |
 | Show the traces, cost and errors in Grafana, with alert rules | [Grafana data source](/guides/grafana) |
 | Turn on API keys and TLS before other machines connect | [Secure the server](/operations/keys-tls) |
 | Give each customer its own store | [Tenants](/operations/tenants) |
@@ -50,6 +26,31 @@ curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/sen
 | Read an error; size memory and threads | [Errors, memory and threads](/operations/errors-memory) |
 
 Read [Security](/security) and [Limits](/limits) before you open the server to other machines.
+
+## Know the basics
+
+| fact | what it means for you |
+|---|---|
+| One store is one folder | It holds every span, index and log. Back up the folder, and you back up the store ([Backup](/operations/backup-import#backup)). |
+| One writer per folder | A second process that writes to it is refused. With many app instances, they all send to one server: that server is the writer. |
+| A write shows after the next commit | The server commits every 0.5 s, and a commit takes time too: 1.1 to 1.2 s in all on the test machine while other builds ran. |
+| SIGINT or SIGTERM stops it cleanly | Ctrl-C, `kill`, `docker stop`: the server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](/operations/durability-upgrades#durability)). |
+| `GET /healthz` answers `ok` | It needs no key. It answers `503` while writes are refused ([When the disk is full](/operations/disk-full)). |
+
+## All of it together
+
+This is a server for many customers: one store per customer, API keys, TLS, and open to other machines.
+
+```sh
+magpie-server --tenants-dir tenants \
+  --auth keys --keys-file keys.jsonl \
+  --tls-cert cert.pem --tls-key key.pem \
+  --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
+```
+
+[Secure the server](/operations/keys-tls) makes the three files. Every flag: [Server flags](/reference/server).
+
+The commands of these pages were run on 2026-12-12 with release 0.1.0 on macOS, unless a page says otherwise.
 
 <Columns cols={2}>
   <Card title="Secure the server" icon="key" href="/operations/keys-tls">

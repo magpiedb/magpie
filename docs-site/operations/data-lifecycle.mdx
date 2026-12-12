@@ -5,40 +5,29 @@ description: "Drop old spans by themselves with --retention, for example after 3
 ---
 
 ```sh
-magpie-server --dir ./traces --retention 30d
+magpie-server --dir traces --retention 30d
 ```
 
-`--retention 30d` keeps spans for 30 days; `h`, `m` and `s` work too. Every store drops older spans by itself, when it opens and then every 10 minutes. There is no route for it.
+This keeps spans for 30 days; `h`, `m` and `s` work too. Every store drops older spans by itself, when it opens and then every 10 minutes. There is no route for it.
 
-The server prints no line about a drop. Its start line counts the spans before the drop, and `GET /v1/storage` shows what is left.
+## See what is left
 
-## See it work
-
-The sample data of the [query guide](/queries/overview) has times in 1970, so with any retention it all goes when the store opens:
+The server prints no line about a drop, and its start line counts the spans before the drop. Ask the store:
 
 ```sh
-curl -fsSLo query-examples.json https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/testdata/query-examples.json
-jq -c '.spans[], .scores[]' query-examples.json > sample.ndjson
-magpie-server import --dir ./old --format magpie sample.ndjson > /dev/null 2>&1
-magpie-server --dir ./old --retention 30d
+curl http://127.0.0.1:4318/v1/storage
 ```
 
-```sh
-sleep 2   # the drop runs in the background after the start
-curl -s localhost:4318/v1/count -d '{}'; echo
-curl -s localhost:4318/v1/traces/find -d '{"limit": 0}'; echo
-curl -s localhost:4318/v1/storage | jq -c '{spans, traces}'
-curl -sN localhost:4318/v1/export/scores -d '{}' | jq -c '{traceId, name}'
+```json
+{
+  "diskBytes": 87880,
+  "mode": "local",
+  "spans": 3,
+  "traces": 1
+}
 ```
 
-```text
-{"count":0}
-{"count":0,"traces":[],"nextCursor":null}
-{"spans":0,"traces":0}
-{"traceId":"t9","name":"helpful"}
-```
-
-For a moment after the start (about 1 s with this small store), queries can still find the old spans. The score on `t9` stays: the sample has no span of `t9` (see the table).
+For a moment after the start (about 1 s with a small store), queries can still find the old spans.
 
 ## What goes, and when
 
@@ -56,14 +45,23 @@ One value holds for all stores, unless a tenant has its own (below). How long th
 
 ## A retention per tenant
 
-Not in 0.1.0, it comes with the next release. With [tenants](/operations/tenants), each customer can have its own retention. Write a JSON file and name it with `--tenant-settings`:
+From the next release. With [tenants](/operations/tenants), each customer can have its own retention. Write a JSON file:
 
-```json
-{"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}}}
+```json tenant-settings.json
+{
+  "tenants": {
+    "acme": {"retention": "7d"},
+    "globex": {"retention": "forever"}
+  }
+}
 ```
 
+Name it with `--tenant-settings`:
+
 ```sh
-magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --retention 30d --tenant-settings tenant-settings.json
+magpie-server --tenants-dir tenants \
+  --auth keys --keys-file keys.jsonl \
+  --retention 30d --tenant-settings tenant-settings.json
 ```
 
 Here `acme` keeps 7 days, `globex` keeps everything, and every other tenant keeps the server's 30 days.

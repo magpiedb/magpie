@@ -3,11 +3,13 @@ title: "Durability and upgrades"
 description: "What an accepted write survives with --durability, and how to move a store to a new Magpie version."
 ---
 
+`--durability` says what an accepted write survives. The server answers `200` only after that:
+
 ```sh
-magpie-server --dir ./traces --durability disk    # the default
+magpie-server --dir traces --durability disk
 ```
 
-`--durability` says what an accepted write survives. The server answers `200` only after that.
+`disk` is the default, and the safest value.
 
 ## Durability
 
@@ -27,20 +29,15 @@ On macOS, `disk` flushes with `F_FULLFSYNC`. It is slow, and it slows every othe
 
 A store has a format version, in `store.json` and in each commit. Every build checks it before it changes a byte. A build opens only a store of its own version, refuses an older or a newer one, and says what to do:
 
-```sh
-mkdir -p other-version && printf '{"format":"magpie-store","compat":12}' > other-version/store.json
-magpie-server import --dir ./other-version --format magpie /dev/null 2>&1 | head -n 1
-```
-
 ```text
-magpie-server import: cannot open store ./other-version: io: ./other-version/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.
+magpie-server: cannot open store traces: io: traces/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.
 ```
 
 A server, the Node package and the Python package refuse the store with the same message. `magpie-server --version` prints the format a build reads.
 
 | case | what to do |
 |---|---|
-| a store of an older build | In 0.1.0 there is no upgrade in place: export with the old build, import with the new one ([Backup and import](/operations/backup-import)). The import keeps one copy of a span that the library's `write` stored twice. Not in 0.1.0, it comes with the next release: the upgrade in place, below. |
+| a store of an older build | In 0.1.0 there is no upgrade in place: export with the old build, import with the new one ([Backup and import](/operations/backup-import)). The import keeps one copy of a span that the library's `write` stored twice. From the next release: the upgrade in place, below. |
 | a store of a newer build | Refused, and nothing is changed. Go back to the newer build. |
 | a folder with files and no `store.json` | Refused. A new store needs an empty folder. |
 
@@ -57,16 +54,16 @@ The way back is the same: stop, put 0.1.0 back, start.
 ## Upgrade a store in place
 
 <Note>
-Not in 0.1.0, it comes with the next release. The next release reads the same store format as 0.1.0 (14), so it has nothing to upgrade yet: `magpie-server upgrade --check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of release 0.1.0 made, on one Mac: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F143 and F144.
+From the next release. The next release reads the same store format as 0.1.0 (14), so it has nothing to upgrade yet: `magpie-server upgrade --check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of release 0.1.0 made, on one Mac: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F143 and F144.
 </Note>
 
 A release that changes the store format does not change your store by itself. A server of the new release does not start on the old store. Its message names the commands, and nothing is changed:
 
 ```text
-magpie-server: the server did not start: the store ./traces needs an upgrade. An older release of Magpie wrote it (format version 14); this build works with format version 15. Nothing was changed. Do one of:
-  1. See what it takes:  magpie-server upgrade --check --dir ./traces
-     Then upgrade:       magpie-server upgrade --dir ./traces
-     (it keeps the old files as an old copy, so `magpie-server upgrade --undo --dir ./traces` goes back). Then start the server again.
+magpie-server: the server did not start: the store traces needs an upgrade. An older release of Magpie wrote it (format version 14); this build works with format version 15. Nothing was changed. Do one of:
+  1. See what it takes:  magpie-server upgrade --check --dir traces
+     Then upgrade:       magpie-server upgrade --dir traces
+     (it keeps the old files as an old copy, so `magpie-server upgrade --undo --dir traces` goes back). Then start the server again.
   2. Or let the server do it at its start: add --upgrade auto (no old copy is kept: no undo).
   3. Or start the release of Magpie that wrote the store: it still opens it.
 ```
@@ -76,11 +73,11 @@ Every answer of `magpie-server upgrade` has two parts. The first line on stderr 
 ### 1. Check
 
 ```sh
-magpie-server upgrade --check --dir ./traces
+magpie-server upgrade --check --dir traces
 ```
 
 ```text
-magpie-server upgrade: needs an upgrade: ./traces has format version 14, and this build works with 15 (a rebuild: 1 MB of files, 1 MB of write log with 2 records to apply). It needs 1025 MB free on the volume of the store, and 104658 MB are free: enough room. Now: stop the server on this store, then run `magpie-server upgrade --dir ./traces`. Nothing was changed.
+magpie-server upgrade: needs an upgrade: traces has format version 14, and this build works with 15 (a rebuild: 1 MB of files, 1 MB of write log with 2 records to apply). It needs 1025 MB free on the volume of the store, and 104658 MB are free: enough room. Now: stop the server on this store, then run `magpie-server upgrade --dir traces`. Nothing was changed.
 ```
 
 The check only reads. It takes no lock and makes no file, so you can run it while the old server runs.
@@ -90,11 +87,11 @@ The check only reads. It takes no lock and makes no file, so you can run it whil
 Stop the server first: the upgrade takes the writer lock of the store, and is refused while a server holds it.
 
 ```sh
-magpie-server upgrade --dir ./traces
+magpie-server upgrade --dir traces
 ```
 
 ```text
-magpie-server upgrade: upgraded: ./traces now has format version 15 (it had 14): 10 spans and 5 scores of the old files were written again and checked against them, then 2 records of the write log were applied. Now: start the server of this build. The old files are kept as the old copy (1 MB): when you are sure, free them with `magpie-server upgrade --finalize --dir ./traces`; to go back, run `magpie-server upgrade --undo --dir ./traces`. An older release of Magpie now refuses this store.
+magpie-server upgrade: upgraded: traces now has format version 15 (it had 14): 10 spans and 5 scores of the old files were written again and checked against them, then 2 records of the write log were applied. Now: start the server of this build. The old files are kept as the old copy (1 MB): when you are sure, free them with `magpie-server upgrade --finalize --dir traces`; to go back, run `magpie-server upgrade --undo --dir traces`. An older release of Magpie now refuses this store.
 ```
 
 What it does:
@@ -110,13 +107,13 @@ What it does:
 When you are sure of the new release, remove the old copy:
 
 ```sh
-magpie-server upgrade --finalize --dir ./traces
+magpie-server upgrade --finalize --dir traces
 ```
 
 To go back to the old release instead:
 
 ```sh
-magpie-server upgrade --undo --dir ./traces
+magpie-server upgrade --undo --dir traces
 ```
 
 The undo puts the old files back, byte for byte, and removes the new ones. Text that you deleted after the upgrade comes back too: delete it again. Writes that the store took after the upgrade are lost. The command counts them and refuses when there is one; `--undo --lose-writes` loses them on purpose. After a finalize there is no undo.
@@ -132,7 +129,7 @@ A killed upgrade leaves a folder `gen-<number>` in the store folder. It holds a 
 ### Let the server do it: `--upgrade auto`
 
 ```sh
-magpie-server --dir ./traces --upgrade auto
+magpie-server --dir traces --upgrade auto
 ```
 
 The server upgrades the store at its start, then serves. With `auto` **no old copy is kept**: there is no undo, and the older release refuses the store from then on. Make your own copy first (stop the old server and copy the folder). Not with `--s3`.
@@ -140,9 +137,9 @@ The server upgrades the store at its start, then serves. With `auto` **no old co
 ### Tenants
 
 ```sh
-magpie-server upgrade --check --tenants-dir ./tenants
-magpie-server upgrade --tenants-dir ./tenants
-magpie-server upgrade --finalize --tenants-dir ./tenants
+magpie-server upgrade --check --tenants-dir tenants
+magpie-server upgrade --tenants-dir tenants
+magpie-server upgrade --finalize --tenants-dir tenants
 ```
 
 - Every tenant is upgraded, one after another. A tenant that fails does not stop the others: it is in `"failed"`, the exit code is 1, and its store is as it was. Run the command again: it passes over the tenants that are done.

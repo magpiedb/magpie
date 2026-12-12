@@ -6,24 +6,38 @@ Why: a store has one writer. When many app instances send traces, this server is
 
 ## Use it in 5 minutes
 
-Build, start, send a trace and ask questions: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). How to send from an app or a framework: [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md) and the section "From an agent framework" below. Sample agent runs in the viewer in one command: `magpie-server demo` (section "Run it"; not in 0.1.0). A whole demo on a bigger sample data set: `scripts/demo.sh` (`docs/DEMO.md`). In a container: section "Docker". From the terminal, `magpie-server setup` prints the setup for the app in a folder and `magpie-server doctor` checks a running server (section "Check and set up from the terminal"). This file is the reference of every flag and route.
+Build, start, send a trace and ask questions: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). How to send from an app or a framework: [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md) and the section "From an agent framework" below. Sample agent runs in the viewer in one command: `magpie-server demo` (section "Run it"; from the next release). A whole demo on a bigger sample data set: `scripts/demo.sh` (`docs/DEMO.md`). In a container: section "Docker". From the terminal, `magpie-server setup` prints the setup for the app in a folder and `magpie-server doctor` checks a running server (section "Check and set up from the terminal"). This file is the reference of every flag and route.
 
 ## Run it
 
 ```sh
-cargo build --release -p magpie-server
-target/release/magpie-server --dir ./traces                       # one store, no keys, local connections only
-target/release/magpie-server demo                                 # sample agent runs in a store of their own, then the server on it
-target/release/magpie-server                                      # the store in the data folder of the user (below)
-target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl   # shows the key once
-target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317   # needs keys.jsonl, cert.pem and key.pem first (sections "API keys", "TLS")
-target/release/magpie-server --dir ./traces --s3 s3://my-bucket/traces                # the writer: the store is also in the bucket
-target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319   # queries from the bucket
-target/release/magpie-server backup --dir ./traces --to ./backup-1   # not in 0.1.0: a copy while the server runs (section "Backup")
-target/release/magpie-server upgrade --check --dir ./traces          # not in 0.1.0: a store of an older release (section "Upgrade a store in place")
+magpie-server --dir traces
 ```
 
-With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder of the user: `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows; the start line names it. With no home folder (`HOME` not set) `--dir` is required, and `--s3` always needs `--dir`. `magpie-server demo` takes the flags of the server: it writes 22 made-up agent runs (sessions, tool calls, a retry loop, errors, tokens, costs, scores) into `magpie/demo` (or `--dir`), prints the viewer address first, and starts the server on that store. A second run replaces the samples. A `--dir` whose store has real traces and not the samples (a span with no environment `demo`, and no sample run) is refused, and nothing is written: the made-up runs would mix with real traces and their sums. A demo store keeps the traces sent to it (and the test span of `doctor`) when the demo runs again. When the server makes the data folder `magpie` itself, it is for the user alone (mode 700): traces hold prompts. With port 4318 or 4317 in use, it listens on free ports and says so. Not with `--tenants-dir`, `--s3` or `--no-ui`.
+That is a whole server: one store in the folder `traces`, for programs on this machine only. How to get the program: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). From the sources, `cargo build --release -p magpie-server` makes `target/release/magpie-server`.
+
+For many customers, with keys, TLS and other machines (first make the files: sections "API keys" and "TLS"):
+
+```sh
+magpie-server --tenants-dir tenants \
+  --auth keys --keys-file keys.jsonl \
+  --tls-cert cert.pem --tls-key key.pem \
+  --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
+```
+
+| other commands | section |
+|---|---|
+| `magpie-server keygen`: make an API key | "API keys" |
+| `magpie-server import`: load old traces from files | "Import old traces" |
+| `magpie-server doctor`, `magpie-server setup`: check a server, set up an app | "Check and set up from the terminal" |
+| `magpie-server mask-test`: try a mask policy on a text | "Masking" |
+| `magpie-server demo` (from the next release): sample agent runs in a store of their own, then the server on it | below |
+| `magpie-server backup` (from the next release): a copy while the server runs | "Backup" |
+| `magpie-server upgrade` (from the next release): a store of an older release | "Upgrade a store in place" |
+
+The store in a bucket, and servers that read it: section "S3".
+
+With no `--dir` (from the next release), the store is `magpie/traces` in the data folder of the user: `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows; the start line names it. With no home folder (`HOME` not set) `--dir` is required, and `--s3` always needs `--dir`. `magpie-server demo` takes the flags of the server: it writes 22 made-up agent runs (sessions, tool calls, a retry loop, errors, tokens, costs, scores) into `magpie/demo` (or `--dir`), prints the viewer address first, and starts the server on that store. A second run replaces the samples. A `--dir` whose store has real traces and not the samples (a span with no environment `demo`, and no sample run) is refused, and nothing is written: the made-up runs would mix with real traces and their sums. A demo store keeps the traces sent to it (and the test span of `doctor`) when the demo runs again. When the server makes the data folder `magpie` itself, it is for the user alone (mode 700): traces hold prompts. With port 4318 or 4317 in use, it listens on free ports and says so. Not with `--tenants-dir`, `--s3` or `--no-ui`.
 
 | flag | default | meaning |
 |---|---|---|
@@ -33,19 +47,19 @@ With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder o
 | `--tenant-idle-secs` | `300` | Tenants: a store that no request used for this long is closed. |
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`, and `/api/public/otel/v1/traces` for the Langfuse SDK; `/v1/logs` keeps GenAI events only; `/v1/metrics` is answered and not stored) and the query API. An IP address and a port (a host name is not looked up). |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
-| `--metrics-addr` | (none) | Also serve `GET /metrics` (Prometheus) on this address, alone and with no key: an address that only Prometheus reaches. Not in 0.1.0 (after it). See "Metrics". |
+| `--metrics-addr` | (none) | Also serve `GET /metrics` (Prometheus) on this address, alone and with no key: an address that only Prometheus reaches. From the next release. See "Metrics". |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume: under it, new spans and scores are refused. `0`: no reserve. See "A full disk". |
 | `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
-| `--tenant-settings` | (every tenant has `--retention`) | Not in 0.1.0, it comes with the next release. With `--tenants-dir`: a JSON file with a retention per tenant, over `--retention`. Read again when it changes. See "Retention", "A retention per tenant". |
-| `--prices` | (none; next release: the table in the box) | A price table file (JSON); not in 0.1.0, it comes with the next release: over the table in the box. The cost of a model call that comes with tokens and no cost is computed from it. Read again when it changes. See "Cost". |
-| `--no-builtin-prices` | (off) | Not in 0.1.0, it comes with the next release: no price table in the box: only `--prices`, or no cost is computed. |
+| `--tenant-settings` | (every tenant has `--retention`) | From the next release. With `--tenants-dir`: a JSON file with a retention per tenant, over `--retention`. Read again when it changes. See "Retention", "A retention per tenant". |
+| `--prices` | (none; from the next release: the table in the box) | A price table file (JSON); from the next release: over the table in the box. The cost of a model call that comes with tokens and no cost is computed from it. Read again when it changes. See "Cost". |
+| `--no-builtin-prices` | (off) | From the next release. No price table in the box: only `--prices`, or no cost is computed. |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
 | `--max-body-bytes` | `67108864` | The largest request body, before and after gzip decoding: 64 MiB, the default that the OTLP spec recommends. An SDK's full batch (512 spans) of model calls of 50 KB each is about 26 MB. Larger: `413` (gRPC: `RESOURCE_EXHAUSTED`, also for a message on the wire; OTLP clients do not send it again). See "Limits". |
 | `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and IP addresses; with no keys this flag turns that check on for any address. With keys there is no check. See "Host names". |
-| `--cors-origin` | (none: no CORS header at all) | Not in 0.1.0, it comes with the next release. A web app on this origin (exact: scheme, host and port, such as `https://dashboard.example.com`) may call the HTTP API from the browser; give it again for more. Not `*`. Needs `--auth keys`. See "CORS". |
-| `--cors-allow-no-keys` | (off) | Not in 0.1.0, it comes with the next release. `--cors-origin` on a server with no keys: those origins may then only read. See "CORS". |
+| `--cors-origin` | (none: no CORS header at all) | From the next release. A web app on this origin (exact: scheme, host and port, such as `https://dashboard.example.com`) may call the HTTP API from the browser; give it again for more. Not `*`. Needs `--auth keys`. See "CORS". |
+| `--cors-allow-no-keys` | (off) | From the next release. `--cors-origin` on a server with no keys: those origins may then only read. See "CORS". |
 | `--ingest-memory-mb` | `512` | What the decodes of the writes in flight may take at once (counted from the bytes before the decode: protobuf by its schema, JSON by every value in it; not below the real decode in any shape measured). A request that alone would take more: `413 DECODE_TOO_LARGE` (gRPC `RESOURCE_EXHAUSTED`); the others wait for it. See "Limits". |
 | `--max-list-items` | `10000` | The most items of one list of a request, counted before the decode: OTLP attributes (of a span, the resource, the scope, an event, a link), events and links of a span, values of an array or a kvlist (also nested), resources, scopes; a JSON array of the query API, the words of a `words` text, the scores of one write (in OTLP/JSON only the spans of a scope are not counted). A protobuf field of one message that comes twice: `400`. More: `413 LIST_TOO_LONG` (gRPC `RESOURCE_EXHAUSTED`). The spans of a scope have their own cap. See "Limits". |
 | `--max-spans-per-request` | `100000` | OTLP: the most spans in one request. More: `413` (gRPC `RESOURCE_EXHAUSTED`), counted before the decode (protobuf and JSON). See "Limits". |
@@ -56,8 +70,8 @@ With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder o
 | `--max-mapped-bytes` | 2 x `--max-body-bytes` (128 MiB) | OTLP: the most bytes of one request's spans, each with a copy of its resource and scope. More: `413` (gRPC `RESOURCE_EXHAUSTED`), before any copy is made. See "Limits". |
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
-| `--public-url` | (none: no browser login) | Not in 0.1.0, it comes with the next release. With `--auth keys`: the MCP browser login (OAuth), so an agent connects to `<url>/mcp` by its URL alone and a person approves it once in the browser. The address the agents use: `https://...`, or `http://` only for `127.0.0.1`, `[::1]` or `localhost`; no path. See "MCP", "Log in from the browser". |
-| `--logins-file` | `mcp-logins.json` next to `--keys-file` | Not in 0.1.0, it comes with the next release. Where the MCP logins are kept (hashes only, mode 600). Only with `--public-url`. |
+| `--public-url` | (none: no browser login) | From the next release. With `--auth keys`: the MCP browser login (OAuth), so an agent connects to `<url>/mcp` by its URL alone and a person approves it once in the browser. The address the agents use: `https://...`, or `http://` only for `127.0.0.1`, `[::1]` or `localhost`; no path. See "MCP", "Log in from the browser". |
+| `--logins-file` | `mcp-logins.json` next to `--keys-file` | From the next release. Where the MCP logins are kept (hashes only, mode 600). Only with `--public-url`. |
 | `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). When the server's own certificate (the first) is not valid now, the server does not start; when it ends soon, or another certificate of the file is not valid, a warning. See "TLS". |
 | `--no-ui` | (the viewer is on) | Do not serve the read-only web viewer at `/` and `/ui/*`. See "Viewer". |
 | `--no-mcp` | (MCP is on) | Do not serve MCP at `POST /mcp` (read-only tools for AI agents). See "MCP". |
@@ -85,13 +99,26 @@ The default addresses accept local connections only. To accept traces from other
 Any OpenTelemetry SDK, with the standard environment variables:
 
 ```sh
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf   # or http/json, which the Python SDK does not have
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
-# with API keys and TLS: the key in a header (%20 is the space), and the CA that signed the server's certificate
-OTEL_EXPORTER_OTLP_ENDPOINT=https://magpie-host:4318 OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..." OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of "From an agent framework" below makes an HTTP exporter that reads the address from these variables: with it, use the `http/protobuf` line and port 4318, or no span is stored. The LangChain, LlamaIndex and OpenAI Agents setups have the HTTP address in their code.
+`http/json` works too, but the Python SDK does not have it. For gRPC:
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+export OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+```
+
+With API keys and TLS, the key goes into a header (`%20` is the space). The last line is only for a certificate that no public CA signed: the certificate of your own CA, or the test certificate itself.
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://magpie-host:4318
+export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."
+export OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem
+```
+
+The `grpc` setting works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of "From an agent framework" below makes an HTTP exporter that reads the address from these variables: with it, use `http/protobuf` and port 4318, or no span is stored. The LangChain, LlamaIndex and OpenAI Agents setups have the HTTP address in their code.
 
 An OpenTelemetry Collector, as one more exporter:
 
@@ -385,16 +412,18 @@ For each framework it finds, it prints the setup of "From an agent framework" ab
 `magpie-server import` loads traces from files into a store (ANU-32, `src/import.rs`). It is for a company that moves to Magpie and wants its old traces too.
 
 ```sh
-# Magpie's own export: span lines and score lines, in one file or in many, in any order
-curl -sN localhost:4318/v1/export -d '{}' > spans.ndjson && curl -sN localhost:4318/v1/export/scores -d '{}' > scores.ndjson
-magpie-server import --dir ./new-store --format magpie spans.ndjson scores.ndjson
-# OTLP/JSON files of the OpenTelemetry Collector's `file` exporter, into the store of one tenant, with 4 GB of memory
-magpie-server import --tenants-dir ./tenants --tenant acme --format otlp --memory-mb 4096 traces-1.json traces-2.json
-# LangSmith runs, one run per line, from a pipe
-gunzip -c runs.jsonl.gz | magpie-server import --dir ./traces --format langsmith -
-# a gzip file as it is; stop at the first bad line; the temporary files on another disk
-magpie-server import --dir ./traces --format magpie --strict --temp-dir /mnt/scratch export.ndjson.gz
+magpie-server import --dir traces --format otlp old-traces.json
 ```
+
+Give as many files as you have. The three formats:
+
+| files | command |
+|---|---|
+| OTLP/JSON of the OpenTelemetry Collector's `file` exporter | `magpie-server import --dir traces --format otlp old-traces.json` |
+| LangSmith runs, one run per line, here as gzip | `magpie-server import --dir traces --format langsmith runs.jsonl.gz` |
+| Magpie's own export: span lines and score lines, in one file or in many, in any order (section "Backup") | `magpie-server import --dir traces --format magpie spans.ndjson scores.ndjson` |
+
+Into the store of one tenant: `--tenants-dir tenants --tenant acme` in the place of `--dir traces`. From a pipe: `-` as the file.
 
 | flag | default | meaning |
 |---|---|---|
@@ -405,8 +434,8 @@ magpie-server import --dir ./traces --format magpie --strict --temp-dir /mnt/scr
 | `--temp-dir` | next to the store | Where the temporary folder `<store name>.import-tmp` goes. |
 | `--strict` | off | Stop at the first bad line. |
 | `--durability` | `none` | As for the server. `none` is right for an import: after a crash, run it again. |
-| `--prices` | (none; next release: the table in the box) | The price table of the server (`--prices` there); not in 0.1.0, it comes with the next release: over the table in the box. A span that comes with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
-| `--no-builtin-prices` | (off) | Not in 0.1.0, it comes with the next release: as the server's flag: only the `--prices` file. |
+| `--prices` | (none; from the next release: the table in the box) | The price table of the server (`--prices` there); from the next release: over the table in the box. A span that comes with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
+| `--no-builtin-prices` | (off) | From the next release. As the server's flag: only the `--prices` file. |
 | `--mask` | (none) | The mask policy of the server (`--mask` there). Old traces are then masked as live ingest masks them, before they are stored. See "Masking". |
 | `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
 
@@ -424,8 +453,26 @@ magpie-server import --dir ./traces --format magpie --strict --temp-dir /mnt/scr
 **Output.** Progress goes to stderr, one line per second: lines, bytes and spans read (pass 1), then spans written and the time up to which every span is written (pass 2). At the end one line of JSON goes to stdout, its keys in alphabetical order:
 
 ```json
-{"bytes": 1228119427, "commits": 25, "files": 1, "firstProblems": [], "format": "magpie", "from": 1790899266272, "lines": 809982, "refused": 0, "replacedCharacters": 0,
- "runs": 10, "scores": 0, "seconds": ..., "skippedLines": 0, "spans": 809982, "spansInStore": 809982, "tempBytes": 1283198203, "to": 1793491199889, "tracesInStore": 90000}
+{
+  "bytes": 1228119427,
+  "commits": 25,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790899266272,
+  "lines": 809982,
+  "refused": 0,
+  "replacedCharacters": 0,
+  "runs": 10,
+  "scores": 0,
+  "seconds": ...,
+  "skippedLines": 0,
+  "spans": 809982,
+  "spansInStore": 809982,
+  "tempBytes": 1283198203,
+  "to": 1793491199889,
+  "tracesInStore": 90000
+}
 ```
 
 (The numbers of the import in `results/import-small.json`, a run made before the key `replacedCharacters`, which is always 0 for `magpie` lines.) A bad line is `{"file": "export.ndjson", "line": 17, "reason": "not JSON: ..."}` in `firstProblems`. `skippedLines`: lines that gave nothing. `refused`: spans and scores refused inside lines that were read. `replacedCharacters`: in `otlp` lines, halves of UTF-16 surrogate pairs (a text cut inside an emoji), stored as U+FFFD, as live ingest does. `from`, `to`: the earliest and the latest start time (ms) of the spans written. `runs`: temporary files. `tempBytes`: the most bytes the temporary folder held. `seconds`: how long the import took. Exit code 0: done (also with skipped lines; they are in the JSON). 1: an error, or no line could be imported (then check `--format`). 2: wrong flags. 130: stopped by SIGINT or SIGTERM.
@@ -484,14 +531,17 @@ Why LangSmith and not Langfuse, Phoenix, Opik, Helicone or MLflow: it is the one
 
 ## Backup
 
-Not in 0.1.0, it comes with the next release. `magpie-server backup` copies a store into a new folder while a server runs on it and takes writes, or while none runs (ANU-114, `src/backup.rs`; the copy itself is `magpiedb::backup`, `crates/core/src/backup.rs`; D: D425 to D431 in `docs/PLAN.md`).
+From the next release. `magpie-server backup` copies a store into a new folder while a server runs on it and takes writes, or while none runs (ANU-114, `src/backup.rs`; the copy itself is `magpiedb::backup`, `crates/core/src/backup.rs`; D: D425 to D431 in `docs/PLAN.md`).
 
 ```sh
-magpie-server backup --dir ./traces --to ./backup-1                          # one store
-magpie-server backup --dir ./traces --to "./backups/$(date -u +%Y-%m-%dT%H%M%SZ)"   # a new folder for each run
-magpie-server backup --tenants-dir ./tenants --to ./tenants-backup           # every tenant: tenants-backup/<tenant>
-magpie-server backup --tenants-dir ./tenants --tenant acme --to ./acme-1     # one tenant
-magpie-server --dir ./backup-1                                               # restore: the copy is a store
+magpie-server backup --dir traces --to backup-1
+```
+
+The copy is a store: to restore, start a server on it (`magpie-server --dir backup-1`). For a job that runs every night, put the date in the name: `--to "backups/$(date +%F)"`. With tenants, copy all of them (into `tenants-backup/<tenant>`) or one:
+
+```sh
+magpie-server backup --tenants-dir tenants --to tenants-backup
+magpie-server backup --tenants-dir tenants --tenant acme --to acme-backup
 ```
 
 | flag | default | meaning |
@@ -517,16 +567,27 @@ magpie-server --dir ./backup-1                                               # r
 
 ## Upgrade a store in place
 
-Not in 0.1.0, it comes with the next release. `magpie-server upgrade` moves a store that an older release wrote (an older file format) to the format of this build, in its folder, with no export and import (ANU-118, `src/upgrade.rs`; the work itself is `magpiedb::upgrade`, `crates/core/src/store/upgrade.rs`). The next release reads the format of 0.1.0 (14), so it has nothing to upgrade yet: the command does its work at the first release that changes the format. It was tested with a test format (15) on stores made by the code of release 0.1.0 (`tests/upgrade.rs`). The guide for an operator: `docs-site/operations/durability-upgrades.mdx`.
+From the next release. `magpie-server upgrade` moves a store that an older release wrote (an older file format) to the format of this build, in its folder, with no export and import (ANU-118, `src/upgrade.rs`; the work itself is `magpiedb::upgrade`, `crates/core/src/store/upgrade.rs`). The next release reads the format of 0.1.0 (14), so it has nothing to upgrade yet: the command does its work at the first release that changes the format. It was tested with a test format (15) on stores made by the code of release 0.1.0 (`tests/upgrade.rs`). The guide for an operator: `docs-site/operations/durability-upgrades.mdx`.
+
+First see what it takes. This only reads, also while a server runs:
 
 ```sh
-magpie-server upgrade --check --dir ./traces            # what it takes; only reads, also while a server runs
-magpie-server upgrade --dir ./traces                    # the upgrade (stop the server first); the old files stay as the old copy
-magpie-server upgrade --finalize --dir ./traces         # remove the old copy, when you are sure
-magpie-server upgrade --undo --dir ./traces             # or go back to the old copy
-magpie-server upgrade --tenants-dir ./tenants           # every tenant, one after another
-magpie-server --dir ./traces --upgrade auto             # or: the server upgrades at its start (no old copy, no undo)
+magpie-server upgrade --check --dir traces
 ```
+
+Then stop the server and upgrade. The old files stay as the old copy:
+
+```sh
+magpie-server upgrade --dir traces
+```
+
+Start the server. When you are sure, remove the old copy with `--finalize`. To go back to it, use `--undo`:
+
+```sh
+magpie-server upgrade --finalize --dir traces
+```
+
+For every tenant, one after another: `--tenants-dir tenants` in the place of `--dir traces`. Or let the server upgrade at its start, with no old copy and no undo: `magpie-server --dir traces --upgrade auto`.
 
 | flag | default | meaning |
 |---|---|---|
@@ -553,15 +614,15 @@ magpie-server --dir ./traces --upgrade auto             # or: the server upgrade
 
 All bodies are JSON. They are the magpiedb types in their JSON shape, the same as in the Node package (the types are in `index.d.ts` of the npm package `magpiedb`, here `bindings/node/index.d.ts`): field names are the Rust names in camelCase, and `null` is the same as a missing field. Unknown fields are refused, so a typo is a `400` with its place (line and column) and the names the field takes, not a filter that matches everything. `testdata/query-examples.json` has examples with their answers. An error is `{"error": "message"}` with `400` (bad request), `401` or `403` (API keys, see there), `404` or `500`. Two have no body: a `405` (wrong method) and a `404` for a path that is not a route. An empty body is `{}`.
 
-Not in 0.1.0, it comes with the next release: what a person types is taken too (ANU-100, `src/input.rs`; the library takes the full shape only). A body is first read as it is; only when that fails is it read again with: `q`, a text in the search syntax of the web viewer (`refund model:gpt-x user:u1 is:error`, the same meaning as `web/viewer/src/lib/search.ts`; on `/v1/search`, `/v1/count`, `/v1/aggregate`, `/v1/export` every part holds on one span, on `/v1/traces/find` as in the viewer; added to `filter` with `and`); a time in `from` and `to` as a text (`"now"`, `"15m"`, `"1h"`, `"7d"`, `"2w"`, `"1h ago"`, `"2026-12-10"`, `"2026-12-10T09:30:00Z"`, `"2026-12-10T15:00:00+05:30"`; no offset is UTC); `"text": "refund"` for `{"words": "refund"}` (also `errorText`); and a condition of the filter at the top of the body (`{"text": "refund", "from": "1h"}`; on `/v1/traces/find` a condition of one span becomes an `anySpan`). A `400` of a body that cannot be read ends with an example body of the route. `GET /v1/traces` answers `405` with a message that points to `POST /v1/traces/find` (with no keys; with keys the `405` of `auth.rs` has no body). `magpie-server query '<search>'` sends `q` to a running server and prints one line per trace.
+From the next release: what a person types is taken too (ANU-100, `src/input.rs`; the library takes the full shape only). A body is first read as it is; only when that fails is it read again with: `q`, a text in the search syntax of the web viewer (`refund model:gpt-x user:u1 is:error`, the same meaning as `web/viewer/src/lib/search.ts`; on `/v1/search`, `/v1/count`, `/v1/aggregate`, `/v1/export` every part holds on one span, on `/v1/traces/find` as in the viewer; added to `filter` with `and`); a time in `from` and `to` as a text (`"now"`, `"15m"`, `"1h"`, `"7d"`, `"2w"`, `"1h ago"`, `"2026-12-10"`, `"2026-12-10T09:30:00Z"`, `"2026-12-10T15:00:00+05:30"`; no offset is UTC); `"text": "refund"` for `{"words": "refund"}` (also `errorText`); and a condition of the filter at the top of the body (`{"text": "refund", "from": "1h"}`; on `/v1/traces/find` a condition of one span becomes an `anySpan`). A `400` of a body that cannot be read ends with an example body of the route. `GET /v1/traces` answers `405` with a message that points to `POST /v1/traces/find` (with no keys; with keys the `405` of `auth.rs` has no body). `magpie-server query '<search>'` sends `q` to a running server and prints one line per trace.
 
-Not in 0.1.0, it comes with the next release: answers add, next to the raw numbers, `startedAtIso`, `endedAtIso` (UTC, with ms) and `costUsd`, `inputCostUsd`, `outputCostUsd` (US dollars, left out when 0) in the lists (`traces`, `spans`, `sessions`, the `session` of `GET /v1/sessions/:id`) and in the spans of `GET /v1/traces/:id` and `/v1/traces/:id/spans/:spanId`. The raw fields stay as they were.
+From the next release: answers add, next to the raw numbers, `startedAtIso`, `endedAtIso` (UTC, with ms) and `costUsd`, `inputCostUsd`, `outputCostUsd` (US dollars, left out when 0) in the lists (`traces`, `spans`, `sessions`, the `session` of `GET /v1/sessions/:id`) and in the spans of `GET /v1/traces/:id` and `/v1/traces/:id/spans/:spanId`. The raw fields stay as they were.
 
 An error never quotes the request (D262): not a value, a name, a key of an attribute, a text of a filter, a header. The text of a client can be private (a prompt, an email), and an answer also goes to logs and proxies. So a `400` gives a fixed reason, the line and column (or the number of the score or span) and what was expected, and for what it cut out the first 16 hex characters of its SHA-256 and its length: `bad request body: a value of the wrong type, expected u64 at line 1 column 30 (detail sha256=3a8eebab395d1728, 61 bytes)`. A score that breaks a rule (a boolean of 2) gets the rule only, with no number. The hash can confirm a guess of the text; it cannot give the text back. A refused OTLP span is named by its number in the request (`span 0: traceId must be 16 bytes ...`), not by its name. The rule fails closed (D267): a message of the engine is shown only in a shape the server knows (`src/redact.rs`), with the value cut out (`invalid query: text has no searchable words (detail sha256=…)`); a message it does not know is `refused (a reason that is not shown)` with its hash. A number of the request is a value too (`{"attributes": 987654321012345}` came back before). The gRPC port refuses an unknown `grpc-encoding` itself (`UNIMPLEMENTED`), without quoting it. The same rule holds for the problems of an `import` (its report and its stderr), also with `--mask`. The library (Node, Python, Rust) keeps the full messages: there the caller has the data.
 
 The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`) need `Content-Type: application/json`, also with an empty body: else `415`. With curl: `-H 'content-type: application/json'` (`-d` alone sends a form type). A request from a page of another site is refused (`403`, `CROSS_SITE`; D260): every request but `GET`, `HEAD` and `OPTIONS` must have `Sec-Fetch-Site: same-origin` (or `none`) when it has that header, else an `Origin` with the request's own host (`Host`) when it has that header. Browsers send these headers and a page cannot change them; curl, the OpenTelemetry SDKs and other programs send neither, and pass. Why: with no keys, a page of any site that a person on this machine opens could send a POST to `127.0.0.1:4318/v1/traces/delete` (seen: `200`, before this rule). With keys, the key is not sent by a browser by itself, but the rule holds the same. The rule is the one of Go's `http.CrossOriginProtection`. The gRPC port has the same rule (the host is `:authority` there), and it reads a request only with the content type `application/grpc` (also `+proto`): else HTTP `415`. A page can send `text/plain` with any bytes and no preflight; before this rule such a request wrote a span through the gRPC port (D265). A proxy that changes `Host` breaks it only for browsers that send no `Sec-Fetch-Site` (before 2023). With `--cors-origin`, a page of an origin it names passes too (section "CORS").
 
-Not in 0.1.0, it comes with the next release: `GET /v1/openapi.json` serves an OpenAPI 3.1 document of every route of the HTTP port (`crates/server/openapi.json`, the same file; D418, D419): the bodies, the answers, the errors, the right each route needs (`x-magpie-right`), the cursors and the limits. With keys it needs the `read` right, as `GET /v1/version`. Make types for a TypeScript app with `npx openapi-typescript@7.13.0 http://127.0.0.1:4318/v1/openapi.json -o magpie.d.ts` (with keys, download it first with the key, then run the tool on the file). The document describes the answers as open (a client must take a new field), the bodies as closed (an unknown field is a `400`). Tests keep it true: every route of the code is in it and the other way round (`src/openapi.rs`), every example of `testdata/query-examples.json` fits its body schema when the server takes it and does not fit when the server refuses its shape, and real answers of a test server fit their schemas with no field left out (`tests/openapi.rs`).
+From the next release: `GET /v1/openapi.json` serves an OpenAPI 3.1 document of every route of the HTTP port (`crates/server/openapi.json`, the same file; D418, D419): the bodies, the answers, the errors, the right each route needs (`x-magpie-right`), the cursors and the limits. With keys it needs the `read` right, as `GET /v1/version`. Make types for a TypeScript app with `npx openapi-typescript@7.13.0 http://127.0.0.1:4318/v1/openapi.json -o magpie.d.ts` (with keys, download it first with the key, then run the tool on the file). The document describes the answers as open (a client must take a new field), the bodies as closed (an unknown field is a `400`). Tests keep it true: every route of the code is in it and the other way round (`src/openapi.rs`), every example of `testdata/query-examples.json` fits its body schema when the server takes it and does not fit when the server refuses its shape, and real answers of a test server fit their schemas with no field left out (`tests/openapi.rs`).
 
 | request | body | response |
 |---|---|---|
@@ -569,7 +630,7 @@ Not in 0.1.0, it comes with the next release: `GET /v1/openapi.json` serves an O
 | `POST /v1/count` | `{filter}` | `{"count": n}` |
 | `POST /v1/traces/find` | `{filter: traceFilter, root: filter, anySpan: [filter], anyScore: [scoreFilter], steps: [step], sort, limit, cursor, previewChars}` | `{"count": n, "traces": [trace], "nextCursor": c}` (`count`: all matches, not only the returned ones) |
 | `POST /v1/traces/stats` | `{"query": {filter, root, anySpan, anyScore}, "bars": 49}` | `{"count", "scanned", "complete", "failed", "ended", "durationP50Ms", "durationP95Ms", "inputTokens", "outputTokens", "costNanos", "bucketMs", "from", "to", "buckets": [{at, count, failed, inputTokens, outputTokens, costNanos}]}`: the numbers of the viewer's summary strip for the traces of a trace query; see below |
-| `POST /v1/traces/diff` | `{a, b, maxSteps, previewChars, thresholds}` | `{"firstDifference", "counts", "a", "b", "alignment", "thresholds"}`: two runs lined up step by step, and the first step where they differ (not in 0.1.0); see below |
+| `POST /v1/traces/diff` | `{a, b, maxSteps, previewChars, thresholds}` | `{"firstDifference", "counts", "a", "b", "alignment", "thresholds"}`: two runs lined up step by step, and the first step where they differ (from the next release); see below |
 | `POST /v1/aggregate` | `{filter, groupBy, thenBy, metrics, percentiles, sort, limit}` | `{"rows": [{key, key2, count, sums, percentiles}]}` |
 | `GET /v1/traces/:id` | | `{"spans": [span]}`, or `404` when the trace has no spans |
 | `GET /v1/traces/:id/scores` | | `{"scores": [score]}` |
@@ -587,7 +648,7 @@ Not in 0.1.0, it comes with the next release: `GET /v1/openapi.json` serves an O
 | `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
 | `GET /v1/version` | | `{"name": "magpie-server", "version": "0.1.0", "storeFormat": 14, "genaiMapping": 3}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
-| `GET /v1/openapi.json` | | The OpenAPI 3.1 document of the HTTP API (see above). With keys it needs the `read` right. Not in 0.1.0, it comes with the next release |
+| `GET /v1/openapi.json` | | The OpenAPI 3.1 document of the HTTP API (see above). With keys it needs the `read` right. From the next release |
 | `GET /healthz` | | `200` `ok` while the server takes writes. `503` with one line of text while it refuses them: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` (section "A full disk"). Queries can still answer then. A server that is read-only by its flags says `ok`. |
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`, and the tree fields `and`, `or`, `not`.
@@ -599,7 +660,7 @@ Not in 0.1.0, it comes with the next release: `GET /v1/openapi.json` serves an O
   - Ranges of the totals of the trace: `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `totalTokens`, `costNanos`, `durationMs`, each `{"min": a, "max": b}` (`a <= value <= b`; each end may be left out). One dollar is `{"costNanos": {"min": 1000000000}}`. The duration is the end of the latest span minus the start of the earliest; a trace with no ended span has none and is in no duration range, so `{"durationMs": {}}` is the traces that have ended a span.
   - `root: filter`: the root span of the trace (`rootSpanId`: the earliest span with no parent, or the earliest span when every span has a parent) meets the filter. `anySpan: [filter]`: for each entry, some span of the trace meets it. `anyScore: [scoreFilter]`: for each entry, some score of the trace meets it. `rootOnly` in `anySpan` asks for some span with no parent; `root` asks for the one root.
   - `root`, `anySpan` and `anyScore` next to `filter` in the request mean the same; they are for the request with no `or` and no `not`. Traces that failed or cost a dollar and have no tool call: `{"filter": {"or": [{"hasError": true}, {"costNanos": {"min": 1000000000}}], "not": {"anySpan": [{"kind": "tool_call"}]}}}`.
-  - `steps: [step]` (step search, ANU-109; not in 0.1.0, it comes with the next release): only next to `filter` in the request, never in a `traceFilter`. Spans of the trace meet the steps in order, in the tree, a number of times, or a step never came. A step: `span` (a `filter`, default any span), `as` (its name), the relations `after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf` (each the `as` of a step above it), `same` (`name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`: a value, the same as in each named step's span), `count` (`{"min": a, "max": b}`: how many different spans meet the step) and `none: true` (no span meets it). A step with no relation starts at or after the last step above it that has no `count` and no `none`; two such steps never take one span. Each `trace` then has `stepSpans`: for each step the span ids of the earliest match (a `count` step: the spans it counted, by start; a `none` step: none). At most 16 steps. Over 50,000 traces to check, 200,000 spans that meet the steps, 200,000 spans whose parent a tree relation reads, or 20,000,000 units of work: `400` with the bound and how to narrow the query. Failed tool calls with no retry of the same tool: `{"steps": [{"as": "fail", "span": {"kind": "tool_call", "hasError": true}}, {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true}]}`. The guide: `docs-site/queries/steps.mdx`.
+  - `steps: [step]` (step search, ANU-109; from the next release): only next to `filter` in the request, never in a `traceFilter`. Spans of the trace meet the steps in order, in the tree, a number of times, or a step never came. A step: `span` (a `filter`, default any span), `as` (its name), the relations `after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf` (each the `as` of a step above it), `same` (`name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`: a value, the same as in each named step's span), `count` (`{"min": a, "max": b}`: how many different spans meet the step) and `none: true` (no span meets it). A step with no relation starts at or after the last step above it that has no `count` and no `none`; two such steps never take one span. Each `trace` then has `stepSpans`: for each step the span ids of the earliest match (a `count` step: the spans it counted, by start; a `none` step: none). At most 16 steps. Over 50,000 traces to check, 200,000 spans that meet the steps, 200,000 spans whose parent a tree relation reads, or 20,000,000 units of work: `400` with the bound and how to narrow the query. Failed tool calls with no retry of the same tool: `{"steps": [{"as": "fail", "span": {"kind": "tool_call", "hasError": true}}, {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true}]}`. The guide: `docs-site/queries/steps.mdx`.
   - Cost: `traceId`, `userId`, `sessionId`, `name`, `hasError`, `from`, `to`, `tag`, `service`, `environment`, `root` with only a `name`, and an `anySpan` entry with only `kind`, `model`, `name`, `tag`, `service` or `environment` (or `kind` with `model`, `name` or `hasError: true`, or an `or` of such entries) are one index lookup each. A range of a total and a `not` read one column of the trace summaries. Any other `anySpan` or `root` and every `anyScore` first finds the matching spans or scores, then their traces. `and`, `or` and `not` cost what their parts cost.
 - `scoreFilter`: `name` (required), `min`, `max`, `label`, `source`.
 - `sort`: `"newest"` (default) or `"oldest"`. Ties: `spanId`, then `traceId` (spans); `traceId` (traces). `limit`: default 50, at most 10000. `limit: 0` with `/v1/traces/find` returns only the count.
@@ -615,10 +676,10 @@ Not in 0.1.0, it comes with the next release: `GET /v1/openapi.json` serves an O
   - `sort` and `limit` with `thenBy` are about the series, not single rows. A series is one value of `thenBy` over all buckets. The series are put in order by their count, sum or percentile over all matching spans (no `sort`: by key), the first `limit` series are kept, and every bucket of a kept series is returned. The 10 users with the highest cost in the whole time range, each with all its days: `{"groupBy": {"time": {"bucketMs": 86400000}}, "thenBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 10}`.
   - `key`: the value (`"gpt-4o"`; for an attribute also a number, `true` or `false`), the bucket start (`1764000000000`), or `null` (groupBy `"all"`, or spans with no value). Rows by key: `null`, then text, then `true` and `false`, then numbers. `key2` is in the row only with `thenBy`.
   - Cost: with no percentiles, a filter on `kind`, `model` and time only (also as a tree of `and`, `or`, `not`) reads the saved sums, one row per hour, kind and model, and the spans only for the parts of the time range that are not whole hours. The groups that the saved sums can give: `"all"`, kind, model, buckets of whole hours, and buckets of whole hours with `thenBy` kind or model. Every other query visits every matching span: another field, a tag, an attribute, a bucket that is not whole hours, any percentile. A group by attribute also reads, in each part of the store, the list of spans of every value of the path: a path with very many values is slow.
-- `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`; with `steps` in the request also `stepSpans` (not in 0.1.0).
+- `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`; with `steps` in the request also `stepSpans` (from the next release).
 - `session`: `sessionId`, `userId`, `startedAt`, `endedAt`, `traceCount`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`, `firstTraceId`, `lastTraceId`, `firstInput`, `lastOutput`. A trace's session is the `sessionId` of its root span, or else of its earliest span that has one. Sums are over the session's traces; `startedAt` is its first trace's start; `userId` is of its earliest trace that has one. `firstInput`: the first 200 characters of the input of the first trace (earliest start, ties by `traceId`); `lastOutput`: the same of the output of the last trace (latest start, ties by `traceId` ascending); both by the rule of `previewChars` for traces. Session `filter`: `userId`, `from`, `to` (ms, `from <= session start < to`). `limit: 0` returns only the count.
-- `POST /v1/traces/stats` (D-ui-4; the viewer's summary strip): `query` has the conditions of `/v1/traces/find` (its `limit`, `cursor`, `sort` and `previewChars` are not used). The numbers are of the newest `scanned` matching traces, at most 100,000; `complete` is `true` when every match was read, and only then `count` is the number of matching traces (else `null`: counting the rest would be the work the cap avoids, D-ui-9). The numbers: `failed` (traces with a failed span), `ended` (traces with an end), `durationP50Ms` and `durationP95Ms` (end minus start of the trace, nearest rank over the ended traces; `null` when none ended), and the sums `inputTokens`, `outputTokens`, `costNanos`. `buckets`: trace starts per bucket of `bucketMs` (the smallest of 1 s, 5 s, 15 s, 30 s, 1, 2, 5, 10, 15, 30 min, 1, 2, 3, 6, 12 h, 1, 2, 7, 14, 30, 90 days, or whole years, whose buckets, aligned to the Unix epoch, are at most `bars`, 2 to 200, default 48), every bucket from the one of `from` to the one of `to - 1` with the empty ones, oldest first; each has `count`, `failed` and (not in 0.1.0) the sums `inputTokens`, `outputTokens` and `costNanos` of its traces. A read trace is in exactly one bucket, so the buckets add up to `scanned`, `failed`, the tokens and the cost (only with a `from` and no `to` can a trace start after now, in no bucket). The window: the query's `filter.from` and `filter.to`; with a `from` and no `to`, `to` is now (the server's clock); with neither, the oldest to the newest read trace. It reads the traces newest first, in time windows that double from one minute back from the newest trace of the store (or from the query's `to` when that is earlier), and in each window it gives every span condition the window's start as its lowest start (no answer changes): the engine's joins and counts cover only the windows read. With more matches than the cap, that is the time from the newest trace back to at most twice the time that holds the newest 100,000 matches, whatever the server's clock; older matches cost nothing (D-ui-9).
-- `POST /v1/traces/diff` (ANU-110, D482 to D488; not in 0.1.0, it comes with the next release): "it worked yesterday, it fails today, why?" in one call. `a` and `b` are two trace ids (the run that worked, the run that failed). The answer: `a` and `b`, each run with its totals (`spanCount`, `stepCount`, `truncated`, `durationMs`, `errors`, `inputTokens`, `outputTokens`, `cost`) and its `steps` in tree order (a parent before its children, siblings by start, then by end, kind, name and tool); `alignment`, every step of both runs once: a pair (`a` and `b`: indexes into the two `steps`), or a step only in A or only in B (`change`: `same`, `changed`, `onlyA`, `onlyB`; `differs`: what differs; `sameExceptIds`: texts that differ only in ids and times; `durationRatio`, `tokenRatio`, `costRatio`: B over A); `counts` of each kind of row; `firstDifference` (`row`, `a`, `b`, `change`, `differs`, `at`: `start` or `end`, `summary`: the reason in words), `null` when the runs do the same steps; `sameInput`; and the `thresholds` used. A step has `index`, `spanId`, `parentSpanId`, `depth`, `name`, `kind`, `tool` (the attribute `gen_ai.tool.name`), `model`, `startedAt`, `offsetMs` (from the run's first start), `endedAt`, `durationMs`, `hasError`, `errorPreview`, the tokens, `cost`, and the first `previewChars` characters of its input and output (`inputPreview`, `inputChars`: the length of the whole text, `inputCut`: the preview is shorter; `outputPreview`, `outputChars`, `outputCut`; `errorPreview`, `errorCut`). The rules are at the top of `crates/core/src/diff.rs` and on the docs page `docs-site/queries/diff.mdx`:
+- `POST /v1/traces/stats` (D-ui-4; the viewer's summary strip): `query` has the conditions of `/v1/traces/find` (its `limit`, `cursor`, `sort` and `previewChars` are not used). The numbers are of the newest `scanned` matching traces, at most 100,000; `complete` is `true` when every match was read, and only then `count` is the number of matching traces (else `null`: counting the rest would be the work the cap avoids, D-ui-9). The numbers: `failed` (traces with a failed span), `ended` (traces with an end), `durationP50Ms` and `durationP95Ms` (end minus start of the trace, nearest rank over the ended traces; `null` when none ended), and the sums `inputTokens`, `outputTokens`, `costNanos`. `buckets`: trace starts per bucket of `bucketMs` (the smallest of 1 s, 5 s, 15 s, 30 s, 1, 2, 5, 10, 15, 30 min, 1, 2, 3, 6, 12 h, 1, 2, 7, 14, 30, 90 days, or whole years, whose buckets, aligned to the Unix epoch, are at most `bars`, 2 to 200, default 48), every bucket from the one of `from` to the one of `to - 1` with the empty ones, oldest first; each has `count`, `failed` and (from the next release) the sums `inputTokens`, `outputTokens` and `costNanos` of its traces. A read trace is in exactly one bucket, so the buckets add up to `scanned`, `failed`, the tokens and the cost (only with a `from` and no `to` can a trace start after now, in no bucket). The window: the query's `filter.from` and `filter.to`; with a `from` and no `to`, `to` is now (the server's clock); with neither, the oldest to the newest read trace. It reads the traces newest first, in time windows that double from one minute back from the newest trace of the store (or from the query's `to` when that is earlier), and in each window it gives every span condition the window's start as its lowest start (no answer changes): the engine's joins and counts cover only the windows read. With more matches than the cap, that is the time from the newest trace back to at most twice the time that holds the newest 100,000 matches, whatever the server's clock; older matches cost nothing (D-ui-9).
+- `POST /v1/traces/diff` (ANU-110, D482 to D488; from the next release): "it worked yesterday, it fails today, why?" in one call. `a` and `b` are two trace ids (the run that worked, the run that failed). The answer: `a` and `b`, each run with its totals (`spanCount`, `stepCount`, `truncated`, `durationMs`, `errors`, `inputTokens`, `outputTokens`, `cost`) and its `steps` in tree order (a parent before its children, siblings by start, then by end, kind, name and tool); `alignment`, every step of both runs once: a pair (`a` and `b`: indexes into the two `steps`), or a step only in A or only in B (`change`: `same`, `changed`, `onlyA`, `onlyB`; `differs`: what differs; `sameExceptIds`: texts that differ only in ids and times; `durationRatio`, `tokenRatio`, `costRatio`: B over A); `counts` of each kind of row; `firstDifference` (`row`, `a`, `b`, `change`, `differs`, `at`: `start` or `end`, `summary`: the reason in words), `null` when the runs do the same steps; `sameInput`; and the `thresholds` used. A step has `index`, `spanId`, `parentSpanId`, `depth`, `name`, `kind`, `tool` (the attribute `gen_ai.tool.name`), `model`, `startedAt`, `offsetMs` (from the run's first start), `endedAt`, `durationMs`, `hasError`, `errorPreview`, the tokens, `cost`, and the first `previewChars` characters of its input and output (`inputPreview`, `inputChars`: the length of the whole text, `inputCut`: the preview is shorter; `outputPreview`, `outputChars`, `outputCut`; `errorPreview`, `errorCut`). The rules are at the top of `crates/core/src/diff.rs` and on the docs page `docs-site/queries/diff.mdx`:
   - Steps are lined up level by level, as a diff tool lines up lines: the top steps of both runs, then the children of each pair. First the most pairs with the same kind, name and tool; of those, the pairs most alike (failed or not, input, output, model). Between two such pairs, steps of the same kind are paired too, so another tool at step 3 is one changed pair. When each run has one top step, the two are a pair. A step with no pair, and every step inside it, is only in A or only in B.
   - Siblings that ran in parallel can start in another order in each run (times are whole milliseconds, span ids are random), so their order does not decide their pairs: first the same call (one kind, name, tool and input, ids and times aside; not empty) is found wherever it is among its siblings, when both runs made it the same number of times (else the passes above pair those calls in order: in a loop of one call with one call changed, the changed call is one changed pair), the exact input and the same result first. In the passes above such a step is equal only to its partner, so it keeps the order around it (a step before it in A is not paired with a step after it in B); a pair of the same call that crossed another pair is kept, also when one run made it more often (two calls in parallel in another order in B, and B made one of them again later: the later call is the step only in B). Last, a step left only in A and one left only in B with one kind, name and tool (else one kind) are a pair when no other pair ran between them (steps that started in one millisecond have no order). Another tool, another input, a failure or a step of one run only still shows. The order of two such steps is not compared (D487).
   - A name is compared without its model and tool names (`chat gpt-4o` and `chat gpt-5` have one name; their `model` differs). Texts (input, output, error) are compared whole, by a 64-bit hash, and again with ids and times taken out (a UUID, an ISO date or time, a run of 10 or more digits, a run of 16 or more letters and digits with a digit in it): texts that differ only there are in `sameExceptIds`, not a difference. Such a pair can still hide the cause: a changed date, a long number (`balance_cents` 1000000000 and 9999999999) or another hash of 16 characters or more is taken out too. When no other cause shows, look at the pairs with `sameExceptIds`.
@@ -649,7 +710,11 @@ Not in 0.1.0, it comes with the next release: `GET /v1/openapi.json` serves an O
 Example:
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpan": [{"text": {"words": "refund"}}], "limit": 10}'
+curl http://127.0.0.1:4318/v1/traces/find -d '{
+  "filter": {"hasError": true},
+  "anySpan": [{"text": {"words": "refund"}}],
+  "limit": 10
+}'
 ```
 
 ## Viewer
@@ -657,7 +722,7 @@ curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpa
 `http://127.0.0.1:4318/` (the HTTP port, also with TLS): a read-only web viewer for a first look and for demos (D-ui-1; before: ANU-83, D230). It is not a dashboard product: no saved views, no edits. `--no-ui` turns it off. The screens are those of the Paper file "Magpie" (trace list and trace detail, light and dark).
 
 - **Traces**: the count of the search and of the time range, a live switch (it checks for new traces every 5 s), the search box, the chips (time range: any time, 15 minutes to 30 days, or from ... to; `+ Filter`: model, kind, service, environment, user, session, trace name, tag, trace id, failed only), the summary strip (failed traces, typical time, the slow 1 in 20, tokens, cost, and the bars of traces per time bucket with their failed part, all from `POST /v1/traces/stats`), and the table: newest first, 50 at a time with "Load 50 more", each trace with its start, its name, the first line of its input or output with the first match marked yellow, its models, tokens, cost and duration (the bar is full at the slow 1 in 20). Next to the count in the box: the time from the request to the answer, measured in the browser (it includes the network). While a new search runs, the rows and numbers of the previous one stay dimmed under "Searching…", never under the new words. `/` puts the cursor in the box.
-- **The search box** (after 0.1.0, the list follows it as you type, after a pause of 0.3 s; Enter searches at once, and in 0.1.0 only Enter searches): `refund policy` (every word, in one span; after 0.1.0, the last word, when it ends in 3 or more letters or digits, is also the start of a word, `polic` finds `policy`, while in 0.1.0 each word is whole, so type `polic*`; `"refund"` for the whole word only), `"refund policy"` (a phrase), `refu*` (a prefix), `*fund*` (a piece of a word, as `LIKE '%fund%'`), `model:gpt-4o` (also kind, service, env, user, session, name, tag, trace; a value with spaces in quotes), `is:error`; `AND` is allowed and skipped (D-ui-5). Which traces match is the engine's answer; the yellow marks are placed by the browser in the text it shows.
+- **The search box** (from the next release, the list follows it as you type, after a pause of 0.3 s; Enter searches at once, and in 0.1.0 only Enter searches): `refund policy` (every word, in one span; from the next release, the last word, when it ends in 3 or more letters or digits, is also the start of a word, `polic` finds `policy`, while in 0.1.0 each word is whole, so type `polic*`; `"refund"` for the whole word only), `"refund policy"` (a phrase), `refu*` (a prefix), `*fund*` (a piece of a word, as `LIKE '%fund%'`), `model:gpt-4o` (also kind, service, env, user, session, name, tag, trace; a value with spaces in quotes), `is:error`; `AND` is allowed and skipped (D-ui-5). Which traces match is the engine's answer; the yellow marks are placed by the browser in the text it shows.
 - **A trace**: its name and id, start, duration, spans, failed spans, tokens, cost, first token, user and session, the scores of the trace; the span tree with a bar per span on the trace's time axis (first 2,000 spans; a button loads more; arrow keys move the selection), the hits of the search per span; and the selected span: model, duration, tokens, cost, "Copy JSON", "Open in new tab", and the tabs Messages (the input as messages by role, the answer, the error), Raw (the span as JSON), Attributes (every field, every attribute), Events and Scores when it has them. The box "Find in this span" marks every hit and goes to the next and the previous (Enter, Shift+Enter). A text of more than 1,400 characters is folded ("Show all N words").
 - **Sessions**: newest first, by user and time; a session shows its totals, scores and traces.
 - **The store** (top right): traces, spans and bytes on disk, from `GET /v1/storage`, every 15 s.
@@ -684,18 +749,29 @@ Limits: one span page of the tree is 2,000 spans; a session page draws its first
 
 `magpie-server mcp configure` writes the MCP server into the user config of each agent it finds (`--client claude-code|codex|cursor` for one; `--key-env NAME` names the variable of a read key, which is never written; `--tenant`, `--url`, `--name`, `--print`): `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`, `mcpServers.magpie` with `"type": "http"` and `"Authorization": "Bearer ${NAME}"`), `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`, the table below) and `~/.cursor/mcp.json` (`${env:NAME}`). Only that entry changes; a file that cannot be read is not changed (the formats were read in each agent's docs on 2026-12-10; not run against a real Claude Code, Codex or Cursor).
 
-With API keys on the server, give the agent a key with only the `read` right (section "API keys"). The server reads the key file again every 2 s:
+With API keys on the server, give the agent a key with only the `read` right (section "API keys"). `keys.jsonl` is the server's `--keys-file`, and the server reads it again every 2 s:
 
 ```sh
-magpie-server keygen --rights read >> keys.jsonl 2> key.txt   # keys.jsonl: the server's --keys-file
-export MAGPIE_KEY=$(tail -n 1 key.txt)
+magpie-server keygen --rights read >> keys.jsonl
 ```
 
-Connect (the default address; with TLS, `https://`):
+It prints the key, only this once. Put it where the agent starts:
 
 ```sh
-claude mcp add --transport http magpie http://127.0.0.1:4318/mcp                                            # Claude Code, no keys
-claude mcp add --transport http magpie http://127.0.0.1:4318/mcp --header "Authorization: Bearer $MAGPIE_KEY"   # with --auth keys: a key with the read right
+export MAGPIE_KEY=mgp_...
+```
+
+Connect Claude Code (the default address; with TLS, `https://`):
+
+```sh
+claude mcp add --transport http magpie http://127.0.0.1:4318/mcp
+```
+
+With `--auth keys`:
+
+```sh
+claude mcp add --transport http magpie http://127.0.0.1:4318/mcp \
+  --header "Authorization: Bearer $MAGPIE_KEY"
 ```
 
 Cursor, in `.cursor/mcp.json` (or `~/.cursor/mcp.json`; Grok Build also reads this file):
@@ -714,17 +790,27 @@ bearer_token_env_var = "MAGPIE_KEY"
 
 ### Log in from the browser
 
-Not in 0.1.0, it comes with the next release (ANU-116, `src/oauth.rs`; tests: `tests/oauth.rs`, `e2e/mcp-oauth.mjs`). With `--auth keys` and `--public-url` (the address the agents use), an agent connects by the URL alone: no key in its config. A person approves it once in the browser, and the agent gets its own token: read-only, for one tenant, only for `/mcp`.
+From the next release (ANU-116, `src/oauth.rs`; tests: `tests/oauth.rs`, `e2e/mcp-oauth.mjs`). With `--auth keys` and `--public-url` (the address the agents use), an agent connects by the URL alone: no key in its config. A person approves it once in the browser, and the agent gets its own token: read-only, for one tenant, only for `/mcp`.
 
 ```sh
-magpie-server --tenants-dir ./tenants --auth keys --keys-file /etc/magpie/keys.jsonl --public-url https://magpie.acme.com --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:443
+magpie-server --tenants-dir tenants \
+  --auth keys --keys-file /etc/magpie/keys.jsonl \
+  --public-url https://magpie.acme.com \
+  --tls-cert cert.pem --tls-key key.pem \
+  --http-addr 0.0.0.0:443
 ```
 
-The agents (no header, no key):
+The agents need no header and no key. Claude Code (then `/mcp` in a session, "Authenticate"):
 
 ```sh
-claude mcp add --transport http magpie https://magpie.acme.com/mcp    # Claude Code; then /mcp in a session, "Authenticate"
-codex mcp add magpie --url https://magpie.acme.com/mcp                 # Codex; then: codex mcp login magpie
+claude mcp add --transport http magpie https://magpie.acme.com/mcp
+```
+
+Codex:
+
+```sh
+codex mcp add magpie --url https://magpie.acme.com/mcp
+codex mcp login magpie
 ```
 
 Cursor (`~/.cursor/mcp.json`; then log in to it in Cursor's MCP settings): `{"mcpServers": {"magpie": {"url": "https://magpie.acme.com/mcp"}}}`. VS Code (`.vscode/mcp.json`): `{"servers": {"magpie": {"type": "http", "url": "https://magpie.acme.com/mcp"}}}`. With a key instead (no `--public-url`), VS Code asks for it once: `{"inputs": [{"type": "promptString", "id": "magpie-key", "description": "Magpie read key", "password": true}], "servers": {"magpie": {"type": "http", "url": "http://127.0.0.1:4318/mcp", "headers": {"Authorization": "Bearer ${input:magpie-key}"}}}}`. `magpie-server mcp configure --url https://magpie.acme.com` with no `--key-env` writes the entries of Claude Code, Codex and Cursor with no header.
@@ -750,10 +836,22 @@ The routes (public: no key; only with `--public-url`; in `openapi.json` under th
 
 The admin (as the user of the server: the file is mode 600):
 
+A one-time code for a person with no key (it works for 10 minutes; `--valid` takes 1m to 24h):
+
 ```sh
-magpie-server mcp login-code --tenant acme --keys-file /etc/magpie/keys.jsonl    # a one-time code for a person with no key (10 minutes; --valid 1m to 24h)
-magpie-server mcp logins --keys-file /etc/magpie/keys.jsonl                      # id, tenant, app, where it sent the browser, approved by, made, last used, end
-magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl  # or --tenant acme, --key-sha256 <the sha256 of a key line>, --all
+magpie-server mcp login-code --tenant acme --keys-file /etc/magpie/keys.jsonl
+```
+
+The list of logins: id, tenant, app, where it sent the browser, approved by, made, last used, end:
+
+```sh
+magpie-server mcp logins --keys-file /etc/magpie/keys.jsonl
+```
+
+Take a login back by its id, or many with `--tenant acme`, `--key-sha256 <the sha256 of a key line>` or `--all`:
+
+```sh
+magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl
 ```
 
 The code is printed on stdout (once; the file keeps its hash). `--logins-file <path>` instead of `--keys-file` when the server has one. A running server sees a code or a revocation within about 2 s. Taking the approving API key out of the key file (or its end date) ends its logins at their next request.
@@ -780,11 +878,11 @@ With tenants and `--auth trusted-header`, the client sends the header `x-magpie-
 
 | tool | arguments | answer |
 |---|---|---|
-| `find_traces` | the body of `POST /v1/traces/find`: `filter`, `root`, `anySpan`, `anyScore`, `steps` (not in 0.1.0, it comes with the next release), `sort`, `limit`, `cursor`, `previewChars`. None: the newest traces | its answer: `count`, `traces` (totals, previews, `stepSpans` with `steps`; the span ids of `stepSpans` are never cut), `nextCursor` |
+| `find_traces` | the body of `POST /v1/traces/find`: `filter`, `root`, `anySpan`, `anyScore`, `steps` (from the next release), `sort`, `limit`, `cursor`, `previewChars`. None: the newest traces | its answer: `count`, `traces` (totals, previews, `stepSpans` with `steps`; the span ids of `stepSpans` are never cut), `nextCursor` |
 | `search_spans` | the body of `POST /v1/search`: `filter` (`text`: `words`, `phrase`, `contains`, `prefix`), `sort`, `limit`, `cursor`, `previewChars` | its answer: `spans` (`traceId`, `spanId`, `startedAt`, previews), `nextCursor` |
 | `get_trace` | `traceId`, `limit`, `cursor`, `textChars` | `count` (all spans), `spans` in start order (the `lightSpan` of `GET /v1/traces/:id/spans` with `status` and the first `textChars` characters of `input`, `output`, `error`), `nextCursor`; on the first page `scores` (at most 50) and `scoreCount` |
 | `get_span` | `traceId`, `spanId`, `textChars`, `textOffset` | the `span` of `GET /v1/traces/:id/spans/:spanId`, with `textChars` characters of `input`, `output` and `error` from character `textOffset`, and `textLengths` (their full lengths) |
-| `diff_traces` | the body of `POST /v1/traces/diff`: `a`, `b`, `maxSteps` (default 200), `previewChars` (default 100), `thresholds` (not in 0.1.0, it comes with the next release) | a short form of its answer: `firstDifference` with both of its steps (`stepA`, `stepB`), `sameInput`, `counts`, `a` and `b` without their steps, `differences` (the rows that are not `same`, at most 20, each with `row` and its steps), `thresholds`; a `note` when more rows differ, and when a run was cut at `maxSteps` (also with no first difference) |
+| `diff_traces` | the body of `POST /v1/traces/diff`: `a`, `b`, `maxSteps` (default 200), `previewChars` (default 100), `thresholds` (from the next release) | a short form of its answer: `firstDifference` with both of its steps (`stepA`, `stepB`), `sameInput`, `counts`, `a` and `b` without their steps, `differences` (the rows that are not `same`, at most 20, each with `row` and its steps), `thresholds`; a `note` when more rows differ, and when a run was cut at `maxSteps` (also with no first difference) |
 | `find_sessions` | the body of `POST /v1/sessions/find`: `filter` (`userId`, `from`, `to`), `sort`, `limit`, `cursor` | its answer |
 | `aggregate` | the body of `POST /v1/aggregate`: `filter`, `groupBy`, `thenBy`, `metrics`, `percentiles`, `sort`, `limit` | `rows` |
 | `query` | `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`: the names of `testdata/query-examples.json`) and `query`: the body of the call's route (`count`: `{filter}`; `getSession`, `getSessionScores`: `{sessionId}`; `getScores`: `{traceId}`). Read straight into the engine's query types, so a field the engine learns works with no change here; its schema leaves `query` free (D369) | the route's answer (`count`: `{count}`; the score calls: `{scores}`; the sums: `{rows}`), at most 100 scores and 50 traces of a session (`note`, `scoreCount`, `traceCount`) |
@@ -803,9 +901,9 @@ Limits, for the small context of an agent:
 
 The protocol:
 
-- Streamable HTTP with no session. Every POST is one JSON-RPC message; a request gets one `application/json` answer, never an SSE stream; a notification gets `202`. `GET` and `DELETE` are `405`. `Content-Type: application/json` is required (`415`). With no `--cors-origin`, a client in a browser page (such as the web UI of the MCP Inspector in direct mode) is refused, as its preflight `OPTIONS` gets `405`; use a client that is a program (Claude Code, Cursor, Codex, the Inspector's `--cli`). A page of an origin of `--cors-origin` may call `/mcp` with its key, as the query API (section "CORS"; not in 0.1.0, it comes with the next release).
+- Streamable HTTP with no session. Every POST is one JSON-RPC message; a request gets one `application/json` answer, never an SSE stream; a notification gets `202`. `GET` and `DELETE` are `405`. `Content-Type: application/json` is required (`415`). With no `--cors-origin`, a client in a browser page (such as the web UI of the MCP Inspector in direct mode) is refused, as its preflight `OPTIONS` gets `405`; use a client that is a program (Claude Code, Cursor, Codex, the Inspector's `--cli`). A page of an origin of `--cors-origin` may call `/mcp` with its key, as the query API (section "CORS"; from the next release).
 - Both eras of the protocol on the one endpoint. A 2025 client (2025-03-26, 2025-06-18, 2025-11-25) sends `initialize` first and gets the version it asked for (else 2025-11-25); no `Mcp-Session-Id` is made. A 2026-07-28 client has no `initialize`: each request names its version and capabilities in `params._meta`, and sends the headers `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name` (plain or `=?base64?...?=`). A header that is missing or that is not the value of the body: `400`, `-32020`. Another version: `400`, `-32022`, with the versions served. A method this server does not have: `404`, `-32601`. Results have `resultType` and `serverInfo` in `_meta`; those of `server/discover` and `tools/list` also have `ttlMs` (one hour: the list changes only with another build) and `cacheScope: "private"` (with keys, the answer is for a key that may read). `server/discover` gives the version, the capabilities and the instructions. The methods: `initialize`, `server/discover`, `ping`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get` (with `Mcp-Name`, as `tools/call`; `prompts/list` is cacheable as `tools/list`).
-- Auth: with `--auth keys`, `/mcp` needs a key with the `read` right, as the query routes do: `401` with `WWW-Authenticate: Bearer` with no key or an unknown one, `403` for a key with only `write` or a header that names another tenant. With tenants, the tools read the key's tenant (with `--auth trusted-header`: `x-magpie-tenant`, required). With `--public-url`, `/mcp` also takes the token of a browser login, and its `401` points to the metadata of the OAuth flow of the spec ("Log in from the browser" above; not in 0.1.0, it comes with the next release).
+- Auth: with `--auth keys`, `/mcp` needs a key with the `read` right, as the query routes do: `401` with `WWW-Authenticate: Bearer` with no key or an unknown one, `403` for a key with only `write` or a header that names another tenant. With tenants, the tools read the key's tenant (with `--auth trusted-header`: `x-magpie-tenant`, required). With `--public-url`, `/mcp` also takes the token of a browser login, and its `401` points to the metadata of the OAuth flow of the spec ("Log in from the browser" above; from the next release).
 - The host check and the cross-site rule of the server hold for `/mcp` (sections "Host names" and "Query API"): a request of a page of another site (`Origin` or `Sec-Fetch-Site`) is `403`, as the spec asks, unless `--cors-origin` names its origin.
 - On by default: `/mcp` gives a key only what the query API on the same port gives it, behind the same rules, so it adds no data and no way around a key. Turn it off with `--no-mcp` where agents must not read traces.
 
@@ -820,12 +918,13 @@ Why it is made this way (2026-12-06):
 
 ## Metrics
 
-`GET /metrics` (ANU-106, `src/metrics.rs`, D398 to D402): Prometheus metrics, in the text format 0.0.4. Not in 0.1.0: it comes with the next release. Most values are read when Prometheus scrapes, from what the server already keeps; only the requests are counted as they come, by one layer on the HTTP router and one on the gRPC router.
+`GET /metrics` (ANU-106, `src/metrics.rs`, D398 to D402): Prometheus metrics, in the text format 0.0.4. From the next release. Most values are read when Prometheus scrapes, from what the server already keeps; only the requests are counted as they come, by one layer on the HTTP router and one on the gRPC router.
 
 ```sh
-magpie-server --dir ./traces --metrics-addr 127.0.0.1:9464
-curl -s 127.0.0.1:9464/metrics | grep magpie_store_spans
+magpie-server --dir traces --metrics-addr 127.0.0.1:9464
 ```
+
+Open `http://127.0.0.1:9464/metrics` to see the numbers, one per line.
 
 Who may read it (D399):
 
@@ -848,7 +947,7 @@ Who may read it (D399):
 | `magpie_store_refused_writes_total` | counter | | One store: writes refused by the reserve of free space (`DISK_FULL`) since the store opened. |
 | `magpie_volume_free_bytes`, `magpie_volume_size_bytes` | gauge | | The volume of `--dir` or `--tenants-dir` (`statvfs`, as the reserve reads it). |
 | `magpie_tenant_stores_open`, `magpie_tenant_stores_open_limit` | gauge | | Tenants: stores open now, and `--max-open-tenants`. |
-| `magpie_tenant_settings_retention_overrides`, `magpie_tenant_settings_last_reload_ok` | gauge | | With `--tenant-settings` (after 0.1.0): tenants with a retention of their own, as the server uses the file now; and 1 when the last read of the file was good, 0 when it was refused (the settings from before stay in use). Alert on 0. |
+| `magpie_tenant_settings_retention_overrides`, `magpie_tenant_settings_last_reload_ok` | gauge | | With `--tenant-settings` (from the next release): tenants with a retention of their own, as the server uses the file now; and 1 when the last read of the file was good, 0 when it was refused (the settings from before stay in use). Alert on 0. |
 | `magpie_threads` | gauge | | Threads of the process. |
 | `magpie_threads_per_store` | gauge | | Threads of one open tenant store: 8. The search pool of the process (up to 8 threads) is not in it: it counts once. |
 | `magpie_thread_limit`, `magpie_thread_limit_used`, `magpie_thread_limit_reserve` | gauge | | The limit of threads with the least room (section "Tenants", ANU-88), what counts against it, and the reserve. Left out where no limit is known. |
@@ -864,35 +963,52 @@ With tenants every number is of the whole process; there is no label per tenant 
 
 ## Docker
 
-From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/magpiedb/magpie-server:<version>`, and `latest` for the newest release. The `Dockerfile` in the repo root builds the same image from the sources:
+From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/magpiedb/magpie-server:<version>`, and `latest` for the newest release:
 
 ```sh
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
-docker build -t magpie-server .     # or: from the sources of this repo (some minutes), then `docker run ... magpie-server`
+docker run --rm \
+  -p 127.0.0.1:4318:4318 \
+  -p 127.0.0.1:4317:4317 \
+  -v magpie-data:/data \
+  ghcr.io/magpiedb/magpie-server:0.1.0
 ```
+
+The `Dockerfile` in the repo root builds the same image from the sources (some minutes): `docker build -t magpie-server .`, then use `magpie-server` as the image name.
 
 The image is Debian 13 slim with the server and `ca-certificates` (for `--s3` on an https endpoint), nothing else. The server runs as uid and gid 10001 (named `magpie`), not root. The image gives them as numbers, so Kubernetes with `runAsNonRoot: true` accepts it. A bind mount instead of a volume must be writable by uid 10001, else the start stops with `cannot open store /data: io: Permission denied (os error 13)`; in Kubernetes, give a new volume `securityContext: {fsGroup: 10001}` in the pod. The health check (`magpie-healthcheck`, every 30 s) asks `GET /healthz` on the HTTP port; it reads the server's `--http-addr` and `--tls-cert`, so it follows another port and TLS. The released image takes the binary of the release archive (`--build-arg BINARY=release`, `.github/workflows/server-release.yml`): it runs the same bytes as the download.
 
-The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS. Keep the key file and the certificate in a folder of their own, not in `/data` (a new store needs an empty folder); on Linux, uid 10001 must be able to read the folder. Other subcommands need `--entrypoint magpie-server`, as the image's flags are for the server. Arguments after the image name are added to the server's flags. The key goes to `key.txt`, and `cert.pem` and `key.pem` go into `magpie-config` too ([the guide, "TLS"](../../docs/guide/operations.md#tls) makes test ones):
+The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS. Keep the key file and the certificate in a folder of their own, not in `/data` (a new store needs an empty folder); on Linux, uid 10001 must be able to read the folder. Other subcommands need `--entrypoint magpie-server`, as the image's flags are for the server. Arguments after the image name are added to the server's flags.
+
+Make a key. It prints the key, only this once:
 
 ```sh
-mkdir -p magpie-config
-docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 keygen --rights read,write >> magpie-config/keys.jsonl 2> key.txt
-chmod 600 key.txt   # it holds the key: for you only
-docker run --rm --name magpie -p 4318:4318 -p 4317:4317 -v magpie-data:/data -v "$PWD/magpie-config:/config:ro" ghcr.io/magpiedb/magpie-server:0.1.0 \
-  --auth keys --keys-file /config/keys.jsonl --tls-cert /config/cert.pem --tls-key /config/key.pem
+mkdir magpie-config
+docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 \
+  keygen --rights read,write >> magpie-config/keys.jsonl
 ```
 
-Check it from a second terminal, in the folder of `ca.pem` and `key.txt`. `doctor` runs in the network of the container `magpie`: there `localhost` is the server, and the test certificate is for `localhost`:
+Put `cert.pem` and `key.pem` into `magpie-config` too ([the guide, "TLS"](../../docs/guide/operations.md#tls) makes test ones). Then start the server:
 
 ```sh
-export MAGPIE_KEY=$(tail -n 1 key.txt)
-curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Bearer $MAGPIE_KEY" -d '{}'; echo
-docker run --rm --network container:magpie -v "$PWD/ca.pem:/w/ca.pem:ro" -w /w -e MAGPIE_KEY --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 \
-  doctor --url https://localhost:4318 --ca ca.pem
+docker run --rm \
+  -p 4318:4318 \
+  -p 4317:4317 \
+  -v magpie-data:/data \
+  -v "$PWD/magpie-config:/config:ro" \
+  ghcr.io/magpiedb/magpie-server:0.1.0 \
+  --auth keys --keys-file /config/keys.jsonl \
+  --tls-cert /config/cert.pem --tls-key /config/key.pem
 ```
 
-It prints `{"count":0}`, then five checks with `PASS`, and the command that deletes the test span of `doctor` (checked on 2026-12-07 with the image 0.1.0, Docker Desktop on macOS). With no keys the image's host check is on (section "Host names"): `localhost` and IP addresses pass, a service name must be given with `--allowed-host`. With keys there is no host check.
+Check it from a second terminal, with your key:
+
+```sh
+curl --cacert magpie-config/cert.pem https://localhost:4318/v1/count \
+  -H "authorization: Bearer mgp_..." \
+  -d '{}'
+```
+
+It prints `{"count":0}` (a server started this way was checked on 2026-12-07 with the image 0.1.0, Docker Desktop on macOS, with a certificate of a test CA). With no keys the image's host check is on (section "Host names"): `localhost` and IP addresses pass, a service name must be given with `--allowed-host`. With keys there is no host check.
 
 Compose, with no keys (an app in the same file sends to the service name `magpie`):
 
@@ -992,14 +1108,16 @@ What the server does when the volume of its store gets full, and what to do then
 
 ### A retention per tenant
 
-Not in 0.1.0, it comes with the next release (ANU-121, `src/tenant_settings.rs`; tests: `tests/retention.rs` on the real binary, `tests/tenants.rs`). For a company whose customers have different contracts: `--tenant-settings <file>`, with `--tenants-dir`. The file is JSON:
+From the next release (ANU-121, `src/tenant_settings.rs`; tests: `tests/retention.rs` on the real binary, `tests/tenants.rs`). For a company whose customers have different contracts: `--tenant-settings <file>`, with `--tenants-dir`. The file is JSON:
 
 ```json
 {"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}}}
 ```
 
 ```sh
-magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --retention 30d --tenant-settings tenant-settings.json
+magpie-server --tenants-dir tenants \
+  --auth keys --keys-file keys.jsonl \
+  --retention 30d --tenant-settings tenant-settings.json
 ```
 
 - `"retention"` is a time span as `--retention` takes it (`7d`, `12h`), at least `1h`, or `"forever"`: this tenant keeps everything, also when the server has `--retention`. A tenant that is not in the file (or has `{}`) has the server's `--retention`; with no `--retention` it keeps everything. So here `acme` keeps 7 days, `globex` everything, and every other tenant 30 days.
@@ -1257,7 +1375,7 @@ Cached and reasoning tokens are parts, not extra tokens. In Magpie, `inputTokens
 
 A span has `cost` (the total, US dollars), and its two parts `inputCost` and `outputCost`. The store keeps them as whole nano-dollars; sums are `costNanos`, `inputCostNanos`, `outputCostNanos`.
 
-In 0.1.0 no price table comes with the server: a cost is computed only with `--prices <file>`, by the exact `model` of the span; the file is read once, at the start; cost attributes are read on model calls only; an import computes a cost only with `--prices`. Not in 0.1.0, it comes with the next release: the rest of this section (the table in the box, names with a date or a cloud prefix, `above` and `from`, the reload, the log of models with no price, the cost of a tool, the prices of an import).
+In 0.1.0 no price table comes with the server: a cost is computed only with `--prices <file>`, by the exact `model` of the span; the file is read once, at the start; cost attributes are read on model calls only; an import computes a cost only with `--prices`. From the next release: the rest of this section (the table in the box, names with a date or a cloud prefix, `above` and `from`, the reload, the log of models with no price, the cost of a tool, the prices of an import).
 
 - A cost that comes with the span is kept (see the mapping table). When only parts come, `cost` is their sum.
 - A model call that comes with tokens and no cost gets a cost computed from the price table: `inputCost`, `outputCost`, `cost`, and `costComputed: true`. The table: the one in the box (`prices/default.json`: the list price of 65 text models of Anthropic, OpenAI and Google, each with its link and the day it was read; the list of models and how it is kept current: `prices/README.md`), with the file of `--prices` over it (a model in both: the file's prices). `--no-builtin-prices`: the file only.
@@ -1333,23 +1451,33 @@ With `--mask <file>` the server replaces private data in every span and every sc
 
 With tenants the counts are of the tenant's store, and a store that was closed (idle, or `--max-open-tenants`) starts at 0 again. A server with no policy answers `{"droppedAttributes": 0, "enabled": false, "rules": []}`.
 
-**Try a policy first.** `mask-test` reads a text from the standard input, prints it masked, and prints the counts on stderr. It stores nothing.
+**Try a policy first.** `mask-test` reads a text from the standard input, prints it masked, and prints the counts per rule on stderr (one line of JSON). It stores nothing.
 
 ```sh
-printf 'Card 4111 1111 1111 1111, mail bob@example.com\n' | magpie-server mask-test --mask mask.json
-# stdout: Card <card>, mail [EMAIL]
-# stderr: {"rules":[{"name":"email","masked":1},{"name":"secret","masked":0},{"name":"credit_card","masked":1},{"name":"order","masked":0}],"droppedAttributes":0}
+echo 'Card 4111 1111 1111 1111, mail bob@example.com' |
+  magpie-server mask-test --mask mask.json
+```
+
+```text
+Card <card>, mail [EMAIL]
 ```
 
 Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search and every read; `import --mask`; `mask-test`; wrong policies) and in the core (`crates/core/src/mask.rs`, `crates/core/tests/mask.rs`: no file of the store folder holds a masked value, also before the first commit and after a stop before the commit).
 
 ## CORS
 
-Not in 0.1.0, it comes with the next release. `--cors-origin <origin>` lets a web app on that origin (a dashboard of your own, on another host or port) call the HTTP API from the browser (`src/cors.rs`, D420 to D423). It is off by default: with no flag the server sends no CORS header at all and answers as before.
+From the next release. `--cors-origin <origin>` lets a web app on that origin (a dashboard of your own, on another host or port) call the HTTP API from the browser (`src/cors.rs`, D420 to D423). It is off by default: with no flag the server sends no CORS header at all and answers as before.
+
+Make a key for the page, read only. Then start the server with the origin of the page:
 
 ```sh
-magpie-server keygen --rights read >> keys.jsonl 2> dashboard-key.txt   # a key for the page: read only
-magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --cors-origin https://dashboard.example.com
+magpie-server keygen --rights read >> keys.jsonl
+```
+
+```sh
+magpie-server --dir traces \
+  --auth keys --keys-file keys.jsonl \
+  --cors-origin https://dashboard.example.com
 ```
 
 - Exact origins only: scheme, host and port (`https://dashboard.example.com`, `http://localhost:5173`). Give the flag again for more. The server writes each one as a browser sends it (lower case, no default port, no `/` at the end). `*`, a pattern (`https://*.example.com`), `null`, a path, a query or a user: exit code 2. Why no `*`: with no keys any site could read every trace, and with keys a list of the real origins costs nothing.
@@ -1393,7 +1521,7 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 - Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.
 - Not stored: span links, `traceState`, flags, dropped counts, scope attributes, schema URLs.
 - `tags` are not set: OpenTelemetry has no standard name for them. `cost` has none either: it is read from `gen_ai.usage.cost` and OpenInference's `llm.cost.*`, or computed (`--prices`).
-- Usage by kind of content (`gen_ai.usage.text.*`, `image.*`, `audio.*`) is not mapped: it stays in the attributes. One price table for all tenants; not in 0.1.0, it comes with the next release: the `--prices` file is read again when it changes.
+- Usage by kind of content (`gen_ai.usage.text.*`, `image.*`, `audio.*`) is not mapped: it stays in the attributes. One price table for all tenants; from the next release: the `--prices` file is read again when it changes.
 - The GenAI conventions are still in development. When they change, the mapping changes, and `MAPPING_VERSION` goes up. Spans already stored keep the old mapping.
 - Numbers in JSON responses are plain JSON numbers. `costNanos` sums above 2^53 lose precision in JavaScript.
 - Writes take a place before their body is read (D263). At most 16 writes (OTLP exports over HTTP or gRPC, `POST /v1/scores`) read, decode and write at the same time, and at most 64 more wait for one of them; the next gets `429` with `Retry-After: 1` (gRPC `UNAVAILABLE`: the OTLP spec's code for "send it again later"), `BUSY`. Over HTTP the `429` comes at once, and the refused body is then read and dropped, with no place and no decode, at most `--max-body-bytes` and within `--body-timeout` (D367): a client that sends its whole body before it reads the answer gets the `429`. Before, the connection closed with the body unread, and such a client got a reset instead (the launch proof, 128 clients: 2,585 answers `429` and 797 exports with no answer). A body that says it is longer than `--max-body-bytes`, or a request with `Expect: 100-continue`, is not read. gRPC needs no such read: HTTP/2 ends the one stream, and the client gets `UNAVAILABLE` (`tests/busy.rs`). A waiting write has not read its body: its bytes wait in the socket, not in the server. A write keeps its place until its work on the store ends, also when its client goes away. With keys, the key and its right are checked before the place is taken and before the body is read, on both doors (gRPC: before the message is decoded; a body that is not protobuf with no key is `UNAUTHENTICATED`, not a decode error). So the memory of writes in flight is at most 16 bodies (each at most `--max-body-bytes`, and its decoded and mapped form; see the next lines), not a count of waiting bodies. Measured (F99, the peak footprint of the server, one Mac): 16 full SDK batches at once (512 spans of 50 KB, 26 MB each) took 1.0 to 1.3 GB, and 16 bodies at the limit of 64 MiB 2.0 GB (JSON) to 2.7 GB (protobuf). On a small machine (or a container with 1 GB of memory), lower the SDK's batch (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, for example 128) together with `--max-body-bytes` and `--max-mapped-bytes`: a body limit below the SDK's batch refuses it with `413`. A slow client holds its place while its body arrives: `--body-timeout` ends that (section "Slow clients"). Deletes and purges do not take a place.
@@ -1405,7 +1533,7 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 
 ## Use it as a library
 
-After 0.1.0. The server is also a Rust crate of this repo (`magpie_server`, not on crates.io). A Rust program can run the server inside itself, and then has three more things than the binary (ANU-129):
+From the next release. The server is also a Rust crate of this repo (`magpie_server`, not on crates.io). A Rust program can run the server inside itself, and then has three more things than the binary (ANU-129):
 
 ```rust
 use std::sync::Arc;
@@ -1445,20 +1573,77 @@ assert_eq!(route_access(&Method::GET, "/healthz"), None);
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the write door and the routes of a program that embeds the server (tests/write_door.rs, tests/embedded_routes.rs), the viewer's files and headers and `--no-ui` (tests/ui.rs), MCP on `/mcp` and `--no-mcp` (tests/mcp.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), backup (tests/backup.rs; it runs the built binary while a client sends OTLP, and stops and kills backups in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
-cargo build --release -p magpie-server && node bench/gen.mjs dev && cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && npm test   # the e2e run (run.mjs), then the viewer in Chromium, Firefox and WebKit on the demo data (viewer.mjs); needs the openssl command and Node 24
-pnpm --dir web/viewer install && pnpm --dir web/viewer test   # the viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline
+cargo test --release -p magpie-server
+```
+
+| what it tests | file |
+|---|---|
+| the mapping | unit tests |
+| OTLP HTTP/gRPC and the query API | `tests/server.rs` |
+| the shared JSON examples | `tests/examples.rs` |
+| the span list of a trace, one span, and export | `tests/export.rs` |
+| tenants | `tests/tenants.rs` |
+| API keys and TLS | `tests/auth.rs` (needs the `openssl` command) |
+| the write door and the routes of a program that embeds the server | `tests/write_door.rs`, `tests/embedded_routes.rs` |
+| the viewer's files and headers, and `--no-ui` | `tests/ui.rs` |
+| MCP on `/mcp`, and `--no-mcp` | `tests/mcp.rs` |
+| `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted | `tests/scripts.rs` (needs bash and curl) |
+| usage and a price file | `tests/usage.rs` |
+| import | `tests/import.rs` (it runs the built binary and kills one import in the middle) |
+| backup | `tests/backup.rs` (it runs the built binary while a client sends OTLP, and stops and kills backups in the middle) |
+| S3 | `tests/s3.rs` (`SKIPPED` without `MINIO_BIN`, see below) |
+
+The viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline:
+
+```sh
+pnpm --dir web/viewer install
+pnpm --dir web/viewer test
+```
+
+The e2e run (`run.mjs`), then the viewer in Chromium, Firefox and WebKit on the demo data (`viewer.mjs`). It needs the `openssl` command and Node 24. In the repo root, build the server and the demo data:
+
+```sh
+cargo build --release -p magpie-server
+node bench/gen.mjs dev
+```
+
+Then, in `crates/server/e2e`:
+
+```sh
+npm ci
+npx playwright install chromium firefox webkit
+npm test
 ```
 
 The S3 tests (`tests/s3.rs`) need a MinIO binary. Without one, `cargo test` prints `SKIPPED` for each of them: that is not a pass.
 
+dl.min.io no longer serves MinIO binaries. Take the one in the Homebrew bottle, and do not install it:
+
 ```sh
-# MinIO: dl.min.io no longer serves binaries. Take the Homebrew bottle, do not install it:
 HOMEBREW_NO_AUTO_UPDATE=1 brew fetch --force-bottle minio
-mkdir -p /tmp/minio && tar -xzf "$(brew --cache --force-bottle minio)" -C /tmp/minio && cp /tmp/minio/minio/*/bin/minio /tmp/minio/minio-server
-MINIO_BIN=/tmp/minio/minio-server cargo test --release -p magpie-server --test s3      # all of them; `-- crash` runs the ones with "crash" in the name
-MINIO_BIN=/tmp/minio/minio-server S3_CRASH_KILLS=20 S3_CRASH_RESULT=$PWD/results/s3-crash-minio.json S3_COLD_RESULT=$PWD/results/s3-cold-queries-minio.json cargo test --release -p magpie-server --test s3   # also writes the two result files
-MINIO_BIN=/tmp/minio/minio-server crates/server/tests/s3-planted.sh results/planted-bugs-anu67.jsonl   # one bug at a time in the S3 code: a test must fail for each
+tar -xzf "$(brew --cache --force-bottle minio)" -C /tmp
+```
+
+It is now in `/tmp/minio/<version>/bin/minio`. Name it, and run the tests (`-- crash` at the end runs the ones with "crash" in the name):
+
+```sh
+export MINIO_BIN=/tmp/minio/2025-10-15T17-29-55Z/bin/minio
+cargo test --release -p magpie-server --test s3
+```
+
+To also write the two result files:
+
+```sh
+S3_CRASH_KILLS=20 \
+S3_CRASH_RESULT=$PWD/results/s3-crash-minio.json \
+S3_COLD_RESULT=$PWD/results/s3-cold-queries-minio.json \
+  cargo test --release -p magpie-server --test s3
+```
+
+One bug at a time in the S3 code (a test must fail for each):
+
+```sh
+crates/server/tests/s3-planted.sh results/planted-bugs-anu67.jsonl
 ```
 
 The test program starts its own MinIO on a free port, with a data folder in the temp dir, and servers as processes (`magpie-server --s3 ...`), and talks to them over HTTP. Its keys are fixed test values. One test after another:

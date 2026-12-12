@@ -4,37 +4,46 @@ sidebarTitle: "Tenants"
 description: "Keep each customer's traces in its own store with --tenants-dir and per-tenant API keys."
 ---
 
+With `--tenants-dir`, each customer (a tenant) has its own store in its own folder, and no query sees the spans of another tenant. The tenant of a request comes from its API key.
+
+## Make a key for each customer
+
 ```sh
-magpie-server keygen --tenant acme --rights write >> tenant-keys.jsonl 2> acme-app.txt
-magpie-server keygen --tenant acme --rights read >> tenant-keys.jsonl 2> acme-dashboard.txt
-magpie-server keygen --tenant globex --rights read,write >> tenant-keys.jsonl 2> globex.txt
-chmod 600 acme-app.txt acme-dashboard.txt globex.txt   # they hold the keys: for you only
-magpie-server --tenants-dir ./tenants --auth keys --keys-file tenant-keys.jsonl
+magpie-server keygen --tenant acme --rights write >> keys.jsonl
+magpie-server keygen --tenant acme --rights read >> keys.jsonl
+magpie-server keygen --tenant globex --rights read,write >> keys.jsonl
 ```
 
-With `--tenants-dir`, each tenant has its own store in its own folder, and no query sees the spans of another tenant. The tenant of a request comes from its API key. To delete a tenant, stop the server and delete its folder.
+Each command prints one key, only this once: copy it. Here the app of `acme` gets the key that writes, and the dashboard of `acme` the key that reads.
+
+## Start the server
+
+```sh
+magpie-server --tenants-dir tenants --auth keys --keys-file keys.jsonl
+```
+
+An app sends its key as with one store ([Use the key](/operations/keys-tls#use-the-key)). Nothing in the app names the tenant. The store of a tenant is made at its first write.
 
 ## Check that tenants stay apart
 
-Keep the server open. In a second terminal, in the same folder, read the keys. Then the app of `acme` sends one agent run of three spans:
+Run the app of `acme` once with its key, or send a sample run in its place:
 
 ```sh
-ACME_APP=$(tail -n 1 acme-app.txt) ACME_DASHBOARD=$(tail -n 1 acme-dashboard.txt) GLOBEX=$(tail -n 1 globex.txt)
-curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
-./send-trace.sh --url http://127.0.0.1:4318 --key "$ACME_APP" > /dev/null
-sleep 2   # the next commit makes it searchable
-curl -s localhost:4318/v1/count -H "authorization: Bearer $ACME_DASHBOARD" -d '{}'; echo
-curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorization: Bearer $GLOBEX" -d '{}'
-curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorization: Bearer $ACME_APP" -d '{}'
+export MAGPIE_KEY=mgp_...
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
 ```
 
-```text
-{"count":3}
-404
-403
-```
+Then open [http://127.0.0.1:4318](http://127.0.0.1:4318). The viewer asks for a key:
 
-`acme`'s dashboard sees the run. `globex` has no store yet (`404`). The app key cannot read (`403`). When each app has its key, delete the three `.txt` files.
+| key | what you see |
+|---|---|
+| the read key of `acme` | The runs of `acme`, and nothing else. |
+| the key of `globex` | `404`, `this tenant has no data`: `globex` has no store yet. |
+| the write key of `acme` | `403`, `this API key may not read`. |
+
+The API gives the same answers to `curl -H "authorization: Bearer mgp_..."`.
+
+To revoke a key, delete its line in `keys.jsonl`. To delete a tenant, stop the server and delete its folder, here `tenants/acme`.
 
 ## Settings that matter
 
