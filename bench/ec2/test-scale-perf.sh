@@ -19,7 +19,22 @@ echo 'sleep 30' > "$T/load/run"
 printf '#!/bin/bash\n"$@"\n' > "$T/bin/timewrap"
 cat > "$T/bin/perf" <<FAKE
 #!/bin/bash
-# fake perf: writes the PID it was given, then returns
+# fake perf: record writes the PID it was given; report refuses a --sort key that perf 6.1 does not have (perf takes
+# a key by its first letters, util/sort.c: \`sym\` is \`symbol\`; a thread is \`pid\`, and \`tid\` is no key: the reports
+# by thread of the 1 B run of 2026-12-12 were empty) and prints one line
+if [ "\$1" = report ]; then
+  while [ \$# -gt 0 ]; do
+    if [ "\$1" = --sort ]; then
+      for k in \$(echo "\$2" | tr , ' '); do
+        ok=""; for d in pid comm dso symbol parent cpu socket srcline srcfile weight local_weight transaction trace sym_size dso_size cgroup cgroup_id time addr; do
+          case \$d in "\$k"*) ok=1 ;; esac; done
+        [ -n "\$ok" ] || { echo "Error: Unknown --sort key: \\\`\$k'" >&2; exit 255; }
+      done
+    fi
+    shift
+  done
+  echo "    50.00%  fake report"; exit 0
+fi
 [ "\$1" = record ] || exit 0
 while [ \$# -gt 0 ]; do [ "\$1" = -p ] && echo "\$2" >> "$T/perf-pids"; shift; done
 FAKE
@@ -48,5 +63,8 @@ got=$(sort -u "$T/perf-pids" 2> /dev/null | tr '\n' ' ')
 check "perf got the PID of the load ($load), not of the wrapper ($wrapper): got $got" '[ "$got" = "$load " ]'
 check "the notes name the PID of the load" 'grep -q "load pid $load;" "$T/out/perf-t.notes"'
 check "the watcher ended after the load" '! kill -0 "$watcher" 2> /dev/null'
+for r in flat-by-thread flat dwarf-callers dwarf-by-thread; do
+  check "the report $r is not empty (perf took its --sort keys)" '[ -s "$T/out/perf-t-1000-$r.txt" ]'
+done
 [ "$fails" = 0 ] && echo "all checks passed" || echo "$fails check(s) failed"
 exit $((fails > 0))

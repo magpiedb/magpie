@@ -36,10 +36,10 @@ for at in "$@"; do
   perf record -q -F 499 -p "$pid" -o "$f-flat.data" -- sleep 60 2> "$f-flat.err"
   perf record -q -F 49 --call-graph dwarf,16384 -p "$pid" -o "$f-dwarf.data" -- sleep 60 2> "$f-dwarf.err"
   note "$at: records done at $(spans_now) spans"
-  low perf report -i "$f-flat.data" --stdio --no-children --sort tid,sym --percent-limit 0.3 > "$f-flat-by-thread.txt" 2> /dev/null
+  low perf report -i "$f-flat.data" --stdio --no-children --sort pid,sym --percent-limit 0.3 > "$f-flat-by-thread.txt" 2> /dev/null
   low perf report -i "$f-flat.data" --stdio --no-children --sort sym --percent-limit 0.2 > "$f-flat.txt" 2> /dev/null
   low perf report -i "$f-dwarf.data" --stdio --children --sort sym --percent-limit 1 -G > "$f-dwarf-callers.txt" 2> /dev/null
-  low perf report -i "$f-dwarf.data" --stdio --no-children --sort tid,sym --percent-limit 0.5 -g caller,0.5,callee --max-stack 40 > "$f-dwarf-by-thread.txt" 2> /dev/null
+  low perf report -i "$f-dwarf.data" --stdio --no-children --sort pid,sym --percent-limit 0.5 -g caller,0.5,callee --max-stack 40 > "$f-dwarf-by-thread.txt" 2> /dev/null
   # the samples of each record and the processes they hit (0 samples, or only `time`: nothing of the load recorded)
   for k in flat dwarf; do echo "$k: $(low perf report -i "$f-$k.data" --stdio --no-children -g none --sort comm 2> /dev/null | grep -m1 '^# Samples')"; done > "$f-samples.txt"
   low perf report -i "$f-flat.data" --stdio --no-children -g none --sort comm 2> /dev/null | grep -E '^ +[0-9.]+%' > "$f-flat-by-process.txt"
