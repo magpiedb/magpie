@@ -430,6 +430,14 @@ fn a_phrase_in_long_texts() {
     let (x, y) = runs.split(&a);
     let w = Fixture::new("long-text", &runs).ids(&x, &y);
     assert!(w.facts[0].parts[0].longer.as_deref().or(Some(&w.facts[0].parts[0].text)).is_some_and(|t| t.contains("quillop wharnel")), "{w:#?}");
+    // The same long first line in every run, so its part is read once: only the next line tells the runs apart.
+    for (i, a) in a.iter().enumerate() {
+        let good = r.chance(if *a { 0.95 } else { 0.1 });
+        let next = if good { "quillop with wharnel" } else { "wharnel with quillop" };
+        runs.0[i][0].input = format!("Read the whole order of the customer with care and answer in one short and polite vexatine\n{next} {}", r.words(4));
+    }
+    let w = Fixture::new("same-line", &runs).ids(&x, &y);
+    assert!(find(&w, |p| p.text == "vexatine quillop").is_some(), "{w:#?}");
 }
 
 #[test]
@@ -1243,6 +1251,25 @@ fn no_text_of_a_deleted_run() {
     assert_eq!((w.a.runs, w.a.read), (250, 250));
     let said = serde_json::to_string(&w).unwrap();
     assert!(said.contains("plainword") && !said.contains("secret"), "{w:#?}");
+}
+
+/// A span that is written again takes the place of the old one: the old text is in no fact.
+#[test]
+fn no_text_of_a_span_that_was_replaced() {
+    let mut runs = Runs::chats(73, 400);
+    let mut r = Rng(73);
+    let a = r.some(400, 200);
+    for i in (0..400).filter(|i| a[*i]) {
+        runs.put_at(&mut r, i, 0, "oldword", true);
+    }
+    let (x, y) = runs.split(&a);
+    let fx = Fixture::new("replaced", &runs);
+    assert!(serde_json::to_string(&fx.ids(&x, &y)).unwrap().contains("oldword"));
+    let again: Vec<Span> = (0..400).filter(|i| a[*i]).map(|i| runs.0[i][0].clone()).map(|s| Span { output: s.output.replace("oldword", "newword"), ..s }).collect();
+    fx.st.upsert(again).unwrap();
+    fx.st.commit().unwrap();
+    let said = serde_json::to_string(&fx.ids(&x, &y)).unwrap();
+    assert!(said.contains("newword") && !said.contains("oldword"), "{said}");
 }
 
 #[test]
