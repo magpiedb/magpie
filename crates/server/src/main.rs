@@ -930,6 +930,9 @@ fn upgrade_tests() {
     if let Some((n, file)) = get("MAGPIE_UPGRADE_HOLD").as_deref().and_then(|v| v.split_once(':')) {
         *magpiedb::testing::UPGRADE_HOLD.lock().unwrap() = n.parse().ok().map(|n| (n, file.into()));
     }
+    if let Some(n) = number("MAGPIE_UPGRADE_WORKERS") {
+        magpiedb::testing::UPGRADE_WORKERS.store(n as usize, Relaxed);
+    }
     if number("MAGPIE_UPGRADE_QUERIES_CHANGE") == Some(1) {
         magpiedb::testing::QUERIES_CHANGE_ALL.store(true, Relaxed);
     }
