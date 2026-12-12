@@ -678,7 +678,7 @@ impl Store {
         self.why_left_out(&mut out, &bench, &[&steps, &words, &errors, &pairs], alone + pairs.unpaired, paired, cut_orders, classes_full);
 
         // The choice, and its words.
-        let mut teller = Teller { reader: &reader, runs: &runs, bench: &bench, names: &names, threads, stop: &stop, texts: HashMap::new(), edges: 0, unsure: 0 };
+        let mut teller = Teller { reader: &reader, runs: &runs, bench: &bench, names: &names, threads, stop: &stop, texts: HashMap::new(), edges: 0, unsure: 0, along: 0 };
         let mut in_errors = errors.sets;
         let mut in_facts = words.sets;
         in_facts.extend(pairs.sets);
@@ -706,6 +706,10 @@ impl Store {
         }
         if teller.unsure > 0 {
             out.not_looked_at.push(format!("{} inside other facts could not be told apart from them and {} not shown.", many(teller.unsure, "thing"), if teller.unsure == 1 { "is" } else { "are" }));
+        }
+        if teller.along > 0 {
+            let one = teller.along == 1;
+            out.notes.push(format!("{} {} only together with a fact that is shown, and {} not shown.", many(teller.along, "weaker difference"), if one { "comes" } else { "come" }, if one { "is" } else { "are" }));
         }
         out.errors = teller.tell(&errors)?;
         out.facts = teller.tell(&facts)?;
@@ -1156,6 +1160,8 @@ struct Teller<'t, 'a> {
     edges: u64,
     /// Things inside a fact that were not asked any further (`ASKS`).
     unsure: u64,
+    /// Things that separate the groups, but not among the runs with none of the facts shown before them.
+    along: u64,
 }
 
 /// Most example runs that are read to tell the edge of a text from a new thing.
@@ -1207,8 +1213,8 @@ impl Teller<'_, '_> {
     /// - inside another one (nine of ten of its runs): shown when it says more inside it (the share of A is bigger
     ///   there), or when nobody can tell, as no run of B has the bigger one: a defect behind a release. Not shown
     ///   when its counts are what the bigger one gives anyway;
-    /// - else: shown when it still holds among the runs that have none of the facts before it. When those runs cannot
-    ///   tell (a release that every run of A has leaves none of A), as inside another one: when it says more among
+    /// - else: shown when it still holds among the runs that have none of the facts before it. When those runs are
+    ///   too few to tell (a release that every run of A has leaves none of A), as inside another one: when it says more among
     ///   the runs with a fact, or when nobody can tell.
     fn choose(&mut self, mut sets: Vec<Set>, limit: usize) -> Result<(Vec<Chosen>, u64)> {
         // One entry for each set of runs: words, values and steps were tested apart.
@@ -1279,9 +1285,14 @@ impl Teller<'_, '_> {
                 let (x, k) = (s.x - both_a, s.k - both);
                 if self.bench.facts.exact(x, k, a - ka, n - kn) < s.bar {
                     let i = most.expect("a fact").1;
-                    // Could so many runs pass there at all?
-                    let fair = self.bench.facts.exact(k.min(a - ka), k, a - ka, n - kn) >= s.bar;
+                    // Would it pass there if it were as common there as in all runs? Else these runs cannot tell.
+                    let (ra, rb) = (a - ka, (n - kn) - (a - ka));
+                    let usual_a = (s.x * ra) as f64 / a as f64;
+                    let usual_b = ((s.k - s.x) * rb) as f64 / (n - a) as f64;
+                    let usual = (usual_a.round() as usize, (usual_a.round() + usual_b.round()) as usize);
+                    let fair = self.bench.facts.exact(usual.0, usual.1, ra, ra + rb) >= s.bar;
                     if fair || !self.is_more(s, (both_a, both), (ka, kn), &chosen[i], false, &mut asks, &mut folded)? {
+                        self.along += u64::from(fair);
                         chosen[i].folded += if fair { s.whats.len() as u64 } else { folded };
                         continue;
                     }
