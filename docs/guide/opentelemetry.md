@@ -17,20 +17,25 @@ Magpie stores traces only. Metrics and logs sent to the same address (`/v1/metri
 
 ## Point your app at Magpie
 
-Most OpenTelemetry SDKs read these environment variables, with no code change:
+On the same machine there is nothing to set: Magpie listens on the standard OpenTelemetry ports. For a server on another machine, or an app that sends to another place today, set the address. Most OpenTelemetry SDKs read these variables, with no code change:
 
 ```sh
-# OTLP/HTTP with protobuf (the default of most SDKs); JSON is http/json, which the Python SDK does not have
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-# or OTLP/gRPC
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 ```
 
-The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of the server README makes an HTTP exporter that reads the address from these variables: with it, use the `http/protobuf` line and port 4318, or no span is stored. The LangChain, LlamaIndex and OpenAI Agents setups have the HTTP address in their code.
+An app that only calls the OpenAI or Anthropic SDK makes no spans by itself. It needs the OpenInference instrumentation of its SDK, for example in Python:
+
+```sh
+pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
+opentelemetry-instrument python app.py
+```
+
+The Anthropic SDK, and both SDKs in Node.js: [docs.magpiedb.com/guides/openai-anthropic](https://docs.magpiedb.com/guides/openai-anthropic).
+
+If no span arrives, look at the port and the protocol: `http/protobuf` (or `http/json`, which the Python SDK does not have) goes to port 4318, and `grpc` goes to port 4317. `grpc` works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of the server README makes an HTTP exporter that reads the address from these variables: use port 4318. The LangChain, LlamaIndex and OpenAI Agents setups have the HTTP address in their code.
 
 With API keys and TLS on the server ([operations.md](operations.md)), add the key and the CA that signed the server's certificate (`%20` is a space):
 
-<!-- check: skip -->
 ```sh
 export OTEL_EXPORTER_OTLP_ENDPOINT=https://magpie-host:4318
 export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."
@@ -41,63 +46,42 @@ The OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested this way, wi
 
 ## An example: an app in Python
 
-<!-- check: server magpie-server --dir ./traces -->
-
-This app makes one agent run by hand: an agent span with a model call inside. A real app gets such spans from its framework or from an instrumentation library.
+A real app gets its spans from its framework or from an instrumentation library. For an agent that you wrote yourself, you make the spans. This app makes one agent run, an agent span with a model call inside:
 
 ```sh
-uv venv --quiet --allow-existing .otel && uv pip install --quiet --python .otel/bin/python opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-exporter-otlp-proto-grpc
-cat > agent.py <<'EOF'
-import json, sys
+pip install opentelemetry-distro opentelemetry-exporter-otlp
+```
+
+```python
+# agent.py
+import json
 from opentelemetry import trace
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-if sys.argv[1:] == ["grpc"]:
-    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-else:
-    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-
-provider = TracerProvider(resource=Resource.create({"service.name": "support-bot", "deployment.environment.name": "prod"}))
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))  # reads OTEL_EXPORTER_OTLP_ENDPOINT
-tracer = provider.get_tracer("my-agent")
+tracer = trace.get_tracer("my-agent")
 
 with tracer.start_as_current_span("invoke_agent support") as agent:
     agent.set_attribute("gen_ai.operation.name", "invoke_agent")
     agent.set_attribute("user.id", "user-7")
     agent.set_attribute("session.id", "chat-42")
-    with tracer.start_as_current_span("chat gpt-4o") as llm:
-        llm.set_attribute("gen_ai.operation.name", "chat")
-        llm.set_attribute("gen_ai.request.model", "gpt-4o")
-        llm.set_attribute("gen_ai.usage.input_tokens", 120)
-        llm.set_attribute("gen_ai.usage.output_tokens", 40)
-        llm.set_attribute("gen_ai.input.messages", json.dumps(
-            [{"role": "user", "parts": [{"type": "text", "content": "Where is my parcel?"}]}]))
-        llm.set_attribute("gen_ai.output.messages", json.dumps(
-            [{"role": "assistant", "parts": [{"type": "text", "content": "It arrives on Monday."}]}]))
 
-provider.shutdown()  # sends the spans that wait in the batch
-EOF
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 .otel/bin/python agent.py        # OTLP/HTTP, protobuf
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 .otel/bin/python agent.py grpc   # OTLP/gRPC
-sleep 2   # new spans are searchable after the next commit
+    with tracer.start_as_current_span("chat gpt-4o") as call:
+        call.set_attribute("gen_ai.operation.name", "chat")
+        call.set_attribute("gen_ai.request.model", "gpt-4o")
+        call.set_attribute("gen_ai.usage.input_tokens", 120)
+        call.set_attribute("gen_ai.usage.output_tokens", 40)
+        call.set_attribute("gen_ai.input.messages", json.dumps(
+            [{"role": "user", "parts": [{"type": "text", "content": "Where is my parcel?"}]}]))
+        call.set_attribute("gen_ai.output.messages", json.dumps(
+            [{"role": "assistant", "parts": [{"type": "text", "content": "It arrives on Monday."}]}]))
 ```
 
-Two runs went in: one over HTTP, one over gRPC. Find them by a word of the prompt (`jq` only makes the answer short):
+Run it, then search for `parcel` at <http://127.0.0.1:4318>:
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"text": {"words": "parcel"}}], "previewChars": 60}' \
-  | jq -c '.count, (.traces[] | {name, userId, sessionId, spanCount, inputTokens, outputTokens, inputPreview, outputPreview})'
+opentelemetry-instrument python agent.py
 ```
 
-```json
-2
-{"name":"invoke_agent support","userId":"user-7","sessionId":"chat-42","spanCount":2,"inputTokens":120,"outputTokens":40,"inputPreview":"user: Where is my parcel?","outputPreview":"assistant: It arrives on Monday."}
-{"name":"invoke_agent support","userId":"user-7","sessionId":"chat-42","spanCount":2,"inputTokens":120,"outputTokens":40,"inputPreview":"user: Where is my parcel?","outputPreview":"assistant: It arrives on Monday."}
-```
-
-The Python SDK also sends the last batch when Python exits normally: without the `provider.shutdown()` line, every run was stored. In a process that does not exit normally, such as a worker that never ends, call `provider.force_flush()` after each run.
+`opentelemetry-instrument` makes the exporter, and sends the last spans when Python exits normally. In a process that never ends, such as a worker, call `trace.get_tracer_provider().force_flush()` after each run.
 
 ## From an agent framework
 
@@ -154,7 +138,7 @@ The full table (cached and reasoning tokens, time to first token, cost, every na
 
 Some rules to know:
 
-- **Text is made readable.** A message list becomes one `role: text` line per message (you saw `user: Where is my parcel?` above). Other JSON objects become `key: value` lines.
+- **Text is made readable.** A message list becomes one `role: text` line per message (for example `user: Where is my parcel?`). Other JSON objects become `key: value` lines.
 - **Tokens come from model calls only.** An agent span reports the sum of the model calls under it. Magpie does not count those tokens twice. The agent's own numbers stay in its attributes.
 - **Cost.** The GenAI conventions have no cost attribute. Magpie reads `gen_ai.usage.cost` and OpenInference `llm.cost.*`. Or give the server a price table (`--prices`), and it computes the cost of each model call: [`crates/server/README.md`, "Cost"](../../crates/server/README.md#cost).
 - **A retry does not make a copy.** Spans are written with `upsert`: a span with the same trace id and span id replaces the one before.

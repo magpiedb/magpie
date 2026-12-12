@@ -17,34 +17,33 @@
 
 ## Quick start
 
-Get `magpie-server` for macOS or Linux from the [release](https://github.com/magpiedb/magpie/releases/latest) (the commands: [quick start, "Download"](docs/guide/quick-start.md#download)), or run the Docker image (amd64 and arm64):
+On macOS or Linux, install the server and start it:
 
 ```sh
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+magpie-server --dir traces
 ```
 
-Or build it from this repo (stable Rust), then send a sample agent run from a second terminal and open the viewer:
+In a second terminal, send a made-up agent run:
 
 ```sh
-cargo build --release -p magpie-server
-target/release/magpie-server --dir ./traces
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
 ```
+
+Open <http://127.0.0.1:4318> and search for `refund`.
+
+Your own app needs no address and no key on the same machine, because Magpie listens on the standard OpenTelemetry ports. For a Python app that calls the OpenAI SDK:
 
 ```sh
-scripts/send-trace.sh     # in a second terminal
-open http://127.0.0.1:4318/
+pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
+opentelemetry-instrument python app.py
 ```
 
-Point any OpenTelemetry SDK at the server:
+Other SDKs and agent frameworks: [OpenTelemetry](https://docs.magpiedb.com/guides/opentelemetry). Docker, a download by hand, a build from source: [Install](https://docs.magpiedb.com/install).
 
-```sh
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-```
+**No server:** the library runs inside your app, like SQLite. `pip install magpiedb`, `npm install magpiedb` or `cargo add magpiedb` ([quick start](https://docs.magpiedb.com/library-quickstart)).
 
-The library, with no server (it runs in your app, like SQLite): `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb` ([quick start, part 5](docs/guide/quick-start.md#5-or-the-library-in-your-app)).
-
-Next: [queries](docs/guide/queries.md) and [operations](docs/guide/operations.md) (keys, TLS, tenants, retention, masking, backups) before you expose the server to other machines.
+Read [operations](docs/guide/operations.md) (keys, TLS, tenants, retention, masking, backups) before you open the server to other machines.
 
 ## Where to start
 

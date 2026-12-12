@@ -13,7 +13,7 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
   curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
   ```
 
-  This is for macOS and Linux. It puts `magpie-server` in `~/.local/bin`, and tells you if that folder is not on your `PATH`. Docker, a download by hand, or a build from source: [Install](/install).
+  This is for macOS and Linux. If it prints an `export PATH` line at the end, run that line too. Docker, a download by hand, or a build from source: [Install](/install).
 </Step>
 <Step title="Start">
   ```sh
@@ -63,10 +63,11 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
       LangChain, LangGraph, LlamaIndex, the OpenAI Agents SDK and others: [the setup for each one](/guides/opentelemetry#set-up-your-framework).
     </Tab>
     <Tab title="It has OpenTelemetry">
-      Start your app as you do now. If its traces go to another address, set this one:
+      Start your app as you do now. If its traces go to another place today, set these two:
 
       ```sh
       export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+      export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
       ```
     </Tab>
   </Tabs>

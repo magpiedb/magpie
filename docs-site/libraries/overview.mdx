@@ -9,7 +9,6 @@ description: "Install magpiedb for Node.js, Python or Rust, open a store in your
 npm install magpiedb
 ```
 ```sh Python
-python3 -m venv .venv && source .venv/bin/activate   # a virtual environment
 pip install magpiedb
 ```
 ```sh Rust
@@ -25,27 +24,7 @@ cargo add magpiedb
 | Other systems | Windows and Linux with musl (Alpine): build from source | pip builds the source package, which needs Rust (stable) | |
 | Runtime | Node 18 or newer | CPython 3.9 or newer (one abi3 wheel); no wheel for the free-threaded build | Rust 1.89 or newer |
 
-<Accordion title="Build from source">
-  `REPO` is the folder of a clone of [the repo](https://github.com/magpiedb/magpie). You need Rust (stable); for Node.js also Node 24, for Python also [`uv`](https://docs.astral.sh/uv/).
-
-  <CodeGroup>
-  ```sh Node.js
-  (cd "$REPO/bindings/node" && npm ci && npm run build)
-  npm install "$REPO/bindings/node"       # in the folder of your app
-  ```
-  ```sh Python
-  cd "$REPO/bindings/python"
-  uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
-  .venv/bin/maturin develop --release --uv   # builds the module and installs it into .venv
-  # run your app with "$REPO/bindings/python/.venv/bin/python"
-  ```
-  ```sh Rust
-  cargo add magpiedb --path "$REPO/crates/core"
-  ```
-  </CodeGroup>
-
-  The first build compiles the engine (some minutes). Tests and wheels: [Node.js](/libraries/node#build-and-test), [Python](/libraries/python#build-and-test).
-</Accordion>
+New here? The [library quick start](/library-quickstart) writes a run and finds it. For a system with no ready package: [Build from source](/install#build-from-source).
 
 ## Open a store
 

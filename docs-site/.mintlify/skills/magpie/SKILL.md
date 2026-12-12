@@ -2,7 +2,7 @@
 name: magpie
 description: Add Magpie tracing to a project, and query a running magpie-server to find why an AI agent run failed. Use when the user mentions Magpie, magpiedb or magpie-server; wants to store, search or view the traces of an AI agent or LLM app; wants to send OpenTelemetry traces to Magpie; or asks why an agent run, a tool call or a model call failed, or how many tokens or how much money the runs used.
 license: Apache-2.0
-compatibility: Needs curl and a running magpie-server (default http://127.0.0.1:4318). The server comes from the GitHub Releases download or the Docker image ghcr.io/magpiedb/magpie-server; building it from source needs git and stable Rust.
+compatibility: Needs curl and a running magpie-server (default http://127.0.0.1:4318). The server comes from the install script or the Docker image ghcr.io/magpiedb/magpie-server; building it from source needs git and stable Rust.
 ---
 
 # Magpie
@@ -20,10 +20,10 @@ Magpie is a trace store for AI agents. `magpie-server` takes OpenTelemetry trace
 
 Fetch https://docs.magpiedb.com/agent-setup.md and follow its steps in order. It has the rules for the user's consent, the tested OpenTelemetry setup for each framework, and the checks. In short:
 
-1. Get the server: the download for the user's system from https://github.com/magpiedb/magpie/releases (the quick start at https://docs.magpiedb.com/quickstart.md has the commands and the checksum check), or Docker (in the background): `docker run -d --rm --name magpie -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0`. Without either: `git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie ~/src/magpie && cd ~/src/magpie && cargo build --release -p magpie-server`.
+1. Get the server: `curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh` (macOS and Linux; it checks the checksum and puts `magpie-server` in `~/.local/bin`). Or Docker, in the background: `docker run -d --rm --name magpie -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0`. Other ways: https://docs.magpiedb.com/install.md.
 2. Start it (not needed with Docker): `magpie-server --dir ~/magpie-traces`.
 3. Check: `magpie-server doctor` prints `All 5 checks passed.` (with Docker: `curl -s localhost:4318/healthz` answers `ok`). A failed check prints a `fix` line.
-4. Add the setup for the app's framework, or set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` for an app with an OpenTelemetry SDK.
+4. Add the setup for the app's framework. On the same machine an app needs no address: Magpie listens on the standard OpenTelemetry ports. If the app sends to another place today, set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`.
 5. Send the test trace of the page, check that it arrived, and tell the user to open `http://127.0.0.1:4318/`.
 
 ## Job 2: find why an agent run failed

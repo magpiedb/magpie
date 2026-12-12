@@ -212,7 +212,7 @@ impl Doctor<'_> {
             }
             Ok(a) if a.status == 503 => {
                 let text = a.text();
-                self.fail("server", format!("it answers, but GET /healthz says: {text}"),"see the server's log; a full disk: free space (crates/server/README.md, \"A full disk\")");
+                self.fail("server", format!("it answers, but GET /healthz says: {text}"),"see the server's log; a full disk: free space (https://docs.magpiedb.com/operations/disk-full)");
                 true
             }
             Ok(a) if a.status == 403 && a.text().contains("HOST_NOT_ALLOWED") => {
@@ -358,7 +358,7 @@ impl Doctor<'_> {
             400 if error.contains("no tenants") => "this server has one store: leave out --tenant".into(),
             405 => "this server is read-only (it reads its store from a bucket): check the writer server".into(),
             429 => "the server is busy: run the doctor again in a moment".into(),
-            503 => "the store cannot write now: see the server's log (a full disk: crates/server/README.md, \"A full disk\")".into(),
+            503 => "the store cannot write now: see the server's log (a full disk: https://docs.magpiedb.com/operations/disk-full)".into(),
             _ => "see the server's log".into(),
         };
         self.fail("send", format!("POST /v1/traces answers {}: {error}", a.status), fix);
@@ -423,7 +423,7 @@ fn delete(o: &Options, trace_id: &str) -> Value {
 
 const KEY_FIX: &str = "set MAGPIE_KEY to a key with the rights read,write (or give --key-file <file>); make one where the server runs: magpie-server keygen --rights read,write >> keys.jsonl (its --keys-file)";
 const UNKNOWN_KEY_FIX: &str = "check the key: keygen shows it once, and it starts with mgp_; its line must be in the server's --keys-file (read again every 2 s)";
-const SAME_RELEASE: &str = "use the same release of magpie-server for the server and the doctor (docs/guide/quick-start.md, \"Get the server\")";
+const SAME_RELEASE: &str = "use the same release of magpie-server for the server and the doctor (https://docs.magpiedb.com/install)";
 /// A server with API keys and tenants takes the tenant from the key: `x-magpie-tenant` may only name that same one.
 const TENANT_OF_KEY: &str = "leave out --tenant: with API keys the tenant comes from the key (or use a key of that tenant)";
 

@@ -10,7 +10,7 @@ icon: "download"
 curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
 ```
 
-The script finds your system, downloads the newest release, checks its checksum, and puts `magpie-server` in `~/.local/bin`. It needs no `sudo` and changes no other file. You can [read it](https://github.com/magpiedb/magpie/blob/main/scripts/install.sh) first. If `~/.local/bin` is not on your `PATH`, it prints the line to add.
+The script finds your system, downloads the newest release, checks its checksum, and puts `magpie-server` in `~/.local/bin`. It needs no `sudo` and changes no other file. You can [read it](https://github.com/magpiedb/magpie/blob/main/scripts/install.sh) first. On a Mac, `~/.local/bin` is often not on your `PATH`: the script then prints the line to add.
 
 | To | Do this |
 |---|---|
@@ -85,7 +85,7 @@ npm ci && npm run build
 - **Library:** you need this only where there is [no ready package](/libraries/overview), for example on Windows or Alpine.
 - **Node.js:** the build also needs Node 24. Then install the folder in your app: `npm install ../magpie/bindings/node`.
 
-To change Magpie itself, read [CONTRIBUTING.md](https://github.com/magpiedb/magpie/blob/main/CONTRIBUTING.md).
+To change Magpie itself, read [the guide for contributors](https://github.com/magpiedb/magpie/blob/main/CONTRIBUTING.md).
 
 <Columns cols={2}>
   <Card title="Quick start" icon="rocket" href="/quickstart">

@@ -4,23 +4,32 @@ description: "Send traces to magpie-server from any app, SDK or Collector that s
 sidebarTitle: "OpenTelemetry"
 ---
 
-`magpie-server` takes OTLP, the protocol of OpenTelemetry, so any app that sends OpenTelemetry spans can send them to Magpie. You need no Magpie package in your app. Start a server first ([quick start](/quickstart)), then set two environment variables:
+Magpie takes traces from any app that has OpenTelemetry. You need no Magpie package in your app. Start the server first ([quick start](/quickstart)), then pick your framework [below](#set-up-your-framework).
+
+On the same machine there is nothing to set: Magpie listens on the standard OpenTelemetry ports. For a server on another machine, or an app that sends to another place today, set the address:
 
 ```sh
-# OTLP/HTTP with protobuf (the default of most SDKs); JSON is http/json, which the Python SDK does not have
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-# or OTLP/gRPC
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://magpie-host:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-Most OpenTelemetry SDKs read these variables, so you need no code change. An app that only calls the OpenAI or Anthropic SDK makes no spans: it needs [the setup of its SDK](/guides/openai-anthropic). The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK tab and the Python tab (without `grpc`) make an HTTP exporter that reads the address from these variables: with them, use the `http/protobuf` line and port 4318, or no span is stored (Node stops with `Parse Error: Expected HTTP/`, Python logs `Failed to export spans batch`). The LangChain, LlamaIndex and OpenAI Agents tabs have the HTTP address in their code, so these variables do not change them.
+Most OpenTelemetry SDKs read these two variables, so the code of your app does not change. An app that only calls the OpenAI or Anthropic SDK makes no spans by itself: it needs [the setup of its SDK](/guides/openai-anthropic).
 
 | Protocol | Address | Content |
 |---|---|---|
 | OTLP/HTTP | `http://127.0.0.1:4318/v1/traces` | protobuf (`application/x-protobuf`) or JSON (`application/json`), plain or gzip |
 | OTLP/gRPC | `127.0.0.1:4317` | protobuf, plain or gzip |
 
-These are the standard OTLP ports. Change them with `--http-addr` and `--grpc-addr`. Magpie stores traces. Not in 0.1.0, it comes with the next release: logs that are GenAI events (the prompt and answer text that some instrumentations send as logs, not on the span) are stored with their span ([GenAI text in log events](/guides/genai-events)); 0.1.0 stores no logs. Metrics and other logs sent to the same address get `200` and are not stored ([what the server answers](#what-the-server-answers)).
+Change the ports with `--http-addr` and `--grpc-addr`. Magpie stores traces. Metrics sent to the same address get `200` and are not stored ([what the server answers](#what-the-server-answers)). Logs are not stored in 0.1.0; from the next release, logs that are GenAI events are stored with their span ([GenAI text in log events](/guides/genai-events)).
+
+<Accordion title="No span arrives? The port and the protocol must agree">
+  - `http/protobuf` goes to port 4318, and `grpc` goes to port 4317. With the wrong pair, no span is stored: Node.js stops with `Parse Error: Expected HTTP/`, and Python logs `Failed to export spans batch`.
+  - To send over gRPC, set `OTEL_EXPORTER_OTLP_ENDPOINT=http://magpie-host:4317` and `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. This works only when the SDK makes its exporter from these variables, for example the Node.js `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`.
+  - An exporter made in the code speaks the protocol of its package, whatever the variables say. The Vercel AI SDK tab makes an HTTP exporter that reads the address from the variables: use port 4318.
+  - The LangChain, LlamaIndex and OpenAI Agents tabs have the HTTP address in their code, so the variables do not change them. Change the address in the code.
+  - JSON is `http/json`, which the Python SDK does not have.
+  - `magpie-server doctor` checks the server itself ([doctor](/reference/doctor-setup)).
+</Accordion>
 
 ## Add an API key and TLS
 
@@ -39,69 +48,14 @@ In code, add the header to each exporter: `authorization: Bearer mgp_...`. The O
 Each setup comes from the docs of its project. Magpie reads the GenAI attribute names they send ([how a span is stored](#what-magpie-keeps)).
 
 <Tabs>
-<Tab title="Python, no framework">
-  This app makes one agent run by hand: an agent span with a model call inside. It sends it twice, over HTTP and over gRPC.
-
-  ```sh
-  uv venv --quiet --allow-existing .otel && uv pip install --quiet --python .otel/bin/python opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-exporter-otlp-proto-grpc
-  cat > agent.py <<'EOF'
-  import json, sys
-  from opentelemetry import trace
-  from opentelemetry.sdk.resources import Resource
-  from opentelemetry.sdk.trace import TracerProvider
-  from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-  if sys.argv[1:] == ["grpc"]:
-      from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-  else:
-      from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-
-  provider = TracerProvider(resource=Resource.create({"service.name": "support-bot", "deployment.environment.name": "prod"}))
-  provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))  # reads OTEL_EXPORTER_OTLP_ENDPOINT
-  tracer = provider.get_tracer("my-agent")
-
-  with tracer.start_as_current_span("invoke_agent support") as agent:
-      agent.set_attribute("gen_ai.operation.name", "invoke_agent")
-      agent.set_attribute("user.id", "user-7")
-      agent.set_attribute("session.id", "chat-42")
-      with tracer.start_as_current_span("chat gpt-4o") as llm:
-          llm.set_attribute("gen_ai.operation.name", "chat")
-          llm.set_attribute("gen_ai.request.model", "gpt-4o")
-          llm.set_attribute("gen_ai.usage.input_tokens", 120)
-          llm.set_attribute("gen_ai.usage.output_tokens", 40)
-          llm.set_attribute("gen_ai.input.messages", json.dumps(
-              [{"role": "user", "parts": [{"type": "text", "content": "Where is my parcel?"}]}]))
-          llm.set_attribute("gen_ai.output.messages", json.dumps(
-              [{"role": "assistant", "parts": [{"type": "text", "content": "It arrives on Monday."}]}]))
-
-  provider.shutdown()  # sends the spans that wait in the batch
-  EOF
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 .otel/bin/python agent.py        # OTLP/HTTP, protobuf
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 .otel/bin/python agent.py grpc   # OTLP/gRPC
-  sleep 2   # new spans are searchable after the next commit
-  ```
-
-  Find the two runs by a word of the prompt (`jq` only makes the answer short):
-
-  ```sh
-  curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"text": {"words": "parcel"}}], "previewChars": 60}' \
-    | jq -c '.count, (.traces[] | {name, userId, sessionId, spanCount, inputTokens, outputTokens, inputPreview, outputPreview})'
-  ```
-
-  ```json
-  2
-  {"name":"invoke_agent support","userId":"user-7","sessionId":"chat-42","spanCount":2,"inputTokens":120,"outputTokens":40,"inputPreview":"user: Where is my parcel?","outputPreview":"assistant: It arrives on Monday."}
-  {"name":"invoke_agent support","userId":"user-7","sessionId":"chat-42","spanCount":2,"inputTokens":120,"outputTokens":40,"inputPreview":"user: Where is my parcel?","outputPreview":"assistant: It arrives on Monday."}
-  ```
-
-  The Python SDK also sends the last batch when Python exits normally: without the `provider.shutdown()` line, every run was stored. In a process that does not exit normally, such as a worker that never ends, call `provider.force_flush()` after each run.
-</Tab>
 <Tab title="Vercel AI SDK">
   From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry), with the standard OpenTelemetry Node SDK as the exporter. This is AI SDK 7. Tested on 2026-12-07 with `ai@7.1.1`, `@ai-sdk/otel@1.0.191` and the SDK's mock model; keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent.
 
-  ```js
-  // npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
-  // OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node app.mjs
+  ```sh
+  npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
+  ```
+
+  ```js app.mjs
   import { NodeSDK } from '@opentelemetry/sdk-node'
   import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
   import { registerTelemetry, generateText } from 'ai'
@@ -122,7 +76,7 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   await sdk.shutdown()   // before a short script ends: it sends the last spans
   ```
 
-  - `OTEL_SERVICE_NAME` names the service (else `unknown_service:node`). The Node SDK also sends metrics, which Magpie does not store: `OTEL_METRICS_EXPORTER=none` stops them.
+  - Set `OTEL_SERVICE_NAME=my-app` to name the service (else `unknown_service:node`). The Node SDK also sends metrics, which Magpie does not store: `OTEL_METRICS_EXPORTER=none` stops them.
   - `streamText`: read the stream to its end before `sdk.shutdown()`, with `await result.consumeStream()` or a `for await` loop over `result.textStream`. A stream that is never read stores no span.
   - Not read by 0.1.0: AI SDK 7 sends the time to first chunk as `gen_ai.client.operation.time_to_first_chunk`. It stays in the attributes, and `timeToFirstTokenMs` is empty.
 
@@ -131,9 +85,12 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
 <Tab title="LangChain and LangGraph">
   For Python, through LangSmith's OpenTelemetry mode ([docs.langchain.com/langsmith/trace-with-opentelemetry](https://docs.langchain.com/langsmith/trace-with-opentelemetry), section "Configure alternate OTLP endpoints"). `LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith. Tested.
 
-  ```python
-  # pip install "langsmith[otel]" langchain
-  # LANGSMITH_OTEL_ENABLED=true LANGSMITH_TRACING=true LANGSMITH_OTEL_ONLY=true python app.py
+  ```sh
+  pip install "langsmith[otel]" langchain
+  export LANGSMITH_TRACING=true LANGSMITH_OTEL_ENABLED=true LANGSMITH_OTEL_ONLY=true
+  ```
+
+  ```python app.py
   from opentelemetry import trace
   from opentelemetry.sdk.trace import TracerProvider
   from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -165,8 +122,11 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
 <Tab title="LlamaIndex">
   For Python, through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-llama-index)). Tested; call `provider.shutdown()` before a short script ends.
 
-  ```python
-  # pip install openinference-instrumentation-llama-index opentelemetry-sdk opentelemetry-exporter-otlp
+  ```sh
+  pip install openinference-instrumentation-llama-index opentelemetry-sdk opentelemetry-exporter-otlp
+  ```
+
+  ```python app.py
   from opentelemetry.sdk.trace import TracerProvider
   from opentelemetry.sdk.trace.export import BatchSpanProcessor
   from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -183,8 +143,11 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
 
   The other way is LlamaIndex's own package `llama-index-observability-otel` ([PyPI](https://pypi.org/project/llama-index-observability-otel/)). Also tested. It gives the text, but its spans have no kind, model name or token counts.
 
-  ```python
-  # pip install llama-index-core llama-index-observability-otel opentelemetry-exporter-otlp
+  ```sh
+  pip install llama-index-core llama-index-observability-otel opentelemetry-exporter-otlp
+  ```
+
+  ```python app.py
   from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
   from llama_index.observability.otel import LlamaIndexOpenTelemetry
   from llama_index.core.instrumentation.dispatcher import instrument_tags
@@ -202,8 +165,11 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
 <Tab title="OpenAI Agents SDK">
   For Python, through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents); the SDK's [tracing page](https://openai.github.io/openai-agents-python/tracing/) lists such processors). Tested on 2026-12-07 with `openai-agents` 0.26.2 and `openinference-instrumentation-openai-agents` 2.9.0, against a local mock of the OpenAI API.
 
-  ```python
-  # pip install openai-agents openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp
+  ```sh
+  pip install openai-agents openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp
+  ```
+
+  ```python app.py
   from opentelemetry.sdk.trace import TracerProvider
   from opentelemetry.sdk.trace.export import BatchSpanProcessor
   from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -223,8 +189,11 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
 <Tab title="Mastra">
   Through `@mastra/otel-exporter` ([mastra.ai/docs/observability/tracing/exporters/otel](https://mastra.ai/docs/observability/tracing/exporters/otel), "Custom or generic OTEL endpoints"). It follows the GenAI conventions (semconv 1.41: `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.usage.*`). **Not tested.**
 
+  ```sh
+  npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto
+  ```
+
   ```ts
-  // npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto
   import { Mastra } from '@mastra/core'
   import { Observability } from '@mastra/observability'
   import { OtelExporter } from '@mastra/otel-exporter'
@@ -260,6 +229,43 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   - `userId` is the `user.id` that Claude Code puts on every span: an id of the Claude Code install, not your user. For your own user id, set `OTEL_RESOURCE_ATTRIBUTES=enduser.id=alice` and find the runs with `{"root": {"attributes": {"enduser.id": "alice"}}}`.
   - With `BETA_TRACING_ENDPOINT`, Claude Code also sends its logs. The server answers with a partial success and does not store them.
   - Not read by 0.1.0: Claude Code's time to first token, `ttft_ms`. It stays in the attributes, and `timeToFirstTokenMs` is empty.
+</Tab>
+<Tab title="Python, no framework">
+  For an agent that you wrote yourself: you make the spans. This app makes one agent run, an agent span with a model call inside.
+
+  ```sh
+  pip install opentelemetry-distro opentelemetry-exporter-otlp
+  ```
+
+  ```python agent.py
+  import json
+  from opentelemetry import trace
+
+  tracer = trace.get_tracer("my-agent")
+
+  with tracer.start_as_current_span("invoke_agent support") as agent:
+      agent.set_attribute("gen_ai.operation.name", "invoke_agent")
+      agent.set_attribute("user.id", "user-7")
+      agent.set_attribute("session.id", "chat-42")
+
+      with tracer.start_as_current_span("chat gpt-4o") as call:
+          call.set_attribute("gen_ai.operation.name", "chat")
+          call.set_attribute("gen_ai.request.model", "gpt-4o")
+          call.set_attribute("gen_ai.usage.input_tokens", 120)
+          call.set_attribute("gen_ai.usage.output_tokens", 40)
+          call.set_attribute("gen_ai.input.messages", json.dumps(
+              [{"role": "user", "parts": [{"type": "text", "content": "Where is my parcel?"}]}]))
+          call.set_attribute("gen_ai.output.messages", json.dumps(
+              [{"role": "assistant", "parts": [{"type": "text", "content": "It arrives on Monday."}]}]))
+  ```
+
+  Run it, then search for `parcel` at [http://127.0.0.1:4318](http://127.0.0.1:4318):
+
+  ```sh
+  opentelemetry-instrument python agent.py
+  ```
+
+  `opentelemetry-instrument` makes the exporter, and sends the last spans when Python exits normally. In a process that never ends, such as a worker, call `trace.get_tracer_provider().force_flush()` after each run.
 </Tab>
 <Tab title="Collector">
   Add Magpie as one more exporter of an OpenTelemetry Collector. Tested on 2026-12-07 with `otelcol` 0.166.0, over HTTP and gRPC, with and without a key and TLS.
@@ -319,7 +325,7 @@ The full table (cached and reasoning tokens, time to first token, cost, every na
 
 | Rule | What happens |
 |---|---|
-| Text is made readable | A message list becomes one `role: text` line per message (`user: Where is my parcel?` above). Other JSON objects become `key: value` lines. |
+| Text is made readable | A message list becomes one `role: text` line per message (for example `user: Where is my parcel?`). Other JSON objects become `key: value` lines. |
 | Tokens come from model calls only | An agent span reports the sum of the model calls under it. Magpie does not count those tokens twice; the agent's own numbers stay in its attributes. |
 | Cost | The GenAI conventions have no cost attribute. Magpie reads `gen_ai.usage.cost` and OpenInference `llm.cost.*`, or computes the cost of each model call from a price table (`--prices`): [the server reference, "Cost"](/reference/mapping-cost-masking#cost). |
 | A retry makes no copy | Spans are written with `upsert`: a span with the same trace id and span id replaces the one before. |

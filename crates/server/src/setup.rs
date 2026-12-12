@@ -16,9 +16,11 @@ use serde_json::Value;
 
 use crate::doctor::DEFAULT_URL;
 
-const README: &str = "crates/server/README.md, \"From an agent framework\"";
-const GUIDE: &str = "docs/guide/opentelemetry.md, \"Point your app at Magpie\"";
-const AGENT_SETUP: &str = "docs-site/agent-setup.mdx, \"Step 8: Add the setup\"";
+// Where the user reads the same setup. A user of `magpie-server setup` has the program, not this repo: pages of the docs
+// site, not files. The test below reads the file of the repo behind each one.
+const README: &str = "https://docs.magpiedb.com/guides/opentelemetry#set-up-your-framework"; // crates/server/README.md, "From an agent framework"
+const GUIDE: &str = "https://docs.magpiedb.com/guides/opentelemetry"; // docs/guide/opentelemetry.md, "Point your app at Magpie"
+const AGENT_SETUP: &str = "https://docs.magpiedb.com/guides/openai-anthropic"; // docs-site/agent-setup.mdx, "Step 8: Add the setup"
 
 /// One setup of the docs.
 struct Recipe {
@@ -273,11 +275,11 @@ const PLAIN: Recipe = Recipe {
     language: "any",
     tested: true,
     // Not the words of the docs: two facts of the guide, which `every_setup_is_in_the_docs` checks there.
-    tested_note: "Run: the Python app of docs/guide/opentelemetry.md (\"An example: an app in Python\") sends with OTEL_EXPORTER_OTLP_ENDPOINT, and the OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested with the key and CA variables (crates/server/e2e/).",
+    tested_note: "Run: a Python app started with opentelemetry-instrument (https://docs.magpiedb.com/guides/opentelemetry, the tab \"Python, no framework\"), and the OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested with the key and CA variables (crates/server/e2e/).",
     install: None,
     env: &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"), ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")],
     code: None,
-    notes: &["Most OpenTelemetry SDKs read these environment variables. They are enough only for an app that makes spans already: an OpenTelemetry SDK with an OTLP exporter, and spans of its model calls (an instrumentation, or spans by hand). An app that only calls a model's SDK makes none: see the setups of the OpenAI and Anthropic SDKs in docs-site/agent-setup.mdx."],
+    notes: &["Most OpenTelemetry SDKs read these environment variables. They are enough only for an app that makes spans already: an OpenTelemetry SDK with an OTLP exporter, and spans of its model calls (an instrumentation, or spans by hand). An app that only calls a model's SDK makes none: see the setups of the OpenAI and Anthropic SDKs: https://docs.magpiedb.com/guides/openai-anthropic"],
     source: GUIDE,
     docs: Some("https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/"),
 };
@@ -525,13 +527,13 @@ pub fn run(o: &Options) -> Result<Report, String> {
         let language = if plain.len() == 1 { plain[0] } else { "any" };
         let mut s = setup(&PLAIN, language, o);
         if plain.contains(&"python") {
-            s.notes.push("A whole app in Python that sends to Magpie this way, run with every answer checked: docs/guide/opentelemetry.md, \"An example: an app in Python\".".into());
+            s.notes.push("A whole app in Python that sends to Magpie this way, run with every answer checked: https://docs.magpiedb.com/guides/opentelemetry (the tab \"Python, no framework\").".into());
         }
         if plain.contains(&"javascript") {
             s.notes.push("The tested JavaScript code: crates/server/e2e/run.mjs (the OpenTelemetry JS SDK, with the protobuf, JSON and gRPC exporters).".into());
         }
         if plain.contains(&"rust") {
-            s.notes.push("Rust: no setup of the OpenTelemetry SDK for Rust is tested with Magpie. Or use the library magpiedb in your app, with no server: docs/guide/quick-start.md, \"5. Or: the library in your app\".".into());
+            s.notes.push("Rust: no setup of the OpenTelemetry SDK for Rust is tested with Magpie. Or use the library magpiedb in your app, with no server: https://docs.magpiedb.com/library-quickstart".into());
         }
         setups.push(s);
     }
@@ -660,7 +662,7 @@ mod tests {
         let flat = |t: &str| t.lines().map(str::trim_start).collect::<Vec<_>>().join("\n");
         let agent_setup = flat(include_str!("../../../docs-site/agent-setup.mdx"));
         // The two facts of the plain setup's note.
-        assert!(guide.contains("OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 .otel/bin/python agent.py"));
+        assert!(guide.contains("opentelemetry-instrument python agent.py"));
         assert!(guide.contains("The OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested this way, with a key and TLS (`crates/server/e2e/`)."));
         for r in RECIPES {
             let doc = match r.source {
