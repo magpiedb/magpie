@@ -1994,7 +1994,9 @@ fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
         let payload: Value = serde_json::from_str(m["payload"].as_str()?).ok()?;
         payload["wal_seq"].as_u64()
     };
-    let live = magpiedb::internals::live_folder(dir).ok()?; // the store folder, or its generation
+    // The store folder, or its generation; also of the older build of `--old-bin` (`live_folder` refuses its store, and
+    // then no kill of a run with two builds was counted as one between the two commits).
+    let live = magpiedb::internals::live_folder_of_any(dir).ok()?;
     Some((seq(live.join("meta.json"))?, seq(live.join("traces/meta.json"))?))
 }
 
