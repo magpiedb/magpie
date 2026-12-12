@@ -360,6 +360,18 @@ impl Slow {
                 assert!(fact.parts.iter().all(|p| Slow::has(run, cut && !errors, p)), "{fact:#?}");
                 assert!(e.span_id.is_none() || run.iter().any(|s| Some(&s.span_id) == e.span_id.as_ref()));
             }
+            // "Inside another fact" is said of a fact with clearly fewer runs.
+            if let Some(i) = fact.inside {
+                let all = |f: &WhyFact| f.a.with + f.b.with;
+                let outer = if errors { &w.errors[i] } else { &w.facts[i] };
+                assert!(all(fact) * 10 <= all(outer) * 9, "inside a fact with no more runs: {fact:#?} {outer:#?}");
+            }
+            // One measure is one fact, whatever its limit: not "more than 5 seconds" and "more than 9 seconds".
+            let measure = |f: &WhyFact| matches!(f.parts[..], [WhyPart { kind: WhyKind::More | WhyKind::Repeat, .. }]).then(|| (f.parts[0].field.clone(), f.parts[0].text.clone()));
+            if let Some(m) = measure(fact) {
+                let same = if errors { &w.errors } else { &w.facts }.iter().filter(|f| measure(f).as_ref() == Some(&m)).count();
+                assert_eq!(same, 1, "{m:?} is more than one fact: {w:#?}");
+            }
             // Never a word of what led to what.
             let said = format!("{} {} {:?} {:?}", w.summary, fact.fact, w.notes, w.not_looked_at).to_lowercase();
             assert!(!["cause", "because", "reason", "due to"].iter().any(|x| said.contains(x)), "{said}");
@@ -610,6 +622,62 @@ fn more_tokens_of_a_run() {
         let w = Fixture::new("tokens", &runs).ids(&x, &y);
         let p = &w.facts[0].parts[0];
         assert_eq!((p.kind, p.field.as_str()), (WhyKind::More, "tokens"), "{name}: {w:#?}");
+    }
+}
+
+/// Two words that are in nearly the same runs: one fact. Not a fact "inside" another one with as many runs.
+#[test]
+fn two_things_in_nearly_the_same_runs_are_one_fact() {
+    for (name, mut runs) in both_sets(600) {
+        let mut r = Rng(31);
+        let a = r.some(600, 300);
+        let bad: Vec<usize> = (0..600).filter(|i| a[*i]).collect();
+        for (k, i) in bad[..66].iter().enumerate() {
+            if k < 60 {
+                runs.put(&mut r, *i, "quillomere", true);
+            }
+            if k >= 6 {
+                runs.put(&mut r, *i, "vandrith", true);
+            }
+        }
+        let (x, y) = runs.split(&a);
+        let w = Fixture::new("nearly", &runs).ids(&x, &y);
+        assert_eq!(w.facts.len(), 1, "{name}: {w:#?}");
+        assert_eq!((w.facts[0].a.with, w.facts[0].b.with, w.facts[0].folded), (60, 0, 1), "{name}: {w:#?}");
+    }
+}
+
+/// The runs of A that took many more tokens took more by very different numbers: "more than 30,000" and "more than
+/// 90,000" are one fact.
+#[test]
+fn many_limits_of_one_measure_are_one_fact() {
+    for (name, mut runs) in both_sets(600) {
+        let mut r = Rng(32);
+        let a = r.some(600, 300);
+        for (i, a) in a.iter().enumerate() {
+            if *a && r.chance(0.7) {
+                runs.0[i].last_mut().unwrap().input_tokens += 20_000 + r.below(200_000) as u64;
+            }
+        }
+        let (x, y) = runs.split(&a);
+        let w = Fixture::new("limits", &runs).ids(&x, &y);
+        let tokens = w.facts.iter().filter(|f| f.parts[0].kind == WhyKind::More && f.parts[0].field == "tokens").count();
+        assert_eq!(tokens, 1, "{name}: {w:#?}");
+    }
+    // The same of a step that runs again and again: 3 times, 5 times and 9 times.
+    for (name, mut runs) in both_sets(600) {
+        let mut r = Rng(33);
+        let a = r.some(600, 300);
+        for (i, a) in a.iter().enumerate() {
+            let times = if *a && r.chance(0.8) { 2 + r.below(9) } else { 1 };
+            for k in 0..times {
+                runs.add(i, "poll_status", 0.1 + 0.05 * k as f64, "wait");
+            }
+        }
+        let (x, y) = runs.split(&a);
+        let w = Fixture::new("times", &runs).ids(&x, &y);
+        let polls = w.facts.iter().filter(|f| f.parts.len() == 1 && f.parts[0].kind == WhyKind::Repeat && f.parts[0].text == "poll_status").count();
+        assert_eq!(polls, 1, "{name}: {w:#?}");
     }
 }
 

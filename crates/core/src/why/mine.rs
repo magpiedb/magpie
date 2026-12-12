@@ -56,6 +56,15 @@ impl What {
             What::Both(a, b) => (8, join(a.rank().1, b.rank().1)),
         }
     }
+
+    /// Two limits of one measure: the tokens of a run, its time, or how many times one step ran.
+    pub(super) fn same_measure(&self, other: &What) -> bool {
+        match (self, other) {
+            (What::More { of: x, .. }, What::More { of: y, .. }) => x == y,
+            (What::Repeat { name: x, .. }, What::Repeat { name: y, .. }) => x == y,
+            _ => false,
+        }
+    }
 }
 
 /// A set of runs with everything that is in exactly these runs.

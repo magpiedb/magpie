@@ -1179,7 +1179,9 @@ impl Teller<'_, '_> {
     /// The facts to show, the surest first, and how many more there are.
     ///
     /// Each set of runs is taken in the order of its score, against those that were taken before:
-    /// - nearly the same runs (nine of ten of both together): the same fact;
+    /// - nearly the same runs (nine of ten of both together, or nine of ten of its own and about as many): the same
+    ///   fact. So a fact inside another one always has clearly fewer runs;
+    /// - another limit of the same measure (more than 5 and more than 9 seconds): the same fact, the surest limit;
     /// - inside another one (nine of ten of its runs): shown when it says more inside it (the share of A is bigger
     ///   there), or when nobody can tell, as no run of B has the bigger one: a defect behind a release. Not shown
     ///   when its counts are what the bigger one gives anyway;
@@ -1221,7 +1223,9 @@ impl Teller<'_, '_> {
             let mut most: Option<(usize, usize)> = None;
             for (i, c) in chosen.iter().enumerate() {
                 let both = overlap(&s.bits, &c.bits);
-                if both * 10 >= (s.k + c.k - both) * 9 {
+                let within = both * 10 >= s.k * 9;
+                let same = both * 10 >= (s.k + c.k - both) * 9 || within && s.k * 10 > c.k * 9;
+                if same || s.whats.iter().all(|w| c.whats.iter().any(|x| w.same_measure(x))) {
                     let more: Vec<u64> = self.phrases(&s.whats).collect();
                     let c = &mut chosen[i];
                     c.phrases.extend(more);
@@ -1231,7 +1235,7 @@ impl Teller<'_, '_> {
                 if most.is_none_or(|m| both > m.0) {
                     most = Some((both, i));
                 }
-                if both * 10 >= s.k * 9 && inside.is_none_or(|j| c.k < chosen[j].k) {
+                if within && inside.is_none_or(|j| c.k < chosen[j].k) {
                     inside = Some(i);
                 }
             }
