@@ -526,10 +526,12 @@ A server, the Node package and the Python package refuse the store with the same
 
 So, today:
 
-- **Before release 1 there is no upgrade in place.** A store of an older build is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)). The import keeps one copy of a span that the library's `write` stored twice.
+- **From 0.1.0 to the next release there is nothing to upgrade.** Both use format 14: stop the server, change the program, start it on the same folder. The way back is the same.
+- **In 0.1.0 there is no upgrade in place.** A store of another format is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)). The import keeps one copy of a span that the library's `write` stored twice.
+- Not in 0.1.0, it comes with the next release: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
 - A newer store in an older build is refused too, and nothing is changed: go back to the newer build.
 - A folder with files and no `store.json` is refused. A new store needs an empty folder.
-- The plan for upgrades in place after release 1: [`docs/DESIGN-UPGRADE.md`](../DESIGN-UPGRADE.md) (not built).
+- The design of the upgrade in place: [`docs/DESIGN-UPGRADE.md`](../DESIGN-UPGRADE.md), part B.
 
 ## What an error means
 

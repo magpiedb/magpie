@@ -47,7 +47,7 @@ DOOR, STORE, UPGRADE, BACKUP, SPACE, S3W = "crates/core/src/door.rs", "crates/co
 BOTH = ["generations", "gen_layout_core"]
 UP, DELETE = "crates/core/src/store/upgrade.rs", "crates/core/src/store/delete.rs"
 R = ["upgrade", "upgrade_gen"]
-WAL, SPAN = "crates/core/src/wal.rs", "crates/core/src/span.rs"
+WAL, SPAN, OWNERS = "crates/core/src/wal.rs", "crates/core/src/span.rs", "crates/core/src/owners.rs"
 N = ["upgrade", "next", "next_unit", "unit"]
 NOT_RUN = "            Op::Delete(_) => {\n                not_run += 1;\n                OpRef::Delete(&nothing)\n            }"
 REC = "        let mut record = self.record(&OpRef::Spans { replace: false, spans: &spans })?;"  # of `Store::replay`
@@ -167,6 +167,8 @@ BUGS = {"L": [
     ("a store whose commit payload has another number than its record is taken as a source",
      [(STORE, "    if info.schema_version != number {\n        if number == SCHEMA_VERSION {", "    if info.schema_version != number && number == SCHEMA_VERSION {\n        if number == SCHEMA_VERSION {")], N),
     ("the step table has no step for the test format", [(UPGRADE, "    #[cfg(feature = \"test-next-format\")]\n    Step { from: 14, kind: Kind::Rebuild, queries_change: false, rules_change: false },", "")], N),
+    ("the texts of every store are read with the field numbers of the first store that the thread read",
+     [(OWNERS, "        TEXT_FIELDS.set(Some([self.fs.input, self.fs.output, self.fs.attributes, self.fs.events]));", "        TEXT_FIELDS.set(TEXT_FIELDS.get().or(Some([self.fs.input, self.fs.output, self.fs.attributes, self.fs.events])));")], N),
 ], "C": [
     ("`--check` takes the writer lock", [(UP, "    door::not_a_generation(root)?;\n    let (live, from) = door::look_source(root)?;", "    door::not_a_generation(root)?;\n    let _lock = WriterLock::acquire(root)?;\n    let (live, from) = door::look_source(root)?;")], C),
     ("`--check` makes a file", [(UP, "    let (live, from) = door::look_source(root)?;\n    let generation", "    let (live, from) = door::look_source(root)?;\n    fs::write(root.join(\"checked\"), b\"\")?;\n    let generation")], C),
@@ -223,7 +225,7 @@ def run(names, keep=None):
 # FEW=1 (gates N and C): each bug runs only the run whose test is made for it (one build in place of four). A bug
 # that this run does not catch counts as NOT CAUGHT; the row names the run.
 FEW = {
-    "N": {1: "next_unit", 2: "next", 3: "next", 4: "next", 5: "upgrade", 6: "upgrade", 7: "upgrade", 8: "upgrade", 9: "upgrade", 10: "upgrade", 11: "next", 12: "next", 13: "next", 14: "next", 15: "next_unit"},
+    "N": {1: "next_unit", 2: "next", 3: "next", 4: "next", 5: "upgrade", 6: "upgrade", 7: "upgrade", 8: "upgrade", 9: "upgrade", 10: "upgrade", 11: "next", 12: "next", 13: "next", 14: "next", 15: "next_unit", 16: "next"},
     "C": {1: "server", 2: "next", 3: "server_next", 4: "server_next", 5: "upgrade", 6: "server_next", 7: "server_next", 8: "server_next", 9: "server_next", 10: "upgrade", 11: "upgrade", 12: "upgrade", 13: "upgrade",
           14: "upgrade", 15: "upgrade", 16: "next", 17: "server_next", 18: "server_next"},
 }

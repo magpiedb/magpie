@@ -1,4 +1,4 @@
-//! The maker of the five more fixtures of format 14 (docs/DESIGN-UPGRADE.md B12, gate N; the decision D-N-2):
+//! The maker of the five more fixtures of format 14 (docs/DESIGN-UPGRADE.md B12, gate N; the decision D556):
 //! stores that the build of the tag `v0.1.0` wrote, in states that the upgrade in place must read right.
 //!
 //! - `v14-apart-drop`: the process stopped between the two commits of a drop (`testing::ABORT_IN_DROP`).

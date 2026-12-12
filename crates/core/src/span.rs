@@ -457,7 +457,7 @@ pub(crate) mod f {
     pub const PIECE_STITCHES: [&str; 2] = ["x_in", "x_out"];
     /// The first 200 characters of a text, when a pointer piece starts inside them. Stored only.
     pub const PIECE_PREVIEWS: [&str; 2] = ["pv_in", "pv_out"];
-    /// The one field that the test format 15 adds, at the end of the schema (`schema`): a number column.
+    /// The one field that the test format 15 adds, as the first of the schema (`before_pieces`): a number column.
     pub const X_NEXT: &str = "x_next";
     // saved sums (rollup.rs); a row also has `kind` and `model`
     pub const RU_KEY: &str = "ru_key";
@@ -635,11 +635,6 @@ pub(crate) fn schema() -> Schema {
     for name in f::PIECE_PREVIEWS {
         b.add_text_field(name, STORED);
     }
-    // The test format 15 (the test feature `test-next-format`; docs/DESIGN-UPGRADE.md B12, gate N): one more field
-    // at the end. A column with no terms and no fieldnorms.
-    if crate::store::testing::next_format() {
-        b.add_u64_field(f::X_NEXT, FAST);
-    }
     b.build()
 }
 
@@ -669,6 +664,13 @@ fn before_pieces() -> SchemaBuilder {
     let terms = || NumericOptions::default().set_indexed();
 
     let mut b = Schema::builder();
+    // The test format 15 (the test feature `test-next-format`; docs/DESIGN-UPGRADE.md B12, gate N): one more field,
+    // a column with no terms and no fieldnorms. It is the FIRST field, so every field has another number than in
+    // format 14: a read of an old store with the field numbers of this build, or of another store, gives a wrong
+    // answer and fails a test.
+    if crate::store::testing::next_format() {
+        b.add_u64_field(f::X_NEXT, FAST);
+    }
     b.add_u64_field(f::DOC_TYPE, terms() | FAST);
     b.add_text_field(f::TRACE_ID, exact.clone());
     b.add_u64_field(f::TRACE_NUM, FAST);

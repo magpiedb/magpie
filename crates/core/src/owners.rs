@@ -18,7 +18,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use tantivy::columnar::Column;
 use tantivy::schema::document::{DeserializeError, DocumentDeserialize, DocumentDeserializer};
@@ -126,12 +126,16 @@ struct Plan {
 /// documents of a rebuild and of the writer by hand keep that order): the read stops there.
 struct OwnTexts([Vec<String>; 2]);
 
-/// input, output, attributes, events: the same in every store (the schema of this build).
-static TEXT_FIELDS: OnceLock<[Field; 4]> = OnceLock::new();
+thread_local! {
+    /// input, output, attributes, events: the fields `OwnTexts` looks for, set from the store right before each read.
+    /// Not one value for the process: an upgrade reads a store of an older format, where a field can have another
+    /// number, and the text of an output then came back as the input (ANU-118).
+    static TEXT_FIELDS: std::cell::Cell<Option<[Field; 4]>> = const { std::cell::Cell::new(None) };
+}
 
 impl DocumentDeserialize for OwnTexts {
     fn deserialize<'de, D: DocumentDeserializer<'de>>(mut d: D) -> std::result::Result<OwnTexts, DeserializeError> {
-        let fields = TEXT_FIELDS.get().copied();
+        let fields = TEXT_FIELDS.get();
         let mut out = [Vec::new(), Vec::new()];
         while let Some((field, value)) = d.next_field::<OwnedValue>()? {
             let Some(fs) = fields else { break };
@@ -172,7 +176,6 @@ pub(crate) struct Texts<'a> {
 
 impl<'a> Texts<'a> {
     pub(crate) fn new(fs: Fields, segs: Cow<'a, [SegmentReader]>, limit: usize, counts: Counts) -> Texts<'a> {
-        TEXT_FIELDS.get_or_init(|| [fs.input, fs.output, fs.attributes, fs.events]);
         let limit = testing::OWNER_CACHE.get().unwrap_or(limit);
         Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, known: None }
     }
@@ -404,6 +407,7 @@ impl<'a> Texts<'a> {
         if !self.stores.contains_key(&id) {
             self.stores.insert(id, reader.get_store_reader(1)?);
         }
+        TEXT_FIELDS.set(Some([self.fs.input, self.fs.output, self.fs.attributes, self.fs.events]));
         let OwnTexts(vals) = self.stores[&id].get::<OwnTexts>(doc)?;
         count(&self.counts, 3, 1);
         testing::doc_read(seg, doc);

@@ -44,10 +44,20 @@ A server, the Node package and the Python package refuse the store with the same
 | a store of a newer build | Refused, and nothing is changed. Go back to the newer build. |
 | a folder with files and no `store.json` | Refused. A new store needs an empty folder. |
 
+## From 0.1.0 to the next release
+
+There is no format change, so there is no upgrade step:
+
+1. Stop the server.
+2. Change the program (the binary, the image or the package).
+3. Start it on the same folder.
+
+The way back is the same: stop, put 0.1.0 back, start.
+
 ## Upgrade a store in place
 
 <Note>
-Not in 0.1.0, it comes with the next release. The next release reads the same store format as 0.1.0 (14), so it has nothing to upgrade yet: `magpie-server upgrade --check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of release 0.1.0 made, on one Mac: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F-N-1 and F-C-1.
+Not in 0.1.0, it comes with the next release. The next release reads the same store format as 0.1.0 (14), so it has nothing to upgrade yet: `magpie-server upgrade --check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of release 0.1.0 made, on one Mac: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F143 and F144.
 </Note>
 
 A release that changes the store format does not change your store by itself. A server of the new release does not start on the old store. Its message names the commands, and nothing is changed:
@@ -109,7 +119,7 @@ To go back to the old release instead:
 magpie-server upgrade --undo --dir ./traces
 ```
 
-The undo puts the old files back, byte for byte, and removes the new ones. Writes that the store took after the upgrade are lost. The command counts them and refuses when there is one; `--undo --lose-writes` loses them on purpose. After a finalize there is no undo.
+The undo puts the old files back, byte for byte, and removes the new ones. Text that you deleted after the upgrade comes back too: delete it again. Writes that the store took after the upgrade are lost. The command counts them and refuses when there is one; `--undo --lose-writes` loses them on purpose. After a finalize there is no undo.
 
 - The old copy uses disk, about as much as the store. It also holds text that you deleted or that the retention dropped after the upgrade. Finalize before your retention period ends. A purge (`POST /v1/purge`) removes the old copy too.
 - While a store has an old copy, the server writes one log line a day that names it.

@@ -4,7 +4,6 @@
 use std::cmp::Reverse;
 use std::borrow::Cow;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::DocSetCollector;
@@ -132,12 +131,15 @@ struct SpanColumns {
 /// took 94 MB at the peak; `magpie-stress bigtrace`, step `span-list`.)
 struct ParentOf(Option<String>);
 
-/// The field `ParentOf` looks for. The same in every store: the schema is the one of this build.
-static PARENT: OnceLock<Field> = OnceLock::new();
+thread_local! {
+    /// The field `ParentOf` looks for, set from the store right before its reads. Not one value for the process: an
+    /// upgrade reads a store of an older format, where the field can have another number (ANU-118).
+    static PARENT: std::cell::Cell<Option<Field>> = const { std::cell::Cell::new(None) };
+}
 
 impl DocumentDeserialize for ParentOf {
     fn deserialize<'de, D: DocumentDeserializer<'de>>(mut d: D) -> std::result::Result<ParentOf, DeserializeError> {
-        let parent = PARENT.get().copied();
+        let parent = PARENT.get();
         while let Some((field, value)) = d.next_field::<OwnedValue>()? {
             if Some(field) == parent {
                 return Ok(ParentOf(match value {
@@ -243,7 +245,7 @@ impl Store {
             spans.push(row);
         }
         with_parent.sort_unstable();
-        PARENT.get_or_init(|| self.fields.parent_span_id);
+        PARENT.set(Some(self.fields.parent_span_id));
         for (addr, i) in with_parent {
             spans[i].parent_span_id = cols[&addr.segment_ord].store.get::<ParentOf>(addr.doc_id)?.0;
         }

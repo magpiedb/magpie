@@ -31,7 +31,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Collector, Count, SegmentCollector};
@@ -371,12 +371,12 @@ impl Store {
                 "steps: a tree relation (childOf, parentOf, descendantOf, ancestorOf) reads the parent of every span of the traces to check, and they have more than {cap} spans ({n}). {NARROW}"
             )));
         }
-        PARENT.get_or_init(|| self.fields.parent_span_id);
         let mut out: HashMap<u64, Vec<(String, String)>> = HashMap::new();
         for (ord, mut docs) in self.run(spans, &in_traces, &TreeRows, true)? {
             docs.sort_unstable_by_key(|d| d.2);
             // One block: the spans of a trace are mostly next to each other (as `Store::trace_spans`).
             let store = spans.segment_reader(ord).get_store_reader(1)?;
+            PARENT.set(Some(self.fields.parent_span_id));
             for (num, id, doc) in docs {
                 if let Some(parent) = store.get::<ParentId>(doc)?.0 {
                     out.entry(num).or_default().push((id, parent));
@@ -575,12 +575,14 @@ impl SegmentCollector for TreeRowsSeg {
 /// the texts (`Fields::to_doc`; as `export::ParentOf`).
 struct ParentId(Option<String>);
 
-/// The field `ParentId` looks for. The same in every store: the schema is the one of this build.
-static PARENT: OnceLock<Field> = OnceLock::new();
+thread_local! {
+    /// The field `ParentId` looks for, set from the store right before its reads (see `export.rs`, `PARENT`).
+    static PARENT: std::cell::Cell<Option<Field>> = const { std::cell::Cell::new(None) };
+}
 
 impl DocumentDeserialize for ParentId {
     fn deserialize<'de, D: DocumentDeserializer<'de>>(mut d: D) -> std::result::Result<ParentId, DeserializeError> {
-        let parent = PARENT.get().copied();
+        let parent = PARENT.get();
         while let Some((field, value)) = d.next_field::<OwnedValue>()? {
             if Some(field) == parent {
                 return Ok(ParentId(match value {

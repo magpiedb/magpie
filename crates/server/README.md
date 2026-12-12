@@ -533,7 +533,7 @@ magpie-server --dir ./traces --upgrade auto             # or: the server upgrade
 | `--check` | | What the upgrade would do: the format numbers, the bytes, the room it needs and the room that is free, the old copy or the leftover of an earlier upgrade. No lock, no file. |
 | (no flag) | | The upgrade. |
 | `--finalize` | | Removes the old copy. After it there is no undo. |
-| `--undo` | | Goes back to the old copy and removes the new files. Refused when the store took writes after the upgrade, unless `--lose-writes`. |
+| `--undo` | | Goes back to the old copy and removes the new files. Text that was deleted after the upgrade comes back too. Refused when the store took writes after the upgrade, unless `--lose-writes`. |
 | `--dir` | the default store | The store. |
 | `--tenants-dir` | | Every tenant of the folder, one after another. `--tenant <id>`: that one. |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that the store keeps. Give the value of the server. |

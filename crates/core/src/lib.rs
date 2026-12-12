@@ -310,6 +310,7 @@ pub mod internals {
 }
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("index: {0}")]
     Index(tantivy::TantivyError),
