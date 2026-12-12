@@ -1,0 +1,132 @@
+---
+title: "Quick start: the library"
+description: "Keep agent traces inside your own app, with no server. Install magpiedb for Python, Node.js or Rust, write a run, and find it again."
+sidebarTitle: "Quick start: library"
+icon: "cube"
+---
+
+`magpiedb` runs inside your app, like SQLite. There is no server to start, and your data is one folder. The example writes one agent run with two steps, the agent and a tool that failed, and then finds it by a word of the prompt.
+
+<Tabs>
+<Tab title="Python">
+  ```sh
+  pip install magpiedb
+  ```
+
+  ```python app.py
+  import time
+  from magpiedb import Store
+
+  now = int(time.time() * 1000)  # milliseconds
+
+  with Store.open("traces") as store:
+      store.upsert([
+          {"traceId": "run-1", "spanId": "agent", "kind": "agent_run", "startedAt": now,
+           "input": "Please refund my order"},
+          {"traceId": "run-1", "spanId": "tool", "parentSpanId": "agent", "kind": "tool_call", "startedAt": now,
+           "error": "timeout"},
+      ])
+      store.commit()  # now it can be found
+
+      found = store.find_traces({"anySpan": [{"text": {"words": "refund"}}]})
+      for run in found["traces"]:
+          print(run["traceId"], run["spanCount"], "steps,", run["errorCount"], "failed")
+  ```
+
+  ```sh
+  python app.py
+  ```
+
+  ```text
+  run-1 2 steps, 1 failed
+  ```
+
+  Method names are in snake_case (`find_traces`). The keys inside the dicts are in camelCase (`anySpan`), the same as in every other language.
+</Tab>
+<Tab title="Node.js">
+  ```sh
+  npm install magpiedb
+  ```
+
+  ```js app.mjs
+  import { Store } from 'magpiedb'
+
+  const now = Date.now()
+  const store = await Store.open('traces')
+
+  await store.upsert([
+    { traceId: 'run-1', spanId: 'agent', kind: 'agent_run', startedAt: now, input: 'Please refund my order' },
+    { traceId: 'run-1', spanId: 'tool', parentSpanId: 'agent', kind: 'tool_call', startedAt: now, error: 'timeout' },
+  ])
+  await store.commit() // now it can be found
+
+  const found = await store.findTraces({ anySpan: [{ text: { words: 'refund' } }] })
+  for (const run of found.traces) {
+    console.log(run.traceId, run.spanCount, 'steps,', run.errorCount, 'failed')
+  }
+  await store.close()
+  ```
+
+  ```sh
+  node app.mjs
+  ```
+
+  ```text
+  run-1 2 steps, 1 failed
+  ```
+</Tab>
+<Tab title="Rust">
+  ```sh
+  cargo add magpiedb
+  ```
+
+  ```rust src/main.rs
+  use magpiedb::{Error, Filter, Options, Span, Store, Text, TraceQuery};
+
+  fn main() -> Result<(), Error> {
+      let now = 1_764_500_000_000; // milliseconds
+      let store = Store::open("traces", Options::default())?;
+
+      let mut agent = Span::new("run-1", "agent", "agent_run", now);
+      agent.input = "Please refund my order".into();
+      let mut tool = Span::new("run-1", "tool", "tool_call", now);
+      tool.parent_span_id = Some("agent".into());
+      tool.error = Some("timeout".into());
+      store.upsert(vec![agent, tool])?;
+      store.commit()?; // now it can be found
+
+      let refund = Filter { text: Some(Text::words("refund")), ..Default::default() };
+      let found = store.find_traces(&TraceQuery { any_span: vec![refund], ..Default::default() })?;
+      for run in &found.traces {
+          println!("{} {} steps, {} failed", run.trace_id, run.span_count, run.error_count);
+      }
+      store.close()
+  }
+  ```
+
+  ```sh
+  cargo run --release
+  ```
+
+  ```text
+  run-1 2 steps, 1 failed
+  ```
+
+  The first build compiles the engine, which takes some minutes.
+</Tab>
+</Tabs>
+
+## Good to know
+
+- One process at a time may write to a store folder. Many apps? Use [the server](/quickstart).
+- To change a step, write it again with the same `traceId` and `spanId`, for example when it ends.
+- A system with no ready package (Windows, Alpine): [build it from source](/install#build-the-library-from-source).
+
+<Columns cols={2}>
+  <Card title="Write spans" icon="pen" href="/libraries/write-spans">
+    Every field of a step, and when it can be found.
+  </Card>
+  <Card title="Query from your app" icon="magnifying-glass" href="/libraries/query">
+    Search text, find runs, add up tokens and cost.
+  </Card>
+</Columns>

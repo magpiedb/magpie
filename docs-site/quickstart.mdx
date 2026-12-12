@@ -1,325 +1,121 @@
 ---
 title: "Quick start"
-description: "Start magpie-server, send it a trace and ask your first questions in 5 minutes. Or use the library in Rust, Node.js or Python."
+description: "Install Magpie, send it an agent run, and find the run by a word of its prompt. Then connect your own app."
 sidebarTitle: "Quick start"
 icon: "rocket"
 ---
 
-Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep the store inside one app with no server, use [the library](#or-use-the-library-in-your-app) instead. Not sure which one? Read [library or server](/library-or-server).
+Magpie runs on your machine as one program, and you look at your agent runs in the browser. To keep traces inside your own app with no server, use [the library](/library-quickstart).
 
 <Steps>
-<Step title="Get the server">
-  <Tabs>
-  <Tab title="Download">
-    Pick `P` for your system:
+<Step title="Install">
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+  ```
 
-    | your system | `P` |
-    |---|---|
-    | macOS, Apple silicon (M1 and newer) | `macos-arm64` |
-    | macOS, Intel | `macos-x64` |
-    | Linux, x64 (glibc 2.17 or newer: most systems since 2014; not Alpine) | `linux-x64` |
-    | Linux, arm64 (glibc 2.17 or newer) | `linux-arm64` |
-
-    ```sh
-    mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
-    V=0.1.0 P=macos-arm64                       # the release, and your system from the table
-    curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
-    curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/SHA256SUMS"
-    grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c    # Linux without shasum: sha256sum -c
-    tar -xzf "magpie-server-$V-$P.tar.gz"
-    export PATH="$PWD/magpie-server-$V-$P:$PATH"
-    ```
-
-    The check must print `magpie-server-0.1.0-macos-arm64.tar.gz: OK`.
-  </Tab>
-  <Tab title="Docker">
-    For amd64 and arm64. This command also starts the server, so skip step 2:
-
-    ```sh
-    docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
-    ```
-
-    The store is in the volume `magpie-data`.
-  </Tab>
-  <Tab title="Build from source">
-    You need `git` and stable Rust. Get the code of release 0.1.0, then build the server and put it on your `PATH`. The first build takes some minutes.
-
-    ```sh
-    git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie ~/src/magpie
-    export REPO=~/src/magpie                    # the folder of the repo
-    (cd "$REPO" && cargo build --release -p magpie-server)
-    export PATH="$REPO/target/release:$PATH"
-    mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
-    ```
-  </Tab>
-  </Tabs>
+  This is for macOS and Linux. It puts `magpie-server` in `~/.local/bin`, and tells you if that folder is not on your `PATH`. Docker, a download by hand, or a build from source: [Install](/install).
 </Step>
-<Step title="Start the server">
+<Step title="Start">
   ```sh
-  magpie-server --dir ./traces
+  magpie-server --dir traces
   ```
 
-  Keep it open. Use a second terminal for the next steps.
-
-  ```text
-  magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:4318, OTLP/gRPC on 127.0.0.1:4317. GenAI mapping v3 (semantic-conventions-genai v0.1.0). Viewer: http://127.0.0.1:4318/
-  ```
-
-  - `./traces` is the store: one folder for all the data. The server makes it.
-  - It listens on `127.0.0.1` only, with no API keys. Read [operations](/operations/overview) before you open it to other machines.
-  - Ctrl-C stops it and closes the store. The data stays in `./traces`.
-  - To check it, run `magpie-server doctor` in a second terminal ([doctor](/reference/doctor-setup)).
+  Your data stays in the folder `traces`. Leave this terminal open, and use a second one for the next step.
 </Step>
-<Step title="Send a trace">
-  An app with an OpenTelemetry SDK needs only two environment variables ([OpenTelemetry](/guides/opentelemetry)):
-
+<Step title="Send a sample run">
   ```sh
-  export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+  curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
   ```
 
-  Or send this test trace: a model call, and a tool call that failed.
-
-  ```sh
-  cat > trace.json <<'EOF'
-  {"resourceSpans": [{
-    "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "support-bot"}}]},
-    "scopeSpans": [{"spans": [
-      {"traceId": "5b8efff798038103d269b633813fc60c", "spanId": "eee19b7ec3c1b174",
-       "name": "chat gpt-4o", "startTimeUnixNano": "1764500000000000000", "endTimeUnixNano": "1764500002000000000",
-       "attributes": [
-         {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
-         {"key": "gen_ai.request.model", "value": {"stringValue": "gpt-4o"}},
-         {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "120"}},
-         {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "40"}},
-         {"key": "user.id", "value": {"stringValue": "user-7"}},
-         {"key": "gen_ai.prompt", "value": {"stringValue": "What is your refund policy?"}},
-         {"key": "gen_ai.completion", "value": {"stringValue": "You can get a refund within 30 days."}}]},
-      {"traceId": "5b8efff798038103d269b633813fc60c", "spanId": "eee19b7ec3c1b175", "parentSpanId": "eee19b7ec3c1b174",
-       "name": "execute_tool lookup_order", "startTimeUnixNano": "1764500000500000000", "endTimeUnixNano": "1764500001000000000",
-       "status": {"code": 2, "message": "order service timeout"},
-       "attributes": [
-         {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
-         {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"order\": 4411}"}}]}
-    ]}]}]}
-  EOF
-  curl -s localhost:4318/v1/traces -H 'content-type: application/json' -d @trace.json
-  sleep 2   # wait for the next commit
-  ```
-
-  ```json
-  {}
-  ```
-
-  `{}` means that every span is stored. Spans are searchable after the next commit. The server commits every 0.5 s, plus the commit itself: 1.1 to 1.2 s on the test machine.
+  This is one made-up run of a support bot: a customer asks for a refund, a model answers, and a tool looks up the order. No model is called.
 </Step>
-<Step title="Ask questions">
-  **Find text.** How many steps have the phrase "refund policy"?
+<Step title="Find it">
+  Open [http://127.0.0.1:4318](http://127.0.0.1:4318) in your browser. Type `refund` in the search box, press Enter, and click the run. You see each step, how long it took, and the messages.
 
-  ```sh
-  curl -s localhost:4318/v1/count -d '{"filter": {"text": {"phrase": "refund policy"}}}'
-  ```
-
-  ```json
-  {"count":1}
-  ```
-
-  **Ask about whole traces.** Which traces have a failed tool call?
-
-  ```sh
-  curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"kind": "tool_call", "hasError": true}], "limit": 10}'
-  ```
-
-  ```json
-  {"count":1,"traces":[{"traceId":"5b8efff798038103d269b633813fc60c","rootSpanId":"eee19b7ec3c1b174","startedAt":1764500000000,"endedAt":1764500002000,"name":"chat gpt-4o","userId":"user-7","sessionId":null,"spanCount":2,"errorCount":1,"inputTokens":120,"outputTokens":40,"costNanos":0}],"nextCursor":null}
-  ```
-
-  **Add up numbers.** Tokens per model. The row with `"key": null` is the tool call: it has no model. If you ran `doctor`, its test span is in that row too: `"count":2`.
-
-  ```sh
-  curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens"]}'
-  ```
-
-  ```json
-  {"rows":[{"count":1,"key":null,"sums":[0,0]},{"count":1,"key":"gpt-4o","sums":[120,40]}]}
-  ```
-
-  **Search the errors.** Count the steps with "timeout" in the error:
-
-  ```sh
-  curl -s localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"}}}'
-  ```
-
-  ```json
-  {"count":1}
-  ```
-
-  **Read the trace** with the text of every step:
-
-  ```sh
-  curl -s localhost:4318/v1/traces/5b8efff798038103d269b633813fc60c | head -c 300; echo
-  ```
-
-  ```text
-  {"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174",...
-  ```
-</Step>
-<Step title="Open the viewer">
-  Open `http://127.0.0.1:4318/` in a browser. The list shows `chat gpt-4o` with a red dot: one of its steps failed. Type `"refund policy"` in the search box and press Enter. Click the trace to see its steps as a tree on a time axis.
-
-  <Frame caption="A trace in the viewer: its steps on a time axis, a failed tool call in red, and the search hits in yellow.">
-    <img src="/images/viewer-trace.webp" alt="The Magpie viewer with one trace open: a tree of three steps on a time axis, a failed tool call in red, and the selected model call with the word refund marked in yellow." />
+  <Frame>
+    <img src="/images/quickstart-run.webp" alt="The Magpie viewer with the sample run open: the agent, its model call and its tool call on a time axis, and the messages of the model call with the word refund marked in yellow." />
   </Frame>
+</Step>
+<Step title="Connect your own app">
+  Magpie listens on the standard OpenTelemetry ports, so an app on the same machine finds it with no address and no key.
+
+  <Tabs>
+    <Tab title="OpenAI, Python">
+      ```sh
+      pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
+      opentelemetry-instrument python app.py
+      ```
+
+      `app.py` is your own app. Its code does not change.
+    </Tab>
+    <Tab title="Anthropic, Python">
+      ```sh
+      pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
+      opentelemetry-instrument python app.py
+      ```
+
+      `app.py` is your own app. Its code does not change.
+    </Tab>
+    <Tab title="Node.js">
+      Node.js needs one small file next to your app: [OpenAI](/guides/openai-anthropic), [Anthropic](/guides/openai-anthropic), [Vercel AI SDK](/guides/opentelemetry#set-up-your-framework).
+    </Tab>
+    <Tab title="An agent framework">
+      LangChain, LangGraph, LlamaIndex, the OpenAI Agents SDK and others: [the setup for each one](/guides/opentelemetry#set-up-your-framework).
+    </Tab>
+    <Tab title="It has OpenTelemetry">
+      Start your app as you do now. If its traces go to another address, set this one:
+
+      ```sh
+      export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+      ```
+    </Tab>
+  </Tabs>
+
+  Run your app once. Its run is in the browser after about a second. You can also let [a coding agent do this step](/agent-setup).
 </Step>
 </Steps>
 
-<AccordionGroup>
-  <Accordion title="More about the viewer">
-    - Above the trace list: the numbers of the traces in the list (failed, typical time, the slow 1 in 20, tokens, cost) and bars of the traces in time.
-    - The search box also takes `refu*` (a word that starts so), `*fund*` (a piece of a word), `model:gpt-4o`, `user:user-7` and `is:error`. `+ Filter` adds the same as chips; the chip on the left picks a time range.
-    - A selected step shows its input and answer (tab Messages), the step as JSON (Raw), and every field and attribute (Attributes). The box "Find in this span" marks every hit; Enter goes to the next one.
-    - "Sessions" at the top lists the conversations. The top right shows the size of the store; the round switch there picks light or dark (default: as your system).
-    - The viewer only reads: it calls the query API, and no route that writes. With `--auth keys` it asks for a key with the `read` right and keeps it in that browser tab only. `--no-ui` turns it off.
+## Ask from your code
 
-    More: [the server reference, "Viewer"](/reference/viewer).
-  </Accordion>
-  <Accordion title="The download and the image">
-    - The folder of the download holds `magpie-server`, `LICENSE` and a short `README.md`.
-    - macOS: the program is not signed with an Apple Developer ID. A download with `curl` starts as it is. A download with a browser gets a mark, and macOS refuses to start the program: remove the mark with `xattr -dr com.apple.quarantine magpie-server-$V-$P`.
-    - The image runs the server as a user without rights, and has a health check. The tag `latest` is the newest release. Keys, TLS, Compose and Kubernetes: [the server reference, "Docker"](/reference/server#docker).
-    - Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).
-  </Accordion>
-  <Accordion title="How this page was checked">
-    The steps and the library tabs were run with release 0.1.0 on 2026-12-07 (macOS, Apple silicon), and every answer matched. The release workflow tested each archive of 0.1.0 on its own system (Linux also in CentOS 7), and each image on its own CPU: start, a trace stored and found, the viewer, a restart with the data ([the run](https://github.com/magpiedb/magpie/actions/runs/47653823662)). By hand, Linux x64 and the amd64 image were run only under emulation (Docker on a Mac), not on an x64 machine.
-  </Accordion>
-</AccordionGroup>
+Everything in the browser is also a JSON API on the same port. This asks for the runs with the word "refund":
 
-## Or: use the library in your app
+```sh
+curl http://127.0.0.1:4318/v1/traces/find -d '{
+  "anySpan": [{"text": {"words": "refund"}}],
+  "limit": 10
+}'
+```
 
-No server here: your app opens the store folder, like SQLite. One process at a time may write to a folder.
+```json
+{
+  "count": 1,
+  "traces": [
+    {
+      "traceId": "60b6d8afddd1515fe506801a6e04df97",
+      "name": "invoke_agent support-bot",
+      "userId": "user-demo",
+      "spanCount": 3,
+      "errorCount": 0,
+      "inputTokens": 885,
+      "outputTokens": 205
+    }
+  ]
+}
+```
 
-<Tabs>
-<Tab title="Node">
-  ```sh
-  mkdir -p my-node-app && cd my-node-app
-  npm init -y > /dev/null && npm install magpiedb > /dev/null
-  cat > app.mjs <<'EOF'
-  import { Store } from 'magpiedb'
-
-  const store = await Store.open('./traces')
-  await store.upsert([
-    { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), input: 'please refund my order' },
-    { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: Date.now(), error: 'timeout' },
-  ])
-  await store.commit()
-  const found = await store.findTraces({ anySpan: [{ text: { words: 'refund' } }], limit: 10 })
-  console.log(found.count, found.traces[0].traceId, found.traces[0].spanCount)
-  await store.close()
-  EOF
-  node app.mjs
-  cd ..
-  ```
-
-  ```text
-  1 t1 2
-  ```
-
-  The API: [Node library](/libraries/node).
-</Tab>
-<Tab title="Python">
-  ```sh
-  mkdir -p my-python-app && cd my-python-app
-  python3 -m venv .venv && .venv/bin/pip install -q magpiedb   # Homebrew's Python and many Linux systems refuse pip outside a venv
-  cat > app.py <<'EOF'
-  import time
-  from magpiedb import Store
-
-  now = int(time.time() * 1000)  # times are Unix milliseconds
-  with Store.open("./traces") as store:
-      store.upsert([
-          {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
-          {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
-      ])
-      store.commit()
-      found = store.find_traces({"anySpan": [{"text": {"words": "refund"}}], "limit": 10})
-      print(found["count"], found["traces"][0]["traceId"], found["traces"][0]["spanCount"])
-  EOF
-  .venv/bin/python app.py
-  cd ..
-  ```
-
-  ```text
-  1 t1 2
-  ```
-
-  Method names are in snake_case (`find_traces`); the keys of the dicts are in camelCase (`anySpan`). The API: [Python library](/libraries/python).
-</Tab>
-<Tab title="Rust">
-  ```sh
-  cargo new --quiet my-rust-app && cd my-rust-app
-  cargo add --quiet magpiedb
-  cat > src/main.rs <<'EOF'
-  use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
-
-  fn main() -> Result<(), magpiedb::Error> {
-      let store = Store::open("traces", Options::default())?;
-
-      let mut span = Span::new("trace-1", "span-1", "tool_call", 1_700_000_000_000);
-      span.input = "look up the refund policy".into();
-      span.error = Some("timeout".into());
-      store.upsert(vec![span])?; // write it again when the span ends: it replaces this version
-      store.commit()?;           // or wait: the store commits on a timer (0.5 s)
-
-      let hits = store.count(&Filter { text: Some(Text::phrase("refund policy")), ..Default::default() })?;
-      let failed = store.find_traces(&TraceQuery {
-          any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
-          limit: 50,
-          ..Default::default()
-      })?;
-      println!("{hits} span with the phrase; failed tool calls in {} trace: {}", failed.count, failed.traces[0].trace_id);
-      store.close()
-  }
-  EOF
-  cargo run --quiet --release
-  cd ..
-  ```
-
-  ```text
-  1 span with the phrase; failed tool calls in 1 trace: trace-1
-  ```
-
-  The first build of the app compiles the engine (some minutes). More: [Rust library](/libraries/rust).
-</Tab>
-</Tabs>
-
-<Accordion title="Build the library from source">
-  You need stable Rust and the repo in `$REPO` (as in step 1, "Build from source"). For Node you also need Node 24; for Python, [`uv`](https://docs.astral.sh/uv/).
-
-  ```sh
-  # Node: build the package, then install it into your app instead of `npm install magpiedb`
-  (cd "$REPO/bindings/node" && npm ci && npm run build) > /dev/null
-  npm install "$REPO/bindings/node" > /dev/null
-
-  # Python: build the package into a virtual environment, then run your app with its Python
-  (cd "$REPO/bindings/python" && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv) > /dev/null 2>&1
-  "$REPO/bindings/python/.venv/bin/python" app.py
-
-  # Rust: take the crate from the repo instead of `cargo add magpiedb`
-  cargo add --quiet magpiedb --path "$REPO/crates/core"
-  ```
-
-  The docs of the Rust API: [docs.rs/magpiedb](https://docs.rs/magpiedb), or `cargo doc -p magpiedb --open` in any project that depends on `magpiedb`.
-</Accordion>
-
-What Magpie cannot do yet: [Limits](/limits). To show it to someone in 10 minutes: [`docs/DEMO.md`](https://github.com/magpiedb/magpie/blob/main/docs/DEMO.md).
+The answer here is cut to the main fields, and your ids and token counts are different. Every kind of question: [Queries](/queries/overview).
 
 <Columns cols={2}>
-  <Card title="Send traces from your app" icon="tower-broadcast" href="/guides/opentelemetry">
-    The OpenTelemetry setup for your framework.
+  <Card title="Search, filters and sums" icon="magnifying-glass" href="/queries/overview">
+    Find failed runs, slow steps, and tokens and cost per model or user.
   </Card>
-  <Card title="Ask every kind of question" icon="magnifying-glass" href="/queries/overview">
-    Text, filters, whole traces, sums, sessions, scores, export.
+  <Card title="Let your coding agent read the traces" icon="plug" href="/guides/mcp">
+    Connect Claude Code, Codex or Cursor over MCP.
   </Card>
-  <Card title="Run it in production" icon="server" href="/operations/overview">
-    Keys, TLS, tenants, retention, deletes, backup, S3.
+  <Card title="Run it for a team" icon="server" href="/operations/overview">
+    API keys, TLS, retention, backup and S3.
+  </Card>
+  <Card title="Know the limits" icon="triangle-exclamation" href="/limits">
+    What Magpie does not do yet.
   </Card>
 </Columns>
