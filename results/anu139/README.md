@@ -4,6 +4,7 @@ What they say: `docs/RELEASE-BAR.md`, `docs/FINDINGS.md` F-R-1 to F-R-3. Every t
 
 - `summary.txt`: the result line of every check on the Mac (new code: `b49e940e`).
 - `linux-f86b899b.txt`: every check again, from nothing, on Linux arm64 (AWS) with `main` at `f86b899b`: the output of `all_linux.sh`.
+- `not-in-debug.txt`: the checks of F-R-3, without and with the fix.
 - `scripts/`: the checks as they ran, in a work folder `/tmp/rel-bar`. They name folders of that day: read them before a run.
 
 | script | what it does |
@@ -22,6 +23,7 @@ What they say: `docs/RELEASE-BAR.md`, `docs/FINDINGS.md` F-R-1 to F-R-3. Every t
 | `linux.sh` | on a Linux arm64 machine: a release build of the new server, the steps of a new user, stores of 0.1.0 |
 | `plant.sh` | three bugs planted in the engine: the test `release_0_1_0` must fail on each |
 | `dbg.sh`, `dbg/main.rs` | a `not` around a phrase, with and without `--release`, with the crate 0.1.0 and the new one (F-R-3) |
+| `not_delete.sh`, `not_delete_way_out.sh` | deletes with a `not` in a debug build, and who can open the store after that (F-R-3) |
 | `not_fuzz.mjs`, `ask_all.py` | random filters with `not`, each answer checked by a second way to calculate it; every question to a server, and the requests that got no answer (F-R-3) |
 | `all_linux.sh`, `tenants.py`, `examples.py` | every check of part A, the limits and the new-user steps, from nothing, on one Linux arm64 machine |
 | `build-all.sh` | the builds of the new code |

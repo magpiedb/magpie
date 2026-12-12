@@ -75,7 +75,7 @@ From the rules of the engine. Most have a case in [`testdata/query-examples.json
 
 - **Prebuilt for four platforms:** macOS arm64 and x64, Linux x64 and arm64 (glibc 2.17 or newer). Node: Windows and Linux with musl (Alpine) have no prebuilt binary; build from the repo. Python: on another system pip builds the package from its source package, which needs Rust (stable). ([`bindings/node/README.md`](../../bindings/node/README.md), [`bindings/python/README.md`](../../bindings/python/README.md).)
 - **Platforms.** CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand (`.github/workflows/ci.yml`). Windows is not tested.
-- **Rust, a debug build** (no `--release`): in 0.1.0 a `not` around a phrase or a time range can panic inside Tantivy. A release build has no such check, and its answers are right. The lines for your `Cargo.toml` that stop it: [docs.magpiedb.com/libraries/rust](https://docs.magpiedb.com/libraries/rust). (`docs/FINDINGS.md` F-R-3.)
+- **Rust, a debug build** (no `--release`): in 0.1.0 a `not` around a phrase or a range can panic inside Tantivy. After a delete with such a filter, only a release build opens the store. A release build has no such check, and its answers are right. The lines for your `Cargo.toml` that stop it: [docs.magpiedb.com/libraries/rust](https://docs.magpiedb.com/libraries/rust). (`docs/FINDINGS.md` F-R-3.)
 - **Python:** no asyncio API (use `asyncio.to_thread`), and no wheel for the free-threaded Python build. ([`bindings/python/README.md`](../../bindings/python/README.md), "Rules and limits".)
 - **Mastra:** no store adapter for Mastra is published. Use OpenTelemetry from Mastra ([opentelemetry.md](opentelemetry.md)).
 

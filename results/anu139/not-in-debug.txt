@@ -1,0 +1,211 @@
+F-R-3: a `not` in a Rust debug build. Linux arm64 (AWS), 2026-12-12. "Without the fix": main f86b899b. "With the fix": the same and t3/anu139-not-in-debug. Every text is made up.
+
+## The engine tests as a debug build, without the fix (each test file alone, at most 40 minutes; "core" is the source folder, not a test)
+69
+exit 126 core
+exit 101 magpiedb-fecefdf0f2680028
+exit 101 narrow-147c218ee50a46e6
+exit 101 backup-8520e708c3574a90
+exit 101 model-a6bf145df3b26706
+exit 124 gate6_scan-52bf06849bbacca4
+     19 thread '<unnamed>' panicked at crates/core/tests/model.rs:3810:9:
+     11 attempt to subtract with overflow
+     10 thread '<unnamed>' panicked at tantivy-0.27.0/src/query/phrase_query/phrase_scorer.rs:578:9:
+      9 thread '<unnamed>' panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+      2 thread 'magpie-writer' panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+      2 target (1) should be greater than or equal to doc (2147483647)
+      2 target (0) should be greater than or equal to doc (2147483647)
+      2 target (0) should be greater than or equal to doc (2)
+      2 target (0) should be greater than or equal to doc (1)
+      1 thread 'the_scope_of_a_key' panicked at tantivy-0.27.0/src/query/phrase_query/phrase_scorer.rs:578:9:
+      1 thread 'model_small' panicked at crates/core/tests/model.rs:5195:5:
+      1 thread 'model_retention' panicked at crates/core/tests/model.rs:5195:5:
+      1 thread 'model_refused_deletes' panicked at crates/core/tests/model.rs:5195:5:
+      1 thread 'model_rebuild' panicked at crates/core/tests/model.rs:5195:5:
+      1 thread 'model_long' panicked at crates/core/tests/model.rs:5195:5:
+      1 thread 'model_json' panicked at crates/core/tests/model.rs:5195:5:
+      1 thread 'model_cut' panicked at crates/core/tests/model.rs:5195:5:
+      1 thread 'group::tests::the_merge_of_runs_is_the_sum_of_the_groups' panicked at crates/core/src/group.rs:1066:31:
+      1 thread 'a_backup_while_another_thread_writes_holds_one_commit' panicked at crates/core/tests/backup.rs:148:5:
+      1 thread '<unnamed>' panicked at crates/core/tests/model.rs:4884:51:
+      1 test the_scope_of_a_key ... FAILED
+      1 test result: FAILED. 15 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1820.71s
+      1 test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 287.58s
+      1 test result: FAILED. 145 passed; 1 failed; 18 ignored; 0 measured; 0 filtered out; finished in 67.12s
+      1 test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.77s
+      1 test model_small ... FAILED
+      1 test model_retention ... FAILED
+      1 test model_refused_deletes ... FAILED
+      1 test model_rebuild ... FAILED
+      1 test model_long ... FAILED
+      1 test model_json ... FAILED
+      1 test model_cut ... FAILED
+      1 test group::tests::the_merge_of_runs_is_the_sum_of_the_groups ... FAILED
+      1 test a_backup_while_another_thread_writes_holds_one_commit ... FAILED
+      1 target (4) should be greater than or equal to doc (5)
+      1 target (2) should be greater than or equal to doc (8)
+      1 target (0) should be greater than or equal to doc (3)
+      1 attempt to multiply with overflow
+ok: 702
+not ended: core.log gate6_scan-52bf06849bbacca4.log
+rbuild: exit 0 after 2491 s on the machine (job 200510-f5b1a4)
+
+## The same with the fix
+68
+exit 101 backup-8520e708c3574a90
+exit 124 gate6_scan-52bf06849bbacca4
+      1 thread 'a_backup_while_another_thread_writes_holds_one_commit' panicked at crates/core/tests/backup.rs:148:5:
+      1 test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 283.26s
+      1 test a_backup_while_another_thread_writes_holds_one_commit ... FAILED
+ok: 712
+not ended: gate6_scan-52bf06849bbacca4.log
+rbuild: exit 0 after 2453 s on the machine (job 200513-c5c9df)
+
+## With the fix: the engine tests (release), the server and S3 tests (release)
+exit 0
+718
+exit 0
+420
+
+## Random filters with the fix (not_fuzz.mjs)
+== node, debug build, exit 0
+{"seed":104,"filters":3000,"withNot":2739,"withSomeButNotAllSpans":2456,"wrong":0}
+{"seed":107,"filters":3000,"withNot":2718,"withSomeButNotAllSpans":2475,"wrong":0}
+{"seed":105,"filters":3000,"withNot":2707,"withSomeButNotAllSpans":2471,"wrong":0}
+{"seed":108,"filters":3000,"withNot":2728,"withSomeButNotAllSpans":2469,"wrong":0}
+{"seed":103,"filters":3000,"withNot":2728,"withSomeButNotAllSpans":2429,"wrong":0}
+{"seed":102,"filters":3000,"withNot":2753,"withSomeButNotAllSpans":2417,"wrong":0}
+{"seed":106,"filters":3000,"withNot":2727,"withSomeButNotAllSpans":2461,"wrong":0}
+{"seed":101,"filters":3000,"withNot":2733,"withSomeButNotAllSpans":2437,"wrong":0}
+== node, release build, exit 0
+{"seed":104,"filters":30000,"withNot":27344,"withSomeButNotAllSpans":24534,"wrong":0}
+{"seed":103,"filters":30000,"withNot":27380,"withSomeButNotAllSpans":24555,"wrong":0}
+{"seed":105,"filters":30000,"withNot":27311,"withSomeButNotAllSpans":24574,"wrong":0}
+{"seed":108,"filters":30000,"withNot":27360,"withSomeButNotAllSpans":24605,"wrong":0}
+{"seed":102,"filters":30000,"withNot":27328,"withSomeButNotAllSpans":24447,"wrong":0}
+{"seed":107,"filters":30000,"withNot":27283,"withSomeButNotAllSpans":24740,"wrong":0}
+{"seed":101,"filters":30000,"withNot":27362,"withSomeButNotAllSpans":24514,"wrong":0}
+{"seed":106,"filters":30000,"withNot":27418,"withSomeButNotAllSpans":24469,"wrong":0}
+
+## 60 deletes with a `not`, without the fix (not_delete.sh)
+== old, debug build
+open: 0 spans
+open: 1200 spans
+thread 'magpie-writer' (1832839) panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+attempt to subtract with overflow
+delete 1 {"filter":{"userId":"u1","not":{"inputTokens":{"max":31},"outputTokens":{"max":17}}}}: ERROR io: the store's writer has stopped
+a write after it: Err("io: the store's writer failed earlier: the writer thread panicked")
+exit 0
+- the store opened again by a debug build:
+thread 'main' (1832993) panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+attempt to subtract with overflow
+exit 101
+- a copy of it opened by a release build:
+open: 1038 spans
+exit 0
+- then the debug build opens that copy:
+open: 1038 spans
+exit 0
+== old, release build
+open: 0 spans
+open: 1200 spans
+60 deletes: all fine, 0 spans left
+exit 0
+- the store opened again by a debug build:
+open: 0 spans
+exit 0
+- a copy of it opened by a release build:
+open: 0 spans
+exit 0
+- then the debug build opens that copy:
+open: 0 spans
+exit 0
+== new, debug build
+open: 0 spans
+open: 1200 spans
+thread 'magpie-writer' (1905273) panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+attempt to subtract with overflow
+delete 1 {"filter":{"userId":"u1","not":{"inputTokens":{"max":31},"outputTokens":{"max":17}}}}: ERROR io: the store's writer has stopped
+a write after it: Err("io: the store's writer failed earlier: the writer thread panicked")
+exit 0
+- the store opened again by a debug build:
+thread 'main' (1905356) panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+attempt to subtract with overflow
+exit 101
+- a copy of it opened by a release build:
+open: 1038 spans
+exit 0
+- then the debug build opens that copy:
+open: 1038 spans
+exit 0
+== new, release build
+open: 0 spans
+open: 1200 spans
+60 deletes: all fine, 0 spans left
+exit 0
+- the store opened again by a debug build:
+open: 0 spans
+exit 0
+- a copy of it opened by a release build:
+open: 0 spans
+exit 0
+- then the debug build opens that copy:
+open: 0 spans
+exit 0
+rbuild: exit 0 after 113 s on the machine (job 205306-c506f7)
+
+## 60 deletes with a `not`, with the fix
+== fixed, debug build
+open: 0 spans
+open: 1200 spans
+60 deletes: all fine, 0 spans left
+exit 0
+- the store opened again by a debug build:
+open: 0 spans
+exit 0
+- a copy of it opened by a release build:
+open: 0 spans
+exit 0
+- then the debug build opens that copy:
+open: 0 spans
+exit 0
+== fixed, release build
+open: 0 spans
+open: 1200 spans
+60 deletes: all fine, 0 spans left
+exit 0
+- the store opened again by a debug build:
+open: 0 spans
+exit 0
+- a copy of it opened by a release build:
+open: 0 spans
+exit 0
+- then the debug build opens that copy:
+open: 0 spans
+exit 0
+rbuild: exit 0 after 80 s on the machine (job 205306-8ce9ac)
+
+## The store that such a delete stopped: who can open it (not_delete_way_out.sh)
+open: 0 spans
+open: 1200 spans
+thread 'magpie-writer' (2174969) panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+attempt to subtract with overflow
+delete 1 {"filter":{"userId":"u1","not":{"inputTokens":{"max":31},"outputTokens":{"max":17}}}}: ERROR io: the store's writer has stopped
+a write after it: Err("io: the store's writer failed earlier: the writer thread panicked")
+exit 0
+- 0.1.0, debug build, opens it again:
+thread 'main' (2175016) panicked at tantivy-0.27.0/src/query/range_query/fast_field_range_doc_set.rs:113:13:
+attempt to subtract with overflow
+exit 101
+- 0.1.0, debug build with the three lines:
+open: 1038 spans
+exit 0
+- the new code with the fix, debug build:
+open: 1038 spans
+exit 0
+- 0.1.0 with the three lines, all deletes:
+open: 0 spans
+open: 1200 spans
+60 deletes: all fine, 0 spans left
+exit 0
+rbuild: exit 0 after 102 s on the machine (job 205523-1eebf7)

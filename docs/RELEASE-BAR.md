@@ -2,7 +2,7 @@
 
 Three questions for a real user (ANU-139). Each answer has its proof, and the list of what is still open. The measurements of part A and B: `docs/FINDINGS.md` F-R-1 and F-R-2.
 
-**Found on the way, and open:** a Rust program built without `--release` panics on a `not` around a phrase (F-R-3). 0.1.0 does the same; the server, Node and Python do not. The docs give three lines for `Cargo.toml` that stop it. A fix waits on its own branch, `t3/anu139-not-in-debug`: its speed must be measured before it goes in.
+**Found on the way, and open:** a Rust program built without `--release` panics on some filters with a `not` (F-R-3). The worst case is a delete with such a filter: the store then opens only with a release build, with no loss. 0.1.0 does the same; the server, Node and Python do not. The docs give three lines for `Cargo.toml` that stop it. A fix waits on its own branch, `t3/anu139-not-in-debug`: its speed is not measured.
 
 ## A. Does a store of 0.1.0 open in the new code with the same answers?
 

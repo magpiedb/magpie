@@ -9513,11 +9513,13 @@ The checker can fail (Mac only): with a missing span, a span there twice, and a 
 
 **Limits.** The install script of 0.2.0 reads the newest release on GitHub: it can only be tested from there after the publish (`docs/RELEASE.md` step 7). x64 machines were not tested. A slow network was not tested.
 
-## F-R-3. A `not` around a phrase stops a Rust debug build (ANU-139)
+## F-R-3. A `not` in a filter stops a Rust debug build (ANU-139)
 
-**What a user sees.** A Rust program with the crate, built without `--release` (`cargo run`, `cargo test`), asks for "every span without this phrase". The program panics: `target (0) should be greater than or equal to doc (21)` (`phrase_scorer.rs:578` of Tantivy 0.27.0). A `not` around a time range can panic with `attempt to subtract with overflow` (`fast_field_range_doc_set.rs:113`). It is not new: the published 0.1.0 does the same.
+**What a user sees.** A Rust program with the crate, built without `--release` (`cargo run`, `cargo test`), asks for "every span without this phrase". The program panics: `target (0) should be greater than or equal to doc (21)` (`phrase_scorer.rs:578` of Tantivy 0.27.0). A `not` around a range (a time, tokens, a cost) can panic with `attempt to subtract with overflow` (`fast_field_range_doc_set.rs:113`). It is not new: the published 0.1.0 does the same.
 
-**Who does not see it.** The server, the Node package and the Python package: they are release builds. A Rust program built with `--release`.
+**The worst case is a delete.** `delete_traces` with such a filter (`{"userId": "u1", "not": {"inputTokens": {"max": 31}, "outputTokens": {"max": 17}}}`) panics in the writer thread. The call gives `the store's writer has stopped`, and every later write is refused. The delete is in the write log, so the next open in a debug build runs it again and panics too: that build cannot open the store any more. Nothing is lost: a release build opens the store and does the delete (1,038 of 1,200 spans left after two deletes), and after that the debug build opens it as well.
+
+**Who does not see it.** The server, the Node package and the Python package: they are release builds. A Rust program built with `--release` and the default settings. With `overflow-checks = true` in the release profile the range case can come by the code; that was not run.
 
 | build of one small program (`results/anu139/scripts/dbg.sh`, Linux arm64) | `not` around a phrase |
 |---|---|
@@ -9539,6 +9541,10 @@ debug-assertions = false
 overflow-checks = false
 ```
 
-**State.** Not fixed here: the docs name the way around (`docs-site/libraries/rust.mdx`, the two limits pages). A fix with its test is on the branch `t3/anu139-not-in-debug`. It changes the path of every `not` that is more than one term, and its speed is not measured.
+With them a debug build of the new crate gives the right counts, and one of 0.1.0 does 60 such deletes with no panic and opens the store that a delete had stopped.
 
-**Limits.** One machine type for the table (Linux arm64). Which other scorers of Tantivy check the rule was not listed. Nobody told the Tantivy project: that is a public step.
+**State.** Not fixed here: the docs name the way around (`docs-site/libraries/rust.mdx`, the two limits pages). In the engine's own tests as a debug build, 7 of `tests/model.rs` and 1 of `tests/narrow.rs` fail for this reason; CI runs release builds, so nobody saw it. A fix with its test is on the branch `t3/anu139-not-in-debug`: with it none of them fails. It changes the path of every `not` that is more than one term, and its speed is not measured.
+
+The output: `results/anu139/not-in-debug.txt`.
+
+**Limits.** One machine type (Linux arm64). Which other scorers of Tantivy check the rule was not listed. Nobody told the Tantivy project: that is a public step.
