@@ -261,6 +261,7 @@ struct OptionsPy {
     cluster_by_trace: Option<bool>,
     final_segment_bytes: Option<u64>,
     trace_cache_spans: Option<usize>,
+    load_memory_bytes: Option<usize>,
     read_only: Option<bool>,
     /// Milliseconds. Absent or `None`: keep everything.
     retention_ms: Option<u64>,
@@ -312,6 +313,7 @@ impl OptionsPy {
             cluster_by_trace: self.cluster_by_trace.unwrap_or(d.cluster_by_trace),
             final_segment_bytes: self.final_segment_bytes.unwrap_or(d.final_segment_bytes),
             trace_cache_spans: self.trace_cache_spans.unwrap_or(d.trace_cache_spans),
+            load_memory_bytes: self.load_memory_bytes.or(d.load_memory_bytes),
             read_only: self.read_only.unwrap_or(d.read_only),
             retention: self.retention_ms.map(Duration::from_millis),
             // A callback from the writer thread: for the Rust library (and the log of the server) only.
