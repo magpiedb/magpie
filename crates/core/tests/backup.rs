@@ -491,38 +491,19 @@ fn what_a_backup_refuses() -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
+#[path = "shared/disk_image.rs"]
+mod disk_image;
+
+#[cfg(target_os = "macos")]
 mod disk {
     //! A backup onto a volume that is full: an APFS disk image (as `tests/disk_space.rs`).
+    use super::disk_image::Disk;
     use super::*;
     use std::io::Write as _;
-    use std::process::{Child, Command, Stdio};
-
-    struct Disk {
-        root: PathBuf,
-        mnt: PathBuf,
-        helper: Child,
-    }
 
     impl Disk {
         fn new(tag: &str, mb: u32) -> Disk {
-            let root = fresh(tag);
-            let (image, mnt) = (root.join("disk.dmg"), root.join("mnt"));
-            std::fs::create_dir(&mnt).unwrap();
-            let run = |args: &[&str]| {
-                let out = Command::new("hdiutil").args(args).output().expect("hdiutil");
-                assert!(out.status.success(), "hdiutil {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-            };
-            run(&["create", "-size", &format!("{mb}m"), "-fs", "APFS", "-volname", "magpie-test", "-quiet", image.to_str().unwrap()]);
-            run(&["attach", image.to_str().unwrap(), "-mountpoint", mnt.to_str().unwrap(), "-nobrowse", "-quiet"]);
-            // Detaches the image if this test process dies first; ends by itself.
-            let helper = Command::new("sh")
-                .args(["-c", "sleep 900; hdiutil detach \"$1\" -force -quiet", "sh", mnt.to_str().unwrap()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("the helper");
-            Disk { root, mnt, helper }
+            Disk::at(fresh(tag), mb)
         }
 
         /// Fills the volume until a write fails: not one block is left.
@@ -533,15 +514,6 @@ mod disk {
                 while f.write_all(&block[..size]).is_ok() {}
             }
             let _ = f.sync_all();
-        }
-    }
-
-    impl Drop for Disk {
-        fn drop(&mut self) {
-            let _ = self.helper.kill();
-            let _ = self.helper.wait();
-            let _ = Command::new("hdiutil").args(["detach", self.mnt.to_str().unwrap(), "-force", "-quiet"]).status();
-            let _ = std::fs::remove_dir_all(&self.root);
         }
     }
 

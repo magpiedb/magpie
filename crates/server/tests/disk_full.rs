@@ -10,37 +10,16 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod common;
-
-/// A disk image of `mb` megabytes, mounted. It goes when this is dropped. If the test process is ended before that,
-/// a helper detaches the image after 15 minutes and ends (a mounted image stays until the next start of the Mac).
-struct Disk {
-    root: PathBuf,
-    mnt: PathBuf,
-    helper: Child,
-}
-
-fn hdiutil(args: &[&str]) {
-    let out = Command::new("hdiutil").args(args).output().expect("hdiutil");
-    assert!(out.status.success(), "hdiutil {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
+#[path = "../../core/tests/shared/disk_image.rs"]
+mod disk_image;
+use disk_image::Disk;
 
 impl Disk {
     fn new(tag: &str, mb: u32) -> Disk {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
         let root = std::env::temp_dir().join(format!("magpie-disk-full-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let (image, mnt) = (root.join("disk.dmg"), root.join("mnt"));
-        std::fs::create_dir(&mnt).unwrap();
-        hdiutil(&["create", "-size", &format!("{mb}m"), "-fs", "APFS", "-volname", "magpie-test", "-quiet", image.to_str().unwrap()]);
-        hdiutil(&["attach", image.to_str().unwrap(), "-mountpoint", mnt.to_str().unwrap(), "-nobrowse", "-quiet"]);
-        let helper = Command::new("sh")
-            .args(["-c", "sleep 900; hdiutil detach \"$1\" -force -quiet", "sh", mnt.to_str().unwrap()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the helper");
-        Disk { root, mnt, helper }
+        Disk::at(root, mb)
     }
 
     /// Bytes that a write can still take.
@@ -78,15 +57,6 @@ impl Disk {
         }
         let _ = f.sync_all();
         p
-    }
-}
-
-impl Drop for Disk {
-    fn drop(&mut self) {
-        let _ = self.helper.kill(); // the helper of this value: it sleeps
-        let _ = self.helper.wait();
-        let _ = Command::new("hdiutil").args(["detach", self.mnt.to_str().unwrap(), "-force", "-quiet"]).status();
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
