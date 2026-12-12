@@ -62,7 +62,8 @@ smoke_url() {
   wait_count "$u"
   f=$(curl -sS "$u/v1/traces/find" -d '{"anySpan": [{"kind": "tool_call", "hasError": true}], "limit": 10}')
   case "$f" in
-    '{"count":1,"traces":[{"traceId":"5b8efff798038103d269b633813fc60c"'*) ;;
+    # The order of the keys is no promise of the API: since ANU-100 they come in alphabetical order.
+    '{"count":1,'*'"traceId":"5b8efff798038103d269b633813fc60c"'*) ;;
     *) fail "$u/v1/traces/find answered '$f', want the trace" ;;
   esac
   v=$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$u/")
@@ -179,7 +180,7 @@ image_test() {
   # A sub-command with no --entrypoint: the image's own flags are for the server only (crates/server/dist/entrypoint.sh).
   line=$(docker run --rm ${plat:+--platform "$plat"} "$image" keygen --rights write)
   case "$line" in
-    '{"sha256":"'*'"rights":["write"]'*) ;;
+    '{"tenant": "default", "rights": ["write"], "sha256": "'*'"}') ;;
     *) fail "docker run $image keygen printed '$line', want a line of a key file" ;;
   esac
   # The health check runs every 2 s here (30 s in the image): the test does not wait for nothing.

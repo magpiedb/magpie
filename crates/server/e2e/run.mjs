@@ -75,7 +75,7 @@ const addrs = await new Promise((resolve, reject) => {
   server.stderr.on('data', (d) => {
     log += d;
     process.stderr.write(d);
-    const m = log.match(/on https:\/\/([\d.]+:\d+), OTLP\/gRPC on ([\d.]+:\d+) \(TLS\)/);
+    const m = log.match(/https:\/\/([\d.]+:\d+) \(OTLP\/HTTP\), ([\d.]+:\d+) \(OTLP\/gRPC, TLS\)/);
     // Clients use the name, not the address: Node 25 refuses an IP address as the TLS server name (grpc-js sets it).
     if (m) resolve({ http: m[1].replace('127.0.0.1', 'localhost'), grpc: m[2].replace('127.0.0.1', 'localhost') });
   });
