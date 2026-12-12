@@ -108,6 +108,7 @@ One price table and one mask policy hold for all tenants. One retention holds to
 | `--max-mapped-bytes` | 2 x `--max-body-bytes` (128 MiB) | OTLP: the most bytes of one request's spans, each with a copy of its resource and scope. |
 | `--max-list-items` | `10000` | The most items of one list of a request (attributes, events, links, values, a JSON array of the query API), counted before the decode. |
 | `--ingest-memory-mb` | `512` | What the decodes of the writes in flight may take at once. A request that alone needs more is refused; the others wait. |
+| `--why-memory-mb` | a quarter of the memory of the machine or the container, at most `960` | Not in 0.1.0, it comes with the next release. What one [Why?](/queries/why) question may take. A question that needs more answers on a sample of the runs. |
 
 Over a limit: `413` (gRPC `RESOURCE_EXHAUSTED`), and OTLP clients do not send it again. These are fixed, with no flag: 16 writes at a time and 64 waiting, then `429` with `Retry-After: 1`. How each limit is counted, and the memory they allow: [Request limits](/reference/server-limits).
 
