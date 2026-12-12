@@ -799,6 +799,8 @@ pub mod testing {
         st.front.as_ref().and_then(|f| f.sink.as_ref()).map_or(0, |q| q.waiting())
     }
 
+    pub use crate::query::ShortList;
+
     /// Where the commits of this process spent their time (ANU-89), summed over every writer store of the process:
     /// nanoseconds of wall time, or a count where the name says so, since the process started. Timers of a debug
     /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them
@@ -1017,6 +1019,28 @@ pub mod testing {
             c.set(now);
         });
     }
+    /// What the lists called on this thread did (`search_query`, `find_traces`, `find_trace_ids`, `find_sessions`,
+    /// `get_session`), one number per name of `LIST_WORK_NAMES`, also what they did on the search threads (ANU-132).
+    /// Counts, not times.
+    pub const LIST_WORK_NAMES: [&str; 5] = [
+        // The time, the ids and the columns of a trace row. Each open is a look-up in the directory of the columns,
+        // which unpacks and walks one of its blocks.
+        "columns opened",
+        // By ordinal, or the place of a cursor's id. Each one unpacks a block of the column's dictionary and walks it.
+        "strings read from the dictionary of a column",
+        // By ordinal: a walk of one path of the term dictionary of the index. No block is unpacked.
+        "strings read from a term dictionary",
+        "segments given to the search threads",
+        // `Store::short`: is the query one term with few documents?
+        "terms looked up to size a list",
+    ];
+    pub(crate) fn list_work(i: usize, n: u64) {
+        LIST_WORK.with(|c| {
+            let mut now = c.get();
+            now[i] += n;
+            c.set(now);
+        });
+    }
     /// Copies of one span id with different content (D140), counted in this process: [picks of a summary that
     /// counted more than one span on their key, so took the least by the copy order (`trace::tie`); long previews
     /// whose first live copy did not start with the kept preview, so that every copy was looked at (query.rs
@@ -1038,6 +1062,14 @@ pub mod testing {
         /// `find_sessions`, `get_session`): [stored spans (the span index: a read unpacks a block of
         /// `Options::docstore_block_bytes`), summaries (the traces index: small blocks)]. Counts, not times (ANU-71).
         pub static PREVIEW_READS: std::cell::Cell<[u64; 2]> = const { std::cell::Cell::new([0; 2]) };
+        /// See `LIST_WORK_NAMES`.
+        pub static LIST_WORK: std::cell::Cell<[u64; 5]> = const { std::cell::Cell::new([0; 5]) };
+        /// A search called on this thread is spread over the search threads when the index has at least this many
+        /// documents (query.rs `spread`). Tests set it to 0: their stores are small.
+        pub static SPREAD_DOCS: std::cell::Cell<u64> = const { std::cell::Cell::new(crate::query::SPREAD_DOCS) };
+        /// The bounds of a short list for the lists called on this thread (query.rs `ShortList`). Tests set them low,
+        /// so that small stores pass them.
+        pub static SHORT_LIST: std::cell::Cell<crate::query::ShortList> = const { std::cell::Cell::new(crate::query::ShortList::DEFAULT) };
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };

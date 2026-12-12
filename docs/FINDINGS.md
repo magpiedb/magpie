@@ -9002,6 +9002,63 @@ No backup was refused here, also on main: the longest time apart was 9.4 s, just
 
 **Limits.** One laptop (Apple M5, 10 CPUs, macOS 26.5.2) that other work used at the same time: the writes per run differ by 1.5 times between the rounds (`compare.txt`), so nothing here says how fast a load is. Synthetic text. Not measured: Linux, a slow network disk, the rate of a load on a quiet machine with the new order, a store in a bucket.
 
+## F-Q5-1. The list of the traces of one user (ANU-132): what it reads before and after, in counts
+
+**Status: COUNTED, 2026-12-12. Not timed yet: no wall time here, the machine had other work running.** The code of before (commit 32da972b, kept for the tests in `crates/core/src/query/list_reference.rs`) and the code of now ran in one build on the same stores. The stores: the benchmark data sets loaded with `magpie-bench ingest ... zstd9-b1048576`. The query is Q5: the traces of one user, newest first, limit 50. Each answer was equal to the code of before and to the truth of the data set. Raw files: `results/anu132-q5/counts.txt` and `counts-first-run.txt` (also for the users with the fewest, the middle and the most traces, and with pieces on: the counts of the Q5 user are the same but for one page). A CPU time is the lowest to the highest of four runs (two of each file, pieces off and on); the machine was busy in all of them.
+
+| One call of Q5 | `find_traces` before | `find_traces` now | `find_trace_ids` (new) |
+|---|---:|---:|---:|
+| **small** (179 traces of the user, 3 segments): dictionary blocks read, of them compressed | 244, 101 | 88, 50 | 6, 0 |
+| entries walked in them to reach a string | 35,125 | 8,603 | 0 |
+| strings from a column / from the terms | 201 / 0 | 50 / 151 | 0 / 51 |
+| columns opened | 43 | 38 | 6 |
+| segments given to the search threads | 3 | 0 | 0 |
+| look-ups of the term | 3 | 6 | 6 |
+| CPU time of the process, a hint | 1,180 to 1,458 us | 335 to 625 us | 32 to 51 us |
+| **real-wildchat** (229 traces, 6 segments): blocks | 287, 100 | 126, 49 | 12, 0 |
+| entries walked | 33,111 | 6,639 | 0 |
+| strings from a column / from the terms | 201 / 0 | 50 / 151 | 0 / 51 |
+| columns opened | 86 | 76 | 12 |
+| segments given to the search threads | 6 | 0 | 0 |
+| look-ups of the term | 6 | 12 | 12 |
+| CPU time, a hint | 1,392 to 1,673 us | 422 to 640 us | 43 to 69 us |
+| **heavy** (21 traces, 1 segment): blocks | 104, 42 | 39, 21 | 2, 0 |
+| entries walked | 13,584 | 2,781 | 0 |
+| strings from a column / from the terms | 84 / 0 | 21 / 63 | 0 / 21 |
+| columns opened | 20 | 18 | 2 |
+| segments given to the search threads | 0 | 0 | 0 |
+| look-ups of the term | 1 | 2 | 2 |
+| CPU time, a hint | 237 to 356 us | 120 to 167 us | 10 to 13 us |
+
+**What is left in `find_traces`:** one string of a column per row (the root span id has no terms since schema 13, D282) and 16 columns for each segment that has a row of the page.
+
+**Who gets what.** `find_trace_ids`: a Rust program that needs the ids only. `find_traces` without previews, the middle column: Rust, Node, Python and `POST /v1/traces/find`. With previews of at most 200 characters (the MCP tools and the Grafana plugin ask for 200) the list reads the same plus the 50 summaries: CPU hint 1,438 to 1,592 us before and 455 to 653 us now on small and real-wildchat, 259 to 272 and 142 to 150 us on heavy. **The trace list of the viewer gets almost nothing from this change.** It asks for previews of 300 characters (`web/viewer/src/pages/TracesPage.tsx`), a summary keeps 200, so every longer text is read from the span index: 19,319 to 31,394 us of CPU for that page on small and real-wildchat, before and now, and 4,561 to 8,834 us on heavy. With 200 characters the same page is the 455 to 653 us above. To ask for 200, or to keep 300 in the summary (a change of the file format), is a decision of its own: OPEN.
+
+**The two dictionaries agree.** Every string of `trace_id`, the name, the user, the session and the session id of the traces index, and of the span id, trace id and user of the span index, has the same ordinal in the column and in the terms: 992,989 strings on small, 700,372 on real-wildchat, 148,210 on heavy (147,387 with pieces on), and no segment has another number of strings. Why it must be so, and the one case where it is not (a string of more than 65,530 bytes): D-Q5-2.
+
+**A cold start can be slower: OPEN.** The path of a string in the term dictionary lies in more pages of the file than its block in the column. 4 KiB pages of dictionaries that one call touches, before / now / ids only: small 138 / 224 / 165, real-wildchat 121 / 167 / 118, heavy 44 / 65 / 46. The first call after an open also unpacks more blocks of the packed postings files: small 5 / 8 / 7, real-wildchat 11 / 14 / 14, heavy 2 / 3 / 3; they stay in memory after that. With the files in the page cache of the system this does not matter; how much it costs with a cold disk is not measured.
+
+**The list of spans keeps its ids from the columns.** A first version read them from the terms too. On small the newest 50 spans then touched 251 pages of dictionaries for 89 (real-wildchat 59 for 37, heavy 70 for 43), and the CPU hint was lower on two data sets and higher on one (`results/anu132-q5/counts-first-run.txt`). It was taken back. What that list keeps: each column is opened once (14 to 9 opens on small, 68 to 45 on heavy).
+
+**The bound of a short list (D-Q5-3).** One term with n documents, spread over 6 segments of an index of 396,002 documents, CPU time of the process per call of `find_trace_ids`, a hint:
+
+| Traces of the user | 66 | 258 | 1,026 | 4,098 | 16,386 | 65,532 |
+|---|---:|---:|---:|---:|---:|---:|
+| on the thread that asks | 33 to 47 us | 30 to 32 us | 28 to 30 us | 37 to 39 us | 57 to 63 us | 137 to 164 us |
+| on the search threads | 91 to 526 us | 170 to 478 us | 131 to 359 us | 200 to 410 us | 223 to 498 us | 558 to 656 us |
+
+(The lowest to the highest of three runs: two in `counts-first-run.txt`, one in `counts.txt`. The first `bound` block of `counts-first-run.txt` is not used: the traces of a user were side by side there, the easy case.) With 4,096 documents the whole list is about 40 us of work, so the search threads could save less than that, and they cost 5 to 10 times as much CPU. A user with more traces goes the way of before: `a_user_with_many_traces_pays_no_more` (12,600 traces in 6 segments) counts 5 segments on the search threads, 2 look-ups more, and 7 columns opened. The list of everybody's traces (no short list) gives the search threads the same work as before on the real stores: 3 segments on small, 6 on real-wildchat.
+
+**Tests.** Against the code of before, in one process on the same store: `crates/core/src/query/list_tests.rs`. Random stores (up to 9 segments, ties on time, deleted spans and traces, dropped hours, purges, ids written again, traces with no user, ids of more than 65,530 bytes, pieces on and off), every list in both orders and all pages, cursors of deleted traces and broken cursors: ids, counts, order, cursors and errors are equal. 48 seeds compared 6,676 pages after a first page and 190,279 strings (run on 2026-12-12 with the test before its last change, which made the check of a cursor's place strict). With a writer that commits between and during the lists: two runs compared 90,622 and 111,349 lists over 60 commits each. The model test asks `find_trace_ids` beside every `find_traces`. `tests/list_work.rs` (7 tests) counts; three of them ran on the code of before and failed (60 columns opened for 6, 251 strings from the columns for 0, 5 segments on the search threads for 0). The whole crate: 716 passed, 0 failed, 39 ignored. `bench/magpie/run.sh dev zstd9-b1048576`: 22 answers, all correct. magpie-server: OPEN, the run had not ended at this commit.
+
+**Planted bugs.** 15 wrong changes of `query.rs`, one at a time: a test failed for each of the 15 (`results/anu132-q5/planted.jsonl`, made by `plant.py`, which has 20). One of them (number 3: the string at the place of a cursor's id is always taken as the id itself) passed at first; the check of the places was made strict and it fails now. Numbers 16 to 20: OPEN, not run at this commit.
+
+**Found on the way, not of this change.** A trace id of more than 65,530 bytes has no term in the index, so the writer does not find the older spans of such a trace when it is written again or deleted, and a later commit can fail with "saved sums of ... would go below zero". Random stores with such ids: 15 of 40 failed; without them: 0 of 120 (a temporary test, not kept; the random test of `list_tests.rs` ends such a store and prints how many it ended). The code of before does the same (the write path is not changed here). No real client sends such an id.
+
+**Run again.** `cargo test --release -p magpiedb --test list_work`; `MAGPIE_LIST_SEEDS=400 cargo test --release -p magpiedb --lib list_tests -- --nocapture`; `python3 results/anu132-q5/count.py <new scratch folder>` makes a copy of the crate with counters in copies of Tantivy's crates and prints the commands for a store; `python3 results/anu132-q5/plant.py <repo> <out.jsonl>`.
+
+**Limits.** One machine (Apple M5, 10 cores), other work running: the counts are exact, the CPU times are a hint. No wall time, no cold disk, no run of the benchmark against another engine. Stores of at most 122,805 documents in the traces index and 6 segments; a store with more than 8 trace segments or 1,000,000 documents has no short lists, only the other two gains. A user with a time range is not a short list.
+
 ## F143. The upgrade in place, gate N (ANU-118): a test format 15, a rebuild from 14 to 15, and the door of the older build on the newer store
 
 **Status: BUILT and checked, 2026-12-12 (branch `t3/anu118-nc`). Counts, no times. One Mac. The decisions: D555 to D559.**

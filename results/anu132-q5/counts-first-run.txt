@@ -1,0 +1,187 @@
+First run of results/anu132-q5/count.py, 2026-12-12, with the span lists ("newest 50 spans") also reading their ids from the terms. That part was taken back (D-Q5-2). Counts only.
+store real-wildchat pieces 0: 6 traces segments, 122805 documents of the traces index
+counts: ["sstable blocks", "of them compressed", "entries walked to an ordinal", "strings by ordinal from a column", "column look-ups", "term look-ups", "strings by ordinal from the terms", "pool tasks"], then the 4 KiB pages of dictionaries touched; list work ["columns opened", "strings read from the dictionary of a column", "strings read from a term dictionary", "segments given to the search threads", "terms looked up to size a list"]
+700372 strings have the same ordinal in the column and in the terms; 0 columns with another number of strings
+the user of Q5: 229 traces, of 500 users; old full list [287, 100, 33111, 201, 86, 6, 0, 6] pages 121
+  new full list [126, 49, 6639, 50, 76, 12, 151, 0] pages 167 list work [76, 50, 151, 0, 6]
+  new ids       [12, 0, 0, 0, 12, 12, 51, 0] pages 118 list work [12, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1392, new full 422, new ids 43
+the user with the fewest traces: 192 traces, of 500 users; old full list [287, 101, 32862, 201, 86, 6, 0, 6] pages 126
+  new full list [126, 50, 6811, 50, 76, 12, 151, 0] pages 172 list work [76, 50, 151, 0, 6]
+  new ids       [12, 0, 0, 0, 12, 12, 51, 0] pages 122 list work [12, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1401, new full 378, new ids 41
+the middle user: 239 traces, of 500 users; old full list [264, 100, 32840, 201, 63, 6, 0, 6] pages 106
+  new full list [107, 50, 7336, 50, 57, 12, 151, 0] pages 144 list work [57, 50, 151, 0, 6]
+  new ids       [9, 0, 0, 0, 9, 12, 51, 0] pages 103 list work [9, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1302, new full 360, new ids 33
+the user with the most traces: 292 traces, of 500 users; old full list [264, 101, 28636, 201, 63, 6, 0, 6] pages 106
+  new full list [107, 50, 6543, 50, 57, 12, 151, 0] pages 140 list work [57, 50, 151, 0, 6]
+  new ids       [9, 0, 0, 0, 9, 12, 51, 0] pages 101 list work [9, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1354, new full 403, new ids 46
+first call, old full: [287, 100, 33111, 201, 86, 6, 0, 6] pages 121, packed blocks unpacked 11, read raw 0
+first call, new full: [126, 49, 6639, 50, 76, 12, 151, 0] pages 167, packed blocks unpacked 14, read raw 0
+first call, new ids: [12, 0, 0, 0, 12, 12, 51, 0] pages 118, packed blocks unpacked 14, read raw 0
+no filter: old full list [230, 101, 21518, 201, 29, 6, 0, 6] pages 25
+  new full list [75, 50, 6510, 50, 25, 7, 151, 6] pages 33
+newest 50 spans (7 segments): old [120, 102, 10622, 102, 18, 0, 0, 3] pages 37
+  new [13, 0, 0, 0, 13, 0, 102, 3] pages 59
+  CPU hint, microseconds a call: old 2666, new 2194
+store heavy pieces 0: 1 traces segments, 13195 documents of the traces index
+counts: ["sstable blocks", "of them compressed", "entries walked to an ordinal", "strings by ordinal from a column", "column look-ups", "term look-ups", "strings by ordinal from the terms", "pool tasks"], then the 4 KiB pages of dictionaries touched; list work ["columns opened", "strings read from the dictionary of a column", "strings read from a term dictionary", "segments given to the search threads", "terms looked up to size a list"]
+148210 strings have the same ordinal in the column and in the terms; 0 columns with another number of strings
+the user of Q5: 21 traces, of 500 users; old full list [104, 42, 13584, 84, 20, 1, 0, 0] pages 44
+  new full list [39, 21, 2781, 21, 18, 2, 63, 0] pages 65 list work [18, 21, 63, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 21, 0] pages 46 list work [2, 0, 21, 0, 1]
+  CPU hint, microseconds a call: old full 254, new full 133, new ids 10
+the user with the fewest traces: 7 traces, of 500 users; old full list [48, 14, 1962, 28, 20, 1, 0, 0] pages 20
+  new full list [25, 7, 1149, 7, 18, 2, 21, 0] pages 34 list work [18, 7, 21, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 7, 0] pages 25 list work [2, 0, 7, 0, 1]
+  CPU hint, microseconds a call: old full 89, new full 57, new ids 7
+the middle user: 18 traces, of 500 users; old full list [92, 36, 9661, 72, 20, 1, 0, 0] pages 34
+  new full list [36, 18, 3307, 18, 18, 2, 54, 0] pages 54 list work [18, 18, 54, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 18, 0] pages 38 list work [2, 0, 18, 0, 1]
+  CPU hint, microseconds a call: old full 210, new full 131, new ids 9
+the user with the most traces: 32 traces, of 500 users; old full list [148, 64, 9396, 128, 20, 1, 0, 0] pages 50
+  new full list [50, 32, 4159, 32, 18, 2, 96, 0] pages 74 list work [18, 32, 96, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 32, 0] pages 55 list work [2, 0, 32, 0, 1]
+  CPU hint, microseconds a call: old full 324, new full 192, new ids 13
+first call, old full: [104, 42, 13584, 84, 20, 1, 0, 0] pages 44, packed blocks unpacked 2, read raw 0
+first call, new full: [39, 21, 2781, 21, 18, 2, 63, 0] pages 65, packed blocks unpacked 3, read raw 0
+first call, new ids: [2, 0, 0, 0, 2, 2, 21, 0] pages 46, packed blocks unpacked 3, read raw 0
+no filter: old full list [221, 100, 22871, 201, 20, 1, 0, 0] pages 58
+  new full list [68, 49, 6822, 50, 18, 2, 151, 0] pages 81
+newest 50 spans (15 segments): old [170, 75, 8251, 102, 68, 0, 0, 15] pages 43
+  new [45, 0, 0, 0, 45, 0, 102, 15] pages 70
+  CPU hint, microseconds a call: old 1536, new 1031
+store small pieces 1: 3 traces segments, 94321 documents of the traces index
+counts: ["sstable blocks", "of them compressed", "entries walked to an ordinal", "strings by ordinal from a column", "column look-ups", "term look-ups", "strings by ordinal from the terms", "pool tasks"], then the 4 KiB pages of dictionaries touched; list work ["columns opened", "strings read from the dictionary of a column", "strings read from a term dictionary", "segments given to the search threads", "terms looked up to size a list"]
+992989 strings have the same ordinal in the column and in the terms; 0 columns with another number of strings
+the user of Q5: 179 traces, of 500 users; old full list [244, 101, 35125, 201, 43, 3, 0, 3] pages 138
+  new full list [88, 50, 8603, 50, 38, 6, 151, 0] pages 225 list work [38, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 166 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1208, new full 455, new ids 39
+the user with the fewest traces: 134 traces, of 500 users; old full list [261, 101, 18336, 201, 60, 3, 0, 3] pages 144
+  new full list [104, 50, 6939, 50, 54, 6, 151, 0] pages 241 list work [54, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 172 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1159, new full 454, new ids 54
+the middle user: 180 traces, of 500 users; old full list [261, 101, 31857, 201, 60, 3, 0, 3] pages 147
+  new full list [104, 50, 7184, 50, 54, 6, 151, 0] pages 247 list work [54, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 177 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1178, new full 543, new ids 39
+the user with the most traces: 216 traces, of 500 users; old full list [261, 100, 29060, 201, 60, 3, 0, 3] pages 143
+  new full list [104, 49, 6913, 50, 54, 6, 151, 0] pages 227 list work [54, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 158 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1060, new full 523, new ids 33
+first call, old full: [244, 101, 35125, 201, 43, 3, 0, 3] pages 138, packed blocks unpacked 5, read raw 0
+first call, new full: [88, 50, 8603, 50, 38, 6, 151, 0] pages 225, packed blocks unpacked 8, read raw 0
+first call, new ids: [6, 0, 0, 0, 6, 6, 51, 0] pages 166, packed blocks unpacked 7, read raw 0
+no filter: old full list [261, 101, 23381, 201, 60, 3, 0, 3] pages 136
+  new full list [104, 50, 8068, 50, 54, 4, 151, 3] pages 233
+newest 50 spans (3 segments): old [116, 102, 10997, 102, 14, 0, 0, 3] pages 90
+  new [9, 0, 0, 0, 9, 0, 102, 3] pages 250
+  CPU hint, microseconds a call: old 4689, new 3757
+store real-wildchat pieces 1: 6 traces segments, 122805 documents of the traces index
+counts: ["sstable blocks", "of them compressed", "entries walked to an ordinal", "strings by ordinal from a column", "column look-ups", "term look-ups", "strings by ordinal from the terms", "pool tasks"], then the 4 KiB pages of dictionaries touched; list work ["columns opened", "strings read from the dictionary of a column", "strings read from a term dictionary", "segments given to the search threads", "terms looked up to size a list"]
+700372 strings have the same ordinal in the column and in the terms; 0 columns with another number of strings
+the user of Q5: 229 traces, of 500 users; old full list [287, 100, 33111, 201, 86, 6, 0, 6] pages 120
+  new full list [126, 49, 6639, 50, 76, 12, 151, 0] pages 167 list work [76, 50, 151, 0, 6]
+  new ids       [12, 0, 0, 0, 12, 12, 51, 0] pages 118 list work [12, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1441, new full 487, new ids 46
+the user with the fewest traces: 192 traces, of 500 users; old full list [287, 101, 32862, 201, 86, 6, 0, 6] pages 125
+  new full list [126, 50, 6811, 50, 76, 12, 151, 0] pages 172 list work [76, 50, 151, 0, 6]
+  new ids       [12, 0, 0, 0, 12, 12, 51, 0] pages 122 list work [12, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1507, new full 484, new ids 44
+the middle user: 239 traces, of 500 users; old full list [264, 100, 32840, 201, 63, 6, 0, 6] pages 104
+  new full list [107, 50, 7336, 50, 57, 12, 151, 0] pages 144 list work [57, 50, 151, 0, 6]
+  new ids       [9, 0, 0, 0, 9, 12, 51, 0] pages 103 list work [9, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1326, new full 358, new ids 35
+the user with the most traces: 292 traces, of 500 users; old full list [264, 101, 28636, 201, 63, 6, 0, 6] pages 105
+  new full list [107, 50, 6543, 50, 57, 12, 151, 0] pages 140 list work [57, 50, 151, 0, 6]
+  new ids       [9, 0, 0, 0, 9, 12, 51, 0] pages 101 list work [9, 0, 51, 0, 6]
+  CPU hint, microseconds a call: old full 1274, new full 317, new ids 34
+first call, old full: [287, 100, 33111, 201, 86, 6, 0, 6] pages 120, packed blocks unpacked 11, read raw 0
+first call, new full: [126, 49, 6639, 50, 76, 12, 151, 0] pages 167, packed blocks unpacked 14, read raw 0
+first call, new ids: [12, 0, 0, 0, 12, 12, 51, 0] pages 118, packed blocks unpacked 14, read raw 0
+no filter: old full list [230, 101, 21518, 201, 29, 6, 0, 6] pages 25
+  new full list [75, 50, 6510, 50, 25, 7, 151, 6] pages 33
+newest 50 spans (7 segments): old [120, 102, 10622, 102, 18, 0, 0, 3] pages 38
+  new [13, 0, 0, 0, 13, 0, 102, 3] pages 60
+  CPU hint, microseconds a call: old 2217, new 2035
+store heavy pieces 1: 1 traces segments, 13195 documents of the traces index
+counts: ["sstable blocks", "of them compressed", "entries walked to an ordinal", "strings by ordinal from a column", "column look-ups", "term look-ups", "strings by ordinal from the terms", "pool tasks"], then the 4 KiB pages of dictionaries touched; list work ["columns opened", "strings read from the dictionary of a column", "strings read from a term dictionary", "segments given to the search threads", "terms looked up to size a list"]
+147387 strings have the same ordinal in the column and in the terms; 0 columns with another number of strings
+the user of Q5: 21 traces, of 500 users; old full list [104, 42, 13584, 84, 20, 1, 0, 0] pages 44
+  new full list [39, 21, 2781, 21, 18, 2, 63, 0] pages 65 list work [18, 21, 63, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 21, 0] pages 46 list work [2, 0, 21, 0, 1]
+  CPU hint, microseconds a call: old full 238, new full 128, new ids 10
+the user with the fewest traces: 7 traces, of 500 users; old full list [48, 14, 1962, 28, 20, 1, 0, 0] pages 20
+  new full list [25, 7, 1149, 7, 18, 2, 21, 0] pages 34 list work [18, 7, 21, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 7, 0] pages 25 list work [2, 0, 7, 0, 1]
+  CPU hint, microseconds a call: old full 89, new full 57, new ids 5
+the middle user: 18 traces, of 500 users; old full list [92, 36, 9661, 72, 20, 1, 0, 0] pages 34
+  new full list [36, 18, 3307, 18, 18, 2, 54, 0] pages 54 list work [18, 18, 54, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 18, 0] pages 38 list work [2, 0, 18, 0, 1]
+  CPU hint, microseconds a call: old full 232, new full 124, new ids 9
+the user with the most traces: 32 traces, of 500 users; old full list [148, 64, 9396, 128, 20, 1, 0, 0] pages 50
+  new full list [50, 32, 4159, 32, 18, 2, 96, 0] pages 74 list work [18, 32, 96, 0, 1]
+  new ids       [2, 0, 0, 0, 2, 2, 32, 0] pages 55 list work [2, 0, 32, 0, 1]
+  CPU hint, microseconds a call: old full 330, new full 184, new ids 13
+first call, old full: [104, 42, 13584, 84, 20, 1, 0, 0] pages 44, packed blocks unpacked 2, read raw 0
+first call, new full: [39, 21, 2781, 21, 18, 2, 63, 0] pages 65, packed blocks unpacked 3, read raw 0
+first call, new ids: [2, 0, 0, 0, 2, 2, 21, 0] pages 46, packed blocks unpacked 3, read raw 0
+no filter: old full list [221, 100, 22871, 201, 20, 1, 0, 0] pages 58
+  new full list [68, 49, 6822, 50, 18, 2, 151, 0] pages 81
+newest 50 spans (8 segments): old [142, 93, 9357, 102, 40, 0, 0, 8] pages 58
+  new [24, 0, 0, 0, 24, 0, 102, 8] pages 106
+  CPU hint, microseconds a call: old 1359, new 939
+bound: 6 segments, 396002 documents
+  66 traces: one thread 36 us, search threads 504 us of CPU a call
+  258 traces: one thread 37 us, search threads 468 us of CPU a call
+  1026 traces: one thread 28 us, search threads 369 us of CPU a call
+  4098 traces: one thread 34 us, search threads 387 us of CPU a call
+  16386 traces: one thread 54 us, search threads 493 us of CPU a call
+  65532 traces: one thread 128 us, search threads 663 us of CPU a call
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 156 filtered out; finished in 43.98s
+store small pieces 0: 3 traces segments, 94321 documents of the traces index
+counts: ["sstable blocks", "of them compressed", "entries walked to an ordinal", "strings by ordinal from a column", "column look-ups", "term look-ups", "strings by ordinal from the terms", "pool tasks"], then the 4 KiB pages of dictionaries touched; list work ["columns opened", "strings read from the dictionary of a column", "strings read from a term dictionary", "segments given to the search threads", "terms looked up to size a list"]
+992989 strings have the same ordinal in the column and in the terms; 0 columns with another number of strings
+the user of Q5: 179 traces, of 500 users; old full list [244, 101, 35125, 201, 43, 3, 0, 3] pages 138
+  new full list [88, 50, 8603, 50, 38, 6, 151, 0] pages 224 list work [38, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 165 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1180, new full 335, new ids 36
+the user with the fewest traces: 134 traces, of 500 users; old full list [261, 101, 18336, 201, 60, 3, 0, 3] pages 149
+  new full list [104, 50, 6939, 50, 54, 6, 151, 0] pages 240 list work [54, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 171 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1136, new full 330, new ids 29
+the middle user: 180 traces, of 500 users; old full list [261, 101, 31857, 201, 60, 3, 0, 3] pages 142
+  new full list [104, 50, 7184, 50, 54, 6, 151, 0] pages 246 list work [54, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 176 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1163, new full 334, new ids 37
+the user with the most traces: 216 traces, of 500 users; old full list [261, 100, 29060, 201, 60, 3, 0, 3] pages 144
+  new full list [104, 49, 6913, 50, 54, 6, 151, 0] pages 226 list work [54, 50, 151, 0, 3]
+  new ids       [6, 0, 0, 0, 6, 6, 51, 0] pages 157 list work [6, 0, 51, 0, 3]
+  CPU hint, microseconds a call: old full 1173, new full 312, new ids 36
+first call, old full: [244, 101, 35125, 201, 43, 3, 0, 3] pages 138, packed blocks unpacked 5, read raw 0
+first call, new full: [88, 50, 8603, 50, 38, 6, 151, 0] pages 224, packed blocks unpacked 8, read raw 0
+first call, new ids: [6, 0, 0, 0, 6, 6, 51, 0] pages 165, packed blocks unpacked 7, read raw 0
+no filter: old full list [261, 101, 23381, 201, 60, 3, 0, 3] pages 137
+  new full list [104, 50, 8068, 50, 54, 4, 151, 3] pages 232
+newest 50 spans (3 segments): old [116, 102, 10997, 102, 14, 0, 0, 3] pages 89
+  new [9, 0, 0, 0, 9, 0, 102, 3] pages 251
+  CPU hint, microseconds a call: old 3457, new 3843
+bound: 6 segments, 396002 documents
+  66 traces: one thread 34 us, search threads 526 us of CPU a call
+  258 traces: one thread 32 us, search threads 474 us of CPU a call
+  1026 traces: one thread 28 us, search threads 337 us of CPU a call
+  4098 traces: one thread 37 us, search threads 401 us of CPU a call
+  16386 traces: one thread 60 us, search threads 498 us of CPU a call
+  65532 traces: one thread 137 us, search threads 650 us of CPU a call
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 156 filtered out; finished in 25.28s
+bound: 6 segments, 396002 documents
+  66 traces: one thread 33 us, search threads 512 us of CPU a call
+  258 traces: one thread 30 us, search threads 478 us of CPU a call
+  1026 traces: one thread 28 us, search threads 359 us of CPU a call
+  4098 traces: one thread 38 us, search threads 410 us of CPU a call
+  16386 traces: one thread 57 us, search threads 482 us of CPU a call
+  65532 traces: one thread 137 us, search threads 656 us of CPU a call
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 156 filtered out; finished in 32.90s

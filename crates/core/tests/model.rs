@@ -3012,8 +3012,19 @@ fn diff(what: &str, got: &dyn std::fmt::Debug, want: &dyn std::fmt::Debug) -> Re
     Err(format!("{what}\n  store: {got:?}\n  model: {want:?}"))
 }
 
+/// `find_trace_ids` gives the count, the cursor and the ids of `find_traces` (its answer is `full`), or its error.
+fn check_ids(st: &Store, tq: &TraceQuery, full: &Result<TraceList, Error>) -> Result<(), String> {
+    let got = st.find_trace_ids(tq).map(|l| (l.count, l.next_cursor, l.trace_ids)).map_err(|e| e.to_string());
+    let want = full.as_ref().map(|l| (l.count, l.next_cursor.clone(), l.traces.iter().map(|t| t.trace_id.clone()).collect::<Vec<_>>())).map_err(|e| e.to_string());
+    if got != want {
+        return diff("find_trace_ids", &got, &want);
+    }
+    Ok(())
+}
+
 fn check_find(st: &Store, m: &State, tq: &TraceQuery) -> Result<(), String> {
     let got = st.find_traces(tq);
+    check_ids(st, tq, &got)?;
     let Some(want) = m.find_traces(tq) else {
         return if got.is_err() { Ok(()) } else { diff("find_traces should fail", &got, &"Err") };
     };
@@ -3093,7 +3104,9 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
             let mut got: Vec<TraceRef> = Vec::new();
             let mut tq = tq.clone();
             for page in 1.. {
-                let p = st.find_traces(&tq).map_err(|e| format!("find_traces page {page} failed: {e}"))?;
+                let p = st.find_traces(&tq);
+                check_ids(st, &tq, &p)?;
+                let p = p.map_err(|e| format!("find_traces page {page} failed: {e}"))?;
                 if p.count != want.count || p.traces.len() != tq.limit && p.next_cursor.is_some() || p.traces.is_empty() && page > 1 {
                     return diff(&format!("find_traces page {page} of {} (count {})", tq.limit, want.count), &p, &"a full page, or the last");
                 }
@@ -5724,7 +5737,9 @@ fn model_cursor_walk_with_writes() {
                     };
                     let all: Vec<(Key, TraceRef)> = want.traces.into_iter().map(|t| ((t.started_at, t.trace_id.clone(), String::new()), t)).collect();
                     let (rows, more, next) = page_after(&all, sort, &at, limit);
-                    let p = st.find_traces(&q).unwrap_or_else(|e| panic!("{ctx}: page {pages}: {e}"));
+                    let p = st.find_traces(&q);
+                    check_ids(&st, &q, &p).unwrap_or_else(|e| panic!("{ctx}: page {pages}: {e}"));
+                    let p = p.unwrap_or_else(|e| panic!("{ctx}: page {pages}: {e}"));
                     assert_eq!(p.count, want.count, "{ctx}: page {pages}: count");
                     assert_eq!(p.traces, rows, "{ctx}: page {pages}");
                     assert_eq!(p.next_cursor.is_some(), more, "{ctx}: page {pages}: next_cursor");

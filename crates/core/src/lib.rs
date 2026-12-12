@@ -85,7 +85,7 @@ pub use json::{MAX_FILTER_DEPTH, MAX_JSON_DEPTH};
 pub use export::{Export, ExportQuery, ScoreExportQuery, SpanKey, TraceSpan, TraceSpanList, TraceSpansQuery};
 pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
-    SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
+    SpanRef, StrField, Text, TraceFilter, TraceIdList, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
 pub use steps::{SameField, Step, MAX_STEPS};
 pub use mask::{Mask, MaskCounts, MaskPolicy, MaskRule, MaskRuleCount};
