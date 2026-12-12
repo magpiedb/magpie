@@ -401,8 +401,10 @@ impl Workers {
         let threads = match testing::UPGRADE_WORKERS.load(Relaxed) {
             0 if !many => 1,
             0 if alone => cores.clamp(1, 16),
-            // The groups of the new store have three of four CPUs (bulk.rs).
-            0 => (cores / 4).clamp(2, 8),
+            // The groups of the new store have three of four CPUs (bulk.rs). They wait for spans more often than the walk
+            // waits for a CPU: on 16 CPUs 8 threads took 15.5 s where 4 took 24.7 s, and 16 took 12.7 s with 0.6 GB
+            // more memory (results/anu118-finish).
+            0 => (cores / 2).clamp(2, 8),
             n if source.next_piece == 0 => n,
             _ => 1,
         };

@@ -1114,3 +1114,83 @@ fn after_a_finalize_that_stopped_every_line_is_true() {
     }
     std::fs::remove_dir_all(&work).unwrap();
 }
+
+/// The user and the group of every file and folder of a store.
+fn owners(dir: &Path) -> BTreeMap<String, (u32, u32)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut out = BTreeMap::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(p) = todo.pop() {
+        let m = std::fs::symlink_metadata(&p).unwrap();
+        if m.is_dir() {
+            todo.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+        }
+        out.insert(p.strip_prefix(dir).unwrap().to_string_lossy().into_owned(), (m.uid(), m.gid()));
+    }
+    out
+}
+
+/// Point 9 of the last review: the server runs as a user of its own (the package: `magpie`; the image: 10001), and a
+/// person runs the upgrade as root. Every file that it makes belongs to the owner of the store, also after `--undo`, so
+/// the server of that user opens the store and writes to it. With no root the test takes a group of this user that is
+/// not the first one (that the files can be given to with no right); a user with one group: SKIPPED.
+#[test]
+fn the_files_of_an_upgrade_belong_to_the_owner_of_the_store() {
+    let name = "the_files_of_an_upgrade_belong_to_the_owner_of_the_store";
+    if skipped(name) {
+        return;
+    }
+    let id = |flag: &str| -> Vec<u32> { String::from_utf8(Command::new("id").arg(flag).output().unwrap().stdout).unwrap().split_whitespace().map(|n| n.parse().unwrap()).collect() };
+    let (me, groups) = (id("-u")[0], id("-G"));
+    let root = me == 0;
+    let want = match groups.iter().find(|g| **g != id("-g")[0]) {
+        _ if root => (54321, 54321),
+        Some(g) => (me, *g),
+        None => return eprintln!("SKIPPED {name}: it needs root, or a user with two groups"),
+    };
+    let work = scratch("owner");
+    let dir = work.join("store");
+    old_store("v14-tail-filter", &dir);
+    let give = |p: &Path| {
+        let who = format!("{}:{}", want.0, want.1);
+        assert!(Command::new("chown").args(["-R", &who, s(p)]).status().unwrap().success());
+    };
+    give(&dir);
+    if root {
+        // The folder above, for the files of the server's own start.
+        std::os::unix::fs::chown(&work, Some(want.0), Some(want.1)).unwrap();
+    }
+    // As the user of the server: it opens the store, says how many spans it has, and takes a write.
+    let serves = |when: &str| {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["--dir", s(&dir), "--no-ui"]).env("HOME", &work).current_dir("/");
+        if root {
+            std::os::unix::process::CommandExt::gid(std::os::unix::process::CommandExt::uid(&mut cmd, want.0), want.1);
+        }
+        let common::Started { child, http, err, .. } = common::start(cmd);
+        let server = Server { child, http, err: Some(err) };
+        let n = count(server.http, &[]);
+        let (status, body) = req(server.http, &[], "POST", "/v1/traces", "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"0af7651916cd43dd8448eb211c80319c\",\"spanId\":\"b7ad6b7169203331\",\"name\":\"n\",\"startTimeUnixNano\":\"1765432100000000000\",\"endTimeUnixNano\":\"1765432101000000000\"}]}]}]}");
+        assert_eq!(status, 200, "{when}: {body}");
+        server.stop();
+        n
+    };
+    let right = |when: &str| {
+        let wrong: Vec<_> = owners(&dir).into_iter().filter(|(_, o)| *o != want).collect();
+        assert!(wrong.is_empty(), "{when}: these belong to another user or group than {want:?}: {wrong:?}");
+    };
+    let spans = spans_of("v14-tail-filter", &work);
+    assert!(upgrade(&work, "up", &["--dir", s(&dir)]).ok());
+    right("after the upgrade");
+    let undo = upgrade(&work, "undo", &["--undo", "--dir", s(&dir)]);
+    assert!(undo.ok(), "{undo:?}");
+    right("after the undo");
+    assert!(upgrade(&work, "again", &["--dir", s(&dir)]).ok());
+    assert_eq!(serves("with the old copy"), spans);
+    let done = upgrade(&work, "finalize", &["--finalize", "--dir", s(&dir)]);
+    assert!(done.ok(), "{done:?}");
+    right("after the finalize");
+    assert_eq!(serves("after the finalize"), spans + 1);
+    eprintln!("{name}: ran as {}", if root { "root, with a server of the user 54321" } else { "a user with two groups" });
+    std::fs::remove_dir_all(&work).unwrap();
+}
