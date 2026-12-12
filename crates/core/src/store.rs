@@ -773,6 +773,11 @@ pub mod testing {
         st.front.as_ref().and_then(|f| f.sink.as_ref()).map_or(0, |q| q.held())
     }
 
+    /// The records in the queue of the log sink of this store now, not yet in a `keep` call. 0 with no sink.
+    pub fn sink_waiting(st: &super::Store) -> usize {
+        st.front.as_ref().and_then(|f| f.sink.as_ref()).map_or(0, |q| q.waiting())
+    }
+
     /// Where the commits of this process spent their time (ANU-89), summed over every writer store of the process:
     /// nanoseconds of wall time, or a count where the name says so, since the process started. Timers of a debug
     /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them

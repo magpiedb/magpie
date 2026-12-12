@@ -426,6 +426,11 @@ impl Queue {
         st.reserved + st.queued
     }
 
+    /// The records in the queue now, not yet taken by the thread (`testing::sink_waiting`).
+    pub fn waiting(&self) -> usize {
+        self.state.lock().unwrap().queue.len()
+    }
+
     /// Starts the thread of the sink.
     pub fn spawn(self: &Arc<Queue>) -> std::io::Result<JoinHandle<()>> {
         let q = self.clone();

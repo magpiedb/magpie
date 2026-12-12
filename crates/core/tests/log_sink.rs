@@ -510,6 +510,7 @@ fn the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds() 
     let calls = sink.calls.lock().unwrap().clone();
     let covered = (calls.first().map(|c| c.0), calls.last().map(|c| c.1), calls.iter().map(|c| c.2).sum::<usize>());
     assert_eq!(covered, (Some(1), Some(4), 4), "a new sink gets the 4 records of the log at the open: {calls:?}");
+    sink.check();
     assert_eq!(c.span_count(), 1, "the test is wrong: the replay");
     c.write(vec![span("x", "2", now_ms())])?;
     assert_eq!(sink.calls.lock().unwrap().last(), Some(&(5, 5, 1)), "the write after the open");
@@ -1205,7 +1206,9 @@ fn records_that_come_while_the_store_waits_for_the_sink_go_in_one_call() -> Resu
         // Record 2 waits for the clock: for the moment of the sink in the store (H7), or in `keep` (before).
         wait_for("record 2 waits for the sink", || clock.waiting() > 0);
         hs.extend((2..9).map(|i| write(format!("w{i}"))));
-        wait_for("the 8 writes reach the log", || log_records(&dir.0).len() >= 9);
+        // In the queue, not only in the file: `Wal::append` writes the file first and puts the record in the queue
+        // after, so a clock moved between the two would send record 9 in a third call.
+        wait_for("the 8 writes reach the queue of the sink", || testing::sink_waiting(&st) >= 8);
         step_clock(&clock, LINGER, || hs.iter().all(|h| h.is_finished()));
         hs.into_iter().map(|h| h.join().unwrap()).collect::<Result<Vec<_>>>()
     })?;
