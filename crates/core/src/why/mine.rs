@@ -58,9 +58,11 @@ impl What {
         }
     }
 
-    /// Two limits of one measure: the tokens of a run, its time, or how many times one step ran.
+    /// Is this another limit of a measure (the tokens of a run, its time, how many times one step ran), or such a limit
+    /// together with something else?
     pub(super) fn same_measure(&self, other: &What) -> bool {
         match (self, other) {
+            (What::Both(x, y), _) => x.same_measure(other) || y.same_measure(other),
             (What::More { of: x, .. }, What::More { of: y, .. }) => x == y,
             (What::Repeat { name: x, .. }, What::Repeat { name: y, .. }) => x == y,
             _ => false,

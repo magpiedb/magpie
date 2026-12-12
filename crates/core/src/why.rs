@@ -1181,7 +1181,8 @@ impl Teller<'_, '_> {
     /// Each set of runs is taken in the order of its score, against those that were taken before:
     /// - nearly the same runs (nine of ten of both together, or nine of ten of its own and about as many): the same
     ///   fact. So a fact inside another one always has clearly fewer runs;
-    /// - another limit of the same measure (more than 5 and more than 9 seconds): the same fact, the surest limit;
+    /// - another limit of the same measure (more than 5 and more than 9 seconds), also with a second thing next to it:
+    ///   the same fact, the surest limit;
     /// - inside another one (nine of ten of its runs): shown when it says more inside it (the share of A is bigger
     ///   there), or when nobody can tell, as no run of B has the bigger one: a defect behind a release. Not shown
     ///   when its counts are what the bigger one gives anyway;

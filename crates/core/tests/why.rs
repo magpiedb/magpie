@@ -679,6 +679,23 @@ fn many_limits_of_one_measure_are_one_fact() {
         let polls = w.facts.iter().filter(|f| f.parts.len() == 1 && f.parts[0].kind == WhyKind::Repeat && f.parts[0].text == "poll_status").count();
         assert_eq!(polls, 1, "{name}: {w:#?}");
     }
+    // Half of all runs have a word. The good runs with the word took few tokens, the others more, and every run of A
+    // still more. So "the word, and more than 10,000 tokens" holds in A only, but the tokens alone say it.
+    for (name, mut runs) in both_sets(600) {
+        let mut r = Rng(34);
+        let a = r.some(600, 300);
+        for (i, a) in a.iter().enumerate() {
+            let word = r.chance(0.5);
+            if word {
+                runs.put(&mut r, i, "quillomere", true);
+            }
+            runs.0[i].last_mut().unwrap().input_tokens += if *a { 500_000 } else if word { 0 } else { 200_000 };
+        }
+        let (x, y) = runs.split(&a);
+        let w = Fixture::new("limit-pair", &runs).ids(&x, &y);
+        assert_eq!(w.facts.len(), 1, "{name}: {w:#?}");
+        assert_eq!((w.facts[0].kind, w.facts[0].a.with, w.facts[0].b.with), (WhyKind::More, 300, 0), "{name}");
+    }
 }
 
 // ---- What is not a story ----
