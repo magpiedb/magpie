@@ -23,7 +23,7 @@
 //! - The same runs, one fact. Things that are in the same runs (nine of ten) are one fact: a new prompt of 300 words
 //!   is one fact with the start of its text. A thing in clearly fewer runs inside a fact is shown too, with `inside`:
 //!   a defect behind a release. Not shown are the phrases on the edge of a text that is a fact already (its last
-//!   word and the next one).
+//!   word and the next one), and what only goes with a fact that is shown (`Teller::beside`).
 //! - What a user wrote is told apart from other inputs (`by: "user"`) only where that is sure (`read::by_user`).
 //! - No sentence of the answer says A or B: a person did not give these names (`names`).
 //! - `nothingElse` is true only when nothing at all was cut, left out or not looked at. `notLookedAt` says what was.
@@ -705,7 +705,7 @@ impl Store {
             out.not_looked_at.push(format!("{} made of a text that is shown (its words, or its last words with the next ones) {} not shown.", many(teller.edges, "thing"), if teller.edges == 1 { "is" } else { "are" }));
         }
         if teller.unsure > 0 {
-            out.not_looked_at.push(format!("{} inside other facts could not be told apart from them and {} not shown.", many(teller.unsure, "thing"), if teller.unsure == 1 { "is" } else { "are" }));
+            out.not_looked_at.push(format!("{} next to other facts could not be told apart from them and {} not shown.", many(teller.unsure, "thing"), if teller.unsure == 1 { "is" } else { "are" }));
         }
         if teller.along > 0 {
             let one = teller.along == 1;
@@ -803,8 +803,8 @@ impl Store {
         Ok(out)
     }
 
-    /// Reads the texts of the first runs, as many as the bounds let: a few first, and then as many as fit by what those
-    /// cost. Gives the number of runs that were read whole.
+    /// Reads the texts of the first runs, as many as the bounds let: a hundred first, run by run, and then as many as fit
+    /// by what those cost. Gives the number of runs that were read whole.
     fn why_read(&self, reader: &Reader, runs: usize, threads: usize, lim: &WhyLimits, stop: &Stop, found: &mut Vec<read::Found>) -> Result<usize> {
         let began = Instant::now();
         let mut done = 0;
@@ -824,8 +824,16 @@ impl Store {
                 break;
             }
             let to = (done + next).min(runs);
-            let rows: Vec<u32> = (0..reader.rows.len() as u32).filter(|i| (done..to).contains(&(reader.rows[*i as usize].run as usize))).collect();
-            if !reader.read(&rows, threads, stop, lim.memory_bytes, found)? {
+            let run = |i: &u32| reader.rows[*i as usize].run as usize;
+            let mut rows: Vec<u32> = (0..reader.rows.len() as u32).filter(|i| (done..to).contains(&run(i))).collect();
+            if done == 0 {
+                // One run after the other: when a bound ends this, the first of them were read whole. (Later ones go in
+                // the order of the index, which unpacks each block once.)
+                rows.sort_by_key(run);
+            }
+            let read = reader.read(&rows, threads, stop, lim.memory_bytes, found)?;
+            if read < rows.len() {
+                done = if done == 0 { run(&rows[read]) } else { done };
                 break;
             }
             done = to;
@@ -972,7 +980,7 @@ fn asked(g: &WhyGroup) -> HashSet<u64> {
     }
     let mut out = HashSet::new();
     of_run(&g.filter, &mut out);
-    g.root.iter().chain(&g.any_span).for_each(|f| of_span(f, &mut out));
+    g.root.iter().chain(&g.any_span).chain(crate::steps::filters(&g.steps)).for_each(|f| of_span(f, &mut out));
     out
 }
 
@@ -1158,16 +1166,24 @@ struct Teller<'t, 'a> {
     texts: HashMap<u16, Arc<Told>>,
     /// Phrases on the edge of a text that is a fact.
     edges: u64,
-    /// Things inside a fact that were not asked any further (`ASKS`).
+    /// Things that could not be told from a fact.
     unsure: u64,
-    /// Things that separate the groups, but not among the runs with none of the facts shown before them.
+    /// Things that separate the groups in all runs, and surely less next to a fact that was chosen before them.
     along: u64,
 }
 
 /// Most example runs that are read to tell the edge of a text from a new thing.
 const ASKS: usize = 200;
-/// The example runs of one such question; four are enough when they agree.
-const EXAMPLES: usize = 16;
+/// The example runs of one such question, in rounds.
+const EXAMPLES: [usize; 3] = [4, 16, 64];
+/// A set goes with a fact when it separates the groups next to it this many spreads less than it would by itself: that
+/// happens to one in a hundred sets that have nothing to do with the fact.
+const SURELY_LESS: f64 = 2.33;
+/// One in a hundred (nats): a sign, but no proof when thousands of things are asked.
+const SOME_SIGN: f64 = 4.6;
+/// What the runs must reach that have a part of the text of a fact in another place (nats). Less than the bar of all
+/// things: here only the words of that text are asked.
+const ALONE: f64 = 11.5;
 
 impl Teller<'_, '_> {
     /// The key of a phrase in a field.
@@ -1205,17 +1221,20 @@ impl Teller<'_, '_> {
 
     /// The facts to show, the surest first, and how many more there are.
     ///
-    /// Each set of runs is taken in the order of its score, against those that were taken before:
+    /// Each set of runs is taken in the order of its score, against each one that was taken before (`c`):
     /// - nearly the same runs (nine of ten of both together, or nine of ten of its own and about as many): the same
     ///   fact. So a fact inside another one always has clearly fewer runs;
     /// - another limit of the same measure (more than 5 and more than 9 seconds), also with a second thing next to it:
     ///   the same fact, the surest limit;
-    /// - inside another one (nine of ten of its runs): shown when it says more inside it (the share of A is bigger
-    ///   there), or when nobody can tell, as no run of B has the bigger one: a defect behind a release. Not shown
-    ///   when its counts are what the bigger one gives anyway;
-    /// - else: shown when it still holds among the runs that have none of the facts before it. When those runs are
-    ///   too few to tell (a release that every run of A has leaves none of A), as inside another one: when it says more among
-    ///   the runs with a fact, or when nobody can tell.
+    /// - it separates the groups among the runs with `c`, among those with none, or in both together (`beside`): a
+    ///   fact of its own;
+    /// - it surely separates them less there: it goes with `c` and is not shown. When nearly all its runs have `c`, that
+    ///   is no surprise: it is shown when it is the surer sign inside `c`, or when no run of B can tell, as a defect
+    ///   behind a release (`is_more`);
+    /// - those runs cannot tell, as a release that every run of A has and few of B: it is shown, when it is no part of
+    ///   the text of `c` (`edge`).
+    ///
+    /// And the runs with any of the facts are asked together as one `c`: an error word of two kinds of failure.
     fn choose(&mut self, mut sets: Vec<Set>, limit: usize) -> Result<(Vec<Chosen>, u64)> {
         // One entry for each set of runs: words, values and steps were tested apart.
         let mut by: HashMap<Box<[u64]>, usize> = HashMap::new();
@@ -1239,9 +1258,7 @@ impl Teller<'_, '_> {
             s.whats.sort_by_key(What::rank);
         }
         one.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.whats[0].rank().cmp(&b.whats[0].rank())));
-        let (n, a, in_a) = (self.bench.n, self.bench.a, &self.bench.in_a);
         let mut chosen: Vec<Chosen> = Vec::new();
-        let mut known = vec![0u64; self.bench.lanes()]; // the runs with a fact
         let mut asks = 0;
         let mut looked = 0;
         'sets: for s in &one {
@@ -1249,9 +1266,7 @@ impl Teller<'_, '_> {
                 break;
             }
             looked += 1;
-            let mut folded = 0;
             let mut inside: Option<usize> = None;
-            let mut most: Option<(usize, usize)> = None;
             for (i, c) in chosen.iter().enumerate() {
                 let both = overlap(&s.bits, &c.bits);
                 let within = both * 10 >= s.k * 9;
@@ -1261,44 +1276,58 @@ impl Teller<'_, '_> {
                     let c = &mut chosen[i];
                     c.phrases.extend(more);
                     c.folded += s.whats.len() as u64;
+                    // A long text says more than one word of it that a few other runs have by chance.
+                    if same && s.whats.len() >= 10 * c.whats.len() && c.whats.iter().all(|w| matches!(w, What::Words { .. })) {
+                        (c.bits, c.k, c.x, c.whats) = (s.bits.clone(), s.k, s.x, s.whats.clone());
+                    }
                     continue 'sets;
-                }
-                if most.is_none_or(|m| both > m.0) {
-                    most = Some((both, i));
                 }
                 if within && inside.is_none_or(|j| c.k < chosen[j].k) {
                     inside = Some(i);
                 }
             }
-            if let Some(i) = inside {
-                let c = &chosen[i];
-                let both: Vec<u64> = s.bits.iter().zip(&c.bits).map(|(x, y)| x & y).collect();
-                let (k, x) = (weight(&both), overlap(&both, in_a));
-                if !self.is_more(s, (x, k), (c.x, c.k), c, true, &mut asks, &mut folded)? {
-                    chosen[i].folded += folded;
-                    continue;
+            // The facts whose runs cannot tell: is it a part of their text?
+            let mut ask = Vec::new();
+            let mut others = vec![0u64; self.bench.lanes()]; // the runs with a fact that it is not inside of
+            let mut next_to = 0;
+            for (i, c) in chosen.iter().enumerate() {
+                let within = overlap(&s.bits, &c.bits) * 10 >= s.k * 9;
+                if !within {
+                    others.iter_mut().zip(&c.bits).for_each(|(o, b)| *o |= b);
+                    next_to += 1;
                 }
-            } else if !chosen.is_empty() {
-                // Among the runs with none of the facts so far.
-                let (both, both_a) = (overlap(&s.bits, &known), s.bits.iter().zip(&known).zip(in_a.iter()).map(|((x, y), z)| (x & y & z).count_ones() as usize).sum::<usize>());
-                let (kn, ka) = (weight(&known), overlap(&known, in_a));
-                let (x, k) = (s.x - both_a, s.k - both);
-                if self.bench.facts.exact(x, k, a - ka, n - kn) < s.bar {
-                    let i = most.expect("a fact").1;
-                    // Would it pass there if it were as common there as in all runs? Else these runs cannot tell.
-                    let (ra, rb) = (a - ka, (n - kn) - (a - ka));
-                    let usual_a = (s.x * ra) as f64 / a as f64;
-                    let usual_b = ((s.k - s.x) * rb) as f64 / (n - a) as f64;
-                    let usual = (usual_a.round() as usize, (usual_a.round() + usual_b.round()) as usize);
-                    let fair = self.bench.facts.exact(usual.0, usual.1, ra, ra + rb) >= s.bar;
-                    if fair || !self.is_more(s, (both_a, both), (ka, kn), &chosen[i], false, &mut asks, &mut folded)? {
-                        self.along += u64::from(fair);
-                        chosen[i].folded += if fair { s.whats.len() as u64 } else { folded };
-                        continue;
+                match self.beside(s, &c.bits) {
+                    Beside::Holds => {}
+                    Beside::CannotTell => ask.push(i),
+                    Beside::Less if !within => {
+                        self.along += 1;
+                        chosen[i].folded += s.whats.len() as u64;
+                        continue 'sets;
                     }
+                    Beside::Less if inside == Some(i) => match self.is_more(s, c) {
+                        Some(true) => {}
+                        None => ask.push(i),
+                        Some(false) => {
+                            chosen[i].folded += s.whats.len() as u64;
+                            continue 'sets;
+                        }
+                    },
+                    Beside::Less => {}
                 }
             }
-            known.iter_mut().zip(&s.bits).for_each(|(k, b)| *k |= b);
+            if next_to > 1 && matches!(self.beside(s, &others), Beside::Less) {
+                self.along += 1;
+                continue;
+            }
+            for i in ask {
+                match self.edge(s, &chosen[i], &mut asks)? {
+                    Edge::New => continue,
+                    Edge::Longer => chosen[i].folded += s.whats.len() as u64,
+                    Edge::Edge => self.edges += 1,
+                    Edge::Unsure => self.unsure += 1,
+                }
+                continue 'sets;
+            }
             let phrases = self.phrases(&s.whats).collect();
             chosen.push(Chosen { bits: s.bits.clone(), k: s.k, x: s.x, whats: s.whats.clone(), phrases, inside, folded: 0 });
         }
@@ -1332,34 +1361,73 @@ impl Teller<'_, '_> {
         Ok((out, more))
     }
 
-    /// Does the set say more than the facts do, where only the runs with a fact can tell? `mine`: the runs of A and all
-    /// runs that it has there; `theirs`: those of the facts. `c`: the fact that it is compared with, `inside`: it has
-    /// (nearly) all its runs in that one. False: it is not shown, and `folded`, `edges` or `unsure` counts it.
-    #[allow(clippy::too_many_arguments)]
-    fn is_more(&mut self, s: &Set, mine: (usize, usize), theirs: (usize, usize), c: &Chosen, inside: bool, asks: &mut usize, folded: &mut u64) -> Result<bool> {
-        if self.bench.facts.exact(mine.0, mine.1, theirs.0, theirs.1) >= s.bar {
-            return Ok(true);
+    /// What do the runs say about a set next to a fact (`c`: the runs that have it)? The runs with the fact are compared
+    /// with each other, and so are those without it. A set that has nothing to do with the fact separates A and B there
+    /// as it does in all runs; a set that only goes with the fact does not.
+    fn beside(&self, s: &Set, c: &[u64]) -> Beside {
+        let b = self.bench;
+        let x = s.bits.iter().zip(c).zip(b.in_a.iter()).map(|((s, c), a)| (s & c & a).count_ones() as usize).sum::<usize>();
+        let (k, ca, cn) = (overlap(&s.bits, c), overlap(c, &b.in_a), weight(c));
+        let (share_a, share_b) = (s.x as f64 / b.a as f64, (s.k - s.x) as f64 / (b.n - b.a) as f64);
+        // Over the parts with runs of both groups: the runs of A that have it, all that have it, how many of A that
+        // would be by chance; how many more there are than that, how many more it would be if the set had nothing to do
+        // with the fact, and the spread of that number.
+        let (mut hits, mut of, mut chance, mut usual, mut spread) = (0, 0, 0.0, 0.0, 0.0);
+        for (x, k, a, n) in [(x, k, ca, cn), (s.x - x, s.k - k, b.a - ca, b.n - cn)] {
+            if a == 0 || a == n {
+                continue;
+            }
+            if b.facts.exact(x, k, a, n) >= s.bar {
+                return Beside::Holds;
+            }
+            let (of_a, of_b) = (a as f64 / n as f64, (n - a) as f64 / n as f64);
+            (hits, of, chance) = (hits + x, of + k, chance + k as f64 * of_a);
+            usual += a as f64 * of_b * (share_a - share_b);
+            spread += a as f64 * of_b * of_b * share_a * (1.0 - share_a) + (n - a) as f64 * of_a * of_a * share_b * (1.0 - share_b);
         }
-        // The runs of B that it would have there if it said nothing new.
-        let expected = mine.1 as f64 * (theirs.1 - theirs.0) as f64 / theirs.1 as f64;
-        if expected >= 3.0 {
-            *folded = s.whats.len() as u64;
-            return Ok(false);
+        if score::bound(hits, of, chance) >= s.bar {
+            Beside::Holds
+        } else if hits as f64 - chance + 0.5 < usual - SURELY_LESS * spread.sqrt() {
+            Beside::Less
+        } else {
+            Beside::CannotTell
         }
-        match self.edge(s, c, inside, asks)? {
-            Edge::New => return Ok(true),
-            Edge::Longer => *folded = s.whats.len() as u64,
-            Edge::Edge => self.edges += 1,
-            Edge::Unsure => self.unsure += 1,
-        }
-        Ok(false)
     }
 
-    /// Is a set next to the fact `c` a new thing, or words of the text of `c` with the words next to it? `inside`:
-    /// (nearly) all its runs have the fact.
-    fn edge(&mut self, s: &Set, c: &Chosen, inside: bool, asks: &mut usize) -> Result<Edge> {
+    /// A set whose runs have (nearly) all the fact `c`: is it a surer sign than `c`, among the runs with `c`? None: too
+    /// few runs of B have `c` to tell.
+    fn is_more(&mut self, s: &Set, c: &Chosen) -> Option<bool> {
+        let x = s.bits.iter().zip(&c.bits).zip(self.bench.in_a.iter()).map(|((s, c), a)| (s & c & a).count_ones() as usize).sum::<usize>();
+        let (k, ca) = (overlap(&s.bits, &c.bits), overlap(&c.bits, &self.bench.in_a));
+        let sure = self.bench.facts.exact(x, k, ca, c.k);
+        // The runs of B that it would have there if it said nothing new.
+        let expected = k as f64 * (c.k - ca) as f64 / c.k as f64;
+        if sure >= s.bar {
+            Some(true)
+        } else if expected < 3.0 {
+            None
+        } else {
+            // A sign that it is more, but not a sure one: the answer says that something was left out.
+            self.unsure += u64::from(sure >= SOME_SIGN);
+            Some(false)
+        }
+    }
+
+    /// Is a set next to the fact `c` a new thing, or a part of the text of `c`, also with the words next to it? Such a
+    /// part is in every run with the fact. So only the runs count that have it in a free place, where no phrase of the
+    /// fact touches it. Their share comes from example runs.
+    fn edge(&mut self, s: &Set, c: &Chosen, asks: &mut usize) -> Result<Edge> {
+        let both = overlap(&s.bits, &c.bits);
+        let mut examples: Vec<usize> = ones(&s.bits).filter(|r| self.runs[*r].a && c.bits[*r / 64] >> (*r % 64) & 1 == 1).collect();
+        examples.sort_by_key(|r| !self.texts.contains_key(&(*r as u16)));
+        let (bench, inside) = (self.bench, examples.len());
+        // Does it separate the groups with only this share of its runs of A that have the fact?
+        let alone = |share: f64| {
+            let x = s.x - inside + (inside as f64 * share) as usize;
+            bench.facts.exact(x, s.k - s.x + x, bench.a, bench.n) >= s.bar.min(ALONE)
+        };
         let mut result = Edge::Longer;
-        for w in &s.whats {
+        'whats: for w in &s.whats {
             let pair = match w {
                 What::Both(x, y) => vec![&**x, &**y],
                 w => vec![w],
@@ -1376,30 +1444,28 @@ impl Teller<'_, '_> {
                 // It has words of the fact, and others.
                 let parts = (1..len).flat_map(|l| (0..=len - l).map(move |i| (i, l)));
                 on_edge |= parts.into_iter().any(|(i, l)| self.is_in(&c.phrases, *field, mine::gram(&words[i..i + l])));
-                // A word of the fact's own field that is not in all its runs stands in no text of the fact. In a
-                // narrower field it can: the new text of a release has common words, and where a user wrote it they
-                // are rare. And a word of many runs without the fact can be in all runs with it.
-                if len > 1 || wide.is_some() || !inside {
+                // A word that clearly not all runs with the fact have is no word of its text. In a narrower field it can
+                // be one: the new text of a release has common words, and where a user wrote it they are rare.
+                if len > 1 || wide.is_some() || both * 10 >= c.k * 9 {
                     ask.push((*field, len, &words[..len]));
                 }
             }
             if skip || on_edge {
-                result = if on_edge || pair.len() > 1 { Edge::Edge } else { result };
+                result = match result {
+                    Edge::Unsure => Edge::Unsure,
+                    _ if on_edge || pair.len() > 1 => Edge::Edge,
+                    r => r,
+                };
                 continue;
             }
-            if ask.is_empty() {
+            if ask.is_empty() || c.phrases.is_empty() {
                 return Ok(Edge::New);
             }
-            // No part of it is a phrase of the fact, as each of its words is common. But it can still stand on the
-            // edge, where every place of it goes over a phrase of the fact. A run can have it in another place by
-            // chance. So: does it still hold with only the share of its runs that have it in a free place?
-            let mut examples: Vec<usize> = ones(&s.bits).filter(|r| self.runs[*r].a && c.bits[*r / 64] >> (*r % 64) & 1 == 1).collect();
-            examples.sort_by_key(|r| !self.texts.contains_key(&(*r as u16)));
-            // A new text has hundreds of common words, and some of them are free in every example by chance. Inside a
-            // fact no run of B has much of the set, and a few examples are enough. Else the share must be sure.
-            let rounds: &[usize] = if inside { &[4, EXAMPLES] } else { &[4, EXAMPLES, 4 * EXAMPLES] };
+            if examples.is_empty() {
+                return Ok(Edge::New);
+            }
             let (mut free, mut seen) = (0, 0);
-            for &round in rounds {
+            for round in EXAMPLES {
                 if self.stop.now() {
                     return Ok(Edge::Unsure);
                 }
@@ -1415,27 +1481,17 @@ impl Teller<'_, '_> {
                     free += usize::from(ask.iter().all(|(field, len, words)| self.is_free(&told, *field, *len, mine::gram(words), c)));
                     seen += 1;
                 }
-                if inside && (free == 0 || free == seen) {
-                    break; // clear enough
+                // All of them were read, or it is the least share that those that were not read let.
+                let least = if seen == examples.len() { free as f64 / seen as f64 } else { score::at_least(free, seen) };
+                if alone(least) {
+                    return Ok(Edge::New);
                 }
-                if !inside {
-                    let holds = |share: f64| {
-                        let x = (s.x as f64 * share) as usize;
-                        self.bench.facts.exact(x, s.k - s.x + x, self.bench.a, self.bench.n) >= s.bar
-                    };
-                    if holds(score::at_least(free, seen)) {
-                        return Ok(Edge::New);
-                    }
-                    if !holds(free as f64 / seen.max(1) as f64) {
-                        break;
-                    }
+                if !alone(free as f64 / seen as f64) {
+                    result = if matches!(result, Edge::Unsure) { Edge::Unsure } else { Edge::Edge };
+                    continue 'whats;
                 }
             }
-            let x = s.x * free / seen.max(1);
-            if inside && self.bench.facts.exact(x, s.k - s.x + x, self.bench.a, self.bench.n) >= s.bar {
-                return Ok(Edge::New);
-            }
-            result = Edge::Edge;
+            result = Edge::Unsure;
         }
         Ok(result)
     }
@@ -1720,6 +1776,16 @@ impl Teller<'_, '_> {
             What::Both(..) => None,
         }
     }
+}
+
+/// What the runs say about a set next to a fact: `Teller::beside`.
+enum Beside {
+    /// It separates the groups there too.
+    Holds,
+    /// It surely separates them less than it does in all runs.
+    Less,
+    /// There are too few runs to tell.
+    CannotTell,
 }
 
 enum Edge {

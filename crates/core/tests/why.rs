@@ -874,6 +874,248 @@ fn a_difference_next_to_a_release_is_shown() {
     }
 }
 
+/// A release in `rel` runs of A and of B, and words of their own next to it, each in exact numbers of runs of A and B.
+/// Gives the answer by ids: which of the words it shows, the facts that are neither the release nor a word (junk), and
+/// whether it says that there is nothing else.
+fn beside(tag: &str, mut runs: Runs, kind: &str, rel: (usize, usize), words: &[(usize, usize)], seed: u64) -> (Vec<bool>, Vec<String>, bool, WhyAnswer) {
+    const NAMES: [&str; 3] = ["quorblax", "snagglewort", "zorbelin"];
+    let n = runs.0.len();
+    let mut r = Rng(seed);
+    let a = r.some(n, n / 2);
+    let (in_a, in_b): (Vec<usize>, Vec<usize>) = (0..n).partition(|i| a[*i]);
+    let mut pick = |x: usize, y: usize| -> Vec<usize> {
+        let (p, q) = (r.some(in_a.len(), x), r.some(in_b.len(), y));
+        (0..in_a.len()).filter(|i| p[*i]).map(|i| in_a[i]).chain((0..in_b.len()).filter(|i| q[*i]).map(|i| in_b[i])).collect()
+    };
+    // The words first: they are in the same places whatever the release is.
+    let with: Vec<Vec<usize>> = words.iter().map(|w| pick(w.0, w.1)).collect();
+    let new = pick(rel.0, rel.1);
+    let mut at = Rng(seed + 3);
+    for (with, word) in with.iter().zip(NAMES) {
+        with.iter().for_each(|i| runs.put(&mut at, *i, word, true));
+    }
+    let mut p = Rng(seed + 1);
+    let len = if kind == "prompt300" { 300 } else { 120 };
+    let prompt = (0..len).map(|_| p.word()).collect::<Vec<_>>().join(" ");
+    let mut r = Rng(seed + 2);
+    for i in new {
+        match kind {
+            "tag" => runs.0[i].iter_mut().for_each(|s| s.tags.push("v2".into())),
+            "attribute" => runs.0[i][0].attributes = Some(json!({"service.version": "2.1"})),
+            "none" => {}
+            _ => runs.put(&mut r, i, &prompt, false),
+        }
+    }
+    let (x, y) = runs.split(&a);
+    let w = Fixture::new(tag, &runs).ids(&x, &y);
+    let all = |f: &WhyFact| f.parts.iter().chain(&f.same_runs).cloned().collect::<Vec<_>>();
+    let shown = NAMES[..words.len()].iter().map(|n| w.facts.iter().any(|f| all(f).iter().any(|p| p.text == *n))).collect();
+    let known = |p: &WhyPart| NAMES.contains(&p.text.as_str()) || p.text == "v2" || p.text == "2.1" || p.words.is_some_and(|n| n as usize >= len - 5);
+    let junk = w.facts.iter().filter(|f| !all(f).iter().any(known)).map(|f| format!("{} ({}/{})", f.fact, f.a.with, f.b.with)).collect();
+    (shown, junk, w.nothing_else, w)
+}
+
+/// What a release hides (the second review of ANU-135), over many releases: in all or most runs of A, in none or some
+/// of B, as a tag, an attribute, or a new prompt of common words; with one word next to it that is shown when there is
+/// no release. Prints each case that fails. `WHY_SWEEP=<seed>`: all of them with this seed (some minutes), else every
+/// seventh.
+#[test]
+fn a_release_hides_no_other_difference() {
+    let sweep: Option<u64> = std::env::var("WHY_SWEEP").ok().and_then(|s| s.parse().ok());
+    let (step, more) = (if sweep.is_some() { 1 } else { 7 }, sweep.unwrap_or(0) * 1_000);
+    let (mut asked, mut hidden, mut silent, mut junk) = (0, 0, 0, 0);
+    let mut at = 0;
+    for (w, word) in [(109, 12), (109, 16), (78, 24), (78, 10), (57, 9), (40, 3)].into_iter().enumerate() {
+        for set in ["jobs", "chats"] {
+            let make = || if set == "jobs" { Runs::jobs(11 + more, 400) } else { Runs::chats(12 + more, 400) };
+            let seed = 400 + w as u64 * 10 + more;
+            for kind in ["tag", "attribute", "prompt120", "prompt300"] {
+                // The same texts in as many runs of both groups: the same number of things is asked, and it is no fact.
+                let mut alone = None;
+                for rel in [(200, 0), (195, 0), (189, 0), (181, 0), (200, 39), (189, 43), (200, 100)] {
+                    at += 1;
+                    if at % step != 0 {
+                        continue;
+                    }
+                    let alone = *alone.get_or_insert_with(|| beside("beside-none", make(), kind, (100, 100), &[word], seed).0[0]);
+                    let (shown, more, nothing_else, answer) = beside("beside", make(), kind, rel, &[word], seed);
+                    asked += 1;
+                    let case = format!("{set} {kind} {rel:?} word {word:?}");
+                    if alone && !shown[0] {
+                        hidden += 1;
+                        silent += usize::from(nothing_else);
+                        println!("HIDDEN{} {case}: {:?} {:?}", if nothing_else { " SILENT" } else { "" }, answer.notes, answer.not_looked_at);
+                    }
+                    if !more.is_empty() {
+                        junk += 1;
+                        println!("JUNK {case}: {more:?}");
+                    }
+                }
+            }
+        }
+    }
+    println!("a release next to a word: {asked} cases, the word hidden in {hidden} ({silent} with nothingElse), other facts in {junk}");
+    assert!(silent == 0 && hidden * 50 <= asked && junk * 20 <= asked);
+}
+
+/// Three differences of their own in the runs of a release: each one is shown, as with no release.
+#[test]
+fn a_release_hides_none_of_three_differences() {
+    for (name, runs) in both_sets(400) {
+        for kind in ["none", "tag", "prompt120"] {
+            let copy = Runs(runs.0.clone());
+            let (shown, junk, _, w) = beside("three", copy, kind, (200, 0), &[(128, 34), (76, 10), (57, 5)], 77);
+            assert!(shown == [true; 3] && junk.is_empty(), "{name} {kind}: {shown:?} {junk:?} {:?} {:?}", w.notes, w.not_looked_at);
+        }
+    }
+}
+
+/// Random groups where every run of A has a new prompt: the prompt is the one fact, and its words are no facts.
+#[test]
+fn random_groups_with_a_release_have_one_story() {
+    let (mut asked, mut wrong) = (0, 0);
+    for round in 0..60 {
+        for (name, runs) in both_sets(400) {
+            let (_, junk, _, w) = beside("shuffle-release", runs, "prompt120", (200, 0), &[], 9_000 + round * 7);
+            asked += 1;
+            if !junk.is_empty() {
+                wrong += 1;
+                println!("{name} {round}: {junk:?} {:?}", w.not_looked_at);
+            }
+        }
+    }
+    println!("random groups with a release and another story: {wrong} of {asked}");
+    assert!(wrong * 20 <= asked, "{wrong} of {asked}");
+}
+
+/// What only goes with a fact is not shown, and a note says it: the word of a retry in most runs that have an error word.
+/// Also when it goes with two facts, each of which explains half of it.
+#[test]
+fn what_only_goes_with_a_fact_is_not_shown() {
+    for two in [false, true] {
+        for (name, mut runs) in both_sets(600) {
+            let mut r = Rng(31);
+            let a = r.some(600, 300);
+            for (i, a) in a.iter().enumerate() {
+                let x = r.below(1_000);
+                let cause = match (two, *a) {
+                    (false, true) if x < 500 => Some("quorblax"),
+                    (true, true) => Some(if x < 500 { "quorblax" } else { "zorbelin" }),
+                    (_, false) if x < 20 => Some("quorblax"),
+                    (true, false) if x < 40 => Some("zorbelin"),
+                    _ => None,
+                };
+                cause.iter().for_each(|w| runs.put(&mut r, i, w, true));
+                if r.chance(if cause.is_some() { 0.45 } else { 0.02 }) {
+                    runs.put(&mut r, i, "snagglewort", true);
+                }
+            }
+            let (x, y) = runs.split(&a);
+            let w = Fixture::new("goes-with", &runs).ids(&x, &y);
+            let facts: Vec<&str> = w.facts.iter().map(|f| f.parts[0].text.as_str()).collect();
+            assert!(facts.contains(&"quorblax") && facts.len() == 1 + usize::from(two), "{name}: {facts:?}");
+            assert!(!facts.contains(&"snagglewort"), "{name}: {facts:?}");
+            assert!(w.notes.iter().any(|n| n.contains("only together with a fact that is shown")), "{name}: {:?}", w.notes);
+        }
+    }
+}
+
+/// A new prompt in some runs of A only, and a defect in some of those: both are shown, the defect inside the prompt.
+#[test]
+fn a_defect_behind_a_release_of_some_runs() {
+    for (name, mut runs) in both_sets(600) {
+        let mut r = Rng(32);
+        let a = r.some(600, 300);
+        let prompt = (0..120).map(|k| format!("relq{k:03}")).collect::<Vec<_>>().join(" ");
+        let mut has = [0, 0];
+        for i in (0..600).filter(|i| a[*i]) {
+            if r.chance(0.6) {
+                runs.put(&mut r, i, &prompt, false);
+                has[0] += 1;
+                if r.chance(0.35) {
+                    runs.put(&mut r, i, "snagglewort", true);
+                    has[1] += 1;
+                }
+            }
+        }
+        let (x, y) = runs.split(&a);
+        let w = Fixture::new("some-runs", &runs).ids(&x, &y);
+        let got: Vec<_> = w.facts.iter().map(|f| (f.a.with, f.b.with, f.inside)).collect();
+        assert_eq!(got, [(has[0], 0, None), (has[1], 0, Some(0))], "{name}: {:?}", w.facts.iter().map(|f| &f.fact).collect::<Vec<_>>());
+    }
+}
+
+/// A word inside a release that some runs of B have too: there is a sign that it is more than the release, and no
+/// proof. It is not shown, and the answer does not say that there is nothing else.
+#[test]
+fn a_sign_inside_a_release_is_said() {
+    let mut runs = Runs::chats(33, 600);
+    let mut r = Rng(33);
+    let a = r.some(600, 300);
+    let (mut new, mut with) = ([0, 0], [0, 0]);
+    for (i, a) in a.iter().enumerate() {
+        let g = usize::from(!a);
+        if new[g] < [150, 60][g] {
+            new[g] += 1;
+            runs.0[i].iter_mut().for_each(|s| s.tags.push("v2".into()));
+            if with[g] < [60, 8][g] {
+                with[g] += 1;
+                runs.put(&mut r, i, "snagglewort", true);
+            }
+        }
+    }
+    let (x, y) = runs.split(&a);
+    let w = Fixture::new("sign", &runs).ids(&x, &y);
+    assert_eq!(w.facts.iter().map(|f| f.parts[0].text.as_str()).collect::<Vec<_>>(), ["v2"]);
+    assert!(!w.nothing_else && w.not_looked_at.iter().any(|t| t.contains("could not be told apart")), "{:?}", w.not_looked_at);
+}
+
+/// The name of a fact is the whole new text, also when one word of it is in some more runs of A and is so the surer sign.
+#[test]
+fn a_new_prompt_is_named_by_its_text() {
+    for (name, mut runs) in both_sets(400) {
+        let mut r = Rng(34);
+        let a = r.some(400, 200);
+        let prompt = (0..120).map(|k| format!("relq{k:03}")).collect::<Vec<_>>().join(" ");
+        let mut seen = [0, 0];
+        for (i, a) in a.iter().enumerate() {
+            let g = usize::from(!a);
+            seen[g] += 1;
+            if seen[g] <= [180, 20][g] {
+                runs.put(&mut r, i, &prompt, false);
+            } else if *a && seen[g] <= 188 {
+                runs.put(&mut r, i, "relq005", false);
+            }
+        }
+        let (x, y) = runs.split(&a);
+        let w = Fixture::new("named", &runs).ids(&x, &y);
+        assert_eq!((w.facts.len(), w.facts[0].a.with, w.facts[0].b.with), (1, 180, 20), "{name}: {:?}", w.facts);
+        assert!(w.facts[0].parts[0].words.is_some_and(|n| n >= 115), "{name}: {:?}", w.facts[0]);
+    }
+}
+
+/// Runs so big that the first ones alone are more than the memory of a small container: the runs that were read whole
+/// are the sample. Before: an error.
+#[test]
+fn a_small_memory_and_big_runs_give_a_sample() {
+    let mut r = Rng(59);
+    let mut runs = Runs::chats(59, 120);
+    for i in 0..120 {
+        for s in 0..runs.0[i].len() {
+            let text = (0..12_000).map(|_| format!("w{:x}", r.next() >> 40)).collect::<Vec<_>>().join(" ");
+            runs.put_at(&mut r, i, s, &text, false);
+        }
+    }
+    let (x, y) = runs.split(&r.some(120, 60));
+    let fx = Fixture::new("big-runs", &runs);
+    let ask = |mb: usize| with_why_limits(WhyLimits { memory_bytes: mb << 20, threads: 2, ..WhyLimits::DEFAULT }, || fx.st.why_traces(&ids(&x, &y)));
+    let whole = ask(768).unwrap();
+    assert_eq!((whole.a.read, whole.b.read), (60, 60));
+    let w = ask(8).unwrap();
+    assert!(w.a.read >= 3 && w.b.read >= 3 && w.a.read + w.b.read < 100 && !w.nothing_else, "{:?} {:?}", w.a, w.b);
+    assert!(w.not_looked_at[0].starts_with("The time, text or memory limit of the question was reached"), "{:?}", w.not_looked_at);
+}
+
 // ---- 2. What came before the failure ----
 
 /// Runs that fail: a bad word comes in early, a step fails in the middle with an error text, and everything after it
@@ -1202,6 +1444,9 @@ fn groups_by_filters_and_the_default_of_b() {
         let g = fx.st.why_traces(&WhyQuery { a: tag("v2"), b: Some(b), ..Default::default() }).unwrap();
         assert_eq!((&g.facts, g.b.runs), (&w.facts, 600));
     }
+    // A by a step: what the step asks for is no fact either.
+    let by_step = WhyGroup { steps: vec![Step { span: Filter { tag: Some("v2".into()), ..Default::default() }, ..Default::default() }], ..Default::default() };
+    assert_eq!(fx.st.why_traces(&WhyQuery { a: by_step, ..Default::default() }).unwrap().facts, w.facts);
     // A run in both groups counts in A.
     let both = fx.st.why_traces(&WhyQuery { a: tag("v2"), b: Some(WhyGroup { filter: TraceFilter { from: Some(0), ..Default::default() }, ..Default::default() }), ..Default::default() }).unwrap();
     assert_eq!((both.a.runs, both.b.runs), (300, 600));

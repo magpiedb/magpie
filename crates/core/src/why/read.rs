@@ -290,17 +290,17 @@ impl<'a> Reader<'a> {
 
     /// Reads the texts of these rows (a list of indexes of `rows`, in their order). False: it stopped early, and
     /// some of them were not read.
-    pub(super) fn read(&self, rows: &[u32], threads: usize, stop: &Stop, hold_at_most: usize, found: &mut Vec<Found>) -> Result<bool> {
+    pub(super) fn read(&self, rows: &[u32], threads: usize, stop: &Stop, hold_at_most: usize, found: &mut Vec<Found>) -> Result<usize> {
         const STEP: usize = 64;
         let n = rows.len().div_ceil(STEP);
-        let stopped = AtomicBool::new(false);
+        let first_left = AtomicUsize::new(usize::MAX); // the first part that was not read
         let parts = spread(
             threads,
             n,
             || Worker::new(self),
             |w, t| {
-                if stopped.load(Relaxed) || stop.now() || self.held.load(Relaxed) > hold_at_most {
-                    stopped.store(true, Relaxed);
+                if first_left.load(Relaxed) < t || stop.now() || self.held.load(Relaxed) > hold_at_most {
+                    first_left.fetch_min(t, Relaxed);
                     return Ok(());
                 }
                 for &i in &rows[t * STEP..rows.len().min((t + 1) * STEP)] {
@@ -311,7 +311,7 @@ impl<'a> Reader<'a> {
             },
         )?;
         found.extend(parts.into_iter().map(|w| w.out));
-        Ok(!stopped.load(Relaxed))
+        Ok(first_left.into_inner().saturating_mul(STEP).min(rows.len()))
     }
 
     /// Every chunk by its number; `Chunk::thread` is the index in `found`.

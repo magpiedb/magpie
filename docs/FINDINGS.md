@@ -9564,7 +9564,7 @@ The output: `results/anu139/not-in-debug.txt`.
 
 ## F-W-1. "Why?" (ANU-135): the planted differences on three data sets, a defect behind a release, and the failed runs of a real data set
 
-What is built: `Store::why_traces` (`POST /v1/traces/why`, MCP `why_traces`, Node `whyTraces`, Python `why_traces`), decisions D-W-1 to D-W-15 in `docs/PLAN.md`. This section has checked answers and counts. It has no time: the runs were on a busy Linux machine (Graviton4, 64 CPUs) with many questions side by side.
+What is built: `Store::why_traces` (`POST /v1/traces/why`, MCP `why_traces`, Node `whyTraces`, Python `why_traces`), decisions D-W-1 to D-W-20 in `docs/PLAN.md`. This section has checked answers and counts of the code after the review (F-W-4). It has no time: many questions ran side by side on a Mac that did other work too.
 
 The data sets. Each has a planted difference for each case, and the two groups are made by the plant, not by the text:
 
@@ -9593,14 +9593,14 @@ The data sets. Each has a planted difference for each case, and the two groups a
 | A is the longer kind of run | a word that only this kind has, then what goes with the length, and the note that it can be the length | | |
 
 The prototype that came before showed the prompt and not the defect. Its other fault was on the runs that really failed (`judge`, the labels of the data, 477 failed and 1,023 good). Now the answer has two lists:
-- **How they fail:** the name of the first step that failed (378 failed runs, 0 good ones), a word of the errors (330, 0), and inside it an error line of 6 words (245, 0).
-- **What came before the first failure:** four phrases of tool results and outputs, in 30 to 47 of the 477 failed runs and in 1 or 2 of the 1,023 good ones. So each covers 6% to 10% of the failed runs. No single thing is in most of them. The notes say that the failed runs are longer (71 steps against 44 in the middle), and that 1,235 differences are gone when only runs of the same user are compared: most of what the failed runs have is a thing of their users.
+- **How they fail:** the name of the first step that failed (378 failed runs, 0 good ones), and two words of the errors (330 and 0; 284 and 0). 44 more facts about the errors are counted and not shown.
+- **What came before the first failure:** four phrases of tool results and outputs, in 30 to 47 of the 477 failed runs and in 1 or 2 of the 1,023 good ones (three of them inside the first one). So each covers 6% to 10% of the failed runs. No single thing is in most of them. The notes say that the failed runs are longer (71 steps against 44 in the middle), and that 1,235 differences are gone when only runs of the same user are compared: most of what the failed runs have is a thing of their users. 77 weaker ones come only together with a fact that is shown.
 
 `nothingElse` was false in all 35: the search for two things together takes only the 2,048 things that split the runs most evenly, and real text has more. It is true in the tests on small groups.
 
 **Found by reading these answers, each with a test that failed first:** a fact "inside" another one with as many runs (48 runs inside 47); several limits of one measure as several facts ("more than 10,000 tokens", "more than 20,000"); a word together with a lower limit of a measure whose higher limit was the fact above it. All three are one fact now (D-W-5).
 
-**The tests** (`crates/core/tests/why.rs`, 36; `crates/core/src/why`, 11; `crates/server/tests/why.rs`, 6; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. 34 planted bugs, 34 caught (`results/anu135/plant.py`, `results/anu135/planted-bugs.txt`). Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
+**The tests** (`crates/core/tests/why.rs`, 38; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. PLANTED Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
 
 **Limits.**
 - The plants are clear ones (A has the thing 3.5 times as often as B, or more). How weak a difference can be and still be found was not measured for each kind. The bar is in D-W-6.
@@ -9622,11 +9622,11 @@ Counts, not times, from `work` of the answers in `results/anu135/cases.jsonl`:
 
 | Set | Runs | Text of the runs | Text that is new (read into words) | Things tested | Memory counted |
 |---|---|---|---|---|---|
-| `wildchat` | 3,200 | 59 MB | 16 MB | 21,777 | 240 to 247 MB |
-| `judge` | 1,500 | 200 to 253 MB | 71 to 89 MB | 137,288 to 222,344 | 375 to 469 MB |
-| `swe` | 3,200 | 584 MB | 173 MB | 319,606 to 334,876 | 564 to 664 MB |
+| `wildchat` | 3,200 | 59 MB | 16 MB | 21,777 | 241 to 246 MB |
+| `judge` | 1,500 | 200 to 253 MB | 71 to 89 MB | 137,288 to 222,344 | 384 to 405 MB |
+| `swe` | 3,200 | 584 MB | 173 MB | 319,606 to 334,876 | 597 to 631 MB |
 
-Agents send the same history again in each step, so only 27% to 35% of the text has to be split into words. Only the spans of the two groups are read (`spansRead`). The bounds are in D-W-8: 2 GiB of text, 768 MiB of memory. The memory is what the call counts for itself (the words, the places, and the room of the sets), not the memory of the process.
+Agents send the same history again in each step, so only 27% to 35% of the text has to be split into words. Only the spans of the two groups are read (`spansRead`). The bounds are in D-W-8: 2 GiB of text, 768 MiB of memory; on the server a quarter of the memory of the machine, if that is less (D-W-19). The memory is what the call counts for itself (the words, the places, and the room of the sets), not the memory of the process.
 
 The words of the texts are met twice, whatever the number of threads: once to count, once to make the sets. The first build met them once more for each thread, and it read the example runs of a fact one after the other.
 
@@ -9637,3 +9637,21 @@ pmset -g batt   # AC Power
 ~/magpie-work-notes/slot.sh cargo build --release -p magpie-bench --example why
 target/release/examples/why --store <store> --groups <groups>/natural.tsv --max-runs 1000 --times 10 --no-text
 ```
+
+## F-W-4. "Why?" after its review: a release hid a difference next to it
+
+Another model reviewed the branch before the merge. What it found and what is changed, each with a test that failed first (D-W-16 to D-W-20):
+
+| Found | Now | Test |
+|---|---|---|
+| Group A is a new release (its tag is on every run of A). A word in 109 of 200 runs of A and 16 of 200 of B was not shown, and the answer said `nothingElse: true`. The rule "it must hold among the runs with no fact" had only runs of B left to ask. | Where the other runs are too few to tell, the set is asked against the fact itself. The word is shown (109 and 16). | `a_difference_next_to_a_release_is_shown` |
+| The tag that the question asks for was the first fact of the answer. | A value that group A asks for is no fact. | the same |
+| A short time limit, or a slow disk, gave an error and no answer. | The first read is 100 runs. The answer is a sample and says so. | `a_short_time_limit_gives_a_sample` |
+| The client went away, and its question went on and held the only place. | It ends at once. With the fix taken out, four questions whose clients were gone held the places for 1.05 s, where one whole question takes 0.27 s (one run of the test, not a timed number). | `a_question_ends_when_the_client_goes_away` |
+| One question could take 960 MiB on a machine with 1 GB. | A quarter of the memory of the container or the machine (`--why-memory-mb`). | `a_small_memory_gives_a_sample` |
+
+**The first fix was wrong, and the real data set showed it, not the tests.** It showed common words of the new prompt as differences next to the release (a new text of 300 words has hundreds of common words, and in 16 example runs some stand in a free place by chance). Now up to 64 example runs are read, and the lower end of the exact interval of the share must hold (one mistake in 10,000). The second one showed a near copy of a fact on the failed runs of `judge`. Now the good and bad runs without the facts are asked first: if a difference of this size would pass there, then its absence counts, and it is not shown (the note says how many).
+
+**Checked again with the code after all fixes:** the 35 questions of F-W-1 have the same facts and the same counts as before, with one change (the third error of the failed runs is a word in 284 of 477, before an error line in 245 of 477). 720 random splits gave 0 facts (F-W-2).
+
+**Limits.** "Too few to tell" is judged at the usual rate of the set: a difference that is weaker among the runs without the fact than in all runs can be counted as "comes only together with a fact" and not shown. The answer says the number of them.

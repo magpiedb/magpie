@@ -134,7 +134,7 @@ Of a bigger group, Magpie reads a fixed random sample, and `sample` says so. It 
 
 One question runs at a time and three wait. The server answers the next one with `429`. A question ends when its caller goes away.
 
-On the server, one question takes at most a quarter of the memory of the machine or the container, and never more than 960 MB ([`--why-memory-mb`](/reference/server)). A question that needs more answers on a sample.
+On the server, one question takes at most a quarter of the memory of the machine or the container, and never more than 960 MiB ([`--why-memory-mb`](/reference/server)). A question that needs more answers on a sample.
 
 <AccordionGroup>
   <Accordion title="What it cannot do">
@@ -144,7 +144,9 @@ On the server, one question takes at most a quarter of the memory of the machine
     - It sees only what the store holds. A run with more than 5,000 steps is not read, and the answer says so.
   </Accordion>
   <Accordion title="Why is my fact not there?">
-    A fact must also hold among runs of about the same length, of one user, of one day and of one name. A word that only long runs have is not a fact when the failed runs are just longer. `notes` says how many differences fell away for that reason. It also says how many come only together with a fact that is shown.
+    A fact must also hold among runs of about the same length, of one user, of one day and of one name. A word that only long runs have is not a fact when the failed runs are just longer. `notes` says how many differences fell away for that reason. It also says how many only go with a fact that is shown: an error word that is always in the runs of one failed step.
+
+    `notLookedAt` names what the answer is not sure of, as a common word that the new prompt also has.
   </Accordion>
   <Accordion title="Deleted and masked text">
     The answer reads the runs as they are in the store now. It never shows text of a deleted run or of another tenant, and masked text stays masked.

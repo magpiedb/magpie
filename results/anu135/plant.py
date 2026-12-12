@@ -6,8 +6,8 @@ OUT=os.environ.get('OUT') or '/tmp'
 W,RD,MI,SC,SV='crates/core/src/why.rs','crates/core/src/why/read.rs','crates/core/src/why/mine.rs','crates/core/src/why/score.rs','crates/server/src/why.rs'
 T='--test why'
 CORE=[
- ('inside a fact is dropped (the old rule)',W,'            if let Some(i) = inside {\n','            if inside.is_some() { continue 'r"'sets;"' }\n            if let Some(i) = inside {\n',T,'release'),
- ('the edge of a text is shown',W,'                        Edge::Edge => {\n                            self.edges += 1;\n                            continue;\n                        }','                        Edge::Edge => {}',T,'release'),
+ ('inside a fact is dropped (the old rule)',W,'        } else if expected < 3.0 {\n            None\n','        } else if expected < 3.0 {\n            Some(false)\n',T,'a_'),
+ ('the edge of a text is shown',W,'            Edge::Edge => self.edges += 1,','            Edge::Edge => return Ok(true),',T,'release'),
  ('no cut at the first failure',W,'|r| cut && runs[r].a)','|r| false && cut && runs[r].a)',T,'fail'),
  ('later outputs are kept',RD,'r.start <= at && !r.err && r.end.is_some_and(|e| e <= at)','r.start <= at',T,'fail'),
  ('the first failure by its start',RD,'(self.end.unwrap_or(self.start), self.start)','(self.start, self.start)',T,'fail'),
@@ -32,7 +32,7 @@ CORE+=[
  ('b is only the time up to the last failed run',W,'let (from, to) = time_range(&q.a.filter);','let (from, _) = time_range(&q.a.filter);\n                let to = { let docs = self.find_traces(&crate::TraceQuery { filter: q.a.filter.clone(), limit: 1, ..Default::default() })?; docs.traces.first().map(|t| t.started_at + 1) };',T,'last_failure'),
  ('a loop is compared among runs of one length',MI,'loops.get(name)','loops.get(name).filter(|_| false)',T,'again_and_again'),
  ('any input of a first step is of the user',RD,'&& !others && (user || !call)','',T+' --lib','what_a_user_wrote'),
- ('what a user wrote again as a new fact',W,'if len > 1 || wide.is_some() {','if len > 1 {',T,'release'),
+ ('what a user wrote again as a new fact',W,'if len > 1 || wide.is_some() || both * 10 >= c.k * 9 {','if len > 1 || both * 10 >= c.k * 9 {',T,'release'),
  ('a text goes over its line',W,'let block = phrases.map_or(block, |f| self.lines(t, text, block, (p, p + *len as usize), f));','',T,'lines'),
  ('good runs are called failed',W,'let [an, bn] = names(q, &a, &b);','let [bn, an] = names(q, &a, &b);',T,'names'),
  ('who wrote is not said',W,'(self.names[*field as usize] == mine::BY_USER).then_some("user")','None::<&str>',T,'user'),
@@ -41,9 +41,26 @@ CORE+=[
  ('only the first notes are used',MI,'        while next.load(Relaxed) < tasks.len() {','        while next.load(Relaxed) == 0 {',T+' --lib','small_room'),
  ('only the first parts are looked at',MI,"for pass in 0..passes {","for pass in 0..1 {",T+' --lib','small_room'),
  ('a limit with a word is a new fact',MI,'(What::Both(x, y), _) => x.same_measure(other) || y.same_measure(other),','',T,'one_measure'),
+ # The fixes after the review (D-W-16 to D-W-20).
+ ('a difference next to a release is hidden',W,'Beside::CannotTell => ask.push(i),','Beside::CannotTell => {\n                        self.along += 1;\n                        continue \'sets;\n                    }',T,'release'),
+ ('next to a fact the share itself is enough',W,'let least = if seen == examples.len() { free as f64 / seen as f64 } else { score::at_least(free, seen) };','let least = free as f64 / seen as f64;',T,''),
+ ('a common word next to a fact is new at once',W,'if len > 1 || wide.is_some() || both * 10 >= c.k * 9 {','if len > 1 || wide.is_some() {',T,'release'),
+ ('what comes only with a fact is not said',W,'if teller.along > 0 {','if false && teller.along > 0 {',T,'only_goes'),
+ ('what only goes with a fact is shown',W,'Beside::Less if !within => {','Beside::Less if false && !within => {',T,'a_fact'),
+ ('two facts together are not asked',W,'if next_to > 1 && matches!','if next_to > 100 && matches!',T,'only_goes'),
+ ('a word is the name of a long text',W,'if same && s.whats.len() >= 10 * c.whats.len()','if false && same && s.whats.len() >= 10 * c.whats.len()',T,'named'),
+ ('a sign inside a fact is not said',W,'self.unsure += u64::from(sure >= SOME_SIGN);','self.unsure += 0 * u64::from(sure >= SOME_SIGN);',T,'sign'),
+ ('the runs that were read whole are lost',W,'done = if done == 0 { run(&rows[read]) } else { done };','',T,'sample'),
+ ('a common word needs no proof of its own',W,'const ALONE: f64 = 11.5;','const ALONE: f64 = 0.0;',T,'release'),
+ ('what a step asks for is a fact',W,'.chain(crate::steps::filters(&g.steps)).for_each(|f| of_span(f, &mut out));','.for_each(|f| of_span(f, &mut out));',T,'groups_by'),
+ ('the value that A asks for is a fact',W,'What::Value { key } if asked.contains(key)','What::Value { key } if false && asked.contains(key)',T,''),
+ ('the first read is all the runs',W,'let next = if done == 0 {\n                100\n','let next = if done == 0 {\n                runs\n',T,'time_limit'),
 ]
 SERVER=[
  ('no places',SV,'const WAITING: usize = 3;','const WAITING: usize = 300;','--test why','many'),
+ ('a question goes on when its client is gone',SV,'self.0.store(true, Ordering::Relaxed);','',"--test why",'goes_away'),
+ ('the memory of the server is not used',SV,'memory_bytes: (srv.why_memory / 5 * 4) as usize,','',"--test why",'small_memory'),
+ ('the memory is all of the machine',SV,'(t / 4).clamp(','t.clamp(',"--lib",'why'),
 ]
 which=CORE if sys.argv[1]=='core' else SERVER
 only=[a for a in sys.argv[2:] if '/' not in a]
