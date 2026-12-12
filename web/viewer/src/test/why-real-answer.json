@@ -1,8 +1,8 @@
 {
-  "summary": "One thing that the failed runs of A have and the runs of B do not, from before the first failed step. The surest: a result of the tool \"lookup_order\" has the text \"paid_with: gift card\\nstatus\" (5 words) (113 of 150 runs of A, 7 of 450 runs of B). How the runs of A fail: the first step that failed is \"issue_refund\" (150 of 150 runs of A, 0 of 450 runs of B).",
+  "summary": "One thing that the failed runs have and the good runs do not, from before the first failed step. The surest: a result of the tool \"lookup_order\" has the text \"paid_with: gift card\" (4 words) (113 of 150 failed runs, 7 of 450 good runs). How the failed runs fail: the first step that failed is \"issue_refund\", and an error has the text \"refund refused: no card on this payment\" (7 words) (150 of 150 failed runs, 0 of 450 good runs).",
   "errors": [
     {
-      "fact": "the first step that failed is \"issue_refund\"",
+      "fact": "the first step that failed is \"issue_refund\", and an error has the text \"refund refused: no card on this payment\" (7 words)",
       "kind": "failedStep",
       "parts": [
         {
@@ -19,7 +19,7 @@
         "with": 0,
         "of": 450
       },
-      "allRuns": false,
+      "allRuns": true,
       "sameRuns": [
         {
           "kind": "word",
@@ -44,7 +44,7 @@
   ],
   "facts": [
     {
-      "fact": "a result of the tool \"lookup_order\" has the text \"paid_with: gift card\\nstatus\" (5 words)",
+      "fact": "a result of the tool \"lookup_order\" has the text \"paid_with: gift card\" (4 words)",
       "kind": "word",
       "parts": [
         {
@@ -52,8 +52,8 @@
           "field": "toolResult",
           "text": "gift",
           "tool": "lookup_order",
-          "words": 5,
-          "longer": "paid_with: gift card\nstatus"
+          "words": 4,
+          "longer": "paid_with: gift card"
         }
       ],
       "a": {
@@ -64,7 +64,7 @@
         "with": 7,
         "of": 450
       },
-      "allRuns": false,
+      "allRuns": true,
       "folded": 15,
       "examples": [
         {
@@ -80,11 +80,12 @@
   ],
   "nothingElse": false,
   "notLookedAt": [
-    "3 phrases on the edge of a text that is shown (its last words and the next ones) are not shown."
+    "3 things made of a text that is shown (its words, or its last words with the next ones) are not shown."
   ],
   "notes": [],
   "compared": "beforeFailure",
   "a": {
+    "name": "failed runs",
     "what": "runs that failed, in a time range",
     "runs": 150,
     "read": 150,
@@ -92,13 +93,14 @@
     "steps": 5
   },
   "b": {
-    "what": "runs that did not fail, in a time range",
+    "name": "good runs",
+    "what": "every other run of the same time range that did not fail",
     "runs": 450,
     "read": 450,
     "failed": 0,
     "steps": 5
   },
-  "sample": "Read every run: 150 of A, 450 of B.",
+  "sample": "Read every run: 150 failed runs and 450 good runs.",
   "lookedAt": [
     "words and phrases of up to three words in inputs, outputs, errors and long attributes",
     "the same in the results of each tool",
@@ -116,8 +118,8 @@
     "newTextBytes": 65794,
     "things": 346,
     "pairs": 7750,
-    "memoryBytes": 201981952,
+    "memoryBytes": 202027008,
     "threads": 8,
-    "ms": 10
+    "ms": 11
   }
 }

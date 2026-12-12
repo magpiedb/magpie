@@ -88,7 +88,7 @@ function useFirstHit(traceId: string, q: string | undefined, enabled: boolean) {
   return id ? span.data : undefined;
 }
 
-/** The most characters of a step's text a row shows: as the trace's own preview (`previewChars` 300). */
+/** The most characters of a step's text a row shows. */
 const SHOWN = 300;
 
 /** The first mark in a step's input, else its output, cut to SHOWN characters; null when the text has none. */

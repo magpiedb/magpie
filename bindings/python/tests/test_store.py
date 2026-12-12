@@ -819,7 +819,7 @@ class StoreTest(unittest.TestCase):
                 {"traceId": t, "spanId": f"o{i}", "parentSpanId": f"r{i}", "name": "order", "kind": "tool_call", "startedAt": at + 100, "endedAt": at + 200,
                  "output": f"order {i} was paid with a {'gift' if failed else 'visa'} card"},
                 {"traceId": t, "spanId": f"f{i}", "parentSpanId": f"r{i}", "name": "refund", "kind": "tool_call", "startedAt": at + 300, "endedAt": at + 400,
-                 **({"hasError": True, "error": "no card to pay back to"} if failed else {"output": "done"})},
+                 **({"status": "error", "error": "no card to pay back to"} if failed else {"output": "done"})},
             ]
         with Store.open(new_dir(), **QUIET) as s:
             s.write(rows)

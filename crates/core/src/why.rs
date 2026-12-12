@@ -692,7 +692,7 @@ impl Store {
             }
         }
         if teller.edges > 0 {
-            out.not_looked_at.push(format!("{} on the edge of a text that is shown (its last words and the next ones) {} not shown.", many(teller.edges, "phrase"), if teller.edges == 1 { "is" } else { "are" }));
+            out.not_looked_at.push(format!("{} made of a text that is shown (its words, or its last words with the next ones) {} not shown.", many(teller.edges, "thing"), if teller.edges == 1 { "is" } else { "are" }));
         }
         if teller.unsure > 0 {
             out.not_looked_at.push(format!("{} inside other facts could not be told apart from them and {} not shown.", many(teller.unsure, "thing"), if teller.unsure == 1 { "is" } else { "are" }));

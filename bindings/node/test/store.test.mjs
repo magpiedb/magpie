@@ -756,7 +756,7 @@ function refunds() {
       { traceId: t, spanId: `o${i}`, parentSpanId: `r${i}`, name: 'order', kind: 'tool_call', startedAt: at + 100, endedAt: at + 200,
         output: `order ${i} was paid with a ${failed ? 'gift' : 'visa'} card` },
       { traceId: t, spanId: `f${i}`, parentSpanId: `r${i}`, name: 'refund', kind: 'tool_call', startedAt: at + 300, endedAt: at + 400,
-        ...(failed ? { hasError: true, error: 'no card to pay back to' } : { output: 'done' }) },
+        ...(failed ? { status: 'error', error: 'no card to pay back to' } : { output: 'done' }) },
     )
   }
   return spans

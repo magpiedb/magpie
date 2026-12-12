@@ -16,6 +16,10 @@ import { Chevron, Cross, Loading, Problem, SearchIcon } from '../components/ui';
 
 const route = getRouteApi('/');
 const PAGE = 50;
+/** The characters of a text in a row: what a trace summary keeps (`KEPT_PREVIEW_CHARS`). One more, and each longer text is a read of its span. */
+const PREVIEW = 200;
+/** With words to mark, a row shows the text around the first match: with 200 characters it was shorter in some rows. */
+const PREVIEW_OF_MATCH = 300;
 const LIVE_KEY = 'magpie.live';
 const LIVE_MS = 5000;
 
@@ -65,7 +69,7 @@ export function TracesPage() {
     queryKey: ['traces', search],
     queryFn: async ({ pageParam, signal }) => {
       const t0 = performance.now();
-      const page = await api<TraceList>('/v1/traces/find', { ...traceQuery(search, Date.now()), limit: PAGE, previewChars: 300, cursor: pageParam }, signal);
+      const page = await api<TraceList>('/v1/traces/find', { ...traceQuery(search, Date.now()), limit: PAGE, previewChars: matcherOf(search.q) ? PREVIEW_OF_MATCH : PREVIEW, cursor: pageParam }, signal);
       return { ...page, ms: performance.now() - t0 };
     },
     initialPageParam: null as string | null,

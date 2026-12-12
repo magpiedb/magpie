@@ -10,10 +10,10 @@ curl -s localhost:4318/v1/traces/why -d '{"a": {"hasError": true, "from": "24h"}
 ```
 
 ```json
-"@@SUMMARY@@"
+"One thing that the failed runs have and the good runs do not, from before the first failed step. The surest: a result of the tool \"lookup_order\" has the text \"paid_with: gift card\" (4 words) (113 of 150 failed runs, 7 of 450 good runs). How the failed runs fail: the first step that failed is \"issue_refund\", and an error has the text \"refund refused: no card on this payment\" (7 words) (150 of 150 failed runs, 0 of 450 good runs)."
 ```
 
-The runs are made up: 600 runs of a support agent, and 150 of them fail at the tool `issue_refund`. Most of those orders were paid with a gift card. The error says only `refund refused: no card on this payment`. The gift card is in the result of another tool, two steps before.
+The runs are made up: 600 runs of a support agent, and 150 of them fail at the tool `issue_refund`. Most of those orders were paid with a gift card. The error says only `refund refused: no card on this payment`. The gift card is in the result of another tool, before the refund.
 
 To make the runs yourself, run `python3 scripts/why-example.py path/to/magpie-server` in a copy of the repository. It starts a server on a new folder, sends the runs, prints this answer, and deletes the folder.
 
@@ -26,7 +26,19 @@ To make the runs yourself, run `python3 scripts/why-example.py path/to/magpie-se
 Failed runs give two lists. `errors` says how they fail: the words of the error and the first step that failed. `facts` says what came before: each failed run counts only until its first failed step starts.
 
 ```json
-@@FACT@@
+{
+  "fact": "a result of the tool \"lookup_order\" has the text \"paid_with: gift card\" (4 words)",
+  "kind": "word",
+  "parts": [{"kind": "word", "field": "toolResult", "text": "gift", "tool": "lookup_order", "words": 4, "longer": "paid_with: gift card"}],
+  "a": {"with": 113, "of": 150},
+  "b": {"with": 7, "of": 450},
+  "allRuns": true,
+  "folded": 15,
+  "examples": [
+    {"traceId": "b8696d7be42d26d1582997a5351faae0", "spanId": "03b8696d7be42d26"},
+    {"traceId": "cfc880f441cba339cd9f57d0868e92f8", "spanId": "03cfc880f441cba3"}
+  ]
+}
 ```
 
 | Field | What it holds |
