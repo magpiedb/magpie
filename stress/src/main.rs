@@ -51,13 +51,24 @@ fn rng(seed: u64) -> Rng {
     Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1)
 }
 
-/// Memory held by this process (macOS phys_footprint: no file cache), not `ps` RSS.
+/// Memory held by this process (macOS phys_footprint: no file cache; Linux: RssAnon), not `ps` RSS.
+#[cfg(not(target_os = "macos"))]
+fn rss_now() -> u64 {
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    status.lines().find_map(|l| l.strip_prefix("RssAnon:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap_or(0) * 1024
+}
+#[cfg(target_os = "macos")]
 fn rss_now() -> u64 {
     let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
     let rc = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
     if rc == 0 { info.ri_phys_footprint } else { 0 }
 }
-/// Highest footprint of this process so far (kernel counter).
+/// Highest footprint of this process so far (kernel counter; Linux has none without the mapped files: the RSS).
+#[cfg(not(target_os = "macos"))]
+fn peak_foot() -> u64 {
+    peak_rss()
+}
+#[cfg(target_os = "macos")]
 fn peak_foot() -> u64 {
     let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
     let rc = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
@@ -660,6 +671,24 @@ fn mix(a: u64, b: u64) -> u64 {
     x ^= x >> 29;
     x = x.wrapping_mul(0xBF58476D1CE4E5B9);
     x ^ (x >> 32)
+}
+
+/// Limits of a bulk load (bulk.rs of the engine, ANU-131) so small that the few spans of this tool make groups, from a
+/// seed. The model test has the same choices (`crates/core/tests/model.rs`, `groups`).
+fn groups(seed: u64) -> testing::BulkLimits {
+    let mut r = rng(seed);
+    testing::BulkLimits {
+        workers: r.range(1, 5) as usize,
+        text_bytes: [1, 2_000, 30_000][r.range(0, 3) as usize],
+        held_bytes: [20_000, 1 << 30][r.range(0, 2) as usize],
+        heap_bytes: [1 << 20, 256 << 20][r.range(0, 2) as usize],
+        start_bytes: [0, 0, 20_000][r.range(0, 3) as usize],
+        commit_text: [100_000, 1 << 40][r.range(0, 2) as usize],
+        commit_facts: 1 << 40,
+        max_wait_ms: [100, 400, 2_000][r.range(0, 3) as usize],
+        slow_ms: r.range(0, 3) * 5,
+        fail_group: 0,
+    }
 }
 
 // ---------- spans that are written twice (start and end version), deterministic from (trace, index, ended) ----------
@@ -1567,6 +1596,9 @@ fn crash(a: &[String]) -> R<()> {
     // A child that does not come to its place in time is killed as in every other iteration.
     let rebuild = std::env::var("STRESS_REBUILD").ok();
     let mut in_rebuild = [0u32; 2];
+    // Every second child, and every second store that the parent opens after a kill (the replay of the log), takes its
+    // writes as a bulk load with groups. The groups of the children, and the kills while groups were in no commit.
+    let mut bulk = [0u64; 2];
     for i in 0..n {
         let mut cmd = Command::new(old_bin().unwrap_or_else(exe));
         cmd.args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped());
@@ -1579,6 +1611,9 @@ fn crash(a: &[String]) -> R<()> {
         if sink() && i % 4 < 2 {
             cmd.env("STRESS_SINK_LINGER_MS", "30");
             sunk[6] += 1;
+        }
+        if r.range(0, 2) == 0 {
+            cmd.env("STRESS_GROUPS", s(r.next() | 1));
         }
         let place = (rebuild.is_some() && i % 3 > 0).then(|| (i % 3 - 1) as usize);
         if let Some(place) = place {
@@ -1593,6 +1628,8 @@ fn crash(a: &[String]) -> R<()> {
         }
         let mut ch = cmd.spawn()?;
         let ack = std::sync::Arc::new(Mutex::new((pos, 0u64)));
+        let in_groups = std::sync::Arc::new(Mutex::new([0u64; 2]));
+        let in_groups2 = in_groups.clone();
         let (ack2, out) = (ack.clone(), ch.stdout.take().unwrap());
         let rd = thread::spawn(move || {
             let mut r = BufReader::new(out);
@@ -1606,6 +1643,11 @@ fn crash(a: &[String]) -> R<()> {
                     break; // a line that was not fully received does not count
                 }
                 let l = String::from_utf8_lossy(&line);
+                if let Some(n) = l.trim().strip_prefix("groups ") {
+                    let mut n = n.split(' ').filter_map(|x| x.parse().ok());
+                    *in_groups2.lock().unwrap() = [n.next().unwrap_or(0), n.next().unwrap_or(0)];
+                    continue;
+                }
                 let p: Vec<u64> = l.trim().strip_prefix("ack ").unwrap_or("").split(' ').filter_map(|x| x.parse().ok()).collect();
                 if p.len() == 3 {
                     let mut g = ack2.lock().unwrap();
@@ -1650,6 +1692,8 @@ fn crash(a: &[String]) -> R<()> {
         ch.wait()?;
         rd.join().ok();
         let (ack_pos, acked_n) = *ack.lock().unwrap();
+        let [made, waited] = *in_groups.lock().unwrap();
+        bulk = [bulk[0] + made, bulk[1] + waited];
         acked_total += acked_n;
         // before the writer opens and replays the log: do the spans in the last commit agree with the summaries?
         // A kill between the two commits leaves the traces index a commit ahead. A read-only store does not open
@@ -1738,6 +1782,7 @@ fn crash(a: &[String]) -> R<()> {
             }
         }
         let t = Instant::now();
+        testing::BULK.set((r.range(0, 2) == 0).then(|| groups(r.next() | 1)));
         let opened = if normal_reopen {
             // The normal open, with a sink on the same copy: the local log as the kill left it.
             sunk[3] += 1;
@@ -1746,6 +1791,7 @@ fn crash(a: &[String]) -> R<()> {
         } else {
             Store::open(&dir, Options { strict_log: sink(), ..base_opts() })
         };
+        testing::BULK.set(None);
         let st = match opened {
             Ok(s) => s,
             Err(e) => {
@@ -1900,6 +1946,11 @@ fn crash(a: &[String]) -> R<()> {
         fails.push(format!("the rebuilds of the whole store did not both end and get killed: {upgrades:?} (ended, killed, killed after the record changed)"));
     }
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|c| c.load(Relaxed));
+    let replayed: [u64; 5] = std::array::from_fn(|i| testing::BULK_DONE[i].load(Relaxed));
+    // A store with pieces makes no groups, and with no write log nothing is applied again.
+    if !pieces() && n >= 9 && (bulk[0] == 0 || (!none && replayed[0] == 0)) {
+        fails.push(format!("no groups of a bulk load: {} in the children, {} in the replays", bulk[0], replayed[0]));
+    }
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
         "forced_rebuilds": match &rebuild {
             None => json!({"on": false}),
@@ -1907,6 +1958,8 @@ fn crash(a: &[String]) -> R<()> {
                 "what": "the counts are of the stores that the parent opened after each kill (the replay of the write log and its commit), not of the children",
                 "counts_of_the_parent": testing::REBUILD_NAMES.iter().zip(rebuilt).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>()}),
         },
+        "bulk_loads_with_groups": {"what": "ANU-131: every second child, and every second open of the parent after a kill, makes whole segments side by side from the first write on (small random limits). groups_of_the_children: groups given to the workers. of_them_not_in_a_commit_at_the_kill: from the last count that the child wrote.",
+            "groups_of_the_children": bulk[0], "of_them_not_in_a_commit_at_the_kill": bulk[1], "of_the_replays_by_the_parent": {"groups": replayed[0], "segments": replayed[1], "documents_taken_out_by_a_delete": replayed[2], "deletes_that_waited_for_a_group": replayed[3], "loads": replayed[4]}},
         // `cut_texts`: the name of the result files of `--cut` (the test switch before `Options::pieces`), kept so
         // that old and new files compare: the texts that a store with pieces cuts, and their pieces.
         "two_builds": match old_bin() {
@@ -1986,8 +2039,12 @@ fn child_crash(a: &[String]) -> R<()> {
     let slow = Duration::from_millis(std::env::var("STRESS_SINK_SLOW_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
     let linger = Duration::from_millis(std::env::var("STRESS_SINK_LINGER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
     let log_sink = sink().then(|| std::sync::Arc::new(DirSink::new(sink_dir(Path::new(dir)), slow, linger)) as std::sync::Arc<dyn LogSink>);
+    let in_groups: Option<u64> = std::env::var("STRESS_GROUPS").ok().and_then(|v| v.parse().ok());
+    testing::BULK.set(in_groups.map(groups));
     let st = Store::open(dir, Options { commit_interval: Some(Duration::from_millis(200)), log_sink, ..base_opts() })?;
     let mut out = std::io::stdout();
+    // The groups at the last commit that this child saw (by the count of spans that a commit holds).
+    let (mut at_commit, mut committed) = (0, st.span_count());
     let mut groups = 0;
     while groups < 150 {
         let ops = crash_ops(k);
@@ -2020,6 +2077,13 @@ fn child_crash(a: &[String]) -> R<()> {
             };
             // the write call has returned: it is acknowledged
             writeln!(out, "ack {k} {jj} {}", (jj + 1 == len) as u8)?;
+            if in_groups.is_some() {
+                let made = testing::bulk_counts(&st)[0];
+                if st.span_count() != committed {
+                    (at_commit, committed) = (made, st.span_count());
+                }
+                writeln!(out, "groups {made} {}", made - at_commit)?;
+            }
             out.flush()?;
             if base_opts().durability == Durability::None {
                 // With no write log only committed data survives. The commit timer only fires when the writer thread has
