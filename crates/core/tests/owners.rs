@@ -792,3 +792,32 @@ fn a_pointer_text_next_to_a_plain_text() -> Result<()> {
     }
     Ok(())
 }
+
+/// A text of an answer has no spare room (D-R-1): a text of several own pieces, of pointers, of both, with end bytes,
+/// from `get_trace` and from `get_span`; and a text of one value, as before.
+#[test]
+fn a_text_of_an_answer_has_exactly_its_length() -> Result<()> {
+    let (stores, dirs) = two("room", &manual())?;
+    fill(&stores)?;
+    let mut texts = 0;
+    for st in &stores {
+        for t in ["t", "u"] {
+            let spans = st.get_trace(t)?;
+            let one_by_one = spans.iter().map(|s| Ok(st.get_span(t, &s.span_id)?.expect("a span of the trace"))).collect::<Result<Vec<_>>>()?;
+            for s in spans.iter().chain(&one_by_one) {
+                for x in [&s.input, &s.output] {
+                    assert_eq!(x.capacity(), x.len(), "span {} of trace {t}: {x:?}", s.span_id);
+                    texts += usize::from(!x.is_empty());
+                }
+            }
+        }
+    }
+    assert!(texts > 50, "{texts} texts");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}

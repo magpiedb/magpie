@@ -358,14 +358,20 @@ impl<'a> Texts<'a> {
         }
         let mut out = Vec::with_capacity(plans.len());
         for k in 0..plans.len() {
-            let (mut text, mut have) = (String::new(), 0usize); // characters, when they are counted
+            let end = d.get_first(fs.r_end[plans[k].which]).and_then(|v| v.as_str());
+            // A whole text has every piece now: its string gets exactly its bytes (D-R-1).
+            let room = match chars {
+                None => plans[k].recipe.iter().zip(&plans[k].slots).map(|(n, slot)| mine.get(n).copied().or(slot.as_deref()).map_or(0, str::len)).sum::<usize>() + end.map_or(0, str::len),
+                Some(_) => 0,
+            };
+            let (mut text, mut have) = (String::with_capacity(room), 0usize); // characters, when they are counted
             for i in 0..plans[k].recipe.len() {
                 if chars.is_some_and(|c| have >= c) {
                     break;
                 }
                 let n = plans[k].recipe[i];
-                let piece: Arc<str> = match mine.get(&n) {
-                    Some(v) => Arc::from(*v),
+                let piece: &str = match mine.get(&n) {
+                    Some(v) => v,
                     None => {
                         if plans[k].slots[i].is_none() {
                             let run = plans[k].owner_of[i].expect("looked up above");
@@ -375,18 +381,16 @@ impl<'a> Texts<'a> {
                                 self.read_owner((run.seg, run.doc), &mut plans[k..k + 1])?;
                             }
                         }
-                        plans[k].slots[i].clone().expect("read above")
+                        plans[k].slots[i].as_deref().expect("read above")
                     }
                 };
-                text.push_str(&piece);
+                text.push_str(piece);
                 if chars.is_some() {
                     have += piece.chars().count();
                 }
             }
             if chars.is_none_or(|c| have < c) {
-                if let Some(end) = d.get_first(fs.r_end[plans[k].which]).and_then(|v| v.as_str()) {
-                    text.push_str(end);
-                }
+                text.push_str(end.unwrap_or_default());
             }
             if let Some((cut, _)) = chars.and_then(|c| text.char_indices().nth(c)) {
                 text.truncate(cut);
