@@ -400,7 +400,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
-        "commits": commits, "bulk_load": {"groups": groups[0], "segments": groups[1], "most_groups_at_once": groups[5]}, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
+        "commits": commits, "bulk_load": {"groups": groups[0], "segments": groups[1], "most_groups_at_once": groups[5]}, "texts_from_earlier": magpiedb::testing::texts_from_earlier(), "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
         "writer_counts": counts, "one_segment": one, "durability": durability, "rest": rest, "load_pid": std::process::id(),
         "reopened": before_reopen, "pieces_default_build": magpiedb::testing::PIECES_DEFAULT,
         "writer_bytes": writer_bytes(), "budget": budget,

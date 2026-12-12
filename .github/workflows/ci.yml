@@ -27,7 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
-      - run: cargo publish --dry-run -p magpiedb
+      # Both crates, the copy of Tantivy first: cargo builds `magpiedb` against the package of the copy.
+      - run: cargo publish --dry-run -p magpiedb-tantivy -p magpiedb
       # A user of crates.io who turns a test feature of magpiedb on gets a compile error (D340): builds against the
       # package with no feature (must run, no test switch) and with each test feature (must stop at the guard).
       - run: .github/package-check.sh

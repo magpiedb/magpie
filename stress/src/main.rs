@@ -611,6 +611,7 @@ fn finish(name: &str, mut v: Value, dir: &Path) -> ! {
     v["peak_footprint_mb_parent"] = mb(peak_foot()).into();
     v["durability"] = dur_name().into();
     v["workload"] = workload().name().into();
+    v["texts_from_earlier_in_the_parent"] = json!(testing::texts_from_earlier()); // an open after a kill writes the log again
     let line = serde_json::to_string(&v).unwrap();
     let file = match out_file() {
         Some(f) => f,
@@ -1483,7 +1484,7 @@ impl Model {
         f.extend(check_sessions(st, &self.traces));
         f.extend(self.verify_scores(st));
         // the text index and the columns agree with the spans
-        let markers = self.traces.values().flatten().filter(|s| s.input.starts_with("marker ")).count() as u64;
+        let markers = self.traces.values().flatten().filter(|s| s.input.contains("marker ")).count() as u64; // in a history it is after the earlier texts
         match st.count(&words("marker")) {
             Ok(c) if c == markers => {}
             x => f.push(format!("count(marker) = {x:?}, expected {markers}")),

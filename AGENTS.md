@@ -69,7 +69,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 - The door (D250, D251): every way to open or change a store folder (the core, S3, a tool) first reads its compatibility number (`store.json` and both commit payloads, `crates/core/src/door.rs`) and refuses another one before it changes a byte. A change of `SCHEMA_VERSION` refuses the fixtures in `testdata/stores/`: make them again by a decision (D255), never edit an expected file.
 - `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration.
 - A result file must never hold text of a real data set (a needle, a sample row, a preview): real chats and real agent runs are in `real-wildchat`, `real-swe-smith` and `real-lmcache`. Write a hash and the counts. Check new result files before the first commit: a commit that was pushed cannot be taken back.
-- Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
+- Tantivy is our own copy of 0.27.0 (`crates/tantivy/`, `CHANGES-FROM-TANTIVY.md`). Read it, never assume what an API does.
 - The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
 - Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two (but `Store::replay`, of an upgrade): the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.
 - Every `uses:` of `.github/workflows/` is pinned to a full commit SHA with its version as a comment (`actions/checkout@<sha> # v4.4.0`). Get the SHA with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`; an annotated tag (`object.type` `tag`) is followed with `git/tags/<sha>` to its commit.
@@ -94,6 +94,7 @@ All commands: `docs/agents/commands.md`.
 
 ```
 crates/core/        the engine
+crates/tantivy/     our Tantivy
 crates/server/      magpie-server (viewer/: the built web viewer, committed)
 crates/s3/          magpie-s3
 bindings/           Node, Python
