@@ -3,13 +3,7 @@
 # upgrade with 2 and 4 CPUs, a store that has commits AND a write log, and the undo and the finalize of the large store.
 . "$(dirname "$0")/lib.sh"
 while pgrep -f scripts/final.sh > /dev/null; do sleep 5; done
-for s in small heavy real-swe-smith; do
-  rm -rf $W/load $W/load.*; cold
-  python3 "$J/sample.py" $W/load $O/load-$s.sample.json /dev/null $O/load-$s.log -- "$B/bench15" ingest "$D/$s" $W/load $V
-  python3 -c 'import json,sys; print(json.dumps({"label": "load-" + sys.argv[2], "set": sys.argv[2], **json.load(open(sys.argv[1]))}))' $O/load-$s.sample.json $s >> $O/loads.jsonl
-  case "$s" in real-*) rm -f $O/load-$s.log ;; esac
-done
-rm -rf $W/load $W/load.*; cat $O/loads.jsonl
+"$J/loads.sh"
 # The same programs on 4 and on 2 of the 16 CPUs (the memory of the machine stays 64 GB).
 for c in 0-3 0-1; do
   for s in small heavy; do

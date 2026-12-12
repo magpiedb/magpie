@@ -27,6 +27,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
+use tantivy::directory::footer::Footer;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::{Directory, HasLen, Index, Searcher, TantivyDocument, Term};
@@ -414,6 +415,8 @@ impl Workers {
 
 /// A thread of a walk takes rows for about this much text at a time.
 const PART_LINES: u64 = 4 << 20;
+/// The check of a file reads this much of it at a time.
+const CHECK_PIECE: usize = 1 << 20;
 /// What a part holds in memory for each byte of its lines: the values, their documents and the lines.
 const PART_COST: u64 = 3;
 
@@ -641,30 +644,45 @@ impl Source {
         Ok((if spans.is_empty() { Part::Scores(scores) } else { Part::Spans(spans) }, sums))
     }
 
-    /// Tantivy's checksum of every file that the two `meta.json` name (and that Tantivy manages), as
-    /// `Index::validate_checksum` asks it, on `threads` threads: the largest files first.
-    fn checksums(&self, what: &str, threads: usize, progress: &UpgradeProgress) -> Result<()> {
+    /// Tantivy's checksum of every file that the two `meta.json` name (and that Tantivy manages), the question of
+    /// `Index::validate_checksum`, on `threads` threads: the largest files first. Each file is read in pieces of
+    /// `CHECK_PIECE`: Tantivy's own check reads a file whole, and a packed file is then unpacked whole in memory (a
+    /// store of 20 GB took 6.8 GB for it on 16 threads, F-U-3).
+    /// `live`: the folder of the files. `part`: which part of the upgrade this is (`UpgradeProgress::part`).
+    fn checksums(&self, live: &Path, what: &str, threads: usize, progress: &UpgradeProgress, part: (u32, [u32; 2])) -> Result<()> {
         let mut files: Vec<(u64, usize, PathBuf)> = Vec::new();
         let indexes = [&self.index, &self.tindex];
+        // The files as they are, with the footer that the folder of Tantivy does not show.
+        let cache = PackedCache::new(0);
+        let dirs = [live.to_path_buf(), live.join(TRACES_DIR)];
+        let [spans, traces] = &dirs;
+        let dirs = [Packed::new(IndexDir::open(spans).map_err(tantivy::TantivyError::from)?, &cache), Packed::new(IndexDir::open(traces).map_err(tantivy::TantivyError::from)?, &cache)];
         for (i, index) in indexes.iter().enumerate() {
             let managed = index.directory().list_managed_files();
             for file in live_files(&index.load_metas()?) {
                 if managed.contains(&file) {
-                    let size = index.directory().open_read(&file).map_or(0, |f| f.len() as u64);
+                    let size = dirs[i].open_read(&file).map_or(0, |f| f.len() as u64);
                     files.push((size, i, file));
                 }
             }
         }
         files.sort_by(|a, b| b.cmp(a));
+        progress.part(part.0, part.1, files.iter().map(|f| f.0).sum());
         let at = std::sync::atomic::AtomicUsize::new(0);
         let look = || -> Result<Vec<(usize, &Path)>> {
             let mut bad = Vec::new();
-            while let Some((size, i, file)) = files.get(at.fetch_add(1, Relaxed)) {
-                progress.go_on()?;
-                if !indexes[*i].directory().validate_checksum(file).map_err(tantivy::TantivyError::from)? {
+            while let Some((_, i, file)) = files.get(at.fetch_add(1, Relaxed)) {
+                let (footer, body) = Footer::extract_footer(dirs[*i].open_read(file).map_err(tantivy::TantivyError::from)?)?;
+                let mut sum = crc32fast::Hasher::new();
+                for from in (0..body.len()).step_by(CHECK_PIECE) {
+                    progress.go_on()?;
+                    let to = (from + CHECK_PIECE).min(body.len());
+                    sum.update(&body.read_bytes_slice(from..to)?);
+                    progress.add((to - from) as u64);
+                }
+                if sum.finalize() != footer.crc {
                     bad.push((*i, file.as_path()));
                 }
-                progress.add(*size);
             }
             Ok(bad)
         };
@@ -916,8 +934,7 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         // The log sink of the caller: what the open of the new generation (`recover`) would refuse is refused
         // here, before a byte is written.
         sink_fits(root, &live, opts, &tail, source.base_seq(), plan.queries_change)?;
-        progress.part(1, [0, 100], source_bytes);
-        source.checksums(&what, Workers::of(opts, &source, true).threads, progress)?;
+        source.checksums(&live, &what, Workers::of(opts, &source, true).threads, progress, (1, [0, 100]))?;
         Ok((source, tail, source_bytes))
     })?;
     let mut report = UpgradeReport {
@@ -1125,8 +1142,7 @@ fn verify(gen: &Path, source: &Source, sums: &Sums, opts: &Options, progress: &U
     if !matches!(source.apart, Some(Apart::Plain { .. })) && traces != source.trace_count()? {
         return Err(refuse(format!("{what}: the new generation has {traces} traces, the source {}", source.trace_count()?)));
     }
-    progress.part(3, [80, 100], new.bytes(gen)?);
-    new.checksums(&what, w.threads, progress)?;
+    new.checksums(gen, &what, w.threads, progress, (3, [80, 100]))?;
     Ok(traces)
 }
 

@@ -99,6 +99,15 @@ impl Hold {
     }
 }
 
+/// Every request that came through this proxy only read: no test object of the probe, no claim, no file, no delete. (The
+/// probe deletes its object, so a look at the bucket after it does not show it.)
+fn only_reads(proxy: &magpie_s3_fault::Proxy) -> Res<()> {
+    let seen = proxy.seen();
+    let wrote: Vec<String> = seen.iter().filter(|r| r.method != "GET" && r.method != "HEAD").map(|r| format!("{} {}", r.method, r.target)).collect();
+    ensure!(!seen.is_empty() && wrote.is_empty(), "{} requests before the upgrade was done, and these write: {wrote:?}", seen.len());
+    Ok(())
+}
+
 /// Every object of a store in the bucket but the short-lived ones of the start check: key, time, size.
 fn objects(b: &Bucket) -> Res<BTreeMap<String, (i64, u64)>> {
     Ok(b.list("").map_err(s)?.into_iter().map(|o| (o.key, (o.modified_ms, o.size))).collect())
@@ -144,6 +153,7 @@ fn more(srv: &Srv, made: &mut Writes, ops: &mut Vec<Op>, n: usize) -> Res<()> {
 /// bucket as one step: the old reader keeps its manifest and says why, a new reader answers as the writer.
 pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     let (p, dir) = ("up", env.dir("up"));
+    let proxy = env.proxy()?;
     let direct = env.bucket(p)?;
     let (mut ops, mut made) = old_store(env, p, &dir, 31, 160, 300)?;
     let st = state(&ops);
@@ -153,7 +163,7 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     let before = answers(&r, live, gone, &word)?;
     let (bucket0, folder0) = (objects(&direct)?, tree(&dir));
     // The new build with no flag: refused, with the commands. A new reader: refused, with the order of the steps.
-    let e = Srv::writer(env, "up-never", p, &dir, &WRITER).err().ok_or("the new build started on a store of the old format")?;
+    let e = Srv::writer_at(env, Some(&proxy.endpoint()), "up-never", p, &dir, &WRITER).err().ok_or("the new build started on a store of the old format")?;
     ensure!(e.contains("needs an upgrade") && e.contains("magpie-server upgrade --dir") && e.contains("--upgrade auto") && e.contains("Nothing was changed"), "the refusal lacks a part: {e}");
     let cache = env.dir("up-new-r-early");
     let e = Srv::reader(env, "up-early", p, &cache, &[]).err().ok_or("a new reader opened a store of the old format")?;
@@ -161,8 +171,9 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     ensure!(objects(&direct)? == bucket0 && changes(&folder0, &tree(&dir)).is_empty(), "a refused start changed the bucket or the folder: {:?}", changes(&folder0, &tree(&dir)));
     // The upgrade, held before the check of the copy.
     let hold = Hold::at(env, 4)?;
-    let mut n = new_auto(env, env.endpoint.as_deref(), "up-new", p, &dir, &[], &[hold.env()])?;
+    let mut n = new_auto(env, Some(&proxy.endpoint()), "up-new", p, &dir, &[], &[hold.env()])?;
     let port = desk(&mut n)?;
+    only_reads(&proxy)?;
     let (code, v) = http(port, "POST", "/v1/count", Some(&json!({})))?;
     ensure!(code == 503 && v["error"].as_str().is_some_and(|e| e.starts_with("UPGRADE: the store is being upgraded")), "a query during the upgrade: {code} {v}");
     ensure!(n.output().contains("The read-only servers of the bucket go on with the old files."), "{}", n.output());
@@ -225,13 +236,15 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
 /// the bucket changes. A kill in the middle of the upgrade: the next start knows the folder and goes on.
 pub fn of_an_empty_folder(env: &Env) -> Res<Value> {
     let p = "down";
+    let proxy = env.proxy()?;
     let (mut ops, mut made) = old_store(env, p, &env.dir("down-old"), 41, 120, 300)?;
     let (direct, d) = (env.bucket(p)?, env.dir("down"));
     let before = objects(&direct)?;
-    let e = Srv::writer(env, "down-never", p, &d, &[&WRITER[..], &["--s3-take-over"]].concat()).err().ok_or("the new build took a store of the old format with no flag")?;
+    let e = Srv::writer_at(env, Some(&proxy.endpoint()), "down-never", p, &d, &[&WRITER[..], &["--s3-take-over"]].concat()).err().ok_or("the new build took a store of the old format with no flag")?;
     ensure!(e.contains("format version 14") && e.contains("--upgrade auto") && e.contains("Nothing was changed"), "the refusal lacks a part: {e}");
     let names: Vec<String> = tree(&d).keys().map(|k| text(k)).filter(|n| !n.ends_with(".lock")).collect();
     ensure!(names.is_empty() && objects(&direct)? == before, "a refused start made {names:?} or changed the bucket");
+    only_reads(&proxy)?;
     // The download, held at the start of its upgrade. (A lease of 4 s: the old writer is gone, the flag saves the wait.)
     let hold = Hold::at(env, 3)?;
     let mut n = new_auto(env, env.endpoint.as_deref(), "down-1", p, &d, &["--s3-take-over"], &[hold.env()])?;

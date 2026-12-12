@@ -18,7 +18,7 @@ S3 = {"S3_TESTS": "require", "MAGPIE_OLD_BIN": OLD, "S3_UPGRADE_KILLS": "30"}
 RUNS = {
     "server": (SERVER + ["--test", "upgrade", "--", "--test-threads=8"], {}),
     "server_unit": (SERVER + ["--lib", "--", "upgrad"], {}),
-    "core": (CORE + ["--test", "upgrade", "--test", "fixtures_more", "--", "--test-threads=8"], {}),
+    "core": (CORE + ["--test", "upgrade", "--test", "upgrade_memory", "--test", "fixtures_more", "--", "--test-threads=8"], {}),
     "core_unit": (CORE + ["--lib", "--", "ordered", "upgrade"], {}),
     "s3": (SERVER + ["--test", "s3", "--", "upgrade"], S3),
     "s3_unit": (["cargo", "test", "--release", "-p", "magpie-s3", "--features", "magpiedb/test-next-format", "--target-dir", T, "--lib"], {}),
@@ -50,6 +50,7 @@ BUGS = [
     ("point 11", "a step that changes queries runs with a sink that lacks a part of the log", [(UP, "    if queries_change && lacks {", "    if queries_change && lacks && tail.last_seq == 0 {")], ["core"]),
     ("rebuild", "the threads of the walk hold more memory than the limit", [(ORD, "gate.take(bytes, |s| s.held + bytes <= limit || s.held == 0);", "gate.take(bytes, |_| true);")], ["core_unit"]),
     ("rebuild", "the walk loses the parts with an odd number of rows", [(UP, "                    let made = part(entries);\n                    let bad = made.is_err();\n                    out.put(made);", "                    let odd = entries.len() % 2 == 1;\n                    let made = part(entries);\n                    let bad = made.is_err();\n                    if !odd {\n                        out.put(made);\n                    }")], ["core"]),
+    ("rebuild", "the check of the files reads each file whole", [(UP, "const CHECK_PIECE: usize = 1 << 20;", "const CHECK_PIECE: usize = 1 << 40;")], ["core"]),
     ("gate S", "an empty folder takes an older store with no --upgrade auto", [(S3W, "number != this && opts.upgrade == magpiedb::Upgrade::Never {", "number != this && opts.upgrade == magpiedb::Upgrade::Never && number == 0 {")], ["s3"]),
     ("gate S", "the probe (a write in the bucket) comes before the refusals", [(S3W, "    let mut older = match magpiedb::internals::door(dir, true) {", "    if !bucket.refuses_a_second_create(&id)? { return Err(\"no\".into()); }\n    let mut older = match magpiedb::internals::door(dir, true) {")], ["s3"]),
     ("gate S", "the store in the bucket is claimed before the folder is upgraded", [(S3W, "        if let Some(error) = older.take().filter(|_| has_store) {", "        if let Some(error) = older.take().filter(|_| has_store && m.n == 0) {")], ["s3"]),
