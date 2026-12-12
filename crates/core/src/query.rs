@@ -886,13 +886,14 @@ impl Store {
         let q = term(self.fields.trace_id, trace_id);
         let mut addrs: Vec<DocAddress> = s.search(&*q, &DocSetCollector)?.into_iter().collect();
         addrs.sort(); // doc store order: neighbours share a compressed block
-        // In two steps when a text of the trace has a pointer (5.2): every document is read as before, and the own
-        // pieces of each are kept; then the texts with a pointer are put together from them. Every owner is a
-        // document of the trace (1.4): no other document is read.
+        // In two steps when a text of the trace has a pointer (5.2): every document is read as before, and of the own
+        // pieces of each those are kept that another document needs (the columns say it before the first read,
+        // D-R-1); then the texts with a pointer are put together from them. Every owner is a document of the trace
+        // (1.4): no other document is read.
         let mut texts = Texts::of_trace(self.fields, self.owner_counts.clone());
         let mut pointed = false;
         for a in &addrs {
-            pointed |= texts.pointed(s.segment_reader(a.segment_ord), a.doc_id)?.contains(&true);
+            pointed |= texts.need(s.segment_reader(a.segment_ord), a.doc_id)?;
         }
         let mut later: Vec<(usize, TantivyDocument)> = Vec::new();
         let mut spans: Vec<(Span, DocAddress)> = Vec::with_capacity(addrs.len());

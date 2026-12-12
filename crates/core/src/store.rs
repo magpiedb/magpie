@@ -1620,6 +1620,8 @@ pub mod testing {
         /// The byte limit of the cache of pieces of every resolver of owners made on this thread (the reads of a test;
         /// not the writer's rebuild, which runs on the writer thread). None: the limits of the design (owners.rs).
         pub static OWNER_CACHE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+        /// The pieces that `get_trace` kept for other documents of the trace, in all its calls on this thread (D-R-1).
+        pub static TRACE_KEPT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     pub(crate) fn doc_read(seg: u32, doc: u32) {
         DOC_READS.with_borrow_mut(|r| {

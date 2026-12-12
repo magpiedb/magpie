@@ -16,7 +16,7 @@
 //! ERROR, never a shorter text (the store is damaged).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -169,18 +169,20 @@ pub(crate) struct Texts<'a> {
     used: BTreeMap<u64, u64>,
     cache_bytes: usize,
     tick: u64,
-    /// `get_trace`: the own pieces of the documents it read, by (hour, number). The owners are looked up here,
-    /// never in the doc store.
+    /// `get_trace`: the numbers of the pieces that a document of the trace needs and does not own (`need`).
+    needed: HashSet<u64>,
+    /// `get_trace`: those pieces, from the documents it read, by (hour, number). The owners are looked up here, never
+    /// in the doc store.
     known: Option<HashMap<(i64, u64), Arc<str>>>,
 }
 
 impl<'a> Texts<'a> {
     pub(crate) fn new(fs: Fields, segs: Cow<'a, [SegmentReader]>, limit: usize, counts: Counts) -> Texts<'a> {
         let limit = testing::OWNER_CACHE.get().unwrap_or(limit);
-        Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, known: None }
+        Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, needed: HashSet::new(), known: None }
     }
 
-    /// For `get_trace`: owners only among the documents given to `keep_own`.
+    /// For `get_trace`: owners only among the documents given to `keep_own`, after `need` saw every document.
     pub(crate) fn of_trace(fs: Fields, counts: Counts) -> Texts<'static> {
         let mut t = Texts::new(fs, Cow::Owned(Vec::new()), 0, counts);
         t.known = Some(HashMap::new());
@@ -211,7 +213,24 @@ impl<'a> Texts<'a> {
         })
     }
 
-    /// `get_trace`: keeps the own pieces of a document that it read, for the texts of the others.
+    /// `get_trace`, for each document of the trace before it reads the first one: notes the pieces that its texts with
+    /// a pointer need and that it does not own itself, in either text (D-R-1; `build` finds the others in the document).
+    /// True: a text of it has a pointer.
+    pub(crate) fn need(&mut self, seg: &SegmentReader, doc: DocId) -> Result<bool> {
+        let pointed = self.pointed(seg, doc)?;
+        if pointed == [false; 2] {
+            return Ok(false);
+        }
+        let r = self.recipes(seg)?.expect("a text with a pointer has a recipe");
+        let own: Vec<std::ops::Range<u64>> = r.p.iter().flat_map(|p| p.values_for_doc(doc)).map(cut::run_of).collect();
+        for w in (0..2).filter(|w| pointed[*w]) {
+            let numbers = r.r[w].values_for_doc(doc).flat_map(cut::run_of);
+            self.needed.extend(numbers.filter(|n| !own.iter().any(|run| run.contains(n))));
+        }
+        Ok(true)
+    }
+
+    /// `get_trace`: keeps the own pieces of a document that it read that other documents need.
     pub(crate) fn keep_own(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument) -> Result<()> {
         let Some(r) = self.recipes(seg)? else { return Ok(()) };
         let own = r.own(doc);
@@ -229,8 +248,9 @@ impl<'a> Texts<'a> {
             if own[w].len() != vals[w].len() {
                 return Err(damaged(format!("span {:?} of trace {:?} owns {} pieces of its {} and has {} values", id_of(d, self.fs.span_id), id_of(d, self.fs.trace_id), own[w].len(), ["input", "output"][w], vals[w].len())));
             }
-            for (n, v) in own[w].iter().zip(&vals[w]) {
+            for (n, v) in own[w].iter().zip(&vals[w]).filter(|(n, _)| self.needed.contains(n)) {
                 known.insert((hour, *n), Arc::from(*v));
+                testing::TRACE_KEPT.set(testing::TRACE_KEPT.get() + 1);
             }
         }
         Ok(())

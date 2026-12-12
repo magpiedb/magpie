@@ -793,6 +793,132 @@ fn a_pointer_text_next_to_a_plain_text() -> Result<()> {
     Ok(())
 }
 
+/// `get_trace` of every trace of a store against its control, and the pieces that it kept for other documents
+/// (`testing::TRACE_KEPT`): those that a document of the trace needs and does not own, as the index says it
+/// (`testing::pieces_of`), and no other.
+fn trace_reads(when: &str, st: &Store, control: &Store) -> Result<Vec<(String, u64)>> {
+    let pieces = testing::pieces_of(st)?;
+    let mut traces: Vec<String> = pieces.iter().map(|p| p.trace_id.clone()).collect();
+    traces.sort_unstable();
+    traces.dedup();
+    let mut out = Vec::new();
+    for t in traces {
+        let of: Vec<_> = pieces.iter().filter(|p| p.trace_id == t).collect();
+        let own = |p: &testing::SpanPieces| -> Vec<u64> { p.texts.iter().flat_map(|x| x.own.clone()).collect() };
+        let mut needed = std::collections::BTreeSet::new();
+        for p in &of {
+            let own = own(p);
+            needed.extend(p.texts.iter().flat_map(|x| x.recipe.clone()).filter(|n| !own.contains(n)));
+        }
+        let want: usize = of.iter().map(|p| own(p).iter().filter(|n| needed.contains(n)).count()).sum();
+        testing::TRACE_KEPT.set(0);
+        let (got, whole) = (st.get_trace(&t)?, control.get_trace(&t)?);
+        let kept = testing::TRACE_KEPT.get();
+        same_reads(when, &[(format!("get_trace {t}"), format!("{got:?}"))], &[(format!("get_trace {t}"), format!("{whole:?}"))]);
+        assert_eq!(kept, want as u64, "{when}: the pieces kept for trace {t}");
+        out.push((t, kept));
+    }
+    Ok(out)
+}
+
+/// The span segments of a closed store as ONE segment: the segment with the earliest span first, or last (a merge of
+/// the store takes its segments in any order).
+fn one_segment(dir: &std::path::Path, earliest_first: bool) -> Result<()> {
+    let _lock = internals::writer_lock(dir)?;
+    let index = internals::open_index(&testing::live(dir))?;
+    let mut ids = Vec::new();
+    for seg in index.reader()?.searcher().segment_readers() {
+        ids.push((seg.fast_fields().i64("started_at")?.min_value(), seg.segment_id()));
+    }
+    ids.sort_unstable();
+    if !earliest_first {
+        ids.reverse();
+    }
+    assert!(ids.len() > 1, "one segment before the merge: the test says nothing");
+    let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20)?;
+    w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+    w.merge(&ids.iter().map(|x| x.1).collect::<Vec<_>>()).wait()?;
+    w.wait_merging_threads()?;
+    Ok(())
+}
+
+/// `get_trace` keeps only the pieces that ANOTHER document of the trace needs (D-R-1). The fixture: pointers inside one
+/// text (T), between the input and the output of one span (S), several owners, two hours, two copies of one span. As it
+/// was committed, and as one segment in both orders: with the last segment first each owner of another segment comes
+/// after its user.
+#[test]
+fn get_trace_keeps_what_other_documents_need() -> Result<()> {
+    for order in [None, Some(true), Some(false)] {
+        let (stores, dirs) = two("needed", &manual())?;
+        fill(&stores)?;
+        let [hand, control] = stores;
+        hand.close()?;
+        if let Some(earliest_first) = order {
+            one_segment(&dirs[0], earliest_first)?;
+        }
+        let hand = Store::open(&dirs[0], manual())?;
+        let spans = testing::pieces_of(&hand)?;
+        let at = |id: &str| spans.iter().position(|p| p.span_id == id).unwrap();
+        assert!(order.is_none_or(|o| o == (at("O") < at("P"))), "the order of the documents, {order:?}");
+        // Trace t: the pieces 100 to 103 of O and 400 of O2, of 17 that its spans own (S and T point to themselves
+        // only). Trace u: 300, of 2.
+        let got = trace_reads(&format!("{order:?}"), &hand, &control)?;
+        assert_eq!(got, [("t".to_string(), 5), ("u".to_string(), 1)], "{order:?}");
+        same_reads(&format!("{order:?}"), &reads(&hand)?, &reads(&control)?);
+        hand.close()?;
+        control.close()?;
+        for d in dirs {
+            std::fs::remove_dir_all(d)?;
+        }
+    }
+    Ok(())
+}
+
+/// The shapes that the fixture has not: every piece of the trace is one that another span needs; one piece number in
+/// two hours of a trace, with other bytes (no writer makes it: a piece belongs to its trace AND hour); a span whose
+/// owners lie on both sides of it. In both orders of the segments.
+#[test]
+fn get_trace_finds_each_piece_in_its_hour_and_every_owner() -> Result<()> {
+    for earliest_first in [true, false] {
+        let (stores, dirs) = two("shapes", &manual())?;
+        let batches = [
+            vec![
+                hand("all", "o1", 1_000, Some(lay(1, &[(None, A), (None, B)], "")), None),
+                hand("all", "o2", 1_001, None, Some(lay(3, &[(None, C)], "!"))),
+                hand("hours", "x0", 1_002, Some(lay(700, &[(None, A)], "")), None),
+                hand("hours", "y1", HOUR + 5, Some(lay(710, &[(Some(700), B), (None, "in hour one ")], "")), None),
+                hand("sides", "before", 1_003, Some(lay(20, &[(None, A)], "")), None),
+            ],
+            vec![hand("sides", "user", 1_500, Some(lay(30, &[(Some(20), A), (None, "between "), (Some(40), D)], "")), None)],
+            vec![
+                hand("all", "u1", 2_000, Some(lay(10, &[(Some(1), A), (Some(2), B)], "")), Some(lay(11, &[(Some(3), C)], "!"))),
+                hand("all", "u2", 2_001, Some(lay(12, &[(Some(3), C), (Some(1), A)], "")), None),
+                hand("hours", "y0", 2_002, Some(lay(720, &[(None, "in hour zero "), (Some(700), A)], "")), None),
+                hand("hours", "x1", HOUR + 1, Some(lay(700, &[(None, B)], "")), None),
+                hand("sides", "after", 2_003, Some(lay(40, &[(None, D)], "")), None),
+            ],
+        ];
+        for batch in &batches {
+            for (st, by_hand) in stores.iter().zip([true, false]) {
+                put(st, batch, by_hand, false)?;
+                st.commit()?;
+            }
+        }
+        let [hand, control] = stores;
+        hand.close()?;
+        one_segment(&dirs[0], earliest_first)?;
+        let hand = Store::open(&dirs[0], manual())?;
+        let got = trace_reads(&format!("earliest first: {earliest_first}"), &hand, &control)?;
+        assert_eq!(got, [("all".to_string(), 3), ("hours".to_string(), 2), ("sides".to_string(), 2)], "earliest first: {earliest_first}");
+        hand.close()?;
+        control.close()?;
+        for d in dirs {
+            std::fs::remove_dir_all(d)?;
+        }
+    }
+    Ok(())
+}
+
 /// A text of an answer has no spare room (D-R-1): a text of several own pieces, of pointers, of both, with end bytes,
 /// from `get_trace` and from `get_span`; and a text of one value, as before.
 #[test]
@@ -819,5 +945,132 @@ fn a_text_of_an_answer_has_exactly_its_length() -> Result<()> {
     for d in dirs {
         std::fs::remove_dir_all(d)?;
     }
+    Ok(())
+}
+
+/// A trace with several damages gives ONE error, and which one does not depend on when a document is put together: the
+/// damages that show when a document is read come first (a document with fewer values than own pieces, events that are
+/// no JSON), in the order of the documents; then those of the documents with a pointer, in their order. The documents
+/// are made by hand: no writer makes them.
+#[test]
+fn a_damaged_trace_gives_the_same_error_as_before() -> Result<()> {
+    #[derive(Default, Clone, Copy)]
+    struct Doc {
+        own: &'static [u64],
+        values: &'static [&'static str],
+        recipe: &'static [u64],
+        events: Option<&'static str>,
+    }
+    let owner = Doc { own: &[1], values: &["owned words "], ..Default::default() };
+    let pointer = Doc { own: &[5], values: &["more words "], recipe: &[1, 5], ..Default::default() };
+    let events = Doc { events: Some("{ no JSON"), ..pointer };
+    let no_owner = Doc { recipe: &[99], ..Default::default() };
+    let lost_value = Doc { values: &["a value with no number "], recipe: &[1], ..Default::default() };
+    let fewer = Doc { own: &[7, 8], values: &["one value "], ..Default::default() };
+    let plain_events = Doc { values: &["plain "], events: Some("{ no JSON"), ..Default::default() };
+    let (cannot, owns, nobody, no_piece) = (["the stored events of span \"", "\" of trace \"d\" cannot be read"], "owns 2 pieces of its input and has 1 values", "piece 99 of the input", "has a recipe and no own piece, and 1 values");
+    let events_of = |i: usize| format!("{}s{i}{}", cannot[0], cannot[1]);
+    let cases: [(&str, &[Doc], String); 9] = [
+        ("a pointer document with damaged events", &[owner, events], events_of(1)),
+        ("and a missing owner after it", &[owner, events, no_owner], events_of(1)),
+        ("a missing owner before it", &[owner, no_owner, events], nobody.into()),
+        ("fewer values than own pieces after it", &[owner, events, fewer], owns.into()),
+        ("a plain document with damaged events after it", &[owner, events, plain_events], events_of(2)),
+        ("a value with no number, then fewer values", &[owner, lost_value, fewer], owns.into()),
+        ("a value with no number, then a missing owner", &[owner, lost_value, no_owner], no_piece.into()),
+        ("a missing owner, then a value with no number, the owner last", &[no_owner, lost_value, pointer, owner], nobody.into()),
+        ("damaged events before the owner, then a missing owner", &[events, owner, no_owner], events_of(0)),
+    ];
+    for (i, (case, docs, want)) in cases.into_iter().enumerate() {
+        let d = dir(&format!("errors-{i}"));
+        let st = Store::open(&d, manual())?;
+        put(&st, &[plain("other", "x", 1_000, "words", "words")], false, false)?;
+        st.close()?;
+        {
+            let _lock = internals::writer_lock(&d)?;
+            let index = internals::open_index(&testing::live(&d))?;
+            let schema = index.schema();
+            let field = |name: &str| schema.get_field(name).unwrap();
+            let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20)?;
+            for (k, x) in docs.iter().enumerate() {
+                let mut doc = tantivy::TantivyDocument::default();
+                doc.add_text(field("trace_id"), "d");
+                doc.add_text(field("span_id"), format!("s{k}"));
+                doc.add_i64(field("started_at"), 1_000);
+                x.values.iter().for_each(|v| doc.add_text(field("input"), v));
+                x.events.iter().for_each(|v| doc.add_text(field("events"), v));
+                // One run of one number each: the number above 8 bits of a count less one (`cut::runs`).
+                x.own.iter().for_each(|n| doc.add_u64(field("p_in"), n << 8));
+                x.recipe.iter().for_each(|n| doc.add_u64(field("r_in"), n << 8));
+                w.add_document(doc)?;
+            }
+            let payload = index.load_metas()?.payload.expect("a commit of the store");
+            let mut commit = w.prepare_commit()?;
+            commit.set_payload(&payload);
+            commit.commit()?;
+            w.wait_merging_threads()?;
+        }
+        let st = Store::open(&d, Options { read_only: true, ..manual() })?;
+        match st.get_trace("d") {
+            Ok(spans) => panic!("{case}: the damaged trace was read: {spans:?}"),
+            Err(e) => assert!(e.to_string().contains(&want), "{case}: {e}; expected {want:?}"),
+        }
+        drop(st);
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// `get_trace` while its spans are replaced and the dead documents are purged: each answer is one commit's, whole. The
+/// call reads the snapshot that it took at its start.
+#[test]
+fn get_trace_during_a_purge_gives_one_commit() -> Result<()> {
+    const ROUNDS: usize = 25;
+    let d = dir("during-purge");
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+    let round = |r: usize| -> Vec<Span> {
+        let text = words(&format!("round{r}x"), 400);
+        (0..6)
+            .map(|i| {
+                let mut s = Span::new("t", format!("s{i}"), "model_generation", 1_000 + i as i64);
+                s.input = if i % 2 == 0 { text.clone() } else { format!("{text}{}", words(&format!("own{r}y{i}z"), 100)) };
+                s
+            })
+            .collect()
+    };
+    st.upsert(round(0))?;
+    st.commit()?;
+    assert!(testing::pieces_of(&st)?.iter().any(|p| !p.pointers.is_empty()), "no pointer: the test says nothing");
+    let (stop, reads) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicUsize::new(0));
+    std::thread::scope(|s| -> Result<()> {
+        let reader = s.spawn(|| -> Result<()> {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let got = st.get_trace("t")?;
+                let r: usize = got[0].input.strip_prefix("round").and_then(|t| t.split('x').next()).and_then(|n| n.parse().ok()).expect("the round of the first span");
+                assert!(got == round(r), "an answer that is not round {r}");
+                reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(())
+        });
+        let write = || -> Result<()> {
+            for r in 1..=ROUNDS {
+                st.upsert(round(r))?;
+                st.commit()?;
+                st.purge_deleted()?;
+                let seen = reads.load(std::sync::atomic::Ordering::Relaxed);
+                while reads.load(std::sync::atomic::Ordering::Relaxed) == seen && !reader.is_finished() {
+                    std::thread::yield_now();
+                }
+            }
+            Ok(())
+        };
+        let wrote = write();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        reader.join().expect("the reader")?;
+        wrote
+    })?;
+    assert!(reads.into_inner() >= ROUNDS);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
     Ok(())
 }
