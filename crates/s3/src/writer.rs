@@ -123,8 +123,9 @@ const PARALLEL: usize = 8;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Note {
     url: String,
-    /// The writer ids of this folder: the writer that made the newest manifest when this folder last started, and
-    /// the id of that start. The newest manifest in the bucket is by one of them as long as no other folder wrote.
+    /// The writer ids of this folder: the id of its last start, and, when the newest manifest was by this folder at
+    /// that start, the id that made it. The newest manifest in the bucket is by one of them as long as no other
+    /// folder wrote. Never the id of another writer, also not of the one that a download followed (ANU-133).
     ids: Vec<String>,
     /// The last manifest this folder knows of. None: it never saw one.
     manifest: Option<u64>,
@@ -301,7 +302,7 @@ pub struct Prepared {
 /// - The prefix is empty: the folder (a store or nothing) becomes the store of the prefix.
 /// - The folder is empty: the store is downloaded from the newest manifest. Refused while that manifest is
 ///   younger than its writer's lease (another writer may be alive), unless `take_over`.
-/// - The folder has a store that made the newest manifest (or took the store from the writer that made it): go on;
+/// - The folder has a store that made the newest manifest: go on;
 ///   the folder has the same commits or newer ones. Refused when the folder's last commit is older than the
 ///   manifest (the disk was put back to an older state).
 /// - The folder has a store, and the prefix has a store that is not from this folder, or that another writer
@@ -413,9 +414,10 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         }
         // Take the store: the same content, the next number. The note first: if this process stops right after
         // the manifest is made, the folder still knows that the manifest is its own. The writer of the manifest it
-        // followed goes in only when that was this folder: after a download it is another writer, which can be alive
-        // (ANU-133: the next round, or the next start, then took it for this folder and did not look at its lease).
-        let ids = if own { vec![m.writer_id.clone(), id.clone()] } else { vec![id.clone()] };
+        // followed goes in only when that was this folder (also in a start that claimed and stopped before the mark of
+        // its download was gone). After a download it is another writer, which can be alive (ANU-133: the next round,
+        // or the next start, then took it for this folder and did not look at its lease).
+        let ids = if owner { vec![m.writer_id.clone(), id.clone()] } else { vec![id.clone()] };
         let note = Note { url: url.clone(), ids, manifest: Some(m.n) };
         write_note(dir, &note, true)?;
         crate::testing::before_claim();

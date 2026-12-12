@@ -1891,7 +1891,16 @@ fn a_writer_that_comes_back_during_a_download_keeps_the_store(env: &Env) -> Res<
     ensure!(d.join("s3-restoring").exists(), "the refused start took the mark of its download away");
     let taken = start(true).map_err(s)?;
     ensure!(taken.writer_epoch() == m.writer_epoch + 1 && taken.restored == Some(renewal.n), "epoch {}, restored {:?}", taken.writer_epoch(), taken.restored);
-    Ok(json!({"renewal": renewal.n, "epoch": taken.writer_epoch()}))
+    let epoch = taken.writer_epoch();
+    drop(taken);
+    // A start that claimed and stopped before the mark of its download was gone: the next one finishes the download
+    // with no wait for its own lease, and its note still names the claim before, so a second stop changes nothing.
+    let (claim, _) = b.newest().map_err(s)?.ok_or("no manifest")?;
+    std::fs::write(d.join("s3-restoring"), "").map_err(s)?;
+    drop(start(false).map_err(|e| format!("a start that stopped after its own claim was refused: {e}"))?);
+    let note: Value = serde_json::from_str(&std::fs::read_to_string(d.join("s3-writer.json")).map_err(s)?).map_err(s)?;
+    ensure!(note["ids"].as_array().is_some_and(|ids| ids.len() == 2 && ids[0] == claim.writer_id.as_str()), "the note does not name the claim before, {}: {note}", claim.writer_id);
+    Ok(json!({"renewal": renewal.n, "epoch": epoch}))
 }
 
 /// A check that says `Ok` changes nothing: on a prefix with no manifest it is not asked; on an empty folder it is

@@ -62,7 +62,7 @@ Watch `notUploadedForMs` in `GET /v1/storage`: how long the oldest commit that i
 
 Only one writer may write to a prefix. A second writer is refused while the first one's lease (60 s) is fresh. `--s3-take-over` starts it anyway. Use it by hand, once: in a service that starts again by itself, each new start takes the store again.
 
-When two servers start at the same moment, one gets the store and the other stops with `another writer took the store during this start`. To use the other one, stop the first, then start it again. (In 0.1.0 both start, and the second one takes the store from the first.)
+When two servers start at the same moment, one gets the store and the other stops: with `--s3-take-over` it says `another writer took the store during this start`, without it `another writer may hold` the store. To use the other one, stop the first, then start it again. (In 0.1.0 both start, and the second one takes the store from the first.)
 
 The old writer is then **fenced**: it refuses writes with `503`, and its writes since its last upload stay in its folder only. So put the writers behind one address that points at the live one.
 
