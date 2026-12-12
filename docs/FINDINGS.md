@@ -8770,7 +8770,7 @@ The tests count on a clock of the test (`testing::SINK_CLOCK`, `TestClock`): it 
 **A race older than H7.** `the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds` failed once in the full suite of this branch: the 4 records that the open gives went in two calls, `[(1, 3, 3), (4, 4, 1)]`, where the test wanted one. The open gives them one at a time while the thread of the sink, just started, takes what waits. The same test alone, 4 loops of 75 at once: 7 of 300 failed on the code before H7 (its own worktree and target folder), 6 of 300 on H7, each in the same form (`results/anu128/catch-up-race.txt`). The contract never promised one call. The test now checks what the contract says: the calls cover records 1 to 4 with no gap before the open returns, in order, once.
 
 **Limits.** One Mac (macOS, Apple silicon), other jobs running; no timed numbers, so how much a write waits less on a real clock and a real sink is not measured here (the prototype's numbers on MinIO are in the private repo and were not run again). Every sink in the tests writes to a local folder or to memory; no test with a bucket or a network. The bound is 1 s for each call, a constant; the call of `ready_at` itself has no time limit, as `keep` has none.
-## F-NEW-1. The upgrade in place, gate L (ANU-118): a store folder has two layouts, and every test passes in both
+## F135. The upgrade in place, gate L (ANU-118): a store folder has two layouts, and every test passes in both
 
 What is built (docs/DESIGN-UPGRADE.md B3, B12 gate L): the record `store.json` can name a generation (`"generation":N`), and the live files of the store are then in `gen-<N>/` of the store folder. Every path goes through `door::live`. No user can make a generation with gate L alone: the test switch does (`testing::GEN_LAYOUT`, `MAGPIE_TESTING_GEN_LAYOUT`: 1 puts every new store in generation 2 with a whole other store, the decoy, in the store folder; 2 the same with no decoy). `SCHEMA_VERSION` stays 14.
 
@@ -8798,7 +8798,7 @@ One false alarm of the test switch, fixed: the decoy check took `s3-writer.json.
 
 **Limits.** The time of one open and of 1,000 small stores opened in a row against `main` (gate L, "Measured"): not measured (a timed run; the owner runs it in a quiet window). macOS only. The Node and the Python suites were not run in the generation layout. The planted bugs of gate L were not run again after the rebase (its code did not change but for two lines of the test switch).
 
-## F-NEW-2. The upgrade in place, gate R (ANU-118): the rebuild of a store to the same format, with finalize and undo
+## F136. The upgrade in place, gate R (ANU-118): the rebuild of a store to the same format, with finalize and undo
 
 What is built (B4 to B7, B10, B15, B12 gate R): `magpiedb::upgrade::rebuild_same(path, &Options)`, `finalize(path)` and `undo(path, lose_writes)`, all `#[doc(hidden)]` (a test and tool call: no command, no option and no package call yet, that is gate C). The rebuild reads the source with no write to it (both indexes, each at its own commit; the three rules of a store that stopped between its two commits), writes every live span and score into the next generation folder through `Store::replay` (no mask, no price table, no `normalize`, no rule), checks the new generation against the source (counts and a sum of a 128-bit hash of every export line, both index checksums), copies the write log byte for byte, applies it with a normal open, and then moves the record (14 named steps; the rename of the record is the one point of change). The old files stay as the old copy until `finalize`, a purge, or `undo`.
 
@@ -8835,4 +8835,4 @@ What the three sink tests of `tests/upgrade.rs` prove, on a store that stopped w
 - The upgrade crash test has small stores: in the four runs above no kill of 38 fell after the record named the new generation (in earlier runs: 1 of 28, 0 of 66), and on a busy machine few rebuilds end before their kill. The kill at every step is the test above, not that run.
 - A store with no write log AND pieces (a spool file) has no rebuild test of its own.
 - Not built in this gate (moved to gate C with the command): the old copy in `Store::health` and the daily log line of the server. `Store::old_copy()` gives the bytes and the time.
-- macOS only. Node and Python: only the type of the new field `oldCopyBytesRemoved` of the purge answer was added; their suites pass (F-NEW-1).
+- macOS only. Node and Python: only the type of the new field `oldCopyBytesRemoved` of the purge answer was added; their suites pass (F135).

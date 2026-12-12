@@ -1,6 +1,6 @@
 # Design: a store of an older format opens in a newer build, with no export and import (ANU-73, ANU-118). Version 3
 
-**Status: part A is BUILT (gate T 2026-12-02, F66; gates D and F 2026-12-03, F76, D250 to D255; see "Built" in each gate). Part B is a design: nothing of it is built.** Part A below is the text of version 2.1 as it was written (design date 2026-12-02, base `00c2c58`); where the code differs, the "Built" notes say so. Part B is version 3 (2026-12-11, ANU-118, base `a585f1a0`): written again for the code of today, with its gates in build order. Every statement about the code names its file and function, read on the base commit of its part. Every time, size and memory number is **not measured**.
+**Status: part A is BUILT (gate T 2026-12-02, F66; gates D and F 2026-12-03, F76, D250 to D255; see "Built" in each gate). Part B: gates L and R are built (2026-12-12, F135, F136, a test and tool call only); the rest of part B is a design.** Part A below is the text of version 2.1 as it was written (design date 2026-12-02, base `00c2c58`); where the code differs, the "Built" notes say so. Part B is version 3 (2026-12-11, ANU-118, base `a585f1a0`): written again for the code of today, with its gates in build order. Every statement about the code names its file and function, read on the base commit of its part. Every time, size and memory number is **not measured**.
 
 **The document has two parts, with a hard line between them.**
 
@@ -9,7 +9,7 @@
 
 **Version 3.1 (2026-12-11):** the findings of the independent review of version 3 ("FIX first, then GO"; no crash point that loses an accepted write was found) and the owner's three decisions are worked in: section B17 lists each finding, what the code says, and where the text changed. The relink is NOT built in gate N.
 
-**Version 3 (2026-12-11):** part B is written again (B0.1 lists what changed since 2.1); part A is not changed. Decisions `U-NEW-1` to `U-NEW-14` in `docs/PLAN.md` (PROPOSED). Version 2.1: `git show a585f1a0:docs/DESIGN-UPGRADE.md`.
+**Version 3 (2026-12-11):** part B is written again (B0.1 lists what changed since 2.1); part A is not changed. Decisions `D512` to `D525` in `docs/PLAN.md` (PROPOSED). Version 2.1: `git show a585f1a0:docs/DESIGN-UPGRADE.md`.
 
 **Version 2.1 (2026-12-02):** the tie rule (A2, gate T) is done again with NO format change: schema 11 stays, no column, no stored value, no payload field. Two small changes to the door (the names in `wal/`; the flush order of the S3 restore is built in gate D). The rest is version 2.
 
@@ -341,7 +341,7 @@ Not designed here. On the backlog list (Anurag, 2026-12-02).
 
 # PART B. The upgrade in place (ANU-118). Version 3
 
-**A design. Nothing of part B is built.** Version 3 (2026-12-11) is part B of version 2.1 brought to the code of today (`a585f1a0`, store format 14, release 0.1.0 published from `057a1bcc`, tag `v0.1.0`) and made buildable: the gates are in B12, in build order. Every statement about the code names its file and function, read on `a585f1a0`. Every time, size and memory number is **not measured**. The decisions are `U-NEW-1` to `U-NEW-14` in `docs/PLAN.md` (PROPOSED).
+**A design; gates L and R are built (2026-12-12, F135, F136), the rest is not.** Version 3 (2026-12-11) is part B of version 2.1 brought to the code of today (`a585f1a0`, store format 14, release 0.1.0 published from `057a1bcc`, tag `v0.1.0`) and made buildable: the gates are in B12, in build order. Every statement about the code names its file and function, read on `a585f1a0`. Every time, size and memory number is **not measured**. The decisions are `D512` to `D525` in `docs/PLAN.md` (PROPOSED).
 
 Part B of version 2.1: `git show a585f1a0:docs/DESIGN-UPGRADE.md`.
 
@@ -618,7 +618,7 @@ The example of the review of version 1: a trace with `café`; the old tokenizer 
 
 ## B8. The command and the API
 
-**Explicit by default (`U-NEW-6`).** A build that finds a store of an older number does not change it at an open. The error says what the store is and names the one command. Why: an upgrade ends the way back for the binary (an older build refuses the store from publish on), a rebuild takes the store away from writes for its whole time, and it needs disk. A company decides when that happens. A person on a laptop sets one option once.
+**Explicit by default (`D517`).** A build that finds a store of an older number does not change it at an open. The error says what the store is and names the one command. Why: an upgrade ends the way back for the binary (an older build refuses the store from publish on), a rebuild takes the store away from writes for its whole time, and it needs disk. A company decides when that happens. A person on a laptop sets one option once.
 
 - `magpiedb::upgrade::check(path) -> Report`: Inspect only. No lock, no file made. It runs on a store that a server of the old build has open.
 - `magpiedb::upgrade::run(path, &Options, &UpgradeOptions, progress) -> Report`: B4, states 1 to 6. `UpgradeOptions { keep_old: bool (default true), abort_at: test only }`.
@@ -706,7 +706,7 @@ In the normal build, format 14 to format 14: `upgrade::rebuild_same(path)` (a te
 ### Gate N. The next format (test only, a rebuild), the door of a newer build
 
 - **Build:** the test feature `test-next-format` (D340: its mark, its `compile_error!`, its names in `.github/release-check.sh` and `.github/package-check.sh`): `SCHEMA_VERSION` is 15 and the schema has one more field at its end, a number column with no terms and no fieldnorms (`x_next`), which the writer sets for a span that carries a test attribute. The step 14 to 15 is in `upgrade::STEPS` as a REBUILD (no relink is built: B6); `testing::QUERIES_CHANGE` and `testing::RULES_CHANGE` set the flags. The door: `OLDEST_SOURCE`, the three answers, `Error::NeedsUpgrade`, the new words of `version_error` for an older number. The source reader for format 14. The written-again tail (B7).
-- **More fixtures of format 14** (a decision, `U-NEW-13`): `v14-apart-drop`, `v14-apart-delete`, `v14-nolog` (`Durability::None`, a spool file), `v14-pieces`, `v14-tail-filter` (a delete by filter that matches, in the tail: a process stopped inside the call). Made with the maker of gate N at the code of the tag `v0.1.0` (a worktree at the tag with the new maker file), so the build that wrote them is the build that users have. Their expected files are what that build gives after a normal open.
+- **More fixtures of format 14** (a decision, `D524`): `v14-apart-drop`, `v14-apart-delete`, `v14-nolog` (`Durability::None`, a spool file), `v14-pieces`, `v14-tail-filter` (a delete by filter that matches, in the tail: a process stopped inside the call). Made with the maker of gate N at the code of the tag `v0.1.0` (a worktree at the tag with the new maker file), so the build that wrote them is the build that users have. Their expected files are what that build gives after a normal open.
 - **Tests (the feature build, its own target folder):**
   - `a_later_build_keeps_the_release_fixtures`, as it is, with `Options::upgrade: Auto`: every fixture ends as an open store with the expected spans, scores and traces. And with `Never`: `Error::NeedsUpgrade`, no byte changed.
   - Each fixture by a rebuild: the same answers; every span with the test attribute has `x_next`.
@@ -844,15 +844,15 @@ One line each. No mechanism.
 
 ## Decisions for PLAN.md of version 3 (ANU-118)
 
-`U-NEW-1` to `U-NEW-14`, in `docs/PLAN.md`, section "ANU-118: the upgrade in place". All PROPOSED: they get their D numbers when the review of this design is done.
+`D512` to `D525`, in `docs/PLAN.md`, section "ANU-118: the upgrade in place". All PROPOSED until the gate that gives them to users is built.
 
 ## Open questions of version 3
 
 **For the owner (each: two options, and the pick of this design). ALL THREE ARE DECIDED (2026-12-11): the picks below, B17.**
 
-1. **Who starts an upgrade?** (a) A command, and the server refuses to start on an older store until it ran; `--upgrade auto` for a laptop. (b) Every open upgrades by itself. Context: after an upgrade the old binary refuses the store, and a rebuild takes the store away from writes for its whole time. **Pick: (a)** (B8, `U-NEW-6`).
-2. **The go-back copy.** (a) The old files stay until `upgrade --finalize`: going back is one command, and the store needs its size twice until then. (b) The old files go right after the upgrade: no extra disk, and the way back is a copy the user made before. **Pick: (a) for the command, (b) for `--upgrade auto`** (B10, `U-NEW-8`).
-3. **Writes during a rebuild.** (a) Refused (503; OpenTelemetry senders send again), reads can go on through the old build in `--read-only`. (b) A buffer that takes writes and applies them after. Context: the time of a rebuild is not measured; gate M measures it. **Pick: (a), and decide (b) only with the number of gate M** (B8, `U-NEW-14`).
+1. **Who starts an upgrade?** (a) A command, and the server refuses to start on an older store until it ran; `--upgrade auto` for a laptop. (b) Every open upgrades by itself. Context: after an upgrade the old binary refuses the store, and a rebuild takes the store away from writes for its whole time. **Pick: (a)** (B8, `D517`).
+2. **The go-back copy.** (a) The old files stay until `upgrade --finalize`: going back is one command, and the store needs its size twice until then. (b) The old files go right after the upgrade: no extra disk, and the way back is a copy the user made before. **Pick: (a) for the command, (b) for `--upgrade auto`** (B10, `D519`).
+3. **Writes during a rebuild.** (a) Refused (503; OpenTelemetry senders send again), reads can go on through the old build in `--read-only`. (b) A buffer that takes writes and applies them after. Context: the time of a rebuild is not measured; gate M measures it. **Pick: (a), and decide (b) only with the number of gate M** (B8, `D525`).
 
 **For the review.**
 
