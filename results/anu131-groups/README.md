@@ -11,7 +11,7 @@ The findings are F-G-1 (the result) and F-G-2 (how large a group should be) in `
 | `rebased/` | one more round, Q4 over 1,000 traces, and live writes, with the code rebased on main `2855c2f3` (commit `d6efbe9a`) | `scripts/rounds.sh`, `traces.sh`, `live.sh` |
 | `last/` | the last code (commit `58fc8367`) against main `2855c2f3`: two rounds, the imports, the open after a hard stop, live writes, 4 and 8 CPUs | `scripts/rounds.sh`, `import.sh`, `replay.sh`, `live.sh`, `cpus.sh` |
 | `log-limit/` | commit `d8b930b9` (a load with a write log also commits by text and facts together): the open after a hard stop, and one round with the write log on | `scripts/replay.sh`, `rounds.sh` |
-| `final/` | the final code (commit `60a15cc7`: the open after a hard stop gives memory back), rebased on main `6bcc29fb`: the open after a hard stop, one round with the write log on (`small`, `real-wildchat`), one with it off (the groups only) | the same |
+| `final/` | the final code (commit `60a15cc7` before the last rebase: the open after a hard stop gives memory back), on main `6bcc29fb`: the open after a hard stop, one round with the write log on (`small`, `real-wildchat`), one with it off (the groups only) | the same |
 | `import.jsonl`, `replay.jsonl`, `server-live.jsonl`, `lib-live.jsonl` | the same parts with commit `7a456922`: an import went over its memory limit there (fixed after it, D-G-12) | the same |
 | `segments.jsonl` | how many span files cover one moment after an import (not timed) | `scripts/segments.sh` |
 | `fair/` | DuckDB, Tantivy, SQLite, Quickwit and OpenObserve on the same machine, the same day | `bench/run-fair.sh` |

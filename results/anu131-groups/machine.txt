@@ -9,7 +9,7 @@ kernel=6.18.65-133.195.amzn2023.aarch64
 rustc=rustc 1.99.1 (58cf8f9c3 2026-10-13)
 node=v24.11.0
 
-The programs (sha256). The commits of the groups before 60a15cc7 are those of the branch before its last rebase on main 6bcc29fb.
+The programs (sha256). The commits of the groups are those of the branch before its rebases (60a15cc7 on main 6bcc29fb, the others before it).
 
 magpie-bench
 083c65ea8d34b193ce1c69ffb2ef9201ccbd62269524fd10b16ae2516e477737  main              main dbb91eb9, before D531 to D550
