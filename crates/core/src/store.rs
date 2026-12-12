@@ -2486,6 +2486,9 @@ impl Writer {
                 self.batch_words.empty();
                 // With the text of this batch: a caller who commits after every large write gets its groups too.
                 if !self.bulk.on() && self.bulk.start_at(self.uncommitted_held + items.iter().map(|i| i.held).sum::<usize>()) {
+                    if self.join_due && self.reader.searcher().segment_readers().len() >= crate::bulk::JOIN_FIRST {
+                        self.join(); // next to this load, once per `JOIN_FIRST` segments
+                    }
                     self.hold_merges(true);
                 }
                 let (mut batch_text, mut batch_held) = (0, 0);

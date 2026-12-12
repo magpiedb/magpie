@@ -691,6 +691,25 @@ fn a_long_load_does_not_pile_up_segments() {
     st.close().unwrap();
 }
 
+/// A script that opens a store, loads, commits and closes, again and again, never gives the merges after a load their
+/// calm second. The load that finds many segments joins them first.
+#[test]
+fn a_load_script_that_runs_again_and_again_does_not_pile_up_segments() {
+    let dir = Dir::new("again");
+    let mut most = 0;
+    for run in 0..20 {
+        let st = open(&dir.0, manual(), groups_of(20_000));
+        st.write(spans(run * 40, 40)).unwrap();
+        st.commit().unwrap();
+        assert_eq!(testing::bulk_counts(&st)[0], 8, "the groups of load {run}");
+        st.close().unwrap();
+        let st = Store::open(&dir.0, Options { read_only: true, ..Default::default() }).unwrap();
+        assert_eq!(st.span_count(), (run as u64 + 1) * 40);
+        most = most.max(segments(&st));
+    }
+    assert!(most <= 48, "{most} segments at most after 20 loads of 8 groups"); // 160 with no join
+}
+
 /// A store that takes small commits never makes a group: the path of before, with no thread of a load.
 #[test]
 fn small_commits_make_no_group() {

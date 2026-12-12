@@ -78,6 +78,9 @@ const MAX_DEFAULT_MEMORY: u64 = 2 << 30;
 const MAX_WAIT_MS: u64 = 10_000;
 /// A load with everything committed and no write for this long has ended: its merges start.
 pub(crate) const CALM: Duration = Duration::from_secs(1);
+/// A load that starts in a store with this many span segments joins first what the loads before it left (`Writer::apply`):
+/// a script that opens the store, loads and closes it within `CALM` each time gave the merges no moment to start.
+pub(crate) const JOIN_FIRST: usize = 32;
 
 /// What a load may use. Made once, at the open of a store (`limits`); a test gives its own (`testing::BULK`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
