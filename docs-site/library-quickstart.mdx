@@ -96,7 +96,7 @@ icon: "cube"
       store.commit()?; // now it can be found
 
       let refund = Filter { text: Some(Text::words("refund")), ..Default::default() };
-      let found = store.find_traces(&TraceQuery { any_span: vec![refund], ..Default::default() })?;
+      let found = store.find_traces(&TraceQuery { any_span: vec![refund], limit: 10, ..Default::default() })?;
       for run in &found.traces {
           println!("{} {} steps, {} failed", run.trace_id, run.span_count, run.error_count);
       }
@@ -120,7 +120,7 @@ icon: "cube"
 
 - One process at a time may write to a store folder. Many apps? Use [the server](/quickstart).
 - To change a step, write it again with the same `traceId` and `spanId`, for example when it ends.
-- A system with no ready package (Windows, Alpine): [build it from source](/install#build-the-library-from-source).
+- A system with no ready package (Windows, Alpine): [build it from source](/install#build-from-source).
 
 <Columns cols={2}>
   <Card title="Write spans" icon="pen" href="/libraries/write-spans">

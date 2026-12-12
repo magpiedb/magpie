@@ -12,28 +12,16 @@ Magpie stores the traces of AI agents: every prompt, reply and tool call. It fin
   <img className="hidden dark:block" src="/images/data-flow-dark.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer, the query API and MCP for AI agents read them." />
 </Frame>
 
-## Try it in one minute
+## Try it
 
-Start the server with Docker. To run it with no Docker, download it for macOS or Linux: [Quick start](/quickstart).
-
-```sh
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
-```
-
-In another terminal, send a made-up agent run and open the viewer:
+Install it on macOS or Linux, and start it:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh
-./send-trace.sh
-open http://127.0.0.1:4318/      # Linux: xdg-open
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+magpie-server --dir traces
 ```
 
-Point any OpenTelemetry SDK at the server:
-
-```sh
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-```
+Then follow the [quick start](/quickstart): it sends a sample run, finds it in the browser, and connects your own app. To keep traces inside your app with no server, use [the library](/library-quickstart).
 
 ## What it does
 
@@ -72,7 +60,7 @@ Magpie is open source under the [Apache-2.0 license](https://github.com/magpiedb
 
 <Columns cols={2}>
   <Card title="Quick start" icon="rocket" href="/quickstart">
-    Start the server, send a trace, ask questions. 5 minutes.
+    See your first agent run, then connect your own app.
   </Card>
   <Card title="How it works" icon="diagram-project" href="/concepts/how-it-works">
     From your app to the store, and the parts of a trace.

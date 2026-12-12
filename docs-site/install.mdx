@@ -1,0 +1,97 @@
+---
+title: "Install"
+description: "Every way to get magpie-server: the install script, Docker, a download by hand, or a build from source. And the library from source."
+icon: "download"
+---
+
+## macOS and Linux
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+```
+
+The script finds your system, downloads the newest release, checks its checksum, and puts `magpie-server` in `~/.local/bin`. It needs no `sudo` and changes no other file. You can [read it](https://github.com/magpiedb/magpie/blob/main/scripts/install.sh) first. If `~/.local/bin` is not on your `PATH`, it prints the line to add.
+
+| To | Do this |
+|---|---|
+| Update | Run the same command again, then start the server again. |
+| Get one fixed release | Put `MAGPIE_VERSION=0.1.0` before `sh`. |
+| Use another folder | Put `MAGPIE_INSTALL_DIR=/usr/local/bin` before `sh`. |
+| Remove it | Delete `~/.local/bin/magpie-server`. Your data is in the folder you gave with `--dir`. |
+
+It runs on macOS (Apple silicon and Intel) and on Linux (x64 and arm64) with glibc 2.17 or newer, which is most systems since 2014. For Alpine and Windows, use Docker.
+
+## Docker
+
+```sh
+docker run --rm \
+  -p 127.0.0.1:4318:4318 \
+  -p 127.0.0.1:4317:4317 \
+  -v magpie-data:/data \
+  ghcr.io/magpiedb/magpie-server:0.1.0
+```
+
+This also starts the server, so go on with [Send a sample run](/quickstart). Your data is in the volume `magpie-data`. The image is for amd64 and arm64. Keys, TLS, Compose and Kubernetes: [Run in Docker](/operations/docker).
+
+## Download by hand
+
+Take the file for your system from the [release page](https://github.com/magpiedb/magpie/releases/latest), and `SHA256SUMS` next to it:
+
+| Your system | File |
+|---|---|
+| macOS, Apple silicon | `magpie-server-0.1.0-macos-arm64.tar.gz` |
+| macOS, Intel | `magpie-server-0.1.0-macos-x64.tar.gz` |
+| Linux, x64 | `magpie-server-0.1.0-linux-x64.tar.gz` |
+| Linux, arm64 | `magpie-server-0.1.0-linux-arm64.tar.gz` |
+
+Check the download. It must print `OK` for your file (on Linux: `sha256sum` in place of `shasum -a 256`):
+
+```sh
+shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+Then unpack it. `magpie-server` is one program with nothing else to install, so you can put it anywhere:
+
+```sh
+tar -xzf magpie-server-0.1.0-macos-arm64.tar.gz
+```
+
+<Note>
+macOS refuses to start a file that a browser downloaded, because the program has no Apple signature. Remove the mark of the browser with `xattr -d com.apple.quarantine magpie-server`. A download with `curl` or the script has no such mark.
+</Note>
+
+## Build from source
+
+You need `git` and stable [Rust](https://rustup.rs). The first build takes some minutes.
+
+<CodeGroup>
+```sh Server
+cargo install --locked --git https://github.com/magpiedb/magpie --tag v0.1.0 magpie-server
+```
+```sh Python library
+pip install "git+https://github.com/magpiedb/magpie@v0.1.0#subdirectory=bindings/python"
+```
+```sh Rust library
+cargo add magpiedb --git https://github.com/magpiedb/magpie --tag v0.1.0
+```
+```sh Node.js library
+git clone --branch v0.1.0 https://github.com/magpiedb/magpie
+cd magpie/bindings/node
+npm ci && npm run build
+```
+</CodeGroup>
+
+- **Server:** Cargo puts `magpie-server` in `~/.cargo/bin`, which is on your `PATH` if you use Rust.
+- **Library:** you need this only where there is [no ready package](/libraries/overview), for example on Windows or Alpine.
+- **Node.js:** the build also needs Node 24. Then install the folder in your app: `npm install ../magpie/bindings/node`.
+
+To change Magpie itself, read [CONTRIBUTING.md](https://github.com/magpiedb/magpie/blob/main/CONTRIBUTING.md).
+
+<Columns cols={2}>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Start the server and see your first run.
+  </Card>
+  <Card title="Quick start: the library" icon="cube" href="/library-quickstart">
+    No server: the store inside your own app.
+  </Card>
+</Columns>
