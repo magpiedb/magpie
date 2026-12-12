@@ -1926,6 +1926,12 @@ pub mod testing {
     /// Every upgrade, finalize and undo of this process (store/upgrade.rs) stops the process (`abort`, no clean-up)
     /// right after its step with this number (1: the first; the names: `UPGRADE_STEPS`). 0: never.
     pub static UPGRADE_ABORT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// The same, with a panic before the step, once: the next upgrade of the process runs. 0: never.
+    pub static UPGRADE_PANIC_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// The step with this number of every such call of the process waits before it runs while this file is there.
+    pub static UPGRADE_HOLD: std::sync::Mutex<Option<(u64, std::path::PathBuf)>> = std::sync::Mutex::new(None);
+    /// `QUERIES_CHANGE` for every thread of the process.
+    pub static QUERIES_CHANGE_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The threads that read the source and the new generation in every upgrade of this process (store/upgrade.rs
     /// `Workers`). 0: what the machine and the options say.
     pub static UPGRADE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

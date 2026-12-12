@@ -131,7 +131,7 @@ pub(crate) fn plan(from: u32) -> Plan {
     Plan {
         // The heaviest kind of the steps. There is one kind today.
         kind: steps.clone().map(|s| s.kind).next().unwrap_or(Kind::Rebuild),
-        queries_change: steps.clone().any(|s| s.queries_change) || crate::store::testing::QUERIES_CHANGE.get(),
+        queries_change: steps.clone().any(|s| s.queries_change) || crate::store::testing::QUERIES_CHANGE.get() || crate::store::testing::QUERIES_CHANGE_ALL.load(std::sync::atomic::Ordering::Relaxed),
         rules_change: steps.clone().any(|s| s.rules_change) || crate::store::testing::RULES_CHANGE.load(std::sync::atomic::Ordering::Relaxed),
     }
 }

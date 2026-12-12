@@ -621,3 +621,463 @@ fn a_server_with_auto_upgrades_its_tenants() {
     assert!(j["needUpgrade"] == 0 && j["tenants"].as_array().unwrap().iter().all(|t| t["oldCopyBytes"] == 0), "{j}");
     std::fs::remove_dir_all(&work).unwrap();
 }
+
+/// A server whose ports are open while its store is upgraded: started with its stderr in a file (the tests read the
+/// log while it runs), ended by a signal.
+struct Waits {
+    child: Child,
+    log: PathBuf,
+    http: u16,
+    grpc: u16,
+}
+
+impl Waits {
+    /// Starts the server and waits for the line that names both ports, or (with no upgrade) for its start message.
+    fn start(work: &Path, tag: &str, args: &[&str], envs: &[(&str, &str)]) -> Waits {
+        let log = work.join(format!("{tag}.log"));
+        let child = Command::new(BIN)
+            .args(args)
+            .args(["--no-ui", "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"])
+            .envs(envs.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
+            .spawn()
+            .expect("magpie-server");
+        let mut w = Waits { child, log, http: 0, grpc: 0 };
+        let port = |text: &str, before: &str| -> Option<u16> { text.split_once(before)?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok() };
+        w.until("the line with the ports", |text| text.contains("every request gets 503 (") && text.contains("leaves the store as it was.") || text.contains("(OTLP/gRPC"));
+        let text = w.text();
+        (w.http, w.grpc) = match text.lines().find(|l| l.contains("every request gets 503 (")) {
+            Some(l) => (port(l, "http://127.0.0.1:").unwrap(), port(l, "and gRPC 127.0.0.1:").unwrap()),
+            None => text.lines().find_map(common::ports).unwrap(),
+        };
+        w
+    }
+
+    fn text(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap()
+    }
+
+    /// Waits until the log has what `found` looks for. Panics after 120 s, or when the server ended.
+    fn until(&mut self, what: &str, found: impl Fn(&str) -> bool) {
+        let end = Instant::now() + Duration::from_secs(120);
+        while !found(&self.text()) {
+            let ended = self.child.try_wait().unwrap();
+            assert!(ended.is_none() || found(&self.text()), "the server ended ({ended:?}) before {what}: {}", self.text());
+            assert!(Instant::now() < end, "not in 120 s: {what}: {}", self.text());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn signal(&self, name: &str) {
+        assert!(Command::new("kill").args([name, &self.child.id().to_string()]).status().unwrap().success());
+    }
+
+    /// Waits for the end of the server: its status and its whole log.
+    fn ended(mut self) -> (ExitStatus, String) {
+        let end = Instant::now() + Duration::from_secs(120);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return (status, self.text());
+            }
+            assert!(Instant::now() < end, "the server does not end: {}", self.text());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn stop(self) -> String {
+        self.signal("-TERM");
+        let (status, log) = self.ended();
+        assert!(status.success(), "{status}: {log}");
+        log
+    }
+}
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// A whole answer: the status, the headers (lower case) and the body.
+fn whole(port: u16, headers: &[(&str, &str)], method: &str, path: &str, body: &str) -> (u16, String, String) {
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the port is open");
+    c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+    c.write_all(format!("{method} {path} HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n{extra}content-length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or_else(|| panic!("{method} {path}: no answer: {text:?}"));
+    (head.split(' ').nth(1).unwrap().parse().unwrap(), head.to_lowercase(), body.to_string())
+}
+
+/// One export over gRPC: what the server answers.
+fn export(port: u16) -> Result<(), tonic::Status> {
+    use opentelemetry_proto::tonic::collector::trace::v1::{trace_service_client::TraceServiceClient, ExportTraceServiceRequest};
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let mut client = TraceServiceClient::connect(format!("http://127.0.0.1:{port}")).await.expect("the gRPC port is open");
+        client.export(ExportTraceServiceRequest::default()).await.map(drop)
+    })
+}
+
+/// The file that holds an upgrade at one step (`MAGPIE_UPGRADE_HOLD`): the upgrade waits until `go`.
+struct Hold {
+    file: PathBuf,
+    env: String,
+}
+
+impl Hold {
+    fn at(work: &Path, step: u32) -> Hold {
+        let file = work.join(format!("hold-{step}"));
+        std::fs::write(&file, b"").unwrap();
+        Hold { env: format!("{step}:{}", file.display()), file }
+    }
+
+    fn env(&self) -> (&str, &str) {
+        ("MAGPIE_UPGRADE_HOLD", &self.env)
+    }
+
+    fn go(&self) {
+        std::fs::remove_file(&self.file).unwrap();
+    }
+}
+
+/// Point 1 of the last review: the port is open from the first moment of the upgrade, the log says what runs, health
+/// says how far it is, every request gets a 503 that a client understands, and then the same ports answer.
+#[test]
+fn the_ports_are_open_while_the_store_is_upgraded() {
+    if skipped("the_ports_are_open_while_the_store_is_upgraded") {
+        return;
+    }
+    let work = scratch("ports");
+    let want = spans_of("v14-tail-filter", &work);
+    let dir = work.join("store");
+    old_store("v14-tail-filter", &dir);
+    // Held before the copy is compared: the spans are written.
+    let hold = Hold::at(&work, 4);
+    let mut server = Waits::start(&work, "server", &["--dir", s(&dir), "--upgrade", "auto"], &[hold.env()]);
+    let (http, grpc) = (server.http, server.grpc);
+    let first = server.text().lines().find(|l| l.starts_with("magpie-server: the store")).unwrap().to_string();
+    assert!(first.contains("needs an upgrade") && first.contains("Its upgrade starts now (--upgrade auto)") && first.contains("GET /healthz says how far it is"), "{first}");
+    let end = Instant::now() + Duration::from_secs(60);
+    let line = loop {
+        let (status, head, body) = whole(http, &[], "GET", "/healthz", "");
+        assert!(status == 503 && head.contains("retry-after: 5"), "{head}{body}");
+        if body.contains("step 2 of 5") && body.contains("100%") {
+            break body;
+        }
+        assert!(Instant::now() < end, "health does not go on: {body}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(line, "the store is being upgraded, step 2 of 5 (copying the spans and scores), 100% of it done\n");
+    // A write (OTLP), a read and a write of the API, and the same over gRPC.
+    let (status, head, body) = whole(http, &[("content-type", "application/json")], "POST", "/v1/traces", "{\"resourceSpans\":[]}");
+    assert!(status == 503 && head.contains("retry-after: 5") && head.contains("content-type: application/json") && body.contains("\"message\":\"UPGRADE: the store is being upgraded, step 2 of 5"), "{head}{body}");
+    let (status, head, body) = whole(http, &[("content-type", "application/x-protobuf")], "POST", "/v1/traces", "");
+    assert!(status == 503 && head.contains("retry-after: 5") && head.contains("content-type: application/x-protobuf") && body.contains("UPGRADE: the store is being upgraded"), "{head}{body}");
+    for (path, body) in [("/v1/count", "{\"filter\":{}}"), ("/v1/scores", "[]")] {
+        let (status, head, body) = whole(http, &[("content-type", "application/json")], "POST", path, body);
+        let j: Value = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{path}: {e}: {body}"));
+        assert!(status == 503 && head.contains("retry-after: 5") && j["error"].as_str().unwrap().starts_with("UPGRADE: the store is being upgraded, step 2 of 5") && j["error"].as_str().unwrap().ends_with("send the request again later"), "{path}: {head}{body}");
+    }
+    let (status, head, body) = whole(http, &[("accept", "text/html,*/*")], "GET", "/", "");
+    assert!(status == 503 && head.contains("text/html") && body.contains("Magpie upgrades its store") && body.contains("http-equiv=\"refresh\""), "{head}{body}");
+    let refused = export(grpc).unwrap_err();
+    assert!(refused.code() == tonic::Code::Unavailable && refused.message().starts_with("UPGRADE: the store is being upgraded"), "{refused:?}");
+    hold.go();
+    server.until("the start message", |t| t.lines().any(|l| common::ports(l) == Some((http, grpc))));
+    assert_eq!(count(http, &[]), want);
+    assert_eq!(whole(http, &[], "GET", "/healthz", "").0, 200);
+    export(grpc).unwrap();
+    let log = server.stop();
+    assert!(log.contains("magpie-server: the store is upgraded to format version 15 in ") && log.contains("The old files are removed."), "{log}");
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// A stop (SIGTERM) in the middle of the upgrade: the server ends cleanly, the store is as it was, and the next start
+/// upgrades it. A stop by the system at a fixed time, three times, ends the upgrades that start by themselves: the
+/// server then stays up, says what to do, and goes on by itself when a person ran the command.
+#[test]
+fn a_stop_in_the_middle_of_the_upgrade_of_a_server() {
+    if skipped("a_stop_in_the_middle_of_the_upgrade_of_a_server") {
+        return;
+    }
+    let work = scratch("stop");
+    let want = spans_of("v14-clean", &work);
+    let dir = work.join("store");
+    old_store("v14-clean", &dir);
+    let before = files(&dir);
+    let args = ["--dir", s(&dir), "--upgrade", "auto"];
+    let hold = Hold::at(&work, 4);
+    let server = Waits::start(&work, "term", &args, &[hold.env()]);
+    server.signal("-TERM");
+    std::thread::sleep(Duration::from_millis(200));
+    hold.go();
+    let log = server.stop_is_heard();
+    assert!(log.contains("magpie-server: stopping: the upgrade ends first") && log.contains("the upgrade was stopped in step"), "{log}");
+    let count_file = ".magpie-upgrade-starts.json: new".to_string();
+    assert_eq!(changes(&before, &files(&dir)), vec![count_file.clone()], "a stopped upgrade left something");
+    // Two kills: with the stop, three starts that never ended.
+    for n in 0..2 {
+        let out = run(&work, "killed", &[&args[..], &["--no-ui", "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]].concat(), &[("MAGPIE_UPGRADE_ABORT_AT_STEP", "3")]);
+        assert_eq!(out.status.signal(), Some(SIGABRT), "kill {n}: {out:?}");
+    }
+    // Now no upgrade starts by itself; the server is up and says so.
+    let mut server = Waits::start(&work, "limit", &args, &[]);
+    server.until("the failure", |t| t.contains("the upgrade FAILED") && t.contains("goes on by itself."));
+    let log = server.text();
+    assert!(log.contains("was started 3 times and never came to its end") && log.contains(&format!("`magpie-server upgrade --dir {}`", dir.display())), "{log}");
+    let (status, _, body) = whole(server.http, &[], "GET", "/healthz", "");
+    assert_eq!((status, body.as_str()), (503, "the upgrade of the store failed: see the log of the server\n"));
+    let up = upgrade(&work, "by-hand", &["--dir", s(&dir)]);
+    assert!(up.ok(), "{up:?}");
+    server.until("the start message", |t| t.contains("(OTLP/gRPC"));
+    assert_eq!(count(server.http, &[]), want);
+    let log = server.stop();
+    assert!(log.contains("the store has format version 15 now: the server goes on with its start."), "{log}");
+    assert!(!dir.join(".magpie-upgrade-starts.json").exists());
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+impl Waits {
+    /// The server was asked to stop: it must end with exit code 0.
+    fn stop_is_heard(self) -> String {
+        let (status, log) = self.ended();
+        assert!(status.success(), "{status}: {log}");
+        log
+    }
+}
+
+/// An old copy of an earlier upgrade, or no room: the server does not start, and the line says what to do. The ports
+/// are not opened for an upgrade that cannot begin.
+#[test]
+fn an_upgrade_that_cannot_begin_stops_the_start() {
+    if skipped("an_upgrade_that_cannot_begin_stops_the_start") {
+        return;
+    }
+    let work = scratch("begin");
+    let dir = work.join("store");
+    old_store("v14-clean", &dir);
+    let before = files(&dir);
+    let out = run(&work, "room", &["--dir", s(&dir), "--upgrade", "auto", "--no-ui", "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0", "--min-free-mb", "900000000"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.first().starts_with("magpie-server: the server did not start:") && out.first().contains("NOT ENOUGH ROOM") && out.first().contains("Nothing was changed"), "{out:?}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new());
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// The commands that a text names: in backticks, or alone at the end of a line after two spaces.
+fn commands(text: &str) -> Vec<String> {
+    let quoted = text.split('`').skip(1).step_by(2).filter(|c| c.starts_with("magpie-server upgrade ")).map(String::from);
+    let alone = text.lines().filter_map(|l| Some(format!("magpie-server upgrade {}", l.split_once("  magpie-server upgrade ")?.1)));
+    quoted.chain(alone).collect()
+}
+
+/// Runs a command as a person does who copies it out of a message into a shell.
+fn paste(command: &str) -> Out {
+    let out = Command::new("sh").args(["-c", &command.replacen("magpie-server", BIN, 1)]).output().unwrap();
+    Out { status: out.status, stdout: String::from_utf8(out.stdout).unwrap(), stderr: String::from_utf8(out.stderr).unwrap() }
+}
+
+/// Point 3 of the last review: the default folder on macOS has a space ("Application Support"), and a command in a
+/// message is copied into a shell. Every command of the whole way is run as the message before it gives it.
+#[test]
+fn the_commands_of_the_messages_work_for_a_folder_with_a_space() {
+    if skipped("the_commands_of_the_messages_work_for_a_folder_with_a_space") {
+        return;
+    }
+    let work = scratch("space");
+    let has = |out: &str, flags: &str| -> String {
+        let all = commands(out);
+        let gap = if flags.is_empty() { "magpie-server upgrade --" } else { flags };
+        all.iter().find(|c| c.contains(gap) && (!flags.is_empty() || !["--check", "--undo", "--finalize"].iter().any(|f| c.contains(f)))).unwrap_or_else(|| panic!("no command {flags:?} in {out}")).clone()
+    };
+    for (n, name) in ["Application Support/it's magpie", "plain", "a $HOME;b"].iter().enumerate() {
+        let dir = work.join(format!("{n}")).join(name);
+        old_store("v14-clean", &dir);
+        let out = run(&work, "start", &["--dir", s(&dir), "--no-ui", "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"], &[]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let check = paste(&has(&out.stderr, "--check"));
+        assert!(check.ok() && check.json()["needed"] == true, "{check:?}");
+        let up = paste(&has(&check.stderr, ""));
+        assert!(up.ok() && up.json()["kind"] == "rebuild", "{up:?}");
+        let undo = paste(&has(&up.stderr, "--undo"));
+        assert!(undo.ok() && undo.json()["action"] == "undo", "{undo:?}");
+        let up = paste(&has(&out.stderr, ""));
+        let fin = paste(&has(&up.stderr, "--finalize"));
+        assert!(fin.ok() && fin.json()["freedBytes"].as_u64().unwrap() > 0, "{fin:?}");
+    }
+    // The same for a folder of tenants, from the line of the check.
+    let root = work.join("all my tenants");
+    old_store("v14-clean", &root.join("a"));
+    let check = upgrade(&work, "check", &["--check", "--tenants-dir", s(&root)]);
+    let up = paste(&has(&check.stderr, ""));
+    assert!(up.ok() && up.json()["tenants"][0]["tenant"] == "a", "{up:?}");
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// What a tenant answers: (status, the error text or the count).
+fn answer_of(port: u16, id: &str) -> (u16, String) {
+    let (status, text) = count_of(port, &tenant(id));
+    let j: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    (status, j["error"].as_str().map_or_else(|| j["count"].to_string(), String::from))
+}
+
+/// Asks a tenant until its upgrade has ended in some way, and gives that answer.
+fn until_upgraded(port: u16, id: &str) -> (u16, String) {
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        let (status, text) = answer_of(port, id);
+        if status == 200 || !text.contains("is being upgraded") {
+            return (status, text);
+        }
+        assert!(Instant::now() < end, "tenant {id}: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+const TENANTS: [&str; 4] = ["--auth", "trusted-header", "--upgrade", "auto"];
+
+/// Point 5 of the last review: a panic in the upgrade of one tenant is a failed upgrade of that tenant. It has its
+/// answer and its line, and the tenant after it in the line gets its turn. Before, both answered "is being upgraded"
+/// until a restart.
+#[test]
+fn a_panic_in_the_upgrade_of_a_tenant_is_a_failure_of_that_tenant() {
+    if skipped("a_panic_in_the_upgrade_of_a_tenant_is_a_failure_of_that_tenant") {
+        return;
+    }
+    let work = scratch("panic");
+    let want = spans_of("v14-tail-filter", &work);
+    let root = work.join("tenants");
+    old_store("v14-clean", &root.join("first"));
+    old_store("v14-tail-filter", &root.join("second"));
+    let before = files(&root.join("first"));
+    let hold = Hold::at(&work, 3);
+    let args = [&["--tenants-dir", s(&root)], &TENANTS[..]].concat();
+    let server = Waits::start(&work, "server", &args, &[hold.env(), ("MAGPIE_UPGRADE_PANIC_AT_STEP", "3")]);
+    assert_eq!(answer_of(server.http, "first").0, 503);
+    assert_eq!(answer_of(server.http, "second").0, 503);
+    hold.go();
+    assert_eq!(until_upgraded(server.http, "second"), (200, want.to_string()));
+    assert_eq!(answer_of(server.http, "first"), (503, "UPGRADE: the upgrade of the store of this tenant failed: see the log of the server".to_string()));
+    let log = server.stop();
+    assert!(log.contains("the upgrade of the store of tenant \"first\" FAILED: it stopped by a panic (above)"), "{log}");
+    // The next start upgrades it, and the files that the panic left are gone.
+    assert!(changes(&before, &files(&root.join("first"))).iter().all(|c| c.ends_with(": new")));
+    let server = Waits::start(&work, "again", &args, &[]);
+    assert_eq!(until_upgraded(server.http, "first").0, 200);
+    server.stop();
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// Point 6 of the last review: a delete of the write log that the upgrade does not run (the meaning of a query
+/// changes) is somebody's delete: the log says it, for one store and for a tenant.
+#[test]
+fn a_delete_that_an_upgrade_by_itself_did_not_run_is_in_the_log() {
+    if skipped("a_delete_that_an_upgrade_by_itself_did_not_run_is_in_the_log") {
+        return;
+    }
+    let work = scratch("deletes");
+    let root = work.join("tenants");
+    old_store("v14-tail-filter", &root.join("acme"));
+    old_store("v14-tail-filter", &work.join("store"));
+    let change = ("MAGPIE_UPGRADE_QUERIES_CHANGE", "1");
+    let server = Waits::start(&work, "tenants", &[&["--tenants-dir", s(&root)], &TENANTS[..]].concat(), &[change]);
+    assert_eq!(until_upgraded(server.http, "acme").0, 200);
+    let log = server.stop();
+    assert!(log.contains("magpie-server: WARNING: 1 delete of the write log of the store of tenant \"acme\" was NOT run") && log.contains("Send it again."), "{log}");
+    let mut server = Waits::start(&work, "store", &["--dir", s(&work.join("store")), "--upgrade", "auto"], &[change]);
+    server.until("the start message", |t| t.contains("(OTLP/gRPC"));
+    let log = server.stop();
+    assert!(log.contains("magpie-server: WARNING: 1 delete of the write log of the store was NOT run"), "{log}");
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// Point 8 of the last review: with room for one open store, an upgrade does not take it: the other tenants answer.
+#[test]
+fn an_upgrade_never_takes_the_last_place_of_the_open_tenants() {
+    if skipped("an_upgrade_never_takes_the_last_place_of_the_open_tenants") {
+        return;
+    }
+    let work = scratch("places");
+    let want = spans_of("v14-clean", &work);
+    for max in ["1", "2"] {
+        let root = work.join(format!("tenants-{max}"));
+        old_store("v14-clean", &root.join("old"));
+        new_store(&root.join("one"));
+        new_store(&root.join("two"));
+        let hold = Hold::at(&work, 3);
+        let server = Waits::start(&work, "server", &[&["--tenants-dir", s(&root), "--max-open-tenants", max], &TENANTS[..]].concat(), &[hold.env()]);
+        assert_eq!(answer_of(server.http, "old"), (503, "UPGRADE: the store of this tenant is being upgraded: send the request again later".to_string()));
+        for _ in 0..2 {
+            assert_eq!(answer_of(server.http, "one"), (200, "3".to_string()), "--max-open-tenants {max}");
+            assert_eq!(answer_of(server.http, "two"), (200, "3".to_string()), "--max-open-tenants {max}");
+        }
+        hold.go();
+        assert_eq!(until_upgraded(server.http, "old"), (200, want.to_string()));
+        server.stop();
+    }
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// Point 2 of the last review: a kill right after the publish of an upgrade by itself leaves the old files. The next
+/// open of that tenant removes them, whatever `--upgrade` says: nobody runs a finalize for an upgrade that he did
+/// not start.
+#[test]
+fn the_old_files_of_a_killed_upgrade_of_a_tenant_go_at_its_next_open() {
+    if skipped("the_old_files_of_a_killed_upgrade_of_a_tenant_go_at_its_next_open") {
+        return;
+    }
+    let work = scratch("after-publish");
+    let want = spans_of("v14-clean", &work);
+    for auto in ["auto", "never"] {
+        let root = work.join(format!("tenants-{auto}"));
+        old_store("v14-clean", &root.join("acme"));
+        // 13: the rename of the record, the publish.
+        let server = Waits::start(&work, "killed", &[&["--tenants-dir", s(&root)], &TENANTS[..]].concat(), &[("MAGPIE_UPGRADE_ABORT_AT_STEP", "13")]);
+        let _ = std::panic::catch_unwind(|| answer_of(server.http, "acme"));
+        assert_eq!(server.ended().0.signal(), Some(SIGABRT));
+        let old = upgrade(&work, "check", &["--check", "--dir", s(&root.join("acme"))]).json();
+        assert!(old["needed"] == false && old["oldCopyBytes"].as_u64().unwrap() > 0, "{old}");
+        let server = Waits::start(&work, "again", &["--tenants-dir", s(&root), "--auth", "trusted-header", "--upgrade", auto], &[]);
+        assert_eq!(answer_of(server.http, "acme"), (200, want.to_string()));
+        server.stop();
+        let after = upgrade(&work, "check", &["--check", "--dir", s(&root.join("acme"))]).json();
+        assert_eq!(after["oldCopyBytes"], 0, "--upgrade {auto}: {after}");
+    }
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// Point 10 of the last review: after a finalize that stopped in the middle, what each command says is true: no undo
+/// is offered, and the finalize run again ends it.
+#[test]
+fn after_a_finalize_that_stopped_every_line_is_true() {
+    if skipped("after_a_finalize_that_stopped_every_line_is_true") {
+        return;
+    }
+    let work = scratch("half-finalize");
+    for step in ["1", "2"] {
+        let dir = work.join(format!("store-{step}"));
+        old_store("v14-clean", &dir);
+        assert!(upgrade(&work, "up", &["--dir", s(&dir)]).ok());
+        let out = run(&work, "kill", &["upgrade", "--finalize", "--dir", s(&dir)], &[("MAGPIE_UPGRADE_ABORT_AT_STEP", step)]);
+        assert_eq!(out.status.signal(), Some(SIGABRT), "{out:?}");
+        let check = upgrade(&work, "check", &["--check", "--dir", s(&dir)]);
+        assert!(check.ok() && !check.first().contains("--undo"), "step {step}: {check:?}");
+        if step == "1" {
+            assert!(check.json()["canUndo"] == false && check.first().contains("there is no undo any more"), "{check:?}");
+        }
+        let undo = upgrade(&work, "undo", &["--undo", "--dir", s(&dir)]);
+        assert!(!undo.ok() && !undo.stderr.contains("to go back, run"), "step {step}: {undo:?}");
+        let fin = upgrade(&work, "fin", &["--finalize", "--dir", s(&dir)]);
+        assert!(fin.ok(), "step {step}: {fin:?}");
+        let check = upgrade(&work, "check", &["--check", "--dir", s(&dir)]).json();
+        assert_eq!(check["oldCopyBytes"], 0);
+    }
+    std::fs::remove_dir_all(&work).unwrap();
+}

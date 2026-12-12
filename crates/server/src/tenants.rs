@@ -471,7 +471,7 @@ impl Tenants {
                 // A panic (a fault of the engine on this one store) is a failed upgrade of this tenant: the others in
                 // the line get their turn, and this one its answer.
                 let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::upgrading::run(&format!("the store of tenant {id:?}"), &dir, &opts, &progress)))
-                    .unwrap_or_else(|_| Err(magpiedb::Error::Io(std::io::Error::other("it stopped by a panic (above)"))));
+                    .map_or_else(|_| Err("it stopped by a panic (above)".to_string()), |done| done.map_err(|e| e.to_string()));
                 let mut up = upgrades.lock().unwrap_or_else(|e| e.into_inner());
                 match done {
                     Ok(_) => {}

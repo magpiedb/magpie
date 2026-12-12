@@ -915,10 +915,23 @@ async fn listen(http: SocketAddr, grpc: SocketAddr, demo: bool) -> std::io::Resu
     }
 }
 
-/// For the tests of a kill in the middle of an upgrade (`tests/upgrade.rs`), as MAGPIE_BACKUP_ABORT_AT_STEP.
+/// For the tests of `tests/upgrade.rs`, as MAGPIE_BACKUP_ABORT_AT_STEP: a kill after a step of an upgrade, a panic
+/// before one, a wait before one while a file is there ("3:/a/file"), and a step that changes what a query means.
 fn upgrade_tests() {
-    if let Some(n) = std::env::var("MAGPIE_UPGRADE_ABORT_AT_STEP").ok().and_then(|v| v.parse().ok()) {
-        magpiedb::testing::UPGRADE_ABORT_AT.store(n, std::sync::atomic::Ordering::Relaxed);
+    use std::sync::atomic::Ordering::Relaxed;
+    let get = |name: &str| std::env::var(name).ok();
+    let number = |name: &str| get(name).and_then(|v| v.parse().ok());
+    if let Some(n) = number("MAGPIE_UPGRADE_ABORT_AT_STEP") {
+        magpiedb::testing::UPGRADE_ABORT_AT.store(n, Relaxed);
+    }
+    if let Some(n) = number("MAGPIE_UPGRADE_PANIC_AT_STEP") {
+        magpiedb::testing::UPGRADE_PANIC_AT.store(n, Relaxed);
+    }
+    if let Some((n, file)) = get("MAGPIE_UPGRADE_HOLD").as_deref().and_then(|v| v.split_once(':')) {
+        *magpiedb::testing::UPGRADE_HOLD.lock().unwrap() = n.parse().ok().map(|n| (n, file.into()));
+    }
+    if number("MAGPIE_UPGRADE_QUERIES_CHANGE") == Some(1) {
+        magpiedb::testing::QUERIES_CHANGE_ALL.store(true, Relaxed);
     }
 }
 

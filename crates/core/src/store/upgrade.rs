@@ -260,6 +260,16 @@ impl Steps {
         if let Some(hook) = testing::UPGRADE_HOOK.with_borrow(|h| h.clone()) {
             hook(name);
         }
+        let hold = testing::UPGRADE_HOLD.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((_, file)) = hold.filter(|(n, _)| *n == self.n) {
+            while file.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        if self.n == testing::UPGRADE_PANIC_AT.load(Relaxed) {
+            testing::UPGRADE_PANIC_AT.store(0, Relaxed);
+            panic!("testing::UPGRADE_PANIC_AT: step {} ({name})", self.n);
+        }
         if testing::UPGRADE_FAIL_AT.get() == self.n {
             return Err(Error::Io(std::io::Error::other(format!("testing::UPGRADE_FAIL_AT: step {} ({name})", self.n))));
         }
