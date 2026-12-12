@@ -1,0 +1,18 @@
+# 2026-12-12T03:33:28Z cleanup of run ec2-20261211T2003-28eac2
+## instance i-0c21daf749694ed2c
+i-0c21daf749694ed2c	terminated	User initiated
+## volumes of the run (tag Project=magpie-test, attached to the instance)
+## network interfaces of the security group
+## security group sg-07ebff7ae45708d3b
+
+aws: [ERROR]: An error occurred (InvalidGroup.NotFound) when calling the DescribeSecurityGroups operation: The security group 'sg-07ebff7ae45708d3b' does not exist
+## instance profile magpie-test-ec2-20261211T2003-28eac2
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetInstanceProfile operation: Instance Profile magpie-test-ec2-20261211T2003-28eac2 cannot be found.
+## role magpie-test-ec2-20261211T2003-28eac2
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name magpie-test-ec2-20261211T2003-28eac2 cannot be found.
+## everything tagged Project=magpie-test that is not terminated
+## s3://magpie-s3-test-20261205-70dd16ae/deploy/ec2-20261211T2003-28eac2/ objects, versions, delete markers, unfinished uploads
+0	0
+0

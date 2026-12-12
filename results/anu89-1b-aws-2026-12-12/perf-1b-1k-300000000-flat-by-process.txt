@@ -1,0 +1,10 @@
+    38.60%  thrd-tantivy-in
+    17.80%  docstore-compre
+    12.67%  merge_thread_0 
+    11.13%  merge_thread_1 
+     7.95%  magpie-scale-5a
+     6.03%  magpie-writer  
+     5.55%  merge_thread_2 
+     0.28%  segment_updater
+     0.00%  merge_thread_4 
+     0.00%  merge_thread_3 

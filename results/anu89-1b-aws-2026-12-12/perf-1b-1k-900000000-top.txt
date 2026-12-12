@@ -1,0 +1,42 @@
+top - 02:38:47 up  6:34,  0 users,  load average: 10.42, 8.97, 8.76
+Threads:  35 total,   5 running,  30 sleeping,   0 stopped,   0 zombie
+%Cpu(s): 13.8 us,  0.4 sy,  0.0 ni, 85.7 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
+MiB Mem :  63129.5 total,   1608.5 free,   4432.2 used,  57088.7 buff/cache
+MiB Swap:      0.0 total,      0.0 free,      0.0 used.  58068.9 avail Mem 
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+  38951 root      20   0  663.9g   7.1g   3.2g R  93.8  11.5 306:07.83 merge_t+
+  38952 root      20   0  663.9g   7.1g   3.2g R  93.8  11.5 276:02.99 merge_t+
+  38953 root      20   0  663.9g   7.1g   3.2g R  93.8  11.5 211:04.87 merge_t+
+  38934 root      20   0  663.9g   7.1g   3.2g S  75.0  11.5 139:14.16 magpie-+
+  38979 root      20   0  663.9g   7.1g   3.2g R  31.2  11.5 136:40.83 magpie-+
+  38978 root      20   0  663.9g   7.1g   3.2g S  18.8  11.5 191:42.63 magpie-+
+  38935 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:10.61 magpie-+
+  38936 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38937 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38938 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38939 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38940 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38941 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38942 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38943 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 magpie-+
+  38944 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   2:35.75 segment+
+  38945 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5  69:00.08 merge_t+
+  38946 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5  55:42.49 merge_t+
+  38947 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5  18:29.78 merge_t+
+  38948 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   2:23.18 merge_t+
+  38950 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   8:59.59 segment+
+  38954 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5 115:14.09 merge_t+
+  38955 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5  27:21.81 merge_t+
+  38956 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   1:32.02 merge_t+
+  38957 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 merge_t+
+  38958 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 merge_t+
+ 212138 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+
+ 212140 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+
+ 212141 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+
+ 212142 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+
+ 212143 root      20   0  663.9g   7.1g   3.2g R   0.0  11.5   0:00.00 thrd-ta+
+ 212144 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+
+ 212145 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+
+ 212146 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+
+ 212147 root      20   0  663.9g   7.1g   3.2g S   0.0  11.5   0:00.00 thrd-ta+

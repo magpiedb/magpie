@@ -1,0 +1,6 @@
+2026-12-11T20:07:27Z t20m: start, 20000000 spans of 1000 B, 8 threads, 1755 GiB free, 952 min left
+2026-12-11T20:16:31Z t20m: done ok=true, 38562 spans/s, 15750534491 file bytes, 15751208960 allocated
+2026-12-11T20:16:31Z plan done
+2026-12-11T20:17:32Z 1b-1k: start, 1000000000 spans of 1000 B, 8 threads, 1754 GiB free, 941 min left
+2026-12-12T03:26:31Z 1b-1k: done ok=true, 39032 spans/s, 785854081290 file bytes, 785865703424 allocated
+2026-12-12T03:26:31Z plan done

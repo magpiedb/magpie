@@ -8836,3 +8836,63 @@ What the three sink tests of `tests/upgrade.rs` prove, on a store that stopped w
 - A store with no write log AND pieces (a spool file) has no rebuild test of its own.
 - Not built in this gate (moved to gate C with the command): the old copy in `Store::health` and the daily log line of the server. `Store::old_copy()` gives the bytes and the time.
 - macOS only. Node and Python: only the type of the new field `oldCopyBytesRemoved` of the purge answer was added; their suites pass (F135).
+
+## F-NEW-1. The 1 B load with the fix of F125 (ANU-89 step 1): the rate falls 10.5% (the line was 10%: LOSE), the commit p95 doubles (LOSE), and every trace-number lookup finds nothing
+
+**Status: MEASURED, 2026-12-12. One c6gd.8xlarge in us-east-1, one run, synthetic data (`magpie-scale`, spans of 1 KB); times are of that machine.** Raw files: `results/anu89-1b-aws-2026-12-12/` (sha256 in `SHA256SUMS`). The tenths and the win lines: `python3 -I results/anu89-1b-aws-2026-12-12/tenths1b.py results/anu89-1b-aws-2026-12-12/scale-1b-1k-5a5e3c15adc9.json results/scale-1b-2026-12-05/scale-1b-1k-4ac8f753dcdd.json` (= `tenths1b.json`).
+
+**The run.** Code `5a5e3c15adc9`: main `e7cb0e2e` (with the fix of F125, D463) plus the four lookup counts of `testing::COMMIT_TIMES` (`a1480fae`, test `crates/core/tests/lookup_counts.rs`, which fails when the hit count is not counted). The F106 flags: 1,000,000,000 spans of 1 KB, 8 indexing threads, heap 1,024 MB, a harness commit every 256 MB of text, `--durability none`, seed 1, 1,000,000 users, `--conc-secs 20`. `bench/ec2/scale-1b.sh` ran it on the machine with no laptop: the load from 20:17:32 UTC for 25,619.7 s, then the checks until 03:26:31 UTC; the machine packed its results into the bucket after each profile point and at the end, then shut itself down (`scale-1b-1b-1k-5a5e3c15adc9.notes`; `laptop-watch.log`). The upload path was tried first on a 20 M load on the same machine (`scale-1b-t20m-5a5e3c15adc9.notes`). Cleanup: `cleanup-proof.txt` (instance terminated, role, profile and security group gone, 0 objects in the run's prefix). Machine time about 7.4 h, about 9.1 USD at 1.2288 USD/h (`results/scale-1b-2026-12-05/prices.tsv`).
+
+**Every answer right.** The store held 1,000,000,000 spans and 86,524,311 traces, equal to the truth; all 17 checked queries were right in all 8 runs; the 8-thread mix (20 s) had 0 failures; the cold and the warm reopen counted the same spans and traces as the truth, as writer and read-only (`scale-run-5a5e3c15adc9.jsonl`).
+
+**The whole load.** 25,619.7 s (7.1 h), 39,032 spans/s (F106, older code `4ac8f753`: 51,237.0 s, 19,517 spans/s). 3,708 harness commits (two store commits each, F125). Store at the end: 785,854,081,290 file bytes, 754 span segments, 4,700 files. Peak RSS with the mapped files 13.0 GB (`time-1b-1k-5a5e3c15adc9.txt`).
+
+**By tenths** (spans/s: between the first watchdog samples, every 10 s, at or past each 100 M spans, the rule of F106's `spans_per_s_by_stage`; commit = the harness commit, by tenths of the 3,708 commits, nearest-rank p95; segments: after the last commit of the tenth):
+
+| tenth | spans/s | F106 spans/s | commit p50 ms | commit p95 ms | F106 p50 ms | F106 p95 ms | span segments | traces segments |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 41,117 | 41,274 | 1,365.2 | 1,826.3 | 1,371.4 | 1,919.2 | 115 | 18 |
+| 2 | 40,857 | 38,074 | 1,362.8 | 2,084.4 | 1,711.6 | 2,457.2 | 201 | 21 |
+| 3 | 40,429 | 32,172 | 1,405.6 | 2,361.4 | 2,286.5 | 3,424.9 | 299 | 22 |
+| 4 | 39,990 | 28,106 | 1,333.7 | 2,332.2 | 3,020.0 | 4,042.7 | 385 | 29 |
+| 5 | 39,786 | 23,876 | 1,385.1 | 2,403.3 | 3,989.2 | 5,066.8 | 457 | 26 |
+| 6 | 38,801 | 19,867 | 1,433.7 | 3,117.4 | 5,137.8 | 10,326.7 | 532 | 28 |
+| 7 | 38,289 | 16,404 | 1,439.9 | 3,469.0 | 6,325.3 | 12,777.8 | 597 | 22 |
+| 8 | 37,949 | 14,092 | 1,429.6 | 3,469.8 | 7,643.5 | 15,281.9 | 664 | 29 |
+| 9 | 37,344 | 12,390 | 1,509.4 | 3,798.2 | 8,748.2 | 17,796.0 | 730 | 21 |
+| 10 | 36,805 | 11,087 | 1,492.7 | 3,792.3 | 9,995.5 | 20,030.1 | 785 | 26 |
+
+**The win lines (ANU-89, 2026-12-12), as measured:**
+- Step 1, the rate of the last tenth at least 90% of the first: 36,805 / 41,117 = 89.5%. **LOSE** (F106: 26.9%).
+- Step 2, the commit p95 of the last tenth within 15% of the first: 3,792.3 / 1,826.3 = 2.08 times (+108%). **LOSE** (F106: 10.4 times). Not the profile minutes: 55 commits fall in the six minutes of `perf record`; without them the last tenth's p95 is 3,788.4 ms.
+
+**The trace-number lookups (for step 3).** `Writer::number` looked up 86,524,311 trace ids in the traces index during the load: every trace of the load, and 0 were found (100% found nothing: in this load a trace never comes back after its batch). That made 2,122,342,050 dictionary lookups (one per id and traces segment, 18 to 29 segments), 0 of them in a segment that has the id: 100% miss. Their time, mean per harness commit: 242 ms in tenth 1, 459 ms in tenth 10 (+90%), with fewer ids per commit at the end (median 23,341 to 20,431) and more lookups per id (median 446,808 to 541,757 dictionary lookups per commit).
+
+**What still grows** (mean per harness commit, both store commits, tenth 1 to tenth 10, `commit_parts`):
+
+| part | tenth 1 | tenth 10 | growth |
+|---|---|---|---|
+| the writer thread: writes applied (`apply`) | 1,299 ms | 1,445 ms | +146 ms |
+| of it, the trace-number lookups | 242 ms | 459 ms | +217 ms |
+| the writer thread: the commit, all of it | 3,636 ms | 4,335 ms | +699 ms |
+| of it, span `prepare_commit` (it waits for the segment updater, which runs the merge rule) | 937 ms | 1,162 ms | +225 ms |
+| span merge rule, all of it (40 calls; median of the folder read in it 13.3 to 174.5 ms) | 30 ms | 260 ms | +230 ms |
+| span reader reload | 11 ms | 153 ms | +142 ms |
+| summaries of the touched traces | 1,230 ms | 1,348 ms | +118 ms |
+
+The writer thread is the serial path: apply plus commit took 4.9 s of each 6.6 s between harness commits in tenth 1. Its growth (+0.85 s per harness commit) is about the size of the loss of the rate (100 M spans took 2,432 s in tenth 1 and 2,717 s in tenth 10: +0.77 s per harness commit). The folder reads stay at 34 per harness commit (the fix of F125), but each read lists a folder that grows (4,700 files at the end), so the rule still grows 8 times.
+
+**The slow commits.** In the last tenth the 19 commits at or over the p95 took 3,889 ms on average, the other 352 took 1,940 ms. Every part that reads the store was slower at the same time, with the same counts (means, slow minus the rest): summaries +877 ms, `apply` +717, after the commits (write log, caches) +501, span `prepare_commit` +413, traces `prepare_commit` +352, trace-number lookups +300, previews +232. They come in groups (gaps of 5 to 37 commits). **The cause is not measured**: no counter of disk reads or of running merges per commit. A guess to test, not a finding: big merges compete for the disk and the page cache (a 732 GB store, 64 GiB of memory).
+
+**The profiles** (`perf-1b-1k-<spans>-*.txt` at 30 M, 300 M and 900 M spans; 60 s at 499 Hz, 254K, 241K and 246K samples; 60 s with DWARF call graphs, 23K, 23K and 22K). Share of the samples by thread name (`flat-by-process`): indexing threads 35.8%, 38.6%, 33.5%; doc store compression 17.1%, 17.8%, 16.2%; merge threads together 33.8%, 29.4%, 36.3%; the harness 7.6%, 8.0%, 7.2%; `magpie-writer` 5.6%, 6.0%, 6.3%; `segment_updater` 0.12%, 0.28%, 0.59% (5 times). The functions that grow (`flat.txt`, % of all samples, 30 M / 300 M / 900 M): `tantivy::postings::merger::next_mapped_doc` 6.40 / 6.40 / 9.38 (merges of larger segments), `PositionReader::read` 1.22 / 1.27 / 1.52, `SegmentPostings::append_positions` 1.10 / 1.16 / 1.49, `Fst::get` 0.42 / 0.61 / 0.76 (the dictionary lookups above), crc32 0.35 / 0.33 / 0.60. In the call graphs `Writer::apply` holds 1.55%, 2.03% and 2.17% of the process. The machine was not full: about 8 of the 32 cores busy. The reports by thread id (`*-by-thread.txt`) are empty: `scale-perf.sh` asked perf for the sort key `tid`, which perf does not have (a thread is `pid`). Fixed; `bench/ec2/test-scale-perf.sh` now gives the fake perf the key rule of perf and fails on the old key (`scale-perf-sort-test-before.txt`) and passes (`scale-perf-sort-test-after.txt`). Run on macOS with the fake perf only, not with Linux perf.
+
+**What this proves.** On one c6gd.8xlarge with synthetic spans of 1 KB, the fix of F125 holds the load from 41,117 to 36,805 spans/s over 1 B spans (F106: 41,274 to 11,087), the median commit grows 9% (F106: 7.3 times), the load takes half the time of F106, and every answer is right. It misses the step 1 line by 0.5 points and the step 2 line by far. What still grows, in order of size: the commit on the writer thread (the merge rule, `prepare_commit`, the reader reload), the trace-number lookups that all miss, and the slow commits whose cause is not measured.
+
+**Plan to win (not built).**
+1. The merge rule reads no folder: a segment's files never change after it is written, so its byte count is kept by segment id, read once when the segment appears (and the committed segments by the opstamp of `meta.json`). Target: the rule flat (tenth 10 near tenth 1), and with it part of span `prepare_commit`. Test: `tests/commit_cost.rs` counts the folder reads.
+2. Step 3, the trace-number lookups: a filter per traces segment (prior art: Lucene's `BloomFilteringPostingsFormat` for id fields) that skips a segment that cannot hold the id. With every lookup a miss, about 1% (the false positives) would reach the dictionary. A new file per segment changes the file format: `SCHEMA_VERSION`, the door and the fixtures by a decision (D255). Target: 459 ms to under 30 ms per harness commit at 1 B.
+3. The reader reload: Tantivy 0.27 opens every segment reader again (`reader/mod.rs` `open_segment_readers`). Read first how newer Tantivy and other users handle it; options are fewer, larger span segments or reuse of the readers of unchanged segments.
+4. The slow commits (step 2): measure before a fix. Add per commit the bytes the process read from the disk (`/proc/self/io`), the major page faults and the merges running, then a 300 M load (about 2 h). Then the fix that fits the cause.
+5. Run the 1 B load again after 1 and 2: both lines measured again, no other change.
+
+**Limits.** One machine, one run (no spread), synthetic text, spans in time order with every trace whole in its batch (a real stream where traces come back would find some ids). F106 ran older code: the A/B of the fix alone is F125 (300 M). `--durability none` and a commit every 256 MB of text: a server that commits every 0.5 s is not measured. The profile minutes are not quiet (shown above to leave the p95 the same). The p95 of a tenth is the 19th slowest of 371 commits.

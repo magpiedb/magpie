@@ -1,0 +1,42 @@
+top - 22:20:17 up  2:15,  0 users,  load average: 6.20, 7.25, 7.91
+Threads:  35 total,   3 running,  32 sleeping,   0 stopped,   0 zombie
+%Cpu(s):  9.2 us,  0.0 sy,  0.0 ni, 90.8 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
+MiB Mem :  63129.5 total,   1706.3 free,   3669.2 used,  57754.0 buff/cache
+MiB Swap:      0.0 total,      0.0 free,      0.0 used.  58831.6 avail Mem 
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+  38951 root      20   0  224.6g   4.2g   1.0g R  99.9   6.8  96:15.28 merge_t+
+  38952 root      20   0  224.6g   4.2g   1.0g R  99.9   6.8  88:49.49 merge_t+
+  38978 root      20   0  224.6g   4.2g   1.0g R  99.9   6.8  60:10.13 magpie-+
+  38934 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8  46:47.68 magpie-+
+  38935 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:01.87 magpie-+
+  38936 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38937 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38938 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38939 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38940 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38941 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38942 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38943 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 magpie-+
+  38944 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:43.06 segment+
+  38945 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8  20:30.56 merge_t+
+  38946 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8  17:32.69 merge_t+
+  38947 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   7:40.81 merge_t+
+  38948 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   2:23.18 merge_t+
+  38950 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   1:14.58 segment+
+  38953 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8  64:18.61 merge_t+
+  38954 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8  24:50.19 merge_t+
+  38955 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   2:13.04 merge_t+
+  38956 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 merge_t+
+  38957 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 merge_t+
+  38958 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 merge_t+
+  38979 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8  45:17.49 magpie-+
+  94840 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94842 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94843 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94844 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94845 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94846 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94847 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94848 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+
+  94849 root      20   0  224.6g   4.2g   1.0g S   0.0   6.8   0:00.00 thrd-ta+

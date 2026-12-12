@@ -1,0 +1,23 @@
+	Command being timed: "/mnt/nvme/bin/magpie-scale-5a5e3c15adc9 run --spans 1000000000 --span-bytes 1000 --threads 8 --name 1b-1k --store /mnt/nvme/work/1b-1k --out /mnt/nvme/out/scale-1b-1k-5a5e3c15adc9.json --keep --max-rss-gb 40"
+	User time (seconds): 209883.67
+	System time (seconds): 6844.14
+	Percent of CPU this job got: 842%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 7:08:45
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 13286636
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 151544
+	Minor (reclaiming a frame) page faults: 37298195
+	Voluntary context switches: 827150347
+	Involuntary context switches: 406940
+	Swaps: 0
+	File system inputs: 58410019
+	File system outputs: 5604512936
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

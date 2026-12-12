@@ -1,0 +1,5 @@
+2026-12-11T20:07:27Z start: 20000000 spans as t20m, code 5a5e3c15adc9, perf at 2000000 8000000, shutdown at the end: 0
+2026-12-11T20:16:31Z step: exit 0 after 544 s
+2026-12-11T20:16:32Z perf watcher: exit 0
+packed 2026-12-11T20:16:34Z (light)
+2026-12-11T20:16:34Z pack at the end: ok1

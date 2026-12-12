@@ -1,0 +1,10 @@
+ok   the fake load runs as a child of the wrapper (pid 34510)
+ok   perf was called
+ok   perf got the PID of the load (34510), not of the wrapper (34508): got 34510 
+ok   the notes name the PID of the load
+ok   the watcher ended after the load
+ok   the report flat-by-thread is not empty (perf took its --sort keys)
+ok   the report flat is not empty (perf took its --sort keys)
+ok   the report dwarf-callers is not empty (perf took its --sort keys)
+ok   the report dwarf-by-thread is not empty (perf took its --sort keys)
+all checks passed

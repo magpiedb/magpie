@@ -1,0 +1,11 @@
+bench/ec2/test-scale-perf.sh: line 57: 34345 Terminated: 15          ( cd "$T/load" && exec bash "$T/bin/timewrap" "$T/bin/magpie-scale-0123456789ab" run )
+ok   the fake load runs as a child of the wrapper (pid 34348)
+ok   perf was called
+ok   perf got the PID of the load (34348), not of the wrapper (34345): got 34348 
+ok   the notes name the PID of the load
+ok   the watcher ended after the load
+FAIL the report flat-by-thread is not empty (perf took its --sort keys)
+ok   the report flat is not empty (perf took its --sort keys)
+ok   the report dwarf-callers is not empty (perf took its --sort keys)
+FAIL the report dwarf-by-thread is not empty (perf took its --sort keys)
+2 check(s) failed

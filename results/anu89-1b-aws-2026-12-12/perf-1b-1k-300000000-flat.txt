@@ -1,0 +1,81 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 241K of event 'cycles'
+# Event count (approx.): 1063860165502
+#
+# Overhead  Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  ..............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+    14.57%  [.] ZSTD_RowFindBestMatch_noDict_5_4.constprop.0
+    11.36%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe
+     6.58%  [.] __GI___memcpy_simd
+     6.40%  [.] tantivy::postings::merger::next_mapped_doc
+     4.40%  [.] <tantivy_fst::raw::registry::Registry>::entry
+     3.02%  [.] <magpiedb::tokenizer::WordTokenStream as tantivy_tokenizer_api::TokenStream>::advance
+     2.43%  [.] _int_malloc
+     1.86%  [.] _int_free
+     1.73%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe::{closure#0}
+     1.69%  [.] <tantivy_fst::inner_map::Stream as tantivy_fst::stream::Streamer>::next
+     1.56%  [.] ZSTD_compressBlock_fast_noDict_5_1
+     1.53%  [.] malloc
+     1.33%  [.] cfree@GLIBC_2.17
+     1.29%  [.] ZSTD_compressBlock_lazy2_row
+     1.27%  [.] <tantivy::positions::reader::PositionReader>::read
+     1.16%  [.] <tantivy::postings::segment_postings::SegmentPostings as tantivy::postings::postings::Postings>::append_positions_with_offset
+     1.13%  [.] <tantivy::postings::serializer::PostingsSerializer>::write_doc
+     1.07%  [.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterStream<magpiedb::tokenizer::GlueStream<magpiedb::tokenizer::WordTokenStream>>> as tantivy_tokenizer_api::TokenStream>::advance
+     1.01%  [.] unlink_chunk.constprop.0
+     0.96%  [.] malloc_consolidate
+     0.94%  [.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>::write_doc
+     0.89%  [.] memcmp
+     0.86%  [.] tantivy_common::vint::read_u32_vint
+     0.71%  [.] <tantivy::index::inverted_index_plugin::InvertedIndexPlugin as tantivy::plugin::SegmentPlugin>::merge
+     0.63%  [.] ZSTD_encodeSequences
+     0.61%  [.] <tantivy_fst::raw::Fst<ownedbytes::OwnedBytes>>::get::<&[u8]>
+     0.61%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::index_text::{closure#0}
+     0.56%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder> as tantivy::postings::postings_writer::PostingsWriter>::subscribe
+     0.56%  [.] tantivy_stacker::fastcmp::fast_short_slice_compare
+     0.55%  [.] HUF_compress1X_usingCTable_internal.constprop.0
+     0.53%  [.] <tantivy_fst::raw::build::UnfinishedNodes>::pop_freeze
+     0.51%  [.] HIST_count_parallel_wksp
+     0.50%  [.] magpiedb::tokenizer::push_folded
+     0.49%  [.] <magpiedb::packed::PackedFile>::block
+     0.49%  [.] realloc
+     0.48%  [.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>::close_term
+     0.47%  [.] <tantivy::index::inverted_index_plugin::InvertedIndexPluginWriter>::index_document::<tantivy::schema::document::default_document::CompactDoc>
+     0.47%  [.] HUF_decompress4X1_usingDTable_internal_fast_c_loop
+     0.46%  [.] ZSTD_compressBlock_doubleFast
+     0.44%  [.] <tantivy_fst::raw::counting_writer::CountingWriter<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>> as core::io::write::Write>::write_all
+     0.41%  [.] __aarch64_ldadd8_relax
+     0.39%  [.] <tantivy::postings::compression::BlockDecoder as tantivy::postings::compression::VIntDecoder>::uncompress_vint_sorted
+     0.38%  [.] <tantivy::index::inverted_index_plugin::DeltaComputer>::compute_delta
+     0.37%  [.] <tantivy::schema::document::default_document::CompactDocValue as tantivy::schema::document::value::Value>::as_value
+     0.37%  [.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionRecorder> as tantivy::postings::postings_writer::PostingsWriter>::serialize
+     0.36%  [.] <tantivy::postings::recorder::TfAndPositionRecorder as tantivy::postings::recorder::Recorder>::serialize
+     0.36%  [.] <magpie_scale::gen::Gen>::words
+     0.36%  [.] <tantivy_stacker::shared_arena_hashmap::Iter as core::iter::traits::iterator::Iterator>::next
+     0.35%  [.] __aarch64_ldadd8_rel
+     0.35%  [.] memcpy@plt
+     0.34%  [.] <tantivy_columnar::dictionary::DictionaryBuilder>::get_or_allocate_id
+     0.33%  [.] crc32fast::specialized::aarch64::calculate_pmull
+     0.30%  [.] core::slice::sort::unstable::quicksort::quicksort::<(tantivy::schema::field::Field, tantivy::indexer::path_to_unordered_id::OrderedPathId, &[u8], tantivy_stacker::memory_arena::Addr), <[(tantivy::schema::field::Field, tantivy::indexer::path_to_unordered_id::OrderedPathId, &[u8], tantivy_stacker::memory_arena::Addr)]>::sort_unstable_by<tantivy::postings::postings_writer::serialize_postings::{closure#1}>::{closure#0}>
+     0.30%  [.] magpiedb::trace::preview
+     0.28%  [.] <alloc::vec::Vec<(tantivy::schema::field::Field, tantivy::schema::document::default_document::CompactDocValue)> as alloc::vec::spec_from_iter::SpecFromIter<(tantivy::schema::field::Field, tantivy::schema::document::default_document::CompactDocValue), tantivy::schema::document::default_document::FieldValueIterRef>>::from_iter
+     0.26%  [.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     0.25%  [.] HUF_buildCTable_wksp
+     0.24%  [.] <tantivy::positions::serializer::PositionSerializer<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>>::flush_block
+     0.23%  [.] <magpiedb::store::Writer>::apply
+     0.23%  [.] <alloc::raw_vec::RawVecInner>::finish_grow
+     0.22%  [.] <tantivy_fst::raw::build::Builder<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>>::compile
+     0.21%  [.] <tantivy_stacker::expull::ExpUnrolledLinkedListWriter>::extend_from_slice
+     0.21%  [.] <tantivy_fst::raw::build::Builder<&mut tantivy_common::writer::CountingWriter<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Box<dyn tantivy_common::writer::TerminatingWrite + core::marker::Send + core::marker::Sync>>>>>::compile_from
+     0.21%  [.] <tantivy_fst::raw::build::UnfinishedNodes>::add_suffix
+     0.20%  [.] <core::iter::adapters::flatten::FlatMap<core::iter::adapters::flatten::FlatMap<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<core::option::Option<tantivy_columnar::column::dictionary_encoded::BytesColumn>>>, core::option::Option<(usize, &tantivy_columnar::column::dictionary_encoded::BytesColumn)>, <tantivy_columnar::columnar::merge::merge_dict_column::RemappedTermOrdinalsValues>::boxed_iter_stacked::{closure#0}>, core::iter::adapters::map::Map<alloc::boxed::Box<dyn core::iter::traits::iterator::Iterator<Item = u64>>, <tantivy_columnar::columnar::merge::merge_dict_column::RemappedTermOrdinalsValues>::boxed_iter_stacked::{closure#1}::{closure#0}>, <tantivy_columnar::columnar::merge::merge_dict_column::RemappedTermOrdinalsValues>::boxed_iter_stacked::{closure#1}> as core::iter::traits::iterator::Iterator>::next
+
+
+#
+# (Tip: To change sampling frequency to 100 Hz: perf record -F 100)
+#

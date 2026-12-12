@@ -1,0 +1,6 @@
+2026-12-11T20:17:32Z start: 1000000000 spans as 1b-1k, code 5a5e3c15adc9, perf at 30000000 300000000 900000000, shutdown at the end: 1
+2026-12-12T03:26:31Z step: exit 0 after 25739 s
+2026-12-12T03:26:31Z perf watcher: exit 0
+packed 2026-12-12T03:26:33Z (light)
+2026-12-12T03:26:33Z pack at the end: ok
+2026-12-12T03:26:33Z shutdown now (the run is done; the shutdown packs once more)
