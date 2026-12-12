@@ -99,7 +99,7 @@ Then the server goes on by itself:
 magpie-server: the store is upgraded to format version 15 in 14 s: 809,982 spans and 0 scores were written again and checked against the old files, and 0 records of the write log were applied. The old files are removed.
 ```
 
-- **Your apps** get `503` with `Retry-After` (gRPC `UNAVAILABLE`). An OpenTelemetry SDK or Collector sends the same spans again, but only for a time: the SDKs give up after about a minute. For a longer upgrade put a Collector with a persistent queue in front.
+- **Your apps** get `503` with `Retry-After` (gRPC `UNAVAILABLE`). An OpenTelemetry SDK or Collector sends the same spans again, but only for a limited time (a Collector: 5 minutes by default). For a longer upgrade put a Collector in front, with a queue on its disk (`sending_queue.storage`) and no end of the retries (`retry_on_failure.max_elapsed_time: 0`).
 - **No old copy is kept**, so there is no undo. Make your own copy of the folder first.
 - **A stop in the middle** leaves the store as it was, and the next start begins the upgrade again. After 3 starts that never came to the end, the server does not begin it a fourth time: it stays up, answers `503`, and its log names the command to run by hand.
 - **After a failed upgrade** the server stays up and says so. Run the command next to it: the server sees when the store is upgraded, and goes on.

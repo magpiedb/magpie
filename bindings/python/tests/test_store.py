@@ -809,6 +809,35 @@ class StoreTest(unittest.TestCase):
         with Store.open(d, upgrade="never", **QUIET) as again:
             self.assertEqual(again.count({}), 1)
 
+    # An upgrade of another process moves the store to a new folder in its folder, in one step: the record `store.json`
+    # then names it. Made by hand here, because this package has no older format. A store that is open read-only says
+    # so in every read, also in the counts, and does not go on with the old numbers.
+    def test_upgrade_a_read_only_store_says_that_the_store_moved(self):
+        d = new_dir()
+        with Store.open(d, **QUIET) as s:
+            s.write([{"traceId": "t", "spanId": "a", "kind": "llm_call", "startedAt": 1000}])
+        r = Store.open(d, read_only=True, **QUIET)
+        self.assertEqual([r.span_count(), r.trace_count()], [1, 1])
+        gen = os.path.join(d, "gen-0000000002")
+        os.mkdir(gen)
+        for f in os.listdir(d):
+            if f == "store.json" or f.endswith(".lock") or f.startswith("gen-"):
+                continue
+            a = os.path.join(d, f)
+            (shutil.copytree if os.path.isdir(a) else shutil.copy)(a, os.path.join(gen, f))
+        with open(os.path.join(d, "store.json")) as f:
+            record = json.load(f)
+        with open(os.path.join(d, "new-record"), "w") as f:
+            json.dump({**record, "generation": 2}, f)
+        os.replace(os.path.join(d, "new-record"), os.path.join(d, "store.json"))
+        time.sleep(0.1)  # a read asks the record at most every 50 ms
+        for read in (r.span_count, r.trace_count, r.segment_count, lambda: r.count({})):
+            with self.assertRaisesRegex(MagpieError, "the store moved to another generation: open it again"):
+                read()
+        r.close()
+        with Store.open(d, read_only=True, **QUIET) as again:
+            self.assertEqual([again.span_count(), again.trace_count()], [1, 1])
+
     def test_why_traces_what_the_failed_runs_have_before_they_fail(self):
         # 12 runs that fail at the tool refund, all paid with a gift card; 12 good ones, paid with a visa card.
         rows = []
