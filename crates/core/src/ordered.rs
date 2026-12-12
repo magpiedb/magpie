@@ -209,6 +209,34 @@ mod tests {
         }
     }
 
+    /// The items themselves count too: a caller that is slow (the writer of a rebuild) does not fill the memory with
+    /// the results of threads that are fast. An item that is larger than the limit still passes, alone.
+    #[test]
+    fn items_that_wait_for_a_slow_caller_stay_under_the_limit() {
+        for (bytes, limit, most) in [(10u64, 30u64, 30u64), (50, 30, 50)] {
+            let (now, peak) = (AtomicU64::new(0), AtomicU64::new(0));
+            let mut n = 0u64;
+            let next = || -> Result<Option<(u64, u64)>, io::Error> {
+                n += 1;
+                Ok((n <= 60).then_some((n, bytes)))
+            };
+            let work = |i: u64, out: &Out<'_, u64>| {
+                peak.fetch_max(now.fetch_add(bytes, Relaxed) + bytes, Relaxed);
+                out.put(i);
+            };
+            let mut got = Vec::new();
+            ordered(6, limit, next, work, |i| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                now.fetch_sub(bytes, Relaxed);
+                got.push(i);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(got, (1..=60).collect::<Vec<u64>>());
+            assert!(peak.load(Relaxed) <= most, "{} bytes at once, limit {limit}, {bytes} per item", peak.load(Relaxed));
+        }
+    }
+
     /// An error of the reader comes after the results of every item before it; an error of the caller ends all, also
     /// when the others wait for room.
     #[test]
