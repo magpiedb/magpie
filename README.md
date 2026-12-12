@@ -9,7 +9,7 @@
 ## Features
 
 - **Search** prompts and replies by word, phrase, prefix or part of a word.
-- **Whole-trace queries**: conditions on different steps of the same run, for example "a tool failed and model X answered in a later step".
+- **Whole-trace queries**: conditions on different steps of the same run, for example "a tool failed, and model X answered in the same run". Steps in an order ("... in a **later** step") are not in 0.1.0: they come with the next release.
 - **Sums** of tokens, cost and scores per model, user or time range.
 - **OpenTelemetry in**: OTLP over HTTP (protobuf or JSON) and gRPC, with the GenAI semantic conventions mapped to spans.
 - **Private data masked before it is stored**: no file of the store holds the original text (`--mask`, off by default).

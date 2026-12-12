@@ -78,7 +78,7 @@ The lines "ignoring test ... is not included in the published package" (one for 
 
 Check:
 - <https://crates.io/crates/magpiedb> shows 0.1.0; <https://docs.rs/magpiedb/0.1.0> builds (some minutes).
-- In a new folder: `cargo new try-magpiedb && cd try-magpiedb && cargo add magpiedb@0.1.0`, put the example of `crates/core/README.md` in `src/main.rs`, `cargo run`. It prints `1 spans with the phrase, 0 traces with a failed tool call`.
+- In a new folder: `cargo new try-magpiedb && cd try-magpiedb && cargo add magpiedb@0.1.0`, put the example of `crates/core/README.md` in `src/main.rs`, `cargo run`. It prints `1 spans with the phrase, 1 traces with a failed tool call`.
 
 ## 3. The Python package `magpiedb`
 

@@ -45,11 +45,13 @@ A server, the Node package and the Python package refuse the store with the same
 
 There is no format change, so there is no upgrade step:
 
-1. Stop the server.
+1. Stop the server. Copy its folder first ([Backup](/operations/backup-import#backup)).
 2. Change the program (the binary, the image or the package).
 3. Start it on the same folder.
 
-The way back is the same: stop, put 0.1.0 back, start.
+The way back is the same: stop, put 0.1.0 back, start. 0.1.0 opens a store that the next release wrote.
+
+What is different in the answers: [`CHANGELOG.md`](https://github.com/magpiedb/magpie/blob/main/CHANGELOG.md), "If you upgrade from 0.1.0". The check behind this page: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md), F-R-1.
 
 ## Upgrade a store in place
 

@@ -1,0 +1,296 @@
+The result lines of the checks of 2026-12-12. New code: b49e940e, built for this check. Old: the published 0.1.0.
+"errorTextGotAnExample": a wrong request; the new error text is the old one plus an example (D403). "plainTextTakenNow": D404.
+
+## The stores of 0.1.0: segments after the merges
+node010 commit calls 48 | span segments 7 docs per segment [5511, 156, 143, 143, 131, 125, 14] with deletes 6 | trace segments 3 | bytes 3276918
+py010 commit calls 48 | span segments 7 docs per segment [5511, 156, 143, 143, 131, 125, 14] with deletes 6 | trace segments 3 | bytes 3201896
+srv010 commit calls 48 | span segments 6 docs per segment [5662, 143, 143, 131, 125, 14] with deletes 5 | trace segments 2 | bytes 3234523
+ten010/acme commit calls 12 | span segments 3 docs per segment [1369, 129, 14] with deletes 2 | trace segments 1 | bytes 877459
+ten010/beta commit calls 12 | span segments 2 docs per segment [1483, 14] with deletes 1 | trace segments 7 | bytes 915200
+ten010/gamma commit calls 12 | span segments 3 docs per segment [1369, 129, 14] with deletes 2 | trace segments 1 | bytes 877578
+kill-one span segments at the kill [1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0]
+kill-long span segments at the kill [6, 7, 4, 6, 9, 7, 6, 9]
+kill-pieces span segments at the kill [0, 0, 1, 1]
+
+## The server (a3_server.sh)
+17:15:30 ask srv010 plain exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+17:15:31 compare srv010 plain exit 0
+17:15:42 write more into srv010 plain exit 0
+17:15:44 ask more, live, plain exit 0
+17:15:45 ask more, after a reopen, plain exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "byCall": {}}
+17:15:46 compare live against reopened plain exit 0
+17:15:47 ask srv010 pieces exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+17:15:48 compare srv010 pieces exit 0
+17:15:59 write more into srv010 pieces exit 0
+17:16:00 ask more, live, pieces exit 0
+17:16:02 ask more, after a reopen, pieces exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36, "byCall": {}}
+17:16:02 compare live against reopened pieces exit 0
+17:16:03 ask tenant acme exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+17:16:03 compare tenant acme exit 0
+17:16:04 ask tenant beta exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+17:16:04 compare tenant beta exit 0
+17:16:05 ask tenant gamma exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36, "errorTextGotAnExample": 2, "byCall": {}}
+17:16:05 compare tenant gamma exit 0
+17:16:05 done
+
+## The read examples of v0.1.0, over the server
+{"questions": 243, "equal": 212, "onlyOrder": 0, "different": 0, "rows": 174, "empty": 97, "refused": 62, "errorTextGotAnExample": 29, "plainTextTakenNow": 2, "byCall": {}}
+
+## node (a3_libs.sh)
+17:29:41 new asks the store of 0.1.0 ({"durability":"os"}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:29:44 new asks the store of 0.1.0 ({"durability":"os","pieces":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:29:46 new asks the store of 0.1.0 ({"readOnly":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:29:51 crosswise srv010, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41640, "empty": 564, "refused": 10, "byCall": {}}
+17:29:53 crosswise ten010/acme, exit 0
+{"questions": 1756, "equal": 1756, "onlyOrder": 0, "different": 0, "rows": 18831, "empty": 584, "refused": 10, "byCall": {}}
+17:29:54 crosswise ex, exit 0
+{"questions": 243, "equal": 243, "onlyOrder": 0, "different": 0, "rows": 174, "empty": 98, "refused": 57, "byCall": {}}
+17:29:55 0.1.0 writes more, exit 0
+17:29:56 new writes more, exit 0
+17:30:00 both asked after a reopen
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+17:30:02 the way back: 0.1.0 asks the store of the new code, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+17:30:12 new makes a store with pieces, exit 0
+17:30:15 0.1.0 asks it, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:30:15 errors in the write answers: 0 by 0.1.0, 0 by the new code
+17:30:15 done
+
+## python (a3_libs.sh)
+17:36:03 new asks the store of 0.1.0 ({"durability":"os"}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:36:05 new asks the store of 0.1.0 ({"durability":"os","pieces":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:36:06 new asks the store of 0.1.0 ({"readOnly":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:36:09 crosswise srv010, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41640, "empty": 564, "refused": 10, "byCall": {}}
+17:36:11 crosswise ten010/acme, exit 0
+{"questions": 1756, "equal": 1756, "onlyOrder": 0, "different": 0, "rows": 18831, "empty": 584, "refused": 10, "byCall": {}}
+17:36:11 crosswise ex, exit 0
+{"questions": 243, "equal": 243, "onlyOrder": 0, "different": 0, "rows": 174, "empty": 98, "refused": 57, "byCall": {}}
+17:36:14 0.1.0 writes more, exit 0
+17:36:18 new writes more, exit 0
+17:36:21 both asked after a reopen
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+17:36:23 the way back: 0.1.0 asks the store of the new code, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+17:36:27 new makes a store with pieces, exit 0
+17:36:30 0.1.0 asks it, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:36:30 errors in the write answers: 0 by 0.1.0, 0 by the new code
+17:36:30 done
+
+## rust (a3_libs.sh)
+17:41:13 0.1.0 (rust) writes, exit 0
+17:41:14 0.1.0 (rust) answers, exit 0
+17:41:17 new asks the store of 0.1.0 ({"durability":"os"}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:41:20 new asks the store of 0.1.0 ({"durability":"os","pieces":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:41:21 new asks the store of 0.1.0 ({"readOnly":true}), exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:41:24 crosswise srv010, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 41640, "empty": 564, "refused": 10, "byCall": {}}
+17:41:25 crosswise ten010/acme, exit 0
+{"questions": 1756, "equal": 1756, "onlyOrder": 0, "different": 0, "rows": 18831, "empty": 584, "refused": 10, "byCall": {}}
+17:41:26 crosswise ex, exit 0
+{"questions": 243, "equal": 243, "onlyOrder": 0, "different": 0, "rows": 174, "refused": 58, "empty": 99, "byCall": {}}
+17:41:28 0.1.0 writes more, exit 0
+17:41:31 new writes more, exit 0
+17:41:33 both asked after a reopen
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+17:41:35 the way back: 0.1.0 asks the store of the new code, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 51544, "empty": 468, "refused": 11, "byCall": {}}
+17:41:45 new makes a store with pieces, exit 0
+17:41:47 0.1.0 asks it, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 43929, "empty": 516, "refused": 10, "byCall": {}}
+17:41:48 errors in the write answers: 0 by 0.1.0, 0 by the new code
+17:41:48 done
+
+## A bigger store (a9_big.sh)
+{"spansWritten":390180}
+17:21:02 0.1.0 writes, exit 0, 159 MB
+{"spanCount":375302,"traceCount":72092,"export":{"lines":375302,"hash":"45d652a1604fbaab9e9a087ca972c10c"},"exportScores":{"lines":1337,"hash":"ae29dca8b084c05156b97e629544d354"}}
+17:21:07 0.1.0 hash, exit 0
+17:21:17 0.1.0 answers     1750 questions, exit 0
+17:21:17 done
+17:21:38 server old asked, exit 0
+17:21:45 server new asked, exit 0
+17:21:56 server pieces asked, exit 0
+{"questions": 1750, "equal": 1748, "onlyOrder": 0, "different": 0, "rows": 222528, "empty": 432, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+{"questions": 1750, "equal": 1748, "onlyOrder": 0, "different": 0, "rows": 222528, "empty": 432, "refused": 42, "errorTextGotAnExample": 2, "byCall": {}}
+{"spanCount":375302,"traceCount":72092,"export":{"lines":375302,"hash":"45d652a1604fbaab9e9a087ca972c10c"},"exportScores":{"lines":1337,"hash":"ae29dca8b084c05156b97e629544d354"}}
+17:30:33 new node asks the big store, exit 0
+{"questions": 1750, "equal": 1750, "onlyOrder": 0, "different": 0, "rows": 232529, "empty": 490, "refused": 10, "byCall": {}}
+
+## 0.1.0 killed: one, opened by the new code, plain
+{"stores": 14, "badStores": 0, "writes": 1373, "spans": 8223, "scores": 149, "wordCounts": 2318, "noAnswerThere": 9, "noAnswer": 17, "deletes": 1}
+
+## 0.1.0 killed: one, opened by the new code, pieces
+{"stores": 14, "badStores": 0, "writes": 1373, "spans": 8223, "scores": 149, "wordCounts": 2318, "noAnswerThere": 9, "noAnswer": 17, "deletes": 1}
+
+## 0.1.0 killed: long, opened by the new code, plain
+{"stores": 8, "badStores": 0, "writes": 5231, "spans": 31669, "scores": 1276, "deletes": 53, "wordCounts": 1600, "noAnswerThere": 4, "noAnswer": 6}
+
+## 0.1.0 killed: long, opened by the new code, pieces
+{"stores": 8, "badStores": 0, "writes": 5231, "spans": 31669, "scores": 1276, "deletes": 53, "wordCounts": 1600, "noAnswerThere": 4, "noAnswer": 6}
+
+## 0.1.0 killed: pieces, opened by the new code, plain
+{"stores": 4, "badStores": 0, "writes": 427, "spans": 2551, "scores": 52, "wordCounts": 662, "noAnswerThere": 6, "noAnswer": 9}
+
+## 0.1.0 killed: pieces, opened by the new code, pieces
+{"stores": 4, "badStores": 0, "writes": 427, "spans": 2551, "scores": 52, "wordCounts": 662, "noAnswerThere": 6, "noAnswer": 9}
+
+## 0.1.0 killed: tenants, opened by the new code, plain
+{"stores": 5, "badStores": 0, "writes": 6126, "spans": 36967, "scores": 1528, "deletes": 96, "wordCounts": 2000, "noAnswer": 7, "noAnswerThere": 3}
+
+## 0.1.0 killed: tenants, opened by the new code, pieces
+{"stores": 5, "badStores": 0, "writes": 6126, "spans": 36967, "scores": 1528, "deletes": 96, "wordCounts": 2000, "noAnswer": 7, "noAnswerThere": 3}
+
+## The new server killed: one, opened by 0.1.0
+{"stores": 6, "badStores": 0, "writes": 12346, "spans": 74429, "scores": 3166, "deletes": 201, "wordCounts": 1200, "noAnswer": 8, "noAnswerThere": 3}
+
+## The new server killed: pieces, opened by 0.1.0
+{"stores": 4, "badStores": 0, "writes": 11254, "spans": 68081, "scores": 2913, "deletes": 199, "wordCounts": 800, "noAnswer": 3, "noAnswerThere": 2}
+
+## The new server killed: tenants, opened by 0.1.0
+{"stores": 2, "badStores": 0, "writes": 5000, "spans": 29828, "scores": 1304, "deletes": 85, "wordCounts": 800, "noAnswer": 4, "noAnswerThere": 2}
+
+## The way back (a6_back.sh)
+17:17:34 plain: the new code writes more, exit 0
+17:17:37 plain: 0.1.0 opens it and answers, exit 0
+17:17:38 plain: compared
+17:17:43 plain: the new code opens it again, exit 0
+17:17:44 plain: compared again
+17:17:55 pieces: the new code writes more, exit 0
+17:17:59 pieces: 0.1.0 opens it and answers, exit 0
+17:18:00 pieces: compared
+17:18:05 pieces: the new code opens it again, exit 0
+17:18:06 pieces: compared again
+
+## Two servers on one store
+second server refused, exit 1: magpie-server: cannot open store work-two: io: work-two: another writer has this store open (one store = one writer process)
+second server refused, exit 1: magpie-server: cannot open store work-two: io: work-two: another writer has this store open (one store = one writer process)
+{"format":"magpie-store","compat":14}0.1.0 on a record with generation: exit 1: magpie-server: cannot open store work-two: io: work-two/store.json: this build cannot read it (unknown field `generation`, expected `format` or `compat` at line 1 column 53): a sto
+no byte changed
+
+## Backups (a7_backup.sh)
+17:18:06 1. backup of a closed store of 0.1.0, exit 0
+17:18:06 1. the store did not change
+17:18:08 1-restored-new: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+17:18:10 1-restored-by-0.1.0: asked, exit 0
+{"questions": 1753, "equal": 1753, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+17:18:11 2. backup while 0.1.0 runs, exit 0
+17:18:13 2-restored-new: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+17:18:25 3. backup while the new server runs, exit 0
+17:18:28 3-restored-new: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 41845, "empty": 487, "refused": 36,
+17:18:30 4. backup of every tenant, exit 0
+17:18:32 4. acme asked, exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36,
+17:18:33 4. beta asked, exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36,
+17:18:35 4. gamma asked, exit 0
+{"questions": 1756, "equal": 1754, "onlyOrder": 0, "different": 0, "rows": 17442, "empty": 528, "refused": 36,
+17:18:46 5. backup of a killed store of 0.1.0, exit 1 (it must refuse: accepted writes are only in the log)
+17:18:46 6. killed after .002 s: no folder
+17:18:46 6. killed after .005 s: no folder
+17:18:47 6. killed after .01 s (1 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-own/by: io: work-bak-own/by: a backup into this folder did not finish (the file backup-unfinished 
+17:18:49 6. killed after .01 s (1 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-own/by: io: work-bak-own/by: the folder has files and no store.json: it is not a Magpie store of t
+17:18:51 6. killed after .02 s (0 files, mark: no, record: no): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":0}: magpie-server: store work-bak-own/by, 0 spans; no API keys; price table: 65 models (the table in the box); no mask policy. OTLP/
+17:18:52 6. killed after .02 s (0 files, mark: no, record: no): magpie-server 0.1.0 (store format 14, GenAI : STARTED: {"count":0}: magpie-server: store work-bak-own/by, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://12
+17:18:54 6. killed after .03 s (10 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-own/by: io: work-bak-own/by: a backup into this folder did not finish (the file backup-unfinished
+17:18:55 6. killed after .03 s (10 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-own/by: io: work-bak-own/by: the folder has files and no store.json: it is not a Magpie store of 
+17:18:57 6. killed after .05 s (13 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-own/by: io: work-bak-own/by: a backup into this folder did not finish (the file backup-unfinished
+17:18:58 6. killed after .05 s (13 files, mark: yes, record: no): magpie-server 0.1.0 (store format 14, GenAI : refused: magpie-server: cannot open store work-bak-own/by: io: work-bak-own/by: the folder has files and no store.json: it is not a Magpie store of 
+17:18:58 done
+
+## S3 on MinIO (a8_s3.sh)
+17:19:00 bucket, exit 0
+17:19:34 0.1.0 writes, exit 0
+17:19:36 0.1.0 answers, exit 0
+17:19:39 new-reader-of-a-0.1.0-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+17:19:42 new-writer-from-a-0.1.0-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 0, "rows": 35855, "empty": 506, "refused": 42,
+17:19:54 the new code writes more, exit 0
+17:19:59 back-0.1.0-reader-of-a-new-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 2, "rows": 41845, "empty": 487, "refused": 36,
+17:20:02 back-0.1.0-writer-from-a-new-bucket: asked, exit 0
+{"questions": 1753, "equal": 1751, "onlyOrder": 0, "different": 2, "rows": 41845, "empty": 487, "refused": 36,
+17:20:03 done
+
+## The limits that the package READMEs name, on the new Node package (claims.mjs)
+true  approx p50 is at most 1% off exact 352, sketch 352, 0.000%
+true  approx p90 is at most 1% off exact 49547, sketch 49766, 0.442%
+true  approx p95 is at most 1% off exact 89539, sketch 89777, 0.266%
+true  approx p99 is at most 1% off exact 144390, sketch 145087, 0.483%
+true  approx p99.9 is at most 1% off exact 161485, sketch 161957, 0.292%
+true  limit: default 50 (search, findTraces) 
+true  a span of 64 levels is taken 
+true  a span of 65 levels is refused invalid span: attributes is nested deeper than 64 levels (a list or an object inside another is one level) (trace "t1000001", span "s1000001")
+true  a filter has at most 32 levels the deepest one taken has 32 times "not" over the filter
+true  a second writer is refused io: /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-claims-mYh6m8/s: another writer has this store open (one store = one writer process)
+true  a read-only open next to the writer is fine 
+true  a sum above 2^53 is an error 9007199254741001 is larger than 2^53, so a JavaScript number cannot hold it exactly
+true  the cutoff goes down to a whole hour {"cutoff":1763985600000,"spansDropped":1,"tracesDropped":1,"tracesCut":0,"segmentsRemoved":0}
+true  no file holds the text that was masked (plain bytes; compressed blocks are read by the store below) 
+true  no search finds it 
+all true
+
+## The quick start in clean containers
+Node (node:22-slim): exit 0, 4 s: 1 t1 2 
+Node-old (node:18-slim): exit 0, 3 s: 1 t1 2 
+Node-Alpine (node:22-alpine): exit 0, 2 s: }  Node.js v22.23.5 
+Python (python:3.12-slim): exit 0, 6 s: [notice] A new release of pip is available: 25.0.1 -> 26.3.1 [notice] To update, run: python3 -m pip install --upgrade pip 1 t1 2 
+Python39 (python:3.9-slim): exit 0, 6 s: [notice] A new release of pip is available: 23.0.1 -> 26.0.1 [notice] To update, run: python3 -m pip install --upgrade pip 1 t1 2 
+Python-Alpine (python:3.12-alpine): exit 0, 67 s:   File "/root/my-python-app/app.py", line 2, in <module>     from magpiedb import Store ModuleNotFoundError: No module named 'magpiedb' 
+
+## The Rust door
+17:47:23 rust:1.89-slim exit 0 89 s: rustc 1.89.0 (29483883e 2025-08-04) 1 span with the phrase; failed tool calls in 1 trace: trace-1 rc 0 name = "ordered-float" version = "5.4.0" 
+17:49:43 rust:1-slim exit 0 68 s: rustc 1.100.1 (20ddd0171 2026-11-25) 1 span with the phrase; failed tool calls in 1 trace: trace-1 rc 0 name = "ordered-float" version = "5.5.1" 
+17:52:02 rust:1.88-slim exit 0 60 s: For more information about this error, try `rustc --explain E0658`. error: could not compile `magpiedb` (lib) due to 4 previous errors rc 0 name = "ordered-float" version = "5.4.0" 
+
+## The builds and the repo test
+17:15:19 new-server exit 0
+17:22:01 rs-new exit 0
+17:29:39 node-new exit 0
+17:36:00 py-new exit 0
+17:41:05 rs-010 exit 0
+17:44:30 test-fixture exit 101
+17:44:30 crate-example exit 0
+
+## The repo test again: the first run (exit 101) stopped at a fault of the test itself, a page question with one page; the question was asked to 0.1.0 again with a smaller page
+test a_killed_store_of_0_1_0_gives_its_answers ... ok
+test a_store_of_0_1_0_takes_new_writes_a_purge_and_a_backup ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+exit 0
+test make_the_fixtures ... ignored
+test damaged_child ... ok
+test fixtures_are_not_changed ... ok
+test fixtures_are_what_their_seed_makes ... ok
+test every_open_refuses_the_newer_fixture_and_changes_no_byte ... ok
+test a_later_build_keeps_the_release_fixtures ... ok
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.18s
+exit 0
+
+## Planted bugs: the repo test must fail on each, and pass with none (plant.sh)
+not run
+
+## The new server on Linux (linux_new_user.sh)
+not run

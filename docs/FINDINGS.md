@@ -9464,3 +9464,49 @@ More limits, found by the review of a second model (it computed all 898 cells of
 - **SpurDB on `heavy`** used 3.1 to 3.3 of 4 CPUs. Its limits `SPURDB_MAX_IN_FLIGHT_BYTES` and `SPURDB_MAX_BUFFERED_BYTES` (10% of the memory) were not raised for these requests of 8.5 MB.
 - **Compression:** each at its default: SpurDB `zstd` with no level given, Magpie `zstd` level 9.
 - **The sender ran on the same machine,** on other CPUs. SpurDB's own test had a second machine.
+
+## F-R-1. A store of the published 0.1.0 opens in the new code with the same answers (ANU-139)
+
+**What ran (2026-12-12, one Mac, made-up data only).** Version 0.1.0 as users got it: the server of the GitHub release, `magpiedb@0.1.0` from npm, `magpiedb==0.1.0` from PyPI, the crate 0.1.0 from crates.io. The new code: `main` at `b49e940e`. Each door of 0.1.0 wrote 6,503 spans in 48 commits (5,785 spans in 1,115 runs stay after the upserts and deletes) (runs, tool calls, errors, sessions, scores, upserts, deletes by trace, user, session and filter, a mask policy, prices) and answered 1,753 questions (words, phrases, filters, pages, whole runs, sums, groups, sessions, scores, exports, wrong requests). Merges had happened: 48 commits were 6 or 7 span segments. Then the new code opened a copy and got the same questions. The scripts: `results/anu139/scripts/`. The summary: `results/anu139/summary.txt`.
+
+| check | result |
+|---|---|
+| The server, with and without `--pieces` | 1,751 of 1,753 answers equal; 2 have the longer error text of D403 |
+| Three tenants | 1,754 of 1,756 equal in each; 2 the same error text |
+| The read examples of `testdata/query-examples.json` of v0.1.0 | 212 of 243 equal; 29 the longer error text; 2 a plain text that 0.1.0 refused and the new code takes (D404) |
+| Node, Python, Rust | all 1,753 answers equal in each, with pieces off, with pieces on, and read-only; the same for stores that the server of 0.1.0 wrote |
+| A bigger store: 375,302 spans, 159 MB, written by 0.1.0 (npm) | 1,750 questions: all equal in Node, all but the 2 error texts over the server; the export has the same 375,302 lines (one hash) |
+| A store that the server of 0.1.0 made on Linux (arm64 container), opened by the new server on macOS | 1,751 of 1,753 equal; 2 the same error text |
+| More writes by the new code, against 0.1.0 with the same writes | equal with `--no-builtin-prices`. Without it new spans of a known model get a cost (D408) |
+| 31 stores whose 0.1.0 server was killed (SIGKILL) in a load, each opened with pieces off and on, then one more write and a reopen | every write that had its answer is there once: 13,157 writes, 79,410 spans, 3,005 scores, 150 deletes. No request is there in part |
+| The way back: 0.1.0 opens a store that the new code wrote (every door, pieces off and on; closed, or killed: 12 stores, 28,600 writes, 172,338 spans) | the same answers, no loss |
+| The way back of a store built again for another format (`generation` in `store.json`) | 0.1.0 refuses it and changes no byte |
+| Both versions on one store at one time, both orders | the second one is refused, exit 1 |
+| `magpie-server backup` of a store of 0.1.0: closed, and while 0.1.0 runs | the copy gives the same answers; the source did not change |
+| `backup` of a store of 0.1.0 that was killed | refused, exit 1, no folder left: open it once with a server first |
+| S3 (MinIO on the Mac): a bucket of 0.1.0 read and taken over by the new code, and the other way | the same answers |
+
+The checker can fail: with a missing span, a span there twice, and a deleted trace put back, `kill_check.py` ends with exit 1.
+
+**Other differences, each one planned.** The server's answers have five more fields (D407). New spans have `magpie.mapping` 4, not 3 (D390). `segmentsWithDeleted` of a delete answer can differ: it counts segments, and that depends on the merges. The first two are in `CHANGELOG.md`, "If you upgrade from 0.1.0".
+
+**Limits.** The kills are SIGKILL of the process, not a power cut. The load of the kill runs is small spans, at most 4,068 answered writes for each store. The new code ran on macOS arm64. Amazon S3 itself was not used. The biggest store has 375,302 spans: no store of some GB was tested. Retention with a full day of old data was not tested across the versions.
+
+## F-R-2. A new user on a clean machine (ANU-139)
+
+**What ran (2026-12-12).** The README and the quick start, word by word, with an empty home folder on the Mac and in clean Linux arm64 containers. The published version: 0.1.0. The Mac was busy (other builds), so a time is an upper line, not a benchmark.
+
+| door | clean machine | result |
+|---|---|---|
+| server, download | Mac | 5 s to a running server, the answers 2 s later |
+| server, download | Linux container | 3 s, then 2 s; `doctor`: 5 of 5 checks |
+| server, Docker image | Mac | works; the time of the first download was not measured |
+| Node | Mac; `node:22-slim`; `node:18-slim` | 16.4 s; 4 s; 3 s |
+| Python | Mac; `python:3.12-slim`; `python:3.9-slim` | 26 to 31 s; 6 s; 6 s |
+| Rust | containers with Rust 1.100.1 and 1.89.0 | 68 s and 89 s, the compile is in it. With 1.88.0 it does not compile (`File::try_lock` is new in 1.89): "Rust 1.89 or newer" is right |
+| Node and Python on Alpine | `node:22-alpine`, `python:3.12-alpine` | does not work: no prebuilt file for musl. The docs say it now |
+| 0.2.0: the install script, `demo`, `doctor` (the script got a local archive of the new binary) | Mac | 6 s in all, 22 sample runs, 5 of 5 checks |
+
+**Where a new user stopped, and what changed in the docs.** (1) The second terminal did not find `magpie-server`: the quick start says it and gives the path of the program. (2) The guide began with commands that 0.1.0 does not have: it says first which release they need. (3) The README sent a file that a user without the repo does not have: it downloads the script now. (4) Debian and Ubuntu without `python3-venv`: the command to install it is there. (5) Alpine and Windows: the page says at the top that there is no file for them.
+
+**Limits.** The install script of 0.2.0 reads the newest release on GitHub: it can only be tested from there after the publish (`docs/RELEASE.md` step 7). The new binary was not run on Linux. x64 machines were not tested. A slow network was not tested.
