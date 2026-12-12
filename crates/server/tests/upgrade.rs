@@ -1115,6 +1115,44 @@ fn after_a_finalize_that_stopped_every_line_is_true() {
     std::fs::remove_dir_all(&work).unwrap();
 }
 
+/// Point 10 again, with a finalize that FAILS (files that may not be removed): before the first file of the old copy is
+/// gone the line says so and the undo is still there; after it the line says that there is no undo any more.
+#[test]
+fn a_failed_finalize_says_what_is_left_of_the_old_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let name = "a_failed_finalize_says_what_is_left_of_the_old_copy";
+    if skipped(name) {
+        return;
+    }
+    let work = scratch("failed-finalize");
+    let mode = |dir: &Path, bits: u32| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(bits)).unwrap();
+    let probe = work.join("probe");
+    std::fs::create_dir(&probe).unwrap();
+    mode(&probe, 0o555);
+    if std::fs::write(probe.join("x"), "").is_ok() {
+        return eprintln!("SKIPPED {name}: this user may write everywhere (root)");
+    }
+    mode(&probe, 0o755);
+    // The folder that may not change, and if the old copy is whole after the try.
+    for (locked, whole) in [("", true), ("traces", false)] {
+        let dir = work.join(format!("store-{whole}"));
+        old_store("v14-clean", &dir);
+        assert!(upgrade(&work, "up", &["--dir", s(&dir)]).ok());
+        mode(&dir.join(locked), 0o555);
+        let fin = upgrade(&work, "fin", &["--finalize", "--dir", s(&dir)]);
+        mode(&dir.join(locked), 0o755);
+        assert!(fin.status.code() == Some(1) && fin.first().contains("NOT finalized"), "{fin:?}");
+        assert_eq!(fin.first().contains("Nothing of the old copy was removed"), whole, "{fin:?}");
+        assert_eq!(fin.first().contains("there is no undo any more"), !whole, "{fin:?}");
+        assert_eq!(upgrade(&work, "check", &["--check", "--dir", s(&dir)]).json()["canUndo"], whole);
+        // The cause is gone: the same command ends it.
+        let fin = upgrade(&work, "fin", &["--finalize", "--dir", s(&dir)]);
+        assert!(fin.ok(), "{fin:?}");
+        assert_eq!(upgrade(&work, "check", &["--check", "--dir", s(&dir)]).json()["oldCopyBytes"], 0);
+    }
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
 /// The user and the group of every file and folder of a store.
 fn owners(dir: &Path) -> BTreeMap<String, (u32, u32)> {
     use std::os::unix::fs::MetadataExt;
