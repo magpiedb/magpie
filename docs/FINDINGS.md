@@ -9004,7 +9004,7 @@ No backup was refused here, also on main: the longest time apart was 9.4 s, just
 
 ## F142. The list of the traces of one user (ANU-132): what it reads before and after, in counts
 
-**Status: COUNTED, 2026-12-12. Not timed yet: no wall time here, the machine had other work running.** The code of before (commit 32da972b, kept for the tests in `crates/core/src/query/list_reference.rs`) and the code of now ran in one build on the same stores. The stores: the benchmark data sets loaded with `magpie-bench ingest ... zstd9-b1048576`. The query is Q5: the traces of one user, newest first, limit 50. Each answer was equal to the code of before and to the truth of the data set. Raw files: `results/anu132-q5/counts.txt` and `counts-first-run.txt` (also for the users with the fewest, the middle and the most traces, and with pieces on: the counts of the Q5 user are the same but for one page). A CPU time is the lowest to the highest of four runs (two of each file, pieces off and on); the machine was busy in all of them.
+**Status: COUNTED, 2026-12-12; timed on 2026-12-13 in F153 (Q5 takes 0.52 to 0.72 of the time of before). No wall time here: the machine had other work running.** The code of before (commit 32da972b, kept for the tests in `crates/core/src/query/list_reference.rs`) and the code of now ran in one build on the same stores. The stores: the benchmark data sets loaded with `magpie-bench ingest ... zstd9-b1048576`. The query is Q5: the traces of one user, newest first, limit 50. Each answer was equal to the code of before and to the truth of the data set. Raw files: `results/anu132-q5/counts.txt` and `counts-first-run.txt` (also for the users with the fewest, the middle and the most traces, and with pieces on: the counts of the Q5 user are the same but for one page). A CPU time is the lowest to the highest of four runs (two of each file, pieces off and on); the machine was busy in all of them.
 
 | One call of Q5 | `find_traces` before | `find_traces` now | `find_trace_ids` (new) |
 |---|---:|---:|---:|
@@ -9689,3 +9689,38 @@ The 21 that are left are one thing: 30 runs (or 28 of them) against 2,000, with 
 **Limits.**
 - A weak difference (a word in 78 and 24 of 200 runs) is at the edge of the bar with or without a release, and a larger number of other things in the runs can take it under the bar. The answer does not say that.
 - One in a hundred true differences can be called "only together with a fact" by mistake, as the rule says (D584). `notes` gives the number of these, never their names.
+
+## F153. Today's main against the published 0.1.0: 31 of 52 query cells faster, 20 the same, one 0.4 microseconds slower; the load 1 to 4% slower
+
+**Status: MEASURED, timed, every answer checked, 2026-12-13, 00:54 to 01:18 IST, on the laptop (Apple M5, 10 cores, 24 GB, AC power).** The question (ANU-139, `docs/RELEASE-BAR.md` part C): what does a user of 0.1.0 see when they move to the code of today? Base: the tag `v0.1.0` (057a1bcc). New: main 213f4bfc, 7 days of work later. `pieces` off, the default. Files: `results/ab-main-2026-12-13/` (36 result files, `compare.txt`, `compare.py`, `ab.sh`, `ab.log`).
+
+**How.** As F107: one checkout and one target folder per side, both built before; `PIECES=0 FAIR_PREBUILT=1 bench/magpie/run.sh <set> zstd9-b1048576`; the same data files; 6 rounds, and the side that goes first changes in each round. Each step waited for no build and a 1-minute load under 3 (it was 1.9 to 2.9). A cell is the median over the rounds of the median of 7 warm runs. The rule, set before: the load and each query at most 1.05 times the base, and every answer right.
+
+| Data set | Load, new / base | Disk | Queries over 1.05 | Queries under 0.95 |
+|---|---|---|---|---|
+| `small` | 17.6 s / 17.2 s, 1.026 | 1.000 | 0 of 22 | 13 |
+| `heavy` | 52.1 s / 51.5 s, 1.012 | 1.000 | 0 of 22 | 16 |
+| `real-wildchat` | 14.4 s / 13.9 s, **1.042** | 1.000 | Q1: 5.3 us / 4.9 us, 1.08 | 2 |
+
+36 loads and 36 query runs, 0 wrong answers. What got faster, in ms (base, new):
+
+| Question | `small` | `heavy` | `real-wildchat` |
+|---|---|---|---|
+| Q5, the newest 50 traces of one user (ANU-132) | 0.63, 0.45 | 0.23, 0.12 | 0.71, 0.42 |
+| Q7, traces with a failed tool and a model | 0.69, 0.44 | 0.48, 0.26 | 0.070, 0.065 |
+| Q13, sessions of a time range with their first and last text | 1.03, 0.73 | 0.56, 0.49 | |
+| Q14, the percentiles of the time per model | 4.06, 3.21 | 0.35, 0.31 | |
+| Q15, an attribute, a tag and a word | 1.53, 1.02 | 0.50, 0.37 | |
+| Q17, pages of the list of all traces | 4.08, 2.98 | 1.68, 0.97 | |
+| Q18, the top 10 users by cost (ANU-53) | 4.00, 1.63 | 0.51, 0.26 | |
+| Q20, failed or expensive, and not of one model | 0.90, 0.53 | 0.55, 0.30 | |
+| Q23, 50 traces with previews | 1.00, 0.74 | 0.56, 0.33 | |
+
+This is also the time that F142 did not have: Q5 takes 0.72, 0.52 and 0.60 of the time of before.
+
+**What this says.**
+1. The rule passes for the load, the disk and 51 of 52 query cells. Q1 on `real-wildchat` is over it by its ratio. It is 0.4 microseconds, the rounds of the two sides overlap (4.6 to 5.2 and 4.7 to 6.5), and the same cell was 1.098 after 3 rounds and 0.996 after 6 in F107. Not proved to be noise.
+2. **The load is a small loss, not noise, on `real-wildchat`:** every round of the new side (14.3 to 14.5 s) is slower than every round of the base (13.7 to 14.0 s). On `small` and `heavy` the rounds overlap. Which commit costs it was not looked for. The plan to win the load is ANU-131 and then ANU-140; this run is repeated on the commit of the release.
+3. Q8 is the same as in 0.1.0. The slip of ANU-92 (F107) came before 0.1.0, so it is still there.
+
+**Limits.** One laptop, one night. The warm runs only: a first question after a start has its time in the files (`cold_ms`) and was not compared with a rule. `pieces` on, S3 and the live load were not part of it.

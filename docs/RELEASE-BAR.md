@@ -75,6 +75,6 @@ bench/ec2/fair.sh fetch out && bench/ec2/fair.sh down    # unpacked to $NOTES/ou
 node bench/fair-summary.mjs results m7gd.4xlarge-<date>; node bench/readme-check.mjs m7gd.4xlarge-<date>   # copy the rivals' files of 2026-12-05 next to the new ones first
 ```
 
-Cheaper, and first: the laptop A/B of F107 with `v0.1.0` as the base and the release commit as the new side (a quiet machine, AC power, about 2 hours): `results/ab-launch-2026-12-06/ab.sh` and `ab2.sh`. It says if the numbers can move at all. Pass: the load and each query at most 1.05 times the base.
+Cheaper, and first: the laptop A/B of F107 with `v0.1.0` as the base and the release commit as the new side (a quiet machine, AC power, about 2 hours): `results/ab-launch-2026-12-06/ab.sh` and `ab2.sh`. It says if the numbers can move at all. Pass: the load and each query at most 1.05 times the base. **Done once on 2026-12-13 for main 213f4bfc (F153, 24 minutes with `results/ab-main-2026-12-13/ab.sh`): it passes but for one cell of 5 microseconds; 31 of 52 query cells are more than 5% faster, and the load is 1 to 4% slower.** Do it again on the commit of the release: the load changes with ANU-131.
 
 Also open, and not a number of the README: ANU-92 (Q8 6.7% slower since `4ac8f75`).
