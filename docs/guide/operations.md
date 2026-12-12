@@ -30,7 +30,7 @@ mgp_34d3c9aba8b3859f...
 
 The last line is the key: `mgp_` and 64 hex characters (cut here). Copy it now, because it is printed only this once. `keys.jsonl` holds a SHA-256 of the key, not the key.
 
-From the next release, `keygen` can write the file itself, and prints only the key: `magpie-server keygen --rights read,write --keys-file keys.jsonl`.
+From the next release, `keygen` can write the file itself, and prints the key and how to use it: `magpie-server keygen --rights read,write --keys-file keys.jsonl`.
 
 Start the server with that file:
 
