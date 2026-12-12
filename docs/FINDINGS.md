@@ -9561,3 +9561,79 @@ CI runs release builds, so nobody saw it. Two things of the debug run are not th
 The output: `results/anu139/not-in-debug.txt`.
 
 **Limits.** One machine type (Linux arm64). Which other scorers of Tantivy check the rule was not listed. Nobody told the Tantivy project: that is a public step.
+
+## F-W-1. "Why?" (ANU-135): the planted differences on three data sets, a defect behind a release, and the failed runs of a real data set
+
+What is built: `Store::why_traces` (`POST /v1/traces/why`, MCP `why_traces`, Node `whyTraces`, Python `why_traces`), decisions D-W-1 to D-W-15 in `docs/PLAN.md`. This section has checked answers and counts. It has no time: the runs were on a busy Linux machine (Graviton4, 64 CPUs) with many questions side by side.
+
+The data sets. Each has a planted difference for each case, and the two groups are made by the plant, not by the text:
+
+| Set | What | Runs | Spans | Made by |
+|---|---|---|---|---|
+| `judge` | runs of real coding agents (`real-swe-smith`), long, some failed | 1,500 | 91,318 | `results/anu135/set1.py` (the cases of a second person) |
+| `wildchat` | short made runs with texts of `real-wildchat` | 3,200 | 53,842 | `results/anu135/set2.py` (the cases of the prototype) |
+| `swe` | the same with texts of `real-swe-smith` | 3,200 | 223,134 | `results/anu135/set2.py` |
+
+`results/anu135/cases.sh` asks all of them, `results/anu135/cases.jsonl` has each answer in kinds, fields and counts (no text). **35 questions, 50 facts shown, and for each of the 50 the slow reader (whole runs through `get_trace`, its own rule for words, no code of the engine) counts the same runs in both groups.**
+
+| Planted | Answer | Runs of A | Runs of B |
+|---|---|---|---|
+| `judge`: a word in outputs | the word, one fact | 275 of 750 | 77 of 750 |
+| a phrase (B has the same two words apart) | the phrase, one fact | 425 of 750 | 22 of 750 |
+| two steps in an order (B has them the other way round) | the order, one fact | 536 of 750 | 108 of 750 |
+| two words that only together separate the groups | both together, one fact | 316 of 750 | 32 of 750 |
+| a rare error word | one fact | 56 of 750 | 2 of 750 |
+| the same words from two tools, only one of them matters | the result of that tool, one fact | 354 of 750 | 37 of 750 |
+| A is only longer | no fact, and the note that A is longer | | |
+| a new release with a new prompt of 300 words, and a defect in 30% of its runs | 1. the prompt, as one fact of 300 words | 750 of 750 | 0 of 750 |
+| | 2. inside it: the word of the defect | 221 of 750 | 0 of 750 |
+| `wildchat` and `swe`: word, phrase, tool, order, pair, prompt, model, tokens, system text, a phrase of one model | each time the plant, one fact, the same counts on both sets | | |
+| an error in 160 of 1,600 runs | in the list of the errors: 160 and 0 | | |
+| each word in one arm of a pair, the pair in both | no fact, as there is none | | |
+| A is the longer kind of run | a word that only this kind has, then what goes with the length, and the note that it can be the length | | |
+
+The prototype that came before showed the prompt and not the defect. Its other fault was on the runs that really failed (`judge`, the labels of the data, 477 failed and 1,023 good). Now the answer has two lists:
+- **How they fail:** the name of the first step that failed (378 failed runs, 0 good ones), a word of the errors (330, 0), and inside it an error line of 6 words (245, 0).
+- **What came before the first failure:** four phrases of tool results and outputs, in 30 to 47 of the 477 failed runs and in 1 or 2 of the 1,023 good ones. So each covers 6% to 10% of the failed runs. No single thing is in most of them. The notes say that the failed runs are longer (71 steps against 44 in the middle), and that 1,235 differences are gone when only runs of the same user are compared: most of what the failed runs have is a thing of their users.
+
+`nothingElse` was false in all 35: the search for two things together takes only the 2,048 things that split the runs most evenly, and real text has more. It is true in the tests on small groups.
+
+**Found by reading these answers, each with a test that failed first:** a fact "inside" another one with as many runs (48 runs inside 47); several limits of one measure as several facts ("more than 10,000 tokens", "more than 20,000"); a word together with a lower limit of a measure whose higher limit was the fact above it. All three are one fact now (D-W-5).
+
+**The tests** (`crates/core/tests/why.rs`, 36; `crates/core/src/why`, 11; `crates/server/tests/why.rs`, 6; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. 34 planted bugs, 34 caught (`results/anu135/plant.py`, `results/anu135/planted-bugs.txt`). Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
+
+**Limits.**
+- The plants are clear ones (A has the thing 3.5 times as often as B, or more). How weak a difference can be and still be found was not measured for each kind. The bar is in D-W-6.
+- Words and phrases of up to three words. A longer text is found by its phrases.
+- A thing that is in very few runs can not pass the bar, and the answer can only say that for small groups. The least planted one was in 58 of 1,500 runs (`judge`, the rare word).
+- `by: "user"` is said only for the plain input of the first step and for JSON messages with the role `user`. OTLP messages that the server wrote as one text (`user: ...`) are left out (D-W-13).
+- After a sample, the counts of an order, a repeat, a total, an attribute and of what a user wrote stay those of the sample (`allRuns: false`).
+- The slow reader of the cases knows no Thai or Korean word rule, and no fact of these sets needed it.
+
+## F-W-2. "Why?" on groups made by chance: 0 of 720 random splits gave a story
+
+`examples/why --shuffles 40 --seed N`, six seeds on each of the three stores of F-W-1 (`results/anu135/shuffles.txt`). The groups have the sizes of the word case, and the members are random. **0 of 720 answers had a fact** (0 of 240 on each store). With 0 of 720, the true rate is below 0.5% (95% confidence, the rule of three), and the design bar is 5% (D-W-6). The core test makes 240 more on made-up data on each run (`random_groups_have_no_story`), and it fails when the bar is lower by 6 nats (a planted bug).
+
+**Limits.** Runs of one store that belong together (one user, one task sent many times) are not random to each other. The strata of D-W-6 (length, user, day, name) are the only guard for that, and another hidden group (a region, a customer tier in no field) can still make a true difference that is not the reason.
+
+## F-W-3. "Why?": what one question reads and holds
+
+Counts, not times, from `work` of the answers in `results/anu135/cases.jsonl`:
+
+| Set | Runs | Text of the runs | Text that is new (read into words) | Things tested | Memory counted |
+|---|---|---|---|---|---|
+| `wildchat` | 3,200 | 59 MB | 16 MB | 21,777 | 240 to 247 MB |
+| `judge` | 1,500 | 200 to 253 MB | 71 to 89 MB | 137,288 to 222,344 | 375 to 469 MB |
+| `swe` | 3,200 | 584 MB | 173 MB | 319,606 to 334,876 | 564 to 664 MB |
+
+Agents send the same history again in each step, so only 27% to 35% of the text has to be split into words. Only the spans of the two groups are read (`spansRead`). The bounds are in D-W-8: 2 GiB of text, 768 MiB of memory. The memory is what the call counts for itself (the words, the places, and the room of the sets), not the memory of the process.
+
+The words of the texts are met twice, whatever the number of threads: once to count, once to make the sets. The first build met them once more for each thread, and it read the example runs of a fact one after the other.
+
+**The time is OPEN**: no timed run was made on a quiet machine. The goal is about 1 s for 2 x 1,000 runs on this Mac. The command, with the store of `set1.py` (the first time of `ms` is the cold one):
+
+```sh
+pmset -g batt   # AC Power
+~/magpie-work-notes/slot.sh cargo build --release -p magpie-bench --example why
+target/release/examples/why --store <store> --groups <groups>/natural.tsv --max-runs 1000 --times 10 --no-text
+```
