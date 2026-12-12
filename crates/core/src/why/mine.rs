@@ -28,7 +28,7 @@ const REPEATS: [u32; 7] = [2, 3, 5, 10, 20, 50, 100];
 pub(super) const MOST_SETS: usize = 20_000;
 
 /// A thing that a run has.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum What {
     /// One to three words of a text. `natural`: with no raw form of an escape (`nrefund`).
     Words { field: u16, len: u8, words: [u64; 3], natural: bool },

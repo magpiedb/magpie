@@ -877,11 +877,17 @@ fn a_difference_next_to_a_release_is_shown() {
 /// A release in `rel` runs of A and of B, and words of their own next to it, each in exact numbers of runs of A and B.
 /// Gives the answer by ids: which of the words it shows, the facts that are neither the release nor a word (junk), and
 /// whether it says that there is nothing else.
-fn beside(tag: &str, mut runs: Runs, kind: &str, rel: (usize, usize), words: &[(usize, usize)], seed: u64) -> (Vec<bool>, Vec<String>, bool, WhyAnswer) {
+fn beside(tag: &str, runs: Runs, kind: &str, rel: (usize, usize), words: &[(usize, usize)], seed: u64) -> (Vec<bool>, Vec<String>, bool, WhyAnswer) {
+    let half = runs.0.len() / 2;
+    beside_of(half, tag, runs, kind, rel, words, seed)
+}
+
+/// `beside` with `size` runs in A and all others in B.
+fn beside_of(size: usize, tag: &str, mut runs: Runs, kind: &str, rel: (usize, usize), words: &[(usize, usize)], seed: u64) -> (Vec<bool>, Vec<String>, bool, WhyAnswer) {
     const NAMES: [&str; 3] = ["quorblax", "snagglewort", "zorbelin"];
     let n = runs.0.len();
     let mut r = Rng(seed);
-    let a = r.some(n, n / 2);
+    let a = r.some(n, size);
     let (in_a, in_b): (Vec<usize>, Vec<usize>) = (0..n).partition(|i| a[*i]);
     let mut pick = |x: usize, y: usize| -> Vec<usize> {
         let (p, q) = (r.some(in_a.len(), x), r.some(in_b.len(), y));
@@ -911,7 +917,8 @@ fn beside(tag: &str, mut runs: Runs, kind: &str, rel: (usize, usize), words: &[(
     let all = |f: &WhyFact| f.parts.iter().chain(&f.same_runs).cloned().collect::<Vec<_>>();
     let shown = NAMES[..words.len()].iter().map(|n| w.facts.iter().any(|f| all(f).iter().any(|p| p.text == *n))).collect();
     let known = |p: &WhyPart| NAMES.contains(&p.text.as_str()) || p.text == "v2" || p.text == "2.1" || p.words.is_some_and(|n| n as usize >= len - 5);
-    let junk = w.facts.iter().filter(|f| !all(f).iter().any(known)).map(|f| format!("{} ({}/{})", f.fact, f.a.with, f.b.with)).collect();
+    // Also a fact of two things, when one of them is only a part of the release.
+    let junk = w.facts.iter().filter(|f| !all(f).iter().any(known) || f.parts.iter().any(|p| f.parts.len() > 1 && !known(p))).map(|f| format!("{} ({}/{})", f.fact, f.a.with, f.b.with)).collect();
     (shown, junk, w.nothing_else, w)
 }
 
@@ -968,6 +975,48 @@ fn a_release_hides_none_of_three_differences() {
             assert!(shown == [true; 3] && junk.is_empty(), "{name} {kind}: {shown:?} {junk:?} {:?} {:?}", w.notes, w.not_looked_at);
         }
     }
+}
+
+/// A few runs with a new prompt against very many without it (a release that a few users have, the runs that failed
+/// today), and the other way round: the prompt is one fact with the name of its text, and the word next to it is shown.
+/// `WHY_SWEEP=<seed>`: more sizes and more prompts with this seed.
+#[test]
+fn groups_of_very_different_sizes() {
+    let sweep: Option<u64> = std::env::var("WHY_SWEEP").ok().and_then(|s| s.parse().ok());
+    let sizes: &[(usize, usize)] = match sweep {
+        None => &[(30, 2_000), (600, 60)],
+        Some(_) => &[(20, 500), (30, 2_000), (60, 600), (100, 2_000), (300, 1_700), (1_700, 300), (2_000, 100), (2_000, 30), (600, 60)],
+    };
+    let (mut asked, mut wrong) = (0, 0);
+    for &(a, b) in sizes {
+        // All runs of A, nearly all, and some of B too.
+        let rels = [(a, 0), (a - a / 15, 0), (a - a / 15, b / 20)];
+        for round in 0..if sweep.is_some() { 4 } else { 1 } {
+            let seed = 500 + round + sweep.unwrap_or(0) * 1_000;
+            for set in ["jobs", "chats"] {
+                let make = || if set == "jobs" { Runs::jobs(seed, a + b) } else { Runs::chats(seed, a + b) };
+                let word = [(a * 3 / 5, b / 20)];
+                let alone = beside_of(a, "sizes-none", make(), "none", (0, 0), &word, seed).0[0];
+                for kind in ["tag", "prompt120"] {
+                    for rel in &rels {
+                        let (shown, junk, nothing_else, w) = beside_of(a, "sizes", make(), kind, *rel, &word, seed);
+                        let release = w.facts.iter().any(|f| f.a.with as usize == rel.0 && f.b.with as usize == rel.1);
+                        asked += 1;
+                        if alone && !shown[0] || !junk.is_empty() || !release {
+                            wrong += 1;
+                            println!("WRONG {set} {a}/{b} {kind} {rel:?} {round}: word {alone} {}, release {release}, nothingElse {nothing_else}, others {junk:?} {:?} {:?}", shown[0], w.notes, w.not_looked_at);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Two words of this prompt are in one more run of A and two more of B. The count is the one of the whole text.
+    let w = beside_of(300, "sizes", Runs::jobs(1_503, 2_000), "prompt120", (280, 85), &[(180, 85)], 1_503).3;
+    assert_eq!((w.facts[0].a.with, w.facts[0].b.with), (280, 85), "{:?}", w.facts[0]);
+    println!("groups of very different sizes: {wrong} of {asked} wrong");
+    // In a wide run some words are too weak to be shown alone: then one is shown together with a word of the prompt.
+    assert!(wrong * 50 <= if sweep.is_some() { asked } else { 0 }, "{wrong} of {asked}");
 }
 
 /// Random groups where every run of A has a new prompt: the prompt is the one fact, and its words are no facts.
@@ -1073,7 +1122,7 @@ fn a_sign_inside_a_release_is_said() {
 /// The name of a fact is the whole new text, also when one word of it is in some more runs of A and is so the surer sign.
 #[test]
 fn a_new_prompt_is_named_by_its_text() {
-    for (name, mut runs) in both_sets(400) {
+    for ((name, mut runs), tag) in both_sets(400).into_iter().zip([false, true]).chain(both_sets(400).into_iter().zip([true, false])) {
         let mut r = Rng(34);
         let a = r.some(400, 200);
         let prompt = (0..120).map(|k| format!("relq{k:03}")).collect::<Vec<_>>().join(" ");
@@ -1083,6 +1132,8 @@ fn a_new_prompt_is_named_by_its_text() {
             seen[g] += 1;
             if seen[g] <= [180, 20][g] {
                 runs.put(&mut r, i, &prompt, false);
+                // With a tag too, the tag is the name, and the count is still the one of the release.
+                runs.0[i][0].tags.extend(tag.then(|| "v2".to_string()));
             } else if *a && seen[g] <= 188 {
                 runs.put(&mut r, i, "relq005", false);
             }
@@ -1090,7 +1141,8 @@ fn a_new_prompt_is_named_by_its_text() {
         let (x, y) = runs.split(&a);
         let w = Fixture::new("named", &runs).ids(&x, &y);
         assert_eq!((w.facts.len(), w.facts[0].a.with, w.facts[0].b.with), (1, 180, 20), "{name}: {:?}", w.facts);
-        assert!(w.facts[0].parts[0].words.is_some_and(|n| n >= 115), "{name}: {:?}", w.facts[0]);
+        let all = || w.facts[0].parts.iter().chain(&w.facts[0].same_runs);
+        assert!(all().any(|p| p.words.is_some_and(|n| n >= 115)) && tag == all().any(|p| p.text == "v2"), "{name}: {:?}", w.facts[0]);
     }
 }
 

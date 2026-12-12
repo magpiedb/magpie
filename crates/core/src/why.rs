@@ -34,7 +34,7 @@
 //! question at a time per process: the next one waits.
 
 use std::cell::Cell;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -1136,6 +1136,8 @@ struct Chosen {
     whats: Vec<What>,
     /// Every phrase of the fact as a key (with its field): also of the sets with nearly the same runs.
     phrases: HashSet<u64>,
+    /// Every word and phrase inside the text of the fact, in an example run (`parts`): more runs can have them.
+    parts: Option<HashSet<u64>>,
     inside: Option<usize>,
     folded: u64,
 }
@@ -1219,6 +1221,60 @@ impl Teller<'_, '_> {
         })
     }
 
+    /// The words and phrases inside the text of a fact: in its first run of A, the places that its phrases cover.
+    fn parts(&mut self, c: &Chosen) -> Result<HashSet<u64>> {
+        let mut out = HashSet::new();
+        let Some(run) = ones(&c.bits).find(|r| self.runs[*r].a && !c.phrases.is_empty() && !self.stop.now()) else { return Ok(out) };
+        let told = self.told(run)?;
+        for t in &told.texts {
+            let mut text = vec![false; t.words.len()];
+            let place = |at| t.at.partition_point(|x| x.0 < at);
+            mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
+                if self.is_in(&c.phrases, t.field, g) {
+                    text[place(at)..][..l as usize].fill(true);
+                }
+            });
+            mine::grams(&t.words, t.words.len(), &mut |l, g, at, _| {
+                if text[place(at)..][..l as usize].iter().all(|x| *x) {
+                    out.insert(self.key(t.field, g));
+                    out.extend(self.also(t.field).map(|f| self.key(f, g)));
+                }
+            });
+        }
+        Ok(out)
+    }
+
+    /// Is this thing a fact that was chosen, or a part of its text?
+    fn is_told(&mut self, w: &What, c: &mut Chosen) -> Result<bool> {
+        let What::Words { field, len, words, .. } = w else { return Ok(c.whats.iter().any(|x| x == w || x.same_measure(w))) };
+        if c.parts.is_none() {
+            c.parts = Some(self.parts(c)?);
+        }
+        Ok(c.parts.as_ref().is_some_and(|p| self.is_in(p, *field, mine::gram(&words[..*len as usize]))))
+    }
+
+    /// When a set is only two things together, and one of them is always a fact that was chosen, and the other one is in
+    /// `single` (a difference by itself): that fact.
+    fn alone(&mut self, s: &Set, single: &HashSet<&What>, chosen: &mut [Chosen]) -> Result<Option<usize>> {
+        let mut fact = None;
+        'pairs: for w in &s.whats {
+            let What::Both(x, y) = w else { return Ok(None) };
+            for (told, other) in [(x, y), (y, x)] {
+                if !single.contains(&**other) {
+                    continue;
+                }
+                for (i, c) in chosen.iter_mut().enumerate() {
+                    if self.is_told(told, c)? && !self.is_told(other, c)? {
+                        fact.get_or_insert(i);
+                        continue 'pairs;
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        Ok(fact)
+    }
+
     /// The facts to show, the surest first, and how many more there are.
     ///
     /// Each set of runs is taken in the order of its score, against each one that was taken before (`c`):
@@ -1235,6 +1291,10 @@ impl Teller<'_, '_> {
     ///   the text of `c` (`edge`).
     ///
     /// And the runs with any of the facts are asked together as one `c`: an error word of two kinds of failure.
+    ///
+    /// Two things together are no fact when one of them was chosen and the other one is a difference by itself.
+    ///
+    /// A set that would be taken waits for a purer one in nearly the same runs of A (`purer`), and is asked again after it.
     fn choose(&mut self, mut sets: Vec<Set>, limit: usize) -> Result<(Vec<Chosen>, u64)> {
         // One entry for each set of runs: words, values and steps were tested apart.
         let mut by: HashMap<Box<[u64]>, usize> = HashMap::new();
@@ -1260,12 +1320,13 @@ impl Teller<'_, '_> {
         one.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.whats[0].rank().cmp(&b.whats[0].rank())));
         let mut chosen: Vec<Chosen> = Vec::new();
         let mut asks = 0;
-        let mut looked = 0;
-        'sets: for s in &one {
-            if chosen.len() == LOOK {
-                break;
-            }
-            looked += 1;
+        let single: HashSet<&What> = one.iter().flat_map(|s| &s.whats).filter(|w| !matches!(w, What::Both(..))).collect();
+        let pure: Vec<f64> = one.iter().map(|s| self.bench.facts.exact(s.x, s.k, self.bench.a, self.bench.n)).collect();
+        let mut left: VecDeque<usize> = (0..one.len()).collect();
+        let mut waited = vec![false; one.len()];
+        'sets: while chosen.len() < LOOK {
+            let Some(at) = left.pop_front() else { break };
+            let s = &one[at];
             let mut inside: Option<usize> = None;
             for (i, c) in chosen.iter().enumerate() {
                 let both = overlap(&s.bits, &c.bits);
@@ -1273,18 +1334,18 @@ impl Teller<'_, '_> {
                 let same = both * 10 >= (s.k + c.k - both) * 9 || within && s.k * 10 > c.k * 9;
                 if same || s.whats.iter().all(|w| c.whats.iter().any(|x| w.same_measure(x))) {
                     let more: Vec<u64> = self.phrases(&s.whats).collect();
-                    let c = &mut chosen[i];
-                    c.phrases.extend(more);
-                    c.folded += s.whats.len() as u64;
-                    // A long text says more than one word of it that a few other runs have by chance.
-                    if same && s.whats.len() >= 10 * c.whats.len() && c.whats.iter().all(|w| matches!(w, What::Words { .. })) {
-                        (c.bits, c.k, c.x, c.whats) = (s.bits.clone(), s.k, s.x, s.whats.clone());
-                    }
+                    chosen[i].phrases.extend(more);
+                    chosen[i].folded += s.whats.len() as u64;
                     continue 'sets;
                 }
                 if within && inside.is_none_or(|j| c.k < chosen[j].k) {
                     inside = Some(i);
                 }
+            }
+            // A fact that was chosen together with a thing that is a difference by itself: that thing is asked alone.
+            if let Some(i) = self.alone(s, &single, &mut chosen)? {
+                chosen[i].folded += s.whats.len() as u64;
+                continue;
             }
             // The facts whose runs cannot tell: is it a part of their text?
             let mut ask = Vec::new();
@@ -1328,8 +1389,16 @@ impl Teller<'_, '_> {
                 }
                 continue 'sets;
             }
+            if !std::mem::replace(&mut waited[at], true) {
+                if let Some(first) = self.purer(&one, &pure, &left, at).and_then(|i| left.remove(i)) {
+                    waited[first] = true;
+                    left.push_front(at);
+                    left.push_front(first);
+                    continue;
+                }
+            }
             let phrases = self.phrases(&s.whats).collect();
-            chosen.push(Chosen { bits: s.bits.clone(), k: s.k, x: s.x, whats: s.whats.clone(), phrases, inside, folded: 0 });
+            chosen.push(Chosen { bits: s.bits.clone(), k: s.k, x: s.x, whats: s.whats.clone(), phrases, parts: None, inside, folded: 0 });
         }
         // What is shown: not more than a few inside one fact while other facts wait.
         let mut show: Vec<usize> = Vec::new();
@@ -1350,7 +1419,7 @@ impl Teller<'_, '_> {
             }
         }
         show.sort_unstable();
-        let more = (chosen.len() - show.len()) as u64 + if looked < one.len() { LOOK as u64 } else { 0 };
+        let more = (chosen.len() - show.len()) as u64 + if left.is_empty() { 0 } else { LOOK as u64 };
         let mut out: Vec<Chosen> = Vec::with_capacity(show.len());
         for (i, mut c) in chosen.into_iter().enumerate() {
             if show.contains(&i) {
@@ -1359,6 +1428,35 @@ impl Teller<'_, '_> {
             }
         }
         Ok((out, more))
+    }
+
+    /// The set that goes before the one that is to be taken (its place in `left`): nearly the same runs of A have it, and
+    /// it separates the groups better, when only the numbers of runs are asked. A score says less: in a small group with
+    /// few users, many sets reach one highest score, and a word of a new prompt that some runs of B have by chance would
+    /// be the fact in place of the prompt. A long text also goes before a word of it, or two, that one more run of A has.
+    fn purer(&self, one: &[Set], pure: &[f64], left: &VecDeque<usize>, at: usize) -> Option<usize> {
+        let s = &one[at];
+        let word = |w: &What| matches!(w, What::Words { .. });
+        // Is the first one a long text, and the other one only a word or two?
+        let text = |t: &Set, s: &Set| {
+            let words = |w: &What| word(w) || matches!(w, What::Both(x, y) if word(x) && word(y));
+            let many = 10 * s.whats.len();
+            t.whats.len() >= many && t.whats.iter().filter(|w| word(w)).count() >= many && s.whats.iter().all(words)
+        };
+        let near = |both: usize, t: &Set| both * 10 >= (s.x + t.x - both) * 9;
+        left.iter()
+            .enumerate()
+            .filter_map(|(place, &i)| {
+                let t = &one[i];
+                let long = text(t, s) && t.k - t.x <= s.k - s.x;
+                if !(long || pure[i] > pure[at] && !text(s, t)) || matches!(t.whats[0], What::Both(..)) || !near(s.x.min(t.x), t) {
+                    return None;
+                }
+                let both = s.bits.iter().zip(&t.bits).zip(self.bench.in_a.iter()).map(|((s, t), a)| (s & t & a).count_ones() as usize).sum();
+                near(both, t).then_some((place, long, pure[i]))
+            })
+            .max_by(|x, y| x.1.cmp(&y.1).then_with(|| x.2.total_cmp(&y.2)).then_with(|| y.0.cmp(&x.0)))
+            .map(|x| x.0)
     }
 
     /// What do the runs say about a set next to a fact (`c`: the runs that have it)? The runs with the fact are compared
