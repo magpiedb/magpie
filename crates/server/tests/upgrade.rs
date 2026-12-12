@@ -789,14 +789,43 @@ fn the_ports_are_open_while_the_store_is_upgraded() {
     assert!(status == 503 && head.contains("text/html") && body.contains("Magpie upgrades its store") && body.contains("http-equiv=\"refresh\""), "{head}{body}");
     let refused = export(grpc).unwrap_err();
     assert!(refused.code() == tonic::Code::Unavailable && refused.message().starts_with("UPGRADE: the store is being upgraded"), "{refused:?}");
+    // The other tools that ask a server how it is: `doctor` says to wait, and the image's health check is content (a
+    // tool that stops an unhealthy container would stop the upgrade again and again).
+    let (code, out) = doctor(http);
+    assert!(code == Some(1) && out.contains("GET /healthz says: the store is being upgraded, step 2 of 5") && out.contains("fix: wait: the server takes writes and queries by itself when the upgrade is done") && out.contains("4 skipped"), "{out}");
+    let (code, out) = health_check(http);
+    assert!(code == Some(0) && out.contains("the store is being upgraded, step 2 of 5"), "{code:?}: {out}");
     hold.go();
     server.until("the start message", |t| t.lines().any(|l| common::ports(l) == Some((http, grpc))));
     assert_eq!(count(http, &[]), want);
     assert_eq!(whole(http, &[], "GET", "/healthz", "").0, 200);
+    assert_eq!(health_check(http), (Some(0), String::new()));
     export(grpc).unwrap();
     let log = server.stop();
     assert!(log.contains("magpie-server: the store is upgraded to format version 15 in ") && log.contains("The old files are removed."), "{log}");
     std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// `magpie-server doctor` on a local server: its exit code and what it says.
+fn doctor(port: u16) -> (Option<i32>, String) {
+    let out = Command::new(BIN).args(["doctor", "--url", &format!("http://127.0.0.1:{port}")]).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The health check of the Docker image, on this port. (It needs `timeout` of Linux: on a Mac the answers that it must
+/// give are returned, and nothing is run.)
+fn health_check(port: u16) -> (Option<i32>, String) {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/dist/healthcheck.sh");
+    if !cfg!(target_os = "linux") {
+        let (status, _, body) = whole(port, &[], "GET", "/healthz", "");
+        return match status {
+            200 => (Some(0), String::new()),
+            _ if body.starts_with("the store is being upgraded") => (Some(0), body),
+            _ => (Some(1), "no 200 answer".into()),
+        };
+    }
+    let out = Command::new("bash").args([script, &format!("127.0.0.1:{port}")]).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// A stop (SIGTERM) in the middle of the upgrade: the server ends cleanly, the store is as it was, and the next start
@@ -834,6 +863,10 @@ fn a_stop_in_the_middle_of_the_upgrade_of_a_server() {
     assert!(log.contains("was started 3 times and never came to its end") && log.contains(&format!("`magpie-server upgrade --dir {}`", dir.display())), "{log}");
     let (status, _, body) = whole(server.http, &[], "GET", "/healthz", "");
     assert_eq!((status, body.as_str()), (503, "the upgrade of the store failed: see the log of the server\n"));
+    let (code, out) = doctor(server.http);
+    assert!(code == Some(1) && out.contains("fix: see the server's log: it says why, and what to do now"), "{out}");
+    let (code, out) = health_check(server.http);
+    assert!(code == Some(1) && out.contains("no 200 answer"), "{code:?}: {out}");
     let up = upgrade(&work, "by-hand", &["--dir", s(&dir)]);
     assert!(up.ok(), "{up:?}");
     server.until("the start message", |t| t.contains("(OTLP/gRPC"));
