@@ -1,0 +1,26 @@
+== steps, real-wildchat
+base     n=5 median  13.83 s  (13.68 to 13.91)  segments 7  peak 1065 MiB
+p1       n=5 median  13.75 s  (13.68 to 14.35)  segments 7  peak 1067 MiB
+p2       n=5 median  13.78 s  (13.65 to 13.83)  segments 7  peak 1064 MiB
+p3       n=6 median  13.75 s  (13.70 to 14.49)  segments 7  peak 1072 MiB
+p4       n=6 median  13.70 s  (13.68 to 14.73)  segments 7  peak 1074 MiB
+p5       n=6 median  13.70 s  (13.62 to 13.91)  segments 7  peak 1052 MiB
+p6       n=6 median  14.54 s  (14.46 to 14.59)  segments 7  peak 1081 MiB
+new      n=5 median  14.39 s  (14.32 to 14.43)  segments 7  peak 1081 MiB
+groups   n=5 median   5.20 s  (5.09 to 5.39)  segments 14  peak 2256 MiB
+== fix, real-wildchat
+p5       n=6 median  13.78 s  (13.56 to 13.99)  segments 7  peak 1063 MiB
+new      n=6 median  14.44 s  (14.32 to 16.30)  segments 7  peak 1080 MiB
+newside  n=6 median  14.01 s  (13.97 to 16.66)  segments 7  peak 1081 MiB
+groups   n=6 median   5.27 s  (5.20 to 5.72)  segments 14  peak 2280 MiB
+side     n=6 median   4.83 s  (4.73 to 4.96)  segments 14  peak 2269 MiB
+== fix, small
+p5       n=6 median  16.40 s  (16.23 to 18.29)  segments 3  peak 1108 MiB
+new      n=6 median  17.20 s  (16.73 to 19.04)  segments 3  peak 1120 MiB
+newside  n=6 median  17.44 s  (16.54 to 20.70)  segments 3  peak 1099 MiB
+groups   n=6 median   5.77 s  (5.71 to 6.14)  segments 17  peak 2064 MiB
+side     n=6 median   5.51 s  (5.38 to 5.59)  segments 17  peak 2112 MiB
+== live, small
+p5       n=5 median 103.09 s  (94.56 to 115.52)  segments 12  peak 1897 MiB  commit p50 109.1 ms, p95 145.3 ms
+new      n=5 median 104.06 s  (101.18 to 112.29)  segments 12  peak 1593 MiB  commit p50 114.2 ms, p95 164.3 ms
+newside  n=5 median 103.65 s  (101.05 to 105.16)  segments 12  peak 1649 MiB  commit p50 113.5 ms, p95 166.3 ms

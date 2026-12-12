@@ -9720,7 +9720,7 @@ This is also the time that F142 did not have: Q5 takes 0.72, 0.52 and 0.60 of th
 
 **What this says.**
 1. The rule passes for the load, the disk and 51 of 52 query cells. Q1 on `real-wildchat` is over it by its ratio. It is 0.4 microseconds, the rounds of the two sides overlap (4.6 to 5.2 and 4.7 to 6.5), and the same cell was 1.098 after 3 rounds and 0.996 after 6 in F107. Not proved to be noise.
-2. **The load is a small loss, not noise, on `real-wildchat`:** every round of the new side (14.3 to 14.5 s) is slower than every round of the base (13.7 to 14.0 s). On `small` and `heavy` the rounds overlap. Which commit costs it was not looked for. The plan to win the load is ANU-131 and then ANU-140; this run is repeated on the commit of the release.
+2. **The load is a small loss, not noise, on `real-wildchat`:** every round of the new side (14.3 to 14.5 s) is slower than every round of the base (13.7 to 14.0 s). On `small` and `heavy` the rounds overlap. Which commit costs it, and the fix: F157. The plan to win the load is ANU-131 and then ANU-140; this run is repeated on the commit of the release.
 3. Q8 is the same as in 0.1.0. The slip of ANU-92 (F107) came before 0.1.0, so it is still there.
 
 **Limits.** One laptop, one night. The warm runs only: a first question after a start has its time in the files (`cold_ms`) and was not compared with a rule. `pieces` on, S3 and the live load were not part of it.
@@ -9994,7 +9994,7 @@ A server that gets 100 MB/s and more has full groups waiting in its queue too. W
 - **Found on the way, and fixed:** the first version joined the segments of stores that never had a load, after every open (an older test failed); a second import of the same file took 3.9 GB in place of 2, because the delete of one span held 2.1 KB (D609); the longest log of a load needed 2.8 GB at the next open in place of 2 (D601, "The open after a hard stop").
 
 **Limits.**
-- One machine type, Linux. On macOS the speed and the memory of the process were not measured (the allocator gives memory back in another way there).
+- One machine type, Linux. On macOS: F157 (the speed, and the memory with the mapped files).
 - **A server does not load faster with this:** live writes over OTLP go the old way, with one indexing thread (D599). The numbers are of the library and of `magpie-server import`.
 - Not for a store with pieces, with fewer than 4 CPUs, or with less than about 1.2 GB for the load: as fast as before.
 - The store must be opened by a writer for the merges to run. A store that is loaded, closed and then only read keeps its many small segments.
@@ -10034,3 +10034,40 @@ The question: which group gives the speed, keeps the disk within +1% of today af
 - Memory under the allocator's count, for spans of other kinds (long texts, every word new, many attributes, texts of 120 MB, a worker that stands still, the open after a crash): `tests/load_memory.rs`, every kind under its limit of 1.5 GiB.
 
 **Limits.** One machine, one load per cell: differences under about 10% say nothing. The two middle settings with 1 GiB between commits are not limits that a user can set; they are numbers of the test hook. macOS was not measured.
+
+## F157. The slower load of F153 was one commit (ANU-136): the two indexes of a store ended their segments one after the other. Side by side, the laptop loads 2.9 to 3.0 times as fast as before with the groups
+
+**Status: MEASURED, timed, 2026-12-13, 01:20 to 02:27 IST, on the laptop of F153 (Apple M5, 10 cores, 24 GB, AC power); the answers were not checked in these loads (F153 and F155 check them for the same code but the last commit, and the test suites for all of it).** Files: `results/load-steps-2026-12-13/` (124 loads, `README.md` there). No write log, `pieces` off, the clock from open through close. The builds ran in turn, in another order each round.
+
+**Which commit.** F153 found the load of `real-wildchat` 4% slower than in 0.1.0 and did not look for the cause. The same load with six commits between 0.1.0 and main, median seconds of 5 or 6 rounds (the fastest to the slowest):
+
+| build | seconds |
+|---|---|
+| 0.1.0 | 13.83 (13.68 to 13.91) |
+| the five commits before ANU-136 | 13.75, 13.78, 13.75, 13.70, 13.70 |
+| `109cc8d9` (ANU-136, D549): both indexes end their segments before the first commit | **14.54** (14.46 to 14.59) |
+| main `213f4bfc` | 14.39 (14.32 to 14.43) |
+
+D549 wrote "the speed of the load: not measured". Before it, the small traces index ended and committed first, and the span index then ended its segments while nothing waited for it. After it, the span index started that work only when the traces index had ended.
+
+**The fix (D610):** the two end at the same time. Six rounds:
+
+| build | `real-wildchat` | `small` |
+|---|---|---|
+| the commit before ANU-136 | 13.78 (13.56 to 13.99) | 16.40 (16.23 to 18.29) |
+| main | 14.44 (14.32 to 16.30) | 17.20 (16.73 to 19.04) |
+| main with the fix | 14.01 (13.97 to 16.66) | 17.44 (16.54 to 20.70) |
+| the groups of F155 | 5.27 (5.20 to 5.72) | 5.77 (5.71 to 6.14) |
+| **the groups with the fix: the next release** | **4.83** (4.73 to 4.96) | **5.51** (5.38 to 5.59) |
+
+- **On this laptop a load takes 0.35 (`real-wildchat`) and 0.34 (`small`) of the time before**, 2.9 and 3.0 times as fast. That is the first measurement of the groups on macOS (F155 had none).
+- With the groups every round with the fix is faster than every round without it: 8% and 5%. A load in groups ends its last groups inside the commit, so the traces index no longer waits for them.
+- Without the groups the fix gives back about two thirds of the loss on `real-wildchat`. On `small` it shows no gain there: the rounds spread by 25%, so a small one would not be seen.
+- Peak memory with the mapped files, the highest round: 2.1 to 2.3 GiB with the groups, 1.1 GiB before. The fix does not change it.
+- The merges after a load are not in these seconds (F155). The disk right after the load is 2% to 3% larger for the same reason.
+
+**Small commits.** `magpie-bench live` of `small` (1.62 million upserts, a commit after every 2,000, so 812 commits), 5 rounds: 103.1 s before ANU-136 (94.6 to 115.5), 104.1 s on main (101.2 to 112.3), 103.7 s with the fix (101.0 to 105.2). No difference beyond the spread. The median commit took 109, 114 and 113 ms.
+
+**Found by the review of the groups, and fixed** (`crates/core/tests/bulk.rs`): a script that opens a store, loads, commits and closes within a second, again and again, left every group of every run on its own: 6, 12, 18, 24, 30, 36 span segments after 6 loads of 240 MB (64 CPUs), because the merges after a load start 1 second after it. Now a load that starts in a store with 32 span segments or more joins first what the loads before it left (D606). The test has 20 loads of 8 groups: 160 segments without the change, at most 48 with it.
+
+**Limits.** One laptop, one night; the last rounds of the six had some other work on the machine (the slow ends of the ranges). `heavy` was not part of it. The times on AWS in F155 are of the code without this fix and without the join of 32 segments; they were not measured again.

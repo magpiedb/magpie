@@ -1,0 +1,124 @@
+{"part": "steps", "build": "base", "data": "real-wildchat", "round": 1, "seconds": 13.682, "commits": 14, "segments": 7, "disk_bytes": 523532603, "peak_rss_bytes": 1097121792}
+{"part": "steps", "build": "base", "data": "real-wildchat", "round": 2, "seconds": 13.832, "commits": 14, "segments": 7, "disk_bytes": 523527310, "peak_rss_bytes": 1116438528}
+{"part": "steps", "build": "base", "data": "real-wildchat", "round": 3, "seconds": 13.906, "commits": 14, "segments": 7, "disk_bytes": 523524260, "peak_rss_bytes": 1101398016}
+{"part": "steps", "build": "base", "data": "real-wildchat", "round": 4, "seconds": 13.722, "commits": 14, "segments": 7, "disk_bytes": 523512047, "peak_rss_bytes": 1105264640}
+{"part": "steps", "build": "base", "data": "real-wildchat", "round": 5, "seconds": 13.861, "commits": 14, "segments": 7, "disk_bytes": 523524562, "peak_rss_bytes": 1098858496}
+{"part": "steps", "build": "groups", "data": "real-wildchat", "round": 1, "seconds": 5.095, "commits": 1, "segments": 14, "disk_bytes": 535441522, "peak_rss_bytes": 2295005184}
+{"part": "steps", "build": "groups", "data": "real-wildchat", "round": 2, "seconds": 5.134, "commits": 1, "segments": 14, "disk_bytes": 535447220, "peak_rss_bytes": 2304278528}
+{"part": "steps", "build": "groups", "data": "real-wildchat", "round": 3, "seconds": 5.382, "commits": 1, "segments": 14, "disk_bytes": 535440867, "peak_rss_bytes": 2365472768}
+{"part": "steps", "build": "groups", "data": "real-wildchat", "round": 4, "seconds": 5.391, "commits": 1, "segments": 14, "disk_bytes": 535462623, "peak_rss_bytes": 2329870336}
+{"part": "steps", "build": "groups", "data": "real-wildchat", "round": 5, "seconds": 5.201, "commits": 1, "segments": 14, "disk_bytes": 535450728, "peak_rss_bytes": 2295660544}
+{"part": "steps", "build": "new", "data": "real-wildchat", "round": 1, "seconds": 14.417, "commits": 14, "segments": 7, "disk_bytes": 523511494, "peak_rss_bytes": 1120288768}
+{"part": "steps", "build": "new", "data": "real-wildchat", "round": 2, "seconds": 14.373, "commits": 14, "segments": 7, "disk_bytes": 523521891, "peak_rss_bytes": 1081851904}
+{"part": "steps", "build": "new", "data": "real-wildchat", "round": 3, "seconds": 14.388, "commits": 14, "segments": 7, "disk_bytes": 523530629, "peak_rss_bytes": 1118683136}
+{"part": "steps", "build": "new", "data": "real-wildchat", "round": 4, "seconds": 14.432, "commits": 14, "segments": 7, "disk_bytes": 523533396, "peak_rss_bytes": 1079721984}
+{"part": "steps", "build": "new", "data": "real-wildchat", "round": 5, "seconds": 14.317, "commits": 14, "segments": 7, "disk_bytes": 523508066, "peak_rss_bytes": 1133199360}
+{"part": "steps", "build": "p1", "data": "real-wildchat", "round": 1, "seconds": 13.744, "commits": 14, "segments": 7, "disk_bytes": 523523511, "peak_rss_bytes": 1106886656}
+{"part": "steps", "build": "p1", "data": "real-wildchat", "round": 2, "seconds": 13.748, "commits": 14, "segments": 7, "disk_bytes": 523529929, "peak_rss_bytes": 1086685184}
+{"part": "steps", "build": "p1", "data": "real-wildchat", "round": 3, "seconds": 13.684, "commits": 14, "segments": 7, "disk_bytes": 523513974, "peak_rss_bytes": 1107755008}
+{"part": "steps", "build": "p1", "data": "real-wildchat", "round": 4, "seconds": 13.792, "commits": 14, "segments": 7, "disk_bytes": 523520177, "peak_rss_bytes": 1109098496}
+{"part": "steps", "build": "p1", "data": "real-wildchat", "round": 5, "seconds": 14.353, "commits": 14, "segments": 7, "disk_bytes": 523510901, "peak_rss_bytes": 1119338496}
+{"part": "steps", "build": "p2", "data": "real-wildchat", "round": 1, "seconds": 13.827, "commits": 14, "segments": 7, "disk_bytes": 523535820, "peak_rss_bytes": 1110392832}
+{"part": "steps", "build": "p2", "data": "real-wildchat", "round": 2, "seconds": 13.777, "commits": 14, "segments": 7, "disk_bytes": 523542354, "peak_rss_bytes": 1112555520}
+{"part": "steps", "build": "p2", "data": "real-wildchat", "round": 3, "seconds": 13.792, "commits": 14, "segments": 7, "disk_bytes": 523522788, "peak_rss_bytes": 1108148224}
+{"part": "steps", "build": "p2", "data": "real-wildchat", "round": 4, "seconds": 13.651, "commits": 14, "segments": 7, "disk_bytes": 523518515, "peak_rss_bytes": 1107738624}
+{"part": "steps", "build": "p2", "data": "real-wildchat", "round": 5, "seconds": 13.704, "commits": 14, "segments": 7, "disk_bytes": 523517656, "peak_rss_bytes": 1115226112}
+{"part": "steps", "build": "p3", "data": "real-wildchat", "round": 1, "seconds": 14.494, "commits": 14, "segments": 7, "disk_bytes": 523526196, "peak_rss_bytes": 1123745792}
+{"part": "steps", "build": "p3", "data": "real-wildchat", "round": 2, "seconds": 13.741, "commits": 14, "segments": 7, "disk_bytes": 523516370, "peak_rss_bytes": 1111916544}
+{"part": "steps", "build": "p3", "data": "real-wildchat", "round": 3, "seconds": 13.765, "commits": 14, "segments": 7, "disk_bytes": 523530510, "peak_rss_bytes": 1112637440}
+{"part": "steps", "build": "p3", "data": "real-wildchat", "round": 4, "seconds": 13.699, "commits": 14, "segments": 7, "disk_bytes": 523517792, "peak_rss_bytes": 1109049344}
+{"part": "steps", "build": "p3", "data": "real-wildchat", "round": 5, "seconds": 13.712, "commits": 14, "segments": 7, "disk_bytes": 523521079, "peak_rss_bytes": 1109409792}
+{"part": "steps", "build": "p3", "data": "real-wildchat", "round": 6, "seconds": 13.893, "commits": 14, "segments": 7, "disk_bytes": 523504102, "peak_rss_bytes": 1107607552}
+{"part": "steps", "build": "p4", "data": "real-wildchat", "round": 1, "seconds": 13.758, "commits": 14, "segments": 7, "disk_bytes": 523539801, "peak_rss_bytes": 1114718208}
+{"part": "steps", "build": "p4", "data": "real-wildchat", "round": 2, "seconds": 13.679, "commits": 14, "segments": 7, "disk_bytes": 523526856, "peak_rss_bytes": 1109475328}
+{"part": "steps", "build": "p4", "data": "real-wildchat", "round": 3, "seconds": 13.706, "commits": 14, "segments": 7, "disk_bytes": 523523298, "peak_rss_bytes": 1109377024}
+{"part": "steps", "build": "p4", "data": "real-wildchat", "round": 4, "seconds": 13.688, "commits": 14, "segments": 7, "disk_bytes": 523534405, "peak_rss_bytes": 1085390848}
+{"part": "steps", "build": "p4", "data": "real-wildchat", "round": 5, "seconds": 13.698, "commits": 14, "segments": 7, "disk_bytes": 523524084, "peak_rss_bytes": 1110032384}
+{"part": "steps", "build": "p4", "data": "real-wildchat", "round": 6, "seconds": 14.732, "commits": 14, "segments": 7, "disk_bytes": 523528916, "peak_rss_bytes": 1126498304}
+{"part": "steps", "build": "p5", "data": "real-wildchat", "round": 1, "seconds": 13.909, "commits": 14, "segments": 7, "disk_bytes": 523526072, "peak_rss_bytes": 1103036416}
+{"part": "steps", "build": "p5", "data": "real-wildchat", "round": 2, "seconds": 13.69, "commits": 14, "segments": 7, "disk_bytes": 523531085, "peak_rss_bytes": 1087717376}
+{"part": "steps", "build": "p5", "data": "real-wildchat", "round": 3, "seconds": 13.716, "commits": 14, "segments": 7, "disk_bytes": 523530926, "peak_rss_bytes": 1103298560}
+{"part": "steps", "build": "p5", "data": "real-wildchat", "round": 4, "seconds": 13.615, "commits": 14, "segments": 7, "disk_bytes": 523510880, "peak_rss_bytes": 1093206016}
+{"part": "steps", "build": "p5", "data": "real-wildchat", "round": 5, "seconds": 13.676, "commits": 14, "segments": 7, "disk_bytes": 523533199, "peak_rss_bytes": 1087373312}
+{"part": "steps", "build": "p5", "data": "real-wildchat", "round": 6, "seconds": 13.828, "commits": 14, "segments": 7, "disk_bytes": 523517698, "peak_rss_bytes": 1090060288}
+{"part": "steps", "build": "p6", "data": "real-wildchat", "round": 1, "seconds": 14.585, "commits": 14, "segments": 7, "disk_bytes": 523524024, "peak_rss_bytes": 1119272960}
+{"part": "steps", "build": "p6", "data": "real-wildchat", "round": 2, "seconds": 14.456, "commits": 14, "segments": 7, "disk_bytes": 523530518, "peak_rss_bytes": 1133084672}
+{"part": "steps", "build": "p6", "data": "real-wildchat", "round": 3, "seconds": 14.476, "commits": 14, "segments": 7, "disk_bytes": 523517373, "peak_rss_bytes": 1078263808}
+{"part": "steps", "build": "p6", "data": "real-wildchat", "round": 4, "seconds": 14.538, "commits": 14, "segments": 7, "disk_bytes": 523521620, "peak_rss_bytes": 1079558144}
+{"part": "steps", "build": "p6", "data": "real-wildchat", "round": 5, "seconds": 14.571, "commits": 14, "segments": 7, "disk_bytes": 523526656, "peak_rss_bytes": 1080246272}
+{"part": "steps", "build": "p6", "data": "real-wildchat", "round": 6, "seconds": 14.545, "commits": 14, "segments": 7, "disk_bytes": 523525567, "peak_rss_bytes": 1127989248}
+{"part": "fix", "build": "groups", "data": "real-wildchat", "round": 1, "seconds": 5.519, "commits": 1, "segments": 14, "disk_bytes": 535430646, "peak_rss_bytes": 2391261184}
+{"part": "fix", "build": "groups", "data": "real-wildchat", "round": 2, "seconds": 5.27, "commits": 1, "segments": 14, "disk_bytes": 535442251, "peak_rss_bytes": 2314158080}
+{"part": "fix", "build": "groups", "data": "real-wildchat", "round": 3, "seconds": 5.264, "commits": 1, "segments": 14, "disk_bytes": 535432186, "peak_rss_bytes": 2268577792}
+{"part": "fix", "build": "groups", "data": "real-wildchat", "round": 4, "seconds": 5.209, "commits": 1, "segments": 14, "disk_bytes": 535433263, "peak_rss_bytes": 2324971520}
+{"part": "fix", "build": "groups", "data": "real-wildchat", "round": 5, "seconds": 5.724, "commits": 1, "segments": 14, "disk_bytes": 535444837, "peak_rss_bytes": 2160803840}
+{"part": "fix", "build": "groups", "data": "real-wildchat", "round": 6, "seconds": 5.198, "commits": 1, "segments": 14, "disk_bytes": 535436212, "peak_rss_bytes": 2339192832}
+{"part": "fix", "build": "groups", "data": "small", "round": 1, "seconds": 5.707, "commits": 1, "segments": 17, "disk_bytes": 465712504, "peak_rss_bytes": 2161819648}
+{"part": "fix", "build": "groups", "data": "small", "round": 2, "seconds": 5.734, "commits": 1, "segments": 17, "disk_bytes": 465710752, "peak_rss_bytes": 2153742336}
+{"part": "fix", "build": "groups", "data": "small", "round": 3, "seconds": 5.734, "commits": 1, "segments": 17, "disk_bytes": 465711536, "peak_rss_bytes": 2164277248}
+{"part": "fix", "build": "groups", "data": "small", "round": 4, "seconds": 5.811, "commits": 1, "segments": 17, "disk_bytes": 465714384, "peak_rss_bytes": 2138947584}
+{"part": "fix", "build": "groups", "data": "small", "round": 5, "seconds": 6.142, "commits": 1, "segments": 17, "disk_bytes": 465712749, "peak_rss_bytes": 2158821376}
+{"part": "fix", "build": "groups", "data": "small", "round": 6, "seconds": 5.874, "commits": 1, "segments": 17, "disk_bytes": 465707133, "peak_rss_bytes": 2162966528}
+{"part": "fix", "build": "new", "data": "real-wildchat", "round": 1, "seconds": 14.324, "commits": 14, "segments": 7, "disk_bytes": 523530946, "peak_rss_bytes": 1130086400}
+{"part": "fix", "build": "new", "data": "real-wildchat", "round": 2, "seconds": 14.47, "commits": 14, "segments": 7, "disk_bytes": 523519306, "peak_rss_bytes": 1120419840}
+{"part": "fix", "build": "new", "data": "real-wildchat", "round": 3, "seconds": 14.344, "commits": 14, "segments": 7, "disk_bytes": 523528294, "peak_rss_bytes": 1118240768}
+{"part": "fix", "build": "new", "data": "real-wildchat", "round": 4, "seconds": 14.407, "commits": 14, "segments": 7, "disk_bytes": 523526438, "peak_rss_bytes": 1132511232}
+{"part": "fix", "build": "new", "data": "real-wildchat", "round": 5, "seconds": 16.297, "commits": 14, "segments": 7, "disk_bytes": 523522357, "peak_rss_bytes": 1124040704}
+{"part": "fix", "build": "new", "data": "real-wildchat", "round": 6, "seconds": 14.684, "commits": 14, "segments": 7, "disk_bytes": 523515509, "peak_rss_bytes": 1131282432}
+{"part": "fix", "build": "new", "data": "small", "round": 1, "seconds": 16.797, "commits": 17, "segments": 3, "disk_bytes": 451775522, "peak_rss_bytes": 1153187840}
+{"part": "fix", "build": "new", "data": "small", "round": 2, "seconds": 16.731, "commits": 17, "segments": 3, "disk_bytes": 451773789, "peak_rss_bytes": 1151188992}
+{"part": "fix", "build": "new", "data": "small", "round": 3, "seconds": 17.013, "commits": 17, "segments": 3, "disk_bytes": 451769627, "peak_rss_bytes": 1155055616}
+{"part": "fix", "build": "new", "data": "small", "round": 4, "seconds": 17.936, "commits": 17, "segments": 3, "disk_bytes": 451777845, "peak_rss_bytes": 1156825088}
+{"part": "fix", "build": "new", "data": "small", "round": 5, "seconds": 19.044, "commits": 17, "segments": 3, "disk_bytes": 451774820, "peak_rss_bytes": 1157611520}
+{"part": "fix", "build": "new", "data": "small", "round": 6, "seconds": 17.396, "commits": 17, "segments": 3, "disk_bytes": 451768488, "peak_rss_bytes": 1174470656}
+{"part": "fix", "build": "newside", "data": "real-wildchat", "round": 1, "seconds": 13.968, "commits": 14, "segments": 7, "disk_bytes": 523522359, "peak_rss_bytes": 1129840640}
+{"part": "fix", "build": "newside", "data": "real-wildchat", "round": 2, "seconds": 13.972, "commits": 14, "segments": 7, "disk_bytes": 523524484, "peak_rss_bytes": 1126694912}
+{"part": "fix", "build": "newside", "data": "real-wildchat", "round": 3, "seconds": 14.009, "commits": 14, "segments": 7, "disk_bytes": 523527575, "peak_rss_bytes": 1129676800}
+{"part": "fix", "build": "newside", "data": "real-wildchat", "round": 4, "seconds": 14.004, "commits": 14, "segments": 7, "disk_bytes": 523514671, "peak_rss_bytes": 1107738624}
+{"part": "fix", "build": "newside", "data": "real-wildchat", "round": 5, "seconds": 14.768, "commits": 14, "segments": 7, "disk_bytes": 523544776, "peak_rss_bytes": 1132871680}
+{"part": "fix", "build": "newside", "data": "real-wildchat", "round": 6, "seconds": 16.661, "commits": 14, "segments": 7, "disk_bytes": 523518844, "peak_rss_bytes": 1133740032}
+{"part": "fix", "build": "newside", "data": "small", "round": 1, "seconds": 17.48, "commits": 17, "segments": 3, "disk_bytes": 451769522, "peak_rss_bytes": 1140850688}
+{"part": "fix", "build": "newside", "data": "small", "round": 2, "seconds": 16.539, "commits": 17, "segments": 3, "disk_bytes": 451771711, "peak_rss_bytes": 1138851840}
+{"part": "fix", "build": "newside", "data": "small", "round": 3, "seconds": 16.675, "commits": 17, "segments": 3, "disk_bytes": 451773327, "peak_rss_bytes": 1138819072}
+{"part": "fix", "build": "newside", "data": "small", "round": 4, "seconds": 17.391, "commits": 17, "segments": 3, "disk_bytes": 451774928, "peak_rss_bytes": 1139146752}
+{"part": "fix", "build": "newside", "data": "small", "round": 5, "seconds": 20.704, "commits": 17, "segments": 3, "disk_bytes": 451773619, "peak_rss_bytes": 1151942656}
+{"part": "fix", "build": "newside", "data": "small", "round": 6, "seconds": 17.686, "commits": 17, "segments": 3, "disk_bytes": 451779971, "peak_rss_bytes": 1149206528}
+{"part": "fix", "build": "p5", "data": "real-wildchat", "round": 1, "seconds": 13.79, "commits": 14, "segments": 7, "disk_bytes": 523523874, "peak_rss_bytes": 1098170368}
+{"part": "fix", "build": "p5", "data": "real-wildchat", "round": 2, "seconds": 13.622, "commits": 14, "segments": 7, "disk_bytes": 523512244, "peak_rss_bytes": 1087668224}
+{"part": "fix", "build": "p5", "data": "real-wildchat", "round": 3, "seconds": 13.945, "commits": 14, "segments": 7, "disk_bytes": 523523646, "peak_rss_bytes": 1114341376}
+{"part": "fix", "build": "p5", "data": "real-wildchat", "round": 4, "seconds": 13.763, "commits": 14, "segments": 7, "disk_bytes": 523503418, "peak_rss_bytes": 1110835200}
+{"part": "fix", "build": "p5", "data": "real-wildchat", "round": 5, "seconds": 13.994, "commits": 14, "segments": 7, "disk_bytes": 523513205, "peak_rss_bytes": 1086455808}
+{"part": "fix", "build": "p5", "data": "real-wildchat", "round": 6, "seconds": 13.562, "commits": 14, "segments": 7, "disk_bytes": 523532819, "peak_rss_bytes": 1090977792}
+{"part": "fix", "build": "p5", "data": "small", "round": 1, "seconds": 16.227, "commits": 17, "segments": 3, "disk_bytes": 451769834, "peak_rss_bytes": 1138114560}
+{"part": "fix", "build": "p5", "data": "small", "round": 2, "seconds": 16.256, "commits": 17, "segments": 3, "disk_bytes": 451774066, "peak_rss_bytes": 1147617280}
+{"part": "fix", "build": "p5", "data": "small", "round": 3, "seconds": 16.244, "commits": 17, "segments": 3, "disk_bytes": 451768824, "peak_rss_bytes": 1150042112}
+{"part": "fix", "build": "p5", "data": "small", "round": 4, "seconds": 16.552, "commits": 17, "segments": 3, "disk_bytes": 451777442, "peak_rss_bytes": 1148141568}
+{"part": "fix", "build": "p5", "data": "small", "round": 5, "seconds": 18.292, "commits": 17, "segments": 3, "disk_bytes": 451779836, "peak_rss_bytes": 1139884032}
+{"part": "fix", "build": "p5", "data": "small", "round": 6, "seconds": 17.27, "commits": 17, "segments": 3, "disk_bytes": 451769590, "peak_rss_bytes": 1162117120}
+{"part": "fix", "build": "side", "data": "real-wildchat", "round": 1, "seconds": 4.819, "commits": 1, "segments": 14, "disk_bytes": 535442500, "peak_rss_bytes": 2315337728}
+{"part": "fix", "build": "side", "data": "real-wildchat", "round": 2, "seconds": 4.85, "commits": 1, "segments": 14, "disk_bytes": 535435094, "peak_rss_bytes": 2255896576}
+{"part": "fix", "build": "side", "data": "real-wildchat", "round": 3, "seconds": 4.957, "commits": 1, "segments": 14, "disk_bytes": 535446032, "peak_rss_bytes": 2323103744}
+{"part": "fix", "build": "side", "data": "real-wildchat", "round": 4, "seconds": 4.761, "commits": 1, "segments": 14, "disk_bytes": 535444877, "peak_rss_bytes": 2336718848}
+{"part": "fix", "build": "side", "data": "real-wildchat", "round": 5, "seconds": 4.869, "commits": 1, "segments": 14, "disk_bytes": 535441521, "peak_rss_bytes": 2353332224}
+{"part": "fix", "build": "side", "data": "real-wildchat", "round": 6, "seconds": 4.729, "commits": 1, "segments": 14, "disk_bytes": 535427581, "peak_rss_bytes": 2379153408}
+{"part": "fix", "build": "side", "data": "small", "round": 1, "seconds": 5.47, "commits": 1, "segments": 17, "disk_bytes": 465713284, "peak_rss_bytes": 2149597184}
+{"part": "fix", "build": "side", "data": "small", "round": 2, "seconds": 5.375, "commits": 1, "segments": 17, "disk_bytes": 465715302, "peak_rss_bytes": 2176172032}
+{"part": "fix", "build": "side", "data": "small", "round": 3, "seconds": 5.57, "commits": 1, "segments": 17, "disk_bytes": 465711083, "peak_rss_bytes": 2195849216}
+{"part": "fix", "build": "side", "data": "small", "round": 4, "seconds": 5.497, "commits": 1, "segments": 17, "disk_bytes": 465713310, "peak_rss_bytes": 2141929472}
+{"part": "fix", "build": "side", "data": "small", "round": 5, "seconds": 5.593, "commits": 1, "segments": 17, "disk_bytes": 465711622, "peak_rss_bytes": 2192818176}
+{"part": "fix", "build": "side", "data": "small", "round": 6, "seconds": 5.525, "commits": 1, "segments": 17, "disk_bytes": 465717642, "peak_rss_bytes": 2214281216}
+{"part": "live", "build": "new", "data": "small", "round": 1, "seconds": 101.182, "commits": 812, "segments": 12, "disk_bytes": 606421195, "peak_rss_bytes": 1477230592, "commit_ms_p50": 114.08, "commit_ms_p95": 150.72}
+{"part": "live", "build": "new", "data": "small", "round": 2, "seconds": 104.055, "commits": 812, "segments": 12, "disk_bytes": 606216537, "peak_rss_bytes": 1629306880, "commit_ms_p50": 113.1, "commit_ms_p95": 162.03}
+{"part": "live", "build": "new", "data": "small", "round": 3, "seconds": 102.948, "commits": 812, "segments": 5, "disk_bytes": 601298468, "peak_rss_bytes": 1452572672, "commit_ms_p50": 114.22, "commit_ms_p95": 164.26}
+{"part": "live", "build": "new", "data": "small", "round": 4, "seconds": 112.2, "commits": 812, "segments": 12, "disk_bytes": 606474802, "peak_rss_bytes": 1670103040, "commit_ms_p50": 119.79, "commit_ms_p95": 179.01}
+{"part": "live", "build": "new", "data": "small", "round": 5, "seconds": 112.288, "commits": 812, "segments": 5, "disk_bytes": 600811205, "peak_rss_bytes": 1602781184, "commit_ms_p50": 114.99, "commit_ms_p95": 170.92}
+{"part": "live", "build": "newside", "data": "small", "round": 1, "seconds": 101.048, "commits": 812, "segments": 12, "disk_bytes": 606772398, "peak_rss_bytes": 1643741184, "commit_ms_p50": 110.61, "commit_ms_p95": 143.93}
+{"part": "live", "build": "newside", "data": "small", "round": 2, "seconds": 105.155, "commits": 812, "segments": 12, "disk_bytes": 605296116, "peak_rss_bytes": 1729609728, "commit_ms_p50": 113.45, "commit_ms_p95": 172.01}
+{"part": "live", "build": "newside", "data": "small", "round": 3, "seconds": 103.092, "commits": 812, "segments": 12, "disk_bytes": 607509443, "peak_rss_bytes": 1556299776, "commit_ms_p50": 114.29, "commit_ms_p95": 164.23}
+{"part": "live", "build": "newside", "data": "small", "round": 4, "seconds": 103.779, "commits": 812, "segments": 12, "disk_bytes": 607860722, "peak_rss_bytes": 1562640384, "commit_ms_p50": 114.86, "commit_ms_p95": 173.77}
+{"part": "live", "build": "newside", "data": "small", "round": 5, "seconds": 103.653, "commits": 812, "segments": 12, "disk_bytes": 606707349, "peak_rss_bytes": 1658994688, "commit_ms_p50": 110.64, "commit_ms_p95": 166.33}
+{"part": "live", "build": "p5", "data": "small", "round": 1, "seconds": 103.209, "commits": 812, "segments": 12, "disk_bytes": 607693180, "peak_rss_bytes": 1693908992, "commit_ms_p50": 110.01, "commit_ms_p95": 147.16}
+{"part": "live", "build": "p5", "data": "small", "round": 2, "seconds": 115.522, "commits": 812, "segments": 12, "disk_bytes": 607705440, "peak_rss_bytes": 1989558272, "commit_ms_p50": 122.75, "commit_ms_p95": 182.95}
+{"part": "live", "build": "p5", "data": "small", "round": 3, "seconds": 103.092, "commits": 812, "segments": 12, "disk_bytes": 608912432, "peak_rss_bytes": 1782628352, "commit_ms_p50": 109.06, "commit_ms_p95": 145.29}
+{"part": "live", "build": "p5", "data": "small", "round": 4, "seconds": 98.495, "commits": 812, "segments": 12, "disk_bytes": 607972659, "peak_rss_bytes": 1894662144, "commit_ms_p50": 108.62, "commit_ms_p95": 139.29}
+{"part": "live", "build": "p5", "data": "small", "round": 5, "seconds": 94.555, "commits": 812, "segments": 12, "disk_bytes": 609169062, "peak_rss_bytes": 1825521664, "commit_ms_p50": 105.55, "commit_ms_p95": 135.86}
