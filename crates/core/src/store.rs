@@ -3430,7 +3430,7 @@ impl Writer {
         testing::add_time(7, part);
         let committing = testing::Committing::new();
         Self::no_thread(&self.shared, 0)?;
-        // Both indexes end their segments BEFORE the first commit (D-B-5): for the span index that is most of the work
+        // Both indexes end their segments BEFORE the first commit (D549): for the span index that is most of the work
         // (its workers write the texts of every span since the last commit). Between the two commits a reader has no
         // whole commit to open and a crash needs the repair, so only the second commit itself may be in there.
         let spans = if traces_only {
@@ -4216,7 +4216,7 @@ pub(crate) enum Writing {
 }
 
 /// Asks, now and then, if a writer runs on a store that is not at a whole commit: for the wait of a backup
-/// (backup.rs `snapshot`) and of a read-only open (`Follow::open`). ANU-136, D-B-2.
+/// (backup.rs `snapshot`) and of a read-only open (`Follow::open`). ANU-136, D546.
 pub(crate) struct WriterLook<'a> {
     /// The store folder, whose writer lock says it. None: a store opened on folders.
     root: Option<&'a Path>,
@@ -4247,7 +4247,7 @@ impl<'a> WriterLook<'a> {
     }
 }
 
-/// How long a read-only open waits for a LIVE writer that is between its two commits (D-B-4), in ms.
+/// How long a read-only open waits for a LIVE writer that is between its two commits (D548), in ms.
 pub(crate) const OPEN_WAIT_MS: u64 = 60_000;
 
 pub(crate) fn read_wait() -> Duration {
@@ -4276,7 +4276,7 @@ impl Follow {
     }
 
     /// Opens both indexes at the newest commit that both hold. While they are apart it waits for one: there is no
-    /// older commit to show. Up to `OPEN_WAIT_MS` for a writer that runs (D-B-4), else up to `read_wait()`: a writer
+    /// older commit to show. Up to `OPEN_WAIT_MS` for a writer that runs (D548), else up to `read_wait()`: a writer
     /// that stopped there may start again and repair the store. A commit whose files cannot be opened is tried
     /// again for `read_wait()`.
     fn open(spans: Packed, traces: Packed, what: String, prefetch: bool, home: Option<(PathBuf, Option<u64>)>) -> Result<Follow> {

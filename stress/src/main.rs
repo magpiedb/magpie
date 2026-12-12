@@ -1555,7 +1555,7 @@ fn crash(a: &[String]) -> R<()> {
             cmd.env("STRESS_ABORT_REBUILD", format!("{place}:{}", r.range(1, 8)));
         }
         // One kill in four is between the two commits of a commit: the child stops itself there (an abort) at its
-        // first commit after the delay. By chance a kill hardly ever falls there since D-B-5 (ANU-136).
+        // first commit after the delay. By chance a kill hardly ever falls there since D549 (ANU-136).
         let halfway = place.is_none() && i % 4 == 3;
         let delay = r.range(120, 1000);
         if halfway {

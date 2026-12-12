@@ -364,7 +364,7 @@ fn between_two_commits(live: &Path) -> Result<(Arc<Store>, std::thread::JoinHand
     Ok((st, commit, held))
 }
 
-/// Between its two commits a writer has only the second commit itself to do (D-B-5): the segment of the span index for
+/// Between its two commits a writer has only the second commit itself to do (D549): the segment of the span index for
 /// it, the texts of every span since the last commit, is on the disk before the traces index commits. Before, the
 /// span index wrote it between the two: a busy server was apart for seconds of every commit.
 #[test]

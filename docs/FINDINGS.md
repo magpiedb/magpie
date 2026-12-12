@@ -8962,19 +8962,19 @@ It grows with the count of segments (correlation 0.96 over 3,708 rows). The trac
 
 **Limits.** No new time was measured here: the times are those of the one run of F137. How the time of one open splits into its parts is not measured.
 
-## F-B-1. A backup of a busy server (ANU-136): how long the two indexes of a store are apart, and what the tests prove
+## F141. A backup of a busy server (ANU-136): how long the two indexes of a store are apart, and what the tests prove
 
 **Status: the tests PASS, 2026-12-12. The times are a diagnosis on a busy laptop, not a benchmark.** A commit of a store writes the traces index first and the span index second. Between the two there is no whole commit: a backup and a read-only open must wait.
 
-**The cause.** Nearly all of the time between the two was the span index writing its segments (`prepare_commit`: its workers write the texts of every span since the last commit). That work now runs before the first commit (D-B-5).
+**The cause.** Nearly all of the time between the two was the span index writing its segments (`prepare_commit`: its workers write the texts of every span since the last commit). That work now runs before the first commit (D549).
 
 Source: `results/anu136/compare.txt`, made by `results/anu136/apart-backup.py <magpie-server> 45 8000 disk` for three builds in turn, two rounds. The script runs a server with `--durability disk` and 4 clients that send spans with a text of 8,000 words, reads both `meta.json` each millisecond, and makes one backup after the other.
 
 | Build | Time apart per commit, median (round 1 / 2) | Longest | Part of the 45 s apart | A backup, median | Longest backup | Refused |
 |---|---|---|---|---|---|---|
 | main ea620126 | 5,862 / 4,612 ms | 9,421 / 6,944 ms | 37.6 / 30.9 s | 3.4 / 4.7 s | 11.3 / 7.4 s | 0 of 17 |
-| with the longer wait only (D-B-1) | 4,626 / 5,520 ms | 6,800 / 6,809 ms | 33.2 / 32.7 s | 4.6 / 6.0 s | 6.3 / 8.1 s | 0 of 17 |
-| with the wait and the new order (D-B-5) | 36 / 73 ms | 256 / 146 ms | 0.6 / 0.6 s | 0.9 / 1.8 s | 3.1 / 5.3 s | 0 of 32 |
+| with the longer wait only (D545) | 4,626 / 5,520 ms | 6,800 / 6,809 ms | 33.2 / 32.7 s | 4.6 / 6.0 s | 6.3 / 8.1 s | 0 of 17 |
+| with the wait and the new order (D549) | 36 / 73 ms | 256 / 146 ms | 0.6 / 0.6 s | 0.9 / 1.8 s | 3.1 / 5.3 s | 0 of 32 |
 
 No backup was refused here, also on main: the longest time apart was 9.4 s, just under its 10 s. The error of the ticket ("no whole commit to copy in 10s") came with four backup tests side by side.
 

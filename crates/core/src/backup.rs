@@ -1,4 +1,4 @@
-//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D431, and D-B-1 to D-B-3 of ANU-136).
+//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D431, and D545 to D547 of ANU-136).
 //!
 //! The copy is the last commit of the store: both `meta.json` at one write-log number, and the segment files that
 //! they name. Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them is a
@@ -38,7 +38,7 @@ use crate::{Error, Options, Result, Store};
 /// refuses it (door.rs). The backup makes it before the first byte of the copy and removes it as its last step.
 pub const UNFINISHED_BACKUP: &str = "backup-unfinished";
 
-/// The waits of a backup for a whole commit of a live writer, in ms (`snapshot`, D-B-1): [the end, the first line that
+/// The waits of a backup for a whole commit of a live writer, in ms (`snapshot`, D545): [the end, the first line that
 /// says that it waits, the time between two lines].
 pub(crate) const WAIT_MS: [u64; 3] = [600_000, 2_000, 30_000];
 
@@ -222,10 +222,10 @@ struct Snapshot {
 /// the folder of its files.
 ///
 /// A LIVE writer can be between its two commits, or its merges can delete files before they are opened: it waits, and
-/// tells `waiting` why, up to `WAIT_MS` (D-B-1). Before the order of D-B-5 a busy machine was apart for up to 9.4 s of a
-/// commit (F-B-1), and for more than 10 s, the limit of before, with four test runs on it. 10 minutes is far over both,
+/// tells `waiting` why, up to `WAIT_MS` (D545). Before the order of D549 a busy machine was apart for up to 9.4 s of a
+/// commit (F141), and for more than 10 s, the limit of before, with four test runs on it. 10 minutes is far over both,
 /// and still an end for a writer that hangs. With NO writer running nothing changes any more: refused at once, with the
-/// way out (D-B-2).
+/// way out (D546).
 fn snapshot(root: &Path, from: &Path, waiting: &mut dyn FnMut(&str)) -> Result<Snapshot> {
     let what = from.display().to_string();
     let [end, first, next] = testing::BACKUP_WAIT.get().map(Duration::from_millis);
@@ -255,7 +255,7 @@ fn snapshot(root: &Path, from: &Path, waiting: &mut dyn FnMut(&str)) -> Result<S
             }));
         }
         let why = match gone {
-            None => "the writer of the store runs and is between the two commits of one commit (a busy machine)",
+            None => "the writer of the store runs and is between the two commits of one commit (a busy machine; or a write of it failed: see its log)",
             Some(_) => "the writer of the store runs, and its merges deleted files of each commit before the backup could open them",
         };
         let now = Instant::now();
