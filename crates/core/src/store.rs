@@ -49,6 +49,7 @@ use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replaye
 use crate::{tokenizer, Error, Result, Score, Span};
 
 mod delete;
+mod known;
 pub(crate) mod upgrade;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
@@ -784,6 +785,8 @@ pub mod testing {
     /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them
     /// after each commit. Never a test of a time.
     pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 52] = [const { std::sync::atomic::AtomicU64::new(0) }; 52];
+    /// Trace-number filter builds: tr_id streams opened, terms read, including dead ones.
+    pub static TRACE_ID_SCANS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
     pub const COMMIT_TIME_NAMES: [&str; 52] = [
         "commits (count)",
         "commit on the writer thread, all of it",
@@ -818,9 +821,10 @@ pub mod testing {
         "traces segments after the last commit (count, not a sum)",
         "writes applied (count)",
         // The trace-number lookups of `apply` (`Writer::number`, ANU-89 step 3): a trace id that is not pending and
-        // not in the cache is looked up in every traces segment. A new trace is found in none.
+        // not in the cache reaches the dictionary only if the filter cannot rule it out.
         "trace ids looked up in the traces index during apply (count)",
         "of them, ids found: the trace has a summary (count)",
+        // Keep the key read by tenths1b.py. Only candidate ids incur these per-segment probes.
         "dictionary lookups of those ids, one per id and traces segment (count)",
         "of them, lookups whose segment has the id in its dictionary (count)",
         "span index merge rule: segment files looked at (count)",
@@ -2066,6 +2070,7 @@ struct Writer {
     tx: Queue,
     pending: HashMap<String, PendingTrace>,
     cache: FactCache,
+    known: known::Known,
     /// A trace with at least this many spans is a big one (`Facts`): `BIG_TRACE_SPANS`, or what a test set.
     big_from: usize,
     /// `testing::PANIC_IN_WRITER`.
@@ -2210,12 +2215,14 @@ impl Writer {
         unknown.dedup();
         let part = Instant::now();
         let searcher = self.treader.searcher();
-        let mut hits = 0;
-        let found = trace_nums_counted(&searcher, self.fields.tr_id, &unknown, &mut hits)?;
+        self.known.prepare(&searcher, self.fields.tr_id)?;
+        let possible: Vec<_> = unknown.iter().copied().filter(|id| self.known.possible(id)).collect();
+        let (mut probes, mut hits) = (0, 0);
+        let found = trace_nums_counted(&searcher, self.fields.tr_id, &possible, &mut probes, &mut hits)?;
         testing::add_time(16, part);
         testing::add_count(30, unknown.len() as u64);
         testing::add_count(31, found.len() as u64);
-        testing::add_count(32, (unknown.len() * searcher.segment_readers().len()) as u64);
+        testing::add_count(32, probes);
         testing::add_count(33, hits);
         drop(searcher);
         // After a crash between the two commits (`repair`), a trace can have spans and no summary: the delete of
@@ -3340,6 +3347,7 @@ impl Writer {
         for ((trace_id, facts, num), sm) in now.iter_mut().zip(&made) {
             facts.keep_texts(sm);
             testing::work(6, sm.facts.len());
+            self.known.remember(trace_id);
             self.traces.add_document(trace_doc(&self.fields, trace_id, *num, sm))?;
             if let Some(id) = &sm.session {
                 sessions.insert(id.clone());
@@ -3425,6 +3433,7 @@ impl Writer {
         }
         let part = Instant::now();
         self.treader.reload()?;
+        self.known.committed(&self.treader.searcher());
         testing::add_time(13, part);
         let part = Instant::now();
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
@@ -4956,6 +4965,7 @@ impl Store {
                 tx: tx.clone(),
                 pending: HashMap::new(),
                 cache: FactCache::default(),
+                known: known::Known::default(),
                 big_from: testing::BIG_TRACE_SPANS.get(),
                 panic_in_apply: testing::PANIC_IN_WRITER.get(),
                 text_bytes,

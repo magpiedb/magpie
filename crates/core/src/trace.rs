@@ -903,8 +903,7 @@ impl FactColumns {
 /// `s` searches the span index (it holds spans only).
 ///
 /// `sorted_ids` must be sorted: the term dictionary is then read front to back.
-// ponytail: one dictionary lookup per trace per segment. For bulk loads of new traces, a Bloom filter of known
-// trace ids in the writer would skip nearly all of them; add it if commit time shows up in profiles.
+// Writer::number already excludes new traces here. Repair may still need spans with no summary.
 pub(crate) fn committed_facts(s: &Searcher, fs: &Fields, sorted_ids: &[&str]) -> Result<HashMap<String, Vec<SpanFact>>> {
     let mut out: HashMap<String, Vec<SpanFact>> = HashMap::new();
     for seg in s.segment_readers() {
@@ -932,19 +931,22 @@ pub(crate) fn committed_facts(s: &Searcher, fs: &Fields, sorted_ids: &[&str]) ->
 /// The numbers of the given traces, from the documents that have `id_field` = the trace id: summaries (`tr_id`
 /// in the traces index) or spans (`trace_id` in the span index). Traces with no such document are absent.
 /// `sorted_ids` must be sorted.
-// ponytail: one dictionary lookup per trace per segment, like `committed_facts` (which it saves for new traces).
 pub(crate) fn trace_nums(s: &Searcher, id_field: Field, sorted_ids: &[&str]) -> Result<HashMap<String, u64>> {
-    trace_nums_counted(s, id_field, sorted_ids, &mut 0)
+    trace_nums_counted(s, id_field, sorted_ids, &mut 0, &mut 0)
 }
 
-/// `trace_nums`, and `hits` grows by the number of (id, segment) pairs whose segment has the id in its dictionary,
+/// `trace_nums` counting actual dictionary probes and the subset that hit,
 /// deleted documents or not (`testing::COMMIT_TIMES`, ANU-89 step 3).
-pub(crate) fn trace_nums_counted(s: &Searcher, id_field: Field, sorted_ids: &[&str], hits: &mut u64) -> Result<HashMap<String, u64>> {
+pub(crate) fn trace_nums_counted(s: &Searcher, id_field: Field, sorted_ids: &[&str], probes: &mut u64, hits: &mut u64) -> Result<HashMap<String, u64>> {
     let mut out = HashMap::new();
+    if sorted_ids.is_empty() {
+        return Ok(out);
+    }
     for seg in s.segment_readers() {
         let inv = seg.inverted_index(id_field)?;
         let mut col: Option<Column<u64>> = None;
         for id in sorted_ids {
+            *probes += 1;
             let Some(info) = inv.terms().get(id.as_bytes())? else { continue };
             *hits += 1;
             let mut postings = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
