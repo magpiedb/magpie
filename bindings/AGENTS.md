@@ -6,7 +6,7 @@ Read the root `AGENTS.md` first. Commands: `docs/agents/commands.md` in the repo
 bindings/node/      magpiedb (npm): napi-rs binding of the engine. README.md, index.d.ts, test/
 bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
-testdata/stores/    the release fixtures (D255): stores of the current format (13, D282) and their expected answers; never edited by hand (crates/core/AGENTS.md)
+testdata/stores/    the release fixtures (D255): stores of format 14 (D-s2-7) and their expected answers; `v0.1.0-killed` was written by the published 0.1.0 (D-R-1); never edited by hand (crates/core/AGENTS.md)
 ```
 
 ## Shared query examples
