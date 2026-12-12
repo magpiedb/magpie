@@ -427,6 +427,34 @@ fn merge(dir: &Path, variant: &str) -> magpiedb::Result<()> {
     Ok(())
 }
 
+/// Q4 over many traces (F-G-1): the 20 traces of `truth.q4_traces` say little of two stores whose blocks lie in another
+/// place. Reads up to `n` traces, spread evenly over the ids, in 8 rounds. One line of JSON, counts and times only.
+fn many_traces(dir: &Path, variant: &str, n: usize) -> magpiedb::Result<()> {
+    let store = Store::open(dir, opts(variant, true))?;
+    let mut ids: Vec<String> = store.find_traces(&TraceQuery { limit: 10_000, ..Default::default() })?.traces.into_iter().map(|t| t.trace_id).collect();
+    ids.sort_unstable();
+    let ids: Vec<&String> = ids.iter().step_by((ids.len() / n).max(1)).take(n).collect();
+    let mut rounds: Vec<Vec<f64>> = Vec::new();
+    for _ in 0..8 {
+        let mut t = Vec::with_capacity(ids.len());
+        for id in &ids {
+            let t0 = Instant::now();
+            std::hint::black_box(store.get_trace(id)?);
+            t.push(ms(t0));
+        }
+        rounds.push(t);
+    }
+    // One time per trace: its median of the rounds after the first. Then the traces by 20, as Q4 takes them.
+    let per: Vec<f64> = (0..ids.len()).map(|i| median(&rounds[1..].iter().map(|r| r[i]).collect::<Vec<_>>())).collect();
+    let twenties: Vec<f64> = per.chunks_exact(20).map(median).collect();
+    println!("{}", json!({
+        "traces": ids.len(), "segments": store.segment_count(), "median_ms": median(&per), "mean_ms": per.iter().sum::<f64>() / per.len() as f64,
+        "first_round_median_ms": median(&rounds[0]), "medians_of_20": {"n": twenties.len(), "least": twenties.iter().cloned().fold(f64::MAX, f64::min),
+        "most": twenties.iter().cloned().fold(0.0, f64::max)},
+    }));
+    Ok(())
+}
+
 const SCORE_NAME: &str = "quality";
 const SCORE_OLD: f64 = 0.9; // first value of every scored trace
 const SCORE_NEW: f64 = 0.1; // overwrite of every second scored trace
@@ -1276,6 +1304,7 @@ fn main() -> magpiedb::Result<()> {
     match a.get(1).map(String::as_str) {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("merge") => merge(Path::new(&a[2]), &a[3]),
+        Some("traces") => many_traces(Path::new(&a[2]), &a[3], a[4].parse().unwrap()),
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("reimport") => reimport(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("hours") => hours(Path::new(&a[2])),

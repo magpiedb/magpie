@@ -20,6 +20,6 @@ if (merged) merged.L = merge?.published_file_bytes ?? null; // the files that th
 console.log(JSON.stringify({
   label, bin, set, durability, knobs, rc: Number(rc), seconds: i.ingest_seconds ?? null, spans: i.spans ?? null, commits: i.commits ?? null, segments: i.segments ?? null,
   groups: i.bulk_load ?? null, peak_anon_bytes: mem[0] ?? null, peak_file_bytes: mem[1] ?? null, peak_rss_bytes: i.peak_rss_bytes ?? null,
-  user_s: num(/User time \(seconds\): ([\d.]+)/), sys_s: num(/System time \(seconds\): ([\d.]+)/),
+  user_s: num(/User time \(seconds\): ([\d.]+)/), sys_s: num(/System time \(seconds\): ([\d.]+)/), written_bytes: (num(/File system outputs: (\d+)/) ?? 0) * 512,
   load: moment('load'), merge, merged, ended: new Date().toISOString(),
 }));

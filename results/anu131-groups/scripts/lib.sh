@@ -28,7 +28,7 @@ memory_of() { # <pattern> <file>: the most anonymous and file-backed memory of t
 }
 
 # one <label> <binary> <set> <none|disk> [NAME=value ...]: load (open to close), disk at rest and Q1 to Q8 (QUERY_RUNS
-# each, default 1); with MERGE=1 then the merges that wait, and disk and queries again. KEEP=1 keeps the store.
+# each, default 1); PIN="taskset -c 0-3" loads on 4 CPUs (the store counts those it may use); with MERGE=1 then the merges that wait, and disk and queries again. KEEP=1 keeps the store.
 one() {
   local label=$1 bin=$2 set=$3 dur=$4; shift 4
   local s=$W/$label rc=0
@@ -36,7 +36,7 @@ one() {
   cat "$D/$set/spans.ndjson" > /dev/null   # the input is in the page cache, as after the hashing of a fair run
   quiet
   memory_of "^$B/$bin ingest" "$O/$label.mem"
-  /usr/bin/time -v -o "$O/$label.time" timeout -k 5 ${LIMIT:-400} env MAGPIE_DURABILITY="$dur" "$@" "$B/$bin" ingest "$D/$set" "$s" $V > "$O/$label.log" 2>&1 || rc=$?
+  /usr/bin/time -v -o "$O/$label.time" ${PIN:-} timeout -k 5 ${LIMIT:-400} env MAGPIE_DURABILITY="$dur" "$@" "$B/$bin" ingest "$D/$set" "$s" $V > "$O/$label.log" 2>&1 || rc=$?
   wait $SAMPLER
   ask() { # <suffix>
     node "$R/bench/fair-disk.mjs" rest "$s.ingest.json" >> "$O/$label.log" 2>&1 || rc=$((rc + 100))
@@ -47,12 +47,11 @@ one() {
   }
   ask load
   if [ "${MERGE:-0}" = 1 ]; then
-    "$B/$bin" merge "$s" $V > "$s.merge.json" 2>> "$O/$label.log" || rc=$((rc + 10000))
+    ${PIN:-} "$B/$bin" merge "$s" $V > "$s.merge.json" 2>> "$O/$label.log" || rc=$((rc + 10000))
     ask merged
   fi
   node "$J/line.mjs" "$label" "$bin" "$set" "$dur" "$s" "$O/$label" "$rc" "$*" >> "$O/runs.jsonl"
   tail -n 1 "$O/runs.jsonl" | cut -c1-900
   case "$set" in real-*) rm -f "$O/$label.log" ;; esac   # a log of a private data set leaves the machine never
-  rm -f "$s".*.json
-  [ "${KEEP:-0}" = 1 ] || rm -rf "$s"
+  [ "${KEEP:-0}" = 1 ] || rm -rf "$s" "$s".*.json
 }
