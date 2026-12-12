@@ -17,7 +17,7 @@ magpie-server upgrade: needs an upgrade: traces has format version 14, and this 
 From the next release. The next release reads the same format as 0.1.0 (14), so it has nothing to upgrade, and `--check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of 0.1.0 made.
 </Note>
 
-You meet an upgrade when a new server does not start on an old store. It changes nothing, and its message has the commands. You choose one of two ways:
+A new server does not start on an old store. It changes nothing, and its message has the commands. Choose one of two ways:
 
 | | the command | `--upgrade auto` |
 |---|---|---|
@@ -37,7 +37,7 @@ magpie-server upgrade --dir traces
 magpie-server upgrade: upgraded: traces now has format version 15 (it had 14): 10 spans and 5 scores of the old files were written again and checked against them, then 2 records of the write log were applied. Now: start the server of this build. The old files are kept as the old copy (1 MB): when you are sure, free them with `magpie-server upgrade --finalize --dir traces`; to go back, run `magpie-server upgrade --undo --dir traces`. An older release of Magpie now refuses this store.
 ```
 
-It writes every span and score again into a new folder inside the store folder, and checks the new files against the old ones. Then the store moves to the new folder in one step. Until that step the store is as it was, so a kill, a full disk or Ctrl-C loses nothing: run the command again.
+It writes every span and score again into a new folder inside the store folder and checks them. Then the store moves there in one step. Until that step the store is as it was: after a kill, a full disk or Ctrl-C, run the command again.
 
 When you are sure of the new release, remove the old copy:
 
@@ -101,10 +101,10 @@ magpie-server: the store is upgraded to format version 15 in 14 s: 809,982 spans
 
 - **Your apps** get `503` with `Retry-After` (gRPC `UNAVAILABLE`). An OpenTelemetry SDK or Collector sends the same spans again, but only for a limited time (a Collector: 5 minutes by default). For a longer upgrade put a Collector in front, with a queue on its disk (`sending_queue.storage`) and no end of the retries (`retry_on_failure.max_elapsed_time: 0`).
 - **No old copy is kept**, so there is no undo. Make your own copy of the folder first.
-- **A stop in the middle** leaves the store as it was, and the next start begins the upgrade again. After 3 starts that never came to the end, the server does not begin it a fourth time: it stays up, answers `503`, and its log names the command to run by hand.
+- **A stop in the middle** leaves the store as it was, and the next start begins again. After 3 starts that never came to the end, the server stays up with `503`, and its log names the command to run by hand.
 - **After a failed upgrade** the server stays up and says so. Run the command next to it: the server sees when the store is upgraded, and goes on.
 
-In Kubernetes and Docker a long upgrade is not stopped by the health checks: the chart's probes look at the port, and the image's health check counts an upgrade that runs as healthy.
+The health checks of the Helm chart and of the Docker image do not stop a long upgrade.
 
 ## How long it takes
 
@@ -127,7 +127,7 @@ TABLE
 
 3. When you see that line, update and restart the read-only servers. A new read-only server that starts too early stops, and says `Upgrade the writer first`.
 
-An empty `--dir` works too: the server downloads the old store, upgrades it, and then takes the bucket. Without `--upgrade auto` it stops before it downloads anything.
+An empty `--dir` works too: the server downloads the old store and upgrades it.
 
 <Accordion title="Go back to the older release">
 Only with the command (it keeps the old copy), and before you finalize: run `magpie-server upgrade --undo` on the `--dir` of the writer. If the new files are not in the bucket yet, start the old server as before. If they are, the old server refuses that bucket: start it with the same `--dir` and a **new prefix** (`--s3 s3://my-bucket/traces-2`), and point the old read-only servers at the new prefix. Writes that came after the upgrade are lost, as with every undo.
@@ -143,9 +143,9 @@ magpie-server upgrade --check --tenants-dir tenants
 magpie-server upgrade --tenants-dir tenants
 ```
 
-The tenants are upgraded one after another, and `--tenant acme` does one. A tenant that fails does not stop the others, and the next run passes over the tenants that are done.
+The tenants are upgraded one after another; `--tenant acme` does one. A tenant that fails does not stop the others.
 
-A server with `--upgrade auto` upgrades a tenant at its first request, one tenant at a time. That tenant answers `503` until it is done, and the others work. Without the flag, a tenant that needs an upgrade answers `503` and the log has one line for it.
+A server with `--upgrade auto` upgrades a tenant at its first request, one at a time. That tenant answers `503` until it is done, and the others work. Without the flag it answers `503`, and the log says why.
 
 <AccordionGroup>
 <Accordion title="Room on the disk for many tenants">
