@@ -195,38 +195,46 @@ fn a_load_stays_in_its_memory() {
     // The same with small spans and with the longest log that a load leaves: the hard stop comes when the store is about
     // to commit by itself, with full queues. A span in memory is much more than its text then, and the allocator of the
     // system adds about a fifth to so many small pieces (2,773 MiB for 2,270 MB counted, F155): a fifth stays free.
-    let k = Kind { name: "the replay of the longest log", input: 1_100, new_words: false, attributes: 2, batch: 1000, spans: 2_000_000, callers: 1, stands_still_ms: 0 };
-    let until_its_commit = |stop: usize| -> usize {
-        for d in [&dir, &stopped] {
-            let _ = std::fs::remove_dir_all(d);
+    // On 4 CPUs too: fewer workers have larger groups, and a load commits where a group ends (GitHub's machines have 4:
+    // 1,336 MB there, and 1,218 with 8 and more).
+    for few in [true, false] {
+        if few && cores == 4 {
+            continue; // the machine itself
         }
-        let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
-        let mut n = 0;
-        while n < stop && st.span_count() == 0 {
-            st.write(batch(&k, n, &mut (n as u64 + 1))).unwrap();
-            n += k.batch;
+        testing::BULK_CORES.set(if few { 4 } else { 0 });
+        let k = Kind { name: if few { "the replay of the longest log, 4 CPUs" } else { "the replay of the longest log" }, input: 1_100, new_words: false, attributes: 2, batch: 1000, spans: 2_000_000, callers: 1, stands_still_ms: 0 };
+        let until_its_commit = |stop: usize| -> usize {
+            for d in [&dir, &stopped] {
+                let _ = std::fs::remove_dir_all(d);
+            }
+            let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
+            let mut n = 0;
+            while n < stop && st.span_count() == 0 {
+                st.write(batch(&k, n, &mut (n as u64 + 1))).unwrap();
+                n += k.batch;
+            }
+            match n == stop {
+                true => copy(&dir, &stopped),
+                false => return st.span_count() as usize, // what the first commit holds
+            }
+            assert_eq!(st.span_count(), 0, "a commit came: the log is not the longest one");
+            n
+        };
+        let first = until_its_commit(k.spans);
+        assert!(first < k.spans, "the load never committed by itself");
+        let spans = until_its_commit(first - k.batch);
+        let mut counts = [0; 6];
+        let peak = peak_of(|| {
+            let st = Store::open(&stopped, opts()).unwrap();
+            assert_eq!(st.span_count() as usize, spans);
+            counts = bulk_counts(&st);
+            st.close().unwrap();
+        });
+        println!("{}: {spans} spans, peak {} MB of {} MB; {counts:?}", k.name, peak / MB, memory / MB);
+        assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
+        if peak > memory / 5 * 4 {
+            over.push((k.name, peak / MB));
         }
-        match n == stop {
-            true => copy(&dir, &stopped),
-            false => return st.span_count() as usize, // what the first commit holds
-        }
-        assert_eq!(st.span_count(), 0, "a commit came: the log is not the longest one");
-        n
-    };
-    let first = until_its_commit(k.spans);
-    assert!(first < k.spans, "the load never committed by itself");
-    let spans = until_its_commit(first - k.batch);
-    let mut counts = [0; 6];
-    let peak = peak_of(|| {
-        let st = Store::open(&stopped, opts()).unwrap();
-        assert_eq!(st.span_count() as usize, spans);
-        counts = bulk_counts(&st);
-        st.close().unwrap();
-    });
-    println!("{}: {spans} spans, peak {} MB of {} MB; {counts:?}", k.name, peak / MB, memory / MB);
-    assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
-    if peak > memory / 5 * 4 {
-        over.push((k.name, peak / MB));
     }
 
     // A second load of the same spans into the full store: every span replaces a stored one. Each of these deletes waits

@@ -143,7 +143,8 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize) -> Option<Limits> {
         start_bytes: START_BYTES,
         commit_text: COMMIT_TEXT.min(free / 3 * 2),
         commit_facts: facts,
-        commit_log: memory / 8 * 3,
+        // A load commits where a group ends, so one more group can come: with few workers that is a large one.
+        commit_log: memory / 8 * 3 - held.min(2 * GROUP_TEXT),
         max_wait_ms: MAX_WAIT_MS,
         slow_ms: 0,
         fail_group: 0,
@@ -657,8 +658,9 @@ mod tests {
                 let groups = (l.workers + 2) * l.held_bytes.max(l.heap_bytes);
                 assert!(groups + l.commit_facts + (256 << 20) + BASE <= memory, "{memory} {cores} {l:?}");
                 // The open after a hard stop: every record of the log in memory.
-                assert!(l.commit_text / 2 * 3 + l.commit_facts + BASE <= memory, "{memory} {cores} {l:?}");
-                assert!(l.commit_log * 2 < memory, "{memory} {cores} {l:?}");
+                // .. up to the end of the group that the commit waits for.
+                assert!((l.commit_text + l.held_bytes.min(l.text_bytes)) / 2 * 3 + l.commit_facts + BASE <= memory, "{memory} {cores} {l:?}");
+                assert!(l.commit_log + l.held_bytes <= memory / 8 * 3 && l.commit_log > l.held_bytes, "{memory} {cores} {l:?}");
             }
         }
         assert_eq!(of(0, 64), None, "0 turns the groups off");
