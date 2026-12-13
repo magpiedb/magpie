@@ -1,0 +1,1567 @@
+//! The search of words in one pass over their lists (ANU-72; docs/plans/WORD-PIECES.md; D-WP-1 to D-WP-6, F-WP-1).
+//!
+//! A level of a filter whose `text` is words, each a part of its own (`"refund order"`), with the keys (trace, user,
+//! kind, ...) and the time range of the same level, is ONE query: `Words`. Before, each word was an OR of two queries
+//! (the input, the output), and with pieces each of those was an OR again (the text field, the words field W): an
+//! inner union gave its documents one by one to an outer one, 2.5 to 3.4 times the instructions of a store with no
+//! pieces.
+//!
+//! A word has up to FOUR lists in a segment: the input, W of the input, the output, W of the output. What is always
+//! true of them (I2, docs/DESIGN-PIECES.md): for ONE text field, the list of the field and its list in W never have
+//! the same document. The input and the output can. So the lengths of the two lists of a field can be added, and the
+//! lengths of all four can not.
+//!
+//! In each segment (`Weight`):
+//! 1. `look`: the keys, then the lists of each word, in the word lists of the segment only. A key or a word that is
+//!    not there: no document, and nothing else is opened. A list of every document says nothing: it is left out.
+//! 2. One list left and no range: that list. Else `Pass`: the documents are found in windows of 4,096 to 65,536
+//!    documents, one bit for each. The shortest side is put into the window; each longer side takes its documents
+//!    out, by a look at each document that is left when there are few of them (`FEW`), else by a window of its own
+//!    and an AND. The time of a document is read last, only for what is left.
+//! 3. A count with no deleted document in the segment opens as little as it can: one text field: the lengths; both:
+//!    the lengths of both less the documents that are in both (`Pass` of the two fields).
+//!
+//! The bits and the cursors are reserved in the search budget of the call before they are made (`fast::call_grow`).
+//! No room: the query that this one took the place of answers the segment (`Words::old`): no document went out yet.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+use tantivy::fastfield::AliveBitSet;
+use tantivy::index::SegmentId;
+use tantivy::postings::{BlockSegmentPostings, SegmentPostings, TermInfo};
+use tantivy::query::{AllScorer, ConstScorer, EmptyScorer, EnableScoring, Explanation, Query, Scorer, Weight};
+use tantivy::schema::{IndexRecordOption, Schema};
+use tantivy::{DocId, DocSet, InvertedIndexReader, Searcher, SeekDangerResult, SegmentOrdinal, SegmentReader, Term, COLLECT_BLOCK_BUFFER_LEN, TERMINATED};
+
+use crate::fast::{Ask, Lease};
+use crate::query::ShortList;
+use crate::span::Fields;
+use crate::store::ScanState;
+use crate::termfile::Terms;
+
+/// The words (64 documents each) of the largest window: 8 KB of bits.
+const WIDE: usize = 1 << 10;
+/// The words of a window after a jump (a `seek`, or a list with a long gap): a caller that jumps from document to
+/// document pays for 4,096 documents, not for 65,536.
+const SMALL: usize = 1 << 6;
+/// A look at one document in one list costs about as much as this many documents of a list put into a window.
+const FEW: u64 = 10;
+
+/// What this query did in a store (`testing::word_counts`).
+#[derive(Default)]
+pub(crate) struct State {
+    /// `testing::one_pass`: the query that this one took the place of answers.
+    pub off: AtomicBool,
+    pub counts: [AtomicU64; WORD_COUNTS],
+    /// What is the same for each search of a segment (`Words::lists`). Pruned with the reader state.
+    segs: Mutex<Segs>,
+    /// The searcher that the last prune saw: its generation and 1 (0: none yet).
+    pruned: AtomicU64,
+}
+
+type Segs = HashMap<SegmentId, Seg, std::hash::BuildHasherDefault<crate::packed::Mix>>;
+
+/// The fields of a word in a segment, found once: four looks at the fields of the segment and two at its columns,
+/// for each segment of each search, were a fifth of a search of a rare word (F-WP-2).
+struct Seg {
+    /// Some span has a pointer in the input, in the output: only then W of the field has a word (scan.rs `answer`).
+    pointed: [bool; 2],
+    /// The word lists of the input, W of the input, the output, W of the output. Not held: the segment reader of the
+    /// search holds them, and a segment that is merged away must let go of its files.
+    readers: [Weak<InvertedIndexReader>; 4],
+    /// Known once a range was asked of the segment.
+    times: Option<Times>,
+}
+
+/// The times of a segment.
+#[derive(Clone, Copy)]
+struct Times {
+    first: i64,
+    last: i64,
+    /// Every document has a time (a span always has one).
+    all: bool,
+}
+
+/// The most segments that `State::segs` knows. Then it starts again with none.
+const SEGS: usize = 4_096;
+
+pub const WORD_COUNTS: usize = 8;
+pub const WORD_NAMES: [&str; WORD_COUNTS] = [
+    "segments asked",
+    "of them, no document: a key or a word is not in the segment",
+    "of them, answered with no list opened (the lengths of the lists)",
+    "of them, answered by the pass over the lists",
+    "of them, answered by the query of before: no room",
+    "lists opened by the pass",
+    "lists of the newest or the oldest spans made on the thread of the caller (`few`)",
+    "segments that such a list left out: no document",
+];
+const ASKED: usize = 0;
+const NONE: usize = 1;
+const LENGTHS: usize = 2;
+const PASS: usize = 3;
+const NO_ROOM: usize = 4;
+const OPENED: usize = 5;
+pub(crate) const SHORT: usize = 6;
+const LEFT_OUT: usize = 7;
+
+impl State {
+    pub(crate) fn add(&self, i: usize, n: u64) {
+        self.counts[i].fetch_add(n, Relaxed);
+    }
+
+    fn segs(&self) -> std::sync::MutexGuard<'_, Segs> {
+        self.segs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Does this query answer the words of a store? Not with a switch of a test that asks for one of the ways of before:
+/// the scan (`testing::scan_search`), or a policy of the search inside a filter (`testing::narrow` and the others).
+pub(crate) fn on(state: &ScanState) -> bool {
+    !state.on.load(Relaxed) && !state.words.off.load(Relaxed) && state.reader.no_policy()
+}
+
+/// The text of a level (one word or more, each a part of its own), its keys and its time range: the documents that
+/// have every word in the input or in the output, and every key, and a time in the range.
+#[derive(Clone)]
+pub(crate) struct Words {
+    pub words: Vec<String>,
+    pub keys: Vec<Term>,
+    /// `from <= started_at < to`.
+    pub range: (Option<i64>, Option<i64>),
+    pub fields: Fields,
+    pub state: Arc<ScanState>,
+    pub ask: Arc<Ask>,
+}
+
+impl std::fmt::Debug for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Words({:?}, {:?}, {:?})", self.words, self.keys, self.range)
+    }
+}
+
+impl Query for Words {
+    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        // The store asks for no scores. With scores: the query of before, which gives what it always gave.
+        if scoring.is_scoring_enabled() {
+            return self.old()?.weight(scoring);
+        }
+        if let Some(s) = scoring.searcher() {
+            self.prune(s);
+        }
+        Ok(Box::new(self.weight_of(scoring.schema().clone(), scoring.searcher().cloned(), vec![])))
+    }
+}
+
+impl Words {
+    /// The query that this one takes the place of: each word an OR of the input and the output (scan.rs), the keys
+    /// and the range next to them, inside `Narrow` when there is a key (gate 4b).
+    pub(crate) fn old(&self) -> tantivy::Result<Box<dyn Query>> {
+        let fs = &self.fields;
+        let (mut texts, mut parts) = (Vec::with_capacity(self.words.len()), Vec::with_capacity(self.words.len()));
+        for w in &self.words {
+            let (q, part) = crate::query::text_part(fs, &self.state, &self.ask, self.range, &[fs.input, fs.output], &[(0, w.clone())], None, false)
+                .map_err(|e| tantivy::TantivyError::InternalError(format!("the query of one word: {e}")))?;
+            texts.push(q);
+            parts.extend(part);
+        }
+        let mut must = crate::query::terms_and_range(fs, &self.keys, self.range);
+        must.extend(texts);
+        let whole = crate::query::all_of(must, vec![], Box::new(tantivy::query::AllQuery));
+        Ok(match self.keys.is_empty() {
+            true => whole,
+            false => Box::new(crate::narrow::Narrow { keys: self.keys.clone(), range: self.range, parts, whole, fields: *fs, state: self.state.clone(), ask: self.ask.clone() }),
+        })
+    }
+
+    fn weight_of(&self, schema: Schema, searcher: Option<Searcher>, looked: Vec<(SegmentId, Look)>) -> WordsWeight {
+        WordsWeight { q: self.clone(), schema, searcher, looked, old: OnceLock::new() }
+    }
+
+    /// The weight for the segments that the caller looked at (`few`).
+    pub(crate) fn weight_with(&self, s: &Searcher, looked: Vec<(SegmentId, Look)>) -> WordsWeight {
+        self.prune(s);
+        self.weight_of(s.schema().clone(), Some(s.clone()), looked)
+    }
+
+    /// The store forgets the segments that are not in `s` any more. Once for each generation of the searcher: this
+    /// query makes no part of the reader state, and the queries that make them prune at each of their searches.
+    fn prune(&self, s: &Searcher) {
+        let now = s.generation().generation_id() + 1;
+        if self.state.words.pruned.swap(now, Relaxed) == now {
+            return;
+        }
+        self.state.reader.prune(s);
+        let segs = s.segment_readers();
+        self.state.words.segs().retain(|id, _| segs.iter().any(|seg| seg.segment_id() == *id));
+    }
+
+    /// The word lists of the fields of a word in a segment (`Seg::readers`). None: no word is in it.
+    fn lists(&self, seg: &SegmentReader) -> tantivy::Result<[Option<Arc<InvertedIndexReader>>; 4]> {
+        let mut out = [const { None }; 4];
+        if let Some(known) = self.state.words.segs().get(&seg.segment_id()) {
+            let mut all = true;
+            for (slot, out) in out.iter_mut().enumerate() {
+                if slot % 2 == 0 || known.pointed[slot / 2] {
+                    *out = known.readers[slot].upgrade();
+                    all &= out.is_some();
+                }
+            }
+            if all {
+                return Ok(out);
+            }
+        }
+        // A field with no recipe in the segment has no W there (scan.rs `answer`). Not known: W is asked.
+        let mut pointed = [false; 2];
+        for (which, p) in pointed.iter_mut().enumerate() {
+            *p = crate::fast::has_recipe(&self.state.reader, seg, which, &mut crate::prim::Tank::free())? != Some(false);
+        }
+        let mut readers = [const { Weak::new() }; 4];
+        for (slot, field) in [self.fields.input, self.fields.w[0], self.fields.output, self.fields.w[1]].into_iter().enumerate() {
+            if slot % 2 == 0 || pointed[slot / 2] {
+                let inv = seg.inverted_index(field)?;
+                readers[slot] = Arc::downgrade(&inv);
+                out[slot] = Some(inv);
+            }
+        }
+        let mut segs = self.state.words.segs();
+        if segs.len() >= SEGS {
+            segs.clear();
+        }
+        segs.insert(seg.segment_id(), Seg { pointed, readers, times: None });
+        Ok(out)
+    }
+
+    /// The word lists of a segment: what it has of each key and of each word. Nothing else is read.
+    pub(crate) fn look(&self, seg: &SegmentReader) -> tantivy::Result<Look> {
+        let mut sides = Vec::new(); // no memory for a segment that has not all of them
+        for key in &self.keys {
+            let inv = seg.inverted_index(key.field())?;
+            let Some(info) = inv.terms().get(key.serialized_value_bytes())? else { return Ok(Look::none()) };
+            if info.doc_freq < seg.max_doc() {
+                let n = info.doc_freq;
+                sides.push(Side { lists: [Some((inv, info)), None, None, None], of: [n, 0] });
+            }
+        }
+        let invs = self.lists(seg)?;
+        for (i, w) in self.words.iter().enumerate() {
+            if self.words[..i].contains(w) {
+                continue;
+            }
+            let (mut lists, mut of) = ([const { None }; 4], [0u32; 2]);
+            for (slot, inv) in invs.iter().enumerate() {
+                let Some(inv) = inv else { continue };
+                if let Some(info) = inv.terms().get(w.as_bytes())? {
+                    of[slot / 2] = of[slot / 2].saturating_add(info.doc_freq);
+                    lists[slot] = Some((inv.clone(), info));
+                }
+            }
+            if of == [0, 0] {
+                return Ok(Look::none());
+            }
+            // The two lists of one field have no document together (I2): a sum of every document is every document.
+            if of[0] < seg.max_doc() && of[1] < seg.max_doc() {
+                sides.push(Side { lists, of });
+            }
+        }
+        sides.sort_by_key(Side::cost);
+        let pieces = [&invs[1], &invs[3]].into_iter().flatten().count() * self.words.len();
+        Ok(Look { sides: Some(sides), pieces: pieces as u64 })
+    }
+
+    /// For a list of the newest or the oldest spans: what every segment has, when the index is small and its word lists
+    /// are in memory (the bounds of `ShortList`, D553). Then a segment with no document is left out before its
+    /// columns are opened and before a thread is woken. None: the segments are visited in the order of their times,
+    /// as before: a look at every segment would wait for a cold disk or a bucket one segment after the other, and
+    /// the newest segments may be all that the list needs.
+    pub(crate) fn few(&self, s: &Searcher, files: Option<&Terms>, most: &ShortList) -> tantivy::Result<Option<Vec<(SegmentOrdinal, Look)>>> {
+        let (Some(files), segs) = (files, s.segment_readers()) else { return Ok(None) };
+        if segs.len() > most.segments || s.num_docs() > most.index || !segs.iter().all(|seg| files.there(seg)) {
+            return Ok(None);
+        }
+        let mut with = Vec::with_capacity(segs.len());
+        for (ord, seg) in (0..).zip(segs) {
+            let look = self.look(seg)?;
+            if look.sides.is_some() {
+                with.push((ord, look));
+            }
+        }
+        self.state.words.add(LEFT_OUT, (segs.len() - with.len()) as u64);
+        Ok(Some(with))
+    }
+
+    /// The bounds of the range that a time can be in, both ends inside. None: no time is in it.
+    fn bounds(&self) -> Option<(i64, i64)> {
+        let last = match self.range.1 {
+            None => i64::MAX,
+            Some(to) => to.checked_sub(1)?,
+        };
+        let first = self.range.0.unwrap_or(i64::MIN);
+        (first <= last).then_some((first, last))
+    }
+}
+
+type List = (Arc<InvertedIndexReader>, TermInfo);
+
+/// A key (one list) or a word (up to four: the input, W of the input, the output, W of the output) in one segment.
+struct Side {
+    lists: [Option<List>; 4],
+    /// The documents (deleted ones too) of the input and of the output: of a key, its list and 0.
+    of: [u32; 2],
+}
+
+impl Side {
+    /// The most documents it can have, and what it costs to walk it.
+    fn cost(&self) -> u64 {
+        u64::from(self.of[0]) + u64::from(self.of[1])
+    }
+
+    /// No document is in two of its lists.
+    fn apart(&self) -> bool {
+        self.of[0] == 0 || self.of[1] == 0
+    }
+
+}
+
+/// A side of a pass: some lists of a `Side`, the most documents that they have, and if no document is in two of them.
+type Part<'a> = (&'a [Option<List>], u64, bool);
+
+/// What a segment has of the keys and the words of a query.
+pub(crate) struct Look {
+    /// The sides that take a document out, the shortest first. None: a key or a word is not in the segment.
+    sides: Option<Vec<Side>>,
+    /// The text parts of which some span has a pointer in the field (`FAST_WORD` counts them).
+    pieces: u64,
+}
+
+impl Look {
+    fn none() -> Look {
+        Look { sides: None, pieces: 0 }
+    }
+
+    /// The most documents of the segment that a pass starts from. None: no document can match.
+    pub(crate) fn cost(&self, seg: &SegmentReader) -> Option<u64> {
+        self.sides.as_ref().map(|s| s.first().map_or(u64::from(seg.max_doc()), Side::cost))
+    }
+}
+
+pub(crate) struct WordsWeight {
+    q: Words,
+    schema: Schema,
+    searcher: Option<Searcher>,
+    /// The segments that `few` looked at.
+    looked: Vec<(SegmentId, Look)>,
+    /// `Words::old`, when a segment has no room or somebody asks for what only it can give.
+    old: OnceLock<Box<dyn Weight>>,
+}
+
+/// The answer of one segment.
+enum Answer {
+    None,
+    All,
+    One(SegmentPostings),
+    Pass(Pass),
+    /// A range alone, or the query of before (no room).
+    Other(Box<dyn Scorer>),
+}
+
+impl WordsWeight {
+    fn old(&self) -> tantivy::Result<&dyn Weight> {
+        if let Some(w) = self.old.get() {
+            return Ok(&**w);
+        }
+        let scoring = match &self.searcher {
+            Some(s) => EnableScoring::disabled_from_searcher(s),
+            None => EnableScoring::disabled_from_schema(&self.schema),
+        };
+        let w = self.q.old()?.weight(scoring)?;
+        Ok(&**self.old.get_or_init(|| w))
+    }
+
+    fn counts(&self) -> &State {
+        &self.q.state.words
+    }
+
+    /// Calls `f` with what the segment has.
+    fn with_look<T>(&self, seg: &SegmentReader, f: impl FnOnce(&Look) -> tantivy::Result<T>) -> tantivy::Result<T> {
+        self.counts().add(ASKED, 1);
+        let look;
+        let look = match self.looked.iter().find(|(id, _)| *id == seg.segment_id()) {
+            Some((_, look)) => look,
+            None => {
+                look = self.q.look(seg)?;
+                &look
+            }
+        };
+        if look.pieces > 0 {
+            self.q.state.reader.count(crate::fast::FAST_WORD, look.pieces);
+        }
+        f(look)
+    }
+
+    /// The range of the query in this segment. None: no document is in it. Some(None): every document is.
+    fn within(&self, seg: &SegmentReader, cost: u64) -> tantivy::Result<Option<Option<Within>>> {
+        if self.q.range == (None, None) {
+            return Ok(Some(None));
+        }
+        let Some((first, last)) = self.q.bounds() else { return Ok(None) };
+        let words = &self.q.state.words;
+        let known = words.segs().get(&seg.segment_id()).and_then(|s| s.times);
+        let (times, col) = match known {
+            Some(times) => (times, None),
+            None => {
+                let col = crate::fast::times_of(&self.q.state.reader, seg)?;
+                let n = col.col.values.num_vals();
+                let times = match n {
+                    0 => Times { first: i64::MAX, last: i64::MIN, all: false },
+                    _ => Times { first: col.col.min_value(), last: col.col.max_value(), all: n == seg.max_doc() },
+                };
+                if let Some(s) = words.segs().get_mut(&seg.segment_id()) {
+                    s.times = Some(times);
+                }
+                (times, Some(col))
+            }
+        };
+        if times.last < first || times.first > last {
+            return Ok(None);
+        }
+        // A document with no time is in no range.
+        if times.all && times.first >= first && times.last <= last {
+            return Ok(Some(None));
+        }
+        let col = match col {
+            Some(col) => col,
+            None => crate::fast::times_of(&self.q.state.reader, seg)?,
+        };
+        // Many documents to ask: the first and the last time of each block of documents (edge.rs) leave out the
+        // blocks that are outside the range. The first query of a segment reads its times once for that.
+        let blocks = (cost * 16 > u64::from(seg.max_doc())).then(|| crate::edge::blocks_of(seg, &col.col));
+        Ok(Some(Some(Within { times: col, all: times.all, first, last, blocks })))
+    }
+
+    fn answer(&self, seg: &SegmentReader, look: &Look, boost: tantivy::Score) -> tantivy::Result<Answer> {
+        let Some(sides) = &look.sides else {
+            self.counts().add(NONE, 1);
+            return Ok(Answer::None);
+        };
+        let Some(within) = self.within(seg, sides.first().map_or(0, Side::cost))? else {
+            self.counts().add(NONE, 1);
+            return Ok(Answer::None);
+        };
+        if sides.is_empty() {
+            self.counts().add(LENGTHS, 1);
+            let Some(_) = within else { return Ok(Answer::All) };
+            let range = crate::query::time_range(self.q.fields.started_at, self.q.range.0, self.q.range.1).expect("a range was asked");
+            return Ok(Answer::Other(range.weight(EnableScoring::disabled_from_schema(&self.schema))?.scorer(seg, boost)?));
+        }
+        if let (None, [side]) = (&within, &sides[..]) {
+            let mut lists = side.lists.iter().flatten();
+            if let (Some((inv, info)), None) = (lists.next(), lists.next()) {
+                self.counts().add(PASS, 1);
+                self.counts().add(OPENED, 1);
+                return Ok(Answer::One(inv.read_postings_from_terminfo(info, IndexRecordOption::Basic)?));
+            }
+        }
+        Ok(match self.pass(seg, sides.iter().map(|s| (&s.lists[..], s.cost(), s.apart())), within)? {
+            Some(pass) => Answer::Pass(pass),
+            None => Answer::Other(self.old()?.scorer(seg, boost)?),
+        })
+    }
+
+    /// Opens the lists of a pass, after their room is reserved. None: no room.
+    fn pass<'a>(&self, seg: &SegmentReader, sides: impl Iterator<Item = Part<'a>> + Clone, within: Option<Within>) -> tantivy::Result<Option<Pass>> {
+        let reader = &self.q.state.reader;
+        let lists = sides.clone().map(|s| s.0.iter().flatten().count()).sum();
+        let mut lease = crate::fast::call_lease(reader, &self.q.ask);
+        if !crate::fast::call_grow(reader, &self.q.ask, &mut lease, room(lists)) {
+            self.counts().add(NO_ROOM, 1);
+            return Ok(None);
+        }
+        self.counts().add(PASS, 1);
+        self.counts().add(OPENED, lists as u64);
+        let mut desk = Desk::take();
+        for (lists, cost, apart) in sides {
+            let from = desk.open;
+            for (inv, info) in lists.iter().flatten() {
+                inv.read_block_postings_again(info, IndexRecordOption::Basic, desk.next())?;
+            }
+            let lists = from..desk.open;
+            desk.sides.push(Open { lists, cost, apart });
+        }
+        crate::fast::hold(reader);
+        Ok(Some(Pass { desk, max_doc: seg.max_doc(), within, start: 0, end: 0, word: 0, base: 0, left: 0..0, floor: 0, doc: 0, _lease: lease }))
+    }
+
+    /// The count of a segment with no deleted document.
+    fn count_all(&self, seg: &SegmentReader, look: &Look) -> tantivy::Result<u32> {
+        if let (Some([side]), (None, None)) = (look.sides.as_deref(), self.q.range) {
+            // One word or one key alone: the lengths of its lists, less the documents that are in both text fields.
+            if side.apart() {
+                self.counts().add(LENGTHS, 1);
+                return Ok(side.cost() as u32);
+            }
+            let (input, output) = side.lists.split_at(2);
+            let mut both = [(input, u64::from(side.of[0]), true), (output, u64::from(side.of[1]), true)];
+            both.sort_by_key(|s| s.1);
+            return match self.pass(seg, both.into_iter(), None)? {
+                Some(mut pass) => Ok((side.cost() - pass.count_all()) as u32),
+                None => self.old()?.count(seg),
+            };
+        }
+        Ok(match self.answer(seg, look, 1.0)? {
+            Answer::None => 0,
+            Answer::All => seg.max_doc(),
+            Answer::One(mut one) => one.count_including_deleted(),
+            Answer::Pass(mut pass) => pass.count_all() as u32,
+            Answer::Other(mut s) => s.count_including_deleted(),
+        })
+    }
+}
+
+impl Weight for WordsWeight {
+    fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
+        self.with_look(seg, |look| {
+            Ok(match self.answer(seg, look, boost)? {
+                Answer::None => Box::new(EmptyScorer) as Box<dyn Scorer>,
+                Answer::All => Box::new(AllScorer::new(seg.max_doc())),
+                Answer::One(one) => Box::new(ConstScorer::new(one, boost)),
+                Answer::Pass(mut pass) => {
+                    pass.advance();
+                    Box::new(ConstScorer::new(pass, boost))
+                }
+                Answer::Other(s) => s,
+            })
+        })
+    }
+
+    fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
+        let Some(alive) = seg.alive_bitset() else { return self.with_look(seg, |look| self.count_all(seg, look)) };
+        // Deleted documents are still in the lists: each document of the answer is asked for.
+        self.with_look(seg, |look| {
+            Ok(match self.answer(seg, look, 1.0)? {
+                Answer::None => 0,
+                Answer::All => seg.num_docs(),
+                Answer::One(mut one) => one.count(alive),
+                Answer::Pass(mut pass) => pass.count_alive(alive) as u32,
+                Answer::Other(mut s) => s.count(alive),
+            })
+        })
+    }
+
+    fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
+        let mut buffer = [0; COLLECT_BLOCK_BUFFER_LEN];
+        let mut each = |docs: &mut dyn DocSet| loop {
+            let n = docs.fill_buffer(&mut buffer);
+            callback(&buffer[..n]);
+            if n < buffer.len() {
+                return;
+            }
+        };
+        self.with_look(seg, |look| {
+            match self.answer(seg, look, 1.0)? {
+                Answer::None => {}
+                Answer::All => each(&mut AllScorer::new(seg.max_doc())),
+                Answer::One(mut one) => each(&mut one),
+                Answer::Pass(mut pass) => {
+                    pass.advance();
+                    each(&mut pass)
+                }
+                Answer::Other(mut s) => each(&mut *s),
+            }
+            Ok(())
+        })
+    }
+
+    fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        self.old()?.explain(seg, doc)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The pass
+
+type Bits = [u64; WIDE];
+
+/// The bytes of a pass: its desk with the cursors of its lists.
+fn room(lists: usize) -> usize {
+    std::mem::size_of::<Sheets>() + lists * crate::fast::CURSOR_BYTES
+}
+
+/// What a pass works with: its windows and its cursors.
+struct Sheets {
+    bits: Bits,
+    /// The window of a longer side.
+    other: Bits,
+    /// The shortest first. It decides the windows; the others follow.
+    sides: Vec<Open>,
+    /// The cursors of the sides, one side after the other: the first `open` of them. The others are closed.
+    lists: Vec<Cursor>,
+    open: usize,
+}
+
+/// The sheets of one pass. They are used again by a later one: a search of a rare word took as long to make them new
+/// for each segment (16 KB of zeros, a KB for each list) as to read its lists (F-WP-2). At most `DESKS` lie idle in
+/// the process, each with at most `LISTS` cursors (0.6 MB in all), and they hold no bytes of a file.
+struct Desk(Option<Box<Sheets>>);
+
+const DESKS: usize = 16;
+const LISTS: usize = 16;
+static IDLE: Mutex<Vec<Box<Sheets>>> = Mutex::new(Vec::new());
+
+impl Desk {
+    /// The windows hold what the pass before left in them: a pass clears the words of a window before it uses them.
+    fn take() -> Desk {
+        let idle = IDLE.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        Desk(Some(idle.unwrap_or_else(|| Box::new(Sheets { bits: [0; WIDE], other: [0; WIDE], sides: vec![], lists: vec![], open: 0 }))))
+    }
+}
+
+impl std::ops::Deref for Desk {
+    type Target = Sheets;
+    #[inline(always)]
+    fn deref(&self) -> &Sheets {
+        self.0.as_ref().expect("sheets until it is dropped")
+    }
+}
+
+impl std::ops::DerefMut for Desk {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Sheets {
+        self.0.as_mut().expect("sheets until it is dropped")
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let Some(mut s) = self.0.take() else { return };
+        s.sides.clear();
+        s.lists.truncate(LISTS);
+        // Closed: no cursor keeps the bytes of a file. After an error or a panic too.
+        for c in s.lists.iter_mut().take(s.open) {
+            c.list.close();
+        }
+        s.open = 0;
+        let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        if idle.len() < DESKS {
+            idle.push(s);
+        }
+    }
+}
+
+impl Sheets {
+    /// The next cursor, to be opened.
+    fn next(&mut self) -> &mut BlockSegmentPostings {
+        if self.open == self.lists.len() {
+            self.lists.push(Cursor { list: BlockSegmentPostings::empty(), at: 0 });
+        }
+        self.open += 1;
+        let c = &mut self.lists[self.open - 1];
+        c.at = 0;
+        &mut c.list
+    }
+}
+
+/// A list and a place in it: every document before `at` was used, or nobody needs it.
+struct Cursor {
+    list: BlockSegmentPostings,
+    at: usize,
+}
+
+impl Cursor {
+    /// `TERMINATED` at the end (a block is filled up with it).
+    #[inline]
+    fn doc(&self) -> DocId {
+        self.list.doc(self.at)
+    }
+
+    #[inline]
+    fn seek(&mut self, target: DocId) -> DocId {
+        if self.doc() < target {
+            self.at = self.list.seek(target);
+        }
+        self.doc()
+    }
+
+    /// Calls `each` with the documents before `end`, in runs of one block, and goes behind them.
+    #[inline(always)]
+    fn take(&mut self, end: DocId, mut each: impl FnMut(&[DocId])) {
+        loop {
+            let docs = &self.list.docs()[self.at..];
+            let Some(&last) = docs.last() else { return };
+            if last >= end {
+                let n = docs.partition_point(|d| *d < end);
+                each(&docs[..n]);
+                self.at += n;
+                return;
+            }
+            each(docs);
+            self.list.advance();
+            self.at = 0;
+        }
+    }
+}
+
+/// The lists of a key or of a word, open: their places in `Sheets::lists`.
+struct Open {
+    lists: Range<usize>,
+    cost: u64,
+    /// No document is in two of the lists.
+    apart: bool,
+}
+
+/// No document before this one is left in the lists of a side.
+fn first(side: &[Cursor]) -> DocId {
+    side.iter().map(Cursor::doc).min().unwrap_or(TERMINATED)
+}
+
+fn seek(side: &mut [Cursor], target: DocId) {
+    for l in side {
+        l.seek(target);
+    }
+}
+
+#[inline]
+fn has(side: &mut [Cursor], doc: DocId) -> bool {
+    side.iter_mut().any(|l| l.seek(doc) == doc)
+}
+
+/// Puts the documents of a side before `end` into the window. Gives how many it put there (one in two lists is two).
+fn put(side: &mut [Cursor], end: DocId, bits: &mut Bits) -> u64 {
+    let mut n = 0;
+    for l in side {
+        l.take(end, |docs| {
+            for &d in docs {
+                bits[(d / 64) as usize % WIDE] |= 1 << (d % 64);
+            }
+            n += docs.len() as u64;
+        });
+    }
+    n
+}
+
+/// How many of the documents of a side before `end` are in the window (a side that is `apart` only).
+fn count_in(side: &mut [Cursor], end: DocId, bits: &Bits) -> u64 {
+    let mut n = 0;
+    for l in side {
+        l.take(end, |docs| n += docs.iter().map(|&d| bits[(d / 64) as usize % WIDE] >> (d % 64) & 1).sum::<u64>());
+    }
+    n
+}
+
+/// The time range, for the documents that are left.
+struct Within {
+    times: Arc<crate::fast::Times>,
+    /// Every document has a time.
+    all: bool,
+    first: i64,
+    last: i64,
+    /// edge.rs: the first and the last time of each block of `edge::BLOCK` documents.
+    blocks: Option<crate::edge::Blocks>,
+}
+
+/// A window ends before this many blocks (4,096 documents) with no time of the range.
+const GAP: usize = 8;
+
+impl Within {
+    fn has(&self, doc: DocId) -> bool {
+        self.times.col.first(doc).is_some_and(|t| t >= self.first && t <= self.last)
+    }
+
+    /// Can a document of the block be in the range?
+    #[inline]
+    fn meets(&self, (first, last): &(i64, i64)) -> bool {
+        *last >= self.first && *first <= self.last
+    }
+
+    /// The first document from `doc` on whose block can hold a time of the range.
+    fn next(&self, doc: DocId) -> DocId {
+        let Some(blocks) = &self.blocks else { return doc };
+        let at = (doc / crate::edge::BLOCK) as usize;
+        match blocks.iter().skip(at).position(|b| self.meets(b)) {
+            None => TERMINATED,
+            Some(0) => doc,
+            Some(n) => (at + n) as DocId * crate::edge::BLOCK,
+        }
+    }
+
+    /// Where a window from `doc` (a place that `next` gave) to `end` can stop: the documents between are outside.
+    fn end(&self, doc: DocId, end: DocId) -> DocId {
+        let Some(blocks) = &self.blocks else { return end };
+        let mut last = (doc / crate::edge::BLOCK) as usize;
+        for (i, b) in blocks.iter().enumerate().take(end.div_ceil(crate::edge::BLOCK) as usize).skip(last) {
+            if self.meets(b) {
+                last = i;
+            } else if i - last >= GAP {
+                break;
+            }
+        }
+        end.min((last as DocId + 1) * crate::edge::BLOCK)
+    }
+
+    /// Takes the documents outside the range out of the words `at` of a window whose word `w` starts at document
+    /// `base + (w - at.start) * 64`. Gives how many are left.
+    fn keep(&self, base: DocId, at: Range<usize>, bits: &mut Bits) -> u64 {
+        let (mut docs, mut times, mut n, mut left) = ([0; 64], [None; 64], 0, 0);
+        let mut ask = |docs: &[DocId], bits: &mut Bits| {
+            times[..docs.len()].fill(None);
+            self.times.col.first_vals(docs, &mut times[..docs.len()]);
+            for (&d, t) in docs.iter().zip(&times) {
+                let out = !t.is_some_and(|t| t >= self.first && t <= self.last);
+                bits[(d / 64) as usize % WIDE] &= !(u64::from(out) << (d % 64));
+                left += u64::from(!out);
+            }
+        };
+        let mut whole = 0;
+        for w in at.clone() {
+            let mut x = bits[w];
+            if x == 0 {
+                continue;
+            }
+            let from = base + (w - at.start) as u32 * 64;
+            if let Some(blocks) = &self.blocks {
+                // The word is in one block (`edge::BLOCK` is 8 words).
+                let block = &blocks[(from / crate::edge::BLOCK) as usize];
+                if !self.meets(block) {
+                    bits[w] = 0;
+                    continue;
+                }
+                if self.all && block.0 >= self.first && block.1 <= self.last {
+                    whole += u64::from(x.count_ones());
+                    continue;
+                }
+            }
+            while x != 0 {
+                docs[n] = from + x.trailing_zeros();
+                x &= x - 1;
+                n += 1;
+                if n == docs.len() {
+                    ask(&docs, bits);
+                    n = 0;
+                }
+            }
+        }
+        ask(&docs[..n], bits);
+        left + whole
+    }
+}
+
+/// The documents that are in every side and in the range, in order. A new one is before its first document
+/// (`advance` goes to it).
+pub(crate) struct Pass {
+    desk: Desk,
+    max_doc: u32,
+    within: Option<Within>,
+    /// The window is `start..end`. The word of `bits` of a document is its number / 64, in a ring of `WIDE` words.
+    start: DocId,
+    end: DocId,
+    /// The documents of the window after `doc`: what is left of the word of `doc` (`word`, whose first document is
+    /// `base`), and the words of `bits` that were not walked yet.
+    word: u64,
+    base: DocId,
+    left: Range<usize>,
+    /// No document before this one is wanted.
+    floor: DocId,
+    doc: DocId,
+    _lease: Lease,
+}
+
+impl Pass {
+    /// The cursors of side `i`.
+    fn side(&mut self, i: usize) -> &mut [Cursor] {
+        let s = &mut *self.desk;
+        &mut s.lists[s.sides[i].lists.clone()]
+    }
+
+    /// About how many documents side `i` has in the window, from its length.
+    fn here(&self, i: usize) -> u64 {
+        self.desk.sides[i].cost * u64::from(self.end - self.start) / u64::from(self.max_doc)
+    }
+
+    /// Is it cheaper to look up each of `n` documents in the lists of side `i` than to walk these lists in the window?
+    fn look_up(&self, i: usize, n: u64) -> bool {
+        n * self.desk.sides[i].lists.len() as u64 * FEW < self.here(i)
+    }
+
+    /// Starts the next window that has a document of the shortest side, and puts that side into it. Gives how many
+    /// documents it put there (`Open::put`). None: no document is left.
+    fn start(&mut self) -> Option<u64> {
+        let mut at = first(self.side(0));
+        loop {
+            if let Some(w) = &self.within {
+                self.floor = self.floor.max(w.next(at.max(self.floor)));
+            }
+            if at >= self.floor {
+                break;
+            }
+            let floor = self.floor;
+            seek(self.side(0), floor);
+            at = first(self.side(0));
+        }
+        if at >= self.max_doc {
+            return None;
+        }
+        // A window that follows the last one is wide, one after a jump is small. It starts at the word of its first
+        // document and ends at a place that is a whole number of windows, so it never goes round the ring. Not after
+        // the end of the segment: a store has many small ones, and each word of a window is work.
+        let wide = WIDE as u32 * 64;
+        let size = if at / wide * wide <= self.end { wide } else { SMALL as u32 * 64 };
+        self.start = at / 64 * 64;
+        self.end = ((at / size + 1) * size).min(self.max_doc.next_multiple_of(64));
+        if let Some(w) = &self.within {
+            self.end = w.end(at, self.end);
+        }
+        let w = (self.start / 64) as usize % WIDE;
+        self.left = w..w + ((self.end - self.start) / 64) as usize;
+        let s = &mut *self.desk;
+        s.bits[self.left.clone()].fill(0);
+        Some(put(&mut s.lists[s.sides[0].lists.clone()], self.end, &mut s.bits))
+    }
+
+    /// Side `i` takes the documents that it does not have out of the window, where at most `n` are left. Gives how
+    /// many are left.
+    fn and(&mut self, i: usize, n: u64) -> u64 {
+        let look_up = self.look_up(i, n);
+        let s = &mut *self.desk;
+        let side = &mut s.lists[s.sides[i].lists.clone()];
+        let mut left = 0;
+        if look_up {
+            for (k, word) in s.bits[self.left.clone()].iter_mut().enumerate() {
+                let mut x = *word;
+                while x != 0 {
+                    let bit = x.trailing_zeros();
+                    x &= x - 1;
+                    match has(side, self.start + k as u32 * 64 + bit) {
+                        true => left += 1,
+                        false => *word &= !(1 << bit),
+                    }
+                }
+            }
+            return left;
+        }
+        s.other[self.left.clone()].fill(0);
+        seek(side, self.start);
+        put(side, self.end, &mut s.other);
+        for (a, b) in s.bits[self.left.clone()].iter_mut().zip(&s.other[self.left.clone()]) {
+            *a &= b;
+            left += u64::from(a.count_ones());
+        }
+        left
+    }
+
+    /// The documents that are left of `n` in the window after side `i`: none when the side has no document in it, and
+    /// then no window before its next document is needed.
+    fn after(&mut self, i: usize, n: u64) -> u64 {
+        let next = first(self.side(i));
+        if next >= self.end {
+            self.floor = self.floor.max(next);
+            return 0;
+        }
+        n
+    }
+
+    /// The next window that has a document of the answer. False: there is none.
+    fn fill(&mut self) -> bool {
+        while let Some(mut n) = self.start() {
+            for i in 1..self.desk.sides.len() {
+                n = self.after(i, n);
+                if n == 0 {
+                    break;
+                }
+                n = self.and(i, n);
+            }
+            if n > 0 {
+                if let Some(w) = &self.within {
+                    n = w.keep(self.start, self.left.clone(), &mut self.desk.bits);
+                }
+            }
+            if n > 0 {
+                return true;
+            }
+        }
+        self.left = 0..0;
+        false
+    }
+
+    /// The count of every document, deleted ones too, of a new pass.
+    fn count_all(&mut self) -> u64 {
+        let mut total = 0;
+        let last = self.desk.sides.len() - 1;
+        if last > 0 && self.within.is_none() && self.desk.sides[last].apart {
+            // The last side needs no window of its own: each of its documents is looked up in the window.
+            while let Some(mut n) = self.start() {
+                for i in 1..=last {
+                    n = self.after(i, n);
+                    if n == 0 {
+                        break;
+                    }
+                    if i == last && !self.look_up(i, n) {
+                        let s = &mut *self.desk;
+                        let side = &mut s.lists[s.sides[i].lists.clone()];
+                        seek(side, self.start);
+                        n = count_in(side, self.end, &s.bits);
+                    } else {
+                        n = self.and(i, n);
+                    }
+                }
+                total += n;
+            }
+            return total;
+        }
+        while self.fill() {
+            total += self.desk.bits[self.left.clone()].iter().map(|w| u64::from(w.count_ones())).sum::<u64>();
+        }
+        total
+    }
+
+    /// The count of the documents that are not deleted, of a new pass.
+    fn count_alive(&mut self, alive: &AliveBitSet) -> u64 {
+        let mut total = 0;
+        while self.fill() {
+            for (k, w) in self.left.clone().enumerate() {
+                let mut x = self.desk.bits[w];
+                while x != 0 {
+                    total += u64::from(alive.is_alive(self.start + k as u32 * 64 + x.trailing_zeros()));
+                    x &= x - 1;
+                }
+            }
+        }
+        total
+    }
+
+    /// Goes to the next word that has a document. False: the pass is at its end.
+    fn next_word(&mut self) -> bool {
+        loop {
+            while self.left.start < self.left.end {
+                let w = self.left.start;
+                self.left.start += 1;
+                self.word = self.desk.bits[w];
+                if self.word != 0 {
+                    self.base = self.start + (w - (self.start / 64) as usize % WIDE) as u32 * 64;
+                    return true;
+                }
+            }
+            if !self.fill() {
+                self.stop();
+                return false;
+            }
+        }
+    }
+
+    /// The end of the answer, at once.
+    fn stop(&mut self) -> DocId {
+        (self.word, self.left) = (0, 0..0);
+        self.floor = TERMINATED;
+        self.doc = TERMINATED;
+        TERMINATED
+    }
+}
+
+impl DocSet for Pass {
+    #[inline]
+    fn advance(&mut self) -> DocId {
+        if self.word == 0 && (self.doc == TERMINATED || !self.next_word()) {
+            return TERMINATED;
+        }
+        self.doc = self.base + self.word.trailing_zeros();
+        self.word &= self.word - 1;
+        self.doc
+    }
+
+    fn seek(&mut self, target: DocId) -> DocId {
+        if target <= self.doc {
+            return self.doc;
+        }
+        if target >= TERMINATED {
+            return self.stop();
+        }
+        if target >= self.end {
+            (self.word, self.left, self.floor) = (0, 0..0, target);
+        } else if self.word != 0 && target - self.base < 64 {
+            self.word &= u64::MAX << (target - self.base);
+        } else {
+            // `target` is in the window: the words before its own are done.
+            self.word = 0;
+            let w = (target / 64) as usize % WIDE;
+            if w >= self.left.start && w < self.left.end {
+                self.left.start = w;
+                self.desk.bits[w] &= u64::MAX << (target % 64);
+            }
+        }
+        self.advance()
+    }
+
+    fn seek_danger(&mut self, target: DocId) -> SeekDangerResult {
+        if target >= TERMINATED {
+            return SeekDangerResult::SeekLowerBound(target);
+        }
+        if target == self.doc {
+            return SeekDangerResult::Found;
+        }
+        if target < self.end {
+            let doc = self.seek(target);
+            return match doc == target {
+                true => SeekDangerResult::Found,
+                false => SeekDangerResult::SeekLowerBound(doc),
+            };
+        }
+        // Outside the window: the lists are asked for this one document, and no window is made for it.
+        (self.word, self.left, self.end) = (0, 0..0, 0);
+        for i in 0..self.desk.sides.len() {
+            let side = self.side(i);
+            if !has(side, target) {
+                self.floor = first(side);
+                return SeekDangerResult::SeekLowerBound(self.floor);
+            }
+        }
+        self.floor = target + 1;
+        if self.within.as_ref().is_some_and(|w| !w.has(target)) {
+            return SeekDangerResult::SeekLowerBound(target + 1);
+        }
+        self.doc = target;
+        SeekDangerResult::Found
+    }
+
+    fn fill_buffer(&mut self, buffer: &mut [DocId; COLLECT_BLOCK_BUFFER_LEN]) -> usize {
+        if self.doc == TERMINATED {
+            return 0;
+        }
+        buffer[0] = self.doc;
+        let mut n = 1;
+        loop {
+            while self.word != 0 {
+                let doc = self.base + self.word.trailing_zeros();
+                self.word &= self.word - 1;
+                if n == buffer.len() {
+                    // The buffer is full: this is the document that the pass stands on.
+                    self.doc = doc;
+                    return n;
+                }
+                buffer[n] = doc;
+                n += 1;
+            }
+            if !self.next_word() {
+                return n;
+            }
+        }
+    }
+
+    #[inline]
+    fn doc(&self) -> DocId {
+        self.doc
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.desk.sides[0].cost.min(u64::from(self.max_doc)) as u32
+    }
+
+    fn cost(&self) -> u64 {
+        self.desk.sides.iter().map(|s| s.cost).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use tantivy::collector::{Count, DocSetCollector};
+    use tantivy::directory::RamDirectory;
+    use tantivy::query::{BooleanQuery, EnableScoring, Occur, QueryClone};
+    use tantivy::schema::TantivyDocument;
+    use tantivy::{Index, IndexWriter};
+
+    use super::*;
+    use crate::span::{schema, Fields};
+
+    /// The same numbers in every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u32) -> u32 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 33) % u64::from(n)) as u32
+        }
+    }
+
+    /// One document as the test knows it: the words of each of the four lists, its keys, its time.
+    #[derive(Clone, Default)]
+    struct Row {
+        lists: [BTreeSet<String>; 4],
+        user: Option<&'static str>,
+        kind: Option<&'static str>,
+        at: Option<i64>,
+        dead: bool,
+    }
+
+    /// Segments of rows, the index of them, and its searcher.
+    struct World {
+        index: Index,
+        writer: IndexWriter,
+        fs: Fields,
+        rows: Vec<Vec<Row>>,
+        searcher: Searcher,
+        state: Arc<ScanState>,
+    }
+
+    impl World {
+        /// One segment for each list of rows. A document has a recipe (a pointer) in a field when its W list has a
+        /// word, as in a store.
+        fn new(rows: Vec<Vec<Row>>) -> World {
+            let schema = schema();
+            let fs = Fields::new(&schema).unwrap();
+            let cache = crate::packed::Cache::new(crate::packed::CACHE_BYTES);
+            let dir = crate::packed::Packed::new(RamDirectory::create(), &cache);
+            let index = Index::create(dir, schema, Default::default()).unwrap();
+            crate::tokenizer::register(&index);
+            let mut writer: IndexWriter = index.writer_with_num_threads(1, 200_000_000).unwrap();
+            writer.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+            let (user, kind) = (fs.user_id, fs.kind);
+            for rows in &rows {
+                for (i, row) in rows.iter().enumerate() {
+                    let mut d = TantivyDocument::new();
+                    for (list, field) in row.lists.iter().zip([fs.input, fs.w[0], fs.output, fs.w[1]]) {
+                        if !list.is_empty() {
+                            d.add_text(field, list.iter().cloned().collect::<Vec<_>>().join(" "));
+                        }
+                    }
+                    for which in 0..2 {
+                        if !row.lists[2 * which + 1].is_empty() {
+                            d.add_u64(fs.r[which], 1);
+                        }
+                    }
+                    row.user.iter().for_each(|u| d.add_text(user, u));
+                    row.kind.iter().for_each(|k| d.add_text(kind, k));
+                    row.at.iter().for_each(|t| d.add_i64(fs.started_at, *t));
+                    d.add_text(fs.span_id, format!("{i}"));
+                    writer.add_document(d).unwrap();
+                }
+                writer.commit().unwrap();
+            }
+            let searcher = index.reader().unwrap().searcher();
+            // The segments in the order of `rows`: each has its own number of documents.
+            let order: Vec<usize> = searcher.segment_readers().iter().map(|s| rows.iter().position(|r| r.len() as u32 == s.max_doc()).expect("a segment for each list")).collect();
+            let rows = order.into_iter().map(|i| rows[i].clone()).collect();
+            World { index, writer, fs, rows, searcher, state: Arc::default() }
+        }
+
+        /// Deletes documents (by their number in every segment): the segments stay, each with a new list of the dead.
+        fn delete(&mut self, docs: &[u32]) {
+            for d in docs {
+                self.writer.delete_term(Term::from_field_text(self.fs.span_id, &d.to_string()));
+                self.rows.iter_mut().filter(|r| r.len() > *d as usize).for_each(|r| r[*d as usize].dead = true);
+            }
+            let before: Vec<_> = self.searcher.segment_readers().iter().map(|s| s.segment_id()).collect();
+            self.writer.commit().unwrap();
+            self.searcher = self.index.reader().unwrap().searcher();
+            let after: Vec<_> = self.searcher.segment_readers().iter().map(|s| s.segment_id()).collect();
+            assert_eq!(before, after, "the same segments");
+        }
+
+        fn ask(&self, words: &[&str], user: Option<&str>, kind: Option<&str>, range: (Option<i64>, Option<i64>)) -> Words {
+            let mut keys: Vec<Term> = user.iter().map(|u| Term::from_field_text(self.fs.user_id, u)).collect();
+            keys.extend(kind.iter().map(|k| Term::from_field_text(self.fs.kind, k)));
+            let (_scope, ask) = crate::fast::ask_scope(&self.state.reader);
+            Words { words: words.iter().map(|w| w.to_string()).collect(), keys, range, fields: self.fs, state: self.state.clone(), ask }
+        }
+
+        /// The documents of segment `i` that a query means, the dead ones too: read from the rows, with no index.
+        fn meant(&self, i: usize, q: &Words) -> Vec<DocId> {
+            let key = |row: &Row, k: &Term| [row.user, row.kind].iter().flatten().any(|v| [self.fs.user_id, self.fs.kind].iter().any(|f| Term::from_field_text(*f, v) == *k));
+            let hit = |row: &Row| {
+                q.words.iter().all(|w| row.lists.iter().any(|l| l.contains(w)))
+                    && q.keys.iter().all(|k| key(row, k))
+                    && (q.range == (None, None) || row.at.is_some_and(|t| q.range.0.is_none_or(|from| t >= from) && q.range.1.is_none_or(|to| t < to)))
+            };
+            self.rows[i].iter().enumerate().filter(|(_, r)| hit(r)).map(|(d, _)| d as DocId).collect()
+        }
+    }
+
+    /// Walks a scorer by every call of `DocSet` in an order of chance, and checks each answer against the documents.
+    fn walk(s: &mut dyn Scorer, docs: &[DocId], max_doc: DocId, rng: &mut Rng) {
+        let from = |d: DocId| docs.get(docs.partition_point(|x| *x < d)).copied().unwrap_or(TERMINATED);
+        let mut at = from(0);
+        assert_eq!(s.doc(), at, "the first document");
+        let far = 1 + rng.below(80_000);
+        let mut steps = 0;
+        while at != TERMINATED {
+            steps += 1;
+            match rng.below(if steps > 3_000 { 1 } else { 5 }) {
+                0 => {
+                    // Whole buffers, and the place after each.
+                    let mut buffer = [0; COLLECT_BLOCK_BUFFER_LEN];
+                    let n = s.fill_buffer(&mut buffer);
+                    let i = docs.partition_point(|x| *x < at);
+                    let want = &docs[i..docs.len().min(i + buffer.len())];
+                    assert_eq!(&buffer[..n], want, "a buffer from {at}");
+                    at = docs.get(i + n).copied().unwrap_or(TERMINATED);
+                    if n == buffer.len() || at == TERMINATED {
+                        assert_eq!(s.doc(), at, "after a buffer");
+                    }
+                }
+                1 | 2 => {
+                    at = from(at + 1);
+                    assert_eq!(s.advance(), at);
+                }
+                3 => {
+                    let target = at + rng.below(far);
+                    at = from(target);
+                    assert_eq!(s.seek(target), at, "seek {target}");
+                }
+                _ => {
+                    // Only looks that go forward, until one finds its document.
+                    let mut target = at + 1;
+                    loop {
+                        target = (target + rng.below(far)).min(max_doc + 70);
+                        if rng.below(3) == 0 {
+                            target = from(target).min(max_doc + 70);
+                        }
+                        match s.seek_danger(target) {
+                            SeekDangerResult::Found => {
+                                assert_eq!(from(target), target, "found {target}, which is not there");
+                                at = target;
+                                break;
+                            }
+                            SeekDangerResult::SeekLowerBound(next) => {
+                                assert_ne!(from(target), target, "{target} is there and was not found");
+                                assert!(next > target && next <= from(target), "{target}: {next}, the next one is {}", from(target));
+                                if from(target) == TERMINATED {
+                                    return;
+                                }
+                                target = next.min(from(target));
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(s.doc(), at);
+        }
+        assert_eq!((s.advance(), s.doc(), s.seek(TERMINATED)), (TERMINATED, TERMINATED, TERMINATED));
+    }
+
+    /// Every way that Tantivy and the store ask a query, against the rows.
+    fn check(w: &World, q: &Words, rng: &mut Rng) -> usize {
+        let weight = q.weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap();
+        let old = q.old().unwrap();
+        let (mut all, mut live) = (0, 0);
+        for (i, seg) in w.searcher.segment_readers().iter().enumerate() {
+            let docs = w.meant(i, q);
+            let mut got = Vec::new();
+            weight.for_each_no_score(seg, &mut |d| got.extend_from_slice(d)).unwrap();
+            assert_eq!(got, docs, "for_each_no_score {q:?}");
+            let alive = docs.iter().filter(|d| !w.rows[i][**d as usize].dead).count();
+            assert_eq!(weight.count(seg).unwrap() as usize, alive, "count {q:?}");
+            for _ in 0..3 {
+                walk(&mut *weight.scorer(seg, 1.0).unwrap(), &docs, seg.max_doc(), rng);
+            }
+            assert_eq!(weight.scorer(seg, 1.0).unwrap().count_including_deleted() as usize, docs.len());
+            all += docs.len();
+            live += alive;
+        }
+        // Inside an AND, an OR and a NOT of Tantivy, and the query of before.
+        let mine = w.searcher.search(q, &DocSetCollector).unwrap();
+        assert_eq!((mine.len(), w.searcher.search(q, &Count).unwrap()), (live, live), "{q:?}");
+        assert_eq!(w.searcher.search(&*old, &DocSetCollector).unwrap(), mine, "the query of before: {q:?}");
+        let other = w.ask(&["some"], None, None, (None, None));
+        let others = w.searcher.search(&other, &DocSetCollector).unwrap();
+        for (occurs, want) in [([Occur::Must, Occur::Must], &mine & &others), ([Occur::Should, Occur::Should], &mine | &others), ([Occur::Must, Occur::MustNot], &mine - &others), ([Occur::MustNot, Occur::Must], &others - &mine)] {
+            let b = BooleanQuery::new(vec![(occurs[0], q.box_clone()), (occurs[1], other.box_clone())]);
+            assert_eq!(w.searcher.search(&b, &DocSetCollector).unwrap(), want, "{b:?}");
+            assert_eq!(w.searcher.search(&b, &Count).unwrap(), want.len(), "{b:?}");
+        }
+        all
+    }
+
+    fn counts(w: &World) -> [u64; WORD_COUNTS] {
+        std::array::from_fn(|i| w.state.words.counts[i].load(Relaxed))
+    }
+
+    /// Rows with words from "none" to "full", each in the lists by chance: a field and its W never have a word of one
+    /// document together (I2), the two fields often have.
+    fn rows(n: u32, rng: &mut Rng, pieces: bool, times: u32) -> Vec<Row> {
+        let words = [("full", 1), ("many", 3), ("some", 40), ("few", 900), ("rare", 20_000)];
+        (0..n)
+            .map(|i| {
+                let mut row = Row::default();
+                for (word, one_in) in words {
+                    for field in 0..2 {
+                        if word == "full" && field == 0 || rng.below(one_in) == 0 && (word != "full" || rng.below(2) == 0) {
+                            let list = 2 * field + usize::from(pieces && rng.below(2) == 0);
+                            row.lists[list].insert(word.into());
+                        }
+                    }
+                }
+                if rng.below(700) == 0 {
+                    row.lists[usize::from(pieces && i % 3 == 0)].insert("inonly".into());
+                }
+                if pieces && rng.below(500) == 0 {
+                    row.lists[3].insert("ponly".into()); // only in W of the output
+                }
+                row.user = (rng.below(300) == 0).then_some("u1").or((i / 5_000 == 1).then_some("u2"));
+                row.kind = Some(["llm", "tool"][usize::from(rng.below(4) == 0)]);
+                // In order, in order but a little mixed, in no order; and a document with no time.
+                row.at = Some(match times {
+                    0 => i64::from(i),
+                    1 => i64::from(i) + i64::from(rng.below(2_000)),
+                    _ => i64::from(rng.below(n)),
+                });
+                if times == 3 && i % 1_000 == 999 {
+                    row.at = None;
+                }
+                row
+            })
+            .collect()
+    }
+
+    /// One, two and three words, with and with no keys, with ranges of every kind, in segments of several sizes, with
+    /// pieces and with none, before and after documents die in the same segments.
+    #[test]
+    fn the_answers_of_lists_of_every_kind() {
+        let mut rng = Rng(11);
+        let mut found = 0;
+        for pieces in [true, false] {
+            let sizes = [(70_001, 0), (3_000, 1), (9_000, 2), (4_096, 3), (64, 0), (1, 0), (140_000, 2)];
+            let segments = sizes.iter().map(|(n, t)| rows(*n, &mut rng, pieces, *t)).collect();
+            let mut w = World::new(segments);
+            for round in 0..3 {
+                let old = w.searcher.clone();
+                if round > 0 {
+                    // Never the first one: a segment with no document alive goes away at the commit.
+                    let dead: Vec<u32> = (0..if round == 1 { 40 } else { 2_000 }).map(|_| 1 + rng.below(80_000)).collect();
+                    let alive = (w.rows.clone(), w.searcher.clone());
+                    w.delete(&dead);
+                    // The reader of before still has them: its own list of the dead, the same segments.
+                    let after = (std::mem::replace(&mut w.rows, alive.0), std::mem::replace(&mut w.searcher, alive.1));
+                    let q = w.ask(&["many"], None, None, (None, None));
+                    found += check(&w, &q, &mut rng);
+                    (w.rows, w.searcher) = after;
+                    drop(old);
+                }
+                for i in 0..130 {
+                    let all = ["full", "many", "some", "few", "rare", "inonly", "ponly", "nowhere"];
+                    let one = |rng: &mut Rng| all[rng.below(if i % 9 == 0 { 8 } else { 7 }) as usize];
+                    let words: Vec<&str> = (0..1 + rng.below(3)).map(|_| one(&mut rng)).collect();
+                    let user = [None, None, None, Some("u1"), Some("u2"), Some("nobody")][rng.below(if i % 7 == 0 { 6 } else { 5 }) as usize];
+                    let kind = [None, None, Some("llm"), Some("tool")][rng.below(4) as usize];
+                    let a = i64::from(rng.below(80_000)) - 1_000;
+                    let range = match rng.below(6) {
+                        0 => (Some(a), None),
+                        1 => (None, Some(a)),
+                        2 => (Some(a), Some(a + 1 + i64::from(rng.below(3_000)))),
+                        3 => (Some(a), Some(a - i64::from(rng.below(2)))), // nothing is in it
+                        _ => (None, None),
+                    };
+                    found += check(&w, &w.ask(&words, user, kind, range), &mut rng);
+                }
+            }
+            let n = counts(&w);
+            assert!(n[NONE] > 100 && n[LENGTHS] > 100 && n[PASS] > 1_000 && n[NO_ROOM] == 0, "{n:?}");
+        }
+        assert!(found > 1_000_000, "{found}");
+    }
+
+    /// The documents on both sides of every border: of a word of bits, a block of a list, a small and a wide window,
+    /// the end of the segment.
+    #[test]
+    fn the_borders() {
+        let max = 200_000u32;
+        let edges = [0u32, 63, 64, 127, 128, 511, 512, 4_095, 4_096, 4_097, 65_535, 65_536, 65_537, 131_071, 131_072, 199_999];
+        let mut rng = Rng(5);
+        let mut all = vec![Row { at: Some(0), kind: Some("llm"), ..Default::default() }; max as usize];
+        for (i, row) in all.iter_mut().enumerate() {
+            row.at = Some(i as i64);
+        }
+        for (i, e) in edges.into_iter().enumerate() {
+            let row = &mut all[e as usize];
+            row.lists[i % 4].insert("edge".into());
+            row.lists[(i + 2) % 4].insert("both".into());
+            row.lists[i % 4].insert("both".into());
+            row.user = Some("u1");
+        }
+        for i in 0..128 {
+            all[70_000 + i].lists[1].insert("block".into()); // a list of one whole block
+            all[90_000 + i].lists[3].insert("block".into());
+        }
+        (0..max).step_by(2).for_each(|i| {
+            all[i as usize].lists[0].insert("even".into());
+        });
+        let w = World::new(vec![all]);
+        let words: [&[&str]; 8] = [&["edge"], &["both"], &["edge", "both"], &["even", "edge"], &["even"], &["block"], &["block", "even"], &["even", "both", "edge"]];
+        let mut found = 0;
+        for words in words {
+            for user in [None, Some("u1")] {
+                for range in [(None, None), (Some(64), Some(65_536)), (Some(65_536), None), (None, Some(199_999)), (Some(199_999), Some(200_000)), (Some(70_000), Some(70_128))] {
+                    let q = w.ask(words, user, None, range);
+                    (0..10).for_each(|_| found += check(&w, &q, &mut rng));
+                    // Each border asked for by a jump.
+                    let weight = q.weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap();
+                    let docs = w.meant(0, &q);
+                    for target in edges.iter().flat_map(|e| [e.saturating_sub(1), *e, e + 1]).filter(|t| *t < max) {
+                        let want = docs.iter().copied().find(|d| *d >= target).unwrap_or(TERMINATED);
+                        let mut s = weight.scorer(w.searcher.segment_reader(0), 1.0).unwrap();
+                        if s.doc() <= target {
+                            assert_eq!(s.seek(target), want, "{q:?} seek {target}");
+                        }
+                        let mut s = weight.scorer(w.searcher.segment_reader(0), 1.0).unwrap();
+                        if s.doc() < target {
+                            assert_eq!(s.seek_danger(target) == SeekDangerResult::Found, want == target, "{q:?} {target}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found > 10_000, "{found}");
+    }
+
+    /// With no room for its windows the query of before answers, and the counts say so. The bytes come back after each
+    /// search, also after a scorer that is dropped in the middle of its documents.
+    #[test]
+    fn no_room_and_the_bytes_come_back() {
+        let mut rng = Rng(3);
+        let w = World::new(vec![rows(20_000, &mut rng, true, 1), rows(5_000, &mut rng, true, 2)]);
+        let used = |w: &World| w.state.reader.used.load(Relaxed);
+        let ask = |w: &World| w.ask(&["many", "some"], None, Some("llm"), (None, None));
+        check(&w, &ask(&w), &mut rng);
+        let kept = used(&w);
+        let weight = ask(&w).weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap();
+        let mut s = weight.scorer(w.searcher.segment_reader(0), 1.0).unwrap();
+        s.advance();
+        assert!(used(&w) >= kept + room(5), "a pass holds its room: {} of {}", used(&w) - kept, room(5));
+        drop(s);
+        assert_eq!(used(&w), kept);
+        assert_eq!(counts(&w)[NO_ROOM], 0);
+        // The room of one call, and the room of the store.
+        w.state.reader.search_budget.store(1_000, Relaxed);
+        check(&w, &ask(&w), &mut rng);
+        let refused = counts(&w)[NO_ROOM];
+        assert!(refused > 0);
+        w.state.reader.search_budget.store(0, Relaxed);
+        w.state.reader.budget.store(1_000, Relaxed);
+        check(&w, &ask(&w), &mut rng);
+        assert!(counts(&w)[NO_ROOM] > refused);
+        w.state.reader.budget.store(0, Relaxed);
+        w.state.reader.forget();
+        assert_eq!(used(&w), 0);
+        let before = counts(&w);
+        check(&w, &ask(&w), &mut rng);
+        assert_eq!(counts(&w)[NO_ROOM], before[NO_ROOM], "room again");
+    }
+
+    /// The idle desks: not more than their number, none with a list open or more cursors than it may keep.
+    #[test]
+    fn idle_desks_hold_no_list() {
+        let mut rng = Rng(9);
+        let w = World::new(vec![rows(6_000, &mut rng, true, 0)]);
+        let q = w.ask(&["full", "many", "some", "few", "inonly", "ponly"], None, Some("llm"), (None, None));
+        let weight = q.weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap();
+        let held: Vec<_> = (0..DESKS + 9).map(|_| weight.scorer(w.searcher.segment_reader(0), 1.0).unwrap()).collect();
+        drop(held);
+        let idle = IDLE.lock().unwrap();
+        assert!(!idle.is_empty() && idle.len() <= DESKS, "{}", idle.len());
+        for s in idle.iter() {
+            assert!(s.open == 0 && s.sides.is_empty() && s.lists.len() <= LISTS);
+            assert!(s.lists.iter().all(|c| c.list.doc_freq() == 0 && c.list.docs().is_empty()));
+        }
+    }
+}

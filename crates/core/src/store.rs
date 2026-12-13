@@ -1306,6 +1306,7 @@ pub mod testing {
     /// The fast search of pieces (fast.rs, ANU-72 gate 4): what it did in this process, one number for each name of
     /// `FAST_NAMES`. Counts, not times. `fast_counts` gives the same numbers for one store.
     pub use crate::fast::{FAST_COUNT, FAST_DONE, FAST_NAMES};
+    pub use crate::word::{WORD_COUNTS, WORD_NAMES};
     pub fn fast_counts(store: &super::Store) -> [u64; FAST_COUNT] {
         std::array::from_fn(|i| store.scan.reader.counts[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -1341,6 +1342,15 @@ pub mod testing {
                 l.iter().filter_map(|w| w.upgrade()).map(|p| p.measure()).collect()
             }
         }
+    }
+    /// The counts of the one pass over the lists of words of this store (word.rs), under `WORD_NAMES`.
+    pub fn word_counts(store: &super::Store) -> [u64; WORD_COUNTS] {
+        std::array::from_fn(|i| store.scan.words.counts[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Words of this store are answered by the one pass over their lists (word.rs; the default). Off: by the query of
+    /// before, an OR of the two text fields. Returns what it was.
+    pub fn one_pass(store: &super::Store, on: bool) -> bool {
+        !store.scan.words.off.swap(!on, std::sync::atomic::Ordering::Relaxed)
     }
     /// The search inside a filter (narrow.rs, gate 4b): how a store chooses for a segment.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4918,6 +4928,8 @@ pub struct Store {
     packed: Arc<PackedCache>,
     /// The term files of the traces index, for the lists. None: the folders are not our own (`open_on`).
     pub(crate) term_files: Option<Arc<crate::termfile::TermFiles>>,
+    /// The same of the span index, for a list of spans with words (word.rs `few`).
+    pub(crate) span_files: Option<Arc<crate::termfile::TermFiles>>,
 }
 
 /// The scan search of one store (scan.rs, scan_stream.rs): if its test switch is on (`testing::SCAN_SEARCH`), its
@@ -4945,6 +4957,8 @@ pub(crate) struct ScanState {
     pub reader: crate::fast::ReaderState,
     /// The walks of the word lists by a `contains` or `prefix` of several pieces (expand.rs, `testing::walks`).
     pub walks: crate::expand::Walks,
+    /// The one pass over the lists of a word (word.rs).
+    pub words: crate::word::State,
 }
 
 impl ScanState {
@@ -5623,6 +5637,7 @@ impl Store {
                     accounts: None,
                     packed: packed.clone(),
                     term_files: None, // the writer asks for no list
+                    span_files: None,
                 },
                 opts: opts.clone(),
                 back,
@@ -5770,7 +5785,7 @@ impl Store {
                 _lock: lock,
             })
         };
-        let term_files = crate::termfile::TermFiles::new(&tindex);
+        let (term_files, span_files) = (crate::termfile::TermFiles::new(&tindex, false), crate::termfile::TermFiles::new(&index, true));
         Ok(Store {
             index,
             tindex,
@@ -5779,6 +5794,7 @@ impl Store {
             commits: Some(commits),
             follow: None,
             term_files: Some(term_files),
+            span_files: Some(span_files),
             _watches: vec![],
             snap,
             executor,
@@ -5858,7 +5874,8 @@ impl Store {
         Ok(Store {
             index: follow.indexes[0].clone(),
             tindex: follow.indexes[1].clone(),
-            term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1])),
+            term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1], false)),
+            span_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[0], true)),
             fields: Fields::new(&follow.indexes[0].schema())?,
             front: None,
             commits: None,

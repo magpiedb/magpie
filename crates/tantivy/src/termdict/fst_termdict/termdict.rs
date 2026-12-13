@@ -7,7 +7,7 @@ use tantivy_fst::raw::Fst;
 use tantivy_fst::Automaton;
 
 use super::term_info_store::{TermInfoStore, TermInfoStoreWriter};
-use super::{TermStreamer, TermStreamerBuilder};
+use super::{lookup, TermStreamer, TermStreamerBuilder};
 use crate::directory::{FileSlice, OwnedBytes};
 use crate::postings::TermInfo;
 use crate::termdict::TermOrdinal;
@@ -89,8 +89,7 @@ where W: Write
     }
 }
 
-fn open_fst_index(fst_file: FileSlice) -> io::Result<tantivy_fst::Map<OwnedBytes>> {
-    let bytes = fst_file.read_bytes()?;
+fn open_fst_index(bytes: OwnedBytes) -> io::Result<tantivy_fst::Map<OwnedBytes>> {
     let fst = Fst::new(bytes).map_err(|err| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -117,6 +116,8 @@ static EMPTY_TERM_DICT_FILE: Lazy<FileSlice> = Lazy::new(|| {
 #[derive(Clone)]
 pub struct TermDictionary {
     fst_index: Arc<tantivy_fst::Map<OwnedBytes>>,
+    /// The bytes of `fst_index` and the place of its root, for `lookup.rs`. `None`: an older format.
+    fst_bytes: Option<(OwnedBytes, usize)>,
     term_info_store: TermInfoStore,
 }
 
@@ -134,10 +135,14 @@ impl TermDictionary {
         }
 
         let (fst_file_slice, values_file_slice) = main_slice.split_from_end(footer_size as usize);
-        let fst_index = open_fst_index(fst_file_slice)?;
+        let fst_bytes = fst_file_slice.read_bytes()?;
+        let fst_index = open_fst_index(fst_bytes.clone())?;
+        let root = fst_index.as_fst().root().addr();
+        let fst_version = u64::deserialize(&mut fst_bytes.as_slice())?;
         let term_info_store = TermInfoStore::open(values_file_slice)?;
         Ok(TermDictionary {
             fst_index: Arc::new(fst_index),
+            fst_bytes: (fst_version == lookup::VERSION).then_some((fst_bytes, root)),
             term_info_store,
         })
     }
@@ -155,7 +160,10 @@ impl TermDictionary {
 
     /// Returns the ordinal associated with a given term.
     pub fn term_ord<K: AsRef<[u8]>>(&self, key: K) -> io::Result<Option<TermOrdinal>> {
-        Ok(self.fst_index.get(key))
+        Ok(match &self.fst_bytes {
+            Some((bytes, root)) => lookup::get(bytes, *root, key.as_ref()),
+            None => self.fst_index.get(key),
+        })
     }
 
     /// Stores the term associated with a given term ordinal in

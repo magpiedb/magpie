@@ -20,13 +20,13 @@ use tantivy::{DocId, DocSet, Score, SegmentReader, TERMINATED};
 
 use crate::span::f;
 
-const BLOCK: u32 = 512;
+pub(crate) const BLOCK: u32 = 512;
 /// The blocks that the process keeps, of every segment of every store: 16 MB. Over it, all are forgotten.
 // ponytail: forget all; an LRU if one process sums over more than 500 million spans in segments that hold an end
 const KEEP: usize = 1 << 20;
 
 /// The first and the last time of each block of a segment.
-type Blocks = Arc<[(i64, i64)]>;
+pub(crate) type Blocks = Arc<[(i64, i64)]>;
 
 /// By segment: its id is its own in the world, and its columns never change.
 static KNOWN: LazyLock<Mutex<HashMap<SegmentId, Blocks>>> = LazyLock::new(Default::default);
@@ -82,7 +82,7 @@ fn read(times: &Column<i64>, start: DocId, max_doc: DocId, out: &mut Vec<Option<
     times.first_vals(&docs, out);
 }
 
-fn blocks_of(seg: &SegmentReader, times: &Column<i64>) -> Blocks {
+pub(crate) fn blocks_of(seg: &SegmentReader, times: &Column<i64>) -> Blocks {
     if let Some(b) = KNOWN.lock().unwrap().get(&seg.segment_id()) {
         return b.clone();
     }

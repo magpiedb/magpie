@@ -1252,6 +1252,10 @@ pub mod testing {
         if let Some(not) = q.downcast_ref::<crate::excluded::Excluded>() {
             return Ok(Box::new(crate::excluded::Excluded(change(&*not.0, parts, ws)?)));
         }
+        if let Some(words) = q.downcast_ref::<crate::word::Words>() {
+            // A level of words alone (word.rs): the query that it takes the place of.
+            return change(&*words.old()?, parts, ws);
+        }
         if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
             // A narrowed level (gate 4b): today's query of the level, with the streaming scan in it.
             return change(&*narrow.whole, parts, ws);
@@ -1284,6 +1288,9 @@ pub mod testing {
     /// the pieces that the writer makes (a piece ends between two words), not for a store laid out by hand with a
     /// piece cut inside a word, and the reference of a scan of whole texts is a scan of whole texts.
     fn plain(q: &dyn Query, counts: &crate::owners::Counts) -> Box<dyn Query> {
+        if let Some(words) = q.downcast_ref::<crate::word::Words>() {
+            return plain(&*words.old().expect("the query of a level of words"), counts);
+        }
         if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
             return plain(&*narrow.whole, counts);
         }
@@ -1338,6 +1345,9 @@ pub mod testing {
         fn find(q: &dyn Query, which: usize) -> Option<Box<dyn Query>> {
             if q.downcast_ref::<crate::scan::Scan>().is_some_and(|s| s.which == which) {
                 return Some(q.box_clone());
+            }
+            if let Some(words) = q.downcast_ref::<crate::word::Words>() {
+                return find(&*words.old().ok()?, which);
             }
             if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
                 return find(&*narrow.whole, which);

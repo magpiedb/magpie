@@ -114,7 +114,7 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
 pub const FAST_COUNT: usize = 39;
 const WORK_AGAIN: usize = 37;
 const REWOUND: usize = 38;
-const FAST_WORD: usize = 0;
+pub(crate) const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
 pub(crate) const SCAN_SEVERAL: usize = 6;
 const MADE: usize = 7;
@@ -395,6 +395,16 @@ impl ReaderState {
         }
     }
 
+    /// No test asks for a way of its own inside a filter (`testing::narrow` and the switches next to it).
+    pub(crate) fn no_policy(&self) -> bool {
+        self.narrow.load(Relaxed) == 0
+            && self.narrow_t.load(Relaxed) == 0
+            && self.narrow_start.load(Relaxed) == 0
+            && self.fuel.load(Relaxed) == 0
+            && self.direct_budget.load(Relaxed) == 0
+            && !self.fuel_log.load(Relaxed)
+    }
+
     /// For the ledger of gate 6 (`testing::ledger`): [the budget, the bytes reserved now, the most reserved at one
     /// time, the reservations refused].
     pub(crate) fn ledger(&self) -> [u64; 4] {
@@ -594,6 +604,8 @@ const COLS: u8 = 4;
 const POS: u8 = 5;
 /// The column `trace_id` (gate 4c, D302).
 const IDS: u8 = 6;
+/// The column `started_at` of the one pass over the lists of words (word.rs, D-WP-5).
+const TIMES: u8 = 7;
 
 /// The first part of a segment: one pass over its columns of own pieces, two looks at word lists.
 pub(crate) struct SegInfo {
@@ -2278,6 +2290,42 @@ fn cols_of(ask: &Ask, state: &ReaderState, seg: &SegmentReader, tank: &mut crate
     };
     lock(&ask.cols).insert(id, c.clone());
     Ok(Some(c))
+}
+
+/// The column `started_at` of a segment, for a range next to words (word.rs). Opening it is work for each block of 512
+/// values (200,000 instructions for 400,000 spans, F-WP-2: more than the search itself), so it is kept as the columns
+/// of the pieces are: in the budget of the store, forgotten with its segment or when the room is needed.
+pub(crate) struct Times {
+    /// None: opened for one query only (no room, or a layout the preflight declined).
+    lease: Option<Lease>,
+    estimate: usize,
+    pub(crate) col: Column<i64>,
+}
+
+impl Measure for Times {
+    fn measure(&self) -> (&'static str, usize, usize) {
+        ("times", self.lease.as_ref().map_or(0, |l| l.bytes), self.estimate)
+    }
+}
+
+fn make_times(st: &ReaderState, seg: &SegmentReader) -> tantivy::Result<Option<Times>> {
+    let Some(mut lease) = st.reserve(LOOK_BYTES) else { return Ok(None) };
+    let Some(look) = look_column(seg.fast_fields(), f::STARTED_AT)? else { return Ok(None) };
+    let Some(handle) = &look.handle else { return Ok(None) };
+    // A folder whose reads allocate: the open column holds its bytes (`make_ids`).
+    let owned = if st.owned_reads.load(Relaxed) { handle.num_bytes().get_bytes() as usize } else { 0 };
+    if !st.grow(&mut lease, look.bytes + owned) {
+        return Ok(None);
+    }
+    let tantivy::columnar::DynamicColumn::I64(col) = handle.open()? else { return Err(internal("started_at is not a column of i64")) };
+    Ok(Some(Times { lease: Some(lease), estimate: LOOK_BYTES + look.bytes + owned, col }))
+}
+
+pub(crate) fn times_of(state: &ReaderState, seg: &SegmentReader) -> tantivy::Result<Arc<Times>> {
+    Ok(match state.part(seg.segment_id(), TIMES, |st| make_times(st, seg))? {
+        Some(t) => t,
+        None => Arc::new(Times { lease: None, estimate: 0, col: seg.fast_fields().i64(f::STARTED_AT)? }),
+    })
 }
 
 /// The call's pins of kept columns, positions files and columns of trace ids (D302) get room for every segment of

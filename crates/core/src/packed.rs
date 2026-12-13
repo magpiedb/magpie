@@ -41,8 +41,8 @@
 //!
 //! Reads: a read inside one block gives a slice of that block (no copy); a read over several raw blocks gives the
 //! bytes of the folder (mmap, no copy); a read over several blocks with one zstd block in them is put together once.
-//! Unpacked zstd blocks are kept in one cache per store (`Cache`, 16 MiB, counted in bytes, least recently used out
-//! first). A read longer than a quarter of the cache, and every read of a merge (a thread of Tantivy's merge pool),
+//! Unpacked zstd blocks are kept in one cache per store (`Cache`, 16 MiB, counted in bytes; the oldest goes out, and
+//! one that was read since it came in or since its last turn gets one more turn: D-WP-6). A read longer than a quarter of the cache, and every read of a merge (a thread of Tantivy's merge pool),
 //! does not put its blocks into the cache (they would push out every block of the queries); such a thread keeps the
 //! last block it unpacked of each file (up to 64 files), so a merge that reads many small lists of one block of each
 //! of its files unpacks each block about once. A raw block is read from the folder and checked at every read, and
@@ -279,11 +279,45 @@ pub struct Counts {
     pub budget: u64,
 }
 
+/// The hash of numbers that this process made (a file and a block of it, the id of a segment): nobody outside chooses
+/// them.
+#[derive(Default)]
+pub(crate) struct Mix(u64);
+
+impl std::hash::Hasher for Mix {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes.chunks(8) {
+            let mut x = [0; 8];
+            x[..b.len()].copy_from_slice(b);
+            self.write_u64(u64::from_le_bytes(x));
+        }
+    }
+    fn write_u32(&mut self, x: u32) {
+        self.write_u64(u64::from(x));
+    }
+    fn write_u64(&mut self, x: u64) {
+        // The high bits of the product go down too: the table takes its places from the low bits.
+        let x = (self.0 ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = x ^ (x >> 32);
+    }
+}
+
+/// A block in the cache.
+struct Held {
+    bytes: OwnedBytes,
+    tick: u64,
+    /// It was read since `tick`.
+    used: bool,
+}
+
 #[derive(Default)]
 struct Lru {
-    /// (file, block) -> (logical bytes, tick of the last use).
-    map: HashMap<(u64, u32), (OwnedBytes, u64)>,
-    /// tick -> (file, block): the oldest first.
+    map: HashMap<(u64, u32), Held, std::hash::BuildHasherDefault<Mix>>,
+    /// tick -> (file, block): the oldest first. A read does not move its block (that was half of the work of opening a
+    /// short list, F-WP-2): a block that was read is put at the end when its turn to go comes.
     order: BTreeMap<u64, (u64, u32)>,
     tick: u64,
     bytes: usize,
@@ -353,14 +387,9 @@ impl Cache {
 
     fn get(&self, key: (u64, u32)) -> Option<OwnedBytes> {
         let mut l = self.lru.lock().unwrap_or_else(|e| e.into_inner());
-        let l = &mut *l;
-        l.tick += 1;
-        let tick = l.tick;
-        let (bytes, last) = l.map.get_mut(&key)?;
-        l.order.remove(last);
-        *last = tick;
-        l.order.insert(tick, key);
-        Some(bytes.clone())
+        let held = l.map.get_mut(&key)?;
+        held.used = true;
+        Some(held.bytes.clone())
     }
 
     fn put(&self, key: (u64, u32), bytes: &OwnedBytes) {
@@ -375,14 +404,24 @@ impl Cache {
         }
         while l.bytes + bytes.len() > self.budget {
             let Some((_, old)) = l.order.pop_first() else { break };
-            if let Some((b, _)) = l.map.remove(&old) {
-                l.bytes -= b.len();
-                self.evicted.fetch_add(1, Relaxed);
+            l.tick += 1;
+            match l.map.get_mut(&old) {
+                // One more turn. It ends: each turn takes the mark away, and no block is read while the lock is held.
+                Some(held) if held.used => {
+                    (held.tick, held.used) = (l.tick, false);
+                    l.order.insert(l.tick, old);
+                }
+                _ => {
+                    if let Some(gone) = l.map.remove(&old) {
+                        l.bytes -= gone.bytes.len();
+                        self.evicted.fetch_add(1, Relaxed);
+                    }
+                }
             }
         }
         l.tick += 1;
         l.order.insert(l.tick, key);
-        l.map.insert(key, (bytes.clone(), l.tick));
+        l.map.insert(key, Held { bytes: bytes.clone(), tick: l.tick, used: false });
         l.bytes += bytes.len();
         l.peak = l.peak.max(l.bytes);
     }
@@ -392,12 +431,12 @@ impl Cache {
         let mut l = self.lru.lock().unwrap_or_else(|e| e.into_inner());
         let l = &mut *l;
         let (order, mut bytes) = (&mut l.order, l.bytes);
-        l.map.retain(|k, (b, t)| {
+        l.map.retain(|k, held| {
             if k.0 != file {
                 return true;
             }
-            order.remove(t);
-            bytes -= b.len();
+            order.remove(&held.tick);
+            bytes -= held.bytes.len();
             false
         });
         l.bytes = bytes;
@@ -438,7 +477,9 @@ const LAST_FILES: usize = 64;
 /// list of its segments once: its blocks would push every block of the queries out of the cache. Checked on a real
 /// store by `tests/packed.rs` (`merge_reads` is above 0 after merges): a Tantivy that names them otherwise fails it.
 fn on_merge_thread() -> bool {
-    std::thread::current().name().is_some_and(|n| n.starts_with("merge_thread_"))
+    // Asked at every read, and the name of a thread never changes.
+    thread_local!(static MERGES: bool = std::thread::current().name().is_some_and(|n| n.starts_with("merge_thread_")));
+    MERGES.with(|m| *m)
 }
 
 /// One opened packed file: its table, checked, and the handle of its stored bytes.
@@ -1289,6 +1330,34 @@ mod tests {
         let again = reader.get_file_handle(Path::new("s.idx")).unwrap();
         assert_eq!(&again.read_bytes(0..new.len()).unwrap()[..], &new[..], "the old file came back");
         assert_eq!(&held.read_bytes(0..old.len()).unwrap()[..], &old[..], "a handle that was held reads its own file");
+    }
+
+    /// A block that is read again and again stays, while others come and go through a cache that is full; with no read
+    /// since its last turn it goes out as the others do.
+    #[test]
+    fn a_block_that_is_read_stays() {
+        let cache = Cache::new(4 * BLOCK);
+        let d = Packed::new(RamDirectory::create(), &cache);
+        let data = bytes(30 * BLOCK, true, 3);
+        write(&d, "r.idx", &data, 1 << 20);
+        let h = d.get_file_handle(Path::new("r.idx")).unwrap();
+        let read = |i: usize| assert_eq!(&h.read_bytes(i * BLOCK + 1..i * BLOCK + 3).unwrap()[..], &data[i * BLOCK + 1..i * BLOCK + 3]);
+        read(0);
+        for i in 1..20 {
+            read(i);
+            read(0);
+        }
+        let c = cache.counts();
+        assert_eq!((c.unpacked, c.hits, c.held), (20, 19, 4 * BLOCK as u64), "{c:?}");
+        // Four new ones: block 0 had its mark, gets one turn, and then goes.
+        (20..28).for_each(read);
+        let before = cache.counts().unpacked;
+        read(0);
+        assert_eq!(cache.counts().unpacked, before + 1);
+        // The map and the order hold the same blocks.
+        let l = cache.lru.lock().unwrap();
+        assert_eq!((l.map.len(), l.order.len()), (4, 4));
+        assert!(l.order.iter().all(|(t, k)| l.map[k].tick == *t));
     }
 
     /// The cache holds at most its budget, gives the same bytes from memory, keeps no block of a read longer than a

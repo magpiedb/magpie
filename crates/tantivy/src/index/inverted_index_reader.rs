@@ -245,6 +245,25 @@ impl InvertedIndexReader {
         )
     }
 
+    /// `read_block_postings_from_terminfo` into a cursor that is there already, of any field (Magpie). Nothing of its
+    /// list before is left in it.
+    pub fn read_block_postings_again(
+        &self,
+        term_info: &TermInfo,
+        requested_option: IndexRecordOption,
+        block_postings: &mut BlockSegmentPostings,
+    ) -> io::Result<()> {
+        let bytes = self
+            .postings_file_slice
+            .read_bytes_slice(term_info.postings_range.clone())?;
+        block_postings.open_again(
+            term_info.doc_freq,
+            bytes,
+            self.record_option,
+            requested_option,
+        )
+    }
+
     /// Returns a posting object given a `term_info`.
     /// This method is for an advanced usage only.
     ///

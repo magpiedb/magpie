@@ -1430,6 +1430,9 @@ impl Store {
         let mut keys: Vec<Term> = Vec::new();
         // The text parts of `text` for the direct path: one word or a phrase each (None: a `contains` or `prefix`).
         let mut nparts: Option<Vec<std::sync::Arc<crate::fast::Part>>> = fl.text.as_ref().map(|_| Vec::new());
+        // The words of `text` when every part of it is one word: the level is one pass over word lists (word.rs,
+        // D-WP-1), with its keys and its time range. None: a part is something else.
+        let mut ones: Option<Vec<String>> = (fl.text.is_some() && crate::word::on(&self.scan)).then(Vec::new);
         // The text conditions go LAST in the AND (docs/DESIGN-PIECES.md 6.1): Tantivy does not ask a later query
         // for a segment where an earlier one has no document (F51), so a segment that the other conditions rule
         // out costs no text search, and no part of the reader state of the fast search.
@@ -1438,14 +1441,14 @@ impl Store {
             let Some(text) = text else { continue };
             // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
             // `inside`: the first word may be the end of a longer word (Some(true)), the last word the start of one.
-            let (raw, parts, inside): (&str, Vec<&str>, Option<bool>) = match text {
+            let (raw, between, inside): (&str, Vec<&str>, Option<bool>) = match text {
                 Text::Words(t) => (t, t.split_whitespace().collect(), None),
                 Text::Phrase(t) => (t, vec![t], None),
                 Text::Contains(t) => (t, vec![t], Some(true)),
                 Text::Prefix(t) => (t, vec![t], Some(false)),
             };
-            let before = texts.len();
-            for part in parts {
+            let (mut parts, mut found): (Vec<Vec<(usize, String)>>, usize) = (Vec::with_capacity(between.len()), 0);
+            for part in between {
                 let words = tokenize(part); // (position, word): dropped long words leave a gap in positions
                 // The size limit: it bounds the work of one query.
                 let positions = words.last().map_or(0, |last| last.0 - words[0].0 + 1);
@@ -1468,52 +1471,35 @@ impl Store {
                 if words.is_empty() {
                     continue;
                 }
-                // Today's query of this part on one field.
-                let today = |fld: Field| -> Result<Box<dyn Query>> {
-                    Ok(match (&words[..], inside) {
-                        (_, Some(inside)) => crate::contains::query(fld, &words, inside)?,
-                        ([(_, w)], None) => term(fld, w),
-                        ([(first, _), ..], None) => Box::new(PhraseQuery::new_with_offset(words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect())),
-                        ([], None) => Box::new(EmptyQuery), // not reached: a part with no word is left out above
-                    })
+                parts.push(words);
+            }
+            if fields.len() == 2 && ones.is_some() && inside.is_none() && parts.iter().all(|w| w.len() == 1) {
+                ones.iter_mut().for_each(|o| o.extend(parts.drain(..).map(|mut w| w.remove(0).1)));
+                found = ones.as_ref().map_or(0, Vec::len);
+            } else if fields.len() == 2 {
+                ones = None;
+            }
+            for words in parts {
+                found += 1;
+                let one = fields.len() == 2 && inside.is_none() && words.len() == 1 && crate::word::on(&self.scan);
+                let (q, fast) = match one {
+                    // One word next to a phrase: its lists in one pass; the key and the range stay with the level.
+                    true => {
+                        let q = crate::word::Words { words: vec![words[0].1.clone()], keys: vec![], range: (None, None), fields: *fs, state: self.scan.clone(), ask: ask.clone() };
+                        (Box::new(q) as Box<dyn Query>, crate::fast::Part::new(&words, inside, ask.clone()).map(Arc::new))
+                    }
+                    false => text_part(fs, &self.scan, &ask, (fl.from, fl.to), fields, &words, inside, scan)?,
                 };
-                // The input and the output: the same query, and a span with a pointer in the field (with the test
-                // switch of the scan: with a recipe) is answered by a scan of its whole text (scan.rs). A segment
-                // with no such span: today's query alone. `error` is never cut.
-                // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
-                let fast = crate::fast::Part::new(&words, inside, ask.clone()).map(std::sync::Arc::new);
-                // The same part for the streaming scan (scan_stream.rs, gate 6): what answers a text with a pointer
-                // when the fast search does not.
-                let needs = std::sync::Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(&words, inside)));
                 // `text` (two fields): one word or a phrase can take the direct path; a `contains` or `prefix` cannot.
                 if fields.len() == 2 {
-                    match (&fast, inside) {
+                    match (fast, inside) {
                         (Some(p), None) => nparts.iter_mut().for_each(|v| v.push(p.clone())),
                         _ => nparts = None,
                     }
                 }
-                // The cells of a `contains` or `prefix` of several pieces: one set for the part, for both text fields.
-                let cells = std::sync::Arc::new(crate::pfast::Cells::default());
-                let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
-                    let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
-                    Ok(match which {
-                        Some(which) => {
-                            let today = today(*fld)?;
-                            // A `contains` or `prefix` of several pieces: its requirements, for the word limit and
-                            // the kept words (gate 5, expand.rs).
-                            let pattern = match (today.downcast_ref::<tantivy::query::RegexPhraseQuery>(), inside) {
-                                (Some(q), Some(inside)) => Some(std::sync::Arc::new(crate::expand::Pattern::new(&words, inside, q).map_err(Error::Index)?)),
-                                _ => None,
-                            };
-                            let cells = pattern.is_some().then(|| cells.clone());
-                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, fast: fast.clone(), pattern, cells, range: (fl.from, fl.to), ask: ask.clone(), needs: needs.clone() })
-                        }
-                        None => today(*fld)?,
-                    })
-                };
-                texts.push(any_of(fields.iter().map(in_field).collect::<Result<_>>()?));
+                texts.push(q);
             }
-            if texts.len() == before {
+            if found == 0 {
                 return Err(Error::InvalidQuery(format!("text {raw:?} has no searchable words")));
             }
         }
@@ -1529,7 +1515,6 @@ impl Store {
             (fs.tags, &fl.tag),
         ] {
             if let Some(v) = v {
-                must.push(term(field, v));
                 keys.push(Term::from_field_text(field, v));
             }
         }
@@ -1554,18 +1539,20 @@ impl Store {
                 }
                 other => return Err(Error::InvalidQuery(format!("attribute {path:?}: value must be a string, number or boolean, got {other}"))),
             }
-            keys.push(t.clone());
-            must.push(Box::new(TermQuery::new(t, IndexRecordOption::Basic)));
+            keys.push(t);
         }
         if let Some(e) = fl.has_error {
             keys.push(Term::from_field_bool(fs.has_error, e));
-            must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.has_error, e), IndexRecordOption::Basic)));
         }
         if fl.root_only {
             keys.push(Term::from_field_bool(fs.is_root, true));
-            must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.is_root, true), IndexRecordOption::Basic)));
         }
-        must.extend(time_range(fs.started_at, fl.from, fl.to));
+        let range = (fl.from, fl.to);
+        match ones {
+            // It looks at its keys first, so it goes last, as the text conditions do.
+            Some(words) => texts.push(Box::new(crate::word::Words { words, keys: std::mem::take(&mut keys), range, fields: *fs, state: self.scan.clone(), ask: ask.clone() })),
+            None => must.extend(terms_and_range(fs, &keys, range)),
+        }
         for c in &fl.and {
             must.push(self.build(c)?);
         }
@@ -1629,6 +1616,64 @@ pub(crate) fn tokenize(text: &str) -> Vec<(usize, String)> {
         out.push((t.position, t.text.clone()));
     }
     out
+}
+
+/// The query of one part of a text condition on `fields` (today's query of each field, behind a `Scan` for the input
+/// and the output), and the part for the fast search. `every`: the test switch of the scan. `words`: not empty.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn text_part(
+    fs: &Fields,
+    state: &Arc<crate::store::ScanState>,
+    ask: &Arc<crate::fast::Ask>,
+    range: (Option<i64>, Option<i64>),
+    fields: &[Field],
+    words: &[(usize, String)],
+    inside: Option<bool>,
+    every: bool,
+) -> Result<(Box<dyn Query>, Option<Arc<crate::fast::Part>>)> {
+    // Today's query of this part on one field.
+    let today = |fld: Field| -> Result<Box<dyn Query>> {
+        Ok(match (words, inside) {
+            (_, Some(inside)) => crate::contains::query(fld, words, inside)?,
+            ([(_, w)], None) => term(fld, w),
+            ([(first, _), ..], None) => Box::new(PhraseQuery::new_with_offset(words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect())),
+            ([], None) => Box::new(EmptyQuery), // not reached: a part with no word is left out before
+        })
+    };
+    // The input and the output: the same query, and a span with a pointer in the field (with the test switch of the
+    // scan: with a recipe) is answered by a scan of its whole text (scan.rs). A segment with no such span: today's
+    // query alone. `error` is never cut.
+    // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
+    let fast = crate::fast::Part::new(words, inside, ask.clone()).map(Arc::new);
+    // The same part for the streaming scan (scan_stream.rs, gate 6): what answers a text with a pointer when the fast
+    // search does not.
+    let needs = Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(words, inside)));
+    // The cells of a `contains` or `prefix` of several pieces: one set for the part, for both text fields.
+    let cells = Arc::new(crate::pfast::Cells::default());
+    let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
+        let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
+        Ok(match which {
+            Some(which) => {
+                let today = today(*fld)?;
+                // A `contains` or `prefix` of several pieces: its requirements, for the word limit and the kept words
+                // (gate 5, expand.rs).
+                let pattern = match (today.downcast_ref::<tantivy::query::RegexPhraseQuery>(), inside) {
+                    (Some(q), Some(inside)) => Some(Arc::new(crate::expand::Pattern::new(words, inside, q).map_err(Error::Index)?)),
+                    _ => None,
+                };
+                let cells = pattern.is_some().then(|| cells.clone());
+                Box::new(crate::scan::Scan { today, which, fields: *fs, state: state.clone(), every, fast: fast.clone(), pattern, cells, range, ask: ask.clone(), needs: needs.clone() })
+            }
+            None => today(*fld)?,
+        })
+    };
+    Ok((any_of(fields.iter().map(in_field).collect::<Result<_>>()?), fast))
+}
+
+/// The conditions of a level that are terms (its keys), and its time range.
+pub(crate) fn terms_and_range(fs: &Fields, keys: &[Term], (from, to): (Option<i64>, Option<i64>)) -> Vec<Box<dyn Query>> {
+    let keys = keys.iter().map(|k| Box::new(TermQuery::new(k.clone(), IndexRecordOption::Basic)) as Box<dyn Query>);
+    keys.chain(time_range(fs.started_at, from, to)).collect()
 }
 
 pub(crate) fn term(field: Field, v: &str) -> Box<dyn Query> {
@@ -2365,10 +2410,30 @@ impl Store {
     ///
     /// A short list (`short`) goes the same way, over the segments that have its term, and on this thread only.
     fn top_by_time(&self, s: &Searcher, q: &dyn Query, c: &TopByTime, count: bool) -> Result<(u64, Vec<Cand>)> {
-        let short = if count { self.short(s, q, c)? } else { None };
-        let parallel = short.is_none() && spread(s);
-        let segs = short.unwrap_or_else(|| (0..s.segment_readers().len() as SegmentOrdinal).collect());
-        let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
+        let every = || (0..s.segment_readers().len() as SegmentOrdinal).collect::<Vec<_>>();
+        // A list of spans with words, in a small index in memory: the segments that can have a document (word.rs
+        // `few`, D-WP-4). Few documents to start from: this thread makes the list, as for `short`.
+        let words = q.downcast_ref::<crate::word::Words>().filter(|_| !count && c.limit > 0);
+        let files = words.and(self.span_files.as_ref()).map(Terms::of);
+        let _after = After(files.clone());
+        let looked = words.map(|w| w.few(s, files.as_ref(), &testing::SHORT_LIST.get())).transpose()?.flatten();
+        let (segs, parallel, weight) = match (words, looked) {
+            (Some(w), Some(looked)) => {
+                let cost: u64 = looked.iter().filter_map(|(ord, look)| look.cost(s.segment_reader(*ord))).sum();
+                let parallel = cost > u64::from(testing::SHORT_LIST.get().docs) && spread(s);
+                if !parallel {
+                    self.scan.words.add(crate::word::SHORT, 1);
+                }
+                let segs = looked.iter().map(|(ord, _)| *ord).collect();
+                let looked = looked.into_iter().map(|(ord, look)| (s.segment_reader(ord).segment_id(), look)).collect();
+                (segs, parallel, Box::new(w.weight_with(s, looked)) as Box<dyn Weight>)
+            }
+            _ => {
+                let short = if count { self.short(s, q, c)? } else { None };
+                let parallel = short.is_none() && spread(s);
+                (short.unwrap_or_else(every), parallel, q.weight(EnableScoring::disabled_from_searcher(s))?)
+            }
+        };
         // (best rank, worst rank, segment): the ranks that a document of the segment can have (bigger is better).
         // A segment with no value in the time column has no document of this list (every span, summary and
         // session row has its time): it is only counted. In the traces index that is a commit of late scores.
@@ -2403,7 +2468,7 @@ impl Store {
                 let (n, cands) = (Count, c.clone()).collect_segment(weight.as_ref(), ord, seg)?;
                 Ok((n as u64, cands))
             } else {
-                Ok((0, c.collect_segment(weight.as_ref(), ord, seg)?))
+                Ok((0, c.collect(weight.as_ref(), ord, seg)?))
             }
         };
         let (mut n, mut cands, mut kept): (u64, Vec<Cand>, Vec<i64>) = (0, vec![], vec![]);
@@ -2627,6 +2692,26 @@ impl TopByTime {
         let limit = if page == 0 { 0 } else { page.saturating_add(skip).saturating_add(1).min(s.num_docs() as usize) };
         let open = s.segment_readers().iter().map(|_| ListColumns::default()).collect();
         TopByTime { time_field, id_field, id2_field, newest: sort == Sort::Newest, limit, after: after.map(Arc::new), open: Arc::new(open), work: Default::default(), terms }
+    }
+
+    /// The candidates of a segment. The id columns (and the places of a cursor in them) are opened at the first
+    /// document: a segment with none, which a search meets often, costs the search alone.
+    fn collect(&self, weight: &dyn Weight, ord: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<Vec<Cand>> {
+        let mut rows: Option<tantivy::Result<TopByTimeSeg>> = None;
+        let alive = seg.alive_bitset();
+        weight.for_each_no_score(seg, &mut |docs| {
+            if docs.is_empty() || matches!(rows, Some(Err(_))) {
+                return;
+            }
+            if let Ok(rows) = rows.get_or_insert_with(|| self.for_segment(ord, seg)) {
+                for &doc in docs {
+                    if alive.is_none_or(|a| a.is_alive(doc)) {
+                        rows.collect(doc, 0.0);
+                    }
+                }
+            }
+        })?;
+        Ok(rows.transpose()?.map_or_else(Vec::new, TopByTimeSeg::harvest))
     }
 
     /// The time column of a segment.

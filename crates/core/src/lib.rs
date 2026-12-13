@@ -82,6 +82,7 @@ mod trace;
 #[doc(hidden)]
 pub mod upgrade;
 mod wal;
+mod word;
 mod why;
 
 pub use backup::{backup, backup_keeping, BackupReport, UNFINISHED_BACKUP};

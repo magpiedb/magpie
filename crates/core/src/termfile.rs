@@ -1,5 +1,5 @@
 //! Is the term file (`.term`) of a segment in memory? A list of the traces index asks, for each segment it reads
-//! (ANU-132, D552, D553).
+//! (ANU-132, D552, D553). A list of spans with words asks it too, of the span index (word.rs `few`, D-WP-4).
 //!
 //! A list can read a string (a trace id, a name) from the dictionary of its column, a block that is unpacked and
 //! walked, or from the term dictionary of the field, one path of an FST. In memory the path is much less work than the
@@ -39,18 +39,23 @@ const MISSES: u32 = 16;
 /// A larger file is not read into memory for the lists: its segment goes the old way until something else reads it. (A file
 /// that was just written is in memory, whatever its size.) 50,000 traces are about 11 MB (F142).
 const LOAD_BYTES: usize = 16 << 20;
+/// The same for the span index: its term files have the words of the texts. `few` asks only in an index of at most
+/// 1,000,000 documents: the largest files of such stores had 19 to 29 MB (F-WP-3).
+const LOAD_SPANS: usize = 32 << 20;
 /// A file is read into memory for the lists at most once in this time: a machine with too little memory would read it
 /// again and again.
 const READ_AGAIN: Duration = Duration::from_secs(600);
 /// The most segments that are known (merges make new ones all the time). Then it starts again with none.
 const KNOWN: usize = 4_096;
 
-/// The term files of the traces index of a store on a path.
+/// The term files of one index of a store on a path.
 pub(crate) struct TermFiles {
     dir: ManagedDirectory,
     known: Mutex<HashMap<SegmentId, Known>>,
     /// The file to read when the list that met it has its answer.
     wanted: Mutex<Option<OwnedBytes>>,
+    /// A larger file is not read into memory for the lists (`LOAD_BYTES`, `LOAD_SPANS`).
+    load: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -98,8 +103,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl TermFiles {
-    pub(crate) fn new(index: &tantivy::Index) -> Arc<TermFiles> {
-        Arc::new(TermFiles { dir: index.directory().clone(), known: Mutex::default(), wanted: Mutex::default() })
+    /// Of the traces index, or of the span index (`spans`).
+    pub(crate) fn new(index: &tantivy::Index, spans: bool) -> Arc<TermFiles> {
+        let load = if spans { LOAD_SPANS } else { LOAD_BYTES };
+        Arc::new(TermFiles { dir: index.directory().clone(), known: Mutex::default(), wanted: Mutex::default(), load })
     }
 
     fn there(&self, id: SegmentId) -> bool {
@@ -121,7 +128,7 @@ impl TermFiles {
         if !there {
             k.missed = k.missed.saturating_add(1);
             let mut wanted = lock(&self.wanted);
-            if k.missed >= MISSES && file.len() <= LOAD_BYTES && k.read.is_none_or(|at| at.elapsed() >= READ_AGAIN) && wanted.is_none() {
+            if k.missed >= MISSES && file.len() <= self.load && k.read.is_none_or(|at| at.elapsed() >= READ_AGAIN) && wanted.is_none() {
                 (k.missed, k.read) = (0, Some(Instant::now()));
                 *wanted = Some(file);
             }

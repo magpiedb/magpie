@@ -1,6 +1,7 @@
 use std::io;
 
 use common::VInt;
+use once_cell::sync::Lazy;
 
 use crate::directory::{FileSlice, OwnedBytes};
 use crate::fieldnorm::FieldNormReader;
@@ -31,7 +32,12 @@ pub struct BlockSegmentPostings {
     doc_freq: u32,
     data: OwnedBytes,
     skip_reader: SkipReader,
+    /// `freq_decoder` was written by a list, so it does not hold the 1 of a list with no frequencies any more.
+    freqs_were_read: bool,
 }
+
+/// The bytes of a list that has none, made once (each `OwnedBytes::empty()` is an allocation).
+static NO_BYTES: Lazy<OwnedBytes> = Lazy::new(OwnedBytes::empty);
 
 fn decode_bitpacked_block(
     doc_decoder: &mut BlockDecoder,
@@ -87,6 +93,38 @@ fn split_into_skips_and_postings(
     Ok((Some(skip_data), postings_data))
 }
 
+/// The parts of a list: its skips, its blocks, and what is read of its frequencies.
+fn split(
+    doc_freq: u32,
+    bytes: OwnedBytes,
+    mut record_option: IndexRecordOption,
+    requested_option: IndexRecordOption,
+) -> io::Result<(SkipReader, OwnedBytes, FreqReadingOption)> {
+    let (skip_data_opt, postings_data) = split_into_skips_and_postings(doc_freq, bytes)?;
+    let skip_reader = match skip_data_opt {
+        Some(skip_data) => {
+            let block_count = doc_freq as usize / COMPRESSION_BLOCK_SIZE;
+            // 8 is the minimum size of a block with frequency (can be more if pos are stored
+            // too)
+            if skip_data.len() < 8 * block_count {
+                // the field might be encoded with frequency, but this term in particular isn't.
+                // This can happen for JSON field with term frequencies:
+                // - text terms are encoded with term freqs.
+                // - numerical terms are encoded without term freqs.
+                record_option = IndexRecordOption::Basic;
+            }
+            SkipReader::new(skip_data, doc_freq, record_option)
+        }
+        None => SkipReader::new(NO_BYTES.clone(), doc_freq, record_option),
+    };
+    let freq_reading_option = match (record_option, requested_option) {
+        (IndexRecordOption::Basic, _) => FreqReadingOption::NoFreq,
+        (_, IndexRecordOption::Basic) => FreqReadingOption::SkipFreq,
+        (_, _) => FreqReadingOption::ReadFreq,
+    };
+    Ok((skip_reader, postings_data, freq_reading_option))
+}
+
 impl BlockSegmentPostings {
     /// Opens a `BlockSegmentPostings`.
     /// `doc_freq` is the number of documents in the posting list.
@@ -97,46 +135,60 @@ impl BlockSegmentPostings {
     pub(crate) fn open(
         doc_freq: u32,
         data: FileSlice,
-        mut record_option: IndexRecordOption,
+        record_option: IndexRecordOption,
         requested_option: IndexRecordOption,
     ) -> io::Result<BlockSegmentPostings> {
         let bytes = data.read_bytes()?;
-        let (skip_data_opt, postings_data) = split_into_skips_and_postings(doc_freq, bytes)?;
-        let skip_reader = match skip_data_opt {
-            Some(skip_data) => {
-                let block_count = doc_freq as usize / COMPRESSION_BLOCK_SIZE;
-                // 8 is the minimum size of a block with frequency (can be more if pos are stored
-                // too)
-                if skip_data.len() < 8 * block_count {
-                    // the field might be encoded with frequency, but this term in particular isn't.
-                    // This can happen for JSON field with term frequencies:
-                    // - text terms are encoded with term freqs.
-                    // - numerical terms are encoded without term freqs.
-                    record_option = IndexRecordOption::Basic;
-                }
-                SkipReader::new(skip_data, doc_freq, record_option)
-            }
-            None => SkipReader::new(OwnedBytes::empty(), doc_freq, record_option),
-        };
-
-        let freq_reading_option = match (record_option, requested_option) {
-            (IndexRecordOption::Basic, _) => FreqReadingOption::NoFreq,
-            (_, IndexRecordOption::Basic) => FreqReadingOption::SkipFreq,
-            (_, _) => FreqReadingOption::ReadFreq,
-        };
-
+        let (skip_reader, data, freq_reading_option) =
+            split(doc_freq, bytes, record_option, requested_option)?;
         let mut block_segment_postings = BlockSegmentPostings {
             doc_decoder: BlockDecoder::with_val(TERMINATED),
             block_loaded: false,
             freq_decoder: BlockDecoder::with_val(1),
+            freqs_were_read: matches!(freq_reading_option, FreqReadingOption::ReadFreq),
             freq_reading_option,
             block_max_score_cache: None,
             doc_freq,
-            data: postings_data,
+            data,
             skip_reader,
         };
         block_segment_postings.load_block();
         Ok(block_segment_postings)
+    }
+
+    /// `open` in the place of a list that was read before, of any field and with any option (Magpie): a search that
+    /// opens many short lists makes its cursors once. After an error the cursor is to be opened again, closed or
+    /// dropped.
+    pub(crate) fn open_again(
+        &mut self,
+        doc_freq: u32,
+        bytes: OwnedBytes,
+        record_option: IndexRecordOption,
+        requested_option: IndexRecordOption,
+    ) -> io::Result<()> {
+        (self.skip_reader, self.data, self.freq_reading_option) =
+            split(doc_freq, bytes, record_option, requested_option)?;
+        if self.freqs_were_read {
+            // Nothing writes them for a list with no frequencies: they are 1 again, as in a new cursor.
+            self.freq_decoder = BlockDecoder::with_val(1);
+        }
+        self.freqs_were_read = matches!(self.freq_reading_option, FreqReadingOption::ReadFreq);
+        self.block_max_score_cache = None;
+        self.doc_freq = doc_freq;
+        self.block_loaded = false;
+        self.load_block();
+        Ok(())
+    }
+
+    /// Lets go of the bytes of the list (Magpie): an empty list, which can be opened again with no new memory.
+    pub fn close(&mut self) {
+        self.skip_reader = SkipReader::new(NO_BYTES.clone(), 0, IndexRecordOption::Basic);
+        self.freq_reading_option = FreqReadingOption::NoFreq;
+        self.block_max_score_cache = None;
+        self.doc_freq = 0;
+        self.data = NO_BYTES.clone();
+        self.block_loaded = false;
+        self.load_block();
     }
 
     /// Returns the block_max_score for the current block.
@@ -407,8 +459,9 @@ impl BlockSegmentPostings {
             freq_reading_option: FreqReadingOption::NoFreq,
             block_max_score_cache: None,
             doc_freq: 0,
-            data: OwnedBytes::empty(),
-            skip_reader: SkipReader::new(OwnedBytes::empty(), 0, IndexRecordOption::Basic),
+            data: NO_BYTES.clone(),
+            skip_reader: SkipReader::new(NO_BYTES.clone(), 0, IndexRecordOption::Basic),
+            freqs_were_read: false,
         }
     }
 
