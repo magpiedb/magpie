@@ -9,6 +9,7 @@ Read with `crates/server/AGENTS.md`.
 ## Setups of the docs (`setup.rs`)
 
 - Run a setup as the docs write it, also its last line before a short script ends. The LangChain docs said `force_flush()`: with `force_flush()` and `shutdown()` a user's LangGraph run stored 0 spans (2026-12-06). LangSmith makes its OTel spans in its own thread after the run: `wait_for_all_tracers()` (from `langchain_core.tracers.langchain`; not in `langsmith` 0.16.8) must come first.
+- With `@mastra/core` 1.89.0, get the agent from the workflow step's `mastra`. Calling the agent held outside the step gave two traces, both found by the same prompt. Check that the agent span is a child of the step.
 
 ## axum 0.8.9 and matchit 0.8.4 (ANU-129)
 

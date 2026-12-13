@@ -201,8 +201,8 @@ Exit code: 0 every check passed; 1 a check failed (each failed check has a fix);
 
 const SETUP_USAGE: &str = "usage: magpie-server setup [--dir .] [--json]
 Prints how an app sends its traces to Magpie. It reads package.json, pyproject.toml, requirements.txt and Cargo.toml
-in the folder, finds the language and the agent framework (OpenAI Agents SDK, LangChain and LangGraph, Vercel AI SDK,
-Mastra) or, with no framework, the model SDK it calls (OpenAI, Anthropic), and prints the install line, the
+in the folder, finds the language and the agent framework (OpenAI Agents SDK, LangChain and LangGraph, LlamaIndex, Vercel
+AI SDK, Mastra) or, with no framework, the model SDK it calls (OpenAI, Anthropic), and prints the install line, the
 environment variables and the code from the docs, and whether that setup was tested. Another project: the plain
 OpenTelemetry setup. It writes no file and connects to nothing.
   [--dir <folder>]    the folder of the app (default: the current folder); its sub-folders are not read
