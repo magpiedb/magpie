@@ -5961,7 +5961,7 @@ impl Store {
     fn room(&self, bytes: usize) -> Result<()> {
         match &self.front {
             // The build store of an upgrade holds no write that somebody was told is accepted, and the upgrade asked for
-            // the room of all its files before it began (`upgrade::room`): only the reserve counts (D-U-17).
+            // the room of all its files before it began (`upgrade::room`): only the reserve counts (D635).
             Some(f) if f.build => f.space.room(0, 0),
             // The write's own room: its record in the write log, and the commit of its bytes.
             Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),

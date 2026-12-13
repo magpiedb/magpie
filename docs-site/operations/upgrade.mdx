@@ -17,6 +17,8 @@ magpie-server upgrade: needs an upgrade: traces has format version 14, and this 
 From the next release. The next release reads the same format as 0.1.0 (14), so it has nothing to upgrade, and `--check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of 0.1.0 made.
 </Note>
 
+If your server has its own `--min-free-mb`, give `--check` and `upgrade` the same value: the room they ask for includes it.
+
 A new server does not start on an old store. It changes nothing, and its message has the commands. Choose one of two ways:
 
 | | the command | `--upgrade auto` |

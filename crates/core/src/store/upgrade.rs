@@ -47,7 +47,7 @@ const STATE: &str = crate::upgrade::STATE;
 
 /// The room that a rebuild asks for, in bytes of the live files of the source (B15): the merges of the build write a new
 /// segment before the old ones go, and the new store can be larger than the old one. Measured: the new files took at
-/// most 1.36 times the old ones on a store of 21 GB, and 1.45 times in any run (F-U-3).
+/// most 1.36 times the old ones on a store of 21 GB, and 1.47 times in any run (F163).
 const BUILD_ROOM: u64 = 2;
 
 /// What an upgrade, a finalize or an undo did.
@@ -210,7 +210,7 @@ impl Starts {
         let before = old.as_ref().and_then(|b| serde_json::from_slice::<Starts>(b).ok()).filter(|s| (s.from, s.to) == (from, SCHEMA_VERSION)).map_or(0, |s| s.starts);
         if before >= MAX_STARTS {
             return Err(refuse(format!(
-                "{}: the upgrade of this store was started {before} times and never came to its end (a kill, no memory, a limit on the time of a start, or an error: the logs of those starts say it), so it does not start by itself again. The store is as it was. Run it by hand, where nothing stops it: `{}`. Or delete {} to let it start by itself again.",
+                "{}: the upgrade of this store was started {before} times and never came to its end (a kill, no memory, a limit on the time of a start, or an error: the logs of those starts say it), so it does not start by itself again. The store is as it was. Run it by hand, where nothing stops it: `{}` (from a program: `upgrade.run`). Or delete {} to let it start by itself again.",
                 root.display(),
                 crate::upgrade::command("", root),
                 path.display()
@@ -647,7 +647,7 @@ impl Source {
     /// Tantivy's checksum of every file that the two `meta.json` name (and that Tantivy manages), the question of
     /// `Index::validate_checksum`, on `threads` threads: the largest files first. Each file is read in pieces of
     /// `CHECK_PIECE`: Tantivy's own check reads a file whole, and a packed file is then unpacked whole in memory (a
-    /// store of 20 GB took 6.8 GB for it on 16 threads, F-U-3).
+    /// store of 20 GB took 6.8 GB for it on 16 threads, F163).
     /// `live`: the folder of the files. `part`: which part of the upgrade this is (`UpgradeProgress::part`).
     fn checksums(&self, live: &Path, what: &str, threads: usize, progress: &UpgradeProgress, part: (u32, [u32; 2])) -> Result<()> {
         let mut files: Vec<(u64, usize, PathBuf)> = Vec::new();

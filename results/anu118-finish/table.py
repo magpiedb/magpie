@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints the tables of F-U-3 from the raw lines of this folder: python3 results/anu118-finish/table.py [folder]"""
+"""Prints the tables of F163 from the raw lines of this folder: python3 results/anu118-finish/table.py [folder]"""
 import json, os, statistics as st, sys
 
 d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))

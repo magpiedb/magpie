@@ -1,5 +1,5 @@
 #!/bin/bash
-# The code after its merge with the main that has our own Tantivy (F160) and with D-U-17: the runs of "now" again, and a full
+# The code after its merge with the main that has our own Tantivy (F160) and with D635: the runs of "now" again, and a full
 # disk. usage: merged.sh <commit>
 . "$(dirname "$0")/lib.sh"
 "$J/build.sh" merged "$1" 2>&1 | tail -1
