@@ -422,15 +422,17 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         write_note(dir, &note, true)?;
         crate::testing::before_claim();
         let claim = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: id.clone(), made_at_ms: now_ms(), lease_ms: opts.lease.as_millis() as u64, gc_grace_ms: opts.gc_grace.as_millis() as u64, ..m.clone() };
-        if claimed(bucket, &claim)? {
+        // And it must be the newest: while this start downloaded, a writer that is alive made manifests, and its
+        // cleanup may have deleted the one after `m`. That number is then free, and a claim of it takes nothing.
+        if claimed(bucket, &claim)? && bucket.newest_number()? == claim.n {
             if !own {
                 restore_done_locked(dir)?;
             }
             let epoch = claim.writer_epoch;
             return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch, last: Some(claim), note, restored, _lock: lock });
         }
-        // Another writer made that number first. Look again: an own folder is then refused above; an empty one
-        // downloads what is new and tries the next number.
+        // Another writer made that number first, or later ones. Look again: an own folder is then refused above; an
+        // empty one downloads what is new and tries the next number.
     }
     Err(format!("could not take {url} in {CLAIM_ROUNDS} tries: another writer makes manifests faster than this one can follow. Stop that writer first.").into())
 }
@@ -1021,7 +1023,10 @@ impl Up {
     fn put(&mut self, mut m: Manifest, point: u64) -> Result<(Manifest, u64), Stop> {
         for _ in 0..3 {
             match self.bucket.put_manifest(&m) {
-                Ok(true) => return Ok((m, point)),
+                Ok(true) => {
+                    self.still_the_newest(m.n)?;
+                    return Ok((m, point));
+                }
                 Ok(false) => {}
                 Err(e) => {
                     // No answer: the service may have made it all the same (S01). Kept to know it when it is found.
@@ -1033,15 +1038,9 @@ impl Up {
             // failed, tried again later.
             let stored = self.bucket.manifest_if_there(m.n)?.ok_or_else(|| format!("manifest {} was refused as taken, and the bucket has no manifest {}", m.n, m.n))?;
             if stored.writer_id != self.id {
-                return Err(Stop::Fenced(format!(
-                    "fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. Its writes after manifest {} are on its local disk only, not in the store.",
-                    stored.writer_epoch,
-                    self.bucket.url,
-                    m.n,
-                    self.epoch,
-                    m.n - 1
-                )));
+                return Err(self.fenced_by(&stored));
             }
+            self.still_the_newest(stored.n)?;
             if stored.same_publication(&m) || plant("own-id-is-enough") {
                 // Our own request, sent twice: the first answer was lost. (The planted bug: any manifest of
                 // this writer counts as this upload.)
@@ -1059,6 +1058,31 @@ impl Up {
             self.done(stored, its_point);
         }
         Err(format!("manifest {}: three numbers in a row were taken by manifests of this writer that it does not know", m.n).into())
+    }
+
+    /// Fenced, when the bucket has a manifest after `n`, which this writer made. That its number was free is no proof
+    /// that no other writer has the store: the cleanup of that writer deletes its older manifests after its grace
+    /// time. Only a writer whose last manifest is old can meet that, so a healthy one sends no request for it.
+    fn still_the_newest(&self, n: u64) -> Result<(), Stop> {
+        let old = self.opts.lease.min(self.opts.gc_grace).as_millis() as i64;
+        if self.last.as_ref().is_some_and(|last| now_ms() - last.made_at_ms <= old) {
+            return Ok(());
+        }
+        match self.bucket.newest_number()? {
+            newest if newest > n => Err(self.fenced_by(&self.bucket.manifest(newest)?)),
+            _ => Ok(()),
+        }
+    }
+
+    fn fenced_by(&self, other: &Manifest) -> Stop {
+        Stop::Fenced(format!(
+            "fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. Its writes after manifest {} are on its local disk only, not in the store.",
+            other.writer_epoch,
+            self.bucket.url,
+            other.n,
+            self.epoch,
+            self.last.as_ref().map_or(0, |m| m.n)
+        ))
     }
 
     /// An idle writer: the same commit again with the next number, so that its lease stays fresh.

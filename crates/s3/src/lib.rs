@@ -453,6 +453,11 @@ impl Bucket {
         Ok(Some((self.manifest(n)?, at)))
     }
 
+    /// The number of the newest manifest. 0: the prefix has no manifest.
+    pub(crate) fn newest_number(&self) -> Res<u64> {
+        Ok(self.manifests()?.last().map_or(0, |m| m.0))
+    }
+
     /// Makes manifest `m.n`, only if the bucket has no object with that number (`If-None-Match: *`). False: it has
     /// one. It is another writer's, or one of this writer, `m` itself too (`create`): the caller reads it and
     /// compares (`Manifest::same_publication`).

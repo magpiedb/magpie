@@ -10339,3 +10339,22 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 The sink is called once for all writes that wait at that moment. So with a slow sink the number of places is the number of writes per call, and the CPU had nothing to do with it. With no slow sink more places only take more memory: the default stays 16 and 64.
 
 The other tests: the text of the `429` and the four gauges say the numbers in use; the memory limit of the decodes holds in both orders of the two calls; 32 places on a runtime with 2 threads for blocking work lock nothing up. Three planted bugs, all caught. Twenty rounds: all pass.
+
+---
+
+## F-P-3. A writer that came back after the cleanup was not fenced, and said that its writes were in the bucket
+
+**Status: REPRODUCED, FIXED, TESTED on MinIO, 2026-12-13.** Seen on `d9b3ac45`; 0.1.0 has the same code (read, not run). Found while the late answers of ANU-143 were read. Files: `results/fence-after-cleanup/`. How it happens, and the rule now: `docs/S3.md`, "A number that the cleanup made free". Decision: D-P-8.
+
+| | before | now |
+|---|---|---|
+| a writer is cut off, another takes the store, its cleanup runs, the first comes back | makes manifest 3 under the newest one (5). Not fenced. Its status says that write 2 is in the bucket: it is in no store | fenced at its first manifest; the status says write 1, which is true |
+| a start downloads while a live writer makes manifests and cleans up | claims manifest 3 of epoch 2 under the newest one (4, epoch 1) and starts: two writers | looks again, claims the number after the newest one; the other writer is fenced |
+
+**Who could meet it.** A writer that was away for longer than the grace time of the writer that took its place (30 minutes by default), or a first download that took that long while the old writer was alive. Such a writer took writes that no one else saw until it met a number that was still there. It makes at most one manifest per upload interval (10 s), so that could be hours after a long cut. The writes were on its own disk.
+
+**The first fix was wrong, and the test said so.** It looked at the newest manifest before the create. A writer that is cut off has a create on its way already, and the S3 client tries that one again for minutes: it landed after the look. So the look comes after the create.
+
+**Tests.** Two, with the cleanup of the second writer at once (grace 0). Both fail without the fix (`before.txt`), both pass with it (`after.txt`), 20 rounds of 20 (`rounds-20.txt`).
+
+**Limits.** MinIO only. A grace time of 30 minutes was not waited for.

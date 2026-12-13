@@ -1,0 +1,3 @@
+# 20 runs of each test; the count of each line
+     20 test a_start_slower_than_the_cleanup_looks_again ... ok
+     20 test a_writer_that_comes_back_after_the_cleanup_is_fenced ... ok

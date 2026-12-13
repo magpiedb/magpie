@@ -3465,6 +3465,88 @@ fn a_bucket_that_says_slow_down_gets_no_storm(env: &Env) -> Res<Value> {
     Ok(json!({"secondsUntilTheError": out}))
 }
 
+/// The options of a writer whose cleanup deletes every older manifest at once.
+fn cleans_at_once() -> magpie_s3::WriterOptions {
+    magpie_s3::WriterOptions { gc_interval: Duration::from_millis(50), gc_grace: Duration::ZERO, ..quick() }
+}
+
+/// Commits until the cleanup of `w` has deleted every manifest up to number `n`.
+fn clean_up_to(direct: &Bucket, w: &mut Lib, n: u64) -> Res<()> {
+    for _ in 0..50 {
+        let seq = w.commit()?;
+        w.uploaded(seq)?;
+        if direct.manifests().map_err(s)?.first().is_some_and(|m| m.0 > n) {
+            return Ok(());
+        }
+    }
+    Err(format!("50 uploads, and the cleanup did not delete manifest {n}"))
+}
+
+/// A writer was cut off, and another one took the store. The number that the first one makes next was made by the
+/// second one, and its cleanup has deleted it since, so it is free. Before, the first writer made that manifest, under
+/// the newest one, was not fenced, and said that its writes were in the bucket.
+fn a_writer_that_comes_back_after_the_cleanup_is_fenced(env: &Env) -> Res<Value> {
+    let p = "back-late";
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let lease = Duration::from_millis(1000 * scale());
+    let mut w1 = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir("back-late-1"), magpie_s3::WriterOptions { lease, ..quick() })?;
+    let uploaded = w1.commit()?;
+    w1.uploaded(uploaded)?;
+    proxy.add(Rule::on("", "", Fault::Cut));
+    let mut w2 = Lib::start(env, env.endpoint.as_deref(), p, &env.dir("back-late-2"), cleans_at_once())?;
+    let (claim, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    w2.writes = claim.wal_seq;
+    clean_up_to(&direct, &mut w2, claim.n)?;
+    pause(1000);
+    let (newest, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    w1.commit()?;
+    proxy.clear();
+    wait_for("the writer that comes back to be fenced", 60, || Ok(w1.status.fenced().is_some()))?;
+    let says = w1.status.wal_seq.load(Relaxed);
+    ensure!(says == uploaded, "the fenced writer says write {says} is in the bucket, and only write {uploaded} is");
+    let numbers: Vec<u64> = direct.manifests().map_err(s)?.iter().map(|m| m.0).collect();
+    ensure!(numbers.last() == Some(&newest.n), "manifest {} was the newest, and now the bucket has {numbers:?}", newest.n);
+    let n = w2.commit()?;
+    w2.uploaded(n)?;
+    Ok(json!({"itsNextNumber": claim.n, "newest": newest.n, "manifests": numbers}))
+}
+
+/// The same for a start: a writer is alive, and while the start downloads, its cleanup deletes the number that the
+/// start would claim.
+fn a_start_slower_than_the_cleanup_looks_again(env: &Env) -> Res<Value> {
+    let p = "claim-late";
+    let direct = env.bucket(p)?;
+    let mut w1 = Lib::start(env, env.endpoint.as_deref(), p, &env.dir("claim-late-1"), cleans_at_once())?;
+    let n = w1.commit()?;
+    w1.uploaded(n)?;
+    let (seen, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    let (at_its_claim, cleaned) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let check: magpie_s3::BeforeClaim = {
+        let (at_its_claim, cleaned) = (at_its_claim.clone(), cleaned.clone());
+        Arc::new(move |_| {
+            at_its_claim.fetch_add(1, Relaxed);
+            Ok(wait_for("the cleanup", 120, || Ok(cleaned.load(Relaxed) > 0))?)
+        })
+    };
+    let epoch = std::thread::scope(|scope| {
+        let start = scope.spawn(|| -> Res<u64> {
+            let b = env.bucket(p)?;
+            Ok(prepare(&b, &env.dir("claim-late-2"), magpie_s3::WriterOptions { before_claim: Some(check), ..quick() }).map_err(s)?.writer_epoch())
+        });
+        wait_for("the start to be at its claim", 60, || Ok(at_its_claim.load(Relaxed) > 0))?;
+        let done = clean_up_to(&direct, &mut w1, seen.n + 1);
+        cleaned.fetch_add(1, Relaxed);
+        let epoch = start.join().map_err(|_| "the start panicked".to_string())?;
+        done.and(epoch)
+    })?;
+    let (newest, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    ensure!(newest.writer_epoch == epoch, "a start claimed epoch {epoch}, and the newest manifest ({}) is of epoch {}", newest.n, newest.writer_epoch);
+    w1.commit()?;
+    wait_for("the writer before to be fenced", 60, || Ok(w1.status.fenced().is_some()))?;
+    Ok(json!({"saw": seen.n, "claimed": newest.n, "rounds": at_its_claim.load(Relaxed)}))
+}
+
 /// Where a test can run.
 #[derive(Clone, Copy, PartialEq)]
 enum Needs {
@@ -3525,6 +3607,8 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_slow_service_still_works", a_slow_service_still_works, Needs::Proxy),
     ("a_thin_line_is_not_cut", a_thin_line_is_not_cut, Needs::Proxy),
     ("a_bucket_that_says_slow_down_gets_no_storm", a_bucket_that_says_slow_down_gets_no_storm, Needs::Proxy),
+    ("a_writer_that_comes_back_after_the_cleanup_is_fenced", a_writer_that_comes_back_after_the_cleanup_is_fenced, Needs::Proxy),
+    ("a_start_slower_than_the_cleanup_looks_again", a_start_slower_than_the_cleanup_looks_again, Needs::Bucket),
 ];
 
 fn main() {
