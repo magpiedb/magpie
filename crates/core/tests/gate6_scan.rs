@@ -378,7 +378,7 @@ fn the_matcher_is_todays_query() {
         d.add_text(input, &text);
         w.add_document(d).unwrap();
         w.commit().unwrap();
-        let searcher = index.reader().unwrap().searcher();
+        let searcher = magpiedb::internals::searcher(&index).unwrap();
         let bytes = text.as_bytes();
         for q in needles(&rng, &text, 30) {
             let filter = Filter { text: Some(q.clone()), ..Default::default() };
@@ -1431,7 +1431,7 @@ fn the_real_stores() {
         let st = Store::open(path, Options { read_only: true, ..Default::default() }).unwrap();
         // Words of W, by document count: read from the index of the store itself.
         let index = internals::open_index(path).unwrap(); // the index files are packed: never Tantivy's own open
-        let searcher = index.reader().unwrap().searcher();
+        let searcher = magpiedb::internals::searcher(&index).unwrap();
         let w_in = index.schema().get_field("w_in").unwrap();
         let mut words: Vec<(u32, String)> = Vec::new();
         for seg in searcher.segment_readers().iter().take(4) {

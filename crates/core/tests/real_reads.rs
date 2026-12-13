@@ -107,7 +107,7 @@ fn reads() -> Result<()> {
     let schema = index.schema();
     let field = |n: &str| schema.get_field(n).unwrap();
     let (r_piece, trace_id, span_id) = (field("r_piece"), field("trace_id"), field("span_id"));
-    let searcher = index.reader().unwrap().searcher();
+    let searcher = magpiedb::internals::searcher(&index).unwrap();
     // The blocks of each segment (the store was loaded with blocks of 1 MiB, zstd9-b1048576), and what a list of
     // reads unpacks: [the blocks it touches, each once; their bytes before compression].
     let blocks: Vec<(Vec<usize>, Vec<u64>)> = searcher

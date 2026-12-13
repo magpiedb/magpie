@@ -827,7 +827,7 @@ fn one_segment(dir: &std::path::Path, earliest_first: bool) -> Result<()> {
     let _lock = internals::writer_lock(dir)?;
     let index = internals::open_index(dir)?;
     let mut ids = Vec::new();
-    for seg in index.reader()?.searcher().segment_readers() {
+    for seg in magpiedb::internals::searcher(&index)?.segment_readers() {
         ids.push((seg.fast_fields().i64("started_at")?.min_value(), seg.segment_id()));
     }
     ids.sort_unstable();
