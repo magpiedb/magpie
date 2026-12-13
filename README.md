@@ -87,7 +87,7 @@ All the tables, every engine and every limit: [results/TABLES.md](results/TABLES
 
 Magpie loaded with 1 indexing thread (its default), Tantivy with 8, DuckDB with one per core; whether more threads close the gap is not measured. Stores with no text index load faster than Magpie too (DuckDB as a plain table, `duckdb/scan`: 6.4 s on `small`, 1.9 s on `real-wildchat`, 38.3 s on `heavy`).
 
-The next release loads 3 to 7 times as fast with nothing to set: 11.7 s on `small`, 8.9 s on `real-wildchat` and 17.9 s on `heavy`, on the same machine type on 2026-12-12 (release 0.1.0 is the table above). That day DuckDB took 12.2, 12.0 and 173.4 s there, and Tantivy 13.5, 21.2 and 32.6 s. Their times hold all of their work; after its load Magpie joins its files in the background for 6 to 26 s more ([F155](docs/FINDINGS.md)).
+The next release loads 3 to 7 times as fast with nothing to set: 11.7 s on `small`, 8.9 s on `real-wildchat` and 17.9 s on `heavy`, on the same machine type on 2026-12-12 (release 0.1.0 is the table above). That day DuckDB took 12.2, 12.0 and 173.4 s there, and Tantivy 13.5, 21.2 and 32.6 s. Their times hold all of their work; after its load Magpie joins its files in the background for 6 to 26 s more ([F155](docs/FINDINGS.md)). One more change is in that release: on another machine of that type, on 2026-12-13, it takes `heavy` from 17.8 to 10.1 s, `small` from 10.8 to 10.3 s and `real-wildchat` from 8.5 to 7.9 s ([F160](docs/FINDINGS.md)): Magpie reads only the new part of a text that starts with an earlier one.
 
 **Queries** (ms, median of 7 warm runs, one query at a time; Magpie against the fastest other engine of that query).
 
