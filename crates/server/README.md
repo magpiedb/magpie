@@ -427,11 +427,11 @@ It reads four files of the folder (not its sub-folders) and finds the language a
 | `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...`. With none of them (after 0.1.0): the OpenAI SDK `openai`, the Anthropic SDK `anthropic` |
 | `Cargo.toml` | none (the plain setup) |
 
-For each framework it finds, `setup` prints the install line, environment variables, first code block, test status and link to the project's docs. For the OpenAI Agents SDK it still prints `Not tested.` even though the setup was tested on 2026-12-07.
+For each framework it finds, `setup` prints the install line, environment variables, first code block, test status and link to the project's docs.
 
-In 0.1.0, `setup` also marks Mastra as untested and omits the flush and user id mapping. That version gives the Vercel AI SDK 7 code to AI SDK 6 projects too, with no `sdk` to shut down. Use the code in "From an agent framework" above.
+In 0.1.0, `setup` marks the OpenAI Agents SDK and Mastra as untested, and omits Mastra's flush and user id mapping. That version gives the Vercel AI SDK 7 code to AI SDK 6 projects too, with no `sdk` to shut down. Use the code in "From an agent framework" above.
 
-`setup --help` does not name LlamaIndex, but `setup` finds it. A project with none of them (or no project file) gets the plain OpenTelemetry variables of [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md), with a pointer to the tested code of its language. It never writes a file and never connects to anything; exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
+A project with none of them (or no project file) gets the plain OpenTelemetry variables of [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md), with a pointer to the tested code of its language. It never writes a file and never connects to anything; exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
 
 - `--url` goes into the variables and the code. `--auth keys` (the server has API keys) adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`; an `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`.
 - The end of the output is the doctor command that checks the server.

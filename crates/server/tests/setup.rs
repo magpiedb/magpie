@@ -82,7 +82,8 @@ fn each_framework_is_found_from_its_project_file() {
     let r = setup(&[("requirements.txt", "# the agents\nOpenAI_Agents==0.4.1\nhttpx\n")], &[]);
     assert_eq!(ids(&r), ["openai-agents"]);
     assert_eq!(r["frameworks"][0]["package"], "openai-agents");
-    assert_eq!(r["setups"][0]["tested"], false);
+    assert_eq!(r["setups"][0]["tested"], true);
+    assert!(r["setups"][0]["notes"].to_string().contains("provider.shutdown()"));
     assert!(r["setups"][0]["install"].as_str().unwrap().starts_with("pip install openai-agents openinference-instrumentation-openai-agents"));
 
     let r = setup(&[("pyproject.toml", "[project]\nname = \"support-bot\"\ndependencies = [\n  \"langgraph>=1.0\",\n  \"httpx\",\n]\n")], &[]);

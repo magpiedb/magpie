@@ -45,8 +45,8 @@ const OPENAI_AGENTS: Recipe = Recipe {
     id: "openai-agents",
     title: "OpenAI Agents SDK (Python)",
     language: "python",
-    tested: false,
-    tested_note: "Not tested.",
+    tested: true,
+    tested_note: "Tested on 2026-12-07 with `openai-agents` 0.26.2 and `openinference-instrumentation-openai-agents` 2.9.0, against a local mock of the OpenAI API: the run is found by a word of its prompt, with the model and the tokens on the model span (`model_generation`); the agent spans are `agent_run`.",
     install: Some("pip install openai-agents openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp"),
     env: &[],
     code: Some((
@@ -61,7 +61,10 @@ provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("http://127.0.0.
 OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
 # ... then run your agents as usual"#,
     )),
-    notes: &["It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`)."],
+    notes: &[
+        "It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`).",
+        "Call `provider.shutdown()` before a short script ends: it sends the last spans.",
+    ],
     source: README,
     docs: Some("https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents"),
 };
