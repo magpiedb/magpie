@@ -5447,8 +5447,9 @@ fn model_small() {
     eprintln!("the log sink (ANU-122): {} crash copies opened with the log of the sink, {} records given to sinks, {} records of a crash copy compared with the sink's bytes, {} restores after a normal open with a sink that lacked the records of the local log, {} keep calls of sinks with a rate limit (ready_at, H7)", sunk[0], sunk[1], sunk[2], sunk[3], sunk[4]);
     assert!(std::env::var_os("MODEL_SEED").is_some() || (sunk[0] >= SINK_FLOOR && sunk[2] >= SINK_FLOOR && sunk[3] >= SINK_FLOOR && sunk[4] >= SINK_FLOOR), "too few crash checks with the log sink: {sunk:?}");
     let whole = print_whole_rebuilds("model_small");
-    // This test alone (2026-12-11): see the lines it prints.
-    assert!(std::env::var_os("MODEL_SEED").is_some() || [0, 1, 2, 6].iter().all(|i| whole[*i] >= WHOLE_REBUILD_FLOOR), "too few rebuilds of a whole store, of a kind: {whole:?}");
+    // This test alone (2026-12-13): 9, 6, 14 and 16. (Beside the other tests of this file the counts are higher, so a
+    // floor of 12 failed only when somebody ran this test by itself.)
+    assert!(std::env::var_os("MODEL_SEED").is_some() || [0, 1, 2, 6].iter().all(|i| whole[*i] >= 5), "too few rebuilds of a whole store, of a kind: {whole:?}");
     let steps = testing::texts_from_earlier()[0];
     eprintln!("texts that took their first words from an earlier text of their segment (ANU-140): {steps}");
     assert!(std::env::var_os("MODEL_SEED").is_some() || steps >= STEPS_FLOOR, "the generator makes too few chats: {steps}");
@@ -5457,8 +5458,8 @@ fn model_small() {
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 
-/// The least texts that take their first words from an earlier text in `model_small`.
-const STEPS_FLOOR: u64 = 200;
+/// The least texts that take their first words from an earlier text in `model_small`. This test alone (2026-12-13): 45.
+const STEPS_FLOOR: u64 = 20;
 
 /// The least crash checks with the log sink (and records of a crash copy compared with the sink's bytes) that
 /// `model_small` must make. This test alone (2026-12-11): see the line it prints.

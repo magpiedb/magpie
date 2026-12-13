@@ -45,7 +45,7 @@ pub fn analyzer() -> TextAnalyzer {
 /// The positions that an empty value of a text field takes (`GAP_MARK`): 64 since schema 11 (4,096 in schema 10,
 /// where it cost 0.56 points of raw on `real-swe-smith`; docs/DESIGN-PIECES.md 2.3). A phrase can match over a
 /// gap only when it leaves out this many positions or more between two of its words: such a query is refused
-/// (the guard in `Store::build`). No store writes an empty value yet.
+/// (the guard in `Store::build`). Only a store with pieces on writes an empty value (`Fields::put_texts`, where a pointer stands).
 pub const GAP: usize = 64;
 /// The word at the last position of a value that ends with a word too long to index.
 pub const END_MARK: &str = "\u{2}";
@@ -61,7 +61,7 @@ pub const GAP_MARK: &str = "\u{3}";
 /// - a value that ends with a word too long to index (the word has a position and no entry) gets `END_MARK` at
 ///   that position, or the next value would start one position too early;
 /// - an empty value is one `GAP_MARK` that is `GAP - 1` positions long: the next value starts `GAP` positions
-///   later. The store writes no empty value today (a text that is empty has no value, `Fields::to_doc`).
+///   later. A text that is empty has no value (`Fields::to_doc`); a text with a pointer has an empty one in its place.
 ///
 /// The marks cannot come from text: the tokenizer makes words from letters, digits and the marks of scripts.
 /// For a field with one value, the words and positions in the index are those of `analyzer()`, plus the end mark
