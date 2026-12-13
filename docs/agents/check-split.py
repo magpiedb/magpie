@@ -131,5 +131,5 @@ for a in AREAS:
     if chain > CHAIN_MAX:
         print(f"FAIL: over {CHAIN_MAX}")
         fail = True
-print(f"\n{len(need)} old lines checked, {len(missing)} missing, {len(core_facts)} core facts")
+print(f"\n{'FAIL' if fail else 'OK'}: {len(need)} old lines checked, {len(missing)} missing, {len(core_facts)} core facts")
 sys.exit(1 if fail else 0)
