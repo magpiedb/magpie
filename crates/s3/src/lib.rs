@@ -246,11 +246,11 @@ impl Manifest {
 /// download, so `../x` or `/etc/x` would write outside it for everybody who can write into the bucket.
 pub(crate) fn file_of_a_store(name: &str) -> bool {
     let name = name.strip_prefix("traces/").unwrap_or(name).as_bytes();
-    name.len() > 33
+    let whole = name.len() > 33
         && name[32] == b'.'
         && name[..32].iter().all(u8::is_ascii_hexdigit)
-        && name[33..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'.')
-        && !plant("manifest-any-name")
+        && name[33..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'.');
+    whole || plant("manifest-any-name")
 }
 
 /// An object in a listing: its key under the prefix, when the bucket got it (ms, the bucket's clock), its size.

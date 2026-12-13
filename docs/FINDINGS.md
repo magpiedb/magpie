@@ -10694,7 +10694,7 @@ A copy that answers finds a wrong byte only when a question cannot read it. The 
 
 Two more came from a test that failed in 1 run of 40: between two downloads the status named the state of the copy as its target, although a newer one was known (`targetManifest`), and a reader whose copy was stopped (`Reader::stop_copy`, a Rust program only) held the state of its bucket side for a moment longer than needed.
 
-**Planted bugs.** 27 in the source, one at a time, each with the one test that must see it (`planted.jsonl`, made by `plant.py`), and 5 in the server processes (`planted-servers.jsonl`, with a control run that passes): all 32 were caught. Two needed a second try:
+**Planted bugs.** 27 in the source, one at a time, each with the one test that must see it (`planted.jsonl`, made by `plant.py`), and 6 in the server processes (`planted-servers.jsonl`, with a control run that passes; the last one is of the review, a manifest with any name): all 33 were caught. Two needed a second try:
 
 - "A reader does not read the token again after it opened its files" was seen in one run and not in the next: the test met that moment by chance. A test of its own makes the moment now (`a_switch_in_the_middle_of_an_open_is_seen`): caught in 7 runs of 7.
 - "A file of the new state replaces one of the old state before the switch" first failed only because a rename had no file. It was planted in another way.
