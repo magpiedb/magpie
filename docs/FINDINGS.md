@@ -10628,4 +10628,13 @@ The goal is met: all seven are smaller, and the five that won before win more.
 - Two loads of the same input can cut a few texts in another way: the sorts of texts share 256 slots by a key that is new at each open. Only the size moves.
 - The table of the texts that were seen takes up to 13.1 MB for each open store with pieces, and no limit of the process counts it. With `--max-open-tenants 100` (the default) that is up to 1.31 GB (calculated). A store without pieces has no table.
 - One text of 30 MB that came three times in one trace got no pointer (24,875 pieces were not learned). The answers were right; nothing was saved.
-- The CPU seconds of the loads WITHOUT pieces are 2% to 7% higher in the table above than in the one of F167, on all seven sets. The two were made at other hours of a shared machine. If it is the code or the machine is OPEN until the instructions of both are counted.
+- The CPU seconds of the loads WITHOUT pieces are 2% to 7% higher in the table above than in the one of F167, on all seven sets. The two were made at other hours of a shared machine. It is the machine, not the code: main `97936cbb` and this code were counted on one Mac (a load without pieces, two rounds of each, taken in turn; `results/anu72-pieces-win/instructions-off-main.jsonl`). The two rounds of one build differ by less than 1.1%.
+
+| data set, without pieces | instructions on main, 10^9 | now | now / main |
+|---|---:|---:|---:|
+| `small` | 314.2 | 307.2 | 0.978 |
+| `real-wildchat` | 359.0 | 359.4 | 1.001 |
+| `real-swe-smith` | 279.2 | 274.1 | 0.981 |
+| `heavy` | 787.9 | 765.7 | 0.972 |
+
+So a user who never turns the option on pays nothing for it in a load.
