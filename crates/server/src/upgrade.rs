@@ -47,7 +47,7 @@ other tenants are done; \"failed\" names the ones that are not); 2: wrong flags.
   [--tenant <id>]             with --tenants-dir: that tenant only
   [--min-free-mb N]           the free space that the store keeps on its volume (give the --min-free-mb of the
                               server; default: 5% of the volume, at least 16 MiB, at most 1 GiB). The upgrade
-                              asks for room before it writes the first byte: 2 times the files of the store, 2
+                              asks for room before it writes the first byte: 2 times the files of the store, 3
                               times its write log, and this reserve
   [--pieces]                  the store is used with --pieces (give it when the server has it)
   [--durability disk|os]      how the upgrade flushes what it applies from the write log (default disk, as the server)";

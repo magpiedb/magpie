@@ -45,9 +45,9 @@ use crate::{door, tokenizer, wal, Error, Result, Score, Span};
 /// The file of an upgrade in the generation folder that it made (`crate::upgrade::STATE`).
 const STATE: &str = crate::upgrade::STATE;
 
-/// The room that a rebuild asks for, in bytes of the live files of the source (B15). The design value: the merges
-/// of the build write a new segment before the old ones go, and the new store can be larger than the old one.
-/// Not measured: gate M measures the peak.
+/// The room that a rebuild asks for, in bytes of the live files of the source (B15): the merges of the build write a new
+/// segment before the old ones go, and the new store can be larger than the old one. Measured: the new files took at
+/// most 1.36 times the old ones on a store of 21 GB, and 1.45 times in any run (F-U-3).
 const BUILD_ROOM: u64 = 2;
 
 /// What an upgrade, a finalize or an undo did.

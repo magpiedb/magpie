@@ -110,10 +110,14 @@ The health checks of the Helm chart and of the Docker image do not stop a long u
 
 Measured on one AWS machine (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk), with a test format and a cold disk. During this time the store takes no writes and no reads.
 
-TABLE
+| The store | Its files | Time | Memory |
+|---|---|---|---|
+| 0.8 million spans | 0.45 GB | 14 s | 1.9 GB |
+| 0.13 million spans with long texts | 1.6 GB | 31 s | 2.1 GB |
+| 12 million spans of 5 KB | 21 GB | 8 to 9 minutes | 3.2 GB |
 
-- It needs free disk for 2 times the files of the store, 2 times its write log, and the reserve (`--min-free-mb`). It asks before it writes the first byte.
-- With 1 or 2 CPUs, for a store with `--pieces` and for tenants the work runs on one thread. Then it takes about five times as long.
+- It needs free disk for 2 times the files of the store, 3 times its write log, and the reserve (`--min-free-mb`). It asks before it writes the first byte.
+- With fewer than 4 CPUs or less than about 5 GB of memory the work runs on one thread. Then it takes about five times as long, and it needs less than 1 GB of memory. Tenants and a store with `--pieces` also use one thread.
 
 ## A store in a bucket
 
