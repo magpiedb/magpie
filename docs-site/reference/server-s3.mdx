@@ -23,7 +23,7 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 | `--cache-dir` | none | Read-only: the folder of the block cache. |
 | `--cache-mb` | `1024` | Read-only: the most megabytes in `--cache-dir`. The block used longest ago goes first. |
 | `--cache-block-kb` | `256` | Read-only: the bucket is read in blocks of this size. |
-| `--copy-dir` | none | Read-only, from the next release: also keep [a full copy](#a-full-local-copy) of the store in this folder. |
+| `--copy-dir` | none | Read-only: also keep [a full copy](#a-full-local-copy) of the store in this folder. |
 | `--s3-refresh` | `5s` | Read-only: how often the server looks for a newer manifest. At most half of the writer's `--s3-gc-grace`, or the server does not start. |
 
 <Accordion title="Flag rules that stop the start">
@@ -84,7 +84,7 @@ The store is on the local disk, as without `--s3`: writes, the write log and que
 | no writes | A manifest every half of `--s3-lease` (30 s), so the lease stays fresh. |
 | an upload fails | Tried again about every second. Writes are still accepted, on the local disk. `GET /v1/storage` shows `lastError` and how far the bucket is behind. Nothing limits how far. |
 | an answer is lost (timeout, broken connection, `500`) | The writer sends the manifest again and reads what the bucket holds under that number. The status never says more than the bucket holds (F88). |
-| an answer does not come | Sent again on a new connection after 2 s, then after 4, 8 and 16 s more (from the next release; 30 s each time before). A file over 512 KiB waits 30 s. A read-only server does the same. |
+| an answer does not come | Sent again on a new connection after 2 s, then after 4, 8 and 16 s more. A file over 512 KiB waits 30 s. A read-only server does the same. |
 | SIGINT or SIGTERM | The server closes the store, uploads the last commit and says `the last commit is in the bucket (manifest N)`. If that upload fails, it ends with an error; the next start on the same folder uploads it. |
 | an error of the service | Shown as the action, the kind, the HTTP status and the error code: `S3 request failed (PUT manifest): an error answer, HTTP 503 SlowDown, after 10 retries`. Never the URL, the body of the answer or a key id. |
 
@@ -100,16 +100,16 @@ When a writer starts, it compares its `--dir` with the bucket. The folder rememb
 | a store | no store | The folder's store is uploaded, before the server takes requests. |
 | empty, or not there | a store | **The store is downloaded** from the newest manifest. The server goes on as the writer. |
 | a store that made the newest manifest | the same store | The server goes on and uploads newer commits (after a crash, for example). No lease to wait for. |
-| a store that made the newest manifest, with an older last commit | newer | The disk was put back to an older state. 0.1.0: **refused**. From the next release the folder [catches up](#a-folder-that-is-behind), or is **refused** when it has writes of its own. |
+| a store that made the newest manifest, with an older last commit | newer | The disk was put back to an older state. Since 0.2.0 the folder [catches up](#a-folder-that-is-behind), or is **refused** when it has writes of its own. |
 | a store that this bucket never saw | a store | **Refused.** |
-| a store of this bucket | another writer wrote since | 0.1.0: **refused**. From the next release the folder [catches up](#a-folder-that-is-behind), or is **refused** when it has writes of its own. |
-| a store of an older format | the same store, or no store | From the next release: **refused** with the commands, or upgraded first with `--upgrade auto`. Then the new files are uploaded ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
-| empty, or not there | a store of an older format | From the next release: **refused** before the download, or downloaded and upgraded with `--upgrade auto`. |
+| a store of this bucket | another writer wrote since | Since 0.2.0 the folder [catches up](#a-folder-that-is-behind), or is **refused** when it has writes of its own. |
+| a store of an older format | the same store, or no store | Since 0.2.0: **refused** with the commands, or upgraded first with `--upgrade auto`. Then the new files are uploaded ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
+| empty, or not there | a store of an older format | Since 0.2.0: **refused** before the download, or downloaded and upgraded with `--upgrade auto`. |
 | any | a store of a newer format | **Refused** before anything is written. |
 
 A read-only server that meets a manifest of another format keeps the manifest it shows and says why in `GET /v1/storage` (`refused`).
 
-Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, is behind another writer. In 0.1.0 it gets `another writer (epoch N) wrote to ... after this folder's last upload`.
+Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, is behind another writer.
 
 The server never picks a loser by itself, and a refusal says what to do. To go on from the bucket, move the old folder away and give an empty `--dir`. A server without `--s3` can still read and export the old folder.
 
@@ -119,7 +119,7 @@ A second process on the same folder is refused (`s3-writer.lock`). A download th
 
 ### A folder that is behind
 
-From the next release. A folder that another writer overtook, or that came back from a disk copy, is not thrown away when the bucket has every write in it. The server waits for the lease as with an empty folder, downloads only the files that are missing, and goes on as the writer. It says `it caught up to manifest N` and how many files came.
+Since 0.2.0. A folder that another writer overtook, or that came back from a disk copy, is not thrown away when the bucket has every write in it. The server waits for the lease as with an empty folder, downloads only the files that are missing, and goes on as the writer. It says `it caught up to manifest N` and how many files came.
 
 It refuses, and changes nothing, when the folder holds a write that the bucket does not have, or when it cannot know. The message says `cannot catch up`, and the reason:
 
@@ -166,7 +166,7 @@ Why 60 s: an idle writer renews every 30 s, so one failed renewal does not lose 
 
 ## A full local copy
 
-From the next release. `--copy-dir <folder>` makes a read-only server keep the whole store on its own disk.
+Since 0.2.0. `--copy-dir <folder>` makes a read-only server keep the whole store on its own disk.
 
 | topic | behaviour |
 |---|---|
@@ -235,7 +235,7 @@ Every answer has `spans`, `traces` and `diskBytes` (on a read-only server: of th
 | `notFound`, `retries` | requests for a deleted file; queries that ran again |
 | `cache` | `bytes`, `limitBytes`, `blocks`, `evicted`, `blockBytes`, `hits`, `misses` |
 | `lastRefreshAgeMs`, `lastRefreshError` | how long ago a refresh last worked; why the last one failed (`null`: it worked) |
-| `copy` | from the next release: [the full local copy](#a-full-local-copy) |
+| `copy` | [the full local copy](#a-full-local-copy) |
 | `refreshTooSlow` | `null`, or why `--s3-refresh` is too long for the grace time of the writer that holds the store now |
 
 `wire` (writer and read-only server) counts every request to the service, each try, by the kinds of the S3 price list. The kinds: `get`, `head`, `list` (each page), `put`, `multipartParts`, `multipartCalls`, `deleteBatches`, `delete`, `other`, and `failed` (no answer, or a status of 400 or above). A writer prints it when it stops. To see what a query costs, read the route before and after it (`results/s3-cold-queries-minio.json`: 10 queries on a new read-only server, counts only).

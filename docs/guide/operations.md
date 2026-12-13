@@ -6,7 +6,7 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)).
 
 ## The basics
 
-- **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](#backup)). From the next release, `magpie-server backup` copies it while the server runs.
+- **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](#backup)). Since 0.2.0, `magpie-server backup` copies it while the server runs.
 - **One writer per folder.** Only one process may write to a store at a time. A second one is refused. With many app instances, they all send to one server: that server is the writer.
 - **A write is searchable after the next commit.** The first write that waits starts a 0.5 s timer. The commit itself takes time too. On a busy Mac, the median wait from an OTLP reply to finding the span was 1,207 ms over 40 sends (`results/user-review/searchable-delay.json`, F90).
 - **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
@@ -30,7 +30,7 @@ mgp_34d3c9aba8b3859f...
 
 The last line is the key: `mgp_` and 64 hex characters (cut here). Copy it now, because it is printed only this once. `keys.jsonl` holds a SHA-256 of the key, not the key.
 
-From the next release, `keygen` can write the file itself, and prints the key and how to use it: `magpie-server keygen --rights read,write --keys-file keys.jsonl`.
+Since 0.2.0, `keygen` can write the file itself, and prints the key and how to use it: `magpie-server keygen --rights read,write --keys-file keys.jsonl`.
 
 Start the server with that file:
 
@@ -126,7 +126,7 @@ Then open `http://127.0.0.1:4318`. The viewer asks for a key:
 - A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only.
 - A tenant's store is made at its first write, opens at its first request, and closes after `--tenant-idle-secs` (300) with no request. At most `--max-open-tenants` (100) stores are open at once ([Memory and threads](#memory-and-threads)).
 - `--auth trusted-header` is the other way: the server trusts the header `x-magpie-tenant`. Use it only behind a proxy or a Collector that checks the caller and sets the header.
-- One mask policy and one price table for all tenants. One retention too in 0.1.0; from the next release `--tenant-settings` gives a tenant its own ([`crates/server/README.md`, "Retention"](../../crates/server/README.md#retention)).
+- One mask policy and one price table for all tenants. `--tenant-settings` gives a tenant its own ([`crates/server/README.md`, "Retention"](../../crates/server/README.md#retention)).
 - Not with `--s3` ([limits.md](limits.md#server)).
 
 ## Retention
@@ -137,7 +137,7 @@ magpie-server --dir traces --retention 30d
 
 This keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans by itself: when a store opens, and then every 10 minutes. With tenants, it opens each tenant's store once an hour to do it.
 
-The number of spans at the start of the server is from before the drop. From the next release, the log has one line for each drop: `retention: dropped 1,234 spans that started before 2025-11-24T16:00:00Z (56 traces went whole, 2 keep their newer spans).` To see what is left, ask the store:
+The number of spans at the start of the server is from before the drop. Since 0.2.0, the log has one line for each drop: `retention: dropped 1,234 spans that started before 2025-11-24T16:00:00Z (56 traces went whole, 2 keep their newer spans).` To see what is left, ask the store:
 
 ```sh
 curl localhost:4318/v1/storage
@@ -319,11 +319,11 @@ jq -c . trace.json > old-traces.json
 - An import is safe to run again: every span replaces the stored span with the same ids. There is no resume: a stopped import starts from the first line again.
 - The import writes in time order. So import old traces first, into an empty store, then go live.
 - `--prices` and `--mask` work as on the server: give the import the same files.
-- Memory (`--memory-mb`, default a quarter of the memory of the machine, 1024 to 2048; 0.1.0: 1024), disk, and formats in full: [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).
+- Memory (`--memory-mb`, default a quarter of the memory of the machine, 1024 to 2048), disk, and formats in full: [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).
 
 ## Backup
 
-Three ways work and were run here: a copy of the folder while the server is stopped, export and import while the server runs, and `magpie-server backup` while the server runs (from the next release).
+Three ways work and were run here: a copy of the folder while the server is stopped, export and import while the server runs, and `magpie-server backup` while the server runs.
 
 **1. Stop the server, copy the folder.** A store folder that no process has open is a whole store:
 
@@ -350,7 +350,7 @@ To restore, import both files into a new folder:
 magpie-server import --dir restored --format magpie spans.ndjson scores.ndjson
 ```
 
-The output has one line of JSON (from the next release also a last line in words). Here are the fields that say it worked:
+The output has one line of JSON (since 0.2.0 also a last line in words). Here are the fields that say it worked:
 
 ```json
 {
@@ -363,7 +363,7 @@ The output has one line of JSON (from the next release also a last line in words
 
 The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`. A store that the library's `write` filled can hold two copies of a span. Its export has both, but the restored store keeps one, so it has fewer spans and other sums. A copy of the stopped folder keeps both.
 
-**3. `magpie-server backup`** (from the next release). It copies a store into a new folder while the server runs on it and takes writes:
+**3. `magpie-server backup`**. It copies a store into a new folder while the server runs on it and takes writes:
 
 ```sh
 magpie-server backup --dir traces --to backup-1
@@ -402,7 +402,7 @@ More about `magpie-server backup`:
 
 Not backups, or with a limit:
 
-- A copy of the folder with `cp` **while the server writes** is not tested. Do not rely on it: use `magpie-server backup` (from the next release), the export, or stop the server.
+- A copy of the folder with `cp` **while the server writes** is not tested. Do not rely on it: use `magpie-server backup`, the export, or stop the server.
 - A disk snapshot of the whole volume (for example an EBS snapshot) is not tested either.
 - With `--s3`, the bucket is a copy that is at most about 10 s behind ([S3](#s3)).
 - A backup holds private data. Deletes and purges do not touch it: delete old backups by your own rule.
@@ -519,7 +519,7 @@ A restart replays the write log. The crash tests (`kill -9` in the middle of wri
 
 On macOS, `disk` flushes with `F_FULLFSYNC`. It is slow, and it slows every other writer on the machine.
 
-To survive the loss of the disk too, an app that uses the Rust library can give every record of the write log to a second place before a write returns (a log sink; from the next release): [log-sink.md](log-sink.md).
+To survive the loss of the disk too, an app that uses the Rust library can give every record of the write log to a second place before a write returns (a log sink): [log-sink.md](log-sink.md).
 
 ## Upgrades and the store version
 
@@ -533,32 +533,29 @@ A server, the Node package and the Python package refuse the store with the same
 
 So, today:
 
-- **From 0.1.0 to the next release there is nothing to upgrade.** Both use format 14: make a copy of the store, stop the server, change the program, start it on the same folder. The way back is the same: 0.1.0 opens a store that the new build wrote. What is different in the answers: [`CHANGELOG.md`](../../CHANGELOG.md), "If you upgrade from 0.1.0". The check: `docs/FINDINGS.md` F146.
-- **In 0.1.0 there is no upgrade in place.** A store of another format is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)). The import keeps one copy of a span that the library's `write` stored twice.
-- From the next release: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. A server with `--upgrade auto` does it at its start and answers `503` meanwhile, with no way back. A store in a bucket: update the writer first, then the read-only servers. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
+- **From 0.1.0 to 0.2.0 there is nothing to upgrade.** Both use format 14: make a copy of the store, stop the server, change the program, start it on the same folder. The way back is the same: 0.1.0 opens a store that the new build wrote. What is different in the answers: [`CHANGELOG.md`](../../CHANGELOG.md), "If you upgrade from 0.1.0". The check: `docs/FINDINGS.md` F146.
+- Since 0.2.0: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. A server with `--upgrade auto` does it at its start and answers `503` meanwhile, with no way back. A store in a bucket: update the writer first, then the read-only servers. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
 - A newer store in an older build is refused too, and nothing is changed: go back to the newer build.
 - A folder with files and no `store.json` is refused. A new store needs an empty folder.
 - The design of the upgrade in place: [`docs/DESIGN-UPGRADE.md`](../DESIGN-UPGRADE.md), part B.
 
 ## What an error means
 
-An error of the query API is `{"error": "message"}`. A wrong method gets `405` with no body, except for `GET /v1/traces` from the next release. A path that is not a route gets `404` with no body. An OTLP error over HTTP (but for a `415` of an unknown content type, which answers in plain text) is a `google.rpc.Status`, as `{"code":3,"message":"..."}`: read the HTTP status, not this `code`, which is 14 for `429` and `503`, 8 for `413`, and 3 for the other `4xx` codes, also `401` and `403`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
+An error of the query API is `{"error": "message"}`. A wrong method gets `405` with no body, except for `GET /v1/traces` since 0.2.0. A path that is not a route gets `404` with no body. An OTLP error over HTTP (but for a `415` of an unknown content type, which answers in plain text) is a `google.rpc.Status`, as `{"code":3,"message":"..."}`: read the HTTP status, not this `code`, which is 14 for `429` and `503`, 8 for `413`, and 3 for the other `4xx` codes, also `401` and `403`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
 
 | HTTP | gRPC | meaning | what to do |
 |---|---|---|---|
 | `400` | `INVALID_ARGUMENT`, `INTERNAL` | a bad request: unknown field, wrong type, a filter deeper than 32 levels, a body that is not OTLP | fix the request; do not retry |
 | `401` | `UNAUTHENTICATED` | no API key, or a key that is not in the file | send `authorization: Bearer <key>` |
-| `403` | `PERMISSION_DENIED` | the key has no right for this route; another tenant's header; a request from a page of another site (`CROSS_SITE`); a host name that is not allowed (`HOST_NOT_ALLOWED`) | use the right key; see `--allowed-host`; your own web app on another origin: `--cors-origin` (after 0.1.0; `crates/server/README.md`, "CORS") |
+| `403` | `PERMISSION_DENIED` | the key has no right for this route; another tenant's header; a request from a page of another site (`CROSS_SITE`); a host name that is not allowed (`HOST_NOT_ALLOWED`) | use the right key; see `--allowed-host`; your own web app on another origin: `--cors-origin` (`crates/server/README.md`, "CORS") |
 | `404` | | no such trace, span or session; a tenant with no store yet | |
 | `405` | `FAILED_PRECONDITION` | a write to a read-only server (S3 reader); a wrong method on a path of the API (the `Allow` header names the right one) | write to the writer; use the method of the route |
 | `408` | | the body did not arrive within `--body-timeout` (60 s); OTLP over HTTP gets `503` with `Retry-After` instead, gRPC `DEADLINE_EXCEEDED` | |
 | `413` | `RESOURCE_EXHAUSTED` | too large: the body (64 MiB), the spans of one request (100,000), one list (10,000 items), or the memory of the decode | send smaller batches |
 | `415` | | a write without `Content-Type: application/json`, or an unknown OTLP content type | set the header |
 | `429` | `UNAVAILABLE` | 16 writes run and 64 wait: the server is busy (`Retry-After: 1`). Over HTTP the server still reads the refused body to its end (at most `--max-body-bytes`, within `--body-timeout`) and drops it, so a client that sends its whole body before it reads gets the `429`, not a broken connection | retry later (OTLP SDKs do) |
-| `500` | | a bug. In 0.1.0 also a write of scores on a full disk (fixed after 0.1.0: `503`) | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
+| `500` | | a bug | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
 | `503` | `UNAVAILABLE` | the store cannot write now (disk full, a tenant limit, the thread limit: `THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1` | retry later (OTLP SDKs do) |
-
-In 0.1.0 a `401`, `403`, `404`, `405` or `415` to a request with a body of 1 MB or more reached a client that sends its whole body before it reads (such as Python's `urllib`) as `Connection reset by peer` or `Broken pipe`. Fixed after 0.1.0: the server reads the rest of the body and drops it, at most `--max-body-bytes`, within `--body-timeout`.
 
 Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it) and "Limits". In the library (Rust, Node, Python) an error is an exception with the full message.
 

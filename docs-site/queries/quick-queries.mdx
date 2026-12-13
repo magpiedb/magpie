@@ -1,9 +1,7 @@
 ---
 title: "Quick queries"
-description: "From the next release. Type a query by hand: the search syntax of the viewer in q, times like 1h or 2026-12-10, and the short text form. Answers show ISO times and dollars next to the raw numbers."
+description: "Type a query by hand: the search syntax of the viewer in q, times like 1h or 2026-12-10, and the short text form. Answers show ISO times and dollars next to the raw numbers."
 ---
-
-From the next release. In 0.1.0, write the full JSON of [Find text](/queries/text-search) and [Filter spans](/queries/filters), with times in ms since 1970.
 
 Write the search as you type it in the viewer, in `q`. The server makes it into the JSON of the engine:
 
@@ -148,7 +146,7 @@ curl localhost:4318/v1/count -d '{"filter": {"from": "last tuesday"}}'
 }
 ```
 
-`GET /v1/traces` lists nothing: that path is where OTLP exporters send spans. Its `405` says to use `POST /v1/traces/find`, with an example. The message also appears with API keys. In 0.1.0 the `405` has no body.
+`GET /v1/traces` lists nothing: that path is where OTLP exporters send spans. Its `405` says to use `POST /v1/traces/find`, with an example. The message also appears with API keys.
 
 <Columns cols={2}>
   <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">

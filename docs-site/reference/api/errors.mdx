@@ -3,7 +3,7 @@ title: "Errors and limits"
 description: "The error body and status codes of the magpie-server query API, the limits of a request, the depth rule and the cross-site rule."
 ---
 
-Every error of the query API is JSON with one field: `{"error": "message"}`, except two with no body: a `405` (wrong method; its `Allow` header names the method; from the next release, `GET /v1/traces` has a message that points to `POST /v1/traces/find`) and a `404` for a path that is not a route (check the path: [every route](/reference/http-api#routes)). OTLP errors have their own shape: see [Ingest traces (OTLP)](/reference/api/otlp#what-the-server-answers).
+Every error of the query API is JSON with one field: `{"error": "message"}`, except two with no body: most `405` responses (wrong method; its `Allow` header names the method; since 0.2.0, `GET /v1/traces` has a message that points to `POST /v1/traces/find`) and a `404` for a path that is not a route (check the path: [every route](/reference/http-api#routes)). OTLP errors have their own shape: see [Ingest traces (OTLP)](/reference/api/otlp#what-the-server-answers).
 
 A wrong body gets `400`:
 
@@ -12,16 +12,16 @@ curl localhost:4318/v1/count -d '{"filter": {"text": {"word": "refund"}}}'
 ```
 
 ```json wrap
-{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes)"}
+{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes). For example: {\"q\": \"refund is:error\", \"from\": \"24h\"}"}
 ```
 
-Use `words` in place of `word`. From the next release, the server adds an example to this error and also accepts [short queries](/queries/quick-queries).
+Use `words` in place of `word`. Since 0.2.0, the server also accepts [short queries](/queries/quick-queries).
 
 ## Status codes
 
 | Code | When |
 |---|---|
-| `400` | The request is wrong: an unknown field, a value of the wrong type, a bad filter, a `limit` above 10,000, a filter that is too deep, a score that breaks a rule. From the next release, the message says what to write instead: an example body of the route, or the forms of a time. |
+| `400` | The request is wrong: an unknown field, a value of the wrong type, a bad filter, a `limit` above 10,000, a filter that is too deep, a score that breaks a rule. Since 0.2.0, the message says what to write instead: an example body of the route, or the forms of a time. |
 | `401` | API keys: no key, an unknown key, or not `Bearer <key>`. The answer has `WWW-Authenticate: Bearer`. |
 | `403` | API keys: the key does not have the right, or `x-magpie-tenant` is not the tenant of the key. Also `CROSS_SITE` (below) and `HOST_NOT_ALLOWED` ([Host names](/reference/server#host-names)). |
 | `404` | No such trace, span or session. A query or a delete for a tenant that has no store yet (`this tenant has no data`). |
@@ -31,7 +31,7 @@ Use `words` in place of `word`. From the next release, the server adds an exampl
 | `415` | A write without `Content-Type: application/json`. |
 | `429` | `POST /v1/scores` while the server is busy: 16 writes run and 64 wait. The answer has `Retry-After: 1`. |
 | `500` | An error inside the server. |
-| `503` | The store cannot write now (a full disk, a tenant limit, the thread limit). The answer has `Retry-After: 1`. Queries can still answer. In 0.1.0, a score write on a full disk gets `500` instead; this is fixed after 0.1.0. |
+| `503` | The store cannot write now (a full disk, a tenant limit, the thread limit). The answer has `Retry-After: 1`. Queries can still answer. |
 
 What to do for each code, and the gRPC codes: [Errors and memory](/operations/errors-memory).
 
@@ -83,7 +83,7 @@ A page of another site cannot send a request to the server (`403`, `CROSS_SITE`)
 
 Browsers send these headers, and a page cannot change them. curl, the OpenTelemetry SDKs and other programs send neither, so they pass.
 
-From the next release, a page of an origin that `--cors-origin` names passes too, and its key decides the request ([Build your own UI](/guides/build-your-own-ui)).
+Since 0.2.0, a page of an origin that `--cors-origin` names passes too, and its key decides the request ([Build your own UI](/guides/build-your-own-ui)).
 
 <Accordion title="Why the rule exists, and where it applies">
 - Without keys, a page of any site that a person on this machine opens could send a `POST` to `127.0.0.1:4318/v1/traces/delete`. Before this rule, that request got `200`. With keys, a browser does not send the key by itself, but the rule holds the same.

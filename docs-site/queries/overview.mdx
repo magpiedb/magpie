@@ -67,12 +67,12 @@ curl localhost:4318/v1/count -d '{"filter": {"text": {"word": "refund"}}}'
 ```
 
 ```json wrap
-{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes)"}
+{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes). For example: {\"q\": \"refund is:error\", \"from\": \"24h\"}"}
 ```
 
 The message gives the place and what the server expected. It never quotes the request, because a prompt can be private: it gives a short hash and a length instead. The library (Rust, Node, Python) gives the full message. More: [Errors and limits](/reference/api/errors).
 
-Use `words` in place of `word`. From the next release, the server adds an example to this error and also accepts [short queries](/queries/quick-queries).
+Use `words` in place of `word`. Since 0.2.0, the server also accepts [short queries](/queries/quick-queries).
 
 <Columns cols={2}>
   <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">

@@ -3,7 +3,7 @@ title: "Step search"
 description: "Find traces where things happened in an order: a step, then another, inside a step, a number of times, or a step that never came."
 ---
 
-From the next release. `steps` in `POST /v1/traces/find` is a list of steps. Each step is one span condition. A trace matches when its spans meet the steps in order. The word "refund", then a failed tool call:
+`steps` in `POST /v1/traces/find` is a list of steps. Each step is one span condition. A trace matches when its spans meet the steps in order. The word "refund", then a failed tool call:
 
 ```sh
 curl localhost:4318/v1/traces/find -d '{

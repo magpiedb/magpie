@@ -42,7 +42,7 @@ curl localhost:4318/v1/storage
 
 `"notUploadedForMs": null` says that the bucket has every commit, and `lastError` would say why an upload failed. These are some of the fields.
 
-An empty `--dir` with a store in the bucket downloads the store and goes on. From the next release, a `--dir` that is only behind the bucket downloads just the files that it does not have. At the start the server checks that the bucket refuses a second create of one object (`If-None-Match`); without that it does not start.
+An empty `--dir` with a store in the bucket downloads the store and goes on. A `--dir` that is only behind the bucket downloads just the files that it does not have. At the start the server checks that the bucket refuses a second create of one object (`If-None-Match`); without that it does not start.
 
 ## Add read-only servers
 
@@ -60,7 +60,7 @@ When it cannot reach the bucket, it answers from its cache. A query that needs a
 
 ### Keep a full copy on its disk
 
-From the next release. A question that a read-only server did not see before waits for requests to the bucket. With `--copy-dir` the server also keeps the whole store on its own disk:
+Since 0.2.0. A question that a read-only server did not see before waits for requests to the bucket. With `--copy-dir` the server also keeps the whole store on its own disk:
 
 ```sh
 magpie-server --s3 s3://my-bucket/traces --read-only \
@@ -100,7 +100,7 @@ A clean stop does not end the lease. To move the writer, wait up to 60 s, or sta
 | `--s3-refresh` | `5s` | How fresh a read-only server is. At most half of the writer's `--s3-gc-grace` (30 min), or it does not start. |
 | `--upgrade` | `never` | `auto`: a new release upgrades a store of an older format, then uploads it again ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
 | `--cache-mb` | `1024` | The disk a read-only server may use for its cache. |
-| `--copy-dir` | none | From the next release: a read-only server keeps the whole store in this folder too. |
+| `--copy-dir` | none | A read-only server keeps the whole store in this folder too. |
 
 Every flag, the folder-against-bucket rules and the status fields: [S3 with the server](/reference/server-s3). Only Magpie's own cleanup may delete objects under the prefix. The design and the fault tests: [`docs/S3.md`](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/S3.md).
 

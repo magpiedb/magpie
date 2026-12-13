@@ -91,10 +91,6 @@ A span is in the write log when `write` returns. Queries find it after the next 
 
 ## Load a lot of spans
 
-<Note>
-Not in 0.1.0, it comes with the next release. In 0.1.0 the same code works, on one thread.
-</Note>
-
 <CodeGroup>
 ```js Node.js
 const store = await Store.open('./traces', { durability: 'none' }) // or 'disk', the default: as safe as every write

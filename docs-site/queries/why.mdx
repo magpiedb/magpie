@@ -3,7 +3,7 @@ title: "Why?"
 description: "Compare two groups of runs: the words, tool results and steps that the failed runs have and the good runs do not."
 ---
 
-From the next release. `POST /v1/traces/why` compares two groups of runs (traces). Give the runs to explain as `a`. With no `b`, Magpie takes the other runs of the same time range that did not fail:
+`POST /v1/traces/why` compares two groups of runs (traces). Give the runs to explain as `a`. With no `b`, Magpie takes the other runs of the same time range that did not fail:
 
 ```sh
 curl localhost:4318/v1/traces/why -d '{"a": {"hasError": true, "from": "24h"}}'

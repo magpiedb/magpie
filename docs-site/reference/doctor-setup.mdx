@@ -17,10 +17,10 @@ magpie-server doctor --url https://magpie-host:4318 --ca ca.pem --json
 ```
 
 ```text
-magpie-server doctor 0.1.0: http://127.0.0.1:4318
+magpie-server doctor 0.2.0: http://127.0.0.1:4318
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server takes requests with no API key
-PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v3)
+PASS  version  0.2.0, the same as this doctor (store format 14, GenAI mapping v4)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
@@ -48,7 +48,7 @@ A failed check has a `fix` line that says what to do. A check that cannot run af
 | `MAGPIE_KEY` or `--key-file <file>` | none | The API key. There is no `--key`: a key on the command line is seen in `ps`. |
 | `MAGPIE_READ_KEY` or `--read-key-file <file>` | none | A key with `read`, when `MAGPIE_KEY` has only `write`. |
 | `--tenant <id>` | none | Sends `x-magpie-tenant`, for `--auth trusted-header`. With API keys, leave it out: the tenant comes from the key. |
-| `--ca <pem>` | the system's roots | For TLS with a private CA. Without it, an `https://` URL needs the system's CA certificates (Debian, Ubuntu: the package `ca-certificates`). From the next release, an `http://` URL needs none; 0.1.0: see below the table. |
+| `--ca <pem>` | the system's roots | For TLS with a private CA. Without it, an `https://` URL needs the system's CA certificates (Debian, Ubuntu: the package `ca-certificates`). Since 0.2.0, an `http://` URL needs none. |
 | `--wait <time>` | `10s` | How long `query` looks for the test span. |
 | `--json` | off | One JSON object (below). |
 
@@ -57,8 +57,6 @@ A failed check has a `fix` line that says what to do. A check that cannot run af
 | `0` | Every check passed. |
 | `1` | A check failed. |
 | `2` | Wrong flags, or a `--ca` file that cannot be read. |
-
-In 0.1.0, `doctor` also ends with exit code `2` on a system with no CA certificates, such as a slim container (`debian:bookworm-slim`), for `http://` too: `No CA certificates were loaded from the system`. Install them (as root: `apt-get update && apt-get install -y ca-certificates`), or give `--ca` with the PEM file of a CA, and run it again. The fix comes with the next release.
 
 <AccordionGroup>
   <Accordion title="The JSON output">
@@ -89,24 +87,18 @@ It reads four files of the folder, not its sub-folders:
 
 | File | Framework, by its package |
 |---|---|
-| `package.json` | Vercel AI SDK: `ai`. Mastra: `@mastra/...`. With neither: the OpenAI SDK `openai`, the Anthropic SDK `@anthropic-ai/sdk` (not in 0.1.0) |
-| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...`. With none of them: the OpenAI SDK `openai`, the Anthropic SDK `anthropic` (not in 0.1.0) |
+| `package.json` | Vercel AI SDK: `ai`. Mastra: `@mastra/...`. With neither: the OpenAI SDK `openai`, the Anthropic SDK `@anthropic-ai/sdk` |
+| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...`. With none of them: the OpenAI SDK `openai`, the Anthropic SDK `anthropic` |
 | `Cargo.toml` | none (the plain setup) |
 
 For each framework it prints the install line, the environment variables, the code, whether the setup was tested with Magpie, and a link to the framework's docs. An app that calls the OpenAI or Anthropic SDK itself gets [the setup of its SDK](/guides/openai-anthropic); with an agent framework of the same language, only the framework's setup. A project with none of them gets the plain [OpenTelemetry](/guides/opentelemetry) variables. The output ends with the `doctor` command that checks the server.
-
-<Note>
-In 0.1.0, `setup` marks the OpenAI Agents SDK and Mastra as untested, and omits Mastra's flush and user id mapping. That version prints older code for the Vercel AI SDK: it has no `sdk` to shut down, and it gives the AI SDK 7 code to AI SDK 6 projects too. Use the code of the [OpenTelemetry page](/guides/opentelemetry#set-up-your-framework). The fixes come with the next release.
-</Note>
-
-In 0.1.0, the `From:` line of `setup` and some `fix` lines of `doctor` name a file of the source repo. The same text is on this site: [OpenTelemetry](/guides/opentelemetry), [Install](/install), [a full disk](/operations/disk-full). `setup --help` of 0.1.0 does not name LlamaIndex, but `setup` finds it. From the next release, the lines name these pages and the help names LlamaIndex.
 
 | Flag | Default | What it does |
 |---|---|---|
 | `--dir <folder>` | `.` | The folder of the project. |
 | `--url <address>` | `http://127.0.0.1:4318` | Goes into the variables and the code. An `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`. |
 | `--auth keys` | off | The server has API keys: adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`. |
-| `--json` | off | One JSON object. `setups[].id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra`, `opentelemetry`, or (not in 0.1.0) `openai-python`, `anthropic-python`, `openai-js`, `anthropic-js`. |
+| `--json` | off | One JSON object. `setups[].id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra`, `opentelemetry`, or `openai-python`, `anthropic-python`, `openai-js`, `anthropic-js`. |
 
 Exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
 

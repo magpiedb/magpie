@@ -3,7 +3,7 @@
 
 image:
   repository: ghcr.io/magpiedb/magpie-server
-  # Empty: the chart's appVersion (0.1.0).
+  # Empty: the chart's appVersion (0.2.0).
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -56,8 +56,7 @@ tenants:
   idleSecs: 300
 
 metrics:
-  # GET /metrics for Prometheus on its own port (--metrics-addr), with no key. Not in the image 0.1.0: it comes
-  # with the next release. The chart refuses metrics.enabled with the tag 0.1.0.
+  # GET /metrics for Prometheus on its own port (--metrics-addr), with no key. The chart refuses this with the tag 0.1.0.
   enabled: false
   port: 9464
   service:

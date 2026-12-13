@@ -35,12 +35,12 @@ The server must not run on the same store: the import is a writer, and with a se
 | `--dir`, or `--tenants-dir` with `--tenant` | required | The store. Made if it does not exist. With tenants: `<tenants-dir>/<tenant>`. |
 | `--format` | required | `magpie`, `otlp` or `langsmith` ([Formats](#formats)). |
 | files | at least one | Read in the order given. `-` is the standard input. A name that ends in `.gz` is read as gzip. |
-| `--memory-mb` | a quarter of the memory of the machine or of its container, 1024 to 2048 (0.1.0: `1024`) | The memory limit of the import, at least 64 ([Memory](#memory)). |
+| `--memory-mb` | a quarter of the memory of the machine or of its container, 1024 to 2048 | The memory limit of the import, at least 64 ([Memory](#memory)). |
 | `--max-list-items` | `10000` | The most items of one list of an OTLP line, as the server's flag ([Request limits](/reference/server-limits#lists)). |
 | `--temp-dir` | next to the store | Where the temporary folder `<store name>.import-tmp` goes. |
 | `--strict` | off | Stop at the first bad line. |
 | `--durability` | `none` | As for the server. `none` is right for an import: after a crash, run it again. |
-| `--prices` | none (from the next release: the table in the box) | The server's price table. From the next release: the table in the box, the file over it, and `--no-builtin-prices` (only the file). A span with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
+| `--prices` | the built-in table | The server's price table. Since 0.2.0: the table in the box, the file over it, and `--no-builtin-prices` (only the file). A span with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
 | `--mask` | none | The server's mask policy. Old traces are masked as live ingest masks them, before they are stored ([Masking](/reference/mapping-cost-masking#masking)). |
 | `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
 
@@ -110,7 +110,7 @@ As before, a store with no pieces and a span of 124 to 126 levels in its write l
 
 Progress goes to stderr, one line per second: lines, bytes and spans read (pass 1), then spans written and the time up to which every span is written (pass 2).
 
-At the end, one line of JSON goes to stdout, its keys in alphabetical order. From the next release, the last line on stderr says the result in words: `imported 809,982 spans from 1 file in ...`. The numbers below come from `results/import-small.json`. That run predates `replacedCharacters`. This example adds that key, leaves out `seconds` and shows one field per line:
+At the end, one line of JSON goes to stdout, its keys in alphabetical order. Since 0.2.0, the last line on stderr says the result in words: `imported 809,982 spans from 1 file in ...`. The numbers below come from `results/import-small.json`. That run predates `replacedCharacters`. This example adds that key, leaves out `seconds` and shows one field per line:
 
 ```json
 {
@@ -166,8 +166,6 @@ Measured on 809,982 spans, 1.13 GB of lines, on an AWS machine with 16 CPUs and 
 
 The limit is what the import plans with. The process took up to a quarter more of it at 1,024 MB and up to 8% more at 2,048, most when the import replaces stored spans. With `--memory-mb 256` it took 303 to 441 MiB. Give a container a quarter more than the limit, and with a limit under 1,024, at least 200 MB more.
 
-0.1.0 works on one thread, and its `--memory-mb` limits only the import's own buffers.
-
 ## Disk
 
 The temporary folder holds every span once as JSON: about the size of the input (for `otlp` and `langsmith`, of the spans after the mapping). With more than 64 temporary files, 64 are first merged into one, and the folder holds that one twice for a moment. The folder is removed at the end, also after an error or Ctrl-C. After a kill it stays, and the next import of the same store removes it. The import never removes a folder that holds anything but its own files.
@@ -186,7 +184,7 @@ The answers are right on any store. What changes is how well the store's files f
 
 Right after the import there are more files (24 to 26 here). The store joins them in the background the next time a writer opens it, for example when the server starts.
 
-In this test, importing the newer half first and the older half second left one file per point in time, just as in an empty store. The 0.1.0 test left 12 files with some overlap (mean 1.21, `results/import-small.json`). From the next release, a bulk load holds off merges until the index has 200 segments. With the default memory that is about 11 GB of text, an estimate. The largest load in F155 was 4.8 GB.
+In this test, importing the newer half first and the older half second left one file per point in time, just as in an empty store. A bulk load holds off merges until the index has 200 segments. With the default memory that is about 11 GB of text, an estimate. The largest load in F155 was 4.8 GB.
 
 So for a large history, **import first, into an empty store, then go live.** If the server is live already, export the live store. Import the history and that export into a new store, and point the server at the new store. An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both. The server's `--retention` holds for imported spans too.
 

@@ -51,22 +51,12 @@ The crate is the engine of Magpie: the Node.js package, the Python package and `
 
 For real loads, build and run with `--release` (`cargo run --release`): the default debug build is not optimized.
 
-<Warning>
-In 0.1.0, a debug build (`cargo run` or `cargo test` with no `--release`) can panic on a `not` around a phrase or a range: `target (0) should be greater than or equal to doc (21)`, or `attempt to subtract with overflow`. The message comes from checks in Tantivy that a release build does not have; the answers of a release build are right. After a `delete_traces` with such a filter, a debug build cannot open the store again. No data is lost: a release build opens it. To run a debug build, add these lines to your `Cargo.toml`:
-
-```toml
-[profile.dev.package.tantivy]
-debug-assertions = false
-overflow-checks = false
-```
-</Warning>
-
 The examples on the task pages fit in a `main` that returns `Result<(), Box<dyn std::error::Error>>`, as on the [overview](/libraries/overview#open-a-store): some use `?` on errors of `std::io` or `serde_json`.
 
 Every method takes `&self`, except `close`. `Result<T>` is `Result<T, magpiedb::Error>`.
 
 <Warning>
-In 0.1.0, `..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50). From the next release, the default is `limit: 50`, the same as in JSON.
+In Rust, `..Default::default()` gives `limit: 50` in `SearchQuery`, `TraceQuery` and `SessionQuery`, the same as in JSON.
 </Warning>
 
 ## Open and close
@@ -138,7 +128,7 @@ How to use them: [read and export](/libraries/read-export).
 | `disk_bytes()` | | `Result<u64>` | Bytes of all files of the store. |
 | `health()` | | `Health` | Can the store take writes: `Ok`, `LowSpace { free, min }`, `Failed(reason)`, `ReadOnly`. |
 | `refused_writes()` | | `u64` | Writes refused for lack of disk space since the store opened. |
-| `backup(to)` | `impl AsRef<Path>` | `Result<BackupReport>` | From the next release. Copies the store into a new or empty folder while it takes writes: a writer commits first, then the last commit is copied. The copy is a store of its own. `magpiedb::backup(from, to)` copies a folder that another process writes; it waits up to 10 minutes while that writer is in the middle of a commit. Linux and macOS only. [Backup](/operations/backup-import#the-backup-command). |
+| `backup(to)` | `impl AsRef<Path>` | `Result<BackupReport>` |  Copies the store into a new or empty folder while it takes writes: a writer commits first, then the last commit is copied. The copy is a store of its own. `magpiedb::backup(from, to)` copies a folder that another process writes; it waits up to 10 minutes while that writer is in the middle of a commit. Linux and macOS only. [Backup](/operations/backup-import#the-backup-command). |
 
 How to use them: [delete and maintain](/libraries/delete-maintenance). Errors and `Error::disk_full()`: [errors and input rules](/libraries/errors).
 

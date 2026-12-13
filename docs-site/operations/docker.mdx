@@ -9,7 +9,7 @@ docker run --rm \
   -p 127.0.0.1:4318:4318 \
   -p 127.0.0.1:4317:4317 \
   -v magpie-data:/data \
-  ghcr.io/magpiedb/magpie-server:0.1.0
+  ghcr.io/magpiedb/magpie-server:0.2.0
 ```
 
 Then open [http://127.0.0.1:4318](http://127.0.0.1:4318). The store is in the volume `magpie-data`, so it stays when the container goes. `docker stop` sends SIGTERM, and the server closes the store.
@@ -26,11 +26,11 @@ Add API keys and TLS. Their files go into a folder of their own, here `magpie-co
 <Step title="Make a key">
   ```sh
   mkdir magpie-config
-  docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 \
+  docker run --rm ghcr.io/magpiedb/magpie-server:0.2.0 \
     keygen --rights read,write >> magpie-config/keys.jsonl
   ```
 
-  It prints the key, only this once: copy it. `--entrypoint` is for 0.1.0. From the next release, leave it out: a sub-command stands right after the image name.
+  It prints the key, only this once: copy it.
 </Step>
 <Step title="Add the certificate">
   Put `cert.pem` and `key.pem` into `magpie-config` ([for a test, make them](/operations/keys-tls#make-a-certificate-for-a-test)). On Linux, the user of the image (uid 10001) must be able to read the folder:
@@ -48,7 +48,7 @@ Add API keys and TLS. Their files go into a folder of their own, here `magpie-co
     -p 4317:4317 \
     -v magpie-data:/data \
     -v "$PWD/magpie-config:/config:ro" \
-    ghcr.io/magpiedb/magpie-server:0.1.0 \
+    ghcr.io/magpiedb/magpie-server:0.2.0 \
     --auth keys --keys-file /config/keys.jsonl \
     --tls-cert /config/cert.pem --tls-key /config/key.pem
   ```
@@ -83,7 +83,7 @@ docker run --rm \
   -p 127.0.0.1:4317:4317 \
   -v magpie-data:/data \
   --entrypoint magpie-server \
-  ghcr.io/magpiedb/magpie-server:0.1.0 \
+  ghcr.io/magpiedb/magpie-server:0.2.0 \
   --tenants-dir /data --auth trusted-header \
   --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 \
   --allowed-host localhost
@@ -94,7 +94,7 @@ Checked with the image 0.1.0 on 2026-12-06.
 </Accordion>
 <Accordion title="For the MCP browser login: a writable file for the logins">
 
-From the next release. The MCP browser login (`--public-url`) writes its logins next to the key file by default, and `/config` is read-only here. Give it a file on a volume that the server can write:
+The MCP browser login (`--public-url`) writes its logins next to the key file by default, and `/config` is read-only here. Give it a file on a volume that the server can write:
 
 | add to | what |
 |---|---|
@@ -117,7 +117,7 @@ An app in the same file sends to the service name `magpie`:
 ```yaml compose.yaml
 services:
   magpie:
-    image: ghcr.io/magpiedb/magpie-server:0.1.0   # or: build: . (from this repo)
+    image: ghcr.io/magpiedb/magpie-server:0.2.0   # or: build: . (from this repo)
     command: ["--allowed-host", "magpie"]   # added to the image's own flags
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
@@ -165,7 +165,7 @@ spec:
       securityContext: {runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: magpie
-          image: ghcr.io/magpiedb/magpie-server:0.1.0
+          image: ghcr.io/magpiedb/magpie-server:0.2.0
           args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
                  "--allowed-host", "magpie.observability.svc.cluster.local"]
           ports: [{containerPort: 4318}, {containerPort: 4317}]
@@ -207,7 +207,7 @@ On a network that other people reach, use `--auth keys` and TLS, not the host ch
 | setting | why |
 |---|---|
 | a volume on `/data` | The store. A bind mount instead must be writable by uid 10001; else the start stops with `cannot open store /data: io: Permission denied (os error 13)`. |
-| `--upgrade auto` | From the next release: a new image upgrades a store of an older format at its start, with no old copy. Without it the container stops and its log names the commands. See [Upgrade a store](/operations/upgrade). |
+| `--upgrade auto` | Since 0.2.0: a new image upgrades a store of an older format at its start, with no old copy. Without it the container stops and its log names the commands. See [Upgrade a store](/operations/upgrade). |
 | `--allowed-host <service name>` | With no keys, the service name of the clients. |
 | a pids limit of 4,096 or more | With tenants (100 open stores by default), each open store holds threads. See [Memory and threads](/operations/errors-memory#memory-and-threads). |
 | 1 GB of memory or less | Lower the SDK's batch (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, for example 128) together with `--max-body-bytes` and `--max-mapped-bytes`. A body limit below the SDK's batch refuses it with `413`. See [Memory and threads](/operations/errors-memory#memory-and-threads). |

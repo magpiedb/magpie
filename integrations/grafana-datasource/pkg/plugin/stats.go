@@ -197,7 +197,7 @@ func (d *Datasource) runStats(ctx context.Context, c *Client, q Query, tr TimeRa
 	}
 	whole := data.NewFrame("the whole range", tokenField([]float64{tokens}), costField([]float64{cost}))
 	whole.AppendNotices(data.Notice{Severity: data.NoticeSeverityInfo,
-		Text: "This magpie-server gives no tokens and cost per bar (they come after 0.1.0): the tokens and the cost are of the whole range, with no line."})
+		Text: "This magpie-server gives no tokens and cost per bar (they come in 0.2.0 or newer): the tokens and the cost are of the whole range, with no line."})
 	return data.Frames{one, bars, whole}, nil
 }
 

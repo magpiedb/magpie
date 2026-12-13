@@ -103,7 +103,7 @@ curl -fsSL https://magpiedb.com/install.sh | MAGPIE_INSTALL_DIR=~/magpie sh
 The second command must print a version:
 
 ```text
-magpie-server 0.1.0 (store format 14, GenAI mapping v3)
+magpie-server 0.2.0 (store format 14, GenAI mapping v4)
 ```
 
 If the script says that the checksum is wrong, stop and tell the user. A line about the `PATH` is not an error: the steps below use the full path.
@@ -111,7 +111,7 @@ If the script says that the checksum is wrong, stop and tell the user. A line ab
 If the script says that there is no release for this system (for example Alpine or Windows), ask the user if you can build the server from source. That needs `git` and stable Rust, and the first build takes some minutes:
 
 ```sh
-cargo install --locked --git https://github.com/magpiedb/magpie --tag v0.1.0 --root ~/magpie magpie-server
+cargo install --locked --git https://github.com/magpiedb/magpie --tag v0.2.0 --root ~/magpie magpie-server
 cp ~/magpie/bin/magpie-server ~/magpie/magpie-server
 ```
 
@@ -129,13 +129,13 @@ If the user wants you to start it, run it in the background with its output in a
 nohup ~/magpie/magpie-server --dir ~/magpie-traces > ~/magpie-traces.log 2>&1 &
 ```
 
-The server makes the store folder. With 0.1.0 it prints one line that starts with `magpie-server: store` and ends with `Viewer: http://127.0.0.1:4318/`. From the next release it prints a short list: the folder of the data, the address of the viewer, and the address for traces. Then check it:
+The server makes the store folder and prints the viewer address and the ports for traces. Then check it:
 
 ```sh
 ~/magpie/magpie-server doctor
 ```
 
-The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop. With 0.1.0 on a system with no CA certificates (a slim container), `doctor` stops with exit code 2 and the text `No CA certificates were loaded from the system`: ask the user to install them (as root: `apt-get update && apt-get install -y ca-certificates`), then run it again. The fix comes with the next release. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
+The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop.
 
 If the server stops at once, read its line:
 
@@ -213,7 +213,7 @@ The `grpc` line works only when the SDK makes its exporter from these variables 
 
 Set them in the shell that runs the app, or where the project keeps its settings (ask the user which). Magpie reads the GenAI attribute names of OpenTelemetry (`gen_ai.*`), so the spans of the model calls must have them.
 
-Magpie rejects metrics and ordinary logs with `200` and `partialSuccess`. From the next release, it keeps [GenAI log events](/guides/genai-events).
+Magpie rejects metrics and ordinary logs with `200` and `partialSuccess`. Since 0.2.0, it keeps [GenAI log events](/guides/genai-events).
 
 ### Vercel AI SDK
 
@@ -469,7 +469,7 @@ If it is still not there, stop and report what you see.
 
 ## Step 10: Connect this agent to the traces (MCP)
 
-The server also serves MCP at `http://127.0.0.1:4318/mcp`: read-only tools that search and read the traces (six in 0.1.0; the next release adds `query`, which takes any read query, `diff_traces`, which compares two runs step by step, `why_traces`, which compares two groups of runs, and ready-made prompts). Ask the user if they want it. If yes, and you are Claude Code, ask before you run:
+The server also serves MCP at `http://127.0.0.1:4318/mcp`: read-only tools that search and read the traces (including `query`, which takes any read query, `diff_traces`, which compares two runs step by step, `why_traces`, which compares two groups of runs, and ready-made prompts). Ask the user if they want it. If yes, and you are Claude Code, ask before you run:
 
 ```sh
 claude mcp add --transport http magpie http://127.0.0.1:4318/mcp

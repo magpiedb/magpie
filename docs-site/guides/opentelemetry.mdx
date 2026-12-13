@@ -20,7 +20,7 @@ Most OpenTelemetry SDKs read these two variables, so the code of your app does n
 | OTLP/HTTP | `http://127.0.0.1:4318/v1/traces` | protobuf (`application/x-protobuf`) or JSON (`application/json`), plain or gzip |
 | OTLP/gRPC | `127.0.0.1:4317` | protobuf, plain or gzip |
 
-Change the ports with `--http-addr` and `--grpc-addr`. Magpie stores traces. Metrics sent to the same address get `200` and are not stored ([what the server answers](#what-the-server-answers)). Logs are not stored in 0.1.0; from the next release, logs that are GenAI events are stored with their span ([GenAI text in log events](/guides/genai-events)).
+Change the ports with `--http-addr` and `--grpc-addr`. Magpie stores traces. Metrics sent to the same address get `200` and are not stored ([what the server answers](#what-the-server-answers)). Magpie keeps GenAI log events with their span ([GenAI text in log events](/guides/genai-events)).
 
 <Accordion title="No span arrives? The port and the protocol must agree">
   - `http/protobuf` goes to port 4318, and `grpc` goes to port 4317. With the wrong pair, no span is stored: Node.js stops with `Parse Error: Expected HTTP/`, and Python logs `Failed to export spans batch`.
@@ -66,7 +66,7 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
 
   - Set `OTEL_SERVICE_NAME=my-app` to name the service (else `unknown_service:node`). The Node SDK also sends metrics, which Magpie does not store: `OTEL_METRICS_EXPORTER=none` stops them.
   - `streamText`: read the stream to its end before `sdk.shutdown()`, with `await result.consumeStream()` or a `for await` loop over `result.textStream`. A stream that is never read stores no span.
-  - Not read by 0.1.0: AI SDK 7 sends the time to first chunk as `gen_ai.client.operation.time_to_first_chunk`. It stays in the attributes, and `timeToFirstTokenMs` is empty.
+  - AI SDK 7 sends the time to first chunk as `gen_ai.client.operation.time_to_first_chunk`. It stays in the attributes, and `timeToFirstTokenMs` is empty.
 
   With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): `npm install ai@6 @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto` (or `ai@5`). Leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call. Pass `experimental_telemetry: { isEnabled: true, metadata: { userId: 'user-7', sessionId: 'chat-42' } }` to each `generateText` or `streamText` call. Tested on 2026-12-07 with `ai@6.0.343` and `ai@5.0.296` and their mock models: a search for a word of the prompt finds the run, with its tokens and ids. In AI SDK 6, `await result.text` or `await result.usage` of a `streamText` is not enough before the shutdown: the root span is lost. AI SDK 5 sends no cached or reasoning tokens with `generateText`; with `streamText` it sends them.
 </Tab>
@@ -230,7 +230,7 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
 
   - `userId` is the `user.id` that Claude Code puts on every span: an id of the Claude Code install, not your user. For your own user id, set `OTEL_RESOURCE_ATTRIBUTES=enduser.id=alice` and find the runs with `{"root": {"attributes": {"enduser.id": "alice"}}}`.
   - With `BETA_TRACING_ENDPOINT`, Claude Code also sends its logs. The server answers with a partial success and does not store them.
-  - Not read by 0.1.0: Claude Code's time to first token, `ttft_ms`. It stays in the attributes, and `timeToFirstTokenMs` is empty.
+  - Claude Code's time to first token, `ttft_ms`. It stays in the attributes, and `timeToFirstTokenMs` is empty.
 </Tab>
 <Tab title="Python, no framework">
   For an agent that you wrote yourself: you make the spans. This app makes one agent run, an agent span with a model call inside.
@@ -345,9 +345,9 @@ The full table (cached and reasoning tokens, time to first token, cost, every na
 | A retry makes no copy | Spans are written with `upsert`: a span with the same trace id and span id replaces the one before. |
 | A bad span is refused alone | A span with bad ids, no start time, an end before its start, or (in OTLP/JSON) a value that is wrong for its field is refused. The answer is `200` with `partialSuccess`, and the other spans are stored. The message names the span by its number and the field, not the value. |
 | A text cut inside an emoji is kept | The half character is stored as U+FFFD (`�`), as the protobuf exporters send it, and `partialSuccess` says how many there were. `"NaN"` and `"Infinity"` in a JSON `doubleValue` are kept as those values. The rules per value: [the server reference, "Send traces to it"](/reference/server#send-traces-to-it). |
-| The mapping has a version | Every stored span has `magpie.mapping: 3` in its attributes (0.1.0). Not in 0.1.0, it comes with the next release: mapping 4, which adds the names of the Langfuse SDK and keeps every key of the arguments and the result of a tool ([what 0.1.0 can lose](/reference/mapping-cost-masking#mapping-from-an-opentelemetry-span-to-a-magpie-span)). The GenAI conventions are still in development: when they change, the mapping gets a new version, and stored spans keep the old one. |
+| The mapping has a version | Every stored span has `magpie.mapping: 4` in its attributes. Mapping 4 adds the names of the Langfuse SDK and keeps every key of the arguments and the result of a tool ([what 0.1.0 can lose](/reference/mapping-cost-masking#mapping-from-an-opentelemetry-span-to-a-magpie-span)). The GenAI conventions are still in development: when they change, the mapping gets a new version, and stored spans keep the old one. |
 
-**Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. OpenTelemetry has no standard name for `tags`. From the next release, Magpie reads `langfuse.trace.tags`.
+**Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. OpenTelemetry has no standard name for `tags`. Since 0.2.0, Magpie reads `langfuse.trace.tags`.
 
 ## What the server answers
 
@@ -361,7 +361,7 @@ The full table (cached and reasoning tokens, time to first token, cost, every na
 | `429` (gRPC `UNAVAILABLE`) | too many writes at once | yes |
 | `503` (gRPC `UNAVAILABLE`) | the store cannot write now (for example, the disk is full) | yes |
 
-Metrics (`POST /v1/metrics` and its gRPC service) get `200` (gRPC `OK`) with `partialSuccess`: every data point is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Logs (`POST /v1/logs` and its gRPC service) get the same answer in 0.1.0. Not in 0.1.0, it comes with the next release: logs keep the GenAI events of a span and the `gen_ai.evaluation.result` events ([GenAI text in log events](/guides/genai-events)); every other log record is counted as rejected with the same message. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` (and `OTEL_LOGS_EXPORTER=none` if your app sends no GenAI events) in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`).
+Metrics (`POST /v1/metrics` and its gRPC service) get `200` (gRPC `OK`) with `partialSuccess`: every data point is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Logs (`POST /v1/logs` and its gRPC service) keep the GenAI events of a span and the `gen_ai.evaluation.result` events ([GenAI text in log events](/guides/genai-events)); every other log record is counted as rejected with the same message. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` (and `OTEL_LOGS_EXPORTER=none` if your app sends no GenAI events) in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`).
 
 <Warning>
 The largest request is 64 MiB by default (`--max-body-bytes 67108864`, the default that the OTLP spec recommends). A `413` is not sent again: the batch is lost. For larger batches, raise `--max-body-bytes`, or send fewer spans per export (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`).

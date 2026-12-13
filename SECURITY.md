@@ -12,7 +12,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 
 - Data of one tenant that another tenant can read or change (`magpie-server --tenants-dir`).
 - A request that runs without a valid API key when keys are on, or that does more than the rights of its key.
-- After 0.1.0, the MCP browser login (`--public-url`): a token of it that writes, reads another tenant or works on a route other than `/mcp`; a login approved with no valid read key or login code; a code, token or key that leaves the server in a URL or a log line.
+- Since 0.2.0, the MCP browser login (`--public-url`): a token of it that writes, reads another tenant or works on a route other than `/mcp`; a login approved with no valid read key or login code; a code, token or key that leaves the server in a URL or a log line.
 - A request, a span or a file that makes the server or the library crash, hang or use memory without limit.
 - Accepted writes that are lost or changed.
 - Deleted data that is still readable after `purge_deleted` reports that it is gone.
@@ -22,7 +22,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - Without `--auth keys` the server has no authentication. It then listens on `127.0.0.1` only by default. Do not put it on a public address without keys and TLS.
 - `--auth trusted-header` trusts the `x-magpie-tenant` header. Use it only behind a proxy that authenticates the caller.
 - API keys are stored as hashes in the key file. The key itself is shown once, by `keygen`.
-- After 0.1.0, `--auth keys --public-url` turns on the MCP browser login (`crates/server/README.md`, "Log in from the browser"): new public routes (`/.well-known/oauth-*`, `/oauth/*`) with no data; any program may register as an app, and only a person with a read API key or a one-time login code of the admin can approve it, for that tenant. The token it gets is read-only, works only on `/mcp`, and ends when the approving key leaves the key file. The login file holds hashes only (mode 600). The rate limits of failed tries are for the whole server, not per client address.
+- Since 0.2.0, `--auth keys --public-url` turns on the MCP browser login (`crates/server/README.md`, "Log in from the browser"): new public routes (`/.well-known/oauth-*`, `/oauth/*`) with no data; any program may register as an app, and only a person with a read API key or a one-time login code of the admin can approve it, for that tenant. The token it gets is read-only, works only on `/mcp`, and ends when the approving key leaves the key file. The login file holds hashes only (mode 600). The rate limits of failed tries are for the whole server, not per client address.
 - The store is not encrypted on disk. Use an encrypted disk or bucket if you need that.
 - Prompts and replies are stored as they arrive, unless a mask policy (`--mask`) replaces private data first (`crates/server/README.md`, "Masking").
 - A store is one folder. Anyone who can read the folder can read all of its data.
@@ -31,7 +31,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 ## What the server does with requests from outside
 
 - A page of another site cannot make a browser send a write (`403`), on the HTTP port and on the gRPC port; the routes that write take `application/json` only, and the gRPC port `application/grpc` only (`crates/server/README.md`, "Query API").
-- CORS is off by default (after 0.1.0): `--cors-origin` allows exact origins only (never `*`), needs API keys (or `--cors-allow-no-keys`, read-only), and never sends `Access-Control-Allow-Credentials` (`crates/server/README.md`, "CORS").
+- CORS is off by default: `--cors-origin` allows exact origins only (never `*`), needs API keys (or `--cors-allow-no-keys`, read-only), and never sends `Access-Control-Allow-Credentials` (`crates/server/README.md`, "CORS").
 - With no keys on a loopback address (the default), or with no keys and `--allowed-host`, the server answers only to `localhost`, IP addresses and the names of `--allowed-host`: a page of a host name that its owner points at `127.0.0.1` (DNS rebinding) is refused (README "Host names"). With keys there is no host check: a rebound page has no key.
 - An error never quotes the request: no value, number, name, key or header comes back, also not in the report of an `import`. A message whose shape the server does not know gives a fixed reason. A hash and a length of what was left out do come back.
 - A write takes one of 16 places before its body is read (64 more wait; then `429`). With keys, the key is checked first, on both ports.
@@ -43,4 +43,4 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 
 ## Versions
 
-The first release, 0.1.0, came out on 2026-12-06. A fix goes to `main` and comes out in the next release. A bad release is yanked on crates.io and PyPI, deprecated on npm, and its release notes say so at the top. Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).
+The first release, 0.1.0, came out on 2026-12-06. A fix goes to `main` and comes out in a later release. A bad release is yanked on crates.io and PyPI, deprecated on npm, and its release notes say so at the top. Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).

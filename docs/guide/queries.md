@@ -826,10 +826,10 @@ curl localhost:4318/v1/count -d '{"filter": {"text": {"word": "refund"}}}'
 ```
 
 ```json
-{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes)"}
+{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes). For example: {\"q\": \"refund is:error\", \"from\": \"24h\"}"}
 ```
 
-Use `words` in place of `word`. From the next release, the server adds an example to this error. The library (Rust, Node, Python) gives the full message, with the value: there the caller has the data.
+Use `words` in place of `word`. Since 0.2.0, this error includes a sample query. The library (Rust, Node, Python) gives the full message, with the value: there the caller has the data.
 
 <!-- check: stop -->
 
@@ -846,8 +846,8 @@ The Node and Python packages take the same JSON as the server.
 | `GET /v1/traces/:id` | `store.getTrace(id)` (the spans) | `store.get_trace(id)` |
 | `GET /v1/traces/:id/spans` | `store.traceSpans({traceId, limit, cursor})` | `store.trace_spans({...})` |
 | `GET /v1/traces/:id/spans/:spanId` | `store.getSpan({traceId, spanId})` | `store.get_span({...})` |
-| `POST /v1/traces/diff` (from the next release) | `store.diffTraces(q)` | `store.diff_traces(q)` |
-| `POST /v1/traces/why` (from the next release) | `store.whyTraces(q)` | `store.why_traces(q)` |
+| `POST /v1/traces/diff` | `store.diffTraces(q)` | `store.diff_traces(q)` |
+| `POST /v1/traces/why` | `store.whyTraces(q)` | `store.why_traces(q)` |
 | `POST /v1/sessions/find`, `GET /v1/sessions/:id` | `store.findSessions(q)`, `store.getSession(id)` | `store.find_sessions(q)`, `store.get_session(id)` |
 | `POST /v1/scores` | `store.writeScores(scores)` | `store.write_scores(scores)` |
 | `GET /v1/traces/:id/scores` | `store.getScores(id)` | `store.get_scores(id)` |

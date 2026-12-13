@@ -85,7 +85,7 @@ The server writes spans with `upsert`: a batch that arrives twice (a retry) is s
 | `429` | `UNAVAILABLE` | Busy: 16 writes run and 64 wait. With `Retry-After: 1`. | yes |
 | `503` | `UNAVAILABLE` | The store cannot write. On a nearly full disk the text starts with `io: DISK_FULL:`. The export passes when there is room again, with no restart ([A full disk](/operations/disk-full)). | yes |
 
-Over HTTP, an error body (but for a `415` of an unknown content type, which is plain text) is a `google.rpc.Status`, as `{"code":3,"message":"this API key may not write"}`. Read the HTTP status, not this `code`: in 0.1.0 the `code` is `14` for `429` and `503`, `8` for `413`, and `3` for the other `4xx` codes, also `401` and `403`.
+Over HTTP, an error body (but for a `415` of an unknown content type, which is plain text) is a `google.rpc.Status`, as `{"code":3,"message":"this API key may not write"}`. Read the HTTP status, not this `code`: the `code` is `14` for `429` and `503`, `8` for `413`, and `3` for the other `4xx` codes, also `401` and `403`.
 
 ## Partial success
 
@@ -110,7 +110,7 @@ The server refuses a bad span alone. The answer is `200` with `partialSuccess` (
 
 `POST /v1/metrics` and the gRPC `MetricsService` answer `200` (gRPC `OK`) with a partial success. Magpie counts every data point as rejected. The SDK does not send it again.
 
-`POST /v1/logs` and the gRPC `LogsService` reject ordinary logs the same way. From the next release, Magpie stores [GenAI message events and evaluation results](/guides/genai-events) as child spans and scores.
+`POST /v1/logs` and the gRPC `LogsService` reject ordinary logs the same way. Since 0.2.0, Magpie stores [GenAI message events and evaluation results](/guides/genai-events) as child spans and scores.
 
 ```json wrap
 {

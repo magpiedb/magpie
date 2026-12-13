@@ -15,7 +15,14 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
 
   This is for macOS and Linux. If it prints an `export PATH` line at the end, run that line too. Docker, a download by hand, or a build from source: [Install](/install).
 </Step>
-<Step title="Start">
+<Step title="Explore a demo">
+  ```sh
+  magpie-server demo
+  ```
+
+  Open the viewer address it prints. Search for `refund` and click a run to see the model calls and tools. Press Ctrl-C in the terminal when you finish. The demo keeps its own store.
+</Step>
+<Step title="Start your own store">
   ```sh
   magpie-server --dir traces
   ```
@@ -30,8 +37,7 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
   ```
 
   This is one made-up run of a support bot: a customer asks for a refund, a model answers, and a tool looks up the order. No model is called.
-</Step>
-<Step title="Find it">
+
   Open [http://127.0.0.1:4318](http://127.0.0.1:4318) in your browser. Type `refund` in the search box, press Enter, and click the run. You see each step, how long it took, and the messages.
 
   <Frame>
@@ -87,7 +93,7 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
   magpie-server --dir traces --http-addr 127.0.0.1:5318 --grpc-addr 127.0.0.1:5317
   ```
 
-  Then 5318 is your port:
+  Use port 5318 for the server you started with `--dir traces`:
 
   - **Sample run:** end the line with `| bash -s -- --url http://127.0.0.1:5318`.
   - **Browser:** open `http://127.0.0.1:5318`.

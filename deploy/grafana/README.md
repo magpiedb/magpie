@@ -1,7 +1,7 @@
 # Grafana dashboard of magpie-server
 
 `magpie-server.json`: import it in Grafana (Dashboards, New, Import) and pick a Prometheus data source that scrapes
-`GET /metrics` of magpie-server (not in 0.1.0: it comes with the next release). Its rows, the metrics and who may read
+`GET /metrics` of magpie-server. Its rows, the metrics and who may read
 them: `docs-site/operations/metrics.mdx`.
 
 The JSON is made by `gen.py`: change `gen.py`, then `python3 deploy/grafana/gen.py deploy/grafana/magpie-server.json`.

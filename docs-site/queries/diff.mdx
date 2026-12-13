@@ -3,7 +3,7 @@ title: "Run diff"
 description: "Compare two runs of an agent step by step: which steps changed, and the first step where the run that failed went another way."
 ---
 
-From the next release. `POST /v1/traces/diff` lines up two runs (traces) step by step. Give the trace id of the run that worked as `a` and of the run that failed as `b`:
+`POST /v1/traces/diff` lines up two runs (traces) step by step. Give the trace id of the run that worked as `a` and of the run that failed as `b`:
 
 ```sh
 curl localhost:4318/v1/traces/diff -d '{

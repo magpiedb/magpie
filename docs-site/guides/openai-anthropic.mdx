@@ -99,7 +99,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 With API keys and TLS on the server: [Add an API key and TLS](/guides/opentelemetry#add-an-api-key-and-tls).
 
-From the next release, `magpie-server setup` in the folder of your app finds the SDK and prints the lines of its tab. In 0.1.0 it prints only the address.
+Since 0.2.0, `magpie-server setup` in the folder of your app finds the SDK and prints the lines of its tab.
 
 A Next.js app has no start file for `node --import`: Next.js loads OpenTelemetry through an `instrumentation.ts` file ([Next.js docs](https://nextjs.org/docs/app/guides/open-telemetry)). The code above was not tested with Next.js.
 
@@ -115,7 +115,7 @@ Each call of the SDK is one `model_generation` span: the messages as `role: text
 | An agent framework | Use the setup of the framework instead ([OpenTelemetry](/guides/opentelemetry)): it traces the model calls already. |
 
 <Accordion title="How this page was checked">
-  Each tab was run as it is, with no other setting, on 2026-12-12 against release 0.1.0 (macOS, Apple silicon), and with the address in a variable on 2026-12-10, against a local fake of the OpenAI and Anthropic APIs, not a real model: `crates/server/e2e/sdk/run.mjs` in the repo. The app in each case had no tracing code. Its prompt was found by a word of it, as one `model_generation` span with the model, the tokens and the answer. Versions: Python `openai` 3.66.0, `anthropic` 2.19.0, `openinference-instrumentation-openai` 0.1.79, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1; Node.js `openai` 7.72.0, `@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0. Not tested: streaming answers, TypeScript run with `tsx` or `ts-node`, bundlers, and Next.js.
+  Each tab was run in the 0.1.0 guide, with no other setting, on 2026-12-12 against release 0.1.0 (macOS, Apple silicon), and with the address in a variable on 2026-12-10, against a local fake of the OpenAI and Anthropic APIs, not a real model: `crates/server/e2e/sdk/run.mjs` in the repo. The app in each case had no tracing code. Its prompt was found by a word of it, as one `model_generation` span with the model, the tokens and the answer. Versions: Python `openai` 3.66.0, `anthropic` 2.19.0, `openinference-instrumentation-openai` 0.1.79, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1; Node.js `openai` 7.72.0, `@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0. Not tested: streaming answers, TypeScript run with `tsx` or `ts-node`, bundlers, and Next.js.
 </Accordion>
 
 <Columns cols={2}>

@@ -19,6 +19,14 @@ curl -fsSL https://magpiedb.com/install.sh | sh
 
 Other ways (Docker, a download by hand, a build from source): [docs.magpiedb.com/install](https://docs.magpiedb.com/install).
 
+## Try the demo
+
+```sh
+magpie-server demo
+```
+
+Open the viewer address it prints, search for `refund` and click a run. Stop the demo with Ctrl-C. It keeps its own store.
+
 ## 2. Start it
 
 ```sh
@@ -169,4 +177,4 @@ Windows and Alpine have no ready package. There, pip needs Rust to build it, and
 
 ---
 
-How this page was checked: every command was run on 2026-12-12 with the published release 0.1.0 (macOS, Apple silicon), the app of step 5 against a local fake of the OpenAI API, not a real model.
+How the previous version of this page was checked: every command was run on 2026-12-12 with the published release 0.1.0 (macOS, Apple silicon), the app of step 5 against a local fake of the OpenAI API, not a real model.
