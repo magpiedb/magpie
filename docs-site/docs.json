@@ -140,8 +140,14 @@
               "operations/deletes",
               "operations/masking",
               "operations/backup-import",
-              "operations/s3",
-              "operations/s3-aws",
+              {
+                "group": "S3 storage",
+                "expanded": true,
+                "pages": [
+                  "operations/s3",
+                  "operations/s3-aws"
+                ]
+              },
               "operations/durability-upgrades",
               "operations/disk-full",
               "operations/errors-memory"
