@@ -1,0 +1,61 @@
+== small rounds 6 6
+  ingest_seconds: base 15.9535341875 new 4.251112146 ratio 0.266
+  disk_bytes: base 451776014.0 new 468292889.0 ratio 1.037
+  Q1   base    0.0059 new    0.0179 ratio 3.036 <<< ok=True range base 0.0053-0.0067 new 0.0170-0.0193 cold 0.21 0.87
+  Q2   base    0.6640 new    0.6536 ratio 0.984  ok=True range base 0.6555-0.6853 new 0.6384-0.6658 cold 1.07 0.97
+  Q3   base    0.0425 new    0.1076 ratio 2.533 <<< ok=True range base 0.0413-0.0471 new 0.1042-0.1093 cold 0.16 0.63
+  Q4   base    0.2991 new    0.0146 ratio 0.049 + ok=True range base 0.2967-0.3008 new 0.0143-0.0150 cold 0.34 0.38
+  Q5   base    0.6316 new    0.2802 ratio 0.444 + ok=True range base 0.5898-0.6533 new 0.2682-0.2867 cold 3.71 0.76
+  Q6   base    0.1967 new    0.1461 ratio 0.743 + ok=True range base 0.1860-0.2453 new 0.1423-0.1471 cold 0.33 0.19
+  Q7   base    0.6774 new    0.4159 ratio 0.614 + ok=True range base 0.6572-0.7096 new 0.3879-0.4435 cold 1.19 0.59
+  Q8   base    0.3811 new    0.4349 ratio 1.141 <<< ok=True range base 0.3715-0.4102 new 0.4145-0.4505 cold 0.78 1.20
+  Q12  base   41.8374 new  158.2403 ratio 3.782 <<< ok=True range base 41.6339-42.6842 new 156.5140-159.7447 cold 43.65 161.32
+  Q13  base    1.0220 new    0.6980 ratio 0.683 + ok=True range base 0.9614-1.0309 new 0.6713-0.7226 cold 2.96 2.71
+  Q14  base    3.9855 new    1.0382 ratio 0.261 + ok=True range base 3.8958-4.0305 new 1.0107-1.0821 cold 4.27 1.36
+  Q15  base    1.4931 new    0.9151 ratio 0.613 + ok=True range base 1.4521-1.5585 new 0.9081-0.9527 cold 1.74 1.22
+  Q17  base    4.0477 new    3.5056 ratio 0.866 + ok=True range base 3.9429-4.0591 new 3.4009-3.5275 cold 4.14 3.52
+  Q18  base    3.9382 new    0.7198 ratio 0.183 + ok=True range base 3.9110-3.9628 new 0.7075-0.7293 cold 4.05 0.81
+  Q19  base    0.3631 new    0.3089 ratio 0.851 + ok=True range base 0.3411-0.3699 new 0.3041-0.3422 cold 0.43 0.39
+  Q20  base    0.8779 new    0.5295 ratio 0.603 + ok=True range base 0.8567-0.8898 new 0.5077-0.5350 cold 2.25 0.60
+  Q22  base    6.1512 new    0.7650 ratio 0.124 + ok=True range base 6.0507-6.1792 new 0.7400-0.7735 cold 6.28 0.84
+  Q23  base    0.9870 new    0.8295 ratio 0.840 + ok=True range base 0.9590-1.0057 new 0.8030-0.8397 cold 1.00 0.88
+  Q16a base    7.3651 new    7.3251 ratio 0.995  ok=True range base 7.1566-7.4006 new 7.1457-7.4041 cold 9.14 7.94
+  Q16b base    0.6277 new    0.6125 ratio 0.976  ok=True range base 0.6112-0.6430 new 0.5905-0.6172 cold 0.66 0.62
+  Q21a base    0.4488 new    0.2942 ratio 0.655 + ok=True range base 0.4392-0.4565 new 0.2896-0.2992 cold 0.49 0.33
+  Q21b base    5.4109 new    3.1671 ratio 0.585 + ok=True range base 5.3585-5.4835 new 3.1158-3.2070 cold 5.65 3.54
+== heavy rounds 6 6
+  ingest_seconds: base 49.076978292 new 10.1720110415 ratio 0.207
+  disk_bytes: base 1623766787.0 new 1592852242.5 ratio 0.981
+  Q1   base    0.0065 new    0.0182 ratio 2.799 <<< ok=True range base 0.0063-0.0073 new 0.0164-0.0197 cold 2.96 19.73
+  Q2   base    0.5611 new    0.7882 ratio 1.405 <<< ok=True range base 0.5577-0.5696 new 0.7717-0.8020 cold 3.05 1.72
+  Q3   base    0.0303 new    0.1544 ratio 5.101 <<< ok=True range base 0.0299-0.0307 new 0.1523-0.1565 cold 1.49 7.49
+  Q4   base    0.3439 new    0.0714 ratio 0.207 + ok=True range base 0.3413-0.3485 new 0.0706-0.0720 cold 0.67 0.78
+  Q5   base    0.2224 new    0.3000 ratio 1.349 <<< ok=True range base 0.2212-0.2233 new 0.2843-0.3084 cold 0.35 2.41
+  Q6   base    0.1207 new    0.2629 ratio 2.178 <<< ok=True range base 0.1190-0.1224 new 0.2572-0.2658 cold 0.20 1.03
+  Q7   base    0.4790 new    0.4088 ratio 0.853 + ok=True range base 0.4768-0.4806 new 0.4030-0.4150 cold 0.57 0.54
+  Q8   base    0.1354 new    0.2417 ratio 1.784 <<< ok=True range base 0.1283-0.1382 new 0.2363-0.2433 cold 4.88 0.44
+  Q12  base  109.1202 new  110.2928 ratio 1.011  ok=True range base 108.7364-109.9541 new 109.5170-111.1132 cold 120.91 141.97
+  Q13  base    0.5495 new    0.4821 ratio 0.877 + ok=True range base 0.5467-0.5529 new 0.4791-0.4900 cold 1.12 1.06
+  Q14  base    0.3527 new    0.2795 ratio 0.793 + ok=True range base 0.3471-0.3587 new 0.2767-0.2990 cold 2.88 0.60
+  Q15  base    0.5054 new    0.3671 ratio 0.726 + ok=True range base 0.4816-0.5250 new 0.3534-0.3830 cold 0.68 0.57
+  Q17  base    1.6629 new    0.9692 ratio 0.583 + ok=True range base 1.6424-1.6673 new 0.9595-0.9746 cold 1.69 0.99
+  Q18  base    0.4806 new    0.2525 ratio 0.525 + ok=True range base 0.4662-0.5097 new 0.2434-0.2618 cold 0.55 0.31
+  Q19  base    0.1341 new    0.1374 ratio 1.024  ok=True range base 0.1227-0.1386 new 0.1259-0.1614 cold 1.38 1.47
+  Q20  base    0.5417 new    0.2970 ratio 0.548 + ok=True range base 0.5393-0.5425 new 0.2948-0.3013 cold 0.64 0.39
+  Q22  base    2.8844 new    0.9368 ratio 0.325 + ok=True range base 2.8514-2.9077 new 0.9216-0.9469 cold 3.02 0.99
+  Q23  base    0.5494 new    0.3248 ratio 0.591 + ok=True range base 0.5478-0.5511 new 0.3239-0.3295 cold 0.57 0.34
+  Q16a base    1.4575 new    1.2586 ratio 0.864 + ok=True range base 1.4430-1.4745 new 1.2535-1.2628 cold 1.66 1.47
+  Q16b base    0.0849 new    0.0846 ratio 0.997  ok=True range base 0.0839-0.0861 new 0.0827-0.0851 cold 0.10 0.11
+  Q21a base    0.3173 new    0.2290 ratio 0.722 + ok=True range base 0.3145-0.3214 new 0.2263-0.2324 cold 0.37 0.31
+  Q21b base    0.8678 new    0.7374 ratio 0.850 + ok=True range base 0.8310-0.9095 new 0.7226-0.7450 cold 0.96 0.79
+== real-wildchat rounds 6 6
+  ingest_seconds: base 13.580608458 new 4.3073416044999995 ratio 0.317
+  disk_bytes: base 523525136.5 new 537475993.5 ratio 1.027
+  Q1   base    0.0050 new    0.0080 ratio 1.611 <<< ok=True range base 0.0048-0.0056 new 0.0079-0.0092 cold 0.53 0.93
+  Q2   base    0.4989 new    0.5154 ratio 1.033  ok=True range base 0.4840-0.5167 new 0.5060-0.5200 cold 0.64 0.68
+  Q3   base    0.0226 new    0.0380 ratio 1.681 <<< ok=True range base 0.0211-0.0238 new 0.0376-0.0415 cold 0.20 0.37
+  Q4   base    0.4717 new    0.0087 ratio 0.019 + ok=True range base 0.4702-0.4753 new 0.0086-0.0091 cold 0.57 0.59
+  Q5   base    0.6838 new    0.2716 ratio 0.397 + ok=True range base 0.6700-0.6900 new 0.2695-0.2730 cold 0.98 0.70
+  Q6   base    0.3262 new    0.1950 ratio 0.598 + ok=True range base 0.3084-0.3440 new 0.1888-0.2043 cold 0.57 0.41
+  Q7   base    0.0717 new    0.0036 ratio 0.050 + ok=True range base 0.0653-0.0777 new 0.0035-0.0037 cold 0.10 0.02
+  Q8   base    0.0031 new    0.0036 ratio 1.184 <<< ok=True range base 0.0030-0.0031 new 0.0035-0.0039 cold 0.01 0.01

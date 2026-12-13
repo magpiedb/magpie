@@ -10784,3 +10784,32 @@ Looked at next to it: a plain chat with no tool in the shapes of the common SDKs
 **The last look (2026-12-13).** A fourth review ran the SDKs with fake models on the built server (255 spans, 72 of them imported): the four points above are closed. It found two more cases of LangChain, both fixed, each with a test that failed first. The texts of one answer are one text now, as LangChain says it: of `[{"type": "text", "text": "In Mum"}, {"type": "text", "text": "bai."}]` the text was two lines, and a search for `Mumbai` missed it. And a step that gave `[]`, one that gave `{}` and one that gave nothing had the same empty output; now the first two are `output: []` and `output: {}`.
 
 **What stays.** Spans that 0.1.0 or an earlier build stored do not get the lost keys back: the key was not kept. Such a span has `magpie.mapping` 3 or lower; send it again to repair it. JSON text in an attribute that can hold messages or data (`input.value`, `langfuse.observation.output`, ..) is read as messages when all of it is: there the server cannot know that it is the text of an answer, and the random `id` of such a message is only named in `magpie.left_out`. An answer in the shape of another API than OpenAI's two, Anthropic's, Gemini's and LangChain's is data: every key is in its text, so a search for `usage` finds it. (Bedrock's `{"output": {"message": ..}}` is one.) The span of a tool of LangChain has the message that LangChain makes of the result, as data with every key. A diff between a run that 0.1.0 stored and one that this version stored can be wrong: two YAML texts that differ only in the indent of their lines can have the same text there. Compare runs that the same version stored. A number in JSON with more than 64 bits loses digits (`12345678901234567890123` is `1.2345678901234568e+22`), as in every place that reads JSON here: send such an id as a text. The chat view of the web viewer shows the nested arguments of a tool call inside a message as plain text, not in the code style; the tool span itself has the code style. The start was tested on macOS and on Linux (Debian 13 in a container, arm64: the suites `demo`, `retention`, `hardening` and `diff`). On Linux a client of a port that is taken but not open is refused, on macOS it waits. Windows: not run.
+
+## F172. 0.2.0 against the published 0.1.0: loads 3.2 to 4.9 times as fast; 33 of 52 questions faster, 13 the same, 6 slower by at most 0.53 ms; right after a load short questions are slower
+
+**Status: MEASURED, timed, every answer checked, 2026-12-14, 04:11 to 04:54 IST, on the laptop (Apple M5, 10 cores, 24 GB, AC power).** The question (ANU-139, `docs/RELEASE-BAR.md` part C): what does a user of 0.1.0 see when they move to 0.2.0? Base: the tag `v0.1.0` (057a1bcc). New: the code of 0.2.0 (b1776707 with the version number). `pieces` off, the default. Files: `results/ab-release-2026-12-14/`.
+
+**How.** As F153: one checkout and one target folder per side, both built before, the same data files, 6 rounds, the side that goes first changes in each round, each step waits for no build and a 1-minute load under 3. A cell is the median over the rounds of the median of 7 warm runs. Two runs of this kind. In the first the questions come right after the load. In the second the new side first waits until its files are joined (`magpie-bench merge`, `run-sh.patch`), as a server does by itself in the background.
+
+| Data set | Load, 0.1.0 to 0.2.0 | | Files joined after | Disk, 0.1.0 to 0.2.0, joined |
+|---|---|---|---|---|
+| `small` | 15.9 to 4.27 s | 3.7 times as fast | 4.1 s | 451.8 to 453.8 MB, +0.5% |
+| `heavy` | 50.2 to 10.17 s | 4.9 times | 10.2 s | 1,623.8 to 1,623.9 MB, 0.0% |
+| `real-wildchat` | 13.6 to 4.31 s | 3.2 times | 4.1 s | 523.5 to 517.0 MB, -1.2% |
+
+| 52 questions on the three data sets | more than 5% faster | within 5% | more than 5% slower |
+|---|---|---|---|
+| files joined | **33** | 13 | **6** |
+| right after the load | 32 | 7 | 13 |
+
+72 loads and 72 runs of the questions, 0 wrong answers.
+
+**The 6 that are slower when the files are joined** (ms, 0.1.0 and 0.2.0): `small` Q1 0.0059, 0.0071 (+21%), Q3 0.042, 0.049 (+17%), Q19 0.36, 0.43 (+21%), Q22 6.21, 6.73 (+8%); `heavy` Q22 2.87, 3.10 (+8%); `real-wildchat` Q2 0.50, 0.59 (+18%). So the rule of F107 (each question at most 1.05 times the base) does **not** pass in these 6 cells. The most that a user waits longer is 0.53 ms. The cause was not looked for: a load that works in groups ends with other segments than before, and Q22 and Q2 read their texts from other blocks. Not proved.
+
+**Right after a load, before the files are joined,** short questions are slower, as F155 found: `heavy` Q3 0.030 to 0.154 ms (5.1 times), Q1 2.8 times on `heavy` and 3.0 on `small`; and Q12, a search for a part of a word, 42 to 158 ms on `small` (3.8 times). It ends when the files are joined, 4 to 10 s after these loads. Then Q12 takes 15.5 ms, 2.7 times as fast as 0.1.0.
+
+**The numbers of the README.** Its tables stay the ones of F105: 0.1.0 code, one AWS machine, 2026-12-05. This run says what 0.2.0 changes: where 0.1.0 wins, no place is in danger by these ratios. Q8, the smallest win (2% on `heavy`), is 18% faster on `heavy`, 16% on `real-wildchat` and 4% slower on `small`, where the win is by 13%.
+
+**Not measured: the whole race with the code of 0.2.0.** A run on AWS (m7gd.4xlarge, 4 h 20 min, 3f06bc5c, Magpie and SpurDB) was done on the same night. Every step passed its own check, then the last check of the runner refused the results and the machine and its bucket were deleted with them. The check looked for words of real data sets. Its four words are the ones that our own generator plants (`bench/gen.mjs`), and the note of Q22 names one of them in every run, so it could not pass. The dry run left that check out. Fixed, with tests: the check knows the planted words, the dry run makes it too, and a run that fails keeps a copy of its results (`bench/ec2/release_worker.py`, `release.py`). No number of that run is known.
+
+**Limits.** One laptop, one night, warm runs, one question at a time. `pieces` on, S3 and the live load were not part of it.

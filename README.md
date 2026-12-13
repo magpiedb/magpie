@@ -94,6 +94,8 @@ Magpie loaded with 1 indexing thread (its default), Tantivy with 8, DuckDB with 
 
 The next release loads 3 to 7 times as fast with nothing to set: 11.7 s on `small`, 8.9 s on `real-wildchat` and 17.9 s on `heavy`, on the same machine type on 2026-12-12 (release 0.1.0 is the table above). That day DuckDB took 12.2, 12.0 and 173.4 s there, and Tantivy 13.5, 21.2 and 32.6 s. Their times hold all of their work; after its load Magpie joins its files in the background for 6 to 26 s more ([F155](docs/FINDINGS.md)). One more change is in that release: on another machine of that type, on 2026-12-13, it takes `heavy` from 17.8 to 10.1 s, `small` from 10.8 to 10.3 s and `real-wildchat` from 8.5 to 7.9 s ([F160](docs/FINDINGS.md)): Magpie reads only the new part of a text that starts with an earlier one.
 
+On a MacBook, the next release against 0.1.0, 52 questions on these three data sets ([F172](docs/FINDINGS.md), 2026-12-14): 33 are more than 5% faster, 13 the same, 6 slower by at most 0.53 ms, and the disk is within 1.2%. That is when its files are joined, 4 to 10 s after a load there. In the seconds before, short questions take up to 5 times as long (0.03 to 0.15 ms), and a search for a part of a word up to 3.8 times (42 to 158 ms).
+
 **Queries** (ms, median of 7 warm runs, one query at a time; Magpie against the fastest other engine of that query).
 
 | query | `small` | `real-wildchat` | `heavy` |

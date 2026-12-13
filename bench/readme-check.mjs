@@ -72,7 +72,7 @@ for (const file of ['README.md', 'docs-site/benchmarks.mdx']) {
     // Stop if new wording might have fallen outside the audited set of claims.
     const site = file.endsWith('mdx');
     const section = site ? t.slice(0, t.indexOf('## One billion')) : t.slice(t.indexOf('### Against 13'), t.indexOf('## Limits'));
-    const expected = site ? '84d54e771d1f9d7098655171ada2e8cf760ef90a2840c55132c02420f70501b7' : 'cf8016010ff92ca06c0510c88301283c0395d4fa2342785a5f17460511a658e5';
+    const expected = site ? '572b945b78e9856aa3e33d3378ef93fb496970a5748093bfe7dffeb79fcb27fc' : 'c279d8b3b2da00ba783b4c0e6da00a9c7249ce8f1756e84f921420096b8acae5';
     if (digest(section) !== expected) throw new Error(file + ' benchmark wording changed, review the audit patterns first');
     prose({rows, me, pieces, file, eq, is, other});
     if (site) {
