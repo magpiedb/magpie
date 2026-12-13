@@ -43,7 +43,7 @@ use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::mask::{Mask, MaskCounts, MaskPolicy};
 use crate::session::{self, Part};
 use crate::prices::Prices;
-use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
+use crate::span::{f, schema, Cuts, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, trace_nums_counted, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
 use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
 use crate::bulk::Bulk;
@@ -143,8 +143,8 @@ pub struct Options {
     /// `commit_interval`, which holds again at the first pause), or after 700 MB of text (with 2 GiB; 1 GiB at most), and the merges wait for its end.
     /// None: a quarter of the memory of the machine (or of the limit of its container), at most 2 GiB, and at most 8
     /// times `max_queued_bytes` and `writer_heap_bytes` together. 0, or less than about 1.2 GB with the other
-    /// options as they are, or fewer than 4 CPUs, or `pieces`: one thread, always. The threads live only while a
-    /// load runs (`internals::store_threads` does not count them).
+    /// options as they are (about 1.4 GB with `pieces`), or fewer than 4 CPUs: one thread, always. The threads live
+    /// only while a load runs (`internals::store_threads` does not count them).
     pub load_memory_bytes: Option<usize>,
     /// Open without a writer. Many read-only processes can open one store; they see new commits within ~0.5 s.
     pub read_only: bool,
@@ -1719,6 +1719,9 @@ pub mod testing {
     }
     /// `bulk_counts` of every store of this process (but for the last number, which is of one store).
     pub static BULK_DONE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+    /// Documents of this process that the writer thread made from a plan and that grew over the room that was counted
+    /// for them (`Fields::texts_room`). Always 0: a load counts the memory of such a document before it is made.
+    pub static DOCUMENTS_GREW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// What a writer store did with the groups of its bulk loads: groups, their segments, documents that a delete took
     /// out of a group, deletes that waited for a group, loads, the most slots of the budget in use at once (a slot: a
     /// group, or a part of one that holds more than a group may).
@@ -2153,7 +2156,7 @@ struct Item {
     fact: SpanFact,
     /// The bytes of its input and its output.
     text: u64,
-    /// Its document, without the texts in `cuts`, and the memory that it holds (`bulk::held_bytes`).
+    /// Its document, without the texts in `cuts`, and the memory that it holds, with these texts.
     doc: TantivyDocument,
     held: usize,
     /// Its input and its output when the caller cut them (a store with `Options::pieces`): the writer thread plans
@@ -2504,7 +2507,8 @@ impl Writer {
                 let (mut batch_text, mut batch_held) = (0, 0);
                 for (k, item) in items.into_iter().enumerate() {
                     let Item { trace_id, mut fact, text, doc, held, mut cuts, kept, at_least } = item;
-                    (batch_text, batch_held) = (batch_text + text as usize, batch_held + held);
+                    // What the group gets: less text and other bytes when the writer plans a text of the span (below).
+                    let (mut group_text, mut group_held) = (text as usize, held);
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
                     self.next_piece = self.next_piece.max(at_least);
                     // The reference of the span: where its JSON is in the write log or the spool (3.8). It stays
@@ -2779,7 +2783,12 @@ impl Writer {
                         // Tantivy's queue, and its bytes are not the pieces'.
                         let _docs = crate::piece_memory::enter(crate::piece_memory::Phase::Docs);
                         if texts.iter().any(Option::is_some) {
-                            doc = self.fields.put_texts(doc, texts);
+                            // The texts are in the batch (the queue counts them until it is done), and the document is
+                            // a copy of a part of them: its room in the load comes before it.
+                            let room = self.bulk.room(&self.index, self.fields.texts_room(&doc, &texts))?;
+                            group_text = text as usize - texts.iter().flatten().filter_map(|(t, plan)| plan.map(|p| t.len() - p.own_bytes(t.len()))).sum::<usize>();
+                            doc = self.fields.put_texts(doc, texts, room);
+                            group_held = doc.held_bytes();
                         }
                         doc.add_u64(self.fields.trace_num, p.num);
                         drop(_docs);
@@ -2790,7 +2799,8 @@ impl Writer {
                         self.rebuilt[5].fetch_add(1, Relaxed);
                         testing::REBUILD_DONE[5].fetch_add(1, Relaxed);
                     } else if self.bulk.on() {
-                        self.bulk.add(&self.index, doc, text as usize, held)?;
+                        (batch_text, batch_held) = (batch_text + group_text, batch_held + group_held);
+                        self.bulk.add(&self.index, doc, group_text, group_held)?;
                     } else {
                         self.index.add_document(doc)?;
                     }
@@ -5517,17 +5527,15 @@ impl Store {
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
             let retire_before = Arc::new(AtomicI64::new(opts.retention.map_or(i64::MIN, too_old)));
-            // With pieces every span needs the tables of its trace, in order: no groups (and a store that has pieces
-            // runs as it did: its rebuilds delete and add in the middle of a commit).
-            let groups = !refs || (!cut && next_piece == 0 && testing::DIRTY.get() == 0);
-            let load_limits = match testing::BULK.get() {
-                _ if !groups => None,
-                Some(limits) => Some(limits),
-                None => crate::bulk::limits(&opts, match testing::BULK_CORES.get() {
+            // A store that makes pieces, or has some, has the writer's account W next to the groups (bulk.rs).
+            let pieces = if cut || next_piece > 0 { accounts.w().limit() } else { 0 };
+            let load_limits = testing::BULK.get().or_else(|| {
+                let cores = match testing::BULK_CORES.get() {
                     0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
                     n => n,
-                }).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l }),
-            };
+                };
+                crate::bulk::limits(&opts, cores, pieces).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l })
+            });
             let mut w = Writer {
                 bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
                 index: spans,
@@ -6363,29 +6371,40 @@ fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: Optio
 fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: Option<&crate::cut::PieceHasher>, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
     let mut bytes = 0;
     let mut cutter = hasher.map(|h| (Cutter::new(crate::cut::TARGET), h));
-    let items = spans
-        .into_iter()
-        .map(|s| {
-            let text = (s.input.len() + s.output.len()) as u64;
-            // What one queued span holds in memory: its text once (in the document, or cut), plus the document's
-            // own structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`). A cut
-            // text holds 24 bytes more for each piece (its identity and its end) and 16 for the text.
-            let cut_bytes: usize = if hasher.is_some() { [&s.input, &s.output].iter().filter(|t| t.len() >= crate::cut::CUT_FROM).map(|t| 16 + 24 * t.len().div_ceil(crate::cut::TARGET / 4)).sum() } else { 0 };
-            bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096 + cut_bytes;
-            let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
-            let kept = keep.then(|| Box::new(s.clone()));
-            #[cfg(any(test, feature = "test-pieces-by-hand"))]
-            if let Some(layout) = testing::by_hand(&s.trace_id, &s.span_id) {
-                let texts = [s.input.clone(), s.output.clone()];
-                let (doc, _) = fields.to_doc(s, None)?;
-                let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
-                return Ok(Item { trace_id, fact, text, held: crate::bulk::held_bytes(&doc), doc, cuts: [None, None], kept, at_least });
-            }
-            let cut = cutter.as_mut().map(|(c, h)| (c, *h));
-            let (doc, cuts) = if rules { fields.to_doc(s, cut)? } else { fields.to_doc_as_it_is(s, cut)? };
-            Ok(Item { trace_id, fact, text, held: crate::bulk::held_bytes(&doc), doc, cuts, kept, at_least: 0 })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    // The steps of a chat in one batch: each is cut from the end of the one before it on (D-W-5).
+    let mut starts = crate::cut::Starts::default();
+    let mut items: Vec<Item> = Vec::with_capacity(spans.len());
+    for s in spans {
+        let text = (s.input.len() + s.output.len()) as u64;
+        // What one queued span holds in memory: its text once (in the document, or cut), plus the document's
+        // own structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`). What a
+        // cut text holds next to its text (its pieces and their identities) is counted below.
+        bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096;
+        let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
+        let kept = keep.then(|| Box::new(s.clone()));
+        #[cfg(any(test, feature = "test-pieces-by-hand"))]
+        if let Some(layout) = testing::by_hand(&s.trace_id, &s.span_id) {
+            let texts = [s.input.clone(), s.output.clone()];
+            let (doc, _) = fields.to_doc(s, None)?;
+            let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
+            items.push(Item { trace_id, fact, text, held: doc.held_bytes(), doc, cuts: [None, None], kept, at_least });
+            continue;
+        }
+        let at = |(item, which): (u32, u8)| items[item as usize].cuts[which as usize].as_deref().expect("a text that is cut");
+        let texts = [&s.input, &s.output];
+        let keys = texts.map(|t| (hasher.is_some() && t.len() >= crate::cut::CUT_FROM).then(|| starts.keys(&trace_id, t)));
+        let found = [0, 1].map(|i| starts.find(keys[i]?, texts[i], |p| &at(p).text));
+        let cut = cutter.as_mut().map(|(cutter, hasher)| Cuts { cutter, hasher, earlier: found.map(|f| f.map(|(p, common)| (at(p), common))) });
+        let (doc, cuts) = if rules { fields.to_doc(s, cut)? } else { fields.to_doc_as_it_is(s, cut)? };
+        for (which, c) in cuts.iter().enumerate().filter_map(|(i, c)| Some((i, c.as_deref()?))) {
+            let after = found[which].filter(|(p, common)| common + crate::cut::CLOSING >= at(*p).text.len()).map(|f| f.0);
+            starts.put(keys[which].expect("a text that is cut has its keys"), (items.len() as u32, which as u8), after);
+            bytes += c.side_bytes();
+        }
+        // As a store with no pieces counts it: the two start and end a load at the same writes.
+        let held = doc.held_bytes() + cuts.iter().flatten().map(|c| c.text.len()).sum::<usize>();
+        items.push(Item { trace_id, fact, text, held, doc, cuts, kept, at_least: 0 });
+    }
     Ok((bytes, Prepared::Spans { replace, items, places }))
 }
 
@@ -6395,6 +6414,23 @@ mod tests {
 
     fn span(trace: &str, id: &str, at: i64) -> Span {
         Span::new(trace, id, "tool_call", at)
+    }
+
+    /// The queue counts what a cut text holds next to its text (D-W-3): its pieces and their identities, as many as
+    /// there are. A queue that does not count them holds more than `max_queued_bytes`.
+    #[test]
+    fn the_queue_counts_the_pieces_of_a_cut_text() {
+        let (fields, hasher) = (Fields::new(&schema()).unwrap(), crate::cut::PieceHasher::default());
+        let mut a = span("t", "a", 1);
+        a.input = (0..60_000).map(|k| format!("w{k} ")).collect();
+        let mut b = span("t", "b", 2);
+        (b.input, b.output) = (format!("{}and more", a.input), "short".into());
+        let (off, _) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, None, vec![], false).unwrap();
+        let (on, prepared) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, Some(&hasher), vec![], false).unwrap();
+        let Prepared::Spans { items, .. } = prepared else { panic!("spans") };
+        let sides: Vec<usize> = items.iter().flat_map(|i| i.cuts.iter().flatten()).map(|c| c.side_bytes()).collect();
+        assert!(sides.len() == 2 && sides.iter().all(|s| *s > 5_000), "{sides:?}");
+        assert_eq!(on, off + sides.iter().sum::<usize>());
     }
 
     /// A crash: the files as they are now. Nothing commits in these tests (no timer), and the log is written when

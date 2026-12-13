@@ -1949,8 +1949,8 @@ fn crash(a: &[String]) -> R<()> {
     }
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|c| c.load(Relaxed));
     let replayed: [u64; 5] = std::array::from_fn(|i| testing::BULK_DONE[i].load(Relaxed));
-    // A store with pieces makes no groups, and with no write log nothing is applied again.
-    if !pieces() && n >= 9 && (bulk[0] == 0 || (!none && replayed[0] == 0)) {
+    // With no write log nothing is applied again, and before an upgrade its child applies the log, not the parent.
+    if n >= 9 && (bulk[0] == 0 || (!none && !upgrade && replayed[0] == 0)) {
         fails.push(format!("no groups of a bulk load: {} in the children, {} in the replays", bulk[0], replayed[0]));
     }
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,

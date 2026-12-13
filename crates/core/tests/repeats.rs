@@ -332,13 +332,14 @@ fn phrases(r: &mut Random, spans: &[Span]) -> Vec<String> {
 
 /// A store that wrote all spans in one commit (the steps of a chat are in one segment), and a store with a commit for
 /// each span (no text has an earlier one in its segment): the same answers, also after a delete, a purge, a merge of
-/// everything and a new open; with a mask policy too.
+/// everything and a new open; with a mask policy too, and with pieces (a text whose start is in another span holds
+/// less text of its own, so fewer texts start as one before them).
 #[test]
 fn a_store_gives_the_same_answers() {
     let _one = one();
-    for masked in [false, true] {
+    for (masked, pieces) in [(false, false), (true, false), (false, true)] {
         let mask = masked.then(|| MaskPolicy { rules: vec![MaskRule::builtin("email")], drop_attributes: vec![] });
-        let opts = || Options { commit_interval: None, durability: Durability::None, mask: mask.clone(), ..Default::default() };
+        let opts = || Options { commit_interval: None, durability: Durability::None, mask: mask.clone(), pieces, ..Default::default() };
         let mut r = Random(if masked { 5 } else { 6 });
         let spans = agent_runs(&mut r);
         let phrases = phrases(&mut r, &spans);
@@ -348,7 +349,7 @@ fn a_store_gives_the_same_answers() {
         a.write(spans.clone()).unwrap();
         a.commit().unwrap();
         let linked = links() - before;
-        assert!(linked >= 80, "{linked} links for {} steps", spans.len());
+        assert!(linked >= if pieces { 40 } else { 80 }, "{linked} links for {} steps", spans.len());
         for s in &spans {
             b.write(vec![s.clone()]).unwrap();
             b.commit().unwrap();

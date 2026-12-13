@@ -478,7 +478,7 @@ fn a_load_commits_after_a_limit_of_text() {
     for batch in spans(0, 1000).chunks(10) {
         st.write(batch.to_vec()).unwrap(); // 4 MB
     }
-    testing::read_back(&st).unwrap_err(); // the writer thread has every batch now (a store with no pieces keeps no references)
+    let _ = testing::read_back(&st); // asks the writer thread, so it has every batch now
     let n = st.span_count();
     assert!((700..1000).contains(&n), "{n} spans of 1000 are in a commit");
     st.close().unwrap();

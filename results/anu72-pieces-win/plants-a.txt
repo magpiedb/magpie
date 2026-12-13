@@ -1,0 +1,18 @@
+common-one-more: seen by cut::tests::a_text_after_an_earlier_one_is_cut_as_alone, cut::tests::the_step_before_is_found
+cut-texts-not-in-the-queue: seen by store::tests::the_queue_counts_the_pieces_of_a_cut_text
+delete-not-queued: seen by a_chat_over_the_border_of_an_hour_in_one_batch, a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither
+delete-without-before: seen by a_chat_over_the_border_of_an_hour_in_one_batch, a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither, a_hard_stop_in_the_middle_of_groups_with_pieces, a_load_commits_by_itself_with_pointers_over_the_commit, an_owner_and_its_pointers_in_two_groups
+ids-of-another-hour: seen by a_chat_over_the_border_of_an_hour_in_one_batch
+json-no-backslash: seen by json::tests::a_span_is_written_as_serde_json_writes_it
+packed-no-position: seen by schema::document::default_document::tests::test_doc_with_room_and_tokens, indexer::segment_writer::tests::test_multiple_field_value_and_long_tokens, tokenizer::tokenized_string::tests::test_packed_tokens
+recipe-not-counted: seen by span::tests::the_room_of_a_planned_document_is_enough
+room-not-asked: seen by bulk::tests::the_room_of_a_large_document_comes_first
+room-waits-for-nothing: seen by bulk::tests::the_room_of_a_large_document_comes_first
+same-pieces-no-sure-byte: seen by cut::tests::a_text_after_an_earlier_one_is_cut_as_alone
+same-pieces-the-last-too: seen by cut::tests::a_text_after_an_earlier_one_is_cut_as_alone
+stitches-not-counted: seen by span::tests::the_room_of_a_planned_document_is_enough
+take-out-skipped: seen by a_chat_over_the_border_of_an_hour_in_one_batch, an_owner_and_its_pointers_in_two_groups, a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither
+text-of-the-plan-starts-the-load: seen by a_load_with_pieces_starts_where_a_load_without_them_starts
+w-not-in-limits: seen by a_load_with_pieces_and_the_limits_of_the_product
+whitespace-control-signs: seen by tokenizer::whitespace_tokenizer::tests::test_whitespace_tokenizer_is_a_split
+words-of-own-pieces-in-w: seen by plan::tests::the_plan_is_the_reference, plan::tests::a_full_cache_is_emptied

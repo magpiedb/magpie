@@ -32,7 +32,7 @@ use std::sync::Arc;
 use tantivy::tokenizer::{PreTokenizedString, Token};
 
 use crate::cut::{PieceId, SLOT_POSITIONS};
-use crate::piece_memory::{self as pm, Account, BMap, Lease, Phase, Refused, Why};
+use crate::piece_memory::{self as pm, Account, BMap, Lease, Numbers, Phase, Refused, Why};
 use crate::trace::KEPT_PREVIEW_CHARS;
 use crate::tokenizer;
 
@@ -62,6 +62,15 @@ pub(crate) struct CutText {
     /// The hash of the text (`PieceHasher::text`: the identities of its pieces in order and its end bytes): a text of
     /// an `upsert` with the hash of the text of its old version keeps its part (3.6).
     pub hash: u128,
+    /// The hour in the identities.
+    pub hour: i64,
+}
+
+impl CutText {
+    /// What it holds next to its text: itself, its pieces and their identities.
+    pub fn side_bytes(&self) -> usize {
+        size_of::<CutText>() + self.pieces.capacity() * size_of::<(usize, u32)>() + self.ids.capacity() * size_of::<PieceId>()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,11 +87,11 @@ struct Entry {
 /// The table of one trace and hour. Each map pays for itself (gate 6: `piece_memory::BMap`, charged to W).
 #[derive(Debug)]
 pub(crate) struct Table {
-    by_id: BMap<PieceId, u64>,
-    entries: BMap<u64, Entry>,
+    by_id: BMap<PieceId, u64, Numbers>,
+    entries: BMap<u64, Entry, Numbers>,
     /// Each text that the table learned whole (an entry for every own piece): the first number of its own run ->
     /// the hash of the text (3.6). It goes with the run (`lose`) and with the hour (`make_plain`).
-    texts: BMap<u64, u128>,
+    texts: BMap<u64, u128, Numbers>,
 }
 
 impl Table {
@@ -334,6 +343,13 @@ pub(crate) struct Planned {
     pub lease: Held,
 }
 
+impl Planned {
+    /// The bytes of a text of `len` bytes that its document holds itself: its own pieces and its end bytes.
+    pub fn own_bytes(&self, len: usize) -> usize {
+        self.values.iter().flatten().map(|(a, b)| b - a).sum::<usize>() + (len - self.end)
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct PlanCounts {
     pub new: u64,
@@ -436,8 +452,8 @@ fn stitch(bw: &BatchWords, cut: &CutText, number: &[u64], i: usize, mut f: impl 
 }
 
 /// The words of a text with a pointer (D170): each piece's words through the cache (every byte charged before it
-/// is made), W (the words of the pointer pieces that no own piece has, each once, in the order they first come; one
-/// mark for this text), the stored preview (a pointer piece starts inside the first 200 characters), and the room of
+/// is made), W (the words of the pointer pieces that no own piece has, each once, in the order they first come), the
+/// stored preview (a pointer piece starts inside the first 200 characters), and the room of
 /// the stitches of every pair that can be a seam. Refused: nothing of the table changed; the cache may hold records
 /// of this text's numbers, which the caller empties when the numbers are not taken.
 fn words(bw: &mut BatchWords, cut: &CutText, is: &[Is], number: &[u64], lease: &mut Lease) -> Result<Words, Refused> {
@@ -445,48 +461,28 @@ fn words(bw: &mut BatchWords, cut: &CutText, is: &[Is], number: &[u64], lease: &
     for i in 0..n {
         bw.piece(number[i], &cut.text[start(cut, i)..cut.pieces[i].0], cut.pieces[i].1 - first_pos(cut, i))?;
     }
-    // W, two passes over the records: its length, then its words (the same marks, the same order).
-    let mut w = (0usize, 0usize); // words, bytes
-    for pass in 0..2 {
-        let mark = bw.next_stamp();
-        for i in (0..n).filter(|i| own(is[*i])) {
-            for k in 0..bw.of(number[i]).words.len() {
-                let id = bw.of(number[i]).words[k];
-                bw.mark(id, mark);
+    let (count, bytes) = bw.choose((0..n).filter(|i| own(is[*i])).map(|i| number[i]), (0..n).filter(|i| !own(is[*i])).map(|i| number[i]))?;
+    let mut w = None;
+    if count > 0 {
+        let len = bytes + count - 1;
+        lease.grow(pm::block(len), Why::Plan)?;
+        let mut out = String::with_capacity(len);
+        for word in bw.chosen() {
+            if !out.is_empty() {
+                out.push(' ');
             }
+            out.push_str(word);
         }
-        let mut out = String::new();
-        if pass == 1 && w.0 > 0 {
-            lease.grow(pm::block(w.1 + w.0 - 1), Why::Plan)?;
-            out = String::with_capacity(w.1 + w.0 - 1);
-        }
-        for i in (0..n).filter(|i| !own(is[*i])) {
-            for k in 0..bw.of(number[i]).words.len() {
-                let id = bw.of(number[i]).words[k];
-                if bw.mark(id, mark) {
-                    if pass == 0 {
-                        w = (w.0 + 1, w.1 + bw.word(id).len());
-                    } else {
-                        if !out.is_empty() {
-                            out.push(' ');
-                        }
-                        out.push_str(bw.word(id));
-                    }
-                }
-            }
-        }
-        if pass == 1 {
-            let preview = preview(cut, is, lease)?;
-            // The stitches: every pair of pieces that are not both own can be a seam.
-            let (mut tokens, mut bytes) = (0usize, 0usize);
-            for i in (1..n).filter(|i| !(own(is[*i - 1]) && own(is[*i]))) {
-                stitch(bw, cut, number, i, |_, id| (tokens, bytes) = (tokens + 1, bytes.saturating_add(pm::block(bw.word(id).len()))));
-            }
-            lease.grow(pm::vec_bytes::<Token>(tokens).saturating_add(bytes), Why::Plan)?;
-            return Ok(Words { w: (w.0 > 0).then_some(out), preview });
-        }
+        w = Some(out);
     }
-    unreachable!("two passes")
+    let preview = preview(cut, is, lease)?;
+    // The stitches: every pair of pieces that are not both own can be a seam.
+    let (mut tokens, mut bytes) = (0usize, 0usize);
+    for i in (1..n).filter(|i| !(own(is[*i - 1]) && own(is[*i]))) {
+        stitch(bw, cut, number, i, |_, id| (tokens, bytes) = (tokens + 1, bytes.saturating_add(pm::block(bw.word(id).len()))));
+    }
+    lease.grow(pm::vec_bytes::<Token>(tokens).saturating_add(bytes), Why::Plan)?;
+    Ok(Words { w, preview })
 }
 
 /// The stored preview of a text with a pointer: its first 200 characters when a pointer piece starts inside them.
@@ -631,7 +627,7 @@ fn classify(table: &Table, cut: &CutText, here: &Here, old: Option<&std::ops::Ra
     // same bytes makes this one the same piece again (a map to the first and the last of a chain, in their order: a
     // text of a long history has hundreds of pieces).
     let mut is: Vec<Is> = Vec::with_capacity(n);
-    let mut new_here: HashMap<PieceId, (u32, u32)> = HashMap::with_capacity(n);
+    let mut new_here: HashMap<PieceId, (u32, u32), Numbers> = HashMap::with_capacity_and_hasher(n, Numbers::default());
     let mut chain: Vec<u32> = vec![u32::MAX; n];
     for i in 0..n {
         let id = cut.ids[i];
@@ -1164,7 +1160,7 @@ mod tests {
             })
             .collect();
         let hash = h.text(&ids, &text.as_bytes()[c.end..]);
-        CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids, hash }
+        CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids, hash, hour }
     }
 
     /// What a table holds, in a fixed order (for a compare of two tables).
@@ -1225,6 +1221,7 @@ mod tests {
     fn colliding(r: &mut Rng, pieces: usize, batch: u64) -> CutText {
         let text: String = (0..pieces * 50).map(|_| format!("w{:04} ", r.below(3) * 1000 + r.below(4))).collect();
         CutText {
+            hour: 0,
             pieces: (0..pieces).map(|k| (300 * (k + 1), 50 * (k + 1) as u32)).collect(),
             end: text.len(),
             ids: (0..pieces).map(|k| PieceId { hash: (batch as u128) << 8 | (k % 3) as u128, len: 300 }).collect(),
@@ -1299,7 +1296,7 @@ mod tests {
                         let by_hand = k + hand.len() >= items.len();
                         let cut = if by_hand && which == 0 {
                             let c = &hand[k + hand.len() - items.len()];
-                            CutText { text: c.text.clone(), pieces: c.pieces.clone(), end: c.end, ids: c.ids.clone(), hash: c.hash }
+                            CutText { text: c.text.clone(), pieces: c.pieces.clone(), end: c.end, ids: c.ids.clone(), hash: c.hash, hour: c.hour }
                         } else {
                             cut_text(&item[which], hour.div_euclid(3_600_000), &h)
                         };
@@ -1381,7 +1378,7 @@ mod tests {
         // Another batch: the hash of the text is trusted.
         let here = Here { batch: 2, item: 0, which: 0, texts: &texts };
         // At the last piece: the pieces of the old text and one more, under the old text's hash.
-        let last = CutText { hash: cut.hash, pieces: more.pieces[..cut.pieces.len() + 1].to_vec(), ids: more.ids[..cut.pieces.len() + 1].to_vec(), end: more.pieces[cut.pieces.len()].0, text: more.text.clone() };
+        let last = CutText { hour: 0, hash: cut.hash, pieces: more.pieces[..cut.pieces.len() + 1].to_vec(), ids: more.ids[..cut.pieces.len() + 1].to_vec(), end: more.pieces[cut.pieces.len()].0, text: more.text.clone() };
         assert!(last.ids[..cut.pieces.len() - 1] == cut.ids[..cut.pieces.len() - 1], "the same pieces but the last ones");
         assert!(trial(&tables, 0, &last, &here, old, &mut words).is_none(), "the trial fails at the last piece");
         assert!(trial(&tables, 1, &cut, &here, old, &mut words).is_none(), "another hour: no table there");

@@ -514,6 +514,68 @@ fn the_limit_depends_on_the_segments() -> Result<()> {
     Ok(())
 }
 
+/// Two stores that load the same chats in groups, one with pieces and one without (D-W-3): a group ends by what its
+/// documents hold, so the two have other segments, and with them other refusals. NOTHING ELSE differs: whenever both
+/// answer, the answer is the same, and the only error is the one of the limit. With the same segments (no groups) the
+/// two refuse the same texts too.
+#[test]
+fn stores_with_other_segments_differ_in_the_refusal_alone() -> Result<()> {
+    // Chats of 6 steps, each with the steps before it. A message has 1,000 words of its own that end with "w", 700 with
+    // "x", 200 with "y" and 50 with "z", the word "stop" after one of each, and 60 KB of words that all have. With pieces
+    // these 60 KB are in a chat once for each message, and a group holds about 7 chats; without them about 3 (21,000
+    // words that end with "w", 14,700 with "x").
+    let all = "the words that all have ".repeat(2500);
+    let message = |t: usize, k: usize| format!("{}stop {}stop {}stop {}stop {all}", family(&format!("t{t}k{k}d"), 1000, "w"), family(&format!("t{t}k{k}a"), 700, "x"), family(&format!("t{t}k{k}b"), 200, "y"), family(&format!("t{t}k{k}c"), 50, "z"));
+    let spans: Vec<Span> = (0..16)
+        .flat_map(|t| (0..6).map(move |k| (t, k)))
+        .map(|(t, k)| sp(&format!("t{t}"), &format!("s{k}"), 1_000 + (t * 10 + k) as i64, "u", &(0..=k).map(|k| message(t, k)).collect::<String>(), &message(t, k + 1)))
+        .collect();
+    let groups = testing::BulkLimits { workers: 2, text_bytes: 1 << 30, held_bytes: 7 << 20, heap_bytes: 64 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+    let (mut both, mut one, mut none) = (0, 0, 0);
+    for limits in [Some(groups), None] {
+        let dirs = [dir("other-on"), dir("other-off")];
+        let stores = [true, false].map(|pieces| {
+            testing::BULK.set(limits);
+            let st = Store::open(&dirs[usize::from(!pieces)], Options { pieces, load_memory_bytes: Some(0), ..manual() }).unwrap();
+            testing::BULK.set(None);
+            for part in spans.chunks(9) {
+                st.write(part.to_vec()).unwrap();
+            }
+            st.commit().unwrap();
+            st
+        });
+        assert_eq!(segments(&stores[0])? == segments(&stores[1])?, limits.is_none(), "{:?} {:?}", segments(&stores[0])?, segments(&stores[1])?);
+        let mut texts = vec![Text::contains("2x t3k1a3x"), Text::prefix("t5k2b7y t5k2b8y t5k2b"), Text::contains("399x stop t2"), Text::phrase("t1k1c49z stop")];
+        for end in ["w", "x", "y", "z", "9w", "9x", "9y", "9z", "99x"] {
+            texts.push(Text::contains(format!("{end} stop")));
+            texts.push(Text::contains(format!("{end} stop t1")));
+        }
+        for t in texts {
+            let f = text(t);
+            let [on, off] = [0, 1].map(|i| stores[i].count(&f).map_err(|e| e.to_string()));
+            let limit = Err(Error::InvalidQuery(LIMIT.into()).to_string());
+            match (on.is_ok(), off.is_ok()) {
+                (true, true) => {
+                    assert_eq!(answer(&stores[0], &f), answer(&stores[1], &f), "{f:?}");
+                    both += usize::from(limits.is_some() && on != Ok(0));
+                }
+                (false, false) => {
+                    assert!(on == limit && off == limit, "{f:?}: {on:?} {off:?}");
+                    none += usize::from(limits.is_some());
+                }
+                _ => {
+                    assert!(limits.is_some(), "the same segments and other refusals, {f:?}: {on:?} {off:?}");
+                    assert!(on == limit || off == limit, "{f:?}: {on:?} {off:?}");
+                    one += 1;
+                }
+            }
+        }
+        close(stores, dirs)?;
+    }
+    assert!(both > 3 && one > 0 && none > 0, "both answer {both}, one answers {one}, none answers {none}");
+    Ok(())
+}
+
 /// The reproduction of D322 (F81), fixed by D-322a to D-322e (F97): a delete by filter was put in the write log
 /// BEFORE the writer ran its query. A query that is refused for the word limit then failed the writer (no write was
 /// taken after it), and the next open replayed the record and was refused by the same error: the store did not open.

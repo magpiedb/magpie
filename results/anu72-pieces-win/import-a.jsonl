@@ -1,0 +1,8 @@
+{"set": "real-lmcache", "pieces": false, "memory_mb": "default", "spans": 48034, "in_store": 48034, "peak_anon_mib": 913, "cpu": 31.7, "bytes": 409088675}
+{"set": "real-lmcache", "pieces": false, "memory_mb": "1024", "spans": 48034, "in_store": 48034, "peak_anon_mib": 503, "cpu": 30.7, "bytes": 408508128}
+{"set": "real-lmcache", "pieces": true, "memory_mb": "default", "spans": 48034, "in_store": 48034, "peak_anon_mib": 899, "cpu": 30.3, "bytes": 97237663}
+{"set": "real-lmcache", "pieces": true, "memory_mb": "1024", "spans": 48034, "in_store": 48034, "peak_anon_mib": 473, "cpu": 33.6, "bytes": 95130298}
+{"set": "small", "pieces": false, "memory_mb": "default", "spans": 809982, "in_store": 809982, "peak_anon_mib": 1764, "cpu": 53.4, "bytes": 486845589}
+{"set": "small", "pieces": false, "memory_mb": "1024", "spans": 809982, "in_store": 809982, "peak_anon_mib": 1014, "cpu": 50.6, "bytes": 481793767}
+{"set": "small", "pieces": true, "memory_mb": "default", "spans": 809982, "in_store": 809982, "peak_anon_mib": 1068, "cpu": 68.3, "bytes": 533590351}
+{"set": "small", "pieces": true, "memory_mb": "1024", "spans": 809982, "in_store": 809982, "peak_anon_mib": 721, "cpu": 69.8, "bytes": 473823611}

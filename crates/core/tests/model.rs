@@ -4466,8 +4466,8 @@ fn two_builds(ctx: &str, seed: u64, what: &str, dir: &Path, opts: &Options, stat
 /// The groups of a bulk load (bulk.rs, ANU-131) for the stores of this seed, in every second case: from the first
 /// span of a commit on, or after some text, with one span per group, a few, or many; one worker of a few sleeps, so that
 /// groups are ready out of order; a small heap, so that a group has several segments. A load commits by itself only in a
-/// store that does so without it too (the reference asks `commits_on_its_own`). (A store that makes pieces has no
-/// groups.) A case with a control store and a small queue has none: the groups decide where a store commits, they go off
+/// store that does so without it too (the reference asks `commits_on_its_own`). A store that makes pieces has them too
+/// (`CUT_GROUPS`). A case with a control store and a small queue has none: the groups decide where a store commits, they go off
 /// after a second with no write, and the two stores do not work at one speed, so their trace numbers would differ.
 fn groups(seed: u64, cfg: Cfg, opts: &Options) -> Option<testing::BulkLimits> {
     let pick = |n: u64, of: u64| (seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (8 * n)) % of;
@@ -4492,6 +4492,16 @@ fn print_groups(test: &str) -> [u64; 5] {
     let n: [u64; 5] = std::array::from_fn(|i| testing::BULK_DONE[i].load(Ordering::Relaxed));
     eprintln!("{test}: {} groups of bulk loads, {} segments of them, {} documents taken out of a group by a delete, {} deletes that waited for a group, {} loads", n[0], n[1], n[2], n[3], n[4]);
     n
+}
+
+/// The commits of stores that make pieces, of a store that had made groups by then, and the groups of these stores.
+static CUT_GROUPS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// `least`: the least of the commits, when this test runs alone.
+fn print_cut_groups(test: &str, least: u64) {
+    let n = CUT_GROUPS.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("{test}: {} commits of stores with pieces that had made groups, {} groups", n[0], n[1]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || n[0] >= least, "{test}: too few groups of a store with pieces: {n:?}");
 }
 
 /// The least of each that `model_small` must make. This test alone (2026-12-12): see the line it prints.
@@ -4622,6 +4632,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             control.commit().unwrap();
         }
         same_documents(c, "after commit", &st, &control);
+        if opts.pieces && testing::bulk_counts(&st)[0] > 0 {
+            CUT_GROUPS[0].fetch_add(1, Ordering::Relaxed);
+            CUT_GROUPS[1].fetch_add(testing::bulk_counts(&st)[0], Ordering::Relaxed);
+        }
         count_moves(&opts, &m.vis, &m.cur);
         count_previews(&m.vis, &m.cur);
         m.vis = m.cur.clone();
@@ -5526,6 +5540,7 @@ fn model_cut() {
     eprintln!("model_cut, text queries asked again from the key and from the word (gate 4c): {starts}");
     let back = print_read_back("model_cut");
     let (done, seen) = print_pieces("model_cut");
+    print_cut_groups("model_cut", 20);
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
     eprintln!("model_cut, {}: {}", testing::REBUILD_NAMES[1], rebuilt[1]);
     assert!(std::env::var_os("MODEL_SEED").is_some() || back[..5].iter().all(|n| *n >= READ_BACK_FLOOR), "too few pending spans of stores with cut texts were read back by their references and compared, of a kind: {back:?}");
@@ -5603,6 +5618,7 @@ fn model_rebuild() {
     eprintln!("model_rebuild, documents compared with the control store's as they are (no pieces): {}; in their whole form (with pieces): {}", docs[0], docs[1]);
     print_read_back("model_rebuild");
     print_pieces("model_rebuild");
+    print_cut_groups("model_rebuild", 10);
     print_drops("model_rebuild");
     print_deletes("model_rebuild");
     if std::env::var_os("MODEL_SEED").is_none() {

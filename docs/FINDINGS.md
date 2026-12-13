@@ -10284,3 +10284,57 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 - The tests of Tantivy on our copy: 1,408 pass, 0 fail (1,346 unit tests, 5 of them ours; our 4 of `magpie_changes.rs`; 53 examples in the docs; 5 with the fail points). Not run: 8 unit tests and 2 examples that Tantivy itself marks as ignored, and the tests of the features `quickwit` and `jitexpr`, which we do not build. Two of the unit tests look for a panic of a debug check, so they need a build without `--release` (`crates/tantivy/upstream.sh test` does that).
 
 **Limits.** Two machines (Graviton3 and a laptop, both arm64); no timed run on x64. The tables without a write log, the steps, the live writes, the imports and the profiles are of this code on `151a9203`, before the rebase on `ee5f987e`, which changes only when a load with a write log commits; the suites ran again after the rebase. `Durability::Os` was not timed. The gain depends on how much the texts have in common from their START: everything after the first difference is read in full, and a text whose first 256 bytes are new is read in full. An earlier text is found only in the same segment, and only while it has a place in the kept texts. Only the tokenizer of the store gives the promise of D615.
+
+## F-W-1. Bulk loads in groups for stores with pieces (ANU-72, step A): the CPU work of a load with pieces falls from 1.33 to 2.36 times the load without to 0.98 to 1.42 times; the answers are the same
+
+**Status: MEASURED in bytes, counts and CPU seconds, one load of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine: the shared build machine (m8gd.16xlarge, 64 CPUs, load 30 to 70 from other work); each load held to 8 CPUs (`taskset`). CPU seconds of a shared machine move with what runs beside them, so a difference under about 5% says nothing. Settings of F105: zstd 9 in blocks of 1 MiB, no write log, one calling thread, batches of 1,000 spans; then `magpie-bench merge`. Main is `d9b3ac45`. Files: `results/anu72-pieces-win/` (`README.md` there). Decisions: D-W-1 to D-W-7.
+
+**What changed.** D599 turned the groups of F155 off for a store with pieces, so it loaded in the old way. Now it loads in groups too: one writer thread decides which span owns a piece, and the workers get finished documents. `Options::pieces` is still off by default, nothing new to set, and the file format is the same.
+
+| data set | CPU seconds on main: off, on | on / off | CPU seconds now: off, on | on / off | groups with pieces: main, now |
+|---|---:|---:|---:|---:|---:|
+| `small` | 44.3, 69.6 | 1.57 | 44.0, 62.7 | **1.42** | 0, 21 |
+| `real-wildchat` | 48.4, 64.5 | 1.33 | 47.8, 59.8 | **1.25** | 0, 14 |
+| `heavy` | 98.9, 182.4 | 1.84 | 97.7, 131.5 | **1.35** | 0, 64 |
+| `real-swe-smith` | 32.9, 47.1 | 1.43 | 32.9, 38.8 | **1.18** | 0, 14 |
+| `real-lmcache-new` | 4.8, 7.4 | 1.54 | 4.7, 6.1 | **1.32** | 0, 2 |
+| `real-lmcache` | 18.6, 43.8 | 2.36 | 18.4, 17.9 | **0.98** | 0, 9 |
+| `real-swe-smith-full-history` | 104.8, 231.5 | 2.21 | 97.3, 108.7 | **1.12** | 0, 45 |
+
+- **The goal of 1.2 is met by three sets of seven.** `small`, `real-wildchat`, `heavy` and `real-lmcache-new` are over it. What is left is the work of the cut and of the plan, also for texts that do not repeat (step B of the plan).
+- The exports of both builds and both sides have the same count and the same sum of the hashes of their lines, on every set.
+- The seconds of a load were not measured, so "about as fast as without pieces" is OPEN. What is sure: the work now runs on the workers (at most 4 to 7 groups at once on 8 CPUs), where it ran on one thread.
+
+**The size at rest and the memory** (bytes of the named files after the merges; the most memory of the process while it loads, files that it maps not counted out, MB):
+
+| data set | off | on | on / off | on / off on main | memory: off, on | on / off |
+|---|---:|---:|---:|---:|---:|---:|
+| `small` | 452,948,043 | 463,724,155 | **1.024** | 1.038 | 1,518, 1,031 | 0.68 |
+| `real-wildchat` | 516,585,473 | 516,835,428 | **1.000** | 1.017 | 1,788, 1,132 | 0.63 |
+| `heavy` | 1,624,293,456 | 1,004,923,579 | 0.619 | 0.619 | 1,048, 872 | 0.83 |
+| `real-swe-smith` | 333,730,226 | 292,779,140 | 0.877 | 0.890 | 1,002, 886 | 0.88 |
+| `real-lmcache-new` | 55,624,344 | 49,871,110 | 0.897 | 0.897 | 425, 490 | 1.15 |
+| `real-lmcache` | 389,491,455 | 89,671,394 | 0.230 | 0.230 | 599, 750 | 1.25 |
+| `real-swe-smith-full-history` | 1,874,800,055 | 519,532,620 | 0.277 | 0.277 | 847, 909 | 1.07 |
+
+`small` is still larger with pieces. Its loss got smaller only because the groups are joined to 2 or 3 segments where main left 5 or 6.
+
+**Less work, and where it was** (instructions by function, `callgrind` on the first part of each set, `scripts/pwcg.sh`). The first build with groups had 1.33 to 2.44 times the CPU work, mostly the same work two times on one thread. Four changes:
+- The steps of a chat in one write are cut from the end of the step before on (D-W-5).
+- The record of the spool and of the write log is made 8 bytes at a time (D-W-6).
+- The words of a document with pieces come to the index packed, with the room known before.
+- The whitespace tokenizer of our Tantivy reads 8 bytes at a time.
+
+A sieve for the words of new pieces was built, counted and taken out: 4% more instructions on `heavy`, not fewer on the others (D-W-7).
+
+**The memory** is counted before it grows: the account of the writer's pieces (128 MiB) is a part of `load_memory_bytes`, the cut texts of a batch count in the queue, and a document with pieces asks for its room before it is made (D-W-2, D-W-4). With less memory there are fewer workers, then no groups, and never a lost write. `tests/load_memory.rs` has a case with pieces and holds the limit with an allocator that counts.
+
+**Checked** (the build machine):
+- The whole suite of the engine (77 test files) with pieces off, also on 4 CPUs with 4 test threads, and with every store of every test making pieces (`pieces-default`). Main fails there since F155 and F160: 15 of the 19 tests of `bulk` and 1 of 4 of `repeats` with `pieces-default`, because they ask for groups. They pass now.
+- `tests/bulk_pieces.rs` (new): random writes, upserts, deletes, drops, rebuilds of trace hours and commits against a store with neither pieces nor groups. An owner and its pointers in two groups, where the group of the owner is ready last. A worker that fails. A stop with a copy of the files at any moment, and the replay.
+- The crash test with pieces and groups: 11 runs, 300 kills, all pass (`crash-a.jsonl`): no acknowledged write is lost with a write log (with `Durability::None` a kill loses what came after the last commit, as promised). Two upgrade runs failed first: the tool asked for groups in the replays of an upgrade, where the new build makes none, with pieces off too. The tool does not ask that any more. Then six runs with kills in an upgrade pass, with and without pieces, 16 kills each (the last six lines).
+- `magpie-server import` of `real-lmcache` with pieces, memory limit 2,048 (the default) and 1,024 MB: at most 899 and 473 MiB of memory that is not a file (off: 913 and 503; `import-a.jsonl`). `small`: 1,068 and 721 (off: 1,764 and 1,014). `max_queued_bytes` was set smaller there for a store with pieces, because such a load had no groups; that line is gone.
+- The server and the S3 package (55 test files), the tests of our Tantivy (`crates/tantivy/upstream.sh test`), the Node package (316 tests) and the Python package (35).
+- 18 planted bugs, each found by the test of its rule (`plants-a.txt`). Four were not seen at first: three needed a test of their own, and one (an endless loop) took all the memory before its test could end.
+
+**Limits.** One load of each side on a shared machine, so the CPU seconds are a direction and not a result to show. The order of the merges moves the size a little (0.2% between two loads of `real-wildchat` without pieces). A limit of `contains` and `prefix` counts words per segment: a store with pieces and one without can end their segments at other places, so one can refuse a very wide search that the other answers. When both answer, the answers are the same (`stores_with_other_segments_differ_in_the_refusal_alone` in `tests/limit.rs`).

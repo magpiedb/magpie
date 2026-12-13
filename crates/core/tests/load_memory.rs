@@ -138,15 +138,24 @@ fn peak_of(f: impl FnOnce()) -> usize {
     PEAK.load(Relaxed) - before
 }
 
+/// With pieces too (`Options::pieces`, D-W-1): there the limit holds the writer's account W, the cut texts, and the
+/// documents that the writer thread makes of them, which are copies.
 #[test]
 fn a_load_stays_in_its_memory() {
+    for pieces in [false, true] {
+        println!("pieces: {pieces}");
+        loads(pieces);
+    }
+}
+
+fn loads(pieces: bool) {
     let memory = std::env::var("LOAD_MEMORY_MB").map_or(1536, |v| v.parse().unwrap()) * MB;
     let cores = std::thread::available_parallelism().unwrap().get();
     if cores < 4 {
         return eprintln!("SKIPPED: {cores} CPUs make no bulk load");
     }
     let dir = std::env::temp_dir().join(format!("magpie-load-memory-{}", std::process::id()));
-    let opts = || Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(memory), ..Default::default() };
+    let opts = || Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(memory), pieces, ..Default::default() };
     let kinds = [
         Kind { name: "long texts", input: 60_000, vocabulary: 50_000, chat: false, attributes: 2, batch: 60, spans: 48_000, callers: 6, stands_still_ms: 0 },
         Kind { name: "long texts, and a worker that stands still", input: 60_000, vocabulary: 50_000, chat: false, attributes: 2, batch: 60, spans: 24_000, callers: 6, stands_still_ms: 4_000 },
@@ -160,7 +169,7 @@ fn a_load_stays_in_its_memory() {
     let mut over = Vec::new();
     for k in kinds {
         let _ = std::fs::remove_dir_all(&dir);
-        let mut counts = [0; 6];
+        let (mut counts, mut pointers) = ([0; 6], 0);
         let took = std::time::Instant::now();
         let peak = peak_of(|| {
             testing::BULK_SLOW_MS.set(k.stands_still_ms);
@@ -169,7 +178,7 @@ fn a_load_stays_in_its_memory() {
             write_all(&st, &k, false);
             st.commit().unwrap();
             assert_eq!(st.span_count() as usize, k.spans);
-            counts = bulk_counts(&st);
+            (counts, pointers) = (bulk_counts(&st), testing::piece_counts(&st)[1] as usize);
             st.close().unwrap();
         });
         // What the callers hold themselves: the spans of one write each (made, and then in the hands of the store).
@@ -177,7 +186,9 @@ fn a_load_stays_in_its_memory() {
         println!("{}: peak {} MB of {} MB, {} MB of them can be of the callers; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
         assert!(counts[0] >= 2 && counts[4] >= 1, "{}: no bulk load: {counts:?}", k.name);
         let links = COUNTS.linked_docs.swap(0, Relaxed) as usize;
-        assert!(if k.chat { links > k.spans / 2 } else { links == 0 }, "{}: {links} texts that start with an earlier one", k.name);
+        // (With pieces the steps of a chat are pointers: the index gets their own words only.)
+        assert!(pieces || if k.chat { links > k.spans / 2 } else { links == 0 }, "{}: {links} texts that start with an earlier one", k.name);
+        assert!(!pieces || !k.chat || pointers > k.spans / 2, "{}: {pointers} texts with a pointer", k.name);
         if peak > memory + mine {
             over.push((k.name, peak / MB));
         }
@@ -276,5 +287,5 @@ fn a_load_stays_in_its_memory() {
     for d in [&dir, &stopped] {
         std::fs::remove_dir_all(d).unwrap();
     }
-    assert!(over.is_empty(), "over the limit of {} MB: {over:?}", memory / MB);
+    assert!(over.is_empty(), "pieces {pieces}: over the limit of {} MB: {over:?}", memory / MB);
 }
