@@ -224,7 +224,7 @@ From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core
 // OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node app.mjs
 import { NodeSDK } from '@opentelemetry/sdk-node'
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
-import { registerTelemetry } from 'ai'
+import { registerTelemetry, generateText } from 'ai'
 import { OpenTelemetry } from '@ai-sdk/otel'
 
 const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })   // reads OTEL_EXPORTER_OTLP_ENDPOINT

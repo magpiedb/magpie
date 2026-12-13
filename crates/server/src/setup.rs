@@ -78,7 +78,7 @@ const VERCEL_AI: Recipe = Recipe {
         "js",
         r#"import { NodeSDK } from '@opentelemetry/sdk-node'
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
-import { registerTelemetry } from 'ai'
+import { registerTelemetry, generateText } from 'ai'
 import { OpenTelemetry } from '@ai-sdk/otel'
 
 const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
