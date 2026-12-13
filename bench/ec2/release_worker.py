@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import tarfile
+import traceback
 
 from release_plan import (BASE, PROFILES, check_fair, check_spur, fair_files, filename, gate,
                           jobs, read, require, sha, verify)
@@ -197,9 +198,21 @@ def worker(w):
                 fair(w, plan, bins, p, on)
         before("OTLP pools and truth")
         hashes = pools(w, dry)
+        # One wrong step makes the whole run invalid, but the steps after it still run: one night then shows every
+        # problem, not only the first (the first run on EC2 stopped after 33 of 300 minutes).
+        wrong = []
         for job in jobs(plan, w / "out"):
             before(filename(job))
-            spur(w, plan, job)
+            try:
+                spur(w, plan, job)
+            except Exception:
+                wrong.append(filename(job))
+                print("WRONG", wrong[-1], traceback.format_exc()[-2000:], flush=True)
+                if len(wrong) > 4:
+                    break
+        if wrong:
+            phase = ("WRONG " + " ".join(n.split("/", 1)[1].removesuffix(".json") for n in wrong))[:128]
+            raise ValueError(f"{len(wrong)} wrong steps")
         before("verify")
         out = w / "out"
         files = {str(p.relative_to(out)): sha(p) for p in out.rglob("*") if p.is_file()}
