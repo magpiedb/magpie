@@ -83,7 +83,6 @@ mod time;
 // more (C2); the end of a text with no word in it stays in the recipe, up to 256 bytes (`internals::words_end`).
 pub(crate) use magpiedb::internals::CUT_FROM as INLINE_UNDER;
 pub use magpiedb::internals::MIN_POSITIONS as MIN_WORDS;
-use magpiedb::internals::Places;
 pub use magpiedb::internals::Tok;
 const HOUR_MS: i64 = 3_600_000;
 /// Both indexes commit after this much text, and the commits of this much text are merged into one segment.
@@ -491,6 +490,39 @@ pub fn read(file: &str, full: bool, mut f: impl FnMut(Row)) {
 
 // ---------- the cutter (design 2.1) ----------
 
+/// The words of a text and the places where a cut changes no word.
+struct Places<'a> {
+    text: &'a str,
+    toks: &'a [Tok],
+    /// The positions of the text: the position of its last word, plus 1.
+    positions: u32,
+}
+
+impl<'a> Places<'a> {
+    /// `toks`: the words of `text` (`Cutter::words`).
+    fn new(text: &'a str, toks: &'a [Tok]) -> Places<'a> {
+        Places { text, toks, positions: toks.last().map_or(0, |t| t.pos + 1) }
+    }
+    /// The position of the first word that starts at or after byte `p`.
+    fn pos_at(&self, p: usize) -> u32 {
+        self.toks.get(self.first_from(p)).map_or(self.positions, |t| t.pos)
+    }
+    /// The first word that starts at or after byte `p`: its place in `toks`.
+    fn first_from(&self, p: usize) -> usize {
+        self.toks.partition_point(|t| (t.from as usize) < p)
+    }
+    /// `p` is strictly inside a word: the end of that word. The words are in the order of their starts, and their
+    /// ends never go back (the pairs of Thai or Korean overlap; an escape variant ends where its word ends).
+    fn inside(&self, p: usize) -> Option<usize> {
+        self.toks.get(self.toks.partition_point(|t| t.to as usize <= p)).filter(|t| (t.from as usize) < p).map(|t| t.to as usize)
+    }
+    /// A cut at `p` changes no word and no position: between two characters, inside no word, and not right after a
+    /// backslash (the tokenizer counts the backslashes before a word, for JSON escapes).
+    fn safe(&self, p: usize) -> bool {
+        p == 0 || p == self.text.len() || (self.text.is_char_boundary(p) && self.inside(p).is_none() && self.text.as_bytes()[p - 1] != b'\\')
+    }
+}
+
 /// The store's cutter (`internals::Cutter`: rules 1, 3 and 4), and what the store does not have yet: rule 2 (a
 /// piece that ended an earlier text of the trace starts here), the table of the trace, R, and the seams.
 pub struct Cutter {
@@ -616,6 +648,7 @@ impl Cutter {
     pub fn cut(&mut self, table: &mut TraceTable, hour: i64, text: &str, toks: &[Tok], repeat: Option<f64>) -> CutText {
         let b = text.as_bytes();
         let pl = Places::new(text, toks);
+        self.rules.read(text);
         // 1. The end with no word in it.
         let mut out = CutText { end: internals::words_end(b.len(), toks), ..Default::default() };
         let end = out.end;
@@ -646,7 +679,7 @@ impl Cutter {
                 Some((len, hash)) => (s + len, hash),
                 // 3. and 4. Cut by content, at a safe place.
                 None => {
-                    let e = self.rules.piece_end(&pl, s, end);
+                    let e = self.rules.piece_end(text, s, end);
                     (e, hash128(&b[s..e]))
                 }
             };

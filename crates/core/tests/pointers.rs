@@ -9,7 +9,10 @@ use magpiedb::*;
 #[path = "shared/invariants.rs"]
 mod invariants;
 
+/// A new folder. And every store that this thread opens cuts every long text, also one that nothing repeats: these tests
+/// are about what comes after the cut (which texts are cut: `src/seen.rs`, `tests/repeated.rs`).
 fn dir(tag: &str) -> std::path::PathBuf {
+    testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-pointers-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
@@ -698,6 +701,7 @@ fn batch_calls(two: bool) -> (Vec<Span>, Vec<Span>) {
 #[test]
 fn a_batch_with_a_pointer_another_trace_and_an_owner_update_child() -> Result<()> {
     let Ok(dir) = std::env::var("MAGPIE_POINTERS_CHILD_DIR") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let durability = if std::env::var("MAGPIE_POINTERS_CHILD_DURABILITY").as_deref() == Ok("disk") { Durability::Disk } else { Durability::Os };
     let (first, batch) = batch_calls(std::env::var_os("MAGPIE_POINTERS_CHILD_TWO").is_some());
     let st = Store::open(&dir, Options { pieces: true, durability, ..manual() })?;

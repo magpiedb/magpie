@@ -55,6 +55,9 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 fn dir(tag: &str) -> std::path::PathBuf {
+    // Every store of this thread cuts every long text, also one that nothing repeats (`src/seen.rs`): these tests are
+    // about what comes after the cut.
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-alloc-gate5-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d

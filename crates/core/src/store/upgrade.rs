@@ -397,7 +397,7 @@ impl Workers {
     /// `alone`: nothing else works meanwhile (the walk of `verify`).
     fn of(opts: &Options, source: &Source, alone: bool) -> Workers {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let many = source.next_piece == 0 && crate::bulk::limits(opts, cores).is_some();
+        let many = source.next_piece == 0 && crate::bulk::limits(opts, cores, 0).is_some();
         let threads = match testing::UPGRADE_WORKERS.load(Relaxed) {
             0 if !many => 1,
             0 if alone => cores.clamp(1, 16),

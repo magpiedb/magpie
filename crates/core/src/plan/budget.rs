@@ -21,12 +21,10 @@
 //! pending facts, the caller's prepared spans and their cut texts, the documents and Tantivy's indexing.
 
 use std::collections::hash_map::RandomState;
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 
-use tantivy::tokenizer::{TextAnalyzer, TokenStream};
-
-use crate::piece_memory::{self as pm, Account, BMap, BString, BTable, BVec, Lease, Phase, Refused, Why};
+use crate::piece_memory::{self as pm, Account, BMap, BString, BTable, BVec, Lease, Numbers, Phase, Refused, Why};
 use crate::tokenizer;
 
 /// W: what the pieces of one writer may hold at once (design 2.1: a proposed starting value, not a measured safe
@@ -39,12 +37,10 @@ pub(crate) const WORD_BYTES: usize = 16 << 20;
 pub(crate) const RELOAD_BYTES: usize = crate::load::LOAD_BYTES as usize;
 const _: () = assert!(WORD_BYTES + RELOAD_BYTES < WRITER_BYTES);
 
-/// What the analyzer of the word cache holds and makes for one piece, besides the buffers of its words (its boxes, a
-/// box for each token stream, the allocator's rounding).
+/// The buffers for the words that are not ASCII (`tokenizer::each_word`), besides their bytes (the allocator's rounding).
 const TOOL_BASE: usize = 4096;
-/// The buffers of the words of the analyzer (the token's text, the lower-case buffer it swaps with) hold at most a
-/// word each, folded (at most 1.5 times its bytes), in a `String` that grows by doubling: at most 6 times the bytes
-/// of the largest piece it tokenized, charged before.
+/// These two buffers hold at most a word each, folded (at most 1.5 times its bytes), in a `String` that grows by
+/// doubling: at most 6 times the bytes of the largest piece, charged before.
 const TOOL_PER_BYTE: usize = 6;
 
 /// The positions on each side of a seam that its stitch holds (D89).
@@ -198,15 +194,23 @@ pub(crate) struct BatchWords {
     /// For each id: the stamp of the last text or piece that met it.
     mark: BVec<u64>,
     stamp: u64,
-    pieces: BMap<u64, PieceWords>,
+    pieces: BMap<u64, PieceWords, Numbers>,
     /// The bytes of the boxes of every record in `pieces`.
     boxes: Lease,
-    /// The scratch of the piece in work.
+    /// The scratch of the piece in work (`words` also: of the text in work, `chosen`).
     words: BVec<u32>,
     edges: BVec<(u32, u32)>,
-    /// Made when first needed, under `tool`; dropped by `empty`.
-    analyzer: Option<TextAnalyzer>,
+    /// The buffers of `tokenizer::each_word`, under `tool`; let go by `empty`.
+    buffers: [String; 2],
     tool: Lease,
+}
+
+/// The hash of a word. (`hash_one` writes the length of the bytes first: a second write for each word. One write is enough
+/// here: SipHash has the length of all bytes in its last block.)
+fn hash(hasher: &RandomState, word: &[u8]) -> u64 {
+    let mut h = hasher.build_hasher();
+    h.write(word);
+    h.finish()
 }
 
 impl BatchWords {
@@ -223,7 +227,7 @@ impl BatchWords {
             boxes: a.empty(),
             words: BVec::new(&a),
             edges: BVec::new(&a),
-            analyzer: None,
+            buffers: Default::default(),
             tool: a.empty(),
             budget,
         }
@@ -248,7 +252,7 @@ impl BatchWords {
         self.arena.free();
         self.words.free();
         self.edges.free();
-        self.analyzer = None;
+        self.buffers = Default::default();
         self.tool.shrink(self.tool.bytes());
     }
 
@@ -269,10 +273,36 @@ impl BatchWords {
         self.stamp
     }
 
-    /// Marks `id` with `stamp`; true when it had another mark.
-    pub(super) fn mark(&mut self, id: u32, stamp: u64) -> bool {
-        let m = &mut self.mark.as_mut_slice()[id as usize];
-        std::mem::replace(m, stamp) != stamp
+    /// The words of the pieces `pointed` that no piece in `own` has, each once, in the order they first come (each piece
+    /// was made by `piece`): `chosen` has them, until the next call of `piece` or `choose`. The room of the list is
+    /// charged before it grows. Gives how many they are, and their bytes.
+    pub(super) fn choose(&mut self, own: impl Iterator<Item = u64>, pointed: impl Iterator<Item = u64>) -> Result<(usize, usize), Refused> {
+        let stamp = self.next_stamp();
+        let BatchWords { at, mark, pieces, words, .. } = self;
+        let mark = mark.as_mut_slice();
+        for number in own {
+            for &id in pieces[&number].words.iter() {
+                mark[id as usize] = stamp;
+            }
+        }
+        words.clear();
+        let mut bytes = 0;
+        for number in pointed {
+            let of = &pieces[&number].words;
+            words.room(of.len(), Why::Words)?;
+            for &id in of.iter() {
+                if std::mem::replace(&mut mark[id as usize], stamp) != stamp {
+                    words.push(id);
+                    bytes += at[id as usize].1 as usize;
+                }
+            }
+        }
+        Ok((words.len(), bytes))
+    }
+
+    /// The words of the last `choose`.
+    pub(super) fn chosen(&self) -> impl Iterator<Item = &str> {
+        self.words.iter().map(|id| self.word(*id))
     }
 
     /// The words of piece `number`, which is `bytes` with `positions` positions: in the cache already, or made now,
@@ -290,16 +320,12 @@ impl BatchWords {
         self.stamp += 1;
         self.words.clear();
         self.edges.clear();
-        let BatchWords { arena, at, find, hasher, mark, stamp, words, edges, analyzer, .. } = self;
-        let analyzer = analyzer.get_or_insert_with(tokenizer::analyzer);
-        let mut s = analyzer.token_stream(bytes);
-        while s.advance() {
-            let t = s.token();
-            let text = t.text.as_str();
-            let h = hasher.hash_one(text);
+        let BatchWords { arena, at, find, hasher, mark, stamp, words, edges, buffers, .. } = self;
+        tokenizer::each_word(bytes, buffers, |position, text| {
+            let h = hash(hasher, text);
             let word = |arena: &BString, at: &BVec<(u32, u32)>, id: u32| {
                 let (from, len) = at[id as usize];
-                &arena[from as usize..(from + len) as usize] == text
+                &arena.as_bytes()[from as usize..(from + len) as usize] == text
             };
             let id = match find.find(h, |&id| word(arena, at, id)) {
                 Some(&id) => id,
@@ -313,9 +339,9 @@ impl BatchWords {
                     mark.room(1, Why::Words)?;
                     find.room(1, Why::Words, |&x| {
                         let (f, l) = at[x as usize];
-                        hasher.hash_one(&arena[f as usize..(f + l) as usize])
+                        hash(hasher, &arena.as_bytes()[f as usize..(f + l) as usize])
                     })?;
-                    arena.push_str(text);
+                    arena.push_str(std::str::from_utf8(text).expect("a word is UTF-8"));
                     at.push((from, text.len() as u32));
                     mark.push(0);
                     find.insert(h, id);
@@ -328,13 +354,13 @@ impl BatchWords {
                 words.room(1, Why::Words)?;
                 words.push(id);
             }
-            let pos = t.position as u32;
+            let pos = position as u32;
             if pos < STITCH || pos + STITCH >= positions {
                 edges.room(1, Why::Words)?;
                 edges.push((pos, id));
             }
-        }
-        drop(s);
+            Ok(())
+        })?;
         self.boxes.grow(pm::vec_bytes::<u32>(self.words.len()) + pm::vec_bytes::<(u32, u32)>(self.edges.len()), Why::Words)?;
         let record = PieceWords { words: self.words.as_slice().into(), edges: self.edges.as_slice().into() };
         self.pieces.insert(number, record, Why::Words).expect("room was made");

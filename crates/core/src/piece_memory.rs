@@ -701,6 +701,40 @@ impl std::ops::Deref for BString {
     }
 }
 
+/// The hash of a key that needs no keyed hash: a number that this store gives out itself (a piece number, an hour), or a
+/// number that is a keyed hash already (`cut::PieceId`, a key of `cut::Starts`). No client chooses it, so nobody can
+/// make many keys fall together. (std's keyed SipHash for a number took more work than the look into the map.)
+#[derive(Clone, Copy, Default)]
+pub struct NumberHasher(u64);
+
+pub type Numbers = std::hash::BuildHasherDefault<NumberHasher>;
+
+impl std::hash::Hasher for NumberHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(*b as u64);
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(n as u64);
+    }
+    /// The map takes its place from the low bits and a mark from the top 7: the product moves every bit of the number
+    /// up, the shift brings the top ones down again.
+    fn write_u64(&mut self, n: u64) {
+        let x = (self.0 ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = x ^ (x >> 32);
+    }
+    fn write_i64(&mut self, n: i64) {
+        self.write_u64(n as u64);
+    }
+    fn write_u128(&mut self, n: u128) {
+        self.write_u64(n as u64 ^ (n >> 64) as u64);
+    }
+}
+
 /// A `HashMap` that pays for itself. Reads through `Deref`. A new key needs room (`room`, or `insert` grows it, which
 /// can be refused). Removals leave tombstones, and the room (`HashMap::capacity` minus `len`: hashbrown counts its
 /// growth left, which tombstones use up) says when a new key would make the map grow; then it is made again,

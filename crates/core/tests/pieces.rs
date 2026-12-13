@@ -16,7 +16,10 @@ use tantivy::collector::Count;
 use tantivy::schema::{IndexRecordOption, Value as _};
 use tantivy::{postings::Postings as _, DocSet as _, TantivyDocument, Term};
 
+/// A new folder. And every store that this thread opens cuts every long text, also one that nothing repeats: these tests
+/// are about what comes after the cut (which texts are cut: `src/seen.rs`, `tests/repeated.rs`).
 fn dir(tag: &str) -> std::path::PathBuf {
+    testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-pieces-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
@@ -326,6 +329,7 @@ fn durability_of(place: &str) -> Durability {
 fn next_piece_survives_a_crash_child() -> Result<()> {
     let Ok(dir) = std::env::var("MAGPIE_PIECES_CHILD_DIR") else { return Ok(()) };
     let place = std::env::var("MAGPIE_PIECES_CHILD_WHERE").unwrap_or_default();
+    testing::CUT_ALL.set(true); // as `dir`
     let st = Store::open(&dir, Options { commit_interval: None, durability: durability_of(&place), pieces: true, ..Default::default() })?;
     st.write(few("t", 0, 5))?;
     st.commit()?; // the numbers of 5 spans

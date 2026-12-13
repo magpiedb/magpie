@@ -13,7 +13,8 @@ use tantivy::schema::{
 };
 use tantivy::TantivyDocument;
 
-use crate::cut::{self, Cutter};
+use crate::cut;
+use crate::seen::Marks;
 use crate::plan::{CutText, Planned};
 use crate::prices::Prices;
 use crate::{tokenizer, Error, Result};
@@ -114,11 +115,11 @@ pub struct Span {
     pub cost_computed: bool,
 }
 
-fn is_zero(n: &u64) -> bool {
+pub(crate) fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-fn is_false(b: &bool) -> bool {
+pub(crate) fn is_false(b: &bool) -> bool {
     !*b
 }
 
@@ -331,13 +332,14 @@ fn json_to_owned(v: serde_json::Value) -> OwnedValue {
     }
 }
 
+/// The length of a text or the bytes of a number, and the entry of the value (a little more than them).
+const VALUE: usize = 16;
+
 /// The bytes that the document of a span needs (a little more than them): it is made with this capacity. A document that
 /// grows while its values come in is copied two or three times, and then holds up to two times its size: with the
 /// documents of a bulk load in memory (bulk.rs), that is the memory of the load. `texts`: of the input and the output
 /// that go into it.
 fn doc_bytes(s: &Span, texts: usize, events: Option<&str>) -> usize {
-    /// The length of a text, the entry of a value.
-    const VALUE: usize = 16;
     fn json(v: &serde_json::Value) -> usize {
         VALUE + match v {
             serde_json::Value::String(s) => s.len(),
@@ -942,11 +944,10 @@ impl Fields {
     /// and the texts that it plans (the pointer writer, docs/DESIGN-PIECES.md 3.2, 3.5). `s` must be normalized
     /// (`Span::normalize`).
     ///
-    /// `cut` (a store with `Options::pieces`): a text of `cut::CUT_FROM` bytes or more is cut into pieces here, on
-    /// the caller's thread, with the identity of each piece (its hour is the hour of the span), and is NOT put into
-    /// the document: it comes back as a `CutText`, and the writer thread puts it in (`put_texts`), planned with the
-    /// table of its trace and hour, or whole. None: every text is one value.
-    pub fn to_doc(&self, s: Span, cut: Option<(&mut Cutter, &crate::cut::PieceHasher)>) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
+    /// `cut` (a store with `Options::pieces`): how its input and its output are cut (`Seen::cut`, on the caller's
+    /// thread too). Such a text is NOT put into the document: it comes back as a `CutText`, and the writer thread puts
+    /// it in (`put_texts`), planned with the table of its trace and hour, or whole. None: the text is one value.
+    pub fn to_doc(&self, s: Span, cut: [Option<Marks>; 2]) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
         s.rules()?; // not `validate`: this is also the way of a record that is applied again (`check_depth`)
         self.to_doc_as_it_is(s, cut)
     }
@@ -954,19 +955,18 @@ impl Fields {
     /// `to_doc` with no question to `Span::rules`. ONLY for a span that comes out of a store (`Store::replay`, the
     /// rebuild of an upgrade in place, docs/DESIGN-UPGRADE.md B6): the build that wrote it accepted it, and it is
     /// carried as it is, also when the rules of this build would refuse it.
-    pub(crate) fn to_doc_as_it_is(&self, s: Span, mut cut: Option<(&mut Cutter, &crate::cut::PieceHasher)>) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
+    pub(crate) fn to_doc_as_it_is(&self, s: Span, cut: [Option<Marks>; 2]) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
         let events = match &s.events {
             Some(e @ serde_json::Value::Array(_)) => Some(e.to_string()),
             _ => None,
         };
-        let cuts_text = |t: &str| cut.is_some() && t.len() >= cut::CUT_FROM;
-        let mut d = TantivyDocument::with_capacity(doc_bytes(&s, [&s.input, &s.output].iter().filter(|t| !cuts_text(t)).map(|t| t.len()).sum(), events.as_deref()));
+        let texts = [&s.input, &s.output].iter().zip(&cut).filter(|(_, c)| c.is_none()).map(|(t, _)| t.len()).sum();
+        let mut d = TantivyDocument::with_capacity(doc_bytes(&s, texts, events.as_deref()));
         d.add_u64(self.doc_type, DOC_SPAN);
         d.add_bool(self.has_error, s.has_error());
         if let Some(c) = s.cost_nanos() {
             d.add_u64(self.cost_nanos, c);
         }
-        let hour = s.started_at.div_euclid(crate::rollup::HOUR_MS);
         d.add_text(self.trace_id, s.trace_id);
         d.add_text(self.span_id, s.span_id);
         d.add_bool(self.is_root, s.parent_span_id.is_none());
@@ -1025,25 +1025,10 @@ impl Fields {
         // A text that is empty has no value: an empty value is a gap between two runs of pieces
         // (`tokenizer::field_analyzer`), 64 positions long. `has_input` and `has_output` say what the span has.
         let mut cuts: [Option<Box<CutText>>; 2] = [None, None];
-        for (i, (has, field, text)) in [(self.has_input, self.input, s.input), (self.has_output, self.output, s.output)].into_iter().enumerate() {
+        for (i, ((has, field, text), marks)) in [(self.has_input, self.input, s.input), (self.has_output, self.output, s.output)].into_iter().zip(cut).enumerate() {
             d.add_bool(has, !text.is_empty());
-            // (A word place is 32 bits in the cutter: a text of 4 GB or more is not cut.)
-            match cut.as_mut().filter(|_| text.len() >= cut::CUT_FROM && text.len() < u32::MAX as usize) {
-                Some((cutter, hasher)) => {
-                    let c = cutter.cut(&text);
-                    let mut from = 0;
-                    let ids: Vec<_> = c
-                        .pieces
-                        .iter()
-                        .map(|&(to, _)| {
-                            let id = hasher.piece(hour, &text.as_bytes()[from..to]);
-                            from = to;
-                            id
-                        })
-                        .collect();
-                    let hash = hasher.text(&ids, &text.as_bytes()[c.end..]);
-                    cuts[i] = Some(Box::new(CutText { text, pieces: c.pieces, end: c.end, ids, hash }));
-                }
+            match marks {
+                Some(Marks { pieces, end, ids, hash, .. }) => cuts[i] = Some(Box::new(CutText { text, pieces, end, ids, hash })),
                 None if !text.is_empty() => d.add_text(field, text),
                 None => {}
             }
@@ -1062,12 +1047,42 @@ impl Fields {
         Ok((d, cuts))
     }
 
+    /// The room of the document that `put_texts` makes of these, and of the number of the trace, which the writer thread
+    /// adds: its bytes and its values. Asked BEFORE the document is made (`Bulk::room`), so it is an upper bound: the
+    /// document is made with this room and never grows (`the_room_of_a_planned_document_is_enough`).
+    pub(crate) fn texts_room(&self, d: &TantivyDocument, texts: &[Option<(&str, Option<&Planned>)>; 2]) -> (usize, usize) {
+        let (mut bytes, mut values) = (d.held_bytes(), d.len() + 1);
+        bytes += VALUE;
+        let mut put = |n: usize, b: usize| (values, bytes) = (values + n, bytes + b);
+        for (text, plan) in texts.iter().flatten() {
+            let Some(p) = plan else {
+                put(1, VALUE + text.len());
+                continue;
+            };
+            // The own pieces and their gaps, the end bytes.
+            put(p.values.len() + 1, (p.values.len() + 1) * VALUE + p.values.iter().flatten().map(|(a, b)| b - a).sum::<usize>() + (text.len() - p.end));
+            // The numbers: the own run, the ends, the recipe, the pointer pieces. A run of the recipe is one value.
+            let runs = p.recipe.as_ref().map_or(0, |r| 1 + r.len() / 256 + r.windows(2).filter(|w| w[1] != w[0] + 1).count());
+            let numbers = p.own.1 as usize / 256 + 1 + p.o.len() + runs + p.pointers.len();
+            put(numbers, numbers * size_of::<u64>());
+            for t in [&p.words, &p.preview].into_iter().flatten() {
+                put(1, VALUE + t.len());
+            }
+            if let Some(x) = &p.stitches {
+                put(1, VALUE + x.packed_bytes());
+            }
+        }
+        (bytes, values)
+    }
+
     /// The document of `to_doc` with the texts that it left out (`CutText`), on the writer thread: each in the place
     /// where `to_doc` puts a text (right after `has_input` / `has_output`), whole (one value, as a store with no
     /// pieces writes it) or as its plan has it (the own pieces with their gaps, the end bytes), and the fields of
-    /// pieces after every other value (`p`, `o`, `r`, `r_piece`, W, the stitches, the stored preview).
-    pub(crate) fn put_texts(&self, d: TantivyDocument, texts: [Option<(&str, Option<&Planned>)>; 2]) -> TantivyDocument {
-        let mut out = TantivyDocument::default();
+    /// pieces after every other value (`p`, `o`, `r`, `r_piece`, W, the stitches, the stored preview). `room`: what
+    /// `texts_room` says of them.
+    pub(crate) fn put_texts(&self, d: TantivyDocument, texts: [Option<(&str, Option<&Planned>)>; 2], room: (usize, usize)) -> TantivyDocument {
+        let mut out = TantivyDocument::with_room(room.0, room.1);
+        let made_with = out.held_bytes();
         let fields = [self.input, self.output];
         let put = |out: &mut TantivyDocument, which: usize| match texts[which] {
             None => {}
@@ -1124,6 +1139,9 @@ impl Fields {
             if let Some((_, Some(Planned { preview: Some(pv), .. }))) = t {
                 out.add_text(self.pv[which], pv);
             }
+        }
+        if out.held_bytes() != made_with {
+            crate::store::testing::DOCUMENTS_GREW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         out
     }
@@ -1250,7 +1268,7 @@ mod tests {
             let mut span = Span::new("t", "s", "k", 1);
             (span.attributes, span.events) = (Some(objects(levels)), Some(lists(levels)));
             assert_eq!(span.check_depth().is_ok(), levels <= 64);
-            let (d, _) = fields.to_doc(span.clone(), None).unwrap();
+            let (d, _) = fields.to_doc(span.clone(), [None, None]).unwrap();
             match fields.from_doc(&d) {
                 Ok(back) => assert!(read && back == span, "{levels} levels: the span is not the span that was stored"),
                 Err(e) => assert!(!read && e.to_string().contains(r#"the stored events of span "s" of trace "t" cannot be read (recursion limit exceeded"#), "{levels} levels: {e}"),
@@ -1271,7 +1289,7 @@ mod tests {
         let fields = Fields::new(&schema()).unwrap();
         let mut span = Span::new("t", "s", "tool_call", 1);
         span.output = "one value".into();
-        let (d, cuts) = fields.to_doc(span.clone(), None).unwrap();
+        let (d, cuts) = fields.to_doc(span.clone(), [None, None]).unwrap();
         assert_eq!((d.get_all(fields.input).count(), d.get_all(fields.output).count(), cuts.iter().all(Option::is_none)), (0, 1, true));
         let flag = |f: Field| d.get_first(f).and_then(|v| v.as_bool());
         assert_eq!((flag(fields.has_input), flag(fields.has_output)), (Some(false), Some(true)));
@@ -1307,24 +1325,95 @@ mod tests {
     #[test]
     fn a_long_text_is_cut_and_put_back_in_its_place() {
         let fields = Fields::new(&schema()).unwrap();
-        let (mut cutter, hasher) = (Cutter::new(cut::TARGET), crate::cut::PieceHasher::default());
+        crate::store::testing::CUT_ALL.set(true);
+        let seen = crate::seen::Seen::default();
+        crate::store::testing::CUT_ALL.set(false);
         let long: String = (0..2000).map(|i| format!("word{} ", i * 7 % 311)).collect();
         let mut span = Span::new("t", "s", "tool_call", 3 * 3_600_000 + 5);
         (span.input, span.output, span.attributes, span.events) = (format!("{long} ...\n\n"), "short".into(), Some(serde_json::json!({"a": 1})), Some(serde_json::json!([{"name": "e"}])));
-        let (d, cuts) = fields.to_doc(span.clone(), Some((&mut cutter, &hasher))).unwrap();
+        let (d, cuts) = fields.to_doc(span.clone(), seen.cut(std::slice::from_ref(&span)).remove(0)).unwrap();
         let c = cuts[0].as_ref().expect("the long input is cut");
         assert!(cuts[1].is_none() && c.text == span.input && c.pieces.len() > 5 && c.end == long.len() - 1, "{} pieces", c.pieces.len());
         let mut from = 0;
         for (i, (end, _)) in c.pieces.iter().enumerate() {
-            assert_eq!(c.ids[i], hasher.piece(3, &span.input.as_bytes()[from..*end]), "the identity of piece {i}, in the hour of the span");
+            assert_eq!(c.ids[i], seen.hasher.piece(3, &span.input.as_bytes()[from..*end]), "the identity of piece {i}, in the hour of the span");
             from = *end;
         }
         assert_eq!((d.get_all(fields.input).count(), d.get_all(fields.output).count()), (0, 1));
-        let whole = fields.put_texts(d, [Some((c.text.as_str(), None)), None]);
-        let (plain, _) = fields.to_doc(span.clone(), None).unwrap();
+        let texts = [Some((c.text.as_str(), None)), None];
+        let room = fields.texts_room(&d, &texts);
+        let whole = fields.put_texts(d, texts, room);
+        let (plain, _) = fields.to_doc(span.clone(), [None, None]).unwrap();
         let values = |d: &TantivyDocument| d.field_values().map(|(f, v)| (f, format!("{:?}", OwnedValue::from(v)))).collect::<Vec<_>>();
         assert_eq!(values(&whole), values(&plain));
         assert_eq!(fields.from_doc(&whole).unwrap(), span);
+    }
+
+    /// The room that the writer thread asks for BEFORE it makes the document of a planned text is never too small: the
+    /// document is made with it and does not grow, not even for the number of the trace. And it is not far too large:
+    /// a load holds that much (`Bulk::room`). Plans of every shape: many pointers in runs of every length, gaps, words,
+    /// stitches with every kind of text, stored previews, end bytes, one text or two.
+    #[test]
+    fn the_room_of_a_planned_document_is_enough() {
+        let fields = Fields::new(&schema()).unwrap();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut r = move |n: u64| {
+            x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            (x >> 33) % n
+        };
+        let grew = || crate::store::testing::DOCUMENTS_GREW.load(std::sync::atomic::Ordering::Relaxed);
+        let before = grew();
+        let (mut most, mut stitched) = (0f64, 0);
+        for case in 0..2000 {
+            let mut span = Span::new("trace", "span", "tool_call", 5);
+            span.attributes = (r(2) == 0).then(|| serde_json::json!({"a": [1, {"b": "c"}], "n": 1.5}));
+            let (d, _) = fields.to_doc(span, [None, None]).unwrap();
+            let text: String = (0..1 + r(3000)).map(|i| ["wörd ", "a", " ", "\n"][(i * 7 % 4) as usize]).collect();
+            let plan = |r: &mut dyn FnMut(u64) -> u64| {
+                let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).filter(|_| r(40) == 0).chain([text.len()]).collect();
+                let mut p = Planned { end: *ends.last().unwrap() - r(2) as usize * (text.len() > 2 && text.is_char_boundary(text.len() - 1)) as usize, ..Default::default() };
+                let mut from = 0;
+                for to in ends.iter().map(|e| *e.min(&p.end)) {
+                    p.values.push((r(4) != 0).then_some((from, to)));
+                    from = to;
+                }
+                p.own = (r(1 << 40), p.values.iter().flatten().count() as u32 + r(2) as u32 * r(2000) as u32);
+                p.o = (0..p.own.1 as u64).collect();
+                if r(3) != 0 {
+                    let (mut recipe, mut n) = (Vec::new(), r(1 << 40));
+                    for _ in 0..1 + r(50) {
+                        let run = 1 + r(700) * r(2);
+                        recipe.extend(n..n + run);
+                        n = if r(2) == 0 { n + run + 1 + r(9) } else { r(1 << 40) };
+                    }
+                    p.pointers = recipe.iter().copied().filter(|_| r(3) != 0).collect();
+                    p.recipe = Some(recipe);
+                }
+                p.words = (r(2) == 0).then(|| text.repeat(1 + r(3) as usize));
+                p.preview = (r(3) == 0).then(|| text.chars().take(200).collect());
+                p.stitches = (r(2) == 0).then(|| {
+                    let word = ["w", "wörd", "日本", "\"\\\"", "\u{2}\u{1f}", "0123456789"];
+                    let tokens = (0..r(60)).map(|_| tantivy::tokenizer::Token { offset_from: 0, offset_to: 0, position: r(u32::MAX as u64) as usize, text: word[r(6) as usize].repeat(1 + r(5) as usize), position_length: 1 }).collect();
+                    tantivy::tokenizer::PreTokenizedString { text: String::new(), tokens }
+                });
+                p
+            };
+            let (a, b) = (plan(&mut r), plan(&mut r));
+            stitched += usize::from(a.stitches.is_some());
+            let texts = [(r(5) != 0).then_some((text.as_str(), (r(6) != 0).then_some(&a))), (r(2) == 0).then_some((text.as_str(), (r(6) != 0).then_some(&b)))];
+            let room = fields.texts_room(&d, &texts);
+            let mut doc = fields.put_texts(d, texts, room);
+            assert_eq!(grew(), before, "case {case}: the document grew over its room {room:?}");
+            let held = doc.held_bytes();
+            doc.add_u64(fields.trace_num, u64::MAX);
+            assert_eq!(doc.held_bytes(), held, "case {case}: the number of the trace did not fit");
+            // What the document needs, with no room left over.
+            doc.shrink_to_fit();
+            if doc.held_bytes() > 20_000 {
+                most = most.max(held as f64 / doc.held_bytes() as f64);
+            }
+        }
+        assert!(stitched > 500 && most < 1.5, "{stitched} {most}");
     }
 
     /// The fields of pieces are the last 15 of the schema, with the options of the design (2.1): no fieldnorms,

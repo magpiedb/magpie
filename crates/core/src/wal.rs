@@ -845,7 +845,7 @@ impl Wal {
                         buf.push(b",");
                     }
                     let (at, mark) = (buf.len(), buf.mark());
-                    serde_json::to_writer(&mut buf, span).map_err(std::io::Error::other)?;
+                    crate::json::write_span(&mut buf, span).map_err(std::io::Error::other)?;
                     if refs {
                         // The bytes of a span are hashed two times (here, and in the checksum of the record).
                         // `crc32fast::Hasher::combine` makes the second from the first: measured and NOT built

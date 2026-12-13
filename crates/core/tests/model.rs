@@ -1438,6 +1438,8 @@ struct Gen {
     /// The trace of the span whose texts are being made, and the long texts made before for each trace.
     trace_now: Option<usize>,
     own_longs: Vec<Vec<String>>,
+    /// `model_seen`: long texts, and the history of their own trace again, more often. Only a text that repeats is cut there.
+    often: bool,
 }
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
@@ -1491,7 +1493,7 @@ impl Gen {
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
         let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5), r4: Rng::new(seed ^ 0x9013), r5: Rng::new(seed ^ 0x6A7E4), r6: Rng::new(seed ^ 0xC4A7), chats: Vec::new(), trace_now: None, own_longs: vec![Vec::new(); n_traces] }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5), r4: Rng::new(seed ^ 0x9013), r5: Rng::new(seed ^ 0x6A7E4), r6: Rng::new(seed ^ 0xC4A7), chats: Vec::new(), trace_now: None, own_longs: vec![Vec::new(); n_traces], often: MODEL_SEEN.contains(&seed) }
     }
 
     /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
@@ -1505,7 +1507,7 @@ impl Gen {
         let mut s = if history { self.r.pick(&self.longs).clone() } else { String::new() };
         // A history of its own trace (an agent sends it again): pointers. The loop below adds the same number of
         // bytes after any start, so `r` is asked the same.
-        let own = self.trace_now.map(|ti| &self.own_longs[ti]).filter(|o| !o.is_empty() && self.r4.chance(45));
+        let own = self.trace_now.map(|ti| &self.own_longs[ti]).filter(|o| !o.is_empty() && self.r4.chance(if self.often { 85 } else { 45 }));
         if let Some(own) = own {
             s = self.r4.pick(own).clone();
             CUTS[18].fetch_add(1, Ordering::Relaxed);
@@ -1724,7 +1726,7 @@ impl Gen {
     /// length, one or two more), or much longer. At the cut, most characters have 2, 3 or 4 bytes: a cut at a byte
     /// count, or in the middle of a character, gives another text.
     fn long_text(&mut self) -> String {
-        if self.cfg.cut && self.r.chance(50) {
+        if self.cfg.cut && self.r.chance(if self.often { 80 } else { 50 }) {
             return self.cut_text();
         }
         let chars = KEPT_PREVIEW_CHARS - 1 + *self.r.pick(&[0usize, 1, 2, 3, 60, 400]);
@@ -1743,7 +1745,7 @@ impl Gen {
     }
 
     fn text(&mut self) -> String {
-        if self.cfg.cut && self.r.chance(35) {
+        if self.cfg.cut && self.r.chance(if self.often { 65 } else { 35 }) {
             return self.cut_text();
         }
         if self.r.chance(10) {
@@ -4067,8 +4069,13 @@ fn crash_copy(src: &Path, dst: &Path) {
         let before = metas();
         for sub in ["", "wal", "traces"] {
             let Ok(entries) = std::fs::read_dir(magpiedb::testing::live(&src).join(sub)) else { continue };
-            for e in entries.flatten() {
-                let p = e.path();
+            // The newest log file first. A commit that is done can still delete the log files that it covers, the
+            // oldest first: a copy in this order holds the end of the log with no hole, as the disk does at every
+            // moment. In the order of the folder it could hold a file and not the next one, which no crash leaves
+            // (2026-12-13: seed 7007 of `model_rebuild` on a busy machine).
+            let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            files.sort_by(|a, b| b.cmp(a));
+            for p in files {
                 let name = p.file_name().unwrap().to_string_lossy().to_string();
                 if !p.is_file() || name.contains("lock") || name.ends_with(".tmp") || name == "meta.json" {
                     continue;
@@ -4466,8 +4473,8 @@ fn two_builds(ctx: &str, seed: u64, what: &str, dir: &Path, opts: &Options, stat
 /// The groups of a bulk load (bulk.rs, ANU-131) for the stores of this seed, in every second case: from the first
 /// span of a commit on, or after some text, with one span per group, a few, or many; one worker of a few sleeps, so that
 /// groups are ready out of order; a small heap, so that a group has several segments. A load commits by itself only in a
-/// store that does so without it too (the reference asks `commits_on_its_own`). (A store that makes pieces has no
-/// groups.) A case with a control store and a small queue has none: the groups decide where a store commits, they go off
+/// store that does so without it too (the reference asks `commits_on_its_own`). A store that makes pieces has them too
+/// (`CUT_GROUPS`). A case with a control store and a small queue has none: the groups decide where a store commits, they go off
 /// after a second with no write, and the two stores do not work at one speed, so their trace numbers would differ.
 fn groups(seed: u64, cfg: Cfg, opts: &Options) -> Option<testing::BulkLimits> {
     let pick = |n: u64, of: u64| (seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (8 * n)) % of;
@@ -4492,6 +4499,21 @@ fn print_groups(test: &str) -> [u64; 5] {
     let n: [u64; 5] = std::array::from_fn(|i| testing::BULK_DONE[i].load(Ordering::Relaxed));
     eprintln!("{test}: {} groups of bulk loads, {} segments of them, {} documents taken out of a group by a delete, {} deletes that waited for a group, {} loads", n[0], n[1], n[2], n[3], n[4]);
     n
+}
+
+/// The commits of stores that make pieces, of a store that had made groups by then, and the groups of these stores.
+static CUT_GROUPS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// The seeds of `model_seen`, and what its stores did: texts cut, texts with a pointer, texts kept by an upsert, texts
+/// written whole because the trace does not share or the hour is PLAIN, traces loaded from the index.
+const MODEL_SEEN: std::ops::Range<u64> = 8000..8016;
+static SEEN_DONE: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// `least`: the least of the commits, when this test runs alone.
+fn print_cut_groups(test: &str, least: u64) {
+    let n = CUT_GROUPS.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("{test}: {} commits of stores with pieces that had made groups, {} groups", n[0], n[1]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || n[0] >= least, "{test}: too few groups of a store with pieces: {n:?}");
 }
 
 /// The least of each that `model_small` must make. This test alone (2026-12-12): see the line it prints.
@@ -4521,6 +4543,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         false => opts_for(seed),
     };
     testing::BULK.set(groups(seed, cfg, &opts));
+    // A case of `model_cut` and `model_rebuild` cuts every long text, also one that nothing repeats. `model_seen`, and
+    // every other test of this file in a build with `pieces-default`, cuts as the product does (`src/seen.rs`).
+    testing::CUT_ALL.set(cfg.cut && !MODEL_SEEN.contains(&seed));
     PIECES_CHECK.set(cfg.cut || opts.pieces);
     CASE_KINDS.set([cfg.cut, cfg.big_traces, cfg.json, opts.trace_cache_spans <= 3]);
     let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} groups {:?} big traces from {} spans, commit {c} {what}", groups(seed, cfg, &opts), big_from(seed));
@@ -4553,6 +4578,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         c
     };
     let mut control: Option<Store> = cfg.rebuild.then(|| open_control(&opts));
+    let mut done_before = [0; 5];
     // After a commit of both: the same documents. The trace numbers too, but for two stores with a commit timer
     // (a trace that is deleted and written again keeps its number only when no commit came between the two).
     let same_documents = |c: usize, what: &str, st: &Store, control: &Option<Store>| {
@@ -4622,6 +4648,18 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             control.commit().unwrap();
         }
         same_documents(c, "after commit", &st, &control);
+        if opts.pieces && testing::bulk_counts(&st)[0] > 0 {
+            CUT_GROUPS[0].fetch_add(1, Ordering::Relaxed);
+            CUT_GROUPS[1].fetch_add(testing::bulk_counts(&st)[0], Ordering::Relaxed);
+        }
+        if MODEL_SEEN.contains(&seed) {
+            // (The counts are those of the open store: after a reopen they start again.)
+            let c = testing::piece_counts(&st);
+            for (i, (n, was)) in [c[0], c[1], c[20], c[10] + c[12], c[24]].into_iter().zip(&mut done_before).enumerate() {
+                SEEN_DONE[i].fetch_add(if n < *was { n } else { n - *was }, Ordering::Relaxed);
+                *was = n;
+            }
+        }
         count_moves(&opts, &m.vis, &m.cur);
         count_previews(&m.vis, &m.cur);
         m.vis = m.cur.clone();
@@ -5526,6 +5564,7 @@ fn model_cut() {
     eprintln!("model_cut, text queries asked again from the key and from the word (gate 4c): {starts}");
     let back = print_read_back("model_cut");
     let (done, seen) = print_pieces("model_cut");
+    print_cut_groups("model_cut", 20);
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
     eprintln!("model_cut, {}: {}", testing::REBUILD_NAMES[1], rebuilt[1]);
     assert!(std::env::var_os("MODEL_SEED").is_some() || back[..5].iter().all(|n| *n >= READ_BACK_FLOOR), "too few pending spans of stores with cut texts were read back by their references and compared, of a kind: {back:?}");
@@ -5579,6 +5618,22 @@ fn model_cut() {
     }
 }
 
+/// `model_cut` with the rule of the product that says which texts are cut (D651, `src/seen.rs`): only a text that
+/// repeats. What was seen is lost at every reopen, so the same text is cut once and whole another time. No answer may
+/// change.
+#[test]
+fn model_seen() {
+    par(seeds(MODEL_SEEN), |seed| {
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: seed % 4 == 1, rebuild: seed % 4 == 2, refuse_pct: 0 };
+        run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 25)
+    });
+    let n = SEEN_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("model_seen: {} texts cut, {} of them with a pointer, {} kept by an upsert, {} written whole by the writer, {} traces loaded from the index", n[0], n[1], n[2], n[3], n[4]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || n.iter().zip(SEEN_FLOORS).all(|(n, least)| *n >= least), "too few of a kind in the stores of model_seen: {n:?} (floors {SEEN_FLOORS:?})");
+}
+/// This test alone: see the line it prints. A floor is about half of it.
+const SEEN_FLOORS: [u64; 5] = [150, 100, 20, 60, 20];
+
 /// Check 5 of docs/DESIGN-PIECES.md 12.1 (ANU-72 build step 3, change 3a-2): A FORCED REBUILD CHANGES NOTHING. In
 /// seeds of their own the stores mark trace hours dirty by themselves (`Cfg::rebuild`), so commits delete hours and
 /// write them again: committed documents as physical copies, pending spans read back from the write log or the
@@ -5603,6 +5658,7 @@ fn model_rebuild() {
     eprintln!("model_rebuild, documents compared with the control store's as they are (no pieces): {}; in their whole form (with pieces): {}", docs[0], docs[1]);
     print_read_back("model_rebuild");
     print_pieces("model_rebuild");
+    print_cut_groups("model_rebuild", 10);
     print_drops("model_rebuild");
     print_deletes("model_rebuild");
     if std::env::var_os("MODEL_SEED").is_none() {

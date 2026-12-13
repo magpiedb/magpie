@@ -38,6 +38,14 @@
 //! takes the slots for it, so huge texts run one after the other and not one per worker (`send`). A group that
 //! stands still keeps its slot and no more: the groups behind it have ended, and what waits of them in the queue is the
 //! name of a segment, until the load commits (`commit_text`). Test: `tests/load_memory.rs`.
+//!
+//! **Pieces (ANU-72, D644 to D647).** A store with pieces makes groups too. Everything that has an order stays with
+//! the one writer thread: which span owns a piece, the numbers, the tables, the proof that a replaced text has no
+//! pointer. A worker gets documents that are finished, and nothing else. What the pieces add to the memory is counted
+//! before it is made: the writer's account W is a part of the memory of the load (`limits`); the cut texts of a batch
+//! are in the queue until the batch is done; and the document of a span with a cut text is a copy that the writer
+//! thread makes, so its room is asked for BEFORE that (`Bulk::room`), with the piece fields, the words and the stitches
+//! in it (`Fields::texts_room`). Less memory means fewer workers, and then no groups: never a refused write.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -121,13 +129,16 @@ pub struct Limits {
 /// W + 2 groups can be there at once: one at each worker, one that waits, one that is collected. A worker lets go of
 /// each document when it is in the index of the segment, so a group and its index together take about as much as the
 /// larger of the two (`tests/load_memory.rs` measures it).
-pub(crate) fn limits(opts: &crate::Options, cores: usize) -> Option<Limits> {
+///
+/// `pieces`: what the writer's account of the pieces may hold (W: the tables, the word cache, the plans, a reload), in a
+/// store that makes pieces or has some; else 0.
+pub(crate) fn limits(opts: &crate::Options, cores: usize, pieces: usize) -> Option<Limits> {
     // A caller who made the store small (a small queue, a small heap) gets a small load too: at most 8 times the two.
     let small = opts.max_queued_bytes.saturating_add(opts.writer_heap_bytes).saturating_mul(8);
     let memory = opts.load_memory_bytes.unwrap_or_else(|| small.min(default_memory() as usize));
     let cache = opts.trace_cache_spans.saturating_mul(450); // `tests::cache_memory`
     let facts = memory / 4;
-    let free = memory.saturating_sub(BASE + cache).saturating_sub(facts);
+    let free = memory.saturating_sub(BASE + cache + pieces).saturating_sub(facts);
     let rest = free.saturating_sub(opts.max_queued_bytes);
     let of = |workers: usize| rest / (workers + 2);
     // Three of four CPUs: the writer thread and the callers need the rest, and each worker has a thread next to it that
@@ -191,24 +202,6 @@ fn group_limit(root: &std::path::Path, groups: &str) -> Option<u64> {
         }
     }
     least
-}
-
-/// The bytes that a document holds: the lengths of its texts, and every value by count, also inside the attributes.
-/// (Tantivy does not say it. `span.rs` makes a document with the right capacity from the start: `tests/load_memory.rs`
-/// compares with what the allocator gave.)
-pub(crate) fn held_bytes(doc: &TantivyDocument) -> usize {
-    /// The entry of a value, and the bytes of a number or of the length of a text.
-    const VALUE: usize = 16;
-    fn value<'a>(v: impl Value<'a>) -> usize {
-        VALUE + if let Some(s) = v.as_str() {
-            s.len()
-        } else if let Some(o) = v.as_object() {
-            o.map(|(k, v)| VALUE + k.len() + value(v)).sum()
-        } else {
-            v.as_array().map_or(0, |a| a.map(value).sum())
-        }
-    }
-    std::mem::size_of::<TantivyDocument>() + doc.field_values().map(|(_, v)| value(v)).sum::<usize>()
 }
 
 /// One document that waits in a group. None: a later delete took it out.
@@ -462,6 +455,38 @@ impl Bulk {
         self.ids.map(|f| doc.get_first(f).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
     }
 
+    /// Makes room for one document of `held` bytes BEFORE it is made (a store with pieces: the writer thread copies the
+    /// texts of a batch that is still in the queue into it). The collected group goes to a worker when the document does
+    /// not fit in it any more. A document that is larger than a group has the slots that it will take first: it waits for
+    /// the END of groups, as `send`. `need`: what `Fields::texts_room` says of it (its bytes and its values). It comes
+    /// back when the room is there, for `Fields::put_texts`.
+    pub fn room(&mut self, w: &IndexWriter, need: (usize, usize)) -> Result<(usize, usize)> {
+        let Some(limits) = self.limits.filter(|_| self.on()) else { return Ok(need) };
+        let held = need.0.saturating_add(need.1.saturating_mul(8));
+        if self.held + held > limits.held_bytes {
+            self.send(w)?;
+        }
+        if held > limits.held_bytes {
+            let pool = self.pool.as_ref().expect("the groups are on");
+            let all = pool.threads.len() + 1;
+            let slots = self.slots(3 * held);
+            let mut running = pool.running.0.lock().unwrap();
+            // Only this thread gives work to the pool: what is free now is free when the group goes out.
+            while *running + slots > all {
+                running = pool.running.1.wait(running).unwrap();
+            }
+        }
+        Ok(need)
+    }
+
+    /// The slots of the budget that a group takes which needs this much: to the nearest (a group ends with the document
+    /// that fills it). One that is larger than the budget runs alone.
+    fn slots(&self, held: usize) -> usize {
+        let one = self.limits.map_or(usize::MAX, |l| l.held_bytes);
+        let all = self.pool.as_ref().map_or(1, |p| p.threads.len() + 1);
+        (held / one + usize::from(held % one >= one / 2)).clamp(1, all)
+    }
+
     /// Takes one document of the load, with its trace number. The group goes to a worker when it is full.
     pub fn add(&mut self, w: &IndexWriter, doc: TantivyDocument, text: usize, held: usize) -> Result<()> {
         let limits = self.limits.expect("the groups are on");
@@ -498,9 +523,7 @@ impl Bulk {
         }
         let pool = self.pool.as_ref().expect("the groups are on");
         let all = pool.threads.len() + 1;
-        // To the nearest: a group ends with the document that fills it. One that is larger than the budget runs alone.
-        let one = self.limits.map_or(usize::MAX, |l| l.held_bytes);
-        let slots = (held / one + usize::from(held % one >= one / 2)).clamp(1, all);
+        let slots = self.slots(held);
         let mut running = pool.running.0.lock().unwrap();
         while *running + slots > all {
             running = pool.running.1.wait(running).unwrap();
@@ -644,7 +667,7 @@ mod tests {
 
     fn of(memory: usize, cores: usize) -> Option<Limits> {
         let opts = crate::Options { load_memory_bytes: Some(memory), ..Default::default() };
-        limits(&opts, cores)
+        limits(&opts, cores, 0)
     }
 
     /// The memory is shared out: what the groups can hold at once, with the rest of the store, is within the limit.
@@ -670,7 +693,72 @@ mod tests {
         assert!(of(1230 << 20, 8).is_some() && of(1200 << 20, 8).is_none(), "the number in the docs of `Options::load_memory_bytes`");
         // A store that its owner made small takes no big load by itself.
         let small = crate::Options { max_queued_bytes: 32 << 20, writer_heap_bytes: 32 << 20, ..Default::default() };
-        assert_eq!(limits(&small, 16), None);
+        assert_eq!(limits(&small, 16, 0), None);
+    }
+
+    /// A store with pieces: the writer's account W comes off the memory first. So the groups are smaller, then there are
+    /// fewer workers, then there are none, and the sum stays within the limit.
+    #[test]
+    fn the_account_of_the_pieces_is_a_part_of_the_memory_of_a_load() {
+        let w = crate::plan::budget::WRITER_BYTES;
+        let (mut fewer, mut none) = (0, 0);
+        for mb in (1000..4200).step_by(50) {
+            for cores in [4, 8, 16, 64] {
+                let opts = crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() };
+                let (off, on) = (limits(&opts, cores, 0), limits(&opts, cores, w));
+                let Some(l) = on else {
+                    none += off.is_some() as usize;
+                    continue;
+                };
+                let off = off.expect("more memory is free with no pieces");
+                assert!(l.workers <= off.workers && l.held_bytes >= MIN_GROUP, "{mb} {cores} {l:?} {off:?}");
+                fewer += usize::from(l.workers < off.workers);
+                let groups = (l.workers + 2) * l.held_bytes.max(l.heap_bytes);
+                assert!(groups + l.commit_facts + (256 << 20) + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
+                assert!((l.commit_text + l.held_bytes.min(l.text_bytes)) / 2 * 3 + l.commit_facts + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
+            }
+        }
+        assert!(fewer > 0 && none > 0, "{fewer} {none}");
+        let least = |pieces: usize| (1000..4200).find(|mb| limits(&crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() }, 8, pieces).is_some());
+        assert_eq!((least(0), least(w)), (Some(1225), Some(1396)), "the numbers in the docs of `Options::load_memory_bytes`");
+    }
+
+    /// A document that is larger than a group gets its room before the writer thread makes it (D645): the group that is
+    /// collected goes to a worker, and the room is there only when the groups in work have ended.
+    #[test]
+    fn the_room_of_a_large_document_comes_first() {
+        let index = Index::create_in_ram(crate::span::schema());
+        crate::tokenizer::register(&index);
+        let w: IndexWriter = index.writer_with_num_threads(1, 20_000_000).unwrap();
+        let ids = ["trace_id", "span_id"].map(|f| index.schema().get_field(f).unwrap());
+        let l = Limits { slow_ms: 0, ..of(2 << 30, 4).unwrap() };
+        let mut b = Bulk::new(Some(l), &index, ids, Counts::default());
+        assert!(b.start_at(usize::MAX));
+        let pool = b.pool.as_ref().unwrap();
+        let running = pool.running.clone();
+        *running.0.lock().unwrap() = pool.threads.len() + 1; // the groups in work have the whole budget
+        b.add(&w, TantivyDocument::default(), 10, 10).unwrap();
+        b.room(&w, (l.held_bytes - 10, 0)).unwrap();
+        assert_eq!(b.docs.len(), 1, "it fits in the group: nothing to wait for");
+        let ended = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                ended.store(true, Relaxed);
+                *running.0.lock().unwrap() = 0;
+                running.1.notify_all();
+            });
+            b.docs.clear();
+            b.held = 0;
+            b.room(&w, (l.held_bytes + 1, 0)).unwrap();
+            assert!(ended.load(Relaxed), "the room was given while the groups in work had it");
+        });
+        // A group that is collected goes out first, and a store that makes no groups has nothing to wait for.
+        b.add(&w, TantivyDocument::default(), 10, 10).unwrap();
+        b.room(&w, (l.held_bytes - 800, 100)).unwrap();
+        assert!(b.docs.is_empty() && b.groups == 1, "{} {}", b.docs.len(), b.groups);
+        b.end();
+        assert_eq!(b.room(&w, (usize::MAX, 3)).unwrap(), (usize::MAX, 3));
     }
 
     #[test]

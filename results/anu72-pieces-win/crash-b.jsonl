@@ -1,0 +1,13 @@
+{"run": "hist-disk", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 654, "durability": "disk", "kills": 30, "pass": true, "workload": "repeated-history", "groups": 57, "groups_of_the_replays": 495}
+{"run": "hist-none", "acknowledged_writes_lost": 324, "acknowledged_writes_total": 842, "durability": "none", "kills": 30, "pass": true, "workload": "repeated-history", "groups": 114, "groups_of_the_replays": 0}
+{"run": "hist-os", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 740, "durability": "os", "kills": 30, "pass": true, "workload": "repeated-history", "groups": 57, "groups_of_the_replays": 308}
+{"run": "long-disk", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 598, "durability": "disk", "kills": 30, "pass": true, "workload": "long-texts", "groups": 83, "groups_of_the_replays": 776}
+{"run": "long-none", "acknowledged_writes_lost": 271, "acknowledged_writes_total": 724, "durability": "none", "kills": 30, "pass": true, "workload": "long-texts", "groups": 82, "groups_of_the_replays": 0}
+{"run": "long-os", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 600, "durability": "os", "kills": 30, "pass": true, "workload": "long-texts", "groups": 12, "groups_of_the_replays": 657}
+{"run": "rebuild-disk", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 491, "durability": "disk", "kills": 24, "pass": true, "workload": "repeated-history", "groups": 32, "groups_of_the_replays": 99}
+{"run": "rebuild-none", "acknowledged_writes_lost": 197, "acknowledged_writes_total": 462, "durability": "none", "kills": 24, "pass": true, "workload": "repeated-history", "groups": 39, "groups_of_the_replays": 0}
+{"run": "rebuild-os", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 576, "durability": "os", "kills": 24, "pass": true, "workload": "repeated-history", "groups": 35, "groups_of_the_replays": 113}
+{"run": "sink-disk", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 614, "durability": "disk", "kills": 24, "pass": true, "workload": "repeated-history", "groups": 175, "groups_of_the_replays": 415}
+{"run": "sink-os", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 709, "durability": "os", "kills": 24, "pass": true, "workload": "repeated-history", "groups": 223, "groups_of_the_replays": 320}
+{"run": "upgrade-disk", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 665, "durability": "disk", "kills": 16, "pass": true, "workload": "repeated-history", "groups": 125, "groups_of_the_replays": 41}
+{"run": "upgrade-os", "acknowledged_writes_lost": 0, "acknowledged_writes_total": 664, "durability": "os", "kills": 16, "pass": true, "workload": "repeated-history", "groups": 101, "groups_of_the_replays": 41}

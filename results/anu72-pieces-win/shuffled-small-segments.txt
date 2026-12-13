@@ -1,0 +1,100 @@
+All of `small`, the lines in a random order (809,982 spans, writes of 1,000), step B with pieces on, build machine, 2026-12-13.
+Per segment: its first letters, its documents, the deleted ones of them, MB per file kind.
+
+BEFORE the merges (first line of a folder: its name and the number of its segments; `.` = the spans)
+. 54
+   43b1be 29000 0 {'fieldnorm': 0.0, 'term': 2.7, 'idx': 5.4, 'pos': 3.5, 'fast': 1.3, 'store': 13.7}
+   5d9a1a 28000 0 {'fieldnorm': 0.0, 'term': 2.8, 'idx': 5.2, 'pos': 3.3, 'fast': 1.3, 'store': 13.2}
+   eae812 27000 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.3, 'pos': 2.7, 'fast': 1.3, 'store': 11.6}
+   c9e1c7 27000 0 {'fieldnorm': 0.0, 'term': 3.2, 'idx': 5.2, 'pos': 2.9, 'fast': 1.3, 'store': 12.1}
+   c64b32 27000 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.3, 'pos': 2.7, 'fast': 1.3, 'store': 11.7}
+   256898 27000 0 {'fieldnorm': 0.0, 'term': 3.1, 'idx': 5.2, 'pos': 3.0, 'fast': 1.3, 'store': 12.4}
+   4b17d8 27000 0 {'fieldnorm': 0.0, 'term': 3.0, 'idx': 5.1, 'pos': 3.1, 'fast': 1.3, 'store': 12.6}
+   f1ee92 27000 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.2, 'pos': 2.8, 'fast': 1.3, 'store': 11.9}
+   fa234d 26000 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.2, 'pos': 2.5, 'fast': 1.3, 'store': 11.0}
+   443b45 25637 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.1, 'pos': 2.5, 'fast': 1.3, 'store': 10.7}
+   566ca1 25238 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.0, 'pos': 2.3, 'fast': 1.3, 'store': 10.2}
+   1dc4e6 25131 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.0, 'pos': 2.4, 'fast': 1.3, 'store': 10.4}
+   ed3ec1 24920 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 5.0, 'pos': 2.3, 'fast': 1.2, 'store': 10.3}
+   30ca31 24213 0 {'fieldnorm': 0.0, 'term': 3.4, 'idx': 4.9, 'pos': 2.0, 'fast': 1.2, 'store': 9.3}
+   bf87de 24177 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.9, 'pos': 2.1, 'fast': 1.2, 'store': 9.6}
+   80340e 24008 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.8, 'pos': 2.2, 'fast': 1.2, 'store': 9.8}
+   8d988b 23901 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.9, 'pos': 2.1, 'fast': 1.2, 'store': 9.5}
+   971a97 23829 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.8, 'pos': 2.1, 'fast': 1.2, 'store': 9.6}
+   fa7b5e 23818 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.8, 'pos': 2.1, 'fast': 1.2, 'store': 9.6}
+   80520d 23640 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.8, 'pos': 2.1, 'fast': 1.2, 'store': 9.4}
+   8d9cfa 23627 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.8, 'pos': 2.0, 'fast': 1.2, 'store': 9.3}
+   590056 23505 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.7, 'pos': 2.0, 'fast': 1.2, 'store': 9.2}
+   bf6f2d 23452 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.8, 'pos': 2.0, 'fast': 1.2, 'store': 9.2}
+   cb5a2e 23090 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.7, 'pos': 1.9, 'fast': 1.2, 'store': 8.9}
+   66353b 22702 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.7, 'pos': 1.9, 'fast': 1.2, 'store': 8.8}
+   e8e448 22479 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.6, 'pos': 1.9, 'fast': 1.1, 'store': 8.7}
+   a79574 22258 0 {'fieldnorm': 0.0, 'term': 3.3, 'idx': 4.6, 'pos': 1.8, 'fast': 1.1, 'store': 8.6}
+   720148 19000 0 {'fieldnorm': 0.0, 'term': 2.9, 'idx': 3.8, 'pos': 1.9, 'fast': 1.0, 'store': 8.1}
+   3faa71 18000 0 {'fieldnorm': 0.0, 'term': 2.1, 'idx': 3.4, 'pos': 2.2, 'fast': 0.8, 'store': 8.5}
+   d5c45c 18000 0 {'fieldnorm': 0.0, 'term': 2.9, 'idx': 3.7, 'pos': 1.6, 'fast': 0.9, 'store': 7.2}
+   4deec9 18000 0 {'fieldnorm': 0.0, 'term': 2.9, 'idx': 3.6, 'pos': 1.7, 'fast': 0.9, 'store': 7.5}
+   69922e 13000 0 {'fieldnorm': 0.0, 'term': 2.6, 'idx': 2.7, 'pos': 1.2, 'fast': 0.7, 'store': 5.2}
+   4299c2 8000 0 {'fieldnorm': 0.0, 'term': 2.2, 'idx': 1.7, 'pos': 0.7, 'fast': 0.4, 'store': 3.2}
+   7bb3e1 4000 0 {'fieldnorm': 0.0, 'term': 1.6, 'idx': 0.8, 'pos': 0.4, 'fast': 0.2, 'store': 1.6}
+   997146 3521 0 {'fieldnorm': 0.0, 'term': 1.5, 'idx': 0.7, 'pos': 0.3, 'fast': 0.2, 'store': 1.4}
+   065919 2910 0 {'fieldnorm': 0.0, 'term': 1.4, 'idx': 0.6, 'pos': 0.3, 'fast': 0.2, 'store': 1.1}
+   8492a0 2548 0 {'fieldnorm': 0.0, 'term': 1.3, 'idx': 0.5, 'pos': 0.2, 'fast': 0.1, 'store': 1.0}
+   45546d 2495 0 {'fieldnorm': 0.0, 'term': 1.3, 'idx': 0.5, 'pos': 0.2, 'fast': 0.1, 'store': 1.0}
+   57fc1c 2373 0 {'fieldnorm': 0.0, 'term': 1.2, 'idx': 0.5, 'pos': 0.2, 'fast': 0.1, 'store': 1.0}
+   38b53e 2360 0 {'fieldnorm': 0.0, 'term': 1.2, 'idx': 0.5, 'pos': 0.2, 'fast': 0.1, 'store': 0.9}
+   57cf1e 2298 0 {'fieldnorm': 0.0, 'term': 1.2, 'idx': 0.4, 'pos': 0.2, 'fast': 0.1, 'store': 0.9}
+   1434a5 2229 0 {'fieldnorm': 0.0, 'term': 1.2, 'idx': 0.4, 'pos': 0.2, 'fast': 0.1, 'store': 0.9}
+   b502d0 2171 0 {'fieldnorm': 0.0, 'term': 1.2, 'idx': 0.4, 'pos': 0.2, 'fast': 0.1, 'store': 0.9}
+   7dca31 2099 0 {'fieldnorm': 0.0, 'term': 1.2, 'idx': 0.4, 'pos': 0.2, 'fast': 0.1, 'store': 0.8}
+   6bff90 1992 0 {'fieldnorm': 0.0, 'term': 1.1, 'idx': 0.4, 'pos': 0.2, 'fast': 0.1, 'store': 0.8}
+   8a7766 1823 0 {'fieldnorm': 0.0, 'term': 1.0, 'idx': 0.3, 'pos': 0.2, 'fast': 0.1, 'store': 0.7}
+   81b1f8 1787 0 {'fieldnorm': 0.0, 'term': 1.1, 'idx': 0.3, 'pos': 0.2, 'fast': 0.1, 'store': 0.7}
+   08a30a 1715 0 {'fieldnorm': 0.0, 'term': 1.0, 'idx': 0.3, 'pos': 0.2, 'fast': 0.1, 'store': 0.7}
+   7cddc8 1080 0 {'fieldnorm': 0.0, 'term': 0.8, 'idx': 0.2, 'pos': 0.1, 'fast': 0.1, 'store': 0.5}
+   b4f615 1000 0 {'fieldnorm': 0.0, 'term': 0.7, 'idx': 0.2, 'pos': 0.1, 'fast': 0.1, 'store': 0.4}
+   8383f4 1000 0 {'fieldnorm': 0.0, 'term': 0.7, 'idx': 0.2, 'pos': 0.1, 'fast': 0.1, 'store': 0.4}
+   b029b1 869 0 {'fieldnorm': 0.0, 'term': 0.6, 'idx': 0.2, 'pos': 0.1, 'fast': 0.1, 'store': 0.4}
+   1d7489 724 0 {'fieldnorm': 0.0, 'term': 0.6, 'idx': 0.1, 'pos': 0.1, 'fast': 0.0, 'store': 0.3}
+   97ac2a 363 0 {'fieldnorm': 0.0, 'term': 0.3, 'idx': 0.1, 'pos': 0.0, 'fast': 0.0, 'store': 0.2}
+traces 10
+   9710bd 56506 55586 {'fieldnorm': 0.0, 'term': 3.7, 'idx': 0.6, 'pos': 0.0, 'fast': 2.7, 'store': 12.2, 'del': 0.0}
+   546a7c 52985 51183 {'fieldnorm': 0.0, 'term': 3.5, 'idx': 0.5, 'pos': 0.0, 'fast': 2.6, 'store': 11.5, 'del': 0.0}
+   62e6b9 50272 47058 {'fieldnorm': 0.0, 'idx': 0.5, 'fast': 2.5, 'term': 3.3, 'pos': 0.0, 'store': 10.9, 'del': 0.0}
+   58fc48 47948 42157 {'fieldnorm': 0.0, 'term': 3.1, 'idx': 0.5, 'pos': 0.0, 'fast': 2.3, 'store': 10.4, 'del': 0.0}
+   225e03 45853 35715 {'fieldnorm': 0.0, 'term': 3.0, 'idx': 0.5, 'pos': 0.0, 'store': 9.9, 'fast': 2.2, 'del': 0.0}
+   45427f 44158 26737 {'fast': 2.2, 'fieldnorm': 0.0, 'idx': 0.4, 'store': 9.5, 'term': 2.8, 'pos': 0.0, 'del': 0.0}
+   7f3625 30046 0 {'fast': 1.6, 'term': 2.1, 'idx': 0.3, 'pos': 0.0, 'store': 6.6, 'fieldnorm': 0.0}
+   9c3102 24417 0 {'fast': 1.2, 'term': 1.4, 'idx': 0.2, 'pos': 0.0, 'store': 4.8, 'fieldnorm': 0.0}
+   70d91a 6144 6007 {'term': 0.5, 'pos': 0.0, 'store': 1.3, 'fieldnorm': 0.0, 'idx': 0.1, 'fast': 0.3, 'del': 0.0}
+   b2fe22 2968 2533 {'idx': 0.0, 'store': 0.6, 'term': 0.2, 'fast': 0.1, 'fieldnorm': 0.0, 'pos': 0.0, 'del': 0.0}
+
+`magpie-bench merge`: {"peak_rss_bytes": 657772544, "published_file_bytes": 773331778, "segments_after": 7, "segments_before": 54, "spans": 809982}
+
+AFTER the merges
+. 7
+   427843 197791 0 {'fast': 8.1, 'store': 80.6, 'fieldnorm': 0.0, 'term': 9.4, 'idx': 38.2, 'pos': 17.8}
+   703b20 180683 0 {'fast': 7.4, 'store': 76.9, 'fieldnorm': 0.0, 'term': 8.9, 'idx': 34.4, 'pos': 17.7}
+   3f6989 175705 0 {'store': 73.4, 'fast': 7.3, 'fieldnorm': 0.0, 'term': 8.8, 'idx': 33.8, 'pos': 16.5}
+   a9fd0c 138538 0 {'fast': 5.9, 'store': 59.8, 'fieldnorm': 0.0, 'term': 7.7, 'idx': 26.4, 'pos': 13.9}
+   18fbb7 72712 0 {'fast': 3.4, 'store': 28.8, 'fieldnorm': 0.0, 'term': 5.6, 'idx': 14.4, 'pos': 6.2}
+   b862c6 31176 0 {'fast': 1.5, 'store': 12.5, 'fieldnorm': 0.0, 'term': 3.7, 'idx': 6.3, 'pos': 2.7}
+   e158dd 13377 0 {'fieldnorm': 0.0, 'term': 2.6, 'idx': 2.8, 'pos': 1.2, 'fast': 0.7, 'store': 5.3}
+traces 10
+   9710bd 56506 55586 {'fieldnorm': 0.0, 'term': 3.7, 'idx': 0.6, 'pos': 0.0, 'fast': 2.7, 'store': 12.2, 'del': 0.0}
+   546a7c 52985 51183 {'fieldnorm': 0.0, 'term': 3.5, 'idx': 0.5, 'pos': 0.0, 'fast': 2.6, 'store': 11.5, 'del': 0.0}
+   62e6b9 50272 47058 {'fieldnorm': 0.0, 'idx': 0.5, 'fast': 2.5, 'term': 3.3, 'pos': 0.0, 'store': 10.9, 'del': 0.0}
+   58fc48 47948 42157 {'fieldnorm': 0.0, 'term': 3.1, 'idx': 0.5, 'pos': 0.0, 'fast': 2.3, 'store': 10.4, 'del': 0.0}
+   225e03 45853 35715 {'fieldnorm': 0.0, 'term': 3.0, 'idx': 0.5, 'pos': 0.0, 'store': 9.9, 'fast': 2.2, 'del': 0.0}
+   45427f 44158 26737 {'fast': 2.2, 'fieldnorm': 0.0, 'idx': 0.4, 'store': 9.5, 'term': 2.8, 'pos': 0.0, 'del': 0.0}
+   7f3625 30046 0 {'fast': 1.6, 'term': 2.1, 'idx': 0.3, 'pos': 0.0, 'store': 6.6, 'fieldnorm': 0.0}
+   9c3102 24417 0 {'fast': 1.2, 'term': 1.4, 'idx': 0.2, 'pos': 0.0, 'store': 4.8, 'fieldnorm': 0.0}
+   70d91a 6144 6007 {'term': 0.5, 'pos': 0.0, 'store': 1.3, 'fieldnorm': 0.0, 'idx': 0.1, 'fast': 0.3, 'del': 0.0}
+   b2fe22 2968 2533 {'idx': 0.0, 'store': 0.6, 'term': 0.2, 'fast': 0.1, 'fieldnorm': 0.0, 'pos': 0.0, 'del': 0.0}
+
+In the writer's account during the load: 347,720 traces pushed out for room, 9 commits asked for room, the most at one time 109,913,416 of 134,217,728 bytes.
+
+The process list of the machine at 05:55:39 UTC, CPU time of loads that were not done when the machine stopped:
+step A, the same spans: 28:24 (minutes:seconds), 596,000 spans in its files (seen at 05:51)
+step A, all of `real-swe-smith` in a random order: 34:22, 304,000 spans in its files (seen at 05:51)
+step B, the same spans as above: 18:03 at 05:55:28, its last group of files not written yet; the load then ended

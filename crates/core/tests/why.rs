@@ -24,6 +24,9 @@ const T0: i64 = 20_000 * DAY;
 fn dir(tag: &str) -> PathBuf {
     static N: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    // Every store of this thread cuts every long text, also one that nothing repeats (`src/seen.rs`): these tests are
+    // about what comes after the cut.
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-why-{tag}-{}-{}-{nanos}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir(&d).expect("a new folder");
     d

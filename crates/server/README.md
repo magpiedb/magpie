@@ -1276,7 +1276,7 @@ From the next release (ANU-145; `docs/S3.md`, "A read-only server with a full lo
 - A copy that cannot follow for a quarter of the writer's `--s3-gc-grace` (at most 5 minutes) gives the questions back to the bucket, until it is whole again.
 - A question that cannot read a file of the copy runs on the bucket. The server then reads every file of the copy against its checksums (at most once an hour) and downloads the bad ones again. Wrong bytes that no question fails on are not found.
 - The folder: empty, or the copy of an earlier run of this bucket. One server per folder. A folder with anything else is refused at the start. A copy of a store of another format version is emptied and filled again: the bucket has all of it.
-- Tested on MinIO, not on Amazon S3. Not timed. The requests and the bytes of the first question of 8 kinds, with and without the copy: `docs/FINDINGS.md` F-LC-1.
+- Tested on MinIO, not on Amazon S3. Not timed. The requests and the bytes of the first question of 8 kinds, with and without the copy: `docs/FINDINGS.md` F169.
 
 ### Cleanup
 

@@ -35,6 +35,9 @@ fn together() -> std::sync::RwLockReadGuard<'static, ()> {
 }
 
 fn dir(tag: &str) -> PathBuf {
+    // Every store of this thread cuts every long text, also one that nothing repeats (`src/seen.rs`): these tests are
+    // about what comes after the cut.
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-depth-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
@@ -606,6 +609,7 @@ fn deepest_span(id: &str) -> Span {
 #[test]
 fn the_deepest_record_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_DEPTH_CHILD") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let (case, cut) = (std::env::var("MAGPIE_DEPTH_CASE").unwrap(), std::env::var("MAGPIE_DEPTH_CUT").unwrap() == "1");
     let st = Store::open(Path::new(&d), Options { durability: Durability::Disk, pieces: cut, ..opts() })?;
     let mut gone = Span::new("gone", "s", "k", 1);

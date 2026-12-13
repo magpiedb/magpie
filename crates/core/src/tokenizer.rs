@@ -250,16 +250,69 @@ pub struct WordTokenizer {
 }
 
 pub struct WordTokenStream<'a> {
+    words: Words<'a>,
+    token: &'a mut Token,
+}
+
+/// The places of the words of a text. THE word rules are here, once: `WordTokenizer` gives these words with their text,
+/// `each_word` the same in lower case, and `WordMap` says where they are.
+pub(crate) struct Words<'a> {
     text: &'a str,
     /// Byte offset of the next character to read.
     at: usize,
-    token: &'a mut Token,
+    /// The position of the last word (before the first one: the number before 0).
+    position: usize,
     /// Backslashes right before the next character. Odd: the character is escaped.
     slashes: usize,
     /// The next token, at the same position: the last word without its escape letters.
-    variant: Option<(usize, usize)>,
+    variant: Option<(usize, usize, bool)>,
     /// The next character is the second half of the pair before it.
     paired: bool,
+}
+
+/// One word: its position and its bytes in the text.
+#[derive(Clone, Copy)]
+pub(crate) struct Word {
+    pub position: usize,
+    pub from: usize,
+    pub to: usize,
+    /// Its text is these one or two characters (`is_pair`: a zero width space between them is not a part of it). None:
+    /// its text is its bytes.
+    pair: Option<(char, Option<char>)>,
+    /// ASCII letters and digits only.
+    ascii: bool,
+}
+
+/// What an ASCII byte is: a separator, a backslash (a separator too), a letter or a digit. `OTHER`: not ASCII.
+const SEPARATOR: u8 = 0;
+const SLASH: u8 = 1;
+const LETTER: u8 = 2;
+const OTHER: u8 = 3;
+const KIND: [u8; 256] = {
+    let (mut kind, mut b) = ([SEPARATOR; 256], 0);
+    while b < 256 {
+        kind[b] = match b as u8 {
+            b'\\' => SLASH,
+            x if x.is_ascii_alphanumeric() => LETTER,
+            0x80.. => OTHER,
+            _ => SEPARATOR,
+        };
+        b += 1;
+    }
+    kind
+};
+
+/// The top bit of each of eight bytes that is an ASCII letter or digit.
+#[inline]
+fn letters(x: u64) -> u64 {
+    const ONES: u64 = u64::from_le_bytes([1; 8]);
+    let low = x & !(ONES << 7);
+    // Each of these has its top bit set when the byte is `n` or more. No byte is over 0x7f, so no sum goes over 0xff.
+    let from = |x: u64, n: u8| x + ONES * (0x80 - n) as u64;
+    let small = low | ONES << 5; // `A` is `a`
+    let letter = from(small, b'a') & !from(small, b'z' + 1);
+    let digit = from(low, b'0') & !from(low, b'9' + 1);
+    (letter | digit) & !x & ONES << 7
 }
 
 /// How many bytes of a word that follows a backslash belong to a JSON escape: `n` in `\nRefund`, `u00e9` in
@@ -274,86 +327,322 @@ fn escape_len(word: &str) -> usize {
     if n < b.len() { n } else { 0 }
 }
 
+impl<'a> Words<'a> {
+    pub fn new(text: &'a str) -> Words<'a> {
+        Words { text, at: 0, position: usize::MAX, slashes: 0, variant: None, paired: false }
+    }
+
+    /// The end of a word whose bytes up to `at` are read: the letters, digits and marks that follow each other. It stops
+    /// before a character of the other two kinds (`is_cjk`, `is_pair`). And: all of it from `at` on is ASCII.
+    #[inline]
+    fn end_of(&self, mut at: usize) -> (usize, bool) {
+        let (bytes, mut ascii) = (self.text.as_bytes(), true);
+        loop {
+            // Eight bytes at a time: most words end in the first eight.
+            while let Some(eight) = bytes[at..].first_chunk::<8>() {
+                let n = (!letters(u64::from_le_bytes(*eight)) & 0x8080_8080_8080_8080).trailing_zeros() as usize / 8;
+                at += n;
+                if n < 8 {
+                    break;
+                }
+            }
+            while at < bytes.len() && KIND[bytes[at] as usize] == LETTER {
+                at += 1;
+            }
+            if at == bytes.len() || KIND[bytes[at] as usize] != OTHER {
+                return (at, ascii);
+            }
+            let (n, len) = char_at(self.text, at);
+            if !(n.is_alphanumeric() || is_mark(n)) || is_cjk(n) || is_pair(n) {
+                return (at, ascii);
+            }
+            at += len;
+            ascii = false;
+        }
+    }
+
+    /// The word from `from` to `to` (its end: `self.at`).
+    #[inline]
+    fn word(&mut self, from: usize, to: usize, ascii: bool) -> Word {
+        self.at = to;
+        if std::mem::take(&mut self.slashes) % 2 == 1 {
+            let skip = escape_len(&self.text[from..to]);
+            if skip > 0 {
+                self.variant = Some((from + skip, to, ascii));
+            }
+        }
+        Word { position: self.position, from, to, pair: None, ascii }
+    }
+}
+
+impl Iterator for Words<'_> {
+    type Item = Word;
+
+    #[inline]
+    fn next(&mut self) -> Option<Word> {
+        if let Some((from, to, ascii)) = self.variant.take() {
+            // same position as the word before
+            return Some(Word { position: self.position, from, to, pair: None, ascii });
+        }
+        self.position = self.position.wrapping_add(1);
+        let (text, bytes) = (self.text, self.text.as_bytes());
+        while self.at < bytes.len() {
+            let from = self.at;
+            match KIND[bytes[from] as usize] {
+                SEPARATOR => {
+                    self.slashes = 0;
+                    self.at += 1;
+                }
+                SLASH => {
+                    self.slashes += 1;
+                    self.at += 1;
+                }
+                LETTER => {
+                    let (to, ascii) = self.end_of(from + 1);
+                    return Some(self.word(from, to, ascii));
+                }
+                _ => {
+                    let (c, len) = char_at(text, from);
+                    self.at += len;
+                    if is_pair(c) {
+                        self.slashes = 0;
+                        let second = std::mem::take(&mut self.paired);
+                        let mut next = self.at;
+                        while text[next..].starts_with(ZWSP) {
+                            next += ZWSP.len_utf8();
+                        }
+                        let n = text[next..].chars().next().filter(|&n| is_pair(n));
+                        if n.is_none() && second {
+                            continue; // the last character of a run: it is in the pair before it
+                        }
+                        let mut to = self.at;
+                        if let Some(n) = n {
+                            // the pair; the next token starts at its second character
+                            to = next + n.len_utf8();
+                            (self.at, self.paired) = (next, true);
+                        }
+                        return Some(Word { position: self.position, from, to, pair: Some((c, n)), ascii: false });
+                    }
+                    if !c.is_alphanumeric() {
+                        // a mark with no letter before it is a separator too
+                        self.slashes = 0;
+                        continue;
+                    }
+                    let to = if is_cjk(c) { self.at } else { self.end_of(self.at).0 };
+                    return Some(self.word(from, to, false));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Calls `f` with the position and the bytes (UTF-8) of each word of `analyzer()`, without its boxes and its copies: the
+/// plan of a text asks for the words of each piece (`plan::budget::BatchWords`). `room`: for words that are not ASCII.
+pub(crate) fn each_word<E>(text: &str, room: &mut [String; 2], mut f: impl FnMut(usize, &[u8]) -> Result<(), E>) -> Result<(), E> {
+    let bytes = text.as_bytes();
+    let mut small = [0u8; MAX_WORD_BYTES];
+    for w in Words::new(text) {
+        if w.ascii {
+            let n = w.to - w.from;
+            if n >= MAX_WORD_BYTES {
+                continue;
+            }
+            match bytes[w.from..].first_chunk::<8>() {
+                // Most words: eight bytes are read and written at once.
+                Some(eight) if n <= 8 => small[..8].copy_from_slice(&lower(u64::from_le_bytes(*eight)).to_le_bytes()),
+                _ => {
+                    small[..n].copy_from_slice(&bytes[w.from..w.to]);
+                    small[..n].make_ascii_lowercase();
+                }
+            }
+            f(w.position, &small[..n])?;
+            continue;
+        }
+        let [folded, small] = &mut *room;
+        folded.clear();
+        match w.pair {
+            None => push_folded(folded, &text[w.from..w.to]),
+            Some((a, b)) => {
+                folded.push(a);
+                folded.extend(b);
+            }
+        }
+        if folded.len() < MAX_WORD_BYTES {
+            // As `LowerCaser` does it: character by character.
+            small.clear();
+            small.extend(folded.chars().flat_map(char::to_lowercase));
+            f(w.position, small.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// Eight bytes with each ASCII capital in lower case.
+#[inline]
+fn lower(x: u64) -> u64 {
+    let mut b = x.to_le_bytes();
+    b.make_ascii_lowercase();
+    u64::from_le_bytes(b)
+}
+
+/// Where the words of a text are, one bit for each of its bytes: all that the cutter asks (cut.rs). A list of the words
+/// is twice as large as the text, and the cutter read it at a few places only.
+#[derive(Default)]
+pub(crate) struct WordMap {
+    /// The first byte of each word that has a position of its own.
+    starts: Vec<u64>,
+    /// A cut before this byte is inside a word.
+    inside: Vec<u64>,
+}
+
+impl WordMap {
+    /// The words of `text`, which starts where no word goes on (`Words`). 64 bytes at a time where they are ASCII:
+    /// there a word is a run of letters and digits. Around every other character `Words` says what a word is.
+    pub fn read(&mut self, text: &str) {
+        let bytes = text.as_bytes();
+        for bits in [&mut self.starts, &mut self.inside] {
+            bits.clear();
+            bits.resize(bytes.len() / 64 + 1, 0);
+        }
+        // The next byte to read, and: the byte before it is a letter or a digit of a word that can go on here.
+        let (mut at, mut goes_on) = (0, false);
+        while at < bytes.len() {
+            let block = at / 64;
+            let mut last = [0u8; 64];
+            let b: &[u8; 64] = match bytes[block * 64..].first_chunk() {
+                Some(b) => b,
+                None => {
+                    last[..bytes.len() - block * 64].copy_from_slice(&bytes[block * 64..]);
+                    &last
+                }
+            };
+            let (mut letter, mut other) = (0u64, 0u64);
+            for (i, eight) in b.as_chunks::<8>().0.iter().enumerate() {
+                let x = u64::from_le_bytes(*eight);
+                // The top bits of the eight bytes, next to each other.
+                let pack = |x: u64| ((x >> 7 & 0x0101_0101_0101_0101).wrapping_mul(0x0102_0408_1020_4080)) >> 56;
+                letter |= pack(letters(x)) << (i * 8);
+                other |= pack(x) << (i * 8);
+            }
+            while at / 64 == block {
+                let from = !0u64 << (at % 64);
+                let end = match other & from {
+                    0 => 64,
+                    o => o.trailing_zeros() as usize,
+                };
+                let here = letter & from & if end == 64 { !0 } else { (1 << end) - 1 };
+                let after = here << 1 | u64::from(goes_on) << (at % 64);
+                self.starts[block] |= here & !after;
+                self.inside[block] |= here & after;
+                if end == 64 {
+                    goes_on = here >> 63 == 1;
+                    at = (block + 1) * 64;
+                } else {
+                    at = self.slowly(text, block * 64 + end);
+                    goes_on = false;
+                }
+            }
+        }
+    }
+
+    /// The words around byte `at`, the first byte of a character that is not ASCII, until one of them ends at an ASCII
+    /// byte that is no part of a word. Gives the place of that byte (or the end of the text).
+    fn slowly(&mut self, text: &str, at: usize) -> usize {
+        let bytes = text.as_bytes();
+        // The word that can go on over `at` is read again from its start.
+        let from = at - bytes[..at].iter().rev().take_while(|b| b.is_ascii_alphanumeric()).count();
+        let mut words = Words::new(&text[from..]);
+        let mut position = usize::MAX;
+        while let Some(w) = words.next() {
+            if w.position == position {
+                continue; // the word again, without its escape letters
+            }
+            position = w.position;
+            let (start, to) = (from + w.from, from + w.to);
+            self.starts[start / 64] |= 1 << (start % 64);
+            self.set_inside(start + 1, to);
+            if w.pair.is_none() && bytes.get(to).is_none_or(|b| b.is_ascii() && !b.is_ascii_alphanumeric()) {
+                return to;
+            }
+        }
+        bytes.len()
+    }
+
+    fn set_inside(&mut self, from: usize, to: usize) {
+        let mut at = from;
+        while at < to {
+            let n = (64 - at % 64).min(to - at);
+            self.inside[at / 64] |= (!0u64 >> (64 - n)) << (at % 64);
+            at += n;
+        }
+    }
+
+    /// The words with a position of their own that start in these bytes. From a place inside no word to another one: the
+    /// positions between them.
+    pub fn count(&self, from: usize, to: usize) -> u32 {
+        let (a, b) = (from / 64, to / 64);
+        let (low, high) = (!0u64 << (from % 64), !(!0u64 << (to % 64)));
+        if a == b {
+            return (self.starts[a] & low & high).count_ones();
+        }
+        (self.starts[a] & low).count_ones() + self.starts[a + 1..b].iter().map(|w| w.count_ones()).sum::<u32>() + (self.starts[b] & high).count_ones()
+    }
+
+    /// The first byte at `at` or after it where the bit is `set`.
+    fn next(bits: &[u64], at: usize, set: bool) -> Option<usize> {
+        let of = |w: u64| if set { w } else { !w };
+        let mut mask = !0u64 << (at % 64);
+        for (i, w) in bits.iter().enumerate().skip(at / 64) {
+            let found = of(*w) & mask;
+            if found != 0 {
+                return Some(i * 64 + found.trailing_zeros() as usize);
+            }
+            mask = !0;
+        }
+        None
+    }
+
+    /// A cut at `at` is inside a word: the end of it (of a run of pairs: the end of the run).
+    pub fn inside(&self, at: usize) -> Option<usize> {
+        (self.inside[at / 64] >> (at % 64) & 1 == 1).then(|| WordMap::next(&self.inside, at, false).expect("the bit after the text is not set"))
+    }
+
+    /// The end of the first word that starts at `at` or after it.
+    pub fn next_end(&self, at: usize) -> Option<usize> {
+        let start = WordMap::next(&self.starts, at, true)?;
+        Some(WordMap::next(&self.inside, start + 1, false).expect("the bit after the text is not set"))
+    }
+
+    /// The end of the last word.
+    pub fn end(&self) -> Option<usize> {
+        let (i, w) = self.starts.iter().zip(&self.inside).map(|(a, b)| a | b).enumerate().rfind(|(_, w)| *w != 0)?;
+        Some(i * 64 + 64 - w.leading_zeros() as usize)
+    }
+}
+
 impl Tokenizer for WordTokenizer {
     type TokenStream<'a> = WordTokenStream<'a>;
     fn token_stream<'a>(&'a mut self, text: &'a str) -> WordTokenStream<'a> {
         self.token.reset();
-        WordTokenStream { text, at: 0, token: &mut self.token, slashes: 0, variant: None, paired: false }
+        WordTokenStream { words: Words::new(text), token: &mut self.token }
     }
 }
 
 impl TokenStream for WordTokenStream<'_> {
     fn advance(&mut self) -> bool {
-        self.token.text.clear();
-        if let Some((from, to)) = self.variant.take() {
-            // same position as the word before
-            (self.token.offset_from, self.token.offset_to) = (from, to);
-            push_folded(&mut self.token.text, &self.text[from..to]);
-            return true;
+        let t = &mut *self.token;
+        t.text.clear();
+        let Some(w) = self.words.next() else { return false };
+        (t.position, t.offset_from, t.offset_to) = (w.position, w.from, w.to);
+        match w.pair {
+            None => push_folded(&mut t.text, &self.words.text[w.from..w.to]),
+            Some((a, b)) => {
+                t.text.push(a);
+                t.text.extend(b);
+            }
         }
-        self.token.position = self.token.position.wrapping_add(1);
-        let (text, end) = (self.text, self.text.len());
-        while self.at < end {
-            let from = self.at;
-            let (c, len) = char_at(text, from);
-            self.at += len;
-            if len > 1 && is_pair(c) {
-                self.slashes = 0;
-                let second = std::mem::take(&mut self.paired);
-                let mut next = self.at;
-                while text[next..].starts_with(ZWSP) {
-                    next += ZWSP.len_utf8();
-                }
-                let n = text[next..].chars().next().filter(|&n| is_pair(n));
-                if n.is_none() && second {
-                    continue; // the last character of a run: it is in the pair before it
-                }
-                (self.token.offset_from, self.token.offset_to) = (from, self.at);
-                self.token.text.push(c);
-                if let Some(n) = n {
-                    // the pair; the next token starts at its second character
-                    self.token.text.push(n);
-                    self.token.offset_to = next + n.len_utf8();
-                    (self.at, self.paired) = (next, true);
-                }
-                return true;
-            }
-            if !c.is_alphanumeric() {
-                // a mark with no letter before it is a separator too
-                self.slashes = if c == '\\' { self.slashes + 1 } else { 0 };
-                continue;
-            }
-            let escaped = std::mem::take(&mut self.slashes) % 2 == 1;
-            if !is_cjk(c) {
-                // extend over the following letters, digits and marks; stop before a character of the other two kinds
-                let bytes = text.as_bytes();
-                while self.at < end {
-                    let b = bytes[self.at];
-                    if b < 0x80 {
-                        if !b.is_ascii_alphanumeric() {
-                            break;
-                        }
-                        self.at += 1;
-                        continue;
-                    }
-                    let (n, len) = char_at(text, self.at);
-                    if !(n.is_alphanumeric() || is_mark(n)) || is_cjk(n) || is_pair(n) {
-                        break;
-                    }
-                    self.at += len;
-                }
-            }
-            let to = self.at;
-            self.token.offset_from = from;
-            self.token.offset_to = to;
-            push_folded(&mut self.token.text, &self.text[from..to]);
-            let skip = if escaped { escape_len(&self.text[from..to]) } else { 0 };
-            if skip > 0 {
-                self.variant = Some((from + skip, to));
-            }
-            return true;
-        }
-        false
+        true
     }
     fn token(&self) -> &Token {
         self.token
@@ -375,6 +664,184 @@ mod tests {
             out.push((ts.token().position, ts.token().text.clone()));
         }
         out
+    }
+
+    /// The word rules as they were written first, one character after the other. The words are in the files of every
+    /// store: a change of them changes the file format.
+    struct Reference<'a> {
+        text: &'a str,
+        /// Byte offset of the next character to read.
+        at: usize,
+        token: &'a mut Token,
+        /// Backslashes right before the next character. Odd: the character is escaped.
+        slashes: usize,
+        /// The next token, at the same position: the last word without its escape letters.
+        variant: Option<(usize, usize)>,
+        /// The next character is the second half of the pair before it.
+        paired: bool,
+    }
+
+    impl Reference<'_> {
+        fn advance(&mut self) -> bool {
+            self.token.text.clear();
+            if let Some((from, to)) = self.variant.take() {
+                // same position as the word before
+                (self.token.offset_from, self.token.offset_to) = (from, to);
+                push_folded(&mut self.token.text, &self.text[from..to]);
+                return true;
+            }
+            self.token.position = self.token.position.wrapping_add(1);
+            let (text, end) = (self.text, self.text.len());
+            while self.at < end {
+                let from = self.at;
+                let (c, len) = char_at(text, from);
+                self.at += len;
+                if len > 1 && is_pair(c) {
+                    self.slashes = 0;
+                    let second = std::mem::take(&mut self.paired);
+                    let mut next = self.at;
+                    while text[next..].starts_with(ZWSP) {
+                        next += ZWSP.len_utf8();
+                    }
+                    let n = text[next..].chars().next().filter(|&n| is_pair(n));
+                    if n.is_none() && second {
+                        continue; // the last character of a run: it is in the pair before it
+                    }
+                    (self.token.offset_from, self.token.offset_to) = (from, self.at);
+                    self.token.text.push(c);
+                    if let Some(n) = n {
+                        // the pair; the next token starts at its second character
+                        self.token.text.push(n);
+                        self.token.offset_to = next + n.len_utf8();
+                        (self.at, self.paired) = (next, true);
+                    }
+                    return true;
+                }
+                if !c.is_alphanumeric() {
+                    // a mark with no letter before it is a separator too
+                    self.slashes = if c == '\\' { self.slashes + 1 } else { 0 };
+                    continue;
+                }
+                let escaped = std::mem::take(&mut self.slashes) % 2 == 1;
+                if !is_cjk(c) {
+                    // extend over the following letters, digits and marks; stop before a character of the other two kinds
+                    let bytes = text.as_bytes();
+                    while self.at < end {
+                        let b = bytes[self.at];
+                        if b < 0x80 {
+                            if !b.is_ascii_alphanumeric() {
+                                break;
+                            }
+                            self.at += 1;
+                            continue;
+                        }
+                        let (n, len) = char_at(text, self.at);
+                        if !(n.is_alphanumeric() || is_mark(n)) || is_cjk(n) || is_pair(n) {
+                            break;
+                        }
+                        self.at += len;
+                    }
+                }
+                let to = self.at;
+                self.token.offset_from = from;
+                self.token.offset_to = to;
+                push_folded(&mut self.token.text, &self.text[from..to]);
+                let skip = if escaped { escape_len(&self.text[from..to]) } else { 0 };
+                if skip > 0 {
+                    self.variant = Some((from + skip, to));
+                }
+                return true;
+            }
+            false
+        }
+    }
+
+    /// The words, their positions and their places are those of the reference, with and without their text: for texts
+    /// of every script, escapes, marks with no letter, zero width spaces, and the same texts cut at every place.
+    #[test]
+    fn the_words_are_those_of_the_reference() {
+        let mut texts = sample_texts();
+        let mut x = 5u64;
+        let parts: Vec<char> = "ab9 \\\\nru00e9.\n\"日本語ไทย한국\u{200b}\u{200b}éßΣς\u{300}\u{301}İ٣ၐ𝒳\t{}_-😀".chars().collect();
+        for n in 0..4000usize {
+            texts.push((0..n % 70).map(|_| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                parts[(x >> 33) as usize % parts.len()]
+            }).collect());
+        }
+        let mut words = 0;
+        for text in &texts {
+            let (mut token, mut want) = (Token::default(), Vec::new());
+            token.reset();
+            let mut r = Reference { text, at: 0, token: &mut token, slashes: 0, variant: None, paired: false };
+            while r.advance() {
+                want.push((r.token.position, r.token.offset_from, r.token.offset_to, r.token.text.clone()));
+            }
+            let (mut t, mut got) = (WordTokenizer::default(), Vec::new());
+            let mut s = t.token_stream(text);
+            while s.advance() {
+                let t = s.token();
+                got.push((t.position, t.offset_from, t.offset_to, t.text.clone()));
+            }
+            assert_eq!(got, want, "{text:?}");
+            assert_eq!(Words::new(text).map(|w| (w.position, w.from, w.to)).collect::<Vec<_>>(), want.iter().map(|w| (w.0, w.1, w.2)).collect::<Vec<_>>(), "{text:?}");
+            words += want.len();
+            // `each_word`: the words of the analyzer.
+            let (mut room, mut small) = (Default::default(), Vec::new());
+            each_word(text, &mut room, |at, w| {
+                small.push((at, std::str::from_utf8(w).unwrap().to_owned()));
+                Ok::<_, ()>(())
+            }).unwrap();
+            assert_eq!(small, self::words(text), "{text:?}");
+        }
+        assert!(words > 20_000, "{words}");
+        // It stops at the first error.
+        let mut n = 0;
+        assert_eq!(each_word("one two three", &mut Default::default(), |_, w| { n += 1; if w == b"two" { Err(n) } else { Ok(()) } }), Err(2));
+    }
+
+    /// `WordMap` says of every place of a text what the list of its words says: how many positions are before it, if it
+    /// is inside a word and where that ends, where the next word ends, and where the last one ends. For texts with every
+    /// kind of character at every place of a block of 64 bytes.
+    #[test]
+    fn the_map_of_the_words_is_the_list_of_them() {
+        let mut texts = sample_texts();
+        let mut x = 9u64;
+        let mut below = |n: usize| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 33) as usize % n
+        };
+        let rare: Vec<char> = "日本語ไทย한국\u{200b}éßΣς\u{300}\u{301}İ٣ၐ𝒳😀\u{2019}\u{a0}".chars().collect();
+        let plain: Vec<char> = "azAZ09ab  \\nru.\n\"/@[`{_-".chars().collect();
+        for n in 0..3000 {
+            // From only ASCII to nearly none of it; runs of letters that go over the end of a block.
+            let every = [1000, 100, 20, 5, 2][n % 5];
+            let letters = [0, 0, 3, 8][below(4)];
+            texts.push((0..below(400)).map(|_| if below(every) == 0 { rare[below(rare.len())] } else if below(10) < letters { 'k' } else { plain[below(plain.len())] }).collect());
+        }
+        let (mut map, mut asked) = (WordMap::default(), 0);
+        for text in &texts {
+            map.read(text);
+            let toks: Vec<Word> = Words::new(text).collect();
+            assert_eq!(map.end(), toks.last().map(|t| t.to), "{text:?}");
+            let inside = |p: usize| toks.iter().find(|t| t.from < p && p < t.to).map(|t| t.to);
+            for at in 0..=text.len() {
+                // A run of pairs is one word after the other, each inside the one before it.
+                let end = inside(at).map(|mut to| { while let Some(next) = inside(to) { to = next } to });
+                assert_eq!(map.inside(at), end, "{at} in {text:?}");
+                if end.is_some() || !text.is_char_boundary(at) {
+                    continue;
+                }
+                let next = toks.iter().find(|t| t.from >= at);
+                let all = toks.last().map_or(0, |t| t.position + 1);
+                let before = next.map_or(all, |t| t.position);
+                assert_eq!((map.count(0, at) as usize, map.count(at, text.len()) as usize), (before, all - before), "{at} in {text:?}");
+                let end = next.map(|t| { let mut to = t.to; while let Some(next) = inside(to) { to = next } to });
+                assert_eq!(map.next_end(at), end, "{at} in {text:?}");
+                asked += 1;
+            }
+        }
+        assert!(asked > 100_000, "{asked}");
     }
 
     #[test]

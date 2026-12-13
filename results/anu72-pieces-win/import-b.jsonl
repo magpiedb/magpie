@@ -1,0 +1,8 @@
+{"set": "real-lmcache", "pieces": false, "memory_mb": "default", "spans": 48034, "in_store": 48034, "peak_footprint_mib": 1180, "bytes_after_the_import": 407553152}
+{"set": "real-lmcache", "pieces": false, "memory_mb": 1024, "spans": 48034, "in_store": 48034, "peak_footprint_mib": 545, "bytes_after_the_import": 408541107}
+{"set": "real-lmcache", "pieces": true, "memory_mb": "default", "spans": 48034, "in_store": 48034, "peak_footprint_mib": 1174, "bytes_after_the_import": 92141519}
+{"set": "real-lmcache", "pieces": true, "memory_mb": 1024, "spans": 48034, "in_store": 48034, "peak_footprint_mib": 560, "bytes_after_the_import": 90059910}
+{"set": "small", "pieces": false, "memory_mb": "default", "spans": 809982, "in_store": 809982, "peak_footprint_mib": 1565, "bytes_after_the_import": 477808391, "bytes_at_rest_of_a_second_import": 457985610}
+{"set": "small", "pieces": false, "memory_mb": 1024, "spans": 809982, "in_store": 809982, "peak_footprint_mib": 808, "bytes_after_the_import": 481800838, "bytes_at_rest_of_a_second_import": 460238455}
+{"set": "small", "pieces": true, "memory_mb": "default", "spans": 809982, "in_store": 809982, "peak_footprint_mib": 1272, "bytes_after_the_import": 509149942, "bytes_at_rest_of_a_second_import": 451668974}
+{"set": "small", "pieces": true, "memory_mb": 1024, "spans": 809982, "in_store": 809982, "peak_footprint_mib": 594, "bytes_after_the_import": 449447026, "bytes_at_rest_of_a_second_import": 449381667}

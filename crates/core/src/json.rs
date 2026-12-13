@@ -289,9 +289,174 @@ pub(crate) fn check_build() -> crate::Result<()> {
     )))
 }
 
+/// A text that `write_span` writes: given to serde as bytes, which nothing else in a span is, so that `Compact` writes it.
+pub(crate) struct Text<'a>(&'a str);
+
+impl serde::Serialize for Text<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(self.0.as_bytes())
+    }
+}
+
+/// The plain layout of `serde_json` (no spaces), and bytes as a JSON text. `serde_json` looks at each byte of a text on
+/// its own, and that was the largest part of making a record of the write log; here eight at a time (D649).
+struct Compact;
+
+impl serde_json::ser::Formatter for Compact {
+    fn write_byte_array<W: ?Sized + std::io::Write>(&mut self, w: &mut W, bytes: &[u8]) -> std::io::Result<()> {
+        use serde_json::ser::CharEscape::*;
+        w.write_all(b"\"")?;
+        let (mut from, mut at) = (0, 0);
+        while let Some(i) = first_escaped(&bytes[at..]) {
+            at += i;
+            if from < at {
+                w.write_all(&bytes[from..at])?;
+            }
+            let escape = match bytes[at] {
+                b'"' => Quote,
+                b'\\' => ReverseSolidus,
+                8 => Backspace,
+                9 => Tab,
+                10 => LineFeed,
+                12 => FormFeed,
+                13 => CarriageReturn,
+                b => AsciiControl(b),
+            };
+            self.write_char_escape(w, escape)?;
+            at += 1;
+            from = at;
+        }
+        if from < bytes.len() {
+            w.write_all(&bytes[from..])?;
+        }
+        w.write_all(b"\"")
+    }
+}
+
+/// The first byte that JSON writes in another way in a text: under 0x20, a quote, a backslash.
+fn first_escaped(bytes: &[u8]) -> Option<usize> {
+    const ONES: u64 = u64::from_le_bytes([1; 8]);
+    const TOPS: u64 = ONES << 7;
+    let (blocks, rest) = bytes.as_chunks::<8>();
+    for (i, b) in blocks.iter().enumerate() {
+        let x = u64::from_le_bytes(*b);
+        // The top bit of each byte that is less than `n`. A borrow can set it too high only above a byte where it is
+        // right, and the lowest one is all that is asked.
+        let less = |x: u64, n: u64| x.wrapping_sub(ONES * n) & !x & TOPS;
+        let found = less(x, 0x20) | less(x ^ (ONES * b'"' as u64), 1) | less(x ^ (ONES * b'\\' as u64), 1);
+        if found != 0 {
+            return Some(i * 8 + found.trailing_zeros() as usize / 8);
+        }
+    }
+    let at = rest.iter().position(|&b| b < 0x20 || b == b'"' || b == b'\\')?;
+    Some(blocks.len() * 8 + at)
+}
+
+/// Writes a span as `serde_json::to_writer` does, byte for byte (the tests say so), in a fraction of the time when its
+/// texts are long.
+pub(crate) fn write_span(w: impl std::io::Write, span: &crate::Span) -> serde_json::Result<()> {
+    /// `Span` with the same names in the same order. A field that is new there does not compile here until it is added.
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Line<'a> {
+        trace_id: &'a str,
+        span_id: &'a str,
+        parent_span_id: &'a Option<String>,
+        name: &'a str,
+        kind: &'a str,
+        model: &'a Option<String>,
+        user_id: &'a Option<String>,
+        session_id: &'a Option<String>,
+        service: &'a Option<String>,
+        environment: &'a Option<String>,
+        tags: &'a [String],
+        started_at: i64,
+        ended_at: Option<i64>,
+        input_tokens: u64,
+        output_tokens: u64,
+        cost: Option<f64>,
+        status: crate::Status,
+        error: Option<Text<'a>>,
+        input: Text<'a>,
+        output: Text<'a>,
+        attributes: &'a Option<Value>,
+        events: &'a Option<Value>,
+        #[serde(skip_serializing_if = "crate::span::is_zero")]
+        cache_read_tokens: u64,
+        #[serde(skip_serializing_if = "crate::span::is_zero")]
+        cache_write_tokens: u64,
+        #[serde(skip_serializing_if = "crate::span::is_zero")]
+        reasoning_tokens: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time_to_first_token_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input_cost: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output_cost: Option<f64>,
+        #[serde(skip_serializing_if = "crate::span::is_false")]
+        cost_computed: bool,
+    }
+    #[rustfmt::skip]
+    let crate::Span {
+        trace_id, span_id, parent_span_id, name, kind, model, user_id, session_id, service, environment, tags, started_at,
+        ended_at, input_tokens, output_tokens, cost, status, error, input, output, attributes, events, cache_read_tokens,
+        cache_write_tokens, reasoning_tokens, time_to_first_token_ms, input_cost, output_cost, cost_computed,
+    } = span;
+    #[rustfmt::skip]
+    let line = Line {
+        trace_id, span_id, parent_span_id, name, kind, model, user_id, session_id, service, environment, tags,
+        started_at: *started_at, ended_at: *ended_at, input_tokens: *input_tokens, output_tokens: *output_tokens, cost: *cost,
+        status: *status, error: error.as_deref().map(Text), input: Text(input), output: Text(output), attributes, events,
+        cache_read_tokens: *cache_read_tokens, cache_write_tokens: *cache_write_tokens, reasoning_tokens: *reasoning_tokens,
+        time_to_first_token_ms: *time_to_first_token_ms, input_cost: *input_cost, output_cost: *output_cost,
+        cost_computed: *cost_computed,
+    };
+    serde::Serialize::serialize(&line, &mut serde_json::Serializer::with_formatter(w, Compact))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `write_span` gives the bytes of `serde_json` for every field, set and not set, and for texts with every byte
+    /// that JSON escapes at every place of a block of eight, next to characters of two to four bytes.
+    #[test]
+    fn a_span_is_written_as_serde_json_writes_it() {
+        let same = |s: &crate::Span| {
+            let mut out = Vec::new();
+            write_span(&mut out, s).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), serde_json::to_string(s).unwrap());
+        };
+        let mut s = crate::Span::new("t \"1\"", "s\\1", "k\n", -7);
+        same(&s);
+        let full = r#"{"traceId":"t","spanId":"s","parentSpanId":"p\u0007","name":"n","kind":"k","model":"m","userId":"u","sessionId":"x","service":"y","environment":"z","tags":["a","\""],"startedAt":1,"endedAt":2,"inputTokens":3,"outputTokens":4,"cost":0.5,"status":"error","error":"e\\","input":"i\n","output":"o\t","attributes":{"a":["\u0001"]},"events":[{"b":1.5}],"cacheReadTokens":5,"cacheWriteTokens":6,"reasoningTokens":7,"timeToFirstTokenMs":8,"inputCost":0.25,"outputCost":0.125,"costComputed":true}"#;
+        let all: crate::Span = serde_json::from_str(full).unwrap();
+        assert_eq!(serde_json::to_string(&all).unwrap(), full, "every field is set");
+        same(&all);
+        let signs: Vec<char> = (0..0x24).map(|b| b as u8 as char).chain(['[', '\\', ']', '\u{7f}', '\u{80}', '\u{a0}', 'é', '日', '😀', '\u{2028}', 'ÿ']).collect();
+        for c in &signs {
+            for before in (0..17).chain([55, 56, 57, 63, 64, 65, 71, 127, 128, 129, 1100]) {
+                for after in [0, 1, 7, 8, 9, 31, 32, 33, 70] {
+                    s.input = format!("{}{c}{}", "a".repeat(before), "é".repeat(after));
+                    same(&s);
+                }
+            }
+        }
+        let mut x = 5u64;
+        for n in 0..2000 {
+            let mut text = || -> String {
+                (0..if n % 10 == 0 { 3000 + x % 3000 } else { x % 60 }).map(|_| {
+                    x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+                    let i = (x >> 33) as usize;
+                    if i % 4 == 0 { signs[i / 4 % signs.len()] } else { 'w' }
+                }).collect()
+            };
+            (s.input, s.output, s.error) = (text(), text(), Some(text()));
+            same(&s);
+            x = x.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            x ^= x >> 33;
+        }
+    }
 
     /// A list or an object is one level; a number, a text, `true`, `null` is none.
     #[test]

@@ -25,6 +25,9 @@ fn one() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn dir(tag: &str) -> PathBuf {
+    // Every store of this thread cuts every long text, also one that nothing repeats (`src/seen.rs`): these tests are
+    // about what comes after the cut.
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-refused-delete-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
@@ -296,6 +299,7 @@ fn a_delete_in_the_log_that_is_refused_when_it_is_applied_again() -> Result<()> 
 #[test]
 fn killed_between_the_log_and_the_turn_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_REFUSED_CHILD_DIR") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let durability = if std::env::var("MAGPIE_CHILD_DURABILITY").as_deref() == Ok("os") { Durability::Os } else { Durability::Disk };
     let hold = Arc::new(testing::Hold::default());
     testing::HOLD.set(Some((1, hold.clone())));
@@ -599,6 +603,7 @@ fn a_stop_before_the_commit_past_a_refused_delete() -> Result<()> {
 #[test]
 fn stopped_inside_the_commit_past_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_PAST_CHILD_DIR") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let durability = match std::env::var("MAGPIE_CHILD_DURABILITY").as_deref() {
         Ok("none") => Durability::None,
         Ok("os") => Durability::Os,

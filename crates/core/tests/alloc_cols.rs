@@ -73,9 +73,11 @@ fn words(tag: &str, n: usize) -> String {
 
 #[test]
 fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-alloc-cols-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let st = Store::open(&d, Options { pieces: true, commit_interval: None, durability: Durability::None, ..Default::default() })?;
+    // `load_memory_bytes`: no groups of a load, so each commit below is one segment.
+    let st = Store::open(&d, Options { pieces: true, commit_interval: None, durability: Durability::None, load_memory_bytes: Some(0), ..Default::default() })?;
     // Segments of every shape: 511, 512 and 513 plain spans (rows at a block border; `ended_at` on half: optional);
     // a chat whose calls send their history (multi-valued runs, recipes, piece ends: more values than documents);
     // plain spans with the chat's spans at the END of the segment (sparse values at high document numbers); a
@@ -195,9 +197,10 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
     // (`OLD_FIXED`). The estimate of the preflight, which the kept column (D302) and the whole answer reserve, must
     // cover it. A store of its own: one more commit in the store above makes its small segments merge.
     const OLD_FIXED: usize = 9_216;
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-alloc-cols-ordered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    let st = Store::open(&d, Options { pieces: true, commit_interval: None, durability: Durability::None, ..Default::default() })?;
+    let st = Store::open(&d, Options { pieces: true, commit_interval: None, durability: Durability::None, load_memory_bytes: Some(0), ..Default::default() })?;
     st.write((0..200_000u64).map(|i| sp(&format!("r{:010}", i / 64 * 8 + i % 8), &format!("s{i}"), 70_000_000 + i as i64, "few", false)).collect::<Vec<_>>())?;
     st.commit()?;
     assert_eq!(testing::preflight(&st)?.iter().map(|l| l.0).max(), Some(0), "one segment");

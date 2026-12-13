@@ -127,7 +127,7 @@ A store that takes 32 MB of spans with no commit in between builds its files on 
 | A crash | With a write log (`'os'`, `'disk'`), every write that returned is there after the next open, which takes some seconds longer: it writes up to 10 seconds of the load again. With `'none'`, the writes after the last commit are gone: load them again. |
 | After it | The store joins its files in the background. That starts 1 second after the load: a `close()` before it waits for nothing, a later one waits for the joins that run. What is left goes on when a program opens the store to write, `magpie-server` too. A store that is only read after the load keeps its many files, and short questions take longer there. |
 
-One thread does the load with `pieces`, with fewer than 4 CPUs, or with a limit under about 1.2 GB. For old traces in files, use [`magpie-server import`](/reference/import).
+One thread does the load with fewer than 4 CPUs, or with a limit under about 1.2 GB (1.4 GB with `pieces`). For old traces in files, use [`magpie-server import`](/reference/import).
 
 ## Span fields
 

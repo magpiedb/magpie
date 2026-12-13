@@ -32,6 +32,9 @@ fn fresh(tag: &str) -> PathBuf {
         testing::GEN_LAYOUT.set(2);
     }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    // Every store of this thread cuts every long text, also one that nothing repeats (`src/seen.rs`): these tests are
+    // about what comes after the cut.
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-upgrade-{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&d).unwrap();
     d

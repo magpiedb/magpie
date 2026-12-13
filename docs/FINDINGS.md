@@ -10481,11 +10481,169 @@ The other tests: the text of the `429` and the four gauges say the numbers in us
 
 **Limits.** MinIO only. A grace time of 30 minutes was not waited for.
 
+## F167. Bulk loads in groups for stores with pieces (ANU-72, step A): the CPU work of a load with pieces falls from 1.33 to 2.36 times the load without to 0.98 to 1.42 times; the answers are the same
+
+**Status: MEASURED in bytes, counts and CPU seconds, one load of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine: the shared build machine (m8gd.16xlarge, 64 CPUs, load 30 to 70 from other work); each load held to 8 CPUs (`taskset`). CPU seconds of a shared machine move with what runs beside them, so a difference under about 5% says nothing. Settings of F105: zstd 9 in blocks of 1 MiB, no write log, one calling thread, batches of 1,000 spans; then `magpie-bench merge`. Main is `d9b3ac45`. Files: `results/anu72-pieces-win/` (`README.md` there). Decisions: D644 to D650.
+
+**What changed.** D599 turned the groups of F155 off for a store with pieces, so it loaded in the old way. Now it loads in groups too: one writer thread decides which span owns a piece, and the workers get finished documents. `Options::pieces` is still off by default, nothing new to set, and the file format is the same.
+
+| data set | CPU seconds on main: off, on | on / off | CPU seconds now: off, on | on / off | groups with pieces: main, now |
+|---|---:|---:|---:|---:|---:|
+| `small` | 44.3, 69.6 | 1.57 | 44.0, 62.7 | **1.42** | 0, 21 |
+| `real-wildchat` | 48.4, 64.5 | 1.33 | 47.8, 59.8 | **1.25** | 0, 14 |
+| `heavy` | 98.9, 182.4 | 1.84 | 97.7, 131.5 | **1.35** | 0, 64 |
+| `real-swe-smith` | 32.9, 47.1 | 1.43 | 32.9, 38.8 | **1.18** | 0, 14 |
+| `real-lmcache-new` | 4.8, 7.4 | 1.54 | 4.7, 6.1 | **1.32** | 0, 2 |
+| `real-lmcache` | 18.6, 43.8 | 2.36 | 18.4, 17.9 | **0.98** | 0, 9 |
+| `real-swe-smith-full-history` | 104.8, 231.5 | 2.21 | 97.3, 108.7 | **1.12** | 0, 45 |
+
+- **The goal of 1.2 is met by three sets of seven.** `small`, `real-wildchat`, `heavy` and `real-lmcache-new` are over it. What is left is the work of the cut and of the plan, also for texts that do not repeat (step B of the plan).
+- The exports of both builds and both sides have the same count and the same sum of the hashes of their lines, on every set.
+- The seconds of a load were not measured, so "about as fast as without pieces" is OPEN. What is sure: the work now runs on the workers (at most 4 to 7 groups at once on 8 CPUs), where it ran on one thread.
+
+**The size at rest and the memory** (bytes of the named files after the merges; the most memory of the process while it loads, files that it maps not counted out, MB):
+
+| data set | off | on | on / off | on / off on main | memory: off, on | on / off |
+|---|---:|---:|---:|---:|---:|---:|
+| `small` | 452,948,043 | 463,724,155 | **1.024** | 1.038 | 1,518, 1,031 | 0.68 |
+| `real-wildchat` | 516,585,473 | 516,835,428 | **1.000** | 1.017 | 1,788, 1,132 | 0.63 |
+| `heavy` | 1,624,293,456 | 1,004,923,579 | 0.619 | 0.619 | 1,048, 872 | 0.83 |
+| `real-swe-smith` | 333,730,226 | 292,779,140 | 0.877 | 0.890 | 1,002, 886 | 0.88 |
+| `real-lmcache-new` | 55,624,344 | 49,871,110 | 0.897 | 0.897 | 425, 490 | 1.15 |
+| `real-lmcache` | 389,491,455 | 89,671,394 | 0.230 | 0.230 | 599, 750 | 1.25 |
+| `real-swe-smith-full-history` | 1,874,800,055 | 519,532,620 | 0.277 | 0.277 | 847, 909 | 1.07 |
+
+`small` is still larger with pieces. Its loss got smaller only because the groups are joined to 2 or 3 segments where main left 5 or 6.
+
+**Less work, and where it was** (instructions by function, `callgrind` on the first part of each set, `scripts/pwcg.sh`). The first build with groups had 1.33 to 2.44 times the CPU work, mostly the same work two times on one thread. Four changes:
+- The steps of a chat in one write are cut from the end of the step before on (D648).
+- The record of the spool and of the write log is made 8 bytes at a time (D649).
+- The words of a document with pieces come to the index packed, with the room known before.
+- The whitespace tokenizer of our Tantivy reads 8 bytes at a time.
+
+A sieve for the words of new pieces was built, counted and taken out: 4% more instructions on `heavy`, not fewer on the others (D650).
+
+**The memory** is counted before it grows: the account of the writer's pieces (128 MiB) is a part of `load_memory_bytes`, the cut texts of a batch count in the queue, and a document with pieces asks for its room before it is made (D645, D647). With less memory there are fewer workers, then no groups, and never a lost write. `tests/load_memory.rs` has a case with pieces and holds the limit with an allocator that counts.
+
+**Checked** (the build machine):
+- The whole suite of the engine (77 test files) with pieces off, also on 4 CPUs with 4 test threads, and with every store of every test making pieces (`pieces-default`). Main fails there since F155 and F160: 15 of the 19 tests of `bulk` and 1 of 4 of `repeats` with `pieces-default`, because they ask for groups. They pass now.
+- `tests/bulk_pieces.rs` (new): random writes, upserts, deletes, drops, rebuilds of trace hours and commits against a store with neither pieces nor groups. An owner and its pointers in two groups, where the group of the owner is ready last. A worker that fails. A stop with a copy of the files at any moment, and the replay.
+- The crash test with pieces and groups: 11 runs, 300 kills, all pass (`crash-a.jsonl`): no acknowledged write is lost with a write log (with `Durability::None` a kill loses what came after the last commit, as promised). Two upgrade runs failed first: the tool asked for groups in the replays of an upgrade, where the new build makes none, with pieces off too. The tool does not ask that any more. Then six runs with kills in an upgrade pass, with and without pieces, 16 kills each (the last six lines).
+- `magpie-server import` of `real-lmcache` with pieces, memory limit 2,048 (the default) and 1,024 MB: at most 899 and 473 MiB of memory that is not a file (off: 913 and 503; `import-a.jsonl`). `small`: 1,068 and 721 (off: 1,764 and 1,014). `max_queued_bytes` was set smaller there for a store with pieces, because such a load had no groups; that line is gone.
+- The server and the S3 package (55 test files), the tests of our Tantivy (`crates/tantivy/upstream.sh test`), the Node package (316 tests) and the Python package (35).
+- 18 planted bugs, each found by the test of its rule (`plants-a.txt`). Four were not seen at first: three needed a test of their own, and one (an endless loop) took all the memory before its test could end.
+
+**Limits.** One load of each side on a shared machine, so the CPU seconds are a direction and not a result to show. The order of the merges moves the size a little (0.2% between two loads of `real-wildchat` without pieces). A limit of `contains` and `prefix` counts words per segment: a store with pieces and one without can end their segments at other places, so one can refuse a very wide search that the other answers. When both answer, the answers are the same (`stores_with_other_segments_differ_in_the_refusal_alone` in `tests/limit.rs`).
+
+## F168. Only a text that repeats is cut (ANU-72, step B): a store with pieces is smaller than one without on all seven data sets; the worst made-up set costs 1.3%. OPEN: 90,000 traces open at once cost 6% to 10%
+
+**Status: MEASURED in bytes, counts and CPU seconds, three loads of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine, settings and the meaning of the columns: F167. Before is step A (F167). Files: `results/anu72-pieces-win/` (`README.md` there says which file is which). Decisions: D651 to D655.
+
+**What changed.** Until now a store with pieces cut every text of 256 bytes or more. A cut costs 1% to 2.5% of a text, and most texts of `small` and `real-wildchat` have nothing to share. Now a text is cut only when at least 1,024 of its bytes, and a sixteenth of it, are in another text of the same trace and hour too. And a text is cut where an earlier text ended, so the next step of a chat points to all of the step before. `Options::pieces` is still off by default, nothing new to set, the file format is the same.
+
+**The size at rest** (bytes of the named files after the merges; the middle one of three loads):
+
+| data set | without pieces | with pieces | on / off | step A | main |
+|---|---:|---:|---:|---:|---:|
+| `small` | 452,946,603 | 447,077,747 | **0.987** | 1.024 | 1.038 |
+| `real-wildchat` | 516,587,570 | 510,368,245 | **0.988** | 1.000 | 1.017 |
+| `heavy` | 1,624,293,922 | 978,648,535 | **0.603** | 0.619 | 0.619 |
+| `real-swe-smith` | 333,729,445 | 291,500,589 | **0.873** | 0.877 | 0.890 |
+| `real-lmcache-new` | 55,624,022 | 49,669,458 | **0.893** | 0.897 | 0.897 |
+| `real-lmcache` | 389,491,603 | 84,388,236 | **0.217** | 0.230 | 0.230 |
+| `real-swe-smith-full-history` | 1,874,800,557 | 496,145,148 | **0.265** | 0.277 | 0.277 |
+
+The goal is met: all seven are smaller, and the five that won before win more.
+
+**The CPU work and the memory of the load** (the middle one of three):
+
+| data set | CPU seconds: off, on | on / off | step A | memory, MB: off, on | on / off |
+|---|---:|---:|---:|---:|---:|
+| `small` | 46.3, 59.8 | **1.29** | 1.42 | 1,588, 1,530 | 0.96 |
+| `real-wildchat` | 50.9, 58.5 | **1.15** | 1.25 | 1,774, 1,360 | 0.77 |
+| `heavy` | 102.6, 134.9 | **1.31** | 1.35 | 1,118, 962 | 0.86 |
+| `real-swe-smith` | 33.7, 40.5 | **1.20** | 1.18 | 1,076, 1,005 | 0.93 |
+| `real-lmcache-new` | 5.0, 6.3 | **1.25** | 1.32 | 431, 431 | 1.00 |
+| `real-lmcache` | 18.9, 18.7 | **0.99** | 0.98 | 670, 741 | 1.11 |
+| `real-swe-smith-full-history` | 100.9, 115.7 | **1.15** | 1.12 | 939, 978 | 1.04 |
+
+- **The goal of 1.2 is missed by three sets: `small` (1.29), `heavy` (1.31) and `real-lmcache-new` (1.25).** `real-swe-smith` is at the limit (1.16 to 1.20 in two rounds of three loads).
+- The instructions of the first part of each set (`callgrind`, `instructions-b.jsonl`) are 1.25 times (`small`), 1.14 (`heavy`), 1.23 (`real-lmcache-new`), 1.11 (`real-swe-smith`) and 1.17 (`real-wildchat`). The rest of the CPU seconds is waiting for memory.
+- Where it goes on `heavy`: the list of words W of each step of a chat (the words that only its pointers have): found, written, cut into words again and put into the index. W is a part of the file format. On `small`: the cut of all long texts, the plan, and the same list.
+- With the write log on (`Durability::Os`, two loads, `log-on-b.jsonl`) the on / off is 1.28 (`small`), 1.25 (`heavy`), 1.21 (`real-lmcache-new`), 1.17 (`real-swe-smith`) and 1.14 (`real-wildchat`): then both sides write the JSON of each span.
+- The goal for the memory (1.25) is met by the middle values. Single loads of `real-lmcache` without pieces went from 558 to 777 MB, so one pair can be at 1.32.
+- `magpie-server import` (a Mac, `import-b.jsonl`) with the default limit of 2,048 MB and with 1,024 MB: at most 1,174 and 560 MiB for `real-lmcache` with pieces (off: 1,180 and 545), 1,272 and 594 for `small` (off: 1,565 and 808). An import writes the spans in the order of time, and at rest `small` is smaller with pieces in that order too: 0.986 and 0.976. Right after the import, before the merges, its folder was 6.6% larger with the default limit (509 and 478 MB).
+
+**Data that was not used to choose the limits.** 15 made-up kinds (`scripts/holdout.py`), two of them in a random order too, and the spans of `small`, `real-wildchat` and `real-swe-smith` in a random order. Rows: `held-out.jsonl`. On / off, with one write of 1, 20, 100 and 1,000 spans each: for the made-up sets the four numbers differ by 0.0002 at most. `cut all` is the rule of before (step A, writes of 1,000).
+
+| made-up set | on / off | cut all | |
+|---|---:|---:|---|
+| `echo` | **1.0134** | 1.0280 | THE WORST CASE: each output comes again one time, inside the next input, between new texts |
+| `just-enough` | 1.0094 | 1.0196 | two texts of a trace with 1,100 to 1,500 bytes in common |
+| `just-enough-long` | 1.0091 | 1.0126 | the same with texts of 20 to 30 KB, a tenth in common |
+| `noise` | 1.0033 | 1.0063 | random bytes after a shared start |
+| `unique-short`, `-long`, `-huge`, `short-starts` | 1.0000 | 1.0102 to 1.0148 | nothing repeats, or only a short start |
+| `few-come-again` | 0.974 | 0.972 | one text in twelve comes again in a later write |
+| `middle` | 0.914 | 0.919 | the repeat is in the middle of the text |
+| `one-trace` | 0.873 | 0.873 | 36,439 spans of one trace, each text in two spans |
+| `agents` | 0.768 | 0.806 | ten agents of one trace side by side, with the same instructions |
+| `pairs-split` | 0.713 | 0.675 | each text comes two times, in two writes |
+| `pairs-split-long` | 0.703 | 0.681 | the same with 100 such texts in a trace |
+| `mixed` | 0.363 | 0.405 | chats of many traces, side by side |
+
+- So a limit moved by a little costs a little: just over it a text loses about 1%, and just under it the text is as large as without pieces.
+- What the new rule loses: the first copy of a text whose second copy comes in a later write is whole, until the store saw that such texts come again (`pairs-split`: 3.9 points).
+- The limits are the best of those that were tried. 1,024 or 2,048 bytes, a sixteenth or a fourth of the text, on three of the seven sets: with 2,048 bytes `small` is at 1.007, with a fourth `real-lmcache-new` is at 0.904 (`limits-cut.jsonl`). A sort of texts is cut at once when a sixteenth of its new bytes came again: an eighth, a fourth, a half and all of them were tried on 11 sets, and a sixteenth is the smallest on each, or within 800 bytes of it (`limits-sorts.jsonl`). A part smaller than a sixteenth was not tried.
+
+**The spans in a random order: the OPEN point.** Then every trace of the set is open until the end. One load of each (`shuffled.jsonl`); half and quarter: the spans of a half or a quarter of the traces.
+
+| spans in a random order | CPU seconds: off | main | step A | step B | size, on / off: main | step A | step B |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `small`, a quarter (204,841) | 17.2 | 48.0 | 44.6 | **18.2** | 0.977 | 0.949 | **0.922** |
+| `small`, a half (405,235) | 33.7 | 868.7 | 822.0 | **88.9** | 0.934 | 0.941 | **0.941** |
+| `real-swe-smith`, a quarter (81,873) | 10.1 | 12.5 | 10.8 | **11.1** | 0.812 | 0.801 | **0.860** |
+| `real-swe-smith`, a half (168,622) | 21.4 | 26.4 | 22.8 | **23.6** | 0.822 | 0.799 | **0.849** |
+
+- The four exports of each line are equal. `real-swe-smith` in a random order loses 5 to 6 points of the win of step A: more first copies are whole.
+- **All of `small` in a random order is LARGER with pieces: 1.062 to 1.097 in four loads, with about 18 minutes of CPU work** (held-out.jsonl, `shuffled-small-segments.txt`). All of `real-wildchat` is at 0.986 and all of `real-swe-smith` at 0.850.
+- Why: the tables of all open traces do not fit in the writer's account (128 MiB). In that load the writer pushed 347,720 traces out of its memory and committed 9 times for the room (the other three loads read 281,763 to 300,747 traces back from the index). Each commit writes the summaries of its traces again. After the merges the folder `traces/` had 361,297 documents and 266,976 of them were old versions: about 91 of its 123 MB by their share. Without them this store would be at 0.97 (calculated). The rule of the merges leaves them: a small segment of `traces/` waits for 8 neighbours, however many of its documents are deleted.
+- This is older than step B: the pieces of main do the same from a half of `small` on (25.8 times the CPU work, 132,577 traces read back; step B 2.6 times, 11,287). Step A had used 28 CPU minutes for 596,000 of the 809,982 spans when the machine stopped. Step B moves the point where it starts and does not take it away. The plan is in D655.
+
+**A trace with very many pieces.** The writer holds at most 65,536 pieces for one hour of one trace. In `one-trace` (texts of 300 to 3,000 bytes, every text in two spans) the old rule was full after about 27,000 spans, and then 22,166 pieces were not learned. The new rule has 63,389 pieces at the end: 1.74 for a span, so the stop comes at about 37,600 spans (calculated). After it the new texts are written at full cost; no write fails. This stays OPEN (D655).
+
+**Checked** (the build machine, if not said):
+- The whole suite of the engine (78 test files) with pieces off, and with every store of every test making pieces (`pieces-default`, 77 files; then on a Mac, with the tests as they are now, the unit tests, `bulk`, `bulk_pieces`, `repeated`, `pieces` and `model` again). The last run with pieces off was on the Mac: 77 files passed, and one timer test of `bulk` failed while the Mac had a load of 30 (it wants a commit 600 ms after its time) and passed with a load of 4.
+- On 4 CPUs with 4 test threads, pieces off: the first 45 files (with `load_memory`) on the build machine until it was stopped, the other 32 in a Linux container of the Mac; not the examples of the docs. Two tests of `upgrade` fail there for root, who may write into a closed folder, and pass for another user. One test of `pieces` failed at the removal of its own folder: a plain Tantivy reader has a watcher thread that makes a lock file. The test of before fails 2 of 300 times on 4 CPUs, the repaired one 0 of 300.
+- `tests/repeated.rs` (new) and `model_seen` (new seeds of the model test) run the rule of the product; every test of what comes after the cut uses the old rule through a test switch, so it still has pieces to test.
+- The crash test with pieces: 13 runs, 332 kills, all pass (`crash-b.jsonl`).
+- `bench/magpie/run.sh dev`, also `live`, with pieces off and on: every checked answer is right.
+- The server and the S3 package (55 test files), the Node package and the Python package.
+- 23 planted bugs, each found by the test of its rule (`plants-b.txt`, on the Mac). Seven were not seen at first: each got a test or a better one.
+- The exports of both sides have the same count and the same sum of the hashes of their lines, on every set and in every round.
+- One run with pieces OFF failed in `model_rebuild` (seed 7007). The fault was in the test: it copies the files of a running store one by one, and a commit that had just ended could delete two log files between two copies, so the copy had a hole that no crash leaves. The same failure was made on main `d9b3ac45` with a slow copy and a slow delete (seed 7015). The copy now takes the newest log file first, and with the same slow copy and slow delete three runs (72 cases) pass.
+
+**Limits.** A shared machine: the CPU seconds are a direction. What was seen is in memory only: after an open, and for what is older than about 230,000 to 460,000 pieces, the first copy of a text is whole again. The made-up sets are made of random words, so their own sizes say nothing about real data; only on against off counts. 
+
+**After the review (2026-12-13).** The reviewer found no wrong answer and no lost write, and named four limits that were not written here:
+- Two loads of the same input can cut a few texts in another way: the sorts of texts share 256 slots by a key that is new at each open. Only the size moves.
+- The table of the texts that were seen takes up to 13.1 MB for each open store with pieces, and no limit of the process counts it. With `--max-open-tenants 100` (the default) that is up to 1.31 GB (calculated). A store without pieces has no table.
+- One text of 30 MB that came three times in one trace got no pointer (24,875 pieces were not learned). The answers were right; nothing was saved.
+- The CPU seconds of the loads WITHOUT pieces are 2% to 7% higher in the table above than in the one of F167, on all seven sets. The two were made at other hours of a shared machine. It is the machine, not the code: main `97936cbb` and this code were counted on one Mac (a load without pieces, two rounds of each, taken in turn; `results/anu72-pieces-win/instructions-off-main.jsonl`). The two rounds of one build differ by less than 1.1%.
+
+| data set, without pieces | instructions on main, 10^9 | now | now / main |
+|---|---:|---:|---:|
+| `small` | 314.2 | 307.2 | 0.978 |
+| `real-wildchat` | 359.0 | 359.4 | 1.001 |
+| `real-swe-smith` | 279.2 | 274.1 | 0.981 |
+| `heavy` | 787.9 | 765.7 | 0.972 |
+
+So a user who never turns the option on pays nothing for it in a load.
+
 ---
 
-## F-LC-1. A folder that is behind the bucket catches up, and a read-only server can keep a full local copy (ANU-145)
+## F169. A folder that is behind the bucket catches up, and a read-only server can keep a full local copy (ANU-145)
 
-**Status: TESTED on MinIO, 2026-12-13. Not run on Amazon S3. Not timed: the machine was shared.** Files: `results/anu145-local-copy/`. How it works: `docs/S3.md`, "A folder that is behind catches up" and "A read-only server with a full local copy". Decisions: D-LC-1 to D-LC-14.
+**Status: TESTED on MinIO, 2026-12-13. Not run on Amazon S3. Not timed: the machine was shared.** Files: `results/anu145-local-copy/`. How it works: `docs/S3.md`, "A folder that is behind catches up" and "A read-only server with a full local copy". Decisions: D656 to D669.
 
 **What the first question costs a read-only server** (GET requests and bytes from the bucket; counts, no times). One synthetic store of 60,000 spans (78.2 MB, 77 files), blocks of 256 KB. "From the bucket": a new server with an empty cache folder for each question, after its open. "On the copy": `--copy-dir`, when the copy is whole. The 8 kinds are those of F145; the store is another one, so compare the two columns, not this table with F145.
 
@@ -10543,9 +10701,9 @@ A copy that answers finds a wrong byte only when a question cannot read it. The 
 
 ---
 
-## F-LC-2. A service that needs 3 s for each answer is asked once for each small request (ANU-145)
+## F170. A service that needs 3 s for each answer is asked once for each small request (ANU-145)
 
-**Status: TESTED with a service made for the test and with the fault proxy, 2026-12-13.** Since F164 a small request waits 2 s for its answer, then it is sent again. A service that needs 3 s for EVERY answer got each request twice, and each took 5 s. Now the first wait is twice the slowest of the last eight answers, at least 2 s and at most 30 s (D-LC-15).
+**Status: TESTED with a service made for the test and with the fault proxy, 2026-12-13.** Since F164 a small request waits 2 s for its answer, then it is sent again. A service that needs 3 s for EVERY answer got each request twice, and each took 5 s. Now the first wait is twice the slowest of the last eight answers, at least 2 s and at most 30 s (D670).
 
 | a service that needs 3 s for each answer | before | now |
 |---|---|---|
