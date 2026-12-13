@@ -48,7 +48,7 @@ use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, trace
 use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
 use crate::bulk::Bulk;
 use crate::one_span::{OneSpan, DELETE_BYTES};
-use crate::{tokenizer, Error, Result, Score, Span};
+use crate::{switch, tokenizer, Error, Result, Score, Span};
 
 mod delete;
 mod known;
@@ -1030,6 +1030,9 @@ pub mod testing {
     pub static PURGE_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Every save of a `meta.json` takes this much longer (ms). Tantivy takes a merged segment out of its list
     /// first and saves the file after: for that long the file on disk still names a segment that is gone (ANU-66).
+    /// A read-only store on a path waits this long (ms) between its read of both `meta.json` and its open of the files:
+    /// the time in which another program can replace them (switch.rs).
+    pub static FOLLOW_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     pub static META_SAVE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// Work of the writer that can grow with the size of a trace, counted in this process since it started
     /// (ANU-64). One number per name of `WORK_NAMES`. Counts, not times.
@@ -4596,18 +4599,26 @@ struct Follow {
     indexes: [Index; 2],
     readers: [IndexReader; 2],
     snap: Snapshot,
-    /// The two `meta.json` of the snapshot, and the files they name.
-    at: Mutex<([Vec<u8>; 2], [Vec<PathBuf>; 2])>,
+    /// The two `meta.json` of the snapshot, the files they name, and the token of the last switch before it (switch.rs).
+    at: Mutex<([Vec<u8>; 2], [Vec<PathBuf>; 2], switch::Token)>,
     /// Read the end of every new file in parallel before Tantivy opens it (`prefetch_tails`).
     prefetch: bool,
     what: String,
     /// A store on a path: its store folder, and the generation that its record named at the open (None: the files
     /// are in the store folder). A reload reads the record again: after an upgrade in place or its undo the store
     /// is in another folder, and the commit number alone does not say so (docs/DESIGN-UPGRADE.md B4, U6).
-    home: Option<(PathBuf, Option<u64>)>,
+    home: Option<Home>,
     /// When a read last asked the record for the generation (ms after `born`): `still_live`.
     asked: AtomicU64,
     born: Instant,
+}
+
+/// Where a read-only store on a path reads: its store folder, the generation that its record named at the open (None: the
+/// files are in the store folder), and the folders of the two indexes.
+struct Home {
+    root: PathBuf,
+    generation: Option<u64>,
+    folders: [IndexDir; 2],
 }
 
 /// What a reader of the folder knows about the writer of a store whose two `meta.json` are not a whole commit.
@@ -4688,13 +4699,21 @@ impl Follow {
     /// older commit to show. Up to `OPEN_WAIT_MS` for a writer that runs (D548), else up to `read_wait()`: a writer
     /// that stopped there may start again and repair the store. A commit whose files cannot be opened is tried
     /// again for `read_wait()`.
-    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool, home: Option<(PathBuf, Option<u64>)>) -> Result<Follow> {
+    /// While a switch runs (switch.rs) it waits too, up to `read_wait()`.
+    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool, home: Option<Home>) -> Result<Follow> {
         let dirs = [Pinned::new(spans), Pinned::new(traces)];
-        let root = home.as_ref().map(|(root, _)| root.clone());
+        let root = home.as_ref().map(|h| h.root.clone());
         let mut look = WriterLook::new(root.as_deref());
         let mut not_opened: Option<Instant> = None;
         let mut indexes: Option<[Index; 2]> = None;
         loop {
+            let Some(token) = Self::no_switch(&home)? else {
+                if look.started.elapsed() >= read_wait() {
+                    return Err(Self::switching(&what));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
             let (err, deadline) = match Self::newest(&dirs, &what)? {
                 (metas, false) => {
                     // A lock that cannot be asked (a file system with no locks): as a store on folders.
@@ -4703,6 +4722,7 @@ impl Follow {
                     (Self::apart(&what, wait, writer), look.started + wait)
                 }
                 (metas, true) => {
+                    Self::pause(&home);
                     for (d, m) in dirs.iter().zip(&metas) {
                         d.pin(m);
                     }
@@ -4726,9 +4746,13 @@ impl Follow {
                         Ok([reader(&ix[0])?, reader(&ix[1])?])
                     })();
                     match opened {
+                        Ok(_) if !Self::still(&home, &token)? => {
+                            Self::forget(&dirs, &home)?;
+                            (Self::switching(&what), look.started + Duration::from_millis(testing::OPEN_WAIT_MS.get()))
+                        }
                         Ok(readers) => {
                             let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
-                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what, home, asked: AtomicU64::new(0), born: Instant::now() });
+                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files, token)), prefetch, what, home, asked: AtomicU64::new(0), born: Instant::now() });
                         }
                         // A merge of the writer may have deleted a file of this commit already: again.
                         Err(e) => (e, *not_opened.get_or_insert_with(Instant::now) + read_wait()),
@@ -4746,7 +4770,7 @@ impl Follow {
     /// to another generation folder: the reader would go on answering from the old files with no word, and a
     /// commit number of the new generation can equal one of the old. Loud: the caller opens the store again.
     fn same_generation(&self) -> Result<()> {
-        let Some((root, opened)) = &self.home else { return Ok(()) };
+        let Some(Home { root, generation: opened, .. }) = &self.home else { return Ok(()) };
         let now = crate::door::generation_of(root)?;
         if now != *opened {
             // Every read from here on asks again (`still_live`), also a read right after a `refresh` that failed:
@@ -4790,27 +4814,73 @@ impl Follow {
         }
     }
 
+    /// `testing::FOLLOW_PAUSE_MS`.
+    fn pause(home: &Option<Home>) {
+        match testing::FOLLOW_PAUSE_MS.load(Relaxed) {
+            ms if ms > 0 && home.is_some() => std::thread::sleep(Duration::from_millis(ms)),
+            _ => {}
+        }
+    }
+
+    /// The token of the last switch of the folder; None while one runs. A store on folders has none.
+    fn no_switch(home: &Option<Home>) -> Result<Option<switch::Token>> {
+        home.as_ref().map_or(Ok(Some(None)), |h| switch::before(&h.root))
+    }
+
+    /// No file of the folder was replaced since `no_switch` gave this token.
+    fn still(home: &Option<Home>, token: &switch::Token) -> Result<bool> {
+        home.as_ref().map_or(Ok(true), |h| switch::same(&h.root, token))
+    }
+
+    fn switching(what: &str) -> Error {
+        refuse(format!(
+            "{what}: the files of this store are being replaced by a newer state of its bucket, or that stopped in the middle (the file {UNFINISHED_DOWNLOAD} is there): start the program that does it again to finish it"
+        ))
+    }
+
+    /// Every later open of a file takes the file that has the name now (`IndexDir::forget`).
+    fn forget(dirs: &[Pinned; 2], home: &Option<Home>) -> Result<()> {
+        for d in dirs {
+            d.inner.forget();
+        }
+        for f in home.iter().flat_map(|h| &h.folders) {
+            f.forget().map_err(tantivy::TantivyError::from)?;
+        }
+        Ok(())
+    }
+
     /// Files of `files` that `had` does not name.
     fn new_files<'a>(dirs: &'a [Pinned; 2], files: &'a [Vec<PathBuf>; 2], had: &[Vec<PathBuf>; 2]) -> Vec<(&'a Pinned, &'a PathBuf)> {
         (0..2).flat_map(|i| files[i].iter().filter(move |f| had[i].binary_search(f).is_err()).map(move |f| (&dirs[i], f))).collect()
     }
 
     /// Moves both indexes to the newest commit that both hold. Waits up to `read_wait()` while they are apart; then
-    /// fails and keeps the commit it has.
+    /// fails and keeps the commit it has. The same while another program replaces the files of the folder (switch.rs).
     fn reload(&self) -> Result<()> {
         let mut at = self.at.lock().unwrap(); // one reload at a time: the two folder watches, `refresh`
         self.same_generation()?;
         let deadline = Instant::now() + read_wait();
         loop {
-            let err = match Self::newest(&self.dirs, &self.what)? {
-                (_, false) => Self::apart(&self.what, read_wait(), Writing::Unknown),
-                (metas, true) if metas == at.0 => return Ok(()),
-                (metas, true) => match self.load(&metas, &at.1) {
-                    Ok(files) => {
-                        *at = (metas, files);
-                        return Ok(());
+            let err = match Self::no_switch(&self.home)? {
+                None => Self::switching(&self.what),
+                Some(token) => match Self::newest(&self.dirs, &self.what)? {
+                    (_, false) => Self::apart(&self.what, read_wait(), Writing::Unknown),
+                    (metas, true) if metas == at.0 && token == at.2 => return Ok(()),
+                    (metas, true) => {
+                        if token != at.2 {
+                            Self::forget(&self.dirs, &self.home)?;
+                        }
+                        match self.load(&metas, &at.1) {
+                            Ok(_) if !Self::still(&self.home, &token)? => Self::switching(&self.what),
+                            Ok((files, pair)) => {
+                                // Only now: until both reloaded, queries keep the old pair.
+                                *self.snap.lock().unwrap() = pair;
+                                *at = (metas, files, token);
+                                return Ok(());
+                            }
+                            Err(e) => e, // a merge may have deleted a file of this commit already: again
+                        }
                     }
-                    Err(e) => e, // a merge may have deleted a file of this commit already: again
                 },
             };
             if Instant::now() >= deadline {
@@ -4820,8 +4890,9 @@ impl Follow {
         }
     }
 
-    /// Opens both indexes at these `meta.json` and makes them the snapshot. Returns the files they name.
-    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<[Vec<PathBuf>; 2]> {
+    /// Opens both indexes at these `meta.json`. Returns the files they name, and the pair for the snapshot.
+    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher))> {
+        Self::pause(&self.home);
         for (d, m) in self.dirs.iter().zip(metas) {
             d.pin(m);
         }
@@ -4832,9 +4903,7 @@ impl Follow {
         for r in &self.readers {
             r.reload()?;
         }
-        // Only now: until both reloaded, queries keep the old pair.
-        *self.snap.lock().unwrap() = (self.readers[0].searcher(), self.readers[1].searcher());
-        Ok(files)
+        Ok((files, (self.readers[0].searcher(), self.readers[1].searcher())))
     }
 
     /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest): of a
@@ -5312,7 +5381,7 @@ impl Store {
         }
         if opts.read_only {
             // The door first (door.rs): the mark of a download, the record, both payloads, the names of the log.
-            let crate::door::Look::Store { live: path } = crate::door::look(&root, false)? else {
+            let crate::door::Look::Store { live: path } = switch::look(&root)? else {
                 return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
             };
             let tpath = path.join(TRACES_DIR);
@@ -5324,8 +5393,9 @@ impl Store {
             if !tpath.join("meta.json").exists() {
                 return Err(refuse(format!("{}: the traces index is missing", root.display())));
             }
-            let dir = |p: &Path| -> Result<Box<dyn Directory>> { Ok(Box::new(IndexDir::open(p).map_err(tantivy::TantivyError::from)?)) };
-            return Store::read_only(dir(&path)?, dir(&tpath)?, Some((root, path)));
+            let dir = |p: &Path| -> Result<IndexDir> { Ok(IndexDir::open(p).map_err(tantivy::TantivyError::from)?) };
+            let folders = [dir(&path)?, dir(&tpath)?];
+            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)));
         }
         // A generation folder is not a store folder (U10): asked before the lock, which makes a file.
         crate::door::not_a_generation(&root)?;
@@ -5795,8 +5865,9 @@ impl Store {
     }
 
     /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
-    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<(PathBuf, PathBuf)>) -> Result<Store> {
+    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>) -> Result<Store> {
         crate::json::check_build()?;
+        let (path, folders) = on.map(|(root, live, folders)| ((root, live), folders)).unzip();
         let what = path.as_ref().map_or("the store".to_string(), |p| p.0.display().to_string());
         // Also for `open_on`, which gets no path: the mark of a download that did not finish is a file of the span
         // folder. (A folder that does not know the name says "not there".)
@@ -5823,7 +5894,7 @@ impl Store {
         // also on S3: the bucket holds the files as the writer made them.
         let packed = PackedCache::new(crate::packed::CACHE_BYTES);
         // The generation of a store on a path: the folder of its live files says it.
-        let home = path.as_ref().map(|(root, live)| (root.clone(), (live != root).then(|| crate::upgrade::generation(root, live))));
+        let home = path.as_ref().zip(folders).map(|((root, live), folders)| Home { root: root.clone(), generation: (live != root).then(|| crate::upgrade::generation(root, live)), folders });
         let follow = Arc::new(Follow::open(Packed::new(spans, &packed), Packed::new(traces, &packed), what, path.is_none(), home)?);
         // No path: folders given by the caller (S3, a folder of a test), whose reads may allocate: a `.fast` file is
         // not packed, so its reads are the folder's own (D302, the review of `cef2d4c`, M1).
