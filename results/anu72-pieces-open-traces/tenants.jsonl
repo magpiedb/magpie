@@ -1,0 +1,6 @@
+{"code": "base", "busy": {"process": 583501170, "seen": 0, "writer_accounts": 0}, "pieces": false, "quiet": {"process": 586653204, "seen": 0, "writer_accounts": 0}, "spans": 1000, "tenants": 100, "text": 3000}
+{"code": "base", "busy": {"process": 700237634, "seen": 0, "writer_accounts": 95907328}, "pieces": true, "quiet": {"process": 703045052, "seen": 0, "writer_accounts": 95907328}, "spans": 1000, "tenants": 100, "text": 3000}
+{"code": "now", "busy": {"process": 583382230, "seen": 0, "writer_accounts": 0}, "pieces": false, "quiet": {"process": 586535896, "seen": 0, "writer_accounts": 0}, "spans": 1000, "tenants": 100, "text": 3000}
+{"code": "now", "busy": {"process": 630037880, "seen": 21299200, "writer_accounts": 26709504}, "pieces": true, "quiet": {"process": 586817820, "seen": 0, "writer_accounts": 0}, "spans": 1000, "tenants": 100, "text": 3000}
+{"code": "now, the final code", "busy": {"process": 583381671, "seen": 0, "writer_accounts": 0}, "pieces": false, "quiet": {"process": 586533705, "seen": 0, "writer_accounts": 0}, "spans": 1000, "tenants": 100, "text": 3000}
+{"code": "now, the final code", "busy": {"process": 629030902, "seen": 21299200, "writer_accounts": 26709504}, "pieces": true, "quiet": {"process": 585861500, "seen": 0, "writer_accounts": 0}, "spans": 1000, "tenants": 100, "text": 3000}

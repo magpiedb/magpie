@@ -10624,8 +10624,135 @@ The goal is met: all seven are smaller, and the five that won before win more.
 
 **Limits.** A shared machine: the CPU seconds are a direction. What was seen is in memory only: after an open, and for what is older than about 230,000 to 460,000 pieces, the first copy of a text is whole again. The made-up sets are made of random words, so their own sizes say nothing about real data; only on against off counts. 
 
+**Later (2026-12-13, step C):** the random order is solved (F-C-1) and the memory of the seen texts has a limit for the process (F-C-5).
+
 **After the review (2026-12-13).** The reviewer found no wrong answer and no lost write, and named four limits that were not written here:
 - Two loads of the same input can cut a few texts in another way: the sorts of texts share 256 slots by a key that is new at each open. Only the size moves.
 - The table of the texts that were seen takes up to 13.1 MB for each open store with pieces, and no limit of the process counts it. With `--max-open-tenants 100` (the default) that is up to 1.31 GB (calculated). A store without pieces has no table.
 - One text of 30 MB that came three times in one trace got no pointer (24,875 pieces were not learned). The answers were right; nothing was saved.
 - The CPU seconds of the loads WITHOUT pieces are 2% to 7% higher in the table above than in the one of F167, on all seven sets. The two were made at other hours of a shared machine. If it is the code or the machine is OPEN until the instructions of both are counted.
+
+
+## F-C-1. Pieces with 90,000 traces open at once (ANU-72, step C): the store is 5% smaller than without pieces, for 1.04 times the CPU work. Before it was 8% larger, for 11 times the work
+
+**Status: MEASURED in bytes, counts, CPU seconds and instructions, one load of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine: a MacBook (Apple M-series, 10 CPUs, macOS), not the build machine of F167 and F168. The instructions are those that macOS counts for the process (`/usr/bin/time -l`, "instructions retired"): they move by about 1% between two equal loads on a busy machine, the CPU seconds by 10% and more. Settings: `zstd9-b1048576`, `Durability::None`, writes of 1,000 spans, one commit at the end. "Before" is step B (commit `c9e9aec5`, F168). Files and scripts: `results/anu72-pieces-open-traces/` (its `README.md` says which file is which). Decisions: D-C-1 to D-C-6.
+
+**The case.** A company with many agents has the trace of every agent open at the same time. The test is the one of F168: all 809,982 spans of `small` in a random order, so nearly all of its 90,000 traces are open until the end.
+
+| spans in a random order | | bytes at rest | on / off | CPU seconds | on / off | instructions, billions | on / off |
+|---|---|---:|---:|---:|---:|---:|---:|
+| all of `small` (809,982) | off | 711,900,985 | | 69.5 | | 538.2 | |
+| | before | 765,708,812 | 1.076 | 791.5 | 11.39 | 10,173.6 | 18.90 |
+| | now | 673,745,686 | **0.946** | 72.5 | **1.04** | 623.2 | **1.16** |
+| a half (405,235) | off | 357,777,057 | | 29.6 | | 236.4 | |
+| | before | 330,619,270 | 0.924 | 76.7 | 2.59 | 755.4 | 3.20 |
+| | now | 331,293,318 | **0.926** | 32.0 | **1.08** | 254.3 | **1.08** |
+| a quarter (204,841) | off | 178,696,749 | | 16.8 | | 119.2 | |
+| | before | 164,708,913 | 0.922 | 15.2 | 0.90 | 129.3 | 1.08 |
+| | now | 164,705,884 | **0.922** | 16.3 | **0.97** | 128.2 | **1.08** |
+
+- The goal was: no larger than without pieces, and at most 1.5 times the CPU work. The exports of each set are equal on every side.
+- The other sets of F168 in a random order are as they were: a quarter of `real-swe-smith` is at 0.861 (before 0.861), with 1.04 times the instructions; a half of `real-swe-smith` is at 0.857 (before 0.857), with 1.03 times the instructions.
+
+**Where the work went, before** (all of `small`): the writer read 282,113 traces back from the index, with 586,525 stored documents and 1,031,184 pieces. It pushed the tables of 347,114 traces out of its memory, 700 MB of tables in all, and committed 9 times only to get room. Each commit wrote the summaries of its traces again: after the merges `traces/` held 373,629 documents, 279,308 of them old versions, in 126 MB (33 MB without pieces). So both suspects of F168 were right, and one cause was behind both: the memory for one open trace.
+
+**What changed.**
+1. *A small table (D-C-1).* The writer keeps the pieces of each open trace in memory. Three hash maps took about 2,500 bytes for an average trace of `small`, now one sorted list takes about 610 (the most that the account held, with 22,774 traces). The account has 128 MiB for a store: room for about 219,000 such traces, before 54,000 (calculated).
+2. *Only the tables go (D-C-2).* When there is no room, the tables of the oldest traces go and the facts of these traces stay. So no commit reads the spans of a trace again only to write its summary.
+3. *A load must be paid (D-C-3).* A table comes back from the index only for a text that repeats, at most once in a commit, and only for a part of the work of the writes: a quarter of the bytes of the texts pay for it. Without it 3,000 agents and a cache for 100 of them made 15,000 loads for 18,000 writes; with it the test holds them under a quarter of the writes (`the_loads_are_a_small_part_of_the_work`).
+4. *Old versions do not wait (D-C-4).* F-C-4.
+5. *A store with no piece yet loads its traces too.* Before, a store whose traces were all forgotten before their first repeat never shared anything, and so did a store that was made with the option off and has only traces like that (`a_store_with_no_piece_yet_shares_too`: no load and no pointer before the fix).
+
+**Now** (all of `small`): the writer reads 1,213 traces back (2,902 stored documents), pushes no table out, never commits for the room, and its account holds at most 37 of its 128 MiB. 30,494 texts are whole because their trace was forgotten: the open traces have more spans than the 500,000 that the writer remembers (`trace_cache_spans`, F-C-6). `traces/` has 94,321 documents in 33 MB, as without pieces.
+
+## F-C-2. The seven data sets in their normal order lose nothing (ANU-72, step C)
+
+Machine and columns: F-C-1. One load of each side, back to back; `heavy` three times.
+
+| data set | before, bytes | now, bytes | now / before | before, instructions | now | now / before | CPU seconds: before, now |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `small` | 448,860,971 | 446,959,977 | 0.9958 | 387.6 | 386.3 | 0.997 | 49.9, 39.1 |
+| `real-wildchat` | 518,507,886 | 518,823,065 | 1.0006 | 430.6 | 427.7 | 0.993 | 48.5, 42.7 |
+| `heavy` | 978,065,470 | 978,317,615 | 1.0003 | 903.6 | 903.7 | 1.000 | 115.1, 102.0 |
+| `real-swe-smith` | 292,881,507 | 292,873,133 | 1.0000 | 312.4 | 307.4 | 0.984 | 36.3, 29.0 |
+| `real-lmcache-new` | 49,789,157 | 49,789,507 | 1.0000 | 49.8 | 49.4 | 0.992 | 5.9, 4.5 |
+| `real-lmcache` | 84,403,771 | 84,404,107 | 1.0000 | 167.7 | 167.9 | 1.001 | 17.3, 15.3 |
+| `real-swe-smith-full-history` | 497,207,087 | 497,179,459 | 0.9999 | 980.6 | 984.4 | 1.004 | 77.4, 86.2 |
+
+- The goal was: the sizes within 0.2% of F168, and no more CPU work.
+- All seven are within 0.06% of the old code on the same machine, and `small` is 0.4% smaller. Two loads of one input differ by up to 0.2% (F168). The instructions are equal within 1.6%.
+- The sizes of F168 are of the build machine (8 CPUs). There `real-wildchat` was 510,368,245 bytes; this Mac makes 518.5 MB with the old code too, because it cuts the load into other segments.
+- The hash of each export is the one of F168.
+- With the old code `heavy` pushed the tables of 6,400 traces out and `real-swe-smith-full-history` 3,565. With the new code no set pushes a table out. The account holds at most 62 MB (`heavy`), before 110 MB.
+
+## F-C-3. Slow live traffic with every trace open (ANU-72, step C)
+
+The bench in its live mode sends each span two times (its start, then its end) as an `upsert`. Here with all 22,774 traces of a quarter of `small` open at once, and a commit after each 2,000 events: 205 commits, each with about 1,700 traces. Machine and columns: F-C-1. At the end both indexes are merged into one segment each, so the sizes have no old version in them. The exports of all rows are equal.
+
+| account of the writer, spans that it remembers | | bytes | on / off | instructions, billions | on / off | CPU seconds | traces loaded | texts whole for want of a table |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| as the product: 128 MiB, 500,000 | off | 177,744,100 | 1.000 | 1,255.6 | 1.00 | 132.0 | 0 | 0 |
+|  | before | 152,805,976 | 0.860 | 1,232.0 | 0.98 | 126.6 | 0 | 0 |
+|  | now | 152,873,580 | 0.860 | 1,184.1 | 0.94 | 126.1 | 0 | 0 |
+| 8 MiB, 500,000 | off | 177,744,100 | 1.000 | 1,255.6 | 1.00 | 132.0 | 0 | 0 |
+|  | before | 170,063,720 | 0.957 | 3,114.1 | 2.48 | 290.8 | 63,865 | 52,776 |
+|  | now | 156,068,498 | 0.878 | 1,559.3 | 1.24 | 169.4 | 2,160 | 11,129 |
+| 128 MiB, 50,000 | off | 177,706,854 | 1.000 | 1,475.2 | 1.00 | 131.6 | 0 | 0 |
+|  | before | 177,355,930 | 0.998 | 1,605.2 | 1.09 | 135.3 | 0 | 99,727 |
+|  | now | 175,540,068 | 0.988 | 1,949.3 | 1.32 | 185.4 | 16,391 | 99,721 |
+
+- **As the product runs** (first block), pieces make this store 14% smaller for 6% fewer instructions than without pieces. No table goes out of the memory. The account holds at most 10 MB, before 51 MB.
+- **The second block has an account of 8 MiB**, so that the tables do not fit: the case of about 360,000 open traces in the 128 MiB of the product (calculated). The store is 12% smaller for 1.24 times the instructions (1.28 times the CPU seconds). Before it was 4% smaller for 2.48 times.
+- **The third block remembers only 50,000 spans** (the product: 500,000), so the writer forgets whole traces, with pieces on and off. Here pieces win little: 1.2% less disk for 1.32 times the instructions (1.41 times the CPU seconds). The work is under the limit of D-C-3 and the answers are right, but a user with more than 500,000 spans in open traces and this kind of traffic gains more from a larger `trace_cache_spans`. The old code shared nothing here.
+
+## F-C-4. Old versions in `traces/` do not wait for neighbours any more (ANU-72, step C)
+
+Every commit writes the summary of each trace that it touched again, and the old one becomes a deleted document. The merges of `traces/` took 8 small segments of one size at a time, however many of their documents were deleted. So a store with few commits and many changed traces kept them: 279,308 of 373,629 documents in the case of F-C-1, 93 of its 126 MB by their share.
+
+Now, when the old versions of the whole folder are more than its live documents, and more than 10,000, the small segments that are more than half old versions merge at once (`merge::old_versions`, D-C-4). This holds for a store without pieces too. A test makes such a folder and counts (`segments_that_are_mostly_old_versions_do_not_wait` and its neighbours in `src/merge.rs`). With the compact table the case of F-C-1 does not commit for the room any more, so its `traces/` has no old version left to merge: this rule is for the stores that commit often and for long.
+
+## F-C-5. 100 tenants with pieces in one process: 47 MB more than without, and 0.3 MB when they are quiet. Before 117 MB, and nothing was given back (ANU-72, step C)
+
+**MEASURED** with `TENANTS=100 SPANS=1000 TEXT=3000` and the test `measure` of `tests/tenant_memory.rs`: one process, 100 stores with the options of a tenant, each with 1,000 spans of chats whose steps add 3,000 new bytes. The bytes are the live blocks of the process (its own allocator counts them), so no file that is mapped is in them.
+
+| 100 stores | with traffic | more than off | the writers' accounts | the memory of seen texts | quiet for 15 minutes | more than off |
+|---|---:|---:|---:|---:|---:|---:|
+| pieces off | 583.4 MB | | 0 | 0 | 586.5 MB | |
+| pieces on, before | 700.2 MB | 116.7 MB | 95.9 MB | not counted | 703.0 MB | 116.5 MB |
+| pieces on, now | 630.0 MB | 46.6 MB | 26.7 MB | 21.3 MB | 586.8 MB | **0.3 MB** |
+
+The last line once more with the final code: 629.0 MB with traffic (45.6 MB more than off) and 585.9 MB when quiet (0.7 MB less than off).
+
+What an operator can count on, with any number of stores in one process:
+- The memory of the texts that were seen takes at most 64 MiB for ALL stores together, and 64 KB for each store. Before, each store could take 13.1 MB: 1.31 GB for the default of 100 open tenants (calculated).
+- The tables of the open traces take at most 128 MiB for one store, by need: about 0.27 MB for each store here. There is no limit for all stores together. The facts of the open traces, which a store without pieces has too, take more than the tables (about 350 bytes and the names for each span).
+- A store with no write for 15 minutes gives both back. When the stores use more than half of the 64 MiB, a store gives its part back after one minute without a write.
+- What it costs: after such a pause the first copy of a text is whole once more, as after an open.
+
+## F-C-6. What stays, and how step C was checked (ANU-72)
+
+**Limits.**
+- **One text of about 20 MB or more that repeats is stored whole.** The reviewer of F168 found it with a text of 30 MB that came three times in one trace. The cause: a text with pointers needs the list of its different words in one piece of memory, and that list has a limit of 16 MiB (D-g6w-4). Texts of made-up words of 8, 16 and 20 MB got their pointers at the third copy; 24 and 30 MB did not. The answers are right. A larger limit is memory that every store could take, so this stays (D-C-6).
+- **More spans in open traces than `trace_cache_spans` (500,000)**: the writer forgets whole traces then, with pieces on and off. A part of the texts of a forgotten trace is whole. All of `small` in a random order is such a case.
+- **A very small store of made-up words is larger with pieces**, before this step and now. A text with a pointer keeps its words in a second word list, and a small store of random words has few copies of a text for many different words. Found with the `dev` set of the bench (1,331 spans: 1,939,596 bytes without, 2,145,202 with). The first spans of five sets, both indexes merged into one segment each, exports equal; step B is within 0.01% of each number "on" (`small-stores.jsonl`):
+
+| data set | 1,000 spans: off | on | on / off | 10,000 spans: off | on | on / off |
+|---|---:|---:|---:|---:|---:|---:|
+| `small` | 968,191 | 1,087,648 | 1.123 | 6,782,527 | 7,270,726 | 1.072 |
+| `real-wildchat` | 1,314,540 | 1,343,608 | 1.022 | 13,126,155 | 12,974,956 | 0.988 |
+| `real-swe-smith` | 1,207,408 | 1,082,660 | 0.897 | 11,074,135 | 9,636,128 | 0.870 |
+| `real-lmcache-new` | 1,154,380 | 1,092,126 | 0.946 | 10,208,385 | 9,293,430 | 0.910 |
+| `heavy` | 13,195,537 | 9,238,373 | 0.700 | 128,767,774 | 79,296,624 | 0.616 |
+
+  Real agent runs win from 1,000 spans on. Real chats lose 29 KB at 1,000 spans and win at 10,000. Not measured: where between the two it turns.
+- Two loads of one input differ by up to 0.2% in size (the sorts of texts have a random key at each open, F168).
+- One machine, a laptop with other work on it. `small` is made-up text. 90,000 open traces were loaded as fast as possible; the live runs have 22,774.
+- No run of an hour with slow traffic was made: it belongs to the long acceptance run.
+
+**Checked.** On the MacBook, with the code of this step:
+- The engine suite with pieces off: 917 tests in 81 files. 913 passed in the run and 4 failed, because they expected a load for a short text, which makes none since D-C-3. With longer texts the four pass (their two files were run again). With `--features pieces-default`: 917 passed, 0 failed. Both have the model test that pushes tables out and loads them again, and `tests/load_memory.rs`.
+- The server and S3 suites against MinIO (`S3_TESTS=require`): 537 passed, 0 failed.
+- The crash test with pieces (`scripts/crash.sh`): 13 runs, 176 kills, 40 of them between the two commits of a commit, 802 tables pushed out and 394 loaded in the children, no write that the log had accepted was lost. Two of the 13 runs say `pass: false`: no kill came at the moment between the two commits, so they did not test it; the same two runs once more did, and pass. Builds on the way had 408 kills more, all runs passed (`crash-c.jsonl`).
+- `bench/magpie/run.sh dev zstd9-b1048576` and `... live`, with pieces off and on: every answer right.
+- 40 planted bugs, each seen by a test (`plants-c.txt`, `scripts/plants-c.py`). Two more were taken out, because they change nothing that a user can see; the script says why.
+- The exports with pieces off, before and now are equal in every load of F-C-1 to F-C-3 and of the table above (a hash of the sorted lines).

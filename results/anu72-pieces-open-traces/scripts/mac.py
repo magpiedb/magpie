@@ -1,10 +1,11 @@
 """One load, its merges and the digest of its export, per side and data set, one after the other (a shared Mac): bytes,
 counts, CPU seconds and instructions (`/usr/bin/time -l`), no times.
 DATA=<folder of the sets> OUT=<file> SIDES="<label>=<magpie-bench>=<0 or 1> ..." [MODE=live] [DIGEST=0] [ENV="K=V ..."] python3 mac.py <set> ...
+VARIANT=zstd9-b1048576-one: both indexes are merged into one segment at the end, so no old version is in the sizes.
 MODE=live: many open traces with small commits (ENV="MAGPIE_BENCH_WINDOW=<traces> MAGPIE_BENCH_COMMIT_EVERY=<upserts>")."""
 import json, os, re, subprocess as sp, sys, tempfile, time
 from pathlib import Path
-D, V = Path(os.environ["DATA"]), "zstd9-b1048576"
+D, V = Path(os.environ["DATA"]), os.getenv("VARIANT", "zstd9-b1048576")
 WORK = Path(os.getenv("WORK", tempfile.gettempdir())) / "open-traces"
 WORK.mkdir(parents=True, exist_ok=True)
 oracle = WORK / "oracle.json"
