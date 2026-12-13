@@ -265,8 +265,9 @@ impl Reader {
     }
 
     /// Ends the thread of `keep_copy` and waits for it: the folder can be deleted or given to another reader after it.
-    /// The bucket answers from then on. Not needed at the end of a process: a copy that is stopped at any moment goes
-    /// on at the next start.
+    /// The bucket answers from then on: call `refresh` before the next question, because the store of the bucket stood
+    /// still while the copy answered, and can show an older state. Not needed at the end of a process: a copy that is
+    /// stopped at any moment goes on at the next start.
     pub fn stop_copy(&self) {
         if let Some(c) = self.copy.get() {
             c.stop();

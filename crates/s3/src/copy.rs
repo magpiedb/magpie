@@ -291,7 +291,8 @@ impl Copy {
         }
         // The first whole state is there, and the copy fetches what came since: with a writer that uploads all the
         // time, the bucket would be ahead of it at each end. Not while it waits after an error.
-        if w.held.is_none() || w.wait.is_some() || w.check.is_some() {
+        // And not for a copy that was stopped: it does not come back.
+        if w.held.is_none() || w.wait.is_some() || w.check.is_some() || w.stop {
             w.held_back = None;
             return false;
         }
@@ -354,6 +355,11 @@ impl Copy {
             Some(h) if w.behind().is_none() && w.check.is_none() => {
                 let all = h.files.values().map(|f| f.size).sum();
                 (h.n, all, all)
+            }
+            // A newer state is known, and its download has not begun: the last one that began is that of the held state.
+            Some(h) if w.check.is_none() && self.progress.manifest.load(Relaxed) == h.n => {
+                let size = |held: bool| w.newest.files.iter().filter(|(name, f)| !held || h.files.get(*name) == Some(*f)).map(|(_, f)| f.size).sum();
+                (w.newest.n, size(false), size(true))
             }
             _ => (self.progress.manifest.load(Relaxed), self.progress.target_bytes.load(Relaxed), self.progress.bytes.load(Relaxed)),
         };

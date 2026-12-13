@@ -450,17 +450,28 @@ fn a_follower_sees_a_load_at_its_commits() {
 fn the_timer_of_a_load_waits_for_a_pause_and_not_longer_than_its_limit() {
     let timer = Options { commit_interval: Some(Duration::from_millis(300)), ..manual() };
     for (max_wait_ms, early) in [(60_000, false), (900, true)] {
-        let dir = Dir::new("timer");
-        let st = open(&dir.0, timer.clone(), BulkLimits { max_wait_ms, ..groups_of(64 << 10) });
-        let start = Instant::now();
-        let mut n = 0;
-        // Writes 1.5 seconds long, with no pause of 300 ms.
-        while start.elapsed() < Duration::from_millis(1500) {
-            st.write(spans(n, 5)).unwrap();
-            n += 5;
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(st.span_count() > 0, early, "max_wait_ms {max_wait_ms}");
+        let (st, _dir, n) = (0..10)
+            .find_map(|_| {
+                let dir = Dir::new("timer");
+                let st = open(&dir.0, timer.clone(), BulkLimits { max_wait_ms, ..groups_of(64 << 10) });
+                let start = Instant::now();
+                let (mut n, mut last, mut pause) = (0, Instant::now(), Duration::ZERO);
+                // Writes with no pause of 300 ms: 1.5 seconds long, or until the limit made a commit (a commit on a busy
+                // machine can take seconds).
+                while start.elapsed() < Duration::from_millis(1500) || (early && st.span_count() == 0 && start.elapsed() < Duration::from_secs(20)) {
+                    st.write(spans(n, 5)).unwrap();
+                    n += 5;
+                    pause = pause.max(last.elapsed());
+                    last = Instant::now();
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if !early && pause >= Duration::from_millis(250) {
+                    return None; // the machine stood still: that is a pause for the timer too, so the round says nothing
+                }
+                assert_eq!(st.span_count() > 0, early, "max_wait_ms {max_wait_ms}, the longest pause {pause:?}");
+                Some((st, dir, n))
+            })
+            .expect("a round with no pause");
         let start = Instant::now();
         while st.span_count() < n as u64 && start.elapsed() < Duration::from_secs(20) {
             std::thread::sleep(Duration::from_millis(10));

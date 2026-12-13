@@ -231,8 +231,10 @@ pub fn a_copy_that_cannot_follow_gives_the_questions_back(env: &Env) -> Res<Valu
     g.put(5)?;
     let m = g.upload()?;
     c.answers("the copy to answer again")?;
-    ensure!(c.shown()? == g.at[&m.wal_seq] && c.copy().last_error.is_none(), "the copy after it caught up: {:?}", c.copy());
+    let (st, now) = (c.copy(), c.shown()?);
+    ensure!(now == g.at[&m.wal_seq] && st.last_error.is_none(), "the copy after it caught up shows the state before ({}): {st:?}", now == new);
     c.r.stop_copy();
+    c.r.refresh(&c.st).map_err(s)?;
     ensure!(!c.copy().answers && c.shown()? == g.at[&m.wal_seq], "after the copy was stopped the bucket answers");
     g.stop()?;
     Ok(json!({"tries": st.errors}))

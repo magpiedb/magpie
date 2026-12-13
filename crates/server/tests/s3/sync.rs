@@ -189,9 +189,12 @@ pub fn a_name_never_leaves_the_folder(env: &Env) -> Res<Value> {
         }
         ensure!(tree(&dir).keys().all(|f| f.extension().is_some_and(|e| e == "lock")), "the refused start left {:?}", tree(&dir).keys());
     }
+    // The server itself, as a person starts it: on an empty folder, with the manifest of the first name.
+    let e = Srv::writer(env, "sync-name-srv", "sync-name-0", &env.dir("sync-name-srv"), &["--s3-take-over"]).err().ok_or("a server took a manifest that names a file outside its folder")?;
+    ensure!(e.contains("that no store has"), "{e}");
     let left: Vec<_> = tree(&outside).into_keys().collect();
     ensure!(left.is_empty(), "files outside the folder: {left:?}");
-    Ok(json!({"names": names.len(), "refused": said.len()}))
+    Ok(json!({"names": names.len(), "refused": said.len() + 1}))
 }
 
 /// Every file of a store folder with its bytes, but for lock files (they are empty) and the token of a switch.
