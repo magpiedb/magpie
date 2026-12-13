@@ -888,11 +888,15 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         (_, None) if a.logins_file.is_some() => return Err("--logins-file is for --public-url (the MCP browser login)".into()),
         _ => {}
     }
-    // On Linux both would be taken, and the second one fails only when the store is open (`Ports::open`).
+    // On Linux both would be taken, and the second one fails only when it listens (`Ports::open`). A wildcard address
+    // has every address of its family.
     let at = [("--http-addr", Some(a.http)), ("--grpc-addr", Some(a.grpc)), ("--metrics-addr", a.metrics)];
+    let same = |a: SocketAddr, b: SocketAddr| {
+        a.port() != 0 && a.port() == b.port() && (a.ip() == b.ip() || (a.is_ipv4() == b.is_ipv4() && (a.ip().is_unspecified() || b.ip().is_unspecified())))
+    };
     for (i, (one, addr)) in at.iter().enumerate() {
-        if let Some((other, _)) = at[i + 1..].iter().find(|(_, b)| addr.is_some_and(|a| a.port() != 0) && b == addr) {
-            return Err(format!("{one} and {other} have the same address and port: give each its own port"));
+        if let Some((other, _)) = at[i + 1..].iter().find(|(_, b)| addr.zip(*b).is_some_and(|(a, b)| same(a, b))) {
+            return Err(format!("{one} and {other} need the same port of the same address: give each its own port"));
         }
     }
     a.tls = match (cert, key) {
@@ -931,6 +935,7 @@ struct Ports {
     metrics: Option<TcpSocket>,
     /// Open: the server serves them, or an upgrade answers on them meanwhile (`upgrading.rs`).
     open: Option<upgrading::Ports>,
+    open_metrics: Option<TcpListener>,
     http: SocketAddr,
     grpc: SocketAddr,
     /// The demo: a port was in use, so it has free ones.
@@ -961,7 +966,7 @@ impl Ports {
         };
         let taken = taken.map_err(|e| cannot_listen(a.http, a.grpc, &e))?;
         let metrics = a.metrics.map(one).transpose().map_err(|e| cannot_listen_metrics(a, &e))?;
-        Ok(Ports { taken: Some(taken), metrics, open: None, http: a.http, grpc: a.grpc, moved })
+        Ok(Ports { taken: Some(taken), metrics, open: None, open_metrics: None, http: a.http, grpc: a.grpc, moved })
     }
 
     /// Opens the two ports (once; after an upgrade they are open already). It can fail on Linux: two programs can take
@@ -973,6 +978,21 @@ impl Ports {
         let (http, grpc) = self.taken.take().expect("taken at the start");
         let both = || Ok(upgrading::Ports { http: http.listen(BACKLOG)?, grpc: grpc.listen(BACKLOG)? });
         both().map_err(|e: std::io::Error| cannot_listen(self.http, self.grpc, &e))
+    }
+
+    /// Opens the port of `--metrics-addr` (once).
+    fn open_metrics(&mut self, a: &Args) -> Result<Option<TcpListener>, String> {
+        if let Some(open) = self.open_metrics.take() {
+            return Ok(Some(open));
+        }
+        self.metrics.take().map(|m| m.listen(BACKLOG)).transpose().map_err(|e| cannot_listen_metrics(a, &e))
+    }
+
+    /// Opens every port now, for `open` and `open_metrics` later. A client that connects meanwhile waits.
+    fn open_all(&mut self, a: &Args) -> Result<(), String> {
+        self.open = Some(self.open()?);
+        self.open_metrics = self.open_metrics(a)?;
+        Ok(())
     }
 }
 
@@ -1442,6 +1462,14 @@ async fn main() -> ExitCode {
         }
         _ => None,
     };
+    // The demo writes before the store is open for the server, so its ports must be sure before that: every one listens
+    // now. (Nothing waits for a demo to be ready, as the Helm chart does for a server.)
+    if demo {
+        if let Err(e) = ports.open_all(&a) {
+            eprintln!("magpie-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     // From here on the start changes things: folders, the claim of a bucket, the files of a store. Everything that can
     // refuse the start by itself is above (D672), and what deletes is below: the retention starts when the ports are
     // open and the server is sure to run.
@@ -1604,7 +1632,7 @@ async fn main() -> ExitCode {
     let checked = |addr: SocketAddr| keys.is_none() && (addr.ip().is_loopback() || !a.allowed_hosts.is_empty());
     let for_port = |addr| if checked(addr) { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
     let (http_srv, grpc_srv) = (for_port(a.http), for_port(a.grpc));
-    let listening = ports.open().and_then(|p| Ok((p, ports.metrics.take().map(|m| m.listen(BACKLOG)).transpose().map_err(|e| cannot_listen_metrics(&a, &e))?)));
+    let listening = ports.open().and_then(|p| Ok((p, ports.open_metrics(&a)?)));
     let (upgrading::Ports { http, grpc }, metrics) = match listening {
         Ok(open) => open,
         Err(e) => {
