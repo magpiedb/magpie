@@ -110,7 +110,7 @@ As before, a store with no pieces and a span of 124 to 126 levels in its write l
 
 Progress goes to stderr, one line per second: lines, bytes and spans read (pass 1), then spans written and the time up to which every span is written (pass 2).
 
-At the end, one line of JSON goes to stdout, its keys in alphabetical order. From the next release, the last line on stderr says the result in words: `imported 809,982 spans from 1 file in ...`. Here it is with one field per line (the numbers: `results/import-small.json`, a run made before the key `replacedCharacters`, which is always 0 for `magpie` lines):
+At the end, one line of JSON goes to stdout, its keys in alphabetical order. From the next release, the last line on stderr says the result in words: `imported 809,982 spans from 1 file in ...`. The numbers below come from `results/import-small.json`. That run predates `replacedCharacters`. This example adds that key, leaves out `seconds` and shows one field per line:
 
 ```json
 {
@@ -125,7 +125,6 @@ At the end, one line of JSON goes to stdout, its keys in alphabetical order. Fro
   "replacedCharacters": 0,
   "runs": 10,
   "scores": 0,
-  "seconds": ...,
   "skippedLines": 0,
   "spans": 809982,
   "spansInStore": 809982,
@@ -187,7 +186,7 @@ The answers are right on any store. What changes is how well the store's files f
 
 Right after the import there are more files (24 to 26 here). The store joins them in the background the next time a writer opens it, for example when the server starts.
 
-Old data into a store with newer data is as good as an import into an empty store, if the import is under about 11 GB of text. A larger import joins files while it runs, and two files can then cover a part of the time. 0.1.0 does that at any size (12 files, 1.21 here).
+In this test, importing the newer half first and the older half second left one file per point in time, just as in an empty store. The 0.1.0 test left 12 files with some overlap (mean 1.21, `results/import-small.json`). From the next release, a bulk load holds off merges until the index has 200 segments. With the default memory that is about 11 GB of text, an estimate. The largest load in F155 was 4.8 GB.
 
 So for a large history, **import first, into an empty store, then go live.** If the server is live already, export the live store. Import the history and that export into a new store, and point the server at the new store. An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both. The server's `--retention` holds for imported spans too.
 
@@ -196,7 +195,7 @@ So for a large history, **import first, into an empty store, then go live.** If 
 - Each span is read as JSON twice.
 - `--memory-mb` is a plan, not a wall: the process can take more ([Memory](#memory)).
 - No resume: a stopped import starts again from the first line, and replacing the spans it wrote takes the time and the memory of "the same file a second time".
-- A large import (from about 11 GB of text) of old data into a store with newer data can leave two files on part of the time range.
+- When merges run during an import, files can overlap in time. This can also happen with too little memory for a bulk load.
 - Not through the server: no HTTP route, and the server must be stopped. Only the `magpie-server` binary has it: not the `magpiedb` crate, nor the Node and Python packages.
 - LangSmith: a score is the average of a run's feedback; the single feedback rows are another export and are not read. The LangSmith sample has empty inputs and outputs, so real LangChain message text was not checked.
 - A span with a wrong time (year 1970, year 3000) is written as it is, and makes one file of the store cover a long time.

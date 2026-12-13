@@ -132,6 +132,8 @@ await store.close()
 
 ### Rust
 
+In a Rust project, add the crate. To start in an empty folder, run `cargo init --bin` first.
+
 ```sh
 cargo add magpiedb
 ```

@@ -28,7 +28,7 @@ curl localhost:4318/v1/storage
 
 ## Get the store size
 
-`GET /v1/storage` tells where the store is and how big it is. Right: `read`. With tenants: the store of the request's tenant.
+`GET /v1/storage` tells where the store is and how big it is. Right: `read`. With tenants: the store of the request's tenant. The number of bytes can differ even with the same sample data.
 
 <ResponseField name="mode" type="string">
   `"local"` for a store on the disk. With `--s3`, the answer also has the state of the uploader or of the reader: see [the server and S3](/reference/server-s3).

@@ -61,7 +61,7 @@ The output has one line of JSON. Here are the fields that say it worked:
 }
 ```
 
-From the next release, the last line says the same in words:
+From the next release, the last line says the same in words. Here is an example. Your counts and time will differ.
 
 ```text
 magpie-server import: imported 9 spans from 2 files in 0.03 s. The store now has 9 spans in 3 traces.
@@ -100,7 +100,7 @@ The copy is a store of its own. To restore, stop the server of `traces`. Then st
 |---|---|
 | where it runs | It reads the folder, not the API, so it needs no API key. Run it on the machine of the store, as a user who can read the store folder. Nothing in the store folder changes. |
 | `--to` | A new folder or an empty one. For a job that runs every night, put the date in the name: `--to "backups/$(date +%F)"`. |
-| what is in the copy | Every write of one commit of the store, the last one when the copy starts, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing. A trace that was deleted or purged before that commit is not in the copy. |
+| what is in the copy | Every write of one commit of the store, the last one when the copy starts, and nothing after. A write accepted just before the backup can be missing. A trace that was deleted or purged before that commit is not in the copy. |
 | systems | Linux and macOS only: on another system the command refuses. |
 | size | Each backup copies the whole store; there is no incremental backup. While a copy runs, the files that a merge of the server removes keep their disk space until the copy ends. |
 

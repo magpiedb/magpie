@@ -8,14 +8,14 @@ Every error of the query API is JSON with one field: `{"error": "message"}`, exc
 A wrong body gets `400`:
 
 ```sh
-curl localhost:4318/v1/count -d '{"filter": {"text": "refund"}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"word": "refund"}}}'
 ```
 
 ```json wrap
-{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=1c37738e4800cdf9, 101 bytes)"}
+{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes)"}
 ```
 
-From the next release, the server takes this short form as `{"words": "refund"}` ([Quick queries](/queries/quick-queries)), and the message of a body that it cannot read ends with an example body of the route.
+Use `words` in place of `word`. From the next release, the server adds an example to this error and also accepts [short queries](/queries/quick-queries).
 
 ## Status codes
 

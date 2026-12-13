@@ -63,16 +63,16 @@ The sample is a part of [`testdata/query-examples.json`](https://github.com/magp
 A query with an unknown field, or a value of the wrong type, gets `400`. The server never reads it as "match everything".
 
 ```sh
-curl localhost:4318/v1/count -d '{"filter": {"text": "refund"}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"word": "refund"}}}'
 ```
 
 ```json wrap
-{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=1c37738e4800cdf9, 101 bytes)"}
+{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes)"}
 ```
 
 The message gives the place and what the server expected. It never quotes the request, because a prompt can be private: it gives a short hash and a length instead. The library (Rust, Node, Python) gives the full message. More: [Errors and limits](/reference/api/errors).
 
-From the next release, the server takes this short form as `{"words": "refund"}` ([Quick queries](/queries/quick-queries)), and the message of a body that it cannot read ends with an example body of the route.
+Use `words` in place of `word`. From the next release, the server adds an example to this error and also accepts [short queries](/queries/quick-queries).
 
 <Columns cols={2}>
   <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">

@@ -31,6 +31,9 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 | `magpie-server keygen [--tenant default] --rights read\|write\|read,write [--expires 2027-01-31] [--keys-file <file>]` | Make an API key. The line for the key file goes to stdout, the key to stderr, only this once. `--keys-file` (from the next release): add the line to this file (a new file has mode 600), and only the key goes to stdout. `--expires` (from the next release): an end date, as a date or an RFC 3339 time. See [API keys](/reference/tenants-and-keys#api-keys). |
 | `magpie-server import ...` | Load old traces from files into a store. Flags: [Import](/reference/import). |
 | `magpie-server backup [--dir <dir> \| --tenants-dir <dir> [--tenant <id>]] --to <new folder> [--min-free-mb N]` | From the next release. Copy a store while the server runs on it and takes writes: its last commit, into a new folder that opens as a store. It reads the folder and needs no API key. See [Backup](/operations/backup-import#the-backup-command). |
+| `magpie-server query [flags] '<search>'` | From the next release. [Search a running server](/queries/quick-queries#search-from-the-command-line) from the terminal. |
+| `magpie-server upgrade [--check \| --finalize \| --undo] --dir <dir>` | From the next release. [Upgrade a store](/operations/upgrade). For all tenants, use `--tenants-dir` in place of `--dir`. |
+| `magpie-server mcp configure [--print]` | From the next release. [Connect a coding agent](/guides/mcp). With `--print`, show the settings without writing them. |
 | `magpie-server doctor [--url http://127.0.0.1:4318] [--json]` | Check a running server: it answers, the API key, the version, and one test span sent and found again. Flags: [doctor](/reference/doctor-setup). |
 | `magpie-server setup [--dir .] [--json]` | Print how the app in a folder sends its traces, by its language and agent framework. Writes no file. See [setup](/reference/doctor-setup). |
 | `magpie-server mcp login-code --tenant <id> \| logins \| revoke ... --keys-file <file>` | The MCP browser login of a server with `--public-url`: a one-time login code for a person with no key, the list of logins, take logins back. From the next release. See [For the admin](/guides/mcp#for-the-admin). |
@@ -46,7 +49,7 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 |---|---|---|
 | `--dir` | `magpie/traces` in the data folder of the user (the demo: `magpie/demo`); in 0.1.0 one of `--dir` and `--tenants-dir` is required | The store folder. Made if it does not exist. The data folder: `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` on Linux. A `magpie` folder that the server makes there is for your user alone (mode 700). With `--s3`, or with no `HOME`, `--dir` is required. |
 | `--tenants-dir` | one of `--dir` and `--tenants-dir` | One store per tenant, in `<dir>/<tenant id>`. Needs `--auth`. See [Tenants](/operations/tenants). |
-| `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`; `/v1/metrics` and `/v1/logs` are answered and not stored), the query API and the viewer. An IP address and a port: the server looks up no host name. |
+| `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`; [metrics and logs](/reference/api/otlp#metrics-and-logs) use the same port), the query API and the viewer. An IP address and a port: the server looks up no host name. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
 | `--metrics-addr` | none | Also serve `GET /metrics` (Prometheus) on this address, alone and with no key. From the next release. See [Metrics and Grafana](/operations/metrics). |
 | `--durability` | `disk` | What an accepted write survives: `disk` a machine crash, `os` a crash of the server process, `none` nothing after the last commit. See [Durability](/operations/durability-upgrades#durability). |
@@ -60,7 +63,7 @@ The default addresses accept local connections only. Before you accept traces fr
 
 | flag | default | meaning |
 |---|---|---|
-| `--auth` | none | `keys`: every request needs an API key. `trusted-header`: the server trusts `x-magpie-tenant` (tenants only). With `--tenants-dir`, one of the two is required. |
+| `--auth` | none | `keys`: reading or writing trace data needs an API key. `trusted-header`: the server trusts `x-magpie-tenant` (tenants only). With `--tenants-dir`, one of the two is required. |
 | `--keys-file` | none | The key file (JSON Lines), with `--auth keys`. The server reads it again every 2 s. See [the key file](/reference/tenants-and-keys#api-keys). |
 | `--public-url` | none | With `--auth keys`: the MCP browser login. The address your agents use (`https://...`; `http://` only for `127.0.0.1`, `[::1]` or `localhost`; no path). An agent then connects to `<url>/mcp` by its URL alone. From the next release. See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
 | `--logins-file` | `mcp-logins.json` next to `--keys-file` | Where the MCP logins are kept: hashes only, mode 600. Only with `--public-url`. From the next release. |
@@ -220,7 +223,7 @@ Tested: the OpenTelemetry JS exporters (protobuf, JSON, gRPC) with a key and TLS
 
 | event | what happens |
 |---|---|
-| a write gets `200` | Searchable after the next commit. The store commits 0.5 s after the first write that waits, and the commit takes time too (with `disk`, a full flush). So a span shows no sooner than about 0.5 s after its `200`, later on a busy machine (`tests/searchable.rs`, F90). |
+| a write gets `200` | Searchable after the next commit. The store commits 0.5 s after the first write that waits, and the commit takes time too (with `disk`, a full flush). A later write can join that commit and wait less than 0.5 s. A busy machine can take longer (`tests/searchable.rs`, F90). |
 | SIGINT or SIGTERM | Both listeners stop. The server waits for the requests in progress and closes the store (a final commit). A slow client ends at `--header-timeout` or `--body-timeout`; an export to a slow reader has no limit. |
 | a wrong flag | Exit code 2. |
 | the server's TLS certificate is not valid now | The server does not start (exit code 1). |

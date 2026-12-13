@@ -6,11 +6,13 @@ The engine of Magpie: an embedded store for AI-agent traces. One engine does thr
 2. Whole-trace queries: "runs where a tool failed AND the agent was asked about refunds".
 3. Sums: tokens, cost and counts per model, user or day.
 
-It runs inside your process, like SQLite. It needs Rust 1.89 or newer. A store is one folder of files that do not change after they are written. One process writes a store; other processes can open it read-only.
+It runs inside your process, like SQLite. It needs Rust 1.89 or newer. A store keeps its index files and write log in one folder. One process writes a store; other processes can open it read-only.
 
 The same engine is in the Node package (`npm install magpiedb`), the Python package (`pip install magpiedb`) and in `magpie-server`, which takes OpenTelemetry traces over OTLP and serves a JSON query API: <https://github.com/magpiedb/magpie>.
 
 ## Example
+
+In an empty folder, run `cargo init --bin`, then `cargo add magpiedb`. Save this as `src/main.rs`:
 
 ```rust
 use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};

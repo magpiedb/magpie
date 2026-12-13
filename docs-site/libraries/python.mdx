@@ -28,7 +28,11 @@ Method names are snake_case. The dicts (spans, scores, queries, answers) have th
 A span is a plain dict. For your editor and a type checker, import its type, and the type of each query and answer:
 
 ```python
-from magpiedb import Span, TraceQuery
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from magpiedb import Span, TraceQuery
 
 def step(run: str, number: int, at: int) -> Span:
     return {"traceId": run, "spanId": str(number), "kind": "tool_call", "startedAt": at}
@@ -37,7 +41,7 @@ failed: TraceQuery = {"filter": {"hasError": True}, "limit": 20}
 ```
 
 <Note>
-Not in 0.1.0, it comes with the next release: the types are there at run time. With 0.1.0, import them under `if TYPE_CHECKING:`.
+Not in 0.1.0, it comes with the next release: the types are there at run time. The example also works on 0.1.0 because only the type checker imports the types.
 </Note>
 
 ## Open and close

@@ -103,9 +103,13 @@ if (page.nextCursor) {
 const hits = await call("/v1/traces/find", { q: "refund", from: "7d" });
 console.log(hits.count, "traces say refund");
 
-// The newest trace, with every span
-const { spans } = await call(`/v1/traces/${page.traces[0].traceId}`);
-for (const s of spans) console.log(s.startedAtIso, s.kind, s.name, s.model ?? "", s.cost ?? 0);
+// The newest trace, if the store has one
+const newest = page.traces[0];
+if (newest) {
+  const id = encodeURIComponent(newest.traceId);
+  const { spans } = await call(`/v1/traces/${id}`);
+  for (const s of spans) console.log(s.startedAtIso, s.kind, s.name, s.model ?? "", s.cost ?? 0);
+}
 ```
 
 Run it with your read key:
@@ -114,6 +118,8 @@ Run it with your read key:
 export MAGPIE_READ_KEY=mgp_...
 node magpie.mjs
 ```
+
+An empty store prints `0 traces`. To try this with data, [send a sample run](/quickstart#send-a-sample-run) with a separate [write key](/operations/keys-tls#use-the-key).
 
 `q` takes the search syntax of the [viewer](/reference/viewer): `refund model:gpt-4o is:error`. `from` and `to` take `"1h"`, `"7d"` or a date. Every route and field: [HTTP API](/reference/http-api).
 

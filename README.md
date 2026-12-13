@@ -21,6 +21,11 @@ On macOS or Linux, install the server and start it:
 
 ```sh
 curl -fsSL https://magpiedb.com/install.sh | sh
+```
+
+If the installer prints an `export PATH` line, run it in this terminal. Then start the server:
+
+```sh
 magpie-server --dir traces
 ```
 

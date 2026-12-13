@@ -653,7 +653,7 @@ curl localhost:4318/v1/scores \
 {"written": 1}
 ```
 
-The time of the score is the time the server gets it. For another time, give `at` in ms since 1970. The score can be read after the next commit, 0.5 s or more later.
+The time of the score is the time the server gets it. For another time, give `at` in ms since 1970. The score can be read after the next commit.
 
 The scores of a trace, by time:
 
@@ -822,14 +822,14 @@ curl localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}' -o t2.ndjson
 A query with an unknown field, or a value of the wrong type, gets `400`. It is never read as "match everything". The message gives the place and what was expected. It never quotes the request (a prompt can be private), so the server cuts the value out and gives a short hash and a length. The answer to this query has status `400`:
 
 ```sh
-curl localhost:4318/v1/count -d '{"filter": {"text": "refund"}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"word": "refund"}}}'
 ```
 
 ```json
-{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=1c37738e4800cdf9, 101 bytes)"}
+{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 27 (detail sha256=d9e0c4f036f1b555, 99 bytes)"}
 ```
 
-The library (Rust, Node, Python) gives the full message, with the value: there the caller has the data.
+Use `words` in place of `word`. From the next release, the server adds an example to this error. The library (Rust, Node, Python) gives the full message, with the value: there the caller has the data.
 
 <!-- check: stop -->
 
