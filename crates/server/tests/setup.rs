@@ -69,9 +69,15 @@ fn each_framework_is_found_from_its_project_file() {
 
     let r = setup(&[("package.json", r#"{"devDependencies": {"@mastra/core": "1.2.0"}}"#)], &[]);
     assert_eq!(ids(&r), ["mastra"]);
-    assert_eq!(r["setups"][0]["tested"], false);
-    assert_eq!(r["setups"][0]["testedNote"], "Not tested.");
-    assert!(r["setups"][0]["code"].as_str().unwrap().contains("new OtelExporter"));
+    let s = &r["setups"][0];
+    assert_eq!(s["tested"], true);
+    assert!(s["testedNote"].as_str().unwrap().contains("@mastra/core"));
+    let code = s["code"].as_str().unwrap();
+    assert!(code.contains("new OtelExporter") && code.contains("http://127.0.0.1:4318/v1/traces"));
+    assert!(code.contains("metadataMapping: { userId: 'user.id' }"));
+    assert!(s["notes"]
+        .to_string()
+        .contains("await mastra.observability.flush()"));
 
     let r = setup(&[("requirements.txt", "# the agents\nOpenAI_Agents==0.4.1\nhttpx\n")], &[]);
     assert_eq!(ids(&r), ["openai-agents"]);

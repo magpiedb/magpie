@@ -162,8 +162,8 @@ const MASTRA: Recipe = Recipe {
     id: "mastra",
     title: "Mastra",
     language: "javascript",
-    tested: false,
-    tested_note: "Not tested.",
+    tested: true,
+    tested_note: "Tested with `@mastra/core` 1.89.0, `@mastra/observability` 1.25.1, `@mastra/otel-exporter` 1.6.5 and the AI SDK's `MockLanguageModelV4` (`ai` 7.1.5). The agent answered directly, called a tool and ran in a workflow step. No live model was tested.",
     install: Some("npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto"),
     env: &[],
     code: Some((
@@ -172,18 +172,29 @@ const MASTRA: Recipe = Recipe {
 import { Observability } from '@mastra/observability'
 import { OtelExporter } from '@mastra/otel-exporter'
 
+const exporter = new OtelExporter({
+  provider: {
+    custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' },
+  },
+  signals: { logs: false },
+  metadataMapping: { userId: 'user.id' },
+})
+
 export const mastra = new Mastra({
-  // ... your agents
+  // ... your agents and workflows
   observability: new Observability({
-    configs: { default: { serviceName: 'my-agent', exporters: [
-      new OtelExporter({ provider: { custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' } } }),
-    ] } },
+    configs: { default: { serviceName: 'my-agent', exporters: [exporter] } },
   }),
 })"#,
     )),
-    notes: &[],
+    notes: &[
+        "Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived.",
+        "Set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`. The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.",
+        "To keep the agent in the workflow trace, call `mastra.getAgent` on the step's own `mastra`.",
+        "Mastra adds a parent span of kind `model_generation` around the calls. Only the `chat` spans have the model and tokens.",
+    ],
     source: README,
-    docs: Some("https://mastra.ai/docs/observability/tracing/exporters/otel"),
+    docs: Some("https://mastra.ai/integrations/observability/opentelemetry"),
 };
 
 /// The environment of the zero-code Python setup (`opentelemetry-instrument`): the OTLP address, a service name, and

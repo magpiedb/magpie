@@ -130,7 +130,7 @@ export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."
 export OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem
 ```
 
-The `grpc` setting works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of "From an agent framework" below makes an HTTP exporter that reads the address from these variables: with it, use `http/protobuf` and port 4318, or no span is stored. The LangChain, LlamaIndex and OpenAI Agents setups have the HTTP address in their code.
+The `grpc` setting works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of "From an agent framework" below makes an HTTP exporter that reads the address from these variables: with it, use `http/protobuf` and port 4318, or no span is stored. The LangChain, LlamaIndex, OpenAI Agents and Mastra setups have the HTTP address in their code.
 
 An OpenTelemetry Collector, as one more exporter:
 
@@ -165,7 +165,7 @@ What is tested: the OpenTelemetry JS exporters for protobuf, JSON and gRPC, with
 
 ### From an agent framework
 
-Each framework below sends OpenTelemetry spans; Magpie reads their GenAI attribute names (section "Mapping"). The setups are from each project's own docs (links). Three were run against Magpie with the framework's own fake model (no API key, no call to a provider), in a scratch folder: the Vercel AI SDK (2026-12-03), LangChain with LangGraph, and LlamaIndex (both ways, 2026-12-06). On 2026-12-07 the OpenAI Agents SDK (against a local mock of the OpenAI API) and the Claude Agent SDK (2 real runs and mock runs) were run too, and the ids of each framework (`userId`, `sessionId`) were checked. The Mastra setup was **not tested**. With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`.
+Each framework below sends OpenTelemetry spans; Magpie reads their GenAI attribute names (section "Mapping"). The setups are from each project's own docs (links). The Vercel AI SDK (2026-12-03), LangChain with LangGraph, LlamaIndex (both ways, 2026-12-06) and Mastra (2026-12-13) setups were run against Magpie with mock models. These runs used no API key and made no call to a provider. On 2026-12-07 the OpenAI Agents SDK (against a local mock of the OpenAI API) and the Claude Agent SDK (2 real runs and mock runs) were run too, and the ids of each framework (`userId`, `sessionId`) were checked. With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`.
 
 **OpenAI Agents SDK (Python)**, through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents); the SDK's own tracing page lists such processors: [openai.github.io/openai-agents-python/tracing](https://openai.github.io/openai-agents-python/tracing/)). It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`). Tested on 2026-12-07 with `openai-agents` 0.26.2 and `openinference-instrumentation-openai-agents` 2.9.0, against a local mock of the OpenAI API: the run is found by a word of its prompt, with the model and the tokens on the model span (`model_generation`); the agent spans are `agent_run`.
 
@@ -304,7 +304,7 @@ with instrument_tags({"user.id": "user-7", "session.id": "chat-42"}):   # the tr
 
 Both ways for the ids were tested on 2026-12-07 (`llama-index-core` 0.14.26). Only the calls inside the `with` block get the ids. With `instrument_tags`, keep the keys with a dot: `user_id` is sent as `llamaindex.user_id`, which Magpie does not read.
 
-**Mastra**, through `@mastra/otel-exporter` ([mastra.ai/docs/observability/tracing/exporters/otel](https://mastra.ai/docs/observability/tracing/exporters/otel), "Custom or generic OTEL endpoints"). It follows the GenAI conventions (semconv 1.41: `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.usage.*`). Not tested.
+**Mastra** uses its [OpenTelemetry exporter](https://mastra.ai/integrations/observability/opentelemetry) with a custom endpoint. Tested with `@mastra/core` 1.89.0, `@mastra/observability` 1.25.1, `@mastra/otel-exporter` 1.6.5 and the AI SDK's `MockLanguageModelV4` (`ai` 7.1.5). The agent answered directly, called a tool and ran in a workflow step. No live model was tested.
 
 ```ts
 // npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto
@@ -312,15 +312,31 @@ import { Mastra } from '@mastra/core'
 import { Observability } from '@mastra/observability'
 import { OtelExporter } from '@mastra/otel-exporter'
 
+const exporter = new OtelExporter({
+  provider: {
+    custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' },
+  },
+  signals: { logs: false },
+  metadataMapping: { userId: 'user.id' },
+})
+
 export const mastra = new Mastra({
-  // ... your agents
+  // ... your agents and workflows
   observability: new Observability({
-    configs: { default: { serviceName: 'my-agent', exporters: [
-      new OtelExporter({ provider: { custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' } } }),
-    ] } },
+    configs: { default: { serviceName: 'my-agent', exporters: [exporter] } },
   }),
 })
 ```
+
+Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived.
+
+Set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`. The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.
+
+To keep the agent in the workflow trace, call `mastra.getAgent` on the step's own `mastra`.
+
+Mastra adds a parent span of kind `model_generation` around the calls. Only the `chat` spans have the model and tokens.
+
+A word of the prompt or answer found each run in 3 of 3 tries. The tool span kept every key in the arguments and result. A failed tool showed its error. The token sums counted each call once. The mock sent no cost. Magpie computed it with `--prices`.
 
 **Claude Code and the Claude Agent SDK**, through Claude Code's own traces, a beta ([code.claude.com/docs/en/monitoring-usage](https://code.claude.com/docs/en/monitoring-usage), "Traces (beta)"; for the SDK: [code.claude.com/docs/en/agent-sdk/observability](https://code.claude.com/docs/en/agent-sdk/observability)). The Agent SDK runs the Claude Code CLI, and the CLI reads these variables from the environment of your app. You can also give them in the SDK's `env` option: in Python, `ClaudeAgentOptions(env={...})` adds them to the environment; in TypeScript, `env` replaces it, so add `...process.env`. Magpie reads the text of these spans with mapping 3 (the table of agent frameworks in "Mapping"). The mapping was checked with a capture of the Claude Agent SDK 0.2.190 (its CLI 2.1.337). This setup was tested on 2026-12-07 with `@anthropic-ai/claude-agent-sdk` 0.3.337 and `claude-agent-sdk` (Python) 0.2.190, with Claude Code 2.1.337 (2 real `query()` runs and mock runs).
 
@@ -411,7 +427,11 @@ It reads four files of the folder (not its sub-folders) and finds the language a
 | `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...`. With none of them (after 0.1.0): the OpenAI SDK `openai`, the Anthropic SDK `anthropic` |
 | `Cargo.toml` | none (the plain setup) |
 
-For each framework it finds, it prints the setup of "From an agent framework" above: the install line, the environment variables, the code, whether it was tested (it prints the OpenAI Agents SDK and Mastra setups as not tested, but the OpenAI Agents SDK setup was tested on 2026-12-07), and the link to the project's docs. It prints the first code block of each framework only, not the code for the ids. In 0.1.0, it prints an older code for the Vercel AI SDK: it has no `sdk` to shut down, and it gives the AI SDK 7 code to AI SDK 6 projects too; use the code above. `setup --help` does not name LlamaIndex, but `setup` finds it. A project with none of them (or no project file) gets the plain OpenTelemetry variables of [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md), with a pointer to the tested code of its language. It never writes a file and never connects to anything; exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
+For each framework it finds, `setup` prints the install line, environment variables, first code block, test status and link to the project's docs. For the OpenAI Agents SDK it still prints `Not tested.` even though the setup was tested on 2026-12-07.
+
+In 0.1.0, `setup` also marks Mastra as untested and omits the flush and user id mapping. That version gives the Vercel AI SDK 7 code to AI SDK 6 projects too, with no `sdk` to shut down. Use the code in "From an agent framework" above.
+
+`setup --help` does not name LlamaIndex, but `setup` finds it. A project with none of them (or no project file) gets the plain OpenTelemetry variables of [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md), with a pointer to the tested code of its language. It never writes a file and never connects to anything; exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
 
 - `--url` goes into the variables and the code. `--auth keys` (the server has API keys) adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`; an `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`.
 - The end of the output is the doctor command that checks the server.

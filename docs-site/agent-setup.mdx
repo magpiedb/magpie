@@ -30,7 +30,7 @@ The agent asks you before it installs a tool, changes a file or runs your app (a
 | OpenAI Agents SDK, Python | OpenInference instrumentation | yes, with a local mock of the OpenAI API, not a real model |
 | The OpenAI or Anthropic SDK, no framework, Python | OpenInference, with no code change (`opentelemetry-instrument`) | yes, with a local fake of the API, not a real model |
 | The OpenAI or Anthropic SDK, no framework, JavaScript | OpenInference, one new file (`node --import`) | yes, with a local fake of the API, not a real model |
-| Mastra | `@mastra/otel-exporter` | **not tested** |
+| Mastra | `@mastra/otel-exporter` | yes, with `@mastra/core` 1.89.0 |
 | An OpenTelemetry SDK, any language | environment variables only | yes for the JavaScript and Python exporters |
 | Python, no framework | spans by hand | yes |
 
@@ -178,7 +178,7 @@ Read the files of the project; do not change them. Look at the dependencies in `
 | `anthropic`, Python, none of the rows above | [Anthropic SDK, Python](#anthropic-sdk-python) | yes, with a local fake of the API, not a real model |
 | `openai`, JavaScript or TypeScript, none of the rows above | [OpenAI SDK, JavaScript](#openai-sdk-javascript) | yes, with a local fake of the API, not a real model |
 | `@anthropic-ai/sdk`, JavaScript or TypeScript, none of the rows above | [Anthropic SDK, JavaScript](#anthropic-sdk-javascript) | yes, with a local fake of the API, not a real model |
-| `@mastra/core` | [Mastra](#mastra) | **not tested** |
+| `@mastra/core` | [Mastra](#mastra) | yes, with `@mastra/core` 1.89.0 |
 | an OpenTelemetry SDK that is set up already, any language | [only environment variables](#an-app-with-an-opentelemetry-sdk) | yes for the JavaScript and Python exporters; other languages **not tested** |
 | Python, none of the above | [spans by hand in Python](#python-with-no-framework) | yes |
 | none of these | none | |
@@ -377,7 +377,7 @@ process.once('beforeExit', () => sdk.shutdown())   // a short script: send the l
 
 ### Mastra
 
-**Not tested.** Tell the user. Through `@mastra/otel-exporter` ([mastra.ai/docs/observability/tracing/exporters/otel](https://mastra.ai/docs/observability/tracing/exporters/otel), "Custom or generic OTEL endpoints").
+Use [Mastra's OpenTelemetry exporter](https://mastra.ai/integrations/observability/opentelemetry) with a custom endpoint. Tested with `@mastra/core` 1.89.0, `@mastra/observability` 1.25.1, `@mastra/otel-exporter` 1.6.5 and the AI SDK's `MockLanguageModelV4` (`ai` 7.1.5). The agent answered directly, called a tool and ran in a workflow step. No live model was tested.
 
 ```ts
 // npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto
@@ -385,15 +385,29 @@ import { Mastra } from '@mastra/core'
 import { Observability } from '@mastra/observability'
 import { OtelExporter } from '@mastra/otel-exporter'
 
+const exporter = new OtelExporter({
+  provider: {
+    custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' },
+  },
+  signals: { logs: false },
+  metadataMapping: { userId: 'user.id' },
+})
+
 export const mastra = new Mastra({
-  // ... your agents
+  // ... your agents and workflows
   observability: new Observability({
-    configs: { default: { serviceName: 'my-agent', exporters: [
-      new OtelExporter({ provider: { custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' } } }),
-    ] } },
+    configs: { default: { serviceName: 'my-agent', exporters: [exporter] } },
   }),
 })
 ```
+
+Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived.
+
+Set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`. The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.
+
+To keep the agent in the workflow trace, call `mastra.getAgent` on the step's own `mastra`.
+
+Mastra adds a parent span of kind `model_generation` around the calls. Only the `chat` spans have the model and tokens.
 
 ### Python with no framework
 
