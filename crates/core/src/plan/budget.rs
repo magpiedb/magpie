@@ -21,7 +21,7 @@
 //! pending facts, the caller's prepared spans and their cut texts, the documents and Tantivy's indexing.
 
 use std::collections::hash_map::RandomState;
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 
 use crate::piece_memory::{self as pm, Account, BMap, BString, BTable, BVec, Lease, Numbers, Phase, Refused, Why};
@@ -205,6 +205,14 @@ pub(crate) struct BatchWords {
     tool: Lease,
 }
 
+/// The hash of a word. (`hash_one` writes the length of the bytes first: a second write for each word. One write is enough
+/// here: SipHash has the length of all bytes in its last block.)
+fn hash(hasher: &RandomState, word: &[u8]) -> u64 {
+    let mut h = hasher.build_hasher();
+    h.write(word);
+    h.finish()
+}
+
 impl BatchWords {
     pub fn new(budget: Budget) -> BatchWords {
         let a = budget.words.clone();
@@ -314,7 +322,7 @@ impl BatchWords {
         self.edges.clear();
         let BatchWords { arena, at, find, hasher, mark, stamp, words, edges, buffers, .. } = self;
         tokenizer::each_word(bytes, buffers, |position, text| {
-            let h = hasher.hash_one(text);
+            let h = hash(hasher, text);
             let word = |arena: &BString, at: &BVec<(u32, u32)>, id: u32| {
                 let (from, len) = at[id as usize];
                 &arena.as_bytes()[from as usize..(from + len) as usize] == text
@@ -331,7 +339,7 @@ impl BatchWords {
                     mark.room(1, Why::Words)?;
                     find.room(1, Why::Words, |&x| {
                         let (f, l) = at[x as usize];
-                        hasher.hash_one(&arena.as_bytes()[f as usize..(f + l) as usize])
+                        hash(hasher, &arena.as_bytes()[f as usize..(f + l) as usize])
                     })?;
                     arena.push_str(std::str::from_utf8(text).expect("a word is UTF-8"));
                     at.push((from, text.len() as u32));

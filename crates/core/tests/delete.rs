@@ -10,6 +10,9 @@ use magpiedb::*;
 const HOUR: i64 = 3_600_000;
 
 fn dir(tag: &str) -> PathBuf {
+    // Every store of this thread cuts every long text, also one that nothing repeats (`src/seen.rs`): these tests are
+    // about what comes after the cut.
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-delete-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
@@ -166,6 +169,7 @@ fn delete_by_user_session_filter_and_ids() -> Result<()> {
 #[test]
 fn crash_between_the_two_commits_of_a_delete_child() -> Result<()> {
     let Ok(dir) = std::env::var("MAGPIE_DELETE_CHILD_DIR") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let durability = match std::env::var("MAGPIE_CHILD_DURABILITY").as_deref() {
         Ok("none") => Durability::None,
         Ok("os") => Durability::Os,

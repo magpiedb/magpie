@@ -145,7 +145,40 @@ def agents(w):  # ten agents of one trace side by side, all with the same instru
         yield from side_by_side(w, (chat(w, t, w.r.randint(2, 12), (100, 900), start) for _ in range(10)), 10)
 
 
-KINDS = [mixed, pairs_split, pairs_split_long, noise, unique_short, unique_long, unique_huge, short_starts, middle, echo, agents]
+def just_enough(w):  # two texts of a trace have 1,100 to 1,500 bytes in common, and then each has new text
+    for t in traces():
+        start = w.text(w.r.randint(1100, 1500))
+        for _ in range(2):
+            yield t, start + "\n" + w.text(w.r.randint(1000, 9000)), w.text(w.r.randint(100, 600))
+
+
+def just_enough_long(w):  # the same with texts of 20 to 30 KB, of which a tenth is in common
+    for t in traces():
+        start = w.text(w.r.randint(2400, 3000))
+        for _ in range(2):
+            yield t, start + "\n" + w.text(w.r.randint(18_000, 27_000)), w.text(w.r.randint(100, 600))
+
+
+def few_come_again(w):  # one text in twelve comes again in a later write, the others never
+    wait = []
+    for i, t in enumerate(traces()):
+        x = w.text(w.r.randint(700, 6000))
+        yield t, x, ""
+        if i % 12 == 0:
+            wait.append((t, x, ""))
+        if len(wait) > 100:
+            yield wait.pop(0)
+
+
+def one_trace(w):  # one run of hours: one trace, every text in two spans that follow each other
+    x = w.text(w.r.randint(300, 3000))
+    while True:
+        y = w.text(w.r.randint(300, 3000))
+        yield "t0000000", x, y
+        x = y
+
+
+KINDS = [mixed, pairs_split, pairs_split_long, noise, unique_short, unique_long, unique_huge, short_starts, middle, echo, agents, just_enough, just_enough_long, few_come_again, one_trace]
 
 
 def make(a):

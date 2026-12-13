@@ -173,6 +173,8 @@ fn loads(pieces: bool) {
         let took = std::time::Instant::now();
         let peak = peak_of(|| {
             testing::BULK_SLOW_MS.set(k.stands_still_ms);
+            // With pieces: every long text is cut (the most memory), and the chats as the product cuts them (`src/seen.rs`).
+            testing::CUT_ALL.set(pieces && !k.chat);
             let st = Store::open(&dir, opts()).unwrap();
             testing::BULK_SLOW_MS.set(0);
             write_all(&st, &k, false);
@@ -194,6 +196,7 @@ fn loads(pieces: bool) {
         }
     }
 
+    testing::CUT_ALL.set(pieces);
     // The open after a hard stop applies the write log again: the same limit, with every record of the log in memory.
     let _ = std::fs::remove_dir_all(&dir);
     let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();

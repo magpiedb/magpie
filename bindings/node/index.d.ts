@@ -1082,8 +1082,9 @@ export interface Options {
    */
   mask?: MaskPolicy | null
   /**
-   * Keep a repeated piece of a long text once (a pointer): a long text of a span is cut into pieces of about 1 KB,
-   * and a piece that an earlier span of the same trace and hour holds is stored once. Not a part of the file
+   * Keep a repeated piece of a long text once (a pointer): a text that has 1 KB or more in common with another one
+   * of the same trace and hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is
+   * stored once. Every other text is written as without this option. Not a part of the file
    * format: a store opens with either value. Default false.
    */
   pieces?: boolean

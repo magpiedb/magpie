@@ -69,6 +69,7 @@ mod scan_reference; // the scan of whole texts: the reference of the tests of th
 mod score;
 mod score_agg;
 mod session;
+mod seen;
 mod sink;
 mod space;
 mod span;
@@ -354,7 +355,7 @@ pub mod internals {
                 return Err(e);
             }
             span.normalize();
-            Ok(self.0.to_doc(span, None)?.0)
+            Ok(self.0.to_doc(span, [None, None])?.0)
         }
     }
 }

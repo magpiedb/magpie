@@ -25,7 +25,10 @@ fn child(name: &str, var: &str, d: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A new folder. And every store that this thread opens cuts every long text, also one that nothing repeats: these tests
+/// are about what comes after the cut (which texts are cut: `src/seen.rs`, `tests/repeated.rs`).
 fn dir(tag: &str) -> PathBuf {
+    testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-references-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
@@ -463,6 +466,7 @@ fn log_rotation_with_a_queued_tail() -> Result<()> {
 #[test]
 fn repair_keeps_the_references_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_REFERENCES_REPAIR") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let st = open(Path::new(&d), opts(Durability::Os), false)?;
     st.write(vec![sp("a", "s", 1, "one"), sp("a", "t", 2, "two")])?;
     st.commit()?;
@@ -663,6 +667,7 @@ fn a_failed_store_does_not_commit_on_the_timer() -> Result<()> {
 #[test]
 fn spool_cleanup_after_kill_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_REFERENCES_SPOOL") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let st = open(Path::new(&d), opts(Durability::None), false)?;
     st.write(vec![sp("a", "s", 1, "one")])?;
     st.commit()?;
@@ -1222,6 +1227,7 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
 #[test]
 fn a_delete_filter_nested_too_deep_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_REFERENCES_DEEP_FILTER") else { return Ok(()) };
+    testing::CUT_ALL.set(true); // as `dir`
     let st = Store::open(Path::new(&d), Options { pieces: false, ..opts(Durability::Os) })?;
     let mut s = sp("kept", "s", 1, "kept");
     s.user_id = Some("u".into());

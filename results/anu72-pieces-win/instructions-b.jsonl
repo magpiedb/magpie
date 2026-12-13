@@ -1,0 +1,5 @@
+{"set": "small", "bytes_of_the_first_part": 11133011, "off": 3358206336, "on": 4183392121, "ratio": 1.246}
+{"set": "heavy", "bytes_of_the_first_part": 59140896, "off": 9293145750, "on": 10608427195, "ratio": 1.142}
+{"set": "real-lmcache-new", "bytes_of_the_first_part": 4974235, "off": 1207813222, "on": 1484700646, "ratio": 1.229}
+{"set": "real-swe-smith", "bytes_of_the_first_part": 5394625, "off": 1334962636, "on": 1482374497, "ratio": 1.11}
+{"set": "real-wildchat", "bytes_of_the_first_part": 17850301, "off": 6408520915, "on": 7514351711, "ratio": 1.173}

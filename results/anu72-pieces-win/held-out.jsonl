@@ -1,0 +1,192 @@
+{"set": "agents", "side": "step-b", "spans_per_write": 1, "L": 24524692, "seg": [2, 2], "cut": 15087, "with_a_pointer": 14699, "pointer_pieces": 94482, "new_pieces": 25685}
+{"set": "agents", "side": "step-b", "spans_per_write": 20, "L": 24524747, "seg": [2, 2], "cut": 15087, "with_a_pointer": 14699, "pointer_pieces": 94482, "new_pieces": 25685}
+{"set": "agents", "side": "off", "spans_per_write": 20, "L": 31934218, "seg": [2, 2]}
+{"set": "agents", "side": "off", "spans_per_write": 100, "L": 31934115, "seg": [2, 2]}
+{"set": "agents", "side": "step-b", "spans_per_write": 100, "L": 24524688, "seg": [2, 2], "cut": 15087, "with_a_pointer": 14699, "pointer_pieces": 94482, "new_pieces": 25685}
+{"set": "agents", "side": "off", "spans_per_write": 1, "L": 31934183, "seg": [2, 2]}
+{"set": "agents", "side": "off", "spans_per_write": 1000, "L": 31934168, "seg": [2, 2]}
+{"set": "agents", "side": "step-b", "spans_per_write": 1000, "L": 24524818, "seg": [2, 2], "cut": 15087, "with_a_pointer": 14699, "pointer_pieces": 94482, "new_pieces": 25685}
+{"set": "middle", "side": "off", "spans_per_write": 1, "L": 53413196, "seg": [2, 2]}
+{"set": "middle", "side": "off", "spans_per_write": 100, "L": 53413040, "seg": [2, 2]}
+{"set": "middle", "side": "step-b", "spans_per_write": 1, "L": 48821145, "seg": [2, 2], "cut": 12401, "with_a_pointer": 9226, "pointer_pieces": 38663, "new_pieces": 43309}
+{"set": "middle", "side": "step-b", "spans_per_write": 20, "L": 48822006, "seg": [2, 2], "cut": 12401, "with_a_pointer": 9226, "pointer_pieces": 38663, "new_pieces": 43309}
+{"set": "middle", "side": "step-b", "spans_per_write": 100, "L": 48821803, "seg": [2, 2], "cut": 12401, "with_a_pointer": 9226, "pointer_pieces": 38663, "new_pieces": 43309}
+{"set": "middle", "side": "off", "spans_per_write": 20, "L": 53412614, "seg": [2, 2]}
+{"set": "middle", "side": "off", "spans_per_write": 1000, "L": 53412988, "seg": [2, 2]}
+{"set": "middle", "side": "step-b", "spans_per_write": 1000, "L": 48821992, "seg": [2, 2], "cut": 12401, "with_a_pointer": 9226, "pointer_pieces": 38663, "new_pieces": 43309}
+{"set": "echo", "side": "off", "spans_per_write": 1, "L": 65808436, "seg": [2, 2]}
+{"set": "echo", "side": "step-b", "spans_per_write": 1, "L": 66689003, "seg": [2, 2], "cut": 6822, "with_a_pointer": 3410, "pointer_pieces": 6681, "new_pieces": 22347}
+{"set": "echo", "side": "step-b", "spans_per_write": 20, "L": 66689051, "seg": [2, 2], "cut": 6822, "with_a_pointer": 3410, "pointer_pieces": 6681, "new_pieces": 22347}
+{"set": "echo", "side": "off", "spans_per_write": 100, "L": 65808434, "seg": [2, 2]}
+{"set": "echo", "side": "step-b", "spans_per_write": 100, "L": 66688917, "seg": [2, 2], "cut": 6822, "with_a_pointer": 3410, "pointer_pieces": 6681, "new_pieces": 22347}
+{"set": "echo", "side": "off", "spans_per_write": 1000, "L": 65808254, "seg": [2, 2]}
+{"set": "echo", "side": "off", "spans_per_write": 20, "L": 65808388, "seg": [2, 2]}
+{"set": "mixed", "side": "step-b", "spans_per_write": 1, "L": 26428080, "seg": [2, 2], "cut": 8217, "with_a_pointer": 7355, "pointer_pieces": 107903, "new_pieces": 18065}
+{"set": "mixed", "side": "off", "spans_per_write": 1, "L": 72728121, "seg": [2, 2]}
+{"set": "echo", "side": "step-b", "spans_per_write": 1000, "L": 66688941, "seg": [2, 2], "cut": 6822, "with_a_pointer": 3410, "pointer_pieces": 6681, "new_pieces": 22347}
+{"set": "mixed", "side": "off", "spans_per_write": 20, "L": 72728040, "seg": [2, 2]}
+{"set": "mixed", "side": "step-b", "spans_per_write": 100, "L": 26428143, "seg": [2, 2], "cut": 8217, "with_a_pointer": 7355, "pointer_pieces": 107903, "new_pieces": 18065}
+{"set": "mixed", "side": "off", "spans_per_write": 100, "L": 72727933, "seg": [2, 2]}
+{"set": "mixed", "side": "step-b", "spans_per_write": 1000, "L": 26428380, "seg": [2, 2], "cut": 8217, "with_a_pointer": 7355, "pointer_pieces": 107903, "new_pieces": 18065}
+{"set": "mixed", "side": "off", "spans_per_write": 1000, "L": 72727938, "seg": [2, 2]}
+{"set": "mixed", "side": "step-b", "spans_per_write": 20, "L": 26428204, "seg": [2, 2], "cut": 8217, "with_a_pointer": 7355, "pointer_pieces": 107903, "new_pieces": 18065}
+{"set": "pairs-split", "side": "step-b", "spans_per_write": 1, "L": 55473236, "seg": [2, 2], "cut": 26047, "with_a_pointer": 11508, "pointer_pieces": 48524, "new_pieces": 61389}
+{"set": "pairs-split", "side": "off", "spans_per_write": 1, "L": 77785328, "seg": [2, 2]}
+{"set": "pairs-split", "side": "step-b", "spans_per_write": 20, "L": 55472951, "seg": [2, 2], "cut": 26047, "with_a_pointer": 11508, "pointer_pieces": 48524, "new_pieces": 61389}
+{"set": "pairs-split", "side": "off", "spans_per_write": 20, "L": 77785282, "seg": [2, 2]}
+{"set": "pairs-split", "side": "step-b", "spans_per_write": 100, "L": 55472907, "seg": [2, 2], "cut": 26047, "with_a_pointer": 11508, "pointer_pieces": 48524, "new_pieces": 61389}
+{"set": "pairs-split", "side": "off", "spans_per_write": 1000, "L": 77785404, "seg": [2, 2]}
+{"set": "pairs-split", "side": "step-b", "spans_per_write": 1000, "L": 55473091, "seg": [2, 2], "cut": 26047, "with_a_pointer": 11508, "pointer_pieces": 48524, "new_pieces": 61389}
+{"set": "pairs-split", "side": "off", "spans_per_write": 100, "L": 77784650, "seg": [2, 2]}
+{"set": "pairs-split-long", "side": "off", "spans_per_write": 1, "L": 77111592, "seg": [2, 2]}
+{"set": "pairs-split-long", "side": "step-b", "spans_per_write": 1, "L": 54225034, "seg": [2, 2], "cut": 49379, "with_a_pointer": 23143, "pointer_pieces": 61588, "new_pieces": 69836}
+{"set": "pairs-split-long", "side": "step-b", "spans_per_write": 20, "L": 54225059, "seg": [2, 2], "cut": 49379, "with_a_pointer": 23143, "pointer_pieces": 61588, "new_pieces": 69836}
+{"set": "pairs-split-long", "side": "off", "spans_per_write": 20, "L": 77111620, "seg": [2, 2]}
+{"set": "pairs-split-long", "side": "step-b", "spans_per_write": 100, "L": 54225092, "seg": [2, 2], "cut": 49379, "with_a_pointer": 23143, "pointer_pieces": 61588, "new_pieces": 69836}
+{"set": "pairs-split-long", "side": "off", "spans_per_write": 1000, "L": 77111569, "seg": [2, 2]}
+{"set": "pairs-split-long", "side": "step-b", "spans_per_write": 1000, "L": 54225086, "seg": [2, 2], "cut": 49379, "with_a_pointer": 23143, "pointer_pieces": 61588, "new_pieces": 69836}
+{"set": "pairs-split-long", "side": "off", "spans_per_write": 100, "L": 77111604, "seg": [2, 2]}
+{"set": "short-starts", "side": "off", "spans_per_write": 1, "L": 71420862, "seg": [2, 2]}
+{"set": "short-starts", "side": "step-b", "spans_per_write": 1, "L": 71420048, "seg": [2, 2]}
+{"set": "short-starts", "side": "off", "spans_per_write": 20, "L": 71422588, "seg": [2, 2]}
+{"set": "short-starts", "side": "step-b", "spans_per_write": 20, "L": 71420744, "seg": [2, 2]}
+{"set": "short-starts", "side": "step-b", "spans_per_write": 100, "L": 71419574, "seg": [2, 2]}
+{"set": "short-starts", "side": "off", "spans_per_write": 1000, "L": 71422550, "seg": [2, 2]}
+{"set": "short-starts", "side": "step-b", "spans_per_write": 1000, "L": 71421511, "seg": [2, 2]}
+{"set": "unique-short", "side": "off", "spans_per_write": 1, "L": 83491383, "seg": [2, 2]}
+{"set": "short-starts", "side": "off", "spans_per_write": 100, "L": 71421498, "seg": [2, 2]}
+{"set": "unique-short", "side": "step-b", "spans_per_write": 1, "L": 83492649, "seg": [2, 2]}
+{"set": "unique-short", "side": "off", "spans_per_write": 20, "L": 83491751, "seg": [2, 2]}
+{"set": "unique-short", "side": "step-b", "spans_per_write": 20, "L": 83490139, "seg": [2, 2]}
+{"set": "unique-short", "side": "off", "spans_per_write": 100, "L": 83491720, "seg": [2, 2]}
+{"set": "unique-short", "side": "off", "spans_per_write": 1000, "L": 83492488, "seg": [2, 2]}
+{"set": "unique-short", "side": "step-b", "spans_per_write": 1000, "L": 83492183, "seg": [2, 2]}
+{"set": "unique-long", "side": "off", "spans_per_write": 1, "L": 78979131, "seg": [2, 2]}
+{"set": "unique-long", "side": "step-b", "spans_per_write": 1, "L": 78979126, "seg": [2, 2]}
+{"set": "unique-long", "side": "off", "spans_per_write": 20, "L": 78979005, "seg": [2, 2]}
+{"set": "unique-long", "side": "step-b", "spans_per_write": 20, "L": 78979162, "seg": [2, 2]}
+{"set": "unique-long", "side": "off", "spans_per_write": 100, "L": 78979184, "seg": [2, 2]}
+{"set": "unique-long", "side": "step-b", "spans_per_write": 100, "L": 78979127, "seg": [2, 2]}
+{"set": "unique-short", "side": "step-b", "spans_per_write": 100, "L": 83491539, "seg": [2, 2]}
+{"set": "unique-long", "side": "off", "spans_per_write": 1000, "L": 78979057, "seg": [2, 2]}
+{"set": "unique-long", "side": "step-b", "spans_per_write": 1000, "L": 78979115, "seg": [2, 2]}
+{"set": "unique-huge", "side": "off", "spans_per_write": 1, "L": 74404009, "seg": [1, 1]}
+{"set": "unique-huge", "side": "step-b", "spans_per_write": 1, "L": 74404093, "seg": [1, 1]}
+{"set": "unique-huge", "side": "step-b", "spans_per_write": 20, "L": 74404169, "seg": [1, 1]}
+{"set": "unique-huge", "side": "off", "spans_per_write": 100, "L": 74403881, "seg": [1, 1]}
+{"set": "unique-huge", "side": "step-b", "spans_per_write": 100, "L": 74403949, "seg": [1, 1]}
+{"set": "unique-huge", "side": "off", "spans_per_write": 1000, "L": 74404129, "seg": [1, 1]}
+{"set": "unique-huge", "side": "step-b", "spans_per_write": 1000, "L": 74404010, "seg": [1, 1]}
+{"set": "unique-huge", "side": "off", "spans_per_write": 20, "L": 74403956, "seg": [1, 1]}
+{"set": "noise", "side": "off", "spans_per_write": 1, "L": 190753752, "seg": [3, 1]}
+{"set": "noise", "side": "step-b", "spans_per_write": 1, "L": 191382960, "seg": [4, 1], "cut": 8685, "with_a_pointer": 7442, "pointer_pieces": 15253, "new_pieces": 33196}
+{"set": "noise", "side": "off", "spans_per_write": 20, "L": 190753863, "seg": [3, 1]}
+{"set": "noise", "side": "step-b", "spans_per_write": 20, "L": 191383169, "seg": [4, 1], "cut": 8685, "with_a_pointer": 7442, "pointer_pieces": 15253, "new_pieces": 33196}
+{"set": "just-enough", "side": "off", "spans_per_write": 1, "L": 75784297, "seg": [2, 2]}
+{"set": "just-enough", "side": "step-b", "spans_per_write": 1, "L": 76497763, "seg": [2, 2], "cut": 3910, "with_a_pointer": 1955, "pointer_pieces": 3072, "new_pieces": 21776}
+{"set": "just-enough", "side": "off", "spans_per_write": 20, "L": 75783143, "seg": [2, 2]}
+{"set": "just-enough", "side": "step-b", "spans_per_write": 20, "L": 76497398, "seg": [2, 2], "cut": 3910, "with_a_pointer": 1955, "pointer_pieces": 3072, "new_pieces": 21776}
+{"set": "just-enough", "side": "off", "spans_per_write": 100, "L": 75781743, "seg": [2, 2]}
+{"set": "noise", "side": "off", "spans_per_write": 100, "L": 190754105, "seg": [3, 1]}
+{"set": "just-enough", "side": "step-b", "spans_per_write": 100, "L": 76497598, "seg": [2, 2], "cut": 3910, "with_a_pointer": 1955, "pointer_pieces": 3072, "new_pieces": 21776}
+{"set": "just-enough", "side": "off", "spans_per_write": 1000, "L": 75781444, "seg": [2, 2]}
+{"set": "just-enough", "side": "step-b", "spans_per_write": 1000, "L": 76498161, "seg": [2, 2], "cut": 3910, "with_a_pointer": 1955, "pointer_pieces": 3072, "new_pieces": 21776}
+{"set": "just-enough-long", "side": "step-b", "spans_per_write": 1, "L": 73850554, "seg": [2, 2], "cut": 2982, "with_a_pointer": 1365, "pointer_pieces": 3115, "new_pieces": 58327}
+{"set": "just-enough-long", "side": "off", "spans_per_write": 1, "L": 73183564, "seg": [2, 2]}
+{"set": "just-enough-long", "side": "off", "spans_per_write": 20, "L": 73183714, "seg": [2, 2]}
+{"set": "just-enough-long", "side": "step-b", "spans_per_write": 20, "L": 73850297, "seg": [2, 2], "cut": 2982, "with_a_pointer": 1365, "pointer_pieces": 3115, "new_pieces": 58327}
+{"set": "noise", "side": "off", "spans_per_write": 1000, "L": 190753367, "seg": [3, 1]}
+{"set": "noise", "side": "step-b", "spans_per_write": 100, "L": 191382733, "seg": [4, 1], "cut": 8685, "with_a_pointer": 7442, "pointer_pieces": 15253, "new_pieces": 33196}
+{"set": "just-enough-long", "side": "off", "spans_per_write": 100, "L": 73183565, "seg": [2, 2]}
+{"set": "noise", "side": "step-b", "spans_per_write": 1000, "L": 191383420, "seg": [4, 1], "cut": 8685, "with_a_pointer": 7442, "pointer_pieces": 15253, "new_pieces": 33196}
+{"set": "just-enough-long", "side": "off", "spans_per_write": 1000, "L": 73184166, "seg": [2, 2]}
+{"set": "just-enough-long", "side": "step-b", "spans_per_write": 1000, "L": 73850849, "seg": [2, 2], "cut": 2982, "with_a_pointer": 1365, "pointer_pieces": 3115, "new_pieces": 58327}
+{"set": "few-come-again", "side": "off", "spans_per_write": 1, "L": 81550080, "seg": [2, 2]}
+{"set": "just-enough-long", "side": "step-b", "spans_per_write": 100, "L": 73850304, "seg": [2, 2], "cut": 2982, "with_a_pointer": 1365, "pointer_pieces": 3115, "new_pieces": 58327}
+{"set": "few-come-again", "side": "step-b", "spans_per_write": 1, "L": 79460950, "seg": [2, 2], "cut": 33161, "with_a_pointer": 2440, "pointer_pieces": 8436, "new_pieces": 105352}
+{"set": "few-come-again", "side": "off", "spans_per_write": 20, "L": 81550331, "seg": [2, 2]}
+{"set": "few-come-again", "side": "step-b", "spans_per_write": 20, "L": 79458839, "seg": [2, 2], "cut": 33161, "with_a_pointer": 2440, "pointer_pieces": 8436, "new_pieces": 105352}
+{"set": "few-come-again", "side": "off", "spans_per_write": 100, "L": 81549690, "seg": [2, 2]}
+{"set": "few-come-again", "side": "off", "spans_per_write": 1000, "L": 81550192, "seg": [2, 2]}
+{"set": "few-come-again", "side": "step-b", "spans_per_write": 100, "L": 79460062, "seg": [2, 2], "cut": 33161, "with_a_pointer": 2440, "pointer_pieces": 8436, "new_pieces": 105352}
+{"set": "one-trace", "side": "off", "spans_per_write": 1, "L": 58014571, "seg": [2, 2]}
+{"set": "one-trace", "side": "step-b", "spans_per_write": 1, "L": 50621725, "seg": [2, 2], "cut": 53032, "with_a_pointer": 26504, "pointer_pieces": 63334, "new_pieces": 63389}
+{"set": "few-come-again", "side": "step-b", "spans_per_write": 1000, "L": 79459990, "seg": [2, 2], "cut": 33161, "with_a_pointer": 2440, "pointer_pieces": 8436, "new_pieces": 105352}
+{"set": "one-trace", "side": "off", "spans_per_write": 20, "L": 58014571, "seg": [2, 2]}
+{"set": "one-trace", "side": "off", "spans_per_write": 100, "L": 58014571, "seg": [2, 2]}
+{"set": "one-trace", "side": "off", "spans_per_write": 1000, "L": 58014571, "seg": [2, 2]}
+{"set": "one-trace", "side": "step-b", "spans_per_write": 100, "L": 50621725, "seg": [2, 2], "cut": 53032, "with_a_pointer": 26504, "pointer_pieces": 63334, "new_pieces": 63389}
+{"set": "one-trace", "side": "step-b", "spans_per_write": 20, "L": 50621725, "seg": [2, 2], "cut": 53032, "with_a_pointer": 26504, "pointer_pieces": 63334, "new_pieces": 63389}
+{"set": "one-trace", "side": "step-b", "spans_per_write": 1000, "L": 50621725, "seg": [2, 2], "cut": 53032, "with_a_pointer": 26504, "pointer_pieces": 63334, "new_pieces": 63389}
+{"set": "middle-shuf", "side": "off", "spans_per_write": 1, "L": 78708102, "seg": [2, 2]}
+{"set": "middle-shuf", "side": "off", "spans_per_write": 20, "L": 78708457, "seg": [2, 2]}
+{"set": "middle-shuf", "side": "step-b", "spans_per_write": 1, "L": 61410203, "seg": [2, 2], "cut": 16603, "with_a_pointer": 9055, "pointer_pieces": 35976, "new_pieces": 57519}
+{"set": "middle-shuf", "side": "off", "spans_per_write": 100, "L": 78707350, "seg": [2, 2]}
+{"set": "middle-shuf", "side": "step-b", "spans_per_write": 20, "L": 61410371, "seg": [2, 2], "cut": 16603, "with_a_pointer": 9055, "pointer_pieces": 35976, "new_pieces": 57519}
+{"set": "middle-shuf", "side": "step-b", "spans_per_write": 100, "L": 61410591, "seg": [2, 2], "cut": 16603, "with_a_pointer": 9055, "pointer_pieces": 35976, "new_pieces": 57519}
+{"set": "middle-shuf", "side": "off", "spans_per_write": 1000, "L": 78707831, "seg": [2, 2]}
+{"set": "middle-shuf", "side": "step-b", "spans_per_write": 1000, "L": 61410902, "seg": [2, 2], "cut": 16603, "with_a_pointer": 9055, "pointer_pieces": 35976, "new_pieces": 57519}
+{"set": "mixed-shuf", "side": "off", "spans_per_write": 1, "L": 74997810, "seg": [2, 2]}
+{"set": "mixed-shuf", "side": "step-b", "spans_per_write": 20, "L": 33044709, "seg": [2, 2], "cut": 8249, "with_a_pointer": 7024, "pointer_pieces": 84323, "new_pieces": 21356}
+{"set": "mixed-shuf", "side": "step-b", "spans_per_write": 1, "L": 33044761, "seg": [2, 2], "cut": 8249, "with_a_pointer": 7024, "pointer_pieces": 84323, "new_pieces": 21356}
+{"set": "mixed-shuf", "side": "off", "spans_per_write": 20, "L": 74997700, "seg": [2, 2]}
+{"set": "mixed-shuf", "side": "off", "spans_per_write": 100, "L": 74997950, "seg": [2, 2]}
+{"set": "mixed-shuf", "side": "step-b", "spans_per_write": 100, "L": 33044674, "seg": [2, 2], "cut": 8249, "with_a_pointer": 7024, "pointer_pieces": 84323, "new_pieces": 21356}
+{"set": "mixed-shuf", "side": "off", "spans_per_write": 1000, "L": 74997842, "seg": [2, 2]}
+{"set": "mixed-shuf", "side": "step-b", "spans_per_write": 1000, "L": 33044703, "seg": [2, 2], "cut": 8249, "with_a_pointer": 7024, "pointer_pieces": 84323, "new_pieces": 21356}
+{"set": "real-swe-smith-shuf", "side": "off", "spans_per_write": 100, "L": 490391372, "seg": [9, 2]}
+{"set": "real-swe-smith-shuf", "side": "off", "spans_per_write": 1000, "L": 490391977, "seg": [9, 2]}
+{"set": "real-swe-smith-shuf", "side": "off", "spans_per_write": 20, "L": 490391830, "seg": [9, 2]}
+{"set": "real-wildchat-shuf", "side": "off", "spans_per_write": 20, "L": 646612218, "seg": [8, 1]}
+{"set": "real-wildchat-shuf", "side": "off", "spans_per_write": 100, "L": 646625388, "seg": [8, 1]}
+{"set": "real-wildchat-shuf", "side": "step-b", "spans_per_write": 20, "L": 637427678, "seg": [9, 2], "cut": 100697, "with_a_pointer": 32652, "pointer_pieces": 84177, "new_pieces": 154386}
+{"set": "real-wildchat-shuf", "side": "step-b", "spans_per_write": 100, "L": 637424641, "seg": [9, 2], "cut": 100693, "with_a_pointer": 32652, "pointer_pieces": 84178, "new_pieces": 154385}
+{"set": "real-wildchat-shuf", "side": "off", "spans_per_write": 1000, "L": 646619822, "seg": [8, 1]}
+{"set": "real-wildchat-shuf", "side": "step-b", "spans_per_write": 1000, "L": 637399135, "seg": [9, 2], "cut": 100696, "with_a_pointer": 32652, "pointer_pieces": 84177, "new_pieces": 154382}
+{"set": "small-shuf", "side": "off", "spans_per_write": 20, "L": 705111550, "seg": [10, 2]}
+{"set": "small-shuf", "side": "off", "spans_per_write": 100, "L": 705115123, "seg": [10, 2]}
+{"set": "small-shuf", "side": "step-b", "spans_per_write": 20, "L": 766255064, "seg": [17, 3], "cut": 358763, "with_a_pointer": 108262, "pointer_pieces": 194581, "new_pieces": 523132, "traces_loaded": 300747}
+{"set": "small-shuf", "side": "off", "spans_per_write": 1000, "L": 705116686, "seg": [10, 2]}
+{"set": "real-swe-smith-shuf", "side": "step-b", "spans_per_write": 20, "L": 416540067, "seg": [6, 6], "cut": 325407, "with_a_pointer": 75898, "pointer_pieces": 257405, "new_pieces": 616603, "traces_loaded": 53366}
+{"set": "small-shuf", "side": "step-b", "spans_per_write": 100, "L": 748809496, "seg": [17, 3], "cut": 304648, "with_a_pointer": 108765, "pointer_pieces": 195313, "new_pieces": 463347, "traces_loaded": 281763}
+{"set": "real-swe-smith-shuf", "side": "step-b", "spans_per_write": 100, "L": 417257888, "seg": [7, 7], "cut": 329944, "with_a_pointer": 76592, "pointer_pieces": 258868, "new_pieces": 621947, "traces_loaded": 54163}
+{"set": "real-swe-smith-shuf", "side": "step-b", "spans_per_write": 1000, "L": 416634037, "seg": [6, 6], "cut": 325444, "with_a_pointer": 75897, "pointer_pieces": 257401, "new_pieces": 616651, "traces_loaded": 53206}
+{"set": "small-shuf", "side": "step-b", "spans_per_write": 1000, "L": 756864157, "seg": [17, 3], "cut": 304648, "with_a_pointer": 108761, "pointer_pieces": 195285, "new_pieces": 463358, "traces_loaded": 282179}
+{"set": "agents", "side": "cut-all", "spans_per_write": 1000, "L": 25742844, "seg": [2, 2], "cut": 27840, "with_a_pointer": 14773, "pointer_pieces": 72908, "new_pieces": 42967}
+{"set": "middle", "side": "off", "spans_per_write": 1000, "L": 53413127, "seg": [2, 2]}
+{"set": "middle", "side": "cut-all", "spans_per_write": 1000, "L": 49062192, "seg": [2, 2], "cut": 32372, "with_a_pointer": 9997, "pointer_pieces": 39581, "new_pieces": 79408}
+{"set": "agents", "side": "off", "spans_per_write": 1000, "L": 31934207, "seg": [2, 2]}
+{"set": "echo", "side": "cut-all", "spans_per_write": 1000, "L": 67654018, "seg": [2, 2], "cut": 54754, "with_a_pointer": 4497, "pointer_pieces": 6392, "new_pieces": 130313}
+{"set": "echo", "side": "off", "spans_per_write": 1000, "L": 65808382, "seg": [2, 2]}
+{"set": "mixed", "side": "cut-all", "spans_per_write": 1000, "L": 29457996, "seg": [2, 2], "cut": 16485, "with_a_pointer": 7154, "pointer_pieces": 77152, "new_pieces": 30508}
+{"set": "mixed", "side": "off", "spans_per_write": 1000, "L": 72727943, "seg": [2, 2]}
+{"set": "pairs-split", "side": "off", "spans_per_write": 1000, "L": 77784973, "seg": [2, 2]}
+{"set": "pairs-split", "side": "cut-all", "spans_per_write": 1000, "L": 52472080, "seg": [2, 2], "cut": 27584, "with_a_pointer": 13042, "pointer_pieces": 54911, "new_pieces": 61394}
+{"set": "pairs-split-long", "side": "cut-all", "spans_per_write": 1000, "L": 52500251, "seg": [2, 2], "cut": 50997, "with_a_pointer": 24748, "pointer_pieces": 65848, "new_pieces": 69860}
+{"set": "pairs-split-long", "side": "off", "spans_per_write": 1000, "L": 77111650, "seg": [2, 2]}
+{"set": "short-starts", "side": "off", "spans_per_write": 1000, "L": 71420503, "seg": [2, 2]}
+{"set": "short-starts", "side": "cut-all", "spans_per_write": 1000, "L": 72476953, "seg": [2, 2], "cut": 84216, "with_a_pointer": 3043, "pointer_pieces": 3257, "new_pieces": 147812}
+{"set": "unique-short", "side": "cut-all", "spans_per_write": 1000, "L": 84411643, "seg": [2, 2], "cut": 72035, "new_pieces": 151884}
+{"set": "unique-long", "side": "off", "spans_per_write": 1000, "L": 78979080, "seg": [2, 2]}
+{"set": "unique-long", "side": "cut-all", "spans_per_write": 1000, "L": 79894528, "seg": [2, 2], "cut": 72128, "new_pieces": 151965}
+{"set": "unique-huge", "side": "off", "spans_per_write": 1000, "L": 74403967, "seg": [1, 1]}
+{"set": "unique-huge", "side": "cut-all", "spans_per_write": 1000, "L": 75159188, "seg": [1, 1], "cut": 6868, "new_pieces": 99293}
+{"set": "unique-short", "side": "off", "spans_per_write": 1000, "L": 83490555, "seg": [2, 2]}
+{"set": "just-enough", "side": "off", "spans_per_write": 1000, "L": 75783118, "seg": [2, 2]}
+{"set": "just-enough", "side": "cut-all", "spans_per_write": 1000, "L": 77266430, "seg": [2, 2], "cut": 30617, "with_a_pointer": 4720, "pointer_pieces": 6523, "new_pieces": 110127}
+{"set": "just-enough-long", "side": "off", "spans_per_write": 1000, "L": 73183916, "seg": [2, 2]}
+{"set": "just-enough-long", "side": "cut-all", "spans_per_write": 1000, "L": 74109164, "seg": [2, 2], "cut": 7917, "with_a_pointer": 2088, "pointer_pieces": 4375, "new_pieces": 95196}
+{"set": "few-come-again", "side": "off", "spans_per_write": 1000, "L": 81550066, "seg": [2, 2]}
+{"set": "noise", "side": "off", "spans_per_write": 1000, "L": 190753154, "seg": [3, 1]}
+{"set": "few-come-again", "side": "cut-all", "spans_per_write": 1000, "L": 79285488, "seg": [2, 2], "cut": 35680, "with_a_pointer": 2653, "pointer_pieces": 9181, "new_pieces": 113274}
+{"set": "noise", "side": "cut-all", "spans_per_write": 1000, "L": 191955339, "seg": [4, 1], "cut": 39636, "with_a_pointer": 10176, "pointer_pieces": 18578, "new_pieces": 104915}
+{"set": "one-trace", "side": "off", "spans_per_write": 1000, "L": 58014571, "seg": [2, 2]}
+{"set": "middle-shuf", "side": "off", "spans_per_write": 1000, "L": 78708892, "seg": [2, 2]}
+{"set": "one-trace", "side": "cut-all", "spans_per_write": 1000, "L": 50642811, "seg": [2, 2], "cut": 72878, "with_a_pointer": 31171, "pointer_pieces": 65533, "new_pieces": 87682, "not_learned": 22166}
+{"set": "middle-shuf", "side": "cut-all", "spans_per_write": 1000, "L": 59698306, "seg": [2, 2], "cut": 32372, "with_a_pointer": 9997, "pointer_pieces": 39581, "new_pieces": 79408}
+{"set": "mixed-shuf", "side": "off", "spans_per_write": 1000, "L": 74997681, "seg": [2, 2]}
+{"set": "mixed-shuf", "side": "cut-all", "spans_per_write": 1000, "L": 29948020, "seg": [2, 2], "cut": 16485, "with_a_pointer": 7328, "pointer_pieces": 77153, "new_pieces": 30508}
+{"set": "real-swe-smith-shuf", "side": "off", "spans_per_write": 1000, "L": 490391295, "seg": [9, 2]}
+{"set": "real-wildchat-shuf", "side": "off", "spans_per_write": 1000, "L": 646615157, "seg": [8, 1]}
+{"set": "small-shuf", "side": "off", "spans_per_write": 1000, "L": 705107411, "seg": [10, 2]}
+{"set": "real-wildchat-shuf", "side": "cut-all", "spans_per_write": 1000, "L": 629069968, "seg": [13, 2], "cut": 501323, "with_a_pointer": 63541, "pointer_pieces": 134282, "new_pieces": 805070, "traces_loaded": 193013}

@@ -51,7 +51,10 @@ fn one() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A new folder. And every store that this thread opens cuts every long text, also one that nothing repeats: these tests
+/// are about what comes after the cut (which texts are cut: `src/seen.rs`, `tests/repeated.rs`).
 fn dir(tag: &str) -> PathBuf {
+    testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-gate6w-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d

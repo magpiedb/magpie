@@ -254,6 +254,10 @@ The design, written before the code (2026-12-04). The decisions are D-FULL-a to 
 - A volume that reports a size of 0 has no numbers (some network and FUSE file systems; on macOS the automount folder `/System/Volumes/Data/home`): `space::volume` gives an error for it, so a store there has no reserve and nothing is refused. Read as numbers, such a volume has 0 bytes free, and a store on it refused every write (`a_volume_that_reports_no_size_has_no_reserve`).
 - Not covered: Windows (no `statvfs`: the reserve is off there); a file system that reports a size and lies about its free space; a quota per user (`EDQUOT`) is taken as a full disk only by its error; a server with `--s3` as the writer is not opened again by itself (its uploader is tied to the store: it needs a restart, as before); the Node and Python packages get `Store.health()` later (they can close and open a failed store themselves).
 
+## A copy of a running store in a test
+
+- A test that copies a running store as a crash leaves it copies the files of `wal/` the newest first (`crash_copy` in `tests/model.rs`): a commit that is done can still delete the log files that it covers, the oldest first. In another order the copy can hold a log file and not the next one, which no crash leaves, and a store with a log sink then refuses to open (seed 7007 of `model_rebuild`, 2026-12-13).
+
 ## Escapes in test code
 
 - A `\u2028` typed in a tool command can arrive as the raw character. Write `\u{2028}` in Rust and JS and `\N{LINE SEPARATOR}` in Python, then scan the changed files for the raw character.

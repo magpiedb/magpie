@@ -1,0 +1,66 @@
+{"set": "small-q-shuf", "side": "1/1", "L": 172549269, "seg": [4, 1], "cut": 23600, "with_a_pointer": 10763, "pointer_pieces": 27076, "new_pieces": 59366}
+{"set": "small-q-shuf", "side": "1/4", "L": 168879824, "seg": [4, 1], "cut": 56735, "with_a_pointer": 21979, "pointer_pieces": 44227, "new_pieces": 96630}
+{"set": "small-q-shuf", "side": "1/8", "L": 166470976, "seg": [4, 1], "cut": 67831, "with_a_pointer": 27650, "pointer_pieces": 53647, "new_pieces": 107293}
+{"set": "small-q-shuf", "side": "1/2", "L": 172550231, "seg": [4, 1], "cut": 23600, "with_a_pointer": 10763, "pointer_pieces": 27076, "new_pieces": 59366}
+{"set": "wild-q-shuf", "side": "off", "L": 218186688, "seg": [3, 1]}
+{"set": "wild-q-shuf", "side": "1/4", "L": 215137738, "seg": [4, 1], "cut": 22992, "with_a_pointer": 4701, "pointer_pieces": 11946, "new_pieces": 44587}
+{"set": "wild-q-shuf", "side": "1/8", "L": 212691321, "seg": [4, 1], "cut": 28769, "with_a_pointer": 7583, "pointer_pieces": 19029, "new_pieces": 49061}
+{"set": "wild-q-shuf", "side": "1/1", "L": 217899062, "seg": [4, 1], "cut": 10722, "with_a_pointer": 704, "pointer_pieces": 2325, "new_pieces": 32293}
+{"set": "wild-q-shuf", "side": "1/2", "L": 216956783, "seg": [4, 1], "cut": 16400, "with_a_pointer": 2165, "pointer_pieces": 5924, "new_pieces": 38533}
+{"set": "wild-q-shuf", "side": "1/16", "L": 211204222, "seg": [4, 1], "cut": 43949, "with_a_pointer": 9541, "pointer_pieces": 23751, "new_pieces": 65754}
+{"set": "small-q-shuf", "side": "1/16", "L": 164924790, "seg": [4, 1], "cut": 97438, "with_a_pointer": 31326, "pointer_pieces": 60202, "new_pieces": 138650}
+{"set": "swe-q-shuf", "side": "off", "L": 119291067, "seg": [3, 3]}
+{"set": "small-q-shuf", "side": "off", "L": 178650759, "seg": [3, 1]}
+{"set": "swe-q-shuf", "side": "1/16", "L": 100641920, "seg": [3, 1], "cut": 73312, "with_a_pointer": 17012, "pointer_pieces": 56511, "new_pieces": 142299}
+{"set": "swe-q-shuf", "side": "1/8", "L": 104552676, "seg": [3, 1], "cut": 61803, "with_a_pointer": 13337, "pointer_pieces": 44481, "new_pieces": 129476}
+{"set": "swe-q-shuf", "side": "1/2", "L": 113456018, "seg": [3, 1], "cut": 29654, "with_a_pointer": 4810, "pointer_pieces": 16814, "new_pieces": 91394}
+{"set": "swe-q-shuf", "side": "1/4", "L": 109258908, "seg": [3, 1], "cut": 45594, "with_a_pointer": 8616, "pointer_pieces": 29671, "new_pieces": 110772}
+{"set": "swe-q-shuf", "side": "1/1", "L": 115406002, "seg": [3, 1], "cut": 18921, "with_a_pointer": 2969, "pointer_pieces": 10498, "new_pieces": 77245}
+{"set": "small-q", "side": "off", "L": 115054441, "seg": [3, 1]}
+{"set": "small-q", "side": "1/16", "L": 113672190, "seg": [4, 1], "cut": 46128, "with_a_pointer": 31563, "pointer_pieces": 83894, "new_pieces": 77844}
+{"set": "small-q", "side": "1/8", "L": 113675638, "seg": [4, 1], "cut": 46128, "with_a_pointer": 31563, "pointer_pieces": 83894, "new_pieces": 77844}
+{"set": "small-q", "side": "1/4", "L": 113671412, "seg": [4, 1], "cut": 46128, "with_a_pointer": 31563, "pointer_pieces": 83894, "new_pieces": 77844}
+{"set": "small-q", "side": "1/1", "L": 113675211, "seg": [4, 1], "cut": 46128, "with_a_pointer": 31563, "pointer_pieces": 83894, "new_pieces": 77844}
+{"set": "small-q", "side": "1/2", "L": 113673390, "seg": [4, 1], "cut": 46128, "with_a_pointer": 31563, "pointer_pieces": 83894, "new_pieces": 77844}
+{"set": "few-come-again", "side": "off", "L": 81569500, "seg": [2, 2]}
+{"set": "few-come-again", "side": "1/16", "L": 79484735, "seg": [2, 2], "cut": 33161, "with_a_pointer": 2440, "pointer_pieces": 8436, "new_pieces": 105352}
+{"set": "few-come-again", "side": "1/8", "L": 81642533, "seg": [2, 2], "cut": 2488, "new_pieces": 8912}
+{"set": "few-come-again", "side": "1/4", "L": 81642344, "seg": [2, 2], "cut": 2488, "new_pieces": 8912}
+{"set": "few-come-again", "side": "1/2", "L": 81642729, "seg": [2, 2], "cut": 2488, "new_pieces": 8912}
+{"set": "pairs-split", "side": "off", "L": 77803446, "seg": [2, 2]}
+{"set": "pairs-split", "side": "1/16", "L": 55549833, "seg": [2, 2], "cut": 26047, "with_a_pointer": 11508, "pointer_pieces": 48524, "new_pieces": 61389}
+{"set": "pairs-split", "side": "1/8", "L": 55615930, "seg": [2, 2], "cut": 26012, "with_a_pointer": 11474, "pointer_pieces": 48376, "new_pieces": 61387}
+{"set": "pairs-split", "side": "1/4", "L": 55817613, "seg": [2, 2], "cut": 25904, "with_a_pointer": 11370, "pointer_pieces": 47918, "new_pieces": 61380}
+{"set": "few-come-again", "side": "1/1", "L": 81642886, "seg": [2, 2], "cut": 2488, "new_pieces": 8912}
+{"set": "wild-q", "side": "1/4", "L": 174372131, "seg": [4, 1], "cut": 15682, "with_a_pointer": 7943, "pointer_pieces": 27957, "new_pieces": 30813}
+{"set": "wild-q", "side": "1/16", "L": 174366661, "seg": [4, 1], "cut": 15682, "with_a_pointer": 7943, "pointer_pieces": 27957, "new_pieces": 30813}
+{"set": "wild-q", "side": "1/8", "L": 174381693, "seg": [4, 1], "cut": 15682, "with_a_pointer": 7943, "pointer_pieces": 27957, "new_pieces": 30813}
+{"set": "wild-q", "side": "1/2", "L": 174373053, "seg": [4, 1], "cut": 15682, "with_a_pointer": 7943, "pointer_pieces": 27957, "new_pieces": 30813}
+{"set": "pairs-split", "side": "1/2", "L": 56460044, "seg": [2, 2], "cut": 25563, "with_a_pointer": 11040, "pointer_pieces": 46482, "new_pieces": 61364}
+{"set": "wild-q", "side": "1/1", "L": 174375045, "seg": [4, 1], "cut": 15682, "with_a_pointer": 7943, "pointer_pieces": 27957, "new_pieces": 30813}
+{"set": "one-trace", "side": "off", "L": 58028257, "seg": [2, 2]}
+{"set": "pairs-split", "side": "1/1", "L": 75018067, "seg": [2, 2], "cut": 14538, "with_a_pointer": 1926, "pointer_pieces": 8140, "new_pieces": 54250}
+{"set": "agents", "side": "off", "L": 32055661, "seg": [2, 2]}
+{"set": "one-trace", "side": "1/16", "L": 50995491, "seg": [2, 2], "cut": 52790, "with_a_pointer": 26262, "pointer_pieces": 62738, "new_pieces": 63389}
+{"set": "one-trace", "side": "1/8", "L": 50995491, "seg": [2, 2], "cut": 52790, "with_a_pointer": 26262, "pointer_pieces": 62738, "new_pieces": 63389}
+{"set": "one-trace", "side": "1/4", "L": 50995491, "seg": [2, 2], "cut": 52790, "with_a_pointer": 26262, "pointer_pieces": 62738, "new_pieces": 63389}
+{"set": "agents", "side": "1/8", "L": 24673498, "seg": [2, 2], "cut": 15062, "with_a_pointer": 14674, "pointer_pieces": 94440, "new_pieces": 25667}
+{"set": "one-trace", "side": "1/2", "L": 50995491, "seg": [2, 2], "cut": 52790, "with_a_pointer": 26262, "pointer_pieces": 62738, "new_pieces": 63389}
+{"set": "agents", "side": "1/16", "L": 24660201, "seg": [2, 2], "cut": 15129, "with_a_pointer": 14724, "pointer_pieces": 94504, "new_pieces": 25739}
+{"set": "agents", "side": "1/4", "L": 24673526, "seg": [2, 2], "cut": 15062, "with_a_pointer": 14674, "pointer_pieces": 94440, "new_pieces": 25667}
+{"set": "one-trace", "side": "1/1", "L": 50995491, "seg": [2, 2], "cut": 52790, "with_a_pointer": 26262, "pointer_pieces": 62738, "new_pieces": 63389}
+{"set": "agents", "side": "1/2", "L": 24673562, "seg": [2, 2], "cut": 15062, "with_a_pointer": 14674, "pointer_pieces": 94440, "new_pieces": 25667}
+{"set": "agents", "side": "1/1", "L": 24673439, "seg": [2, 2], "cut": 15062, "with_a_pointer": 14674, "pointer_pieces": 94440, "new_pieces": 25667}
+{"set": "mixed-shuf", "side": "1/16", "L": 32941441, "seg": [2, 2], "cut": 8400, "with_a_pointer": 7140, "pointer_pieces": 84624, "new_pieces": 21505}
+{"set": "mixed-shuf", "side": "1/8", "L": 33436671, "seg": [2, 2], "cut": 8311, "with_a_pointer": 7056, "pointer_pieces": 83821, "new_pieces": 21390}
+{"set": "mixed-shuf", "side": "off", "L": 75029792, "seg": [2, 2]}
+{"set": "mixed-shuf", "side": "1/4", "L": 33879925, "seg": [2, 2], "cut": 8213, "with_a_pointer": 6974, "pointer_pieces": 83040, "new_pieces": 21294}
+{"set": "mixed-shuf", "side": "1/1", "L": 35289034, "seg": [2, 2], "cut": 7055, "with_a_pointer": 6329, "pointer_pieces": 80222, "new_pieces": 20386}
+{"set": "mixed-shuf", "side": "1/2", "L": 34414850, "seg": [2, 2], "cut": 8047, "with_a_pointer": 6828, "pointer_pieces": 82070, "new_pieces": 21155}
+{"set": "middle-shuf", "side": "off", "L": 78747629, "seg": [2, 2]}
+{"set": "middle-shuf", "side": "1/16", "L": 61104423, "seg": [2, 2], "cut": 16943, "with_a_pointer": 9262, "pointer_pieces": 36685, "new_pieces": 58434}
+{"set": "middle-shuf", "side": "1/8", "L": 61954529, "seg": [2, 2], "cut": 16285, "with_a_pointer": 8808, "pointer_pieces": 34944, "new_pieces": 56684}
+{"set": "middle-shuf", "side": "1/4", "L": 64546137, "seg": [2, 2], "cut": 12614, "with_a_pointer": 7285, "pointer_pieces": 29755, "new_pieces": 45931}
+{"set": "middle-shuf", "side": "1/2", "L": 66772783, "seg": [2, 2], "cut": 9268, "with_a_pointer": 6093, "pointer_pieces": 25448, "new_pieces": 35778}
+{"set": "wild-q", "side": "off", "L": 176217268, "seg": [3, 1]}
+{"set": "middle-shuf", "side": "1/1", "L": 66773585, "seg": [2, 2], "cut": 9268, "with_a_pointer": 6093, "pointer_pieces": 25448, "new_pieces": 35778}

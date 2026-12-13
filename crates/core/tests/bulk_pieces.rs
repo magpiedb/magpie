@@ -173,6 +173,7 @@ fn a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither() {
             commit_text: if seed % 4 == 3 { 300 << 10 } else { 1 << 40 },
             ..groups_of([1, 6_000, 60_000][(seed / 3 % 3) as usize])
         };
+        testing::CUT_ALL.set(seed % 2 == 0); // else as the product cuts: only what repeats
         testing::DIRTY.set(if seed % 3 == 2 { seed } else { 0 });
         let with = open(&a.0, opts.clone(), Some(limits));
         testing::DIRTY.set(0);
@@ -250,6 +251,7 @@ fn a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither() {
 /// the group of the owner is ready last, or it is not in the index when its span is replaced or its trace is deleted.
 #[test]
 fn an_owner_and_its_pointers_in_two_groups() {
+    testing::CUT_ALL.set(true); // also a text that nobody repeats yet: the owner comes first
     type Case = (&'static str, fn(&Store), [usize; 2]);
     // (the least pointer pieces at the end, the least hours that a rebuild wrote)
     let cases: [Case; 7] = [
@@ -481,8 +483,8 @@ fn a_load_with_pieces_starts_where_a_load_without_them_starts() {
 #[test]
 fn a_load_with_pieces_and_the_limits_of_the_product() {
     let cpus = std::thread::available_parallelism().unwrap().get();
-    // 1,300 MB are enough for a store with no pieces (1,225), not for one with pieces (1,396).
-    for (pieces, memory, on) in [(true, 2 << 30, true), (true, 1300 << 20, false), (false, 1300 << 20, true), (true, 0, false)] {
+    // 1,300 MB are enough for a store with no pieces (1,225), not for one with pieces (1,413): W and the memory of `seen.rs`.
+    for (pieces, memory, on) in [(true, 2 << 30, true), (true, 1430 << 20, true), (true, 1400 << 20, false), (true, 1300 << 20, false), (false, 1300 << 20, true), (true, 0, false)] {
         let dir = Dir::new("product");
         let st = Store::open(&dir.0, Options { load_memory_bytes: Some(memory), durability: Durability::None, ..opts(pieces) }).unwrap();
         for t in 0..110 {

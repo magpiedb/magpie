@@ -33,7 +33,6 @@ use tantivy::{
     TERMINATED,
 };
 
-use crate::cut::Cutter;
 use crate::plan::{adopt, keep, plan, trial, CutText, Here, Planned, Tables, Trial, MAX_PIECE, TABLE_LIMIT};
 use crate::dir::{IndexDir, Pinned};
 use crate::packed::{Cache as PackedCache, Packed};
@@ -41,9 +40,10 @@ use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Of, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::mask::{Mask, MaskCounts, MaskPolicy};
+use crate::seen::{Seen, SEEN_BYTES};
 use crate::session::{self, Part};
 use crate::prices::Prices;
-use crate::span::{f, schema, Cuts, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
+use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, trace_nums_counted, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
 use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
 use crate::bulk::Bulk;
@@ -168,8 +168,10 @@ pub struct Options {
     /// wrong rule fails `open`, never a write. A change of the policy changes new writes only. None (the default):
     /// nothing is masked, and a write does no extra work.
     pub mask: Option<MaskPolicy>,
-    /// Store a repeated text once (ANU-72, docs/DESIGN-PIECES.md, F68): a long text of a span is cut into pieces of
-    /// about 1 KB, and a piece that an earlier span of the same trace and hour holds is kept once, as a pointer.
+    /// Store a repeated text once (ANU-72, docs/DESIGN-PIECES.md, F68): a long text that has at least 1 KB, and at least
+    /// a sixteenth of its bytes, in common with other texts of the same trace and hour is cut into pieces of about 1 KB,
+    /// and a piece that an earlier span of them holds is kept once, as a pointer. Every other text is written as without
+    /// this option (`seen.rs`, F-W-2). The store remembers what it saw in about 13 MB of memory, which is empty at each open.
     /// The rule is conservative: a trace shares only when the writer knew it from its first span; a replaced text
     /// that others point to makes its hour be written whole again, and that hour then stays whole ("PLAIN"). Every
     /// read gives the whole text back. Until the fast search (gate 4), a text query reads every span with a pointer,
@@ -1145,6 +1147,9 @@ pub mod testing {
         /// A hasher of pieces that this thread makes (`cut::PieceHasher`) asks this first: `Some(hash)` is the
         /// hash of the piece with these bytes. A test gives two unequal pieces one hash with it (3.3).
         pub static PIECE_HASH: std::cell::Cell<Option<fn(&[u8]) -> Option<u128>>> = const { std::cell::Cell::new(None) };
+        /// A store with pieces that this thread opens cuts every text of 256 bytes or more, by its content alone, and not
+        /// only those that repeat (`seen.rs`): for a test of what comes after the cut.
+        pub static CUT_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     /// The size of the blocks of a log record can be set: `RECORD_BLOCK` and MAGPIE_TESTING_RECORD_BLOCK work. Only in
     /// a build with the test feature `test-record-blocks` (and in the unit tests of this crate).
@@ -3228,7 +3233,7 @@ impl Writer {
             for at in pending {
                 let span = self.read_span(&at)?;
                 let bytes = span.input.len() + span.output.len();
-                let (mut doc, _) = fs.to_doc(span, None)?;
+                let (mut doc, _) = fs.to_doc(span, [None, None])?;
                 doc.add_u64(fs.trace_num, num);
                 if std::mem::replace(&mut added, 1) > 0 {
                     testing::abort_in_rebuild(1);
@@ -4873,9 +4878,9 @@ pub struct Store {
     prices: Option<Prices>,
     /// `Options::mask`, compiled: for `write`, `upsert` and `write_scores`.
     mask: Option<Mask>,
-    /// `Options::pieces` (ANU-72 change 3b-2): the hasher of the pieces of the store (keys in memory only, D92). Its
-    /// writes cut each long text into pieces on the caller's thread, and the writer thread plans them.
-    hasher: Option<Arc<crate::cut::PieceHasher>>,
+    /// `Options::pieces` (ANU-72 change 3b-2): which texts are cut, and where (`seen.rs`), with the hasher of
+    /// the pieces (keys in memory only, D92). That is done on the caller's thread, and the writer thread plans them.
+    seen: Option<Arc<Seen>>,
     /// The store keeps a reference for each pending span (docs/DESIGN-PIECES.md 3.2, 3.8): it has pieces or makes
     /// them, or `testing::READ_BACK` is on. Its log records come with the place of each span, and with
     /// `Durability::None` its spans go to the spool.
@@ -5406,8 +5411,9 @@ impl Store {
     fn open_live(root: PathBuf, path: PathBuf, mut lock: WriterLock, mask: Option<Mask>, opts: Options, apply_log: bool, commit_as: Option<u64>) -> Result<Store> {
         let tpath = path.join(TRACES_DIR);
         let cut = opts.pieces;
-        // The hasher of the pieces of this open (D92: its keys are in memory only): the writes and the replay of the log.
-        let hasher = cut.then(|| Arc::new(crate::cut::PieceHasher::default()));
+        // The hasher of the pieces of this open (D92: its keys are in memory only) and what its texts have in common: for
+        // the writes and the replay of the log.
+        let seen = cut.then(|| Arc::new(Seen::default()));
         let scan = ScanState::new();
         let commits = Arc::new(Commits::default());
         // From here on, however this open or this store ends: the fence is closed before the folder is free.
@@ -5527,8 +5533,9 @@ impl Store {
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
             let retire_before = Arc::new(AtomicI64::new(opts.retention.map_or(i64::MIN, too_old)));
-            // A store that makes pieces, or has some, has the writer's account W next to the groups (bulk.rs).
-            let pieces = if cut || next_piece > 0 { accounts.w().limit() } else { 0 };
+            // A store that makes pieces, or has some, has the writer's account W next to the groups (bulk.rs), and the
+            // memory of what its texts have in common.
+            let pieces = if cut || next_piece > 0 { accounts.w().limit() + if cut { SEEN_BYTES } else { 0 } } else { 0 };
             let load_limits = testing::BULK.get().or_else(|| {
                 let cores = match testing::BULK_CORES.get() {
                     0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -5594,7 +5601,7 @@ impl Store {
                     path: None,
                     prices: None,
                     mask: None,
-                    hasher: None,
+                    seen: None,
                     refs: false,
                     keep: false,
                     read_back: read_back.clone(),
@@ -5629,7 +5636,7 @@ impl Store {
                     0 => TABLE_LIMIT,
                     n => n,
                 },
-                hasher: hasher.clone(),
+                hasher: seen.as_ref().map(|s| s.hasher.clone()),
                 load_limits: {
                     let [recipe, bytes, text, fail_after] = testing::LOAD_LIMITS.get();
                     let or = |v: u64, d: u64| if v == 0 { d } else { v };
@@ -5667,7 +5674,7 @@ impl Store {
                     continue; // the record of a drop or a delete that `repair` finished
                 }
                 let op = match op {
-                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, hasher.as_deref(), places, check)?.1,
+                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, seen.as_deref(), places, check)?.1,
                     Op::Scores(scores) => {
                         let bytes = scores.iter().map(score_bytes).sum();
                         Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?, bytes)
@@ -5767,7 +5774,7 @@ impl Store {
             path: Some((root, path)),
             prices: opts.prices,
             mask,
-            hasher,
+            seen,
             refs,
             keep: check,
             read_back,
@@ -5851,7 +5858,7 @@ impl Store {
             path,
             prices: None,
             mask: None,
-            hasher: None,
+            seen: None,
             refs: false,
             keep: false,
             read_back: Arc::default(),
@@ -6068,7 +6075,7 @@ impl Store {
         // The log record is made from the spans before they are turned into documents (which uses them up).
         let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
-        let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.hasher.as_deref(), places, self.keep)?;
+        let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.seen.as_deref(), places, self.keep)?;
         Ok(Some(Batch { spans: n, bytes, record, op, masked }))
     }
 
@@ -6108,7 +6115,7 @@ impl Store {
         }
         let mut record = self.record(&OpRef::Spans { replace: false, spans: &spans })?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
-        let (bytes, op) = prepare_spans_how(&self.fields, spans, false, self.hasher.as_deref(), places, self.keep, false)?;
+        let (bytes, op) = prepare_spans_how(&self.fields, spans, false, self.seen.as_deref(), places, self.keep, false)?;
         self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;
         self.submit(bytes, record, op)?;
         Ok(n)
@@ -6360,51 +6367,43 @@ impl Drop for Store {
     }
 }
 
-/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `hasher` (a store
-/// with `Options::pieces`): each long text is cut into pieces here, on the caller's thread, with the identity of each
-/// piece; the writer thread plans it. `places`: of the spans in their log record. `keep`: `testing::READ_BACK`.
-fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: Option<&crate::cut::PieceHasher>, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
-    prepare_spans_how(fields, spans, replace, hasher, places, keep, true)
+/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `seen` (a store
+/// with `Options::pieces`): the long texts that repeat are cut into pieces here, on the caller's thread, with the
+/// identity of each piece; the writer thread plans them. `places`: of the spans in their log record. `keep`:
+/// `testing::READ_BACK`.
+fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, seen: Option<&Seen>, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
+    prepare_spans_how(fields, spans, replace, seen, places, keep, true)
 }
 
 /// `rules` false: no question to `Span::rules` (`Store::replay` only: a span out of a store is carried as it is).
-fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: Option<&crate::cut::PieceHasher>, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
+fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, seen: Option<&Seen>, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
     let mut bytes = 0;
-    let mut cutter = hasher.map(|h| (Cutter::new(crate::cut::TARGET), h));
-    // The steps of a chat in one batch: each is cut from the end of the one before it on (D-W-5).
-    let mut starts = crate::cut::Starts::default();
-    let mut items: Vec<Item> = Vec::with_capacity(spans.len());
-    for s in spans {
-        let text = (s.input.len() + s.output.len()) as u64;
-        // What one queued span holds in memory: its text once (in the document, or cut), plus the document's
-        // own structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`). What a
-        // cut text holds next to its text (its pieces and their identities) is counted below.
-        bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096;
-        let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
-        let kept = keep.then(|| Box::new(s.clone()));
-        #[cfg(any(test, feature = "test-pieces-by-hand"))]
-        if let Some(layout) = testing::by_hand(&s.trace_id, &s.span_id) {
-            let texts = [s.input.clone(), s.output.clone()];
-            let (doc, _) = fields.to_doc(s, None)?;
-            let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
-            items.push(Item { trace_id, fact, text, held: doc.held_bytes(), doc, cuts: [None, None], kept, at_least });
-            continue;
-        }
-        let at = |(item, which): (u32, u8)| items[item as usize].cuts[which as usize].as_deref().expect("a text that is cut");
-        let texts = [&s.input, &s.output];
-        let keys = texts.map(|t| (hasher.is_some() && t.len() >= crate::cut::CUT_FROM).then(|| starts.keys(&trace_id, t)));
-        let found = [0, 1].map(|i| starts.find(keys[i]?, texts[i], |p| &at(p).text));
-        let cut = cutter.as_mut().map(|(cutter, hasher)| Cuts { cutter, hasher, earlier: found.map(|f| f.map(|(p, common)| (at(p), common))) });
-        let (doc, cuts) = if rules { fields.to_doc(s, cut)? } else { fields.to_doc_as_it_is(s, cut)? };
-        for (which, c) in cuts.iter().enumerate().filter_map(|(i, c)| Some((i, c.as_deref()?))) {
-            let after = found[which].filter(|(p, common)| common + crate::cut::CLOSING >= at(*p).text.len()).map(|f| f.0);
-            starts.put(keys[which].expect("a text that is cut has its keys"), (items.len() as u32, which as u8), after);
-            bytes += c.side_bytes();
-        }
-        // As a store with no pieces counts it: the two start and end a load at the same writes.
-        let held = doc.held_bytes() + cuts.iter().flatten().map(|c| c.text.len()).sum::<usize>();
-        items.push(Item { trace_id, fact, text, held, doc, cuts, kept, at_least: 0 });
-    }
+    let mut marks = seen.map(|s| s.cut(&spans)).unwrap_or_default().into_iter();
+    let items = spans
+        .into_iter()
+        .map(|s| {
+            let marks = marks.next().unwrap_or_default();
+            let text = (s.input.len() + s.output.len()) as u64;
+            // What one queued span holds in memory: its text once (in the document, or cut), plus the document's
+            // own structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`). What a
+            // cut text holds next to its text (its pieces and their identities) is counted below.
+            bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096;
+            let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
+            let kept = keep.then(|| Box::new(s.clone()));
+            #[cfg(any(test, feature = "test-pieces-by-hand"))]
+            if let Some(layout) = testing::by_hand(&s.trace_id, &s.span_id) {
+                let texts = [s.input.clone(), s.output.clone()];
+                let (doc, _) = fields.to_doc(s, [None, None])?;
+                let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
+                return Ok(Item { trace_id, fact, text, held: doc.held_bytes(), doc, cuts: [None, None], kept, at_least });
+            }
+            let (doc, cuts) = if rules { fields.to_doc(s, marks)? } else { fields.to_doc_as_it_is(s, marks)? };
+            bytes += cuts.iter().flatten().map(|c| c.side_bytes()).sum::<usize>();
+            // As a store with no pieces counts it: the two start and end a load at the same writes.
+            let held = doc.held_bytes() + cuts.iter().flatten().map(|c| c.text.len()).sum::<usize>();
+            Ok(Item { trace_id, fact, text, held, doc, cuts, kept, at_least: 0 })
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok((bytes, Prepared::Spans { replace, items, places }))
 }
 
@@ -6420,13 +6419,13 @@ mod tests {
     /// there are. A queue that does not count them holds more than `max_queued_bytes`.
     #[test]
     fn the_queue_counts_the_pieces_of_a_cut_text() {
-        let (fields, hasher) = (Fields::new(&schema()).unwrap(), crate::cut::PieceHasher::default());
+        let (fields, seen) = (Fields::new(&schema()).unwrap(), Seen::default());
         let mut a = span("t", "a", 1);
         a.input = (0..60_000).map(|k| format!("w{k} ")).collect();
         let mut b = span("t", "b", 2);
         (b.input, b.output) = (format!("{}and more", a.input), "short".into());
         let (off, _) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, None, vec![], false).unwrap();
-        let (on, prepared) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, Some(&hasher), vec![], false).unwrap();
+        let (on, prepared) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, Some(&seen), vec![], false).unwrap();
         let Prepared::Spans { items, .. } = prepared else { panic!("spans") };
         let sides: Vec<usize> = items.iter().flat_map(|i| i.cuts.iter().flatten()).map(|c| c.side_bytes()).collect();
         assert!(sides.len() == 2 && sides.iter().all(|s| *s > 5_000), "{sides:?}");

@@ -106,6 +106,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(what: &str) -> Dir {
+        magpiedb::testing::CUT_ALL.set(true); // every store of this thread cuts every long text (`src/seen.rs`): what comes after the cut
         static N: AtomicU64 = AtomicU64::new(0);
         loop {
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

@@ -25,7 +25,10 @@ use documents::{has_pieces, same_documents};
 
 const HOUR: i64 = 3_600_000;
 
+/// A new folder. And every store that this thread opens cuts every long text, also one that nothing repeats: these tests
+/// are about what comes after the cut (which texts are cut: `src/seen.rs`, `tests/repeated.rs`).
 fn dir(tag: &str) -> PathBuf {
+    testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-rebuild-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d

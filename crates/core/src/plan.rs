@@ -62,8 +62,6 @@ pub(crate) struct CutText {
     /// The hash of the text (`PieceHasher::text`: the identities of its pieces in order and its end bytes): a text of
     /// an `upsert` with the hash of the text of its old version keeps its part (3.6).
     pub hash: u128,
-    /// The hour in the identities.
-    pub hour: i64,
 }
 
 impl CutText {
@@ -1160,7 +1158,7 @@ mod tests {
             })
             .collect();
         let hash = h.text(&ids, &text.as_bytes()[c.end..]);
-        CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids, hash, hour }
+        CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids, hash }
     }
 
     /// What a table holds, in a fixed order (for a compare of two tables).
@@ -1221,7 +1219,6 @@ mod tests {
     fn colliding(r: &mut Rng, pieces: usize, batch: u64) -> CutText {
         let text: String = (0..pieces * 50).map(|_| format!("w{:04} ", r.below(3) * 1000 + r.below(4))).collect();
         CutText {
-            hour: 0,
             pieces: (0..pieces).map(|k| (300 * (k + 1), 50 * (k + 1) as u32)).collect(),
             end: text.len(),
             ids: (0..pieces).map(|k| PieceId { hash: (batch as u128) << 8 | (k % 3) as u128, len: 300 }).collect(),
@@ -1296,7 +1293,7 @@ mod tests {
                         let by_hand = k + hand.len() >= items.len();
                         let cut = if by_hand && which == 0 {
                             let c = &hand[k + hand.len() - items.len()];
-                            CutText { text: c.text.clone(), pieces: c.pieces.clone(), end: c.end, ids: c.ids.clone(), hash: c.hash, hour: c.hour }
+                            CutText { text: c.text.clone(), pieces: c.pieces.clone(), end: c.end, ids: c.ids.clone(), hash: c.hash }
                         } else {
                             cut_text(&item[which], hour.div_euclid(3_600_000), &h)
                         };
@@ -1378,7 +1375,7 @@ mod tests {
         // Another batch: the hash of the text is trusted.
         let here = Here { batch: 2, item: 0, which: 0, texts: &texts };
         // At the last piece: the pieces of the old text and one more, under the old text's hash.
-        let last = CutText { hour: 0, hash: cut.hash, pieces: more.pieces[..cut.pieces.len() + 1].to_vec(), ids: more.ids[..cut.pieces.len() + 1].to_vec(), end: more.pieces[cut.pieces.len()].0, text: more.text.clone() };
+        let last = CutText { hash: cut.hash, pieces: more.pieces[..cut.pieces.len() + 1].to_vec(), ids: more.ids[..cut.pieces.len() + 1].to_vec(), end: more.pieces[cut.pieces.len()].0, text: more.text.clone() };
         assert!(last.ids[..cut.pieces.len() - 1] == cut.ids[..cut.pieces.len() - 1], "the same pieces but the last ones");
         assert!(trial(&tables, 0, &last, &here, old, &mut words).is_none(), "the trial fails at the last piece");
         assert!(trial(&tables, 1, &cut, &here, old, &mut words).is_none(), "another hour: no table there");

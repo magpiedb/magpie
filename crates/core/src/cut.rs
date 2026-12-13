@@ -3,8 +3,8 @@
 //! The one copy of the cut rules. It came from the bench (`bench/magpie/src/pieces.rs`), which now takes it from
 //! here (`internals`). The rules:
 //! 1. The bytes after the last word, at most `END_BYTES`, are taken off (`words_end`): they are kept apart.
-//! 2. (Not here: a piece that ended an earlier text of the trace starts here. It needs the table of the trace,
-//!    which comes with the pointers, build step 3. The bench has it.)
+//! 2. Where an earlier text ended that has the same pieces until there, a piece ends (`Cutter::cut_after`). Which places
+//!    these are, the memory of the store says (`seen.rs`).
 //! 3. Cut by content: a gear hash over the bytes; from a quarter of `target` bytes on, a cut where the top bits of
 //!    the hash are zero; forced at 8 times `target`.
 //! 4. The cut moves forward to a safe place where the piece has `MIN_POSITIONS` positions or more. Safe: between
@@ -112,7 +112,7 @@ impl Earlier<'_> {
     /// bytes. An ASCII byte that is neither a letter nor a digit ends every word before it, whatever comes after it, so
     /// up to the last such byte of the common start the words of the two texts are the same: and the end of a piece
     /// comes from the bytes and the words up to it. (Not the last piece: it ends because its text ends.)
-    fn same_pieces(&self, common: usize) -> usize {
+    pub(crate) fn same_pieces(&self, common: usize) -> usize {
         let b = self.text.as_bytes();
         let Some(sure) = b[..common].iter().rposition(|x| x.is_ascii() && !x.is_ascii_alphanumeric()) else { return 0 };
         self.pieces.partition_point(|&(to, _)| to <= sure && to < self.end)
@@ -177,13 +177,16 @@ impl Cutter {
     /// Cuts one text by rules 1, 3 and 4: by its content alone. The pieces, one after the other, and then the
     /// bytes from `Cut::end` on, are the text.
     pub fn cut(&mut self, text: &str) -> Cut {
-        self.cut_after(text, None).0
+        self.cut_after(text, None, |_, _| None).0
     }
 
-    /// `cut` of a text that can start as a text that is cut already (the next step of a chat): the same pieces as `cut`
-    /// gives, and how many of them are the first pieces of the earlier text. The bytes are compared; the words and the
-    /// hash are made from there on only.
-    pub fn cut_after(&mut self, text: &str, earlier: Option<(Earlier, usize)>) -> (Cut, usize) {
+    /// `cut` of a text that can start as a text that is cut already (the next step of a chat), and that can have all of
+    /// an earlier text at its start (rule 2). `earlier`: its pieces that come again are taken over; the bytes are
+    /// compared, the words and the hash are made from there on only. `known`: asked before each new piece, with the
+    /// pieces so far and how many of them are taken over: a place where an earlier text with these pieces ended (the
+    /// bytes until there are the same). The piece ends there when that is a safe place. Gives the number of the first
+    /// piece that ended so (`usize::MAX`: none).
+    pub fn cut_after(&mut self, text: &str, earlier: Option<(Earlier, usize)>, mut known: impl FnMut(&[(usize, u32)], usize) -> Option<usize>) -> (Cut, usize) {
         let mut pieces = Vec::new();
         if let Some((e, common)) = earlier {
             pieces.extend_from_slice(&e.pieces[..e.same_pieces(common)]);
@@ -202,15 +205,26 @@ impl Cutter {
         // The part that is left, from the start of a piece on: there no word goes on.
         let rest = &text[from..];
         let end = end_after(rest.len(), self.map.end());
-        let mut s = 0;
+        let (mut s, mut first) = (0, usize::MAX);
         while s < end {
-            let to = self.piece_end(rest, s, end);
+            let to = match known(&pieces, kept).map(|to| to - from).filter(|to| *to < end && self.safe(rest, s, *to)) {
+                Some(to) => {
+                    first = first.min(pieces.len());
+                    to
+                }
+                None => self.piece_end(rest, s, end),
+            };
             positions += self.map.count(s, to);
             s = to;
             pieces.push((from + s, positions));
         }
         let end = from + end;
-        (Cut { pieces, end }, kept)
+        (Cut { pieces, end }, first)
+    }
+
+    /// A piece of `text` (the text of the last `read`) that starts at `s` can end at `p` (rule 4).
+    fn safe(&self, text: &str, s: usize, p: usize) -> bool {
+        text.is_char_boundary(p) && self.map.inside(p).is_none() && text.as_bytes()[p - 1] != b'\\' && self.map.count(s, p) >= MIN_POSITIONS
     }
 }
 
@@ -361,7 +375,7 @@ impl PieceHasher {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tokenizer::analyzer;
 
@@ -411,7 +425,7 @@ mod tests {
     }
 
     /// (position, word) of a text, as the plain analyzer gives them.
-    fn words(text: &str) -> Vec<(usize, String)> {
+    pub(crate) fn words(text: &str) -> Vec<(usize, String)> {
         let mut a = analyzer();
         let mut ts = a.token_stream(text);
         let mut out = vec![];
@@ -567,6 +581,41 @@ mod tests {
         end
     }
 
+    /// Rule 2 with a place that somebody names anywhere, in a word, in a character, after a backslash, too near: the piece
+    /// ends there only when the words and the positions stay those of the text, and when the place is safe it does.
+    #[test]
+    fn a_piece_ends_at_a_known_place_only_when_it_is_safe() {
+        let mut rng = Rng(29);
+        let (mut used, mut asked) = (0, 0);
+        let mut cutter = Cutter::new(TARGET);
+        for _ in 0..4000 {
+            let n = 3 + rng.below(60);
+            let text = mixed_text(&mut rng, n);
+            let mut named = Vec::new();
+            let (c, _) = cutter.cut_after(&text, None, |pieces, _| {
+                let from = pieces.last().map_or(0, |p| p.0);
+                let mut to = from + 1 + rng.below(600);
+                if rng.below(3) == 0 {
+                    // (After a backslash: an escape can go on there.)
+                    to = text.as_bytes()[to.min(text.len())..].iter().position(|b| *b == b'\\').map_or(to, |i| to + i + 1);
+                }
+                named.push(to);
+                Some(to)
+            });
+            asked += named.len();
+            let at = c.pieces.iter().zip(&named).filter(|(p, to)| p.0 == **to).count();
+            used += at;
+            let (mut start, mut base, mut got) = (0, 0u32, Vec::new());
+            for (k, &(end, positions)) in c.pieces.iter().enumerate() {
+                got.extend(words(&text[start..end]).into_iter().map(|(pos, w)| (base as usize + pos, w)));
+                assert!(k + 1 == c.pieces.len() || positions - base >= MIN_POSITIONS, "piece {k} of {text:?}");
+                (start, base) = (end, positions);
+            }
+            assert_eq!(got, words(&text), "{text:?} cut at {:?}", c.pieces);
+        }
+        assert!(used > 400 && used < asked / 2, "{used} of {asked} places used");
+    }
+
     /// A text that starts as an earlier one is cut as if it came alone (`cut_after` = `cut`), whatever the two have in
     /// common: nothing, half of a word, an escape, half of a run of pairs, all of the earlier text, all of the new one,
     /// and wherever the earlier one ends. And each piece ends where the hash over every byte says.
@@ -601,7 +650,12 @@ mod tests {
             let common = common_start(earlier.as_bytes(), text.as_bytes());
             assert!(earlier.as_bytes()[..common] == text.as_bytes()[..common] && earlier.as_bytes().get(common).is_none_or(|x| Some(x) != text.as_bytes().get(common)));
             let alone = c.cut(&text);
-            let (after, n) = c.cut_after(&text, Some((Earlier { text: &earlier, pieces: &e.pieces, end: e.end }, common)));
+            let mut n = 0;
+            let (after, known) = c.cut_after(&text, Some((Earlier { text: &earlier, pieces: &e.pieces, end: e.end }, common)), |_, kept| {
+                n = kept;
+                None
+            });
+            assert_eq!(known, usize::MAX);
             assert_eq!(after, alone, "{n} pieces of {earlier:?} for {text:?}");
             assert_eq!(after.pieces[..n], e.pieces[..n]);
             (kept, none, whole) = (kept + n, none + (n == 0) as usize, whole + (common == earlier.len()) as usize);

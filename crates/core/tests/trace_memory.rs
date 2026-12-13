@@ -187,6 +187,7 @@ fn check(t: Trace, big: Option<u64>) -> Result<()> {
     };
     let mut bytes = Vec::new();
     for pieces in [false, true] {
+        magpiedb::testing::CUT_ALL.set(true); // a trace with pieces, whatever repeats in it
         let dir = std::env::temp_dir().join(format!("magpie-trace-memory-{t:?}-{pieces}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         write(&dir, pieces, t, n)?;

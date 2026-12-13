@@ -73,6 +73,7 @@ fn words(tag: &str, n: usize) -> String {
 
 #[test]
 fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-alloc-cols-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     // `load_memory_bytes`: no groups of a load, so each commit below is one segment.
@@ -196,6 +197,7 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
     // (`OLD_FIXED`). The estimate of the preflight, which the kept column (D302) and the whole answer reserve, must
     // cover it. A store of its own: one more commit in the store above makes its small segments merge.
     const OLD_FIXED: usize = 9_216;
+    magpiedb::testing::CUT_ALL.set(true);
     let d = std::env::temp_dir().join(format!("magpie-alloc-cols-ordered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let st = Store::open(&d, Options { pieces: true, commit_interval: None, durability: Durability::None, load_memory_bytes: Some(0), ..Default::default() })?;
