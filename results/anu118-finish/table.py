@@ -23,20 +23,20 @@ def upgrades(lines, key):
               gb(need) if need else "-", gb(med([r["peak_anon_bytes"] for r in g])), f"{med([r['user_s'] + r['sys_s'] for r in g]):.0f}", "/".join(map(str, right))]) + " |")
 
 print("| set | program | runs | seconds (median, range) | store GB | most new GB on the disk | asked free GB | peak memory GB | CPU s | queries right of 8 |\n|---|---|---|---|---|---|---|---|---|---|")
-upgrades([r for r in rows("upgrades.jsonl") if r["label"][0] == "r"], lambda r: (r["set"], r["bin"]))
+upgrades([r for r in rows("upgrades.jsonl") if r["label"][0] in "rm"], lambda r: (r["set"], r["bin"]))
 print("\nheld to some CPUs:")
 upgrades(rows("cpus.jsonl"), lambda r: (r["set"], r["bin"], r["label"]))
 print("\nthreads of the walk:")
 upgrades([r for r in rows("tune.jsonl") or [r for r in rows("upgrades.jsonl") if r["env"]]], lambda r: (r["set"], r["env"]))
 print("\nnormal loads:")
 for r in rows("loads.jsonl"):
-    print(f"| {r['set']} | {r['wall_s']:.1f} s | {gb(r['peak_anon_bytes'])} GB |")
+    print(f"| {r['set']} | {r.get('bin', 'new')} | {r['wall_s']:.1f} s | {gb(r['peak_anon_bytes'])} GB |")
 print("\na server with --upgrade auto:")
 for r in rows("auto.jsonl"):
     print(f"| {r['set']} | {r['bin']} | first answer {r['first_answer_s']} s ({r['first_status']}) | ready {r['ready_s']} s | writes refused {r['writes_refused']} | steps {r['step_began_s']} |")
 print("\nin a container (a limit on the memory, no swap):")
 for r in rows("containers.jsonl"):
-    print(f"| {r['set']} | {r['label'][4:]} | exit {r['rc']} | {r['wall_s']:.1f} s | {gb(r['peak_anon_bytes'])} GB |")
+    print(f"| {r['set']} | {r['bin']} | {r['label'][4:]} | exit {r['rc']} | {r['wall_s']:.1f} s | {gb(r['peak_anon_bytes'])} GB |")
 print("\nthe large store:")
 for r in rows("undo.jsonl"):
-    print(f"| {r['what']} | exit {r['rc']} | {r['wall_s']} s |")
+    print(f"| {r['what']} | {r.get('bin', 'new')} | exit {r['rc']} | {r['wall_s']} s |")
