@@ -215,7 +215,7 @@ impl<'a> Texts<'a> {
     }
 
     /// `get_trace`, for each document of the trace before it reads the first one: notes the pieces that its texts with
-    /// a pointer need and that it does not own itself, in either text (D-R-1; `build` finds the others in the document).
+    /// a pointer need and that it does not own itself, in either text (D611; `build` finds the others in the document).
     /// True: a text of it has a pointer.
     pub(crate) fn need(&mut self, seg: &SegmentReader, doc: DocId) -> Result<bool> {
         let pointed = self.pointed(seg, doc)?;
@@ -380,7 +380,7 @@ impl<'a> Texts<'a> {
         let mut out = Vec::with_capacity(plans.len());
         for k in 0..plans.len() {
             let end = d.get_first(fs.r_end[plans[k].which]).and_then(|v| v.as_str());
-            // A whole text has every piece now: its string gets exactly its bytes (D-R-1).
+            // A whole text has every piece now: its string gets exactly its bytes (D611).
             let room = match chars {
                 None => plans[k].recipe.iter().zip(&plans[k].slots).map(|(n, slot)| mine.get(n).copied().or(slot.as_deref()).map_or(0, str::len)).sum::<usize>() + end.map_or(0, str::len),
                 Some(_) => 0,
@@ -423,7 +423,7 @@ impl<'a> Texts<'a> {
         }
         if let Some(known) = &mut self.known {
             // Every place that asked for a piece has it now. The last one lets it go: so the pieces that are kept and
-            // the texts of the answer are together never more than the whole answer (D-R-1).
+            // the texts of the answer are together never more than the whole answer (D611).
             for n in plans.iter().flat_map(|p| p.pointers.iter().map(|i| p.recipe[*i])) {
                 if let Entry::Occupied(mut left) = self.needed.entry(n) {
                     *left.get_mut() -= 1;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F-R-1, D-R-1 (the memory of `get_trace` with pieces on). Plants one bug at a time, runs the two tests of the change,
+"""F159, D611 (the memory of `get_trace` with pieces on). Plants one bug at a time, runs the two tests of the change,
 puts the files back. Each edit replaces `code` with `planted` in `file`. The unchanged code must pass first, and again
 at the end. `1` to `3` are the code before the change; `4` to `9` are mistakes that the new code can have.
 

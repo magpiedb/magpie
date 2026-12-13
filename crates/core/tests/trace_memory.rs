@@ -1,11 +1,11 @@
-//! `get_trace` with `Options::pieces` on needs about as much memory as with pieces off (D-R-1, F-R-1): the most bytes
+//! `get_trace` with `Options::pieces` on needs about as much memory as with pieces off (D611, F159): the most bytes
 //! that the call has allocated at one time, on the same spans, with the same answer.
 //!
 //! The allocator counts the thread that asks, and only while it asks: the store is open for reads only, and
 //! `get_trace` reads its documents on the thread of the caller. It counts what the program asked for; a block that
 //! grows counts by its growth.
 //!
-//! The table of F-R-1, one JSON line for each store, with the other reads of big answers:
+//! The table of F159, one JSON line for each store, with the other reads of big answers:
 //! `TRACE_SPANS=100000 cargo test --release -p magpiedb --test trace_memory -- --nocapture` (`TRACE_ONLY=Twice`: one
 //! trace). With `TRACE_SPANS` the answers are checked and the bytes are not: the test without it checks both. With
 //! 100,000 spans `Twice` and `OwnersLast` have no pointer (see `pieces_kept`): take 25,000 for these two.
@@ -215,7 +215,7 @@ fn check(t: Trace, big: Option<u64>) -> Result<()> {
     }
     if big.is_none() {
         let [(off, off_asked), (on, on_asked)] = bytes[..] else { unreachable!("a store with pieces off and one with pieces on") };
-        // Before D-R-1: 1.34 to 2.08 times (but Chat); now 1.09 at most (OwnersLast).
+        // Before D611: 1.34 to 2.08 times (but Chat); now 1.09 at most (OwnersLast).
         assert!(on * 5 <= off * 6, "{t:?}: get_trace took {on} bytes with pieces and {off} without");
         // The same for all the bytes that it asked for, also those that it let go: 1.58 before, 1.22 now (Repeated).
         assert!(on_asked * 10 <= off_asked * 13, "{t:?}: get_trace asked for {on_asked} bytes with pieces and {off_asked} without");

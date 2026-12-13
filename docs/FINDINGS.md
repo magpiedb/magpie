@@ -10093,7 +10093,7 @@ The test now makes the limits of 4 CPUs on every machine (`testing::BULK_CORES`)
 
 ---
 
-## F-R-1. `get_trace` with pieces on took 1.8 times the memory of pieces off on a big trace. Now about the same, with the same answers and errors (ANU-72)
+## F159. `get_trace` with pieces on took 1.8 times the memory of pieces off on a big trace. Now about the same, with the same answers and errors (ANU-72)
 
 **Status: COUNTED, BUILT, TESTED, 2026-12-13.** Bytes, no times (a shared Linux machine). "Peak" is the most memory that one call of `get_trace` had allocated at one time, as the program asks for it. Every answer was compared with the spans that were written. Files: `results/trace-read-memory-2026-12-13/` (`README.md` there). The plan came from `docs/plans/PIECES-WIN.md` on the branch `astra/pieces-win`; its numbers were counted again here.
 

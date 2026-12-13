@@ -1220,7 +1220,7 @@ fn stored_text(d: &TantivyDocument, field: Field, end: Field) -> std::borrow::Co
         (Some(one), None) => one.into(),
         _ => {
             // Exactly its bytes: the string of a text goes into the answer, and one that grew keeps up to as much room
-            // again (D-R-1).
+            // again (D611).
             let mut text = String::with_capacity(values().map(str::len).sum());
             text.extend(values());
             text.into()

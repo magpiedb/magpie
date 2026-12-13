@@ -888,7 +888,7 @@ impl Store {
         addrs.sort(); // doc store order: neighbours share a compressed block
         // In two steps when a text of the trace has a pointer (5.2): every document is read as before, and of the own
         // pieces of each those are kept that another document needs (the columns say it before the first read,
-        // D-R-1); then the texts with a pointer are put together from them. Every owner is a document of the trace
+        // D611); then the texts with a pointer are put together from them. Every owner is a document of the trace
         // (1.4): no other document is read.
         let mut texts = Texts::of_trace(self.fields, self.owner_counts.clone());
         let mut pointed = false;

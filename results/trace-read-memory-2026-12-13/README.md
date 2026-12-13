@@ -1,4 +1,4 @@
-# The memory of `get_trace` with pieces on (F-R-1, D-R-1), 2026-12-13
+# The memory of `get_trace` with pieces on (F159, D611), 2026-12-13
 
 Counts and bytes only, no times: the machine (AWS m8gd.16xlarge, Linux) had other jobs. "Peak" is the most bytes that the call had allocated at one time, as the program asks for them. Every answer was compared with what was written.
 

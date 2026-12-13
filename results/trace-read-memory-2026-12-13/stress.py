@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F-R-1: the most bytes that `get_trace` has allocated at one time, on the two big traces of `magpie-stress bigtrace`
+"""F159: the most bytes that `get_trace` has allocated at one time, on the two big traces of `magpie-stress bigtrace`
 (`plain` and `repeated-history`), pieces off and on. The stress tool writes the store and compares every span of the
 answer with what it wrote. This script puts the counting allocator of `tests/trace_memory.rs` into the tool.
 

@@ -842,7 +842,7 @@ fn one_segment(dir: &std::path::Path, earliest_first: bool) -> Result<()> {
     Ok(())
 }
 
-/// `get_trace` keeps only the pieces that ANOTHER document of the trace needs (D-R-1). The fixture: pointers inside one
+/// `get_trace` keeps only the pieces that ANOTHER document of the trace needs (D611). The fixture: pointers inside one
 /// text (T), between the input and the output of one span (S), several owners, two hours, two copies of one span. As it
 /// was committed, and as one segment in both orders: with the last segment first each owner of another segment comes
 /// after its user.
@@ -919,7 +919,7 @@ fn get_trace_finds_each_piece_in_its_hour_and_every_owner() -> Result<()> {
     Ok(())
 }
 
-/// A text of an answer has no spare room (D-R-1): a text of several own pieces, of pointers, of both, with end bytes,
+/// A text of an answer has no spare room (D611): a text of several own pieces, of pointers, of both, with end bytes,
 /// from `get_trace` and from `get_span`; and a text of one value, as before.
 #[test]
 fn a_text_of_an_answer_has_exactly_its_length() -> Result<()> {
