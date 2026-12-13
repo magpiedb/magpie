@@ -552,6 +552,11 @@ pub fn map_bytes<K, V>(cap: usize) -> usize {
     block(table_bytes(cap, size_of::<(K, V)>()))
 }
 
+/// The bytes of a `BTable` made with room for `cap` items, as a block.
+pub fn index_bytes<T>(cap: usize) -> usize {
+    block(table_bytes(cap, size_of::<T>()))
+}
+
 /// The capacity a buffer grows to: twice what it had (at least 4), or what is asked for when that is more.
 fn grown(cap: usize, need: usize) -> usize {
     need.max(cap.saturating_mul(2)).max(4)
@@ -605,6 +610,14 @@ impl<T> BVec<T> {
         lease.late(vec_bytes::<T>(vec.capacity()).saturating_sub(lease.bytes()));
         Ok(BVec { vec, lease })
     }
+    /// Room for exactly `cap` items, paid by `lease`: exactly `vec_bytes(cap)` bytes, reserved before (as
+    /// `BMap::with_room_paid`).
+    pub fn with_room_paid(cap: usize, mut lease: Lease) -> BVec<T> {
+        assert_eq!(lease.bytes(), vec_bytes::<T>(cap), "a list with room for {cap} items, paid before");
+        let vec = Vec::with_capacity(cap);
+        lease.late(vec_bytes::<T>(vec.capacity()).saturating_sub(lease.bytes()));
+        BVec { vec, lease }
+    }
     /// Room for `more` items more: when the capacity is short, a new buffer (the largest step that the account
     /// admits: `grow_by_steps`) is charged while the old one exists, made, filled, and the old one freed and its
     /// charge given back. A refusal changes nothing.
@@ -638,6 +651,10 @@ impl<T> BVec<T> {
     }
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         &mut self.vec
+    }
+    /// Keeps the items that `keep` says, in place.
+    pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
+        self.vec.retain(keep);
     }
     /// The bytes it holds (its lease).
     pub fn bytes(&self) -> usize {
@@ -890,39 +907,53 @@ impl<T> BTable<T> {
     pub fn new(account: &Arc<Account>) -> BTable<T> {
         BTable { table: hashbrown::HashTable::new(), made: 0, lease: account.empty() }
     }
-    /// Room for `more` new items (as `BMap::room`; no removals, so no tombstones).
+    /// Room for exactly `cap` items, paid by `lease`: exactly `index_bytes(cap)` bytes, reserved before (as
+    /// `BMap::with_room_paid`).
+    pub fn with_room_paid(cap: usize, mut lease: Lease) -> BTable<T> {
+        assert_eq!(lease.bytes(), index_bytes::<T>(cap), "a table with room for {cap} items, paid before");
+        let table = hashbrown::HashTable::with_capacity(cap);
+        lease.late(index_bytes::<T>(table.capacity()).saturating_sub(lease.bytes()));
+        BTable { table, made: cap, lease }
+    }
+    /// Room for `more` new items (as `BMap::room`: with the same room again when half of it would do, which clears the
+    /// tombstones of `remove`).
     pub fn room(&mut self, more: usize, why: Why, hash: impl Fn(&T) -> u64) -> Result<(), Refused> {
         if self.table.capacity() - self.table.len() >= more {
             return Ok(());
         }
         let need = self.table.len().checked_add(more).ok_or(Refused { account: self.lease.account.name, why, asked: usize::MAX, room: 0 })?;
-        let mut cap = grown_table(self.made, need);
-        let bytes = |cap: usize| block(table_bytes(cap, size_of::<T>()));
-        if let Err(e) = self.lease.grow(bytes(cap), why) {
+        let mut cap = if need <= self.made / 2 { self.made } else { grown_table(self.made, need) };
+        if let Err(e) = self.lease.grow(index_bytes::<T>(cap), why) {
             if cap == need {
                 return Err(e);
             }
             cap = need;
-            self.lease.grow(bytes(cap), why)?;
+            self.lease.grow(index_bytes::<T>(cap), why)?;
         }
         let mut new = hashbrown::HashTable::with_capacity(cap);
-        self.lease.late(bytes(new.capacity()).saturating_sub(bytes(cap)));
+        self.lease.late(index_bytes::<T>(new.capacity()).saturating_sub(index_bytes::<T>(cap)));
         for x in self.table.drain() {
             let h = hash(&x);
             new.insert_unique(h, x, |_| unreachable!("the new table has room for every item"));
         }
         self.table = new;
-        self.lease.shrink(bytes(self.made));
+        self.lease.shrink(index_bytes::<T>(self.made));
         self.made = cap;
         Ok(())
     }
     pub fn find(&self, hash: u64, eq: impl FnMut(&T) -> bool) -> Option<&T> {
         self.table.find(hash, eq)
     }
+    pub fn find_mut(&mut self, hash: u64, eq: impl FnMut(&T) -> bool) -> Option<&mut T> {
+        self.table.find_mut(hash, eq)
+    }
     /// Inserts into room made before. Panics with no room.
     pub fn insert(&mut self, hash: u64, x: T) {
         assert!(self.table.capacity() > self.table.len(), "BTable::insert with no room (call room first)");
         self.table.insert_unique(hash, x, |_| unreachable!("room was made"));
+    }
+    pub fn remove(&mut self, hash: u64, eq: impl FnMut(&T) -> bool) -> Option<T> {
+        self.table.find_entry(hash, eq).ok().map(|e| e.remove().0)
     }
     pub fn len(&self) -> usize {
         self.table.len()
@@ -930,10 +961,18 @@ impl<T> BTable<T> {
     pub fn is_empty(&self) -> bool {
         self.table.is_empty()
     }
+    /// Empties it and keeps its room (and its charge).
+    pub fn clear(&mut self) {
+        self.table.clear();
+    }
     pub fn free(&mut self) {
         self.table = hashbrown::HashTable::new();
         self.lease.shrink(self.lease.bytes());
         self.made = 0;
+    }
+    /// The capacity it was made with.
+    pub fn made(&self) -> usize {
+        self.made
     }
     pub fn bytes(&self) -> usize {
         self.lease.bytes()

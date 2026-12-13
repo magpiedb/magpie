@@ -325,8 +325,10 @@ struct PendingTrace {
     /// moved here from the cache (`Facts::tables`), and back at the commit. None: the trace is PLAIN for its new
     /// writes (it was not in the cache, or the store makes no pieces).
     tables: Option<Tables>,
-    /// The first write of this commit decided if the trace shares (`tables`).
+    /// The first write of this commit took the tables from the cache, or made them for a new trace (`tables`).
     decided: bool,
+    /// This commit tried to load the tables (`Writer::load`): not a second time.
+    tried: bool,
 }
 
 /// A trace with at least this many spans gets an index of its span ids and a running summary (`Big`). A smaller
@@ -570,7 +572,7 @@ fn publish(mut l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize
     let _in = crate::piece_memory::enter(crate::piece_memory::Phase::Load);
     let _marks = crate::load::probe::publishing(l.gen, lease.as_ref().map_or(0, crate::piece_memory::Lease::bytes));
     let facts = Facts::of_loaded(l.slots, l.sum, big_from);
-    let bytes = facts.bytes() + l.tables.bytes();
+    let bytes = facts.bytes() + l.tables.charged();
     debug_assert!(bytes <= l.peak, "a load holds {bytes} bytes, over the {} its admission counted", l.peak);
     drop(_marks);
     drop(lease);
@@ -623,6 +625,17 @@ impl FactCache {
     fn forget_nums(&mut self, nums: &NumSet) {
         self.traces.retain(|_, c| !nums.contains(c.num));
         self.spans = self.traces.values().map(|c| c.weight).sum();
+    }
+    /// Forget the tables of these traces, and keep their facts: the bytes of the tables go back to W. Gives how many.
+    fn forget_tables(&mut self, which: impl Fn(&String, &Cached) -> bool) -> u64 {
+        let mut gone = 0;
+        for (_, c) in self.traces.iter_mut().filter(|(id, c)| c.facts.tables.is_some() && which(id, c)) {
+            c.facts.tables = None;
+            let w = weight(&c.facts);
+            self.spans -= std::mem::replace(&mut c.weight, w) - w;
+            gone += 1;
+        }
+        gone
     }
     /// Forget the traces not used for the longest time, down to 3/4 of the limit.
     // ponytail: sorts all entries on each sweep; a sweep frees 1/4 of the cache, so it is rare. LRU list if it shows.
@@ -1672,6 +1685,12 @@ pub mod testing {
         "recipe numbers visited by loads",
         "own pieces learned by loads",
     ];
+    /// The minute of `Writer::rest`, in ms (D-C-5).
+    pub static REST_MINUTE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// The bytes that a writer store holds to know which texts repeat (`src/seen.rs`).
+    pub fn seen_bytes(store: &super::Store) -> usize {
+        store.seen.as_ref().map_or(0, |s| s.bytes())
+    }
     /// Gate 6: W and its reload sublimit of a writer store: [W now, W at the most, reload now, reload at the most]
     /// (bytes reserved; W's include the sublimit's).
     pub fn reload_accounts(store: &super::Store) -> [usize; 4] {
@@ -2413,6 +2432,10 @@ struct Writer {
     hasher: Option<Arc<crate::cut::PieceHasher>>,
     /// The limits of a load (gate 3d, D248).
     load_limits: crate::load::Limits,
+    /// What the callers' side remembers of the texts (`rest`).
+    seen: Option<Arc<Seen>>,
+    /// What the loads may still cost, in bytes of text (`crate::load::Purse`).
+    purse: crate::load::Purse,
     /// `testing::piece_counts`.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
@@ -2511,7 +2534,7 @@ impl Writer {
                 // The batch in work: the cut texts of its spans stay in memory until it is done (3.3).
                 self.batch += 1;
                 self.batch_texts.clear();
-                self.batch_words.empty();
+                self.batch_words.done();
                 // With the text of this batch: a caller who commits after every large write gets its groups too.
                 if !self.bulk.on() && self.bulk.start_at(self.uncommitted_held + items.iter().map(|i| i.held).sum::<usize>()) {
                     if self.join_due && self.reader.searcher().segment_readers().len() >= crate::bulk::JOIN_FIRST {
@@ -2557,19 +2580,20 @@ impl Writer {
                     let on = self.pieces && self.next_piece < MAX_PIECE;
                     // 3.4: the first write of a commit to a trace decides if it shares: it is new (no span in the
                     // index), or it was deleted in this commit, or its facts in the cache have its tables.
+                    let cut_text: u64 = cuts.iter().flatten().map(|c| c.text.len() as u64).sum();
+                    self.purse.add(text);
                     let load = {
                         let p = self.pending.get_mut(&trace_id).expect("numbered above");
                         if !std::mem::replace(&mut p.decided, true) && self.pieces {
                             p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit, self.batch_words.budget().w())) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
-                            // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
-                            // marked by `repair`, loads from the last commit: then it shares. Not in a replay.
-                            p.tables.is_none() && !p.new && !p.reset && !p.stale && on && self.next_piece > 0 && !self.replaying
-                        } else {
-                            false
                         }
+                        // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
+                        // marked by `repair`, loads from the last commit: then it shares. Not in a replay. Only for a
+                        // text that repeats (a cut one), once in a commit, and when the purse can pay for it (D-C-3).
+                        p.tables.is_none() && cut_text > 0 && !p.tried && !p.new && !p.reset && !p.stale && on && self.next_piece > 0 && !self.replaying && self.purse.pays(cut_text)
                     };
                     if load {
-                        self.load(&trace_id);
+                        self.load(&trace_id, cut_text, place);
                     }
                     // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
                     // version that may keep its part (3.6: `old`, a candidate) is not lost here: its trial comes
@@ -2743,8 +2767,8 @@ impl Writer {
                         // POINTED (D159). Then the kept texts are finished first: their bytes are in `batch_texts`
                         // when a hit of a new text of the span on them compares bytes.
                         for w in 0..2 {
-                            if let (Some(t), Some((old_hour, _)), Some(c), Some(tables)) = (&trials[w], old[w], cuts[w].as_deref(), p.tables.as_mut()) {
-                                adopt(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, t);
+                            if let (Some(t), Some(c)) = (&trials[w], cuts[w].as_deref()) {
+                                adopt(c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, t, &mut self.batch_words);
                             }
                         }
                         let order = if trials[1].is_some() && trials[0].is_none() { [1, 0] } else { [0, 1] };
@@ -2758,7 +2782,7 @@ impl Writer {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
                                     (counts[20], counts[21]) = (counts[20] + 1, counts[21] + len);
                                     let (t, old_hour) = kept.expect("a trial");
-                                    Some(keep(tables, old_hour, &c, &here, t))
+                                    Some(keep(tables, old_hour, &here, t, &self.batch_words))
                                 }
                                 (Some(tables), true) => {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
@@ -2824,7 +2848,7 @@ impl Writer {
                     }
                 }
                 self.batch_texts.clear();
-                self.batch_words.empty();
+                self.batch_words.done();
                 self.bulk.batch_done(&self.index, batch_text, batch_held)?;
             }
             Prepared::Scores(docs, bytes) => {
@@ -3028,11 +3052,12 @@ impl Writer {
     }
 
     /// Gate 3d (D246 to D249, D280, D281; `load.rs`): loads a trace with no table from the last commit, at the first
-    /// write of a commit to it. Published (phase D): its facts with their piece parts known go into the cache (they
-    /// take the place of a cached entry with no tables) and its tables into the pending trace, and the projected
-    /// bytes are charged to `uncommitted_bytes`. Refused (a limit, a doubt, an error of a read): nothing changes,
-    /// and the trace does not share in this commit (whole texts, row 2).
-    fn load(&mut self, trace_id: &str) {
+    /// write of a commit that can use it: one with a text that repeats, of `cut_text` bytes (D-C-3). Published (phase
+    /// D): its facts with their piece parts known go into the cache (they take the place of a cached entry with no
+    /// tables) and its tables into the pending trace, and the projected bytes are charged to `uncommitted_bytes`.
+    /// Refused (a limit, a doubt, an error of a read): nothing changes, and the trace does not share in this commit
+    /// (whole texts, row 2). `place`: where the span of the write is in the log.
+    fn load(&mut self, trace_id: &str, cut_text: u64, place: (u64, u64)) {
         let Some(hasher) = self.hasher.clone() else { return };
         // Gate 6 (D-g6l-1, D350): the load reserves what it needs, as it needs it, in the reload sublimit of W. No
         // room there or in W: refused (whole texts, row 2), and the count says it was for room.
@@ -3040,21 +3065,38 @@ impl Writer {
         let refused = budget.reload().refusals().iter().sum::<u64>();
         let mut work = crate::load::Work::default();
         let got = crate::load::load_in(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, budget.reload(), &mut work);
+        self.purse.pay(cut_text, work.cost());
         for (i, n) in [(27, work.docs), (28, work.hashed), (29, work.recipe), (30, work.learned)] {
             self.count_piece(i, n);
         }
+        let p = self.pending.get_mut(trace_id).expect("numbered before the load");
+        p.tried = true;
         match got {
             Ok(Ok(l)) => {
                 // Published whole (D347): the tables hold their bytes in W since they were made, and the facts
                 // go to the cache. Nothing here asks an account, so nothing here can be refused.
-                let (facts, tables, bytes) = publish(l, self.big_from);
+                let (facts, mut tables, bytes) = publish(l, self.big_from);
                 budget.tables_of_a_trace(tables.charged());
-                self.count_piece(24, 1);
-                let p = self.pending.get_mut(trace_id).expect("numbered before the load");
+                // The load read the last commit. What this commit did to the trace before it (with no table: every
+                // text was whole, and row 2 looked for pointers to each version that was replaced) is put into the
+                // tables now: a dirty hour is PLAIN, and the pieces of a replaced version are lost (row 1). No later
+                // text may point to them.
+                p.dirty.keys().for_each(|hour| tables.make_plain(*hour));
+                for id in &p.replaced {
+                    for x in facts.copies(id) {
+                        let hour = x.started_at.div_euclid(HOUR_MS);
+                        let parts = x.pieces.as_deref().expect("a load knows the piece part of each fact");
+                        if !parts.iter().all(|&(first, count)| tables.lose(hour, first, count)) {
+                            p.dirty.entry(hour).or_insert(place);
+                            tables.make_plain(hour);
+                        }
+                    }
+                }
                 p.tables = Some(tables);
                 let num = p.num;
                 self.cache.put(trace_id.to_string(), facts, num);
                 self.uncommitted_bytes += bytes;
+                self.count_piece(24, 1);
             }
             Ok(Err(crate::load::Refused::Limit)) => {
                 if budget.reload().refusals().iter().sum::<u64>() > refused {
@@ -3066,17 +3108,16 @@ impl Writer {
         }
     }
 
-    /// Gate 6 (D-g6w-6): the cached traces with tables that no pending write holds, least recently used first, go
-    /// (facts and tables as one unit) until W is down to half (`budget::evict_below`: no list of every trace).
+    /// Gate 6 (D-g6w-6): the tables of the cached traces that no pending write holds, least recently used first, go
+    /// until W is down to half (`budget::evict_below`: no list of every trace). Only the tables are in W: the facts stay
+    /// (D-C-2), or the next commit of each of these traces would read all its spans from the index.
     fn evict_for_room(&mut self) {
         let budget = self.batch_words.budget().clone();
         let (free, before, pending) = (budget.over_half(), budget.w().reserved(), &self.pending);
         let may = |id: &String, c: &Cached| c.facts.tables.is_some() && !pending.contains_key(id);
         let below = crate::plan::budget::evict_below(self.cache.traces.iter().filter(|(id, c)| may(id, c)).map(|(_, c)| (c.used, c.facts.tables.as_ref().map_or(0, Tables::charged))), free);
-        let len = self.cache.traces.len();
-        self.cache.traces.retain(|id, c| !(may(id, c) && c.used < below));
-        self.cache.spans = self.cache.traces.values().map(|c| c.weight).sum();
-        budget.count(7, (len - self.cache.traces.len()) as u64);
+        let gone = self.cache.forget_tables(|id, c| may(id, c) && c.used < below);
+        budget.count(7, gone);
         budget.count(8, before.saturating_sub(budget.w().reserved()) as u64);
     }
 
@@ -3885,6 +3926,20 @@ impl Writer {
         self.join();
     }
 
+    /// No write came for so many minutes: what the store remembers of its texts goes when other stores need the room, and
+    /// after `REST_MINUTES` in any case, then with the tables of the cached traces (D-C-5). A store that is open and has
+    /// no traffic holds nothing for pieces; a trace that goes on loads its tables again. False: it has nothing more.
+    fn rest(&mut self, minutes: u32) -> bool {
+        if let Some(s) = &self.seen {
+            s.rest(minutes);
+        }
+        let last = minutes >= crate::seen::REST_MINUTES;
+        if last {
+            self.cache.forget_tables(|_, _| true);
+        }
+        !last
+    }
+
     /// The merges after a load (`CappedMerges::join`), in the background.
     fn join(&mut self) {
         (self.join_due, self.join_at) = (false, None);
@@ -3938,6 +3993,9 @@ impl Writer {
         // When the merges start that waited for the end of a load (`Writer::end_load`), of this process or of the one
         // before. And when the readers follow them (`follow_merges`).
         let mut calm: Option<Instant> = None;
+        // A store that writes pieces and gets quiet: when it looks if it gives their memory back (`Writer::rest`).
+        let mut rest: Option<Instant> = None;
+        let minute = || Duration::from_millis(testing::REST_MINUTE_MS.load(Relaxed));
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             shared.loading.store(self.bulk.on(), Relaxed);
@@ -3954,7 +4012,7 @@ impl Writer {
                 }
                 next_drop = Some(Instant::now() + Duration::from_millis(testing::RETENTION_PERIOD_MS.load(Relaxed)));
             }
-            let msg = match [deadline, next_drop, calm].into_iter().flatten().min() {
+            let msg = match [deadline, next_drop, calm, rest].into_iter().flatten().min() {
                 Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                     Ok(m) => Some(m),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -3976,7 +4034,7 @@ impl Writer {
                         testing::add_count(29, 1);
                         if let Err(e) = applied {
                             // Gate 6 (F69): the caches of the batch go with the error, not with the store.
-                            self.batch_words.empty();
+                            self.batch_words.done();
                             self.batch_texts.clear();
                             fail(&shared, &e);
                         }
@@ -3987,6 +4045,7 @@ impl Writer {
                     *shared.queued.lock().unwrap() -= bytes;
                     shared.space.notify_all();
                     self.last_op = Instant::now();
+                    rest = self.pieces.then(|| self.last_op + minute());
                     self.since.get_or_insert(self.last_op);
                     deadline = self.deadline(deadline);
                     // Commit now if the timer ran out (under steady load the queue is never empty, so the
@@ -4033,6 +4092,10 @@ impl Writer {
                         // An error here loses nothing: the next commit moves the readers.
                         self.joining = self.follow_merges().unwrap_or(false);
                     }
+                }
+                None if rest.is_some_and(|t| Instant::now() >= t) => {
+                    let quiet = (self.last_op.elapsed().as_millis() / minute().as_millis().max(1)) as u32;
+                    rest = self.rest(quiet).then(|| Instant::now() + minute());
                 }
                 None => {}
                 Some(Msg::Drop { seq, cutoff, ack }) => {
@@ -5647,6 +5710,8 @@ impl Store {
                     n => n,
                 },
                 hasher: seen.as_ref().map(|s| s.hasher.clone()),
+                seen: seen.clone(),
+                purse: crate::load::Purse::new(testing::CUT_ALL.get()),
                 load_limits: {
                     let [recipe, bytes, text, fail_after] = testing::LOAD_LIMITS.get();
                     let or = |v: u64, d: u64| if v == 0 { d } else { v };
@@ -6663,8 +6728,10 @@ mod tests {
             let (_, read) = counting::since(from);
             drop(all);
             let reader = read + HANDLES;
+            // (The account is the writer's, not the load's: made before the count.)
+            let room = crate::piece_memory::Account::new("test-reload", crate::piece_memory::Phase::Load, usize::MAX);
             let from = counting::mark();
-            let Ok(l) = load(&open_limits())? else { panic!("{n} spans: loads with no limit") };
+            let Ok(l) = crate::load::load_in(&s, &st.fields, &hasher, "t", &open_limits(), &room, &mut Default::default())? else { panic!("{n} spans: loads with no limit") };
             let (counted, count) = (l.peak, l.publish);
             let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
             let (held, peak) = counting::since(from);

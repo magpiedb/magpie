@@ -27,19 +27,21 @@
 //! (numbers, entries, POINTED, GLUED), which cannot fail.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use tantivy::tokenizer::{PreTokenizedString, Token};
 
 use crate::cut::{PieceId, SLOT_POSITIONS};
-use crate::piece_memory::{self as pm, Account, BMap, Lease, Numbers, Phase, Refused, Why};
+use crate::piece_memory::{self as pm, Lease, Numbers, Phase, Refused, Why};
 use crate::trace::KEPT_PREVIEW_CHARS;
 use crate::tokenizer;
 
 pub(crate) mod budget;
+mod table;
 
 pub(crate) use budget::{BatchWords, Budget};
-use budget::STITCH;
+use budget::{Place, Places, STITCH};
+pub(crate) use table::{hour_bytes, hours_bytes, Tables};
+use table::Table;
 
 /// A run holds its first number in 56 bits (`cut::runs`): when the numbers would pass this, the writer makes no
 /// piece any more, and the counter in the commit moves to this value (3.5, step 1).
@@ -68,232 +70,6 @@ impl CutText {
     /// What it holds next to its text: itself, its pieces and their identities.
     pub fn side_bytes(&self) -> usize {
         size_of::<CutText>() + self.pieces.capacity() * size_of::<(usize, u32)>() + self.ids.capacity() * size_of::<PieceId>()
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Entry {
-    id: PieceId,
-    /// A pointer of another span was made to it. Never cleared: it only ever says "dirty".
-    pointed: bool,
-    /// It and the next number are a glued pair: next to each other in the own text of one span.
-    glued: bool,
-    /// Its bytes are in memory: (batch, item of the batch, text, first byte, end byte).
-    at: Option<(u64, u32, u8, u32, u32)>,
-}
-
-/// The table of one trace and hour. Each map pays for itself (gate 6: `piece_memory::BMap`, charged to W).
-#[derive(Debug)]
-pub(crate) struct Table {
-    by_id: BMap<PieceId, u64, Numbers>,
-    entries: BMap<u64, Entry, Numbers>,
-    /// Each text that the table learned whole (an entry for every own piece): the first number of its own run ->
-    /// the hash of the text (3.6). It goes with the run (`lose`) and with the hour (`make_plain`).
-    texts: BMap<u64, u128, Numbers>,
-}
-
-impl Table {
-    /// An empty table (no allocation) whose maps are charged to `account` when they grow.
-    fn new(account: &Arc<Account>) -> Table {
-        Table { by_id: BMap::new(account), entries: BMap::new(account), texts: BMap::new(account) }
-    }
-    fn charged(&self) -> usize {
-        self.by_id.bytes() + self.entries.bytes() + self.texts.bytes()
-    }
-}
-
-/// The state of an hour of a trace that shares: it has a table, or it is PLAIN (it was rebuilt, or it is dirty and
-/// will be): its texts are written whole.
-#[derive(Debug)]
-pub(crate) enum Hour {
-    Table(Table),
-    Plain,
-}
-
-/// The bytes of the table of an hour with room for `entries` entries and `texts` texts (`Tables::of_load`): what its
-/// three maps are charged (`piece_memory::map_bytes`). ONE rule for the size of a table (D351): the projection of a
-/// load (D249) and the charge of its maps in W are this number, so the lease a load hands over is exactly what its
-/// tables are charged.
-pub(crate) fn hour_bytes(entries: usize, texts: usize) -> usize {
-    pm::map_bytes::<PieceId, u64>(entries) + pm::map_bytes::<u64, Entry>(entries) + pm::map_bytes::<u64, u128>(texts)
-}
-
-/// The bytes of the map of the hours of the tables of a load with `hours` hours (as `hour_bytes`).
-pub(crate) fn hours_bytes(hours: usize) -> usize {
-    pm::map_bytes::<i64, Hour>(hours)
-}
-
-/// The tables of a trace that shares (3.4).
-#[derive(Debug)]
-pub(crate) struct Tables {
-    hours: BMap<i64, Hour>,
-    /// Entries in all hours: at `limit` the table stops learning.
-    entries: usize,
-    /// The number of the first own piece that the table did not learn. An own number at or above it has no
-    /// entry, and no pointer was made to it.
-    stop: Option<u64>,
-    limit: usize,
-}
-
-impl Tables {
-    /// `limit`: `TABLE_LIMIT`, or what a test set (`testing::TABLE_LIMIT`). Its maps are charged to `w` (the writer's
-    /// account W) when they grow; it holds nothing yet.
-    pub fn new(limit: usize, w: &Arc<Account>) -> Tables {
-        Tables { hours: BMap::new(w), entries: 0, stop: None, limit }
-    }
-
-    /// The entries of all hours (an eighth of a span each in the count of the cache).
-    pub fn entries(&self) -> usize {
-        self.entries
-    }
-
-    /// The hour is dirty, or rebuilt: no table, its texts are written whole from now on. Its table is freed and its
-    /// bytes go back. Never refused (a new hour grows the map past W, counted as `forced`: only the test hook of the
-    /// dirty mark marks an hour that has no table yet).
-    pub fn make_plain(&mut self, hour: i64) {
-        if let Some(Hour::Table(t)) = self.hours.insert_forced(hour, Hour::Plain) {
-            self.entries -= t.entries.len();
-        }
-    }
-
-    /// Row 1 of 3.7: the own pieces `first .. first + count` of a text in `hour` are lost (the span is replaced).
-    /// True: proved that nothing points to them (every one has an entry that is not POINTED, or is at or above the
-    /// stop place); their entries are taken out. False: not proved (a POINTED entry, a missing entry below the stop
-    /// place, an hour with no table): a hard case, and nothing is taken out.
-    pub fn lose(&mut self, hour: i64, first: u64, count: u32) -> bool {
-        if count == 0 {
-            return true;
-        }
-        let t = match self.hours.get_mut(&hour) {
-            Some(Hour::Plain) => return true, // a rebuilt hour has no piece: an old fact of it holds none either
-            Some(Hour::Table(t)) => t,
-            None => return false,
-        };
-        let below = |n: u64| self.stop.is_none_or(|s| n < s);
-        for n in first..first + count as u64 {
-            match t.entries.get(&n) {
-                Some(e) if e.pointed => return false,
-                Some(_) => {}
-                None if below(n) => return false,
-                None => {}
-            }
-        }
-        for n in first..first + count as u64 {
-            if let Some(e) = t.entries.remove(&n) {
-                self.entries -= 1;
-                if t.by_id.get(&e.id) == Some(&n) {
-                    t.by_id.remove(&e.id);
-                }
-            }
-        }
-        t.texts.remove(&first);
-        true
-    }
-
-    /// Gate 3d (D247, load.rs): an hour that has a live document gets a table (empty when its texts are whole). Never
-    /// PLAIN: the load does not make an hour PLAIN (D280). False: no room for the hour (a load made room for each of
-    /// its hours: only an hour that the first pass did not count asks for more).
-    pub fn hour(&mut self, hour: i64) -> bool {
-        if self.hours.contains_key(&hour) {
-            return true;
-        }
-        let t = Table::new(self.hours.account());
-        self.hours.insert(hour, Hour::Table(t), Why::Load).is_ok()
-    }
-
-    /// Gate 3d, gate 6 (D348): the bytes of the tables of a load whose hours have these (entries, texts): the map
-    /// of the hours and the three maps of each (`hours_bytes`, `hour_bytes`).
-    pub fn load_bytes(hours: impl ExactSizeIterator<Item = (usize, usize)>) -> usize {
-        hours_bytes(hours.len()) + hours.map(|(e, t)| hour_bytes(e, t)).sum::<usize>()
-    }
-
-    /// Gate 3d, gate 6 (D348): the tables of a load, with room for exactly the hours, entries and texts that its
-    /// first pass counted, so no table grows while the load learns. Every hour with a live document gets a table
-    /// (D280). `own`: a lease of exactly `load_bytes` of these hours, on the account that holds the tables (W, or
-    /// the account of a test): each map takes its part BEFORE it is made, and pays for itself from then on, as the
-    /// tables a writer makes. Call it in the writer's phase: the blocks are W's.
-    pub fn of_load(limit: usize, counts: impl ExactSizeIterator<Item = (i64, usize, usize)>, mut own: Lease) -> Tables {
-        let mut hours = BMap::with_room_paid(counts.len(), own.split(hours_bytes(counts.len())));
-        for (hour, entries, texts) in counts {
-            let t = Table {
-                by_id: BMap::with_room_paid(entries, own.split(pm::map_bytes::<PieceId, u64>(entries))),
-                entries: BMap::with_room_paid(entries, own.split(pm::map_bytes::<u64, Entry>(entries))),
-                texts: BMap::with_room_paid(texts, own.split(pm::map_bytes::<u64, u128>(texts))),
-            };
-            hours.insert_forced(hour, Hour::Table(t)); // into room made above: no growth, nothing forced
-        }
-        debug_assert_eq!(own.bytes(), 0, "the lease of the tables of a load is exactly their bytes");
-        Tables { hours, entries: 0, stop: None, limit }
-    }
-
-    /// The bytes charged for these tables (their leases): every map, by the room it was made with.
-    pub fn charged(&self) -> usize {
-        self.hours.bytes() + self.hours.values().map(|h| if let Hour::Table(t) = h { t.charged() } else { 0 }).sum::<usize>()
-    }
-
-    /// The bytes it holds, an upper bound (D249): what its maps are charged (one rule, `hour_bytes`).
-    pub fn bytes(&self) -> usize {
-        self.charged()
-    }
-
-    /// Gate 3d: the entry of an own piece of a committed document, learned from the index (`at` none: the hash is
-    /// trusted, 3.3). `by_id` keeps the lowest live own number of an identity. False: the number has an entry already
-    /// (two live owners: a doubt).
-    pub fn learn(&mut self, hour: i64, number: u64, id: PieceId, glued: bool) -> bool {
-        if !self.hour(hour) {
-            return false;
-        }
-        let Some(Hour::Table(t)) = self.hours.get_mut(&hour) else { return false }; // a PLAIN hour: never in a load
-        if t.entries.contains_key(&number) {
-            return false;
-        }
-        // Room for both maps before either changes. A load made the room (`of_load`): nothing is asked here. An
-        // entry that the first pass did not count asks W; refused: a doubt, like every count that does not agree.
-        if t.entries.room(1, Why::Load).is_err() || (!t.by_id.contains_key(&id) && t.by_id.room(1, Why::Load).is_err()) {
-            return false;
-        }
-        t.entries.insert(number, Entry { id, pointed: false, glued, at: None }, Why::Load).expect("room was made");
-        match t.by_id.get_mut(&id) {
-            Some(n) => *n = (*n).min(number),
-            None => {
-                t.by_id.insert(id, number, Why::Load).expect("room was made");
-            }
-        }
-        self.entries += 1;
-        true
-    }
-
-    /// Gate 3d: the identity of the entry `number` of `hour`, when it has one.
-    pub fn id(&self, hour: i64, number: u64) -> Option<PieceId> {
-        match self.hours.get(&hour) {
-            Some(Hour::Table(t)) => t.entries.get(&number).map(|e| e.id),
-            _ => None,
-        }
-    }
-
-    /// Gate 3d: another document points to the entry `number` of `hour` (POINTED). False: no such entry.
-    pub fn point(&mut self, hour: i64, number: u64) -> bool {
-        match self.hours.get_mut(&hour) {
-            Some(Hour::Table(t)) => t.entries.get_mut(&number).map(|e| e.pointed = true).is_some(),
-            _ => false,
-        }
-    }
-
-    /// Gate 3d: the hash of a text with own pieces (3.6), by its first own number. False: no room for it (a text
-    /// that the first pass of the load did not count, and W has no room: a doubt).
-    pub fn learn_text(&mut self, hour: i64, first: u64, hash: u128) -> bool {
-        match self.hours.get_mut(&hour) {
-            Some(Hour::Table(t)) => t.texts.insert(first, hash, Why::Load).is_ok(),
-            _ => true,
-        }
-    }
-
-    /// The hash of the text whose own run starts at `first` in `hour`, when the table learned it whole (3.6).
-    pub fn text(&self, hour: i64, first: u64) -> Option<u128> {
-        match self.hours.get(&hour) {
-            Some(Hour::Table(t)) => t.texts.get(&first).copied(),
-            _ => None,
-        }
     }
 }
 
@@ -502,18 +278,13 @@ fn preview(cut: &CutText, is: &[Is], lease: &mut Lease) -> Result<Option<String>
 /// the counter of piece numbers.
 pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, next: &mut u64, bw: &mut BatchWords) -> Option<Planned> {
     let _in = pm::enter(Phase::Writer);
-    let limit = tables.limit;
-    match tables.hours.get(&hour) {
-        Some(Hour::Plain) => return None,
-        Some(Hour::Table(_)) => {}
-        None => {
-            // A new hour: room in the map of the hours first (its table holds nothing yet).
-            let t = Table::new(tables.hours.lease_mut().account());
-            if tables.hours.insert(hour, Hour::Table(t), Why::Hours).is_err() {
-                bw.budget().count(1, 1);
-                return None;
-            }
-        }
+    bw.batch(here.batch);
+    if tables.plain(hour) {
+        return None;
+    }
+    if tables.make(hour, Why::Hours).is_err() {
+        bw.budget().count(1, 1);
+        return None;
     }
     let n = cut.pieces.len();
     // The scratch (declared first: it is given back after the buffers it pays for are freed).
@@ -521,9 +292,9 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
         bw.budget().count(0, 1);
         return None;
     };
-    let Some(Hour::Table(table)) = tables.hours.get(&hour) else { unreachable!("made above") };
+    let table = tables.table(hour).expect("made above");
     let mut out = Planned { end: cut.end, ..Default::default() };
-    let mut is = classify(table, cut, here, None, &mut out.counts).expect("a text with no old run is always planned");
+    let mut is = classify(table, bw.places(), cut, here, None, &mut out.counts).expect("a text with no old run is always planned");
     let mut to = *next;
     let mut number = numbers(&is, &mut to);
     let mut lease = bw.budget().w().empty();
@@ -563,17 +334,12 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     }
     // 7. The room of what the table learns, all or nothing for the text: no room, it stops learning here.
     let own_count = is.iter().filter(|x| matches!(x, Is::New | Is::Alone)).count();
-    let learnable = if tables.stop.is_some() { 0 } else { own_count.min(limit.saturating_sub(tables.entries)) };
+    let learnable = own_count.min(tables.room_left());
+    let whole = own_count > 0 && learnable == own_count;
     if learnable > 0 {
-        let new_ids = is.iter().filter(|x| matches!(x, Is::New | Is::Alone)).take(learnable).filter(|x| **x == Is::New).count();
-        let texts = (learnable == own_count) as usize;
-        let room = {
-            let Some(Hour::Table(t)) = tables.hours.get_mut(&hour) else { unreachable!("made above") };
-            t.entries.room(learnable, Why::Table).and_then(|_| t.by_id.room(new_ids, Why::Table)).and_then(|_| t.texts.room(texts, Why::Table))
-        };
-        if let Err(refused) = room {
-            let first_own = (0..n).find(|i| matches!(is[*i], Is::New | Is::Alone)).map(|i| number[i]);
-            tables.stop = tables.stop.or(first_own);
+        let new = is.iter().filter(|x| matches!(x, Is::New | Is::Alone)).take(learnable).filter(|x| **x == Is::New).count();
+        if let Err(refused) = tables.table_mut(hour).expect("made above").room(learnable, new, whole) {
+            tables.stop_at(*next); // the first own number of this text
             bw.budget().table_stopped(tables.charged(), refused.asked);
         }
     }
@@ -583,41 +349,41 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     let first = *next;
     *next = to;
     out.own = (first, (*next - first) as u32);
-    let Some(Hour::Table(table)) = tables.hours.get_mut(&hour) else { unreachable!("made above") };
+    // A text with own pieces that the table learns whole: a later `upsert` with the same text can keep its part.
+    if whole && !tables.stopped() {
+        tables.table_mut(hour).expect("made above").add_text(first, cut.hash);
+    }
     for i in 0..n {
         if !matches!(is[i], Is::New | Is::Alone) {
             continue;
         }
-        if tables.stop.is_some() || tables.entries >= limit {
+        if tables.room_left() == 0 {
             // The table stops learning: this number and every later one has no entry (known: no pointer to it).
-            tables.stop.get_or_insert(number[i]);
+            tables.stop_at(number[i]);
             out.counts.not_learned += 1;
             continue;
         }
-        let at = Some((here.batch, here.item, here.which, start(cut, i) as u32, cut.pieces[i].0 as u32));
         // An own piece that is never the target of a pointer (a copy, a hit with other bytes) has its entry, and is
-        // not in `by_id`: row 1 of 3.7 can prove that nothing points to it.
-        table.entries.insert(number[i], Entry { id: cut.ids[i], pointed: false, glued: false, at }, Why::Table).expect("room was made");
-        if is[i] == Is::New {
-            table.by_id.insert(cut.ids[i], number[i], Why::Table).expect("room was made");
-        }
-        tables.entries += 1;
-    }
-    // A text with own pieces that the table learned whole: a later `upsert` with the same text can keep its part.
-    if out.own.1 > 0 && out.counts.not_learned == 0 {
-        table.texts.insert(first, cut.hash, Why::Table).expect("room was made");
+        // not found by its identity: row 1 of 3.7 can prove that nothing points to it.
+        tables.add(hour, &cut.ids[i], number[i], is[i] == Is::New);
+        bw.put(number[i], place(cut, here, i));
     }
     out.counts.new = (0..n).filter(|i| is[*i] == Is::New).count() as u64;
     let mut seam = vec![false; n];
-    mark(table, here, &is, &number, Some(&mut seam), &mut out.counts);
+    mark(tables.table_mut(hour).expect("made above"), bw.places(), here, &is, &number, Some(&mut seam), &mut out.counts);
     Some(finish(bw, cut, &is, &number, &seam, prep, out, lease))
+}
+
+/// Where the bytes of piece `i` of a text of the batch in work are.
+fn place(cut: &CutText, here: &Here, i: usize) -> Place {
+    Place { item: here.item, which: here.which, from: start(cut, i) as u32, to: cut.pieces[i].0 as u32 }
 }
 
 /// Steps 5 and 6 of 3.5: what each piece of the text is. `old`: the own run of the old version of a text that may
 /// keep its part (3.6): a piece whose entry has a number of it is own (`Kept`), and an entry of it with other bytes
 /// (its owner's bytes are in memory) is None: the text is not kept. Nothing in the table changes. Its scratch is
 /// charged by the caller (`scratch_bytes`).
-fn classify(table: &Table, cut: &CutText, here: &Here, old: Option<&std::ops::Range<u64>>, counts: &mut PlanCounts) -> Option<Vec<Is>> {
+fn classify(table: &Table, places: &Places, cut: &CutText, here: &Here, old: Option<&std::ops::Range<u64>>, counts: &mut PlanCounts) -> Option<Vec<Is>> {
     let text = cut.text.as_str();
     let n = cut.pieces.len();
     let bytes = |i: usize| &text[start(cut, i)..cut.pieces[i].0];
@@ -641,17 +407,13 @@ fn classify(table: &Table, cut: &CutText, here: &Here, old: Option<&std::ops::Ra
                 }
             }
         });
-        let x = match (table.by_id.get(&id).copied(), first) {
+        let x = match (table.find(&id), first) {
             (_, Some(j)) => Is::Again(j),
             (Some(number), None) => {
-                let e = table.entries[&number];
-                let same = match e.at {
-                    // The owner is a span of this batch (or this span): its bytes are in memory.
-                    Some((batch, item, which, from, to)) if batch == here.batch => {
-                        here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()).is_some_and(|t| &t[from as usize..to as usize] == bytes(i))
-                    }
-                    _ => true, // the hash is trusted (3.3)
-                };
+                // The owner is a span of this batch (or this span): its bytes are in memory. Else the hash is trusted (3.3).
+                let same = places.get(&number).is_none_or(|p| {
+                    here.texts.get(p.item as usize).and_then(|t| t[p.which as usize].as_deref()).is_some_and(|t| &t[p.from as usize..p.to as usize] == bytes(i))
+                });
                 let kept = old.is_some_and(|r| r.contains(&number));
                 if same && kept {
                     Is::Kept(number)
@@ -726,15 +488,14 @@ fn numbers(is: &[Is], next: &mut u64) -> Vec<u64> {
 /// text is then a changed text (row 1, or a dirty hour).
 pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old: (u64, u32), bw: &mut BatchWords) -> Option<Trial> {
     let _in = pm::enter(Phase::Writer);
-    let Some(Hour::Table(table)) = tables.hours.get(&hour) else { return None };
-    if old.1 == 0 || table.texts.get(&old.0) != Some(&cut.hash) {
+    bw.batch(here.batch);
+    let table = tables.table(hour)?;
+    if old.1 == 0 || table.text(old.0) != Some(cut.hash) {
         return None;
     }
     // The old text is of a span of this batch: its bytes are in memory, and they are compared (3.3).
-    if let Some((batch, item, which, ..)) = table.entries.get(&old.0).and_then(|e| e.at) {
-        if batch == here.batch && here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()) != Some(cut.text.as_str()) {
-            return None;
-        }
+    if bw.places().get(&old.0).is_some_and(|p| here.texts.get(p.item as usize).and_then(|t| t[p.which as usize].as_deref()) != Some(cut.text.as_str())) {
+        return None;
     }
     let n = cut.pieces.len();
     let Ok(_scratch) = bw.budget().w().lease(scratch_bytes(n), Why::Keep) else {
@@ -743,13 +504,13 @@ pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old:
     };
     let run = old.0..old.0 + old.1 as u64;
     let mut out = Planned { end: cut.end, own: old, ..Default::default() };
-    let is = classify(table, cut, here, Some(&run), &mut out.counts)?;
+    let is = classify(table, bw.places(), cut, here, Some(&run), &mut out.counts)?;
     let mut next = old.0;
     let number = numbers(&is, &mut next);
     let same = next == run.end
         && (0..is.len()).all(|i| match is[i] {
             Is::Kept(m) => number[i] == m,
-            Is::New | Is::Alone => table.entries.contains_key(&number[i]),
+            Is::New | Is::Alone => table.contains(number[i]),
             Is::Pointer(_) | Is::Again(_) => true,
         });
     if !same {
@@ -783,7 +544,7 @@ pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old:
     let mut seam = vec![false; n];
     for i in 1..n {
         let glued = (own(is[i - 1]) && own(is[i]))
-            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued));
+            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.glued(number[i - 1]));
         seam[i] = !glued;
     }
     out.counts.seams = seam.iter().filter(|s| **s).count() as u64;
@@ -802,23 +563,23 @@ pub(crate) struct Trial {
 /// and text). For EVERY kept text of a span before any of them is finished (`keep`): a pointer of one kept text into
 /// the other is then a pointer to the span itself, which sets no POINTED (D159; the review of gate 3c found a
 /// POINTED that the version before left, and a needless rebuild).
-pub(crate) fn adopt(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, t: &Trial) {
-    let Some(Hour::Table(table)) = tables.hours.get_mut(&hour) else { panic!("a kept text has the table of its hour") };
+pub(crate) fn adopt(cut: &CutText, here: &Here, t: &Trial, bw: &mut BatchWords) {
+    let _in = pm::enter(Phase::Writer);
+    bw.batch(here.batch);
     for i in (0..t.is.len()).filter(|i| own(t.is[*i])) {
-        let e = table.entries.get_mut(&t.number[i]).expect("a kept own piece has its entry");
-        e.at = Some((here.batch, here.item, here.which, start(cut, i) as u32, cut.pieces[i].0 as u32));
+        bw.put(t.number[i], place(cut, here, i));
     }
 }
 
 /// 3.6: a trial put into the table (after `adopt`): POINTED and GLUED as a plan sets them; no entry is made and no
 /// number is taken. The document's part was made by the trial from the text that came (the values, the end bytes,
 /// W, the stitches, the preview): nothing here can fail.
-pub(crate) fn keep(tables: &mut Tables, hour: i64, _cut: &CutText, here: &Here, t: Trial) -> Planned {
+pub(crate) fn keep(tables: &mut Tables, hour: i64, here: &Here, t: Trial, bw: &BatchWords) -> Planned {
     let _in = pm::enter(Phase::Writer);
-    let Some(Hour::Table(table)) = tables.hours.get_mut(&hour) else { panic!("a kept text has the table of its hour") };
+    let table = tables.table_mut(hour).expect("a kept text has the table of its hour");
     let Trial { is, number, mut planned } = t;
     let seams = planned.counts.seams;
-    mark(table, here, &is, &number, None, &mut planned.counts);
+    mark(table, bw.places(), here, &is, &number, None, &mut planned.counts);
     debug_assert_eq!(planned.counts.seams, seams);
     planned.counts.seams = seams;
     planned
@@ -826,16 +587,15 @@ pub(crate) fn keep(tables: &mut Tables, hour: i64, _cut: &CutText, here: &Here, 
 
 /// Steps 7 and 8 of 3.5, the changes of the table: POINTED for a pointer of another span, GLUED for two own pieces
 /// next to each other; and (`seam`) the seams, a pair that is not glued.
-fn mark(table: &mut Table, here: &Here, is: &[Is], number: &[u64], seam: Option<&mut Vec<bool>>, counts: &mut PlanCounts) {
+fn mark(table: &mut Table, places: &Places, here: &Here, is: &[Is], number: &[u64], seam: Option<&mut Vec<bool>>, counts: &mut PlanCounts) {
     let n = is.len();
     // POINTED: for a pointer of another span. A pointer to a piece of this same span (made in this plan or in its
     // other text) is not: when the span goes, all its texts go with it.
     for i in 0..n {
         if let Is::Pointer(x) = is[i] {
             counts.pointers += 1;
-            let e = table.entries.get_mut(&x).expect("a pointer has its entry");
-            if !e.at.is_some_and(|(b, item, ..)| b == here.batch && item == here.item) {
-                e.pointed = true;
+            if places.get(&x).is_none_or(|p| p.item != here.item) {
+                assert!(table.point(x), "a pointer has its entry");
             }
         }
     }
@@ -844,12 +604,10 @@ fn mark(table: &mut Table, here: &Here, is: &[Is], number: &[u64], seam: Option<
     let mut out = seam;
     for i in 1..n {
         let glued = if own(is[i - 1]) && own(is[i]) {
-            if let Some(e) = table.entries.get_mut(&number[i - 1]) {
-                e.glued = true;
-            }
+            table.glue(number[i - 1]);
             true
         } else {
-            !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued)
+            !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.glued(number[i - 1])
         };
         if let Some(s) = out.as_deref_mut() {
             s[i] = !glued;
@@ -938,16 +696,32 @@ mod tests {
         BatchWords::new(Budget::new(budget::RELOAD_BYTES))
     }
 
-    /// D249 quotes these sizes. A load counts its tables by `size_of` (`hour_bytes`, `Tables::bytes`), so a change of
-    /// them is counted; this keeps the numbers of the doc true, and `table_bytes` an upper bound of a table that
-    /// `of_load` makes (the counting allocator of `store::tests` checks it on whole loads).
-    #[test]
-    fn the_layout_of_a_table() {
-        let sizes = [size_of::<PieceId>(), size_of::<Entry>(), size_of::<(u64, Entry)>(), size_of::<(PieceId, u64)>(), size_of::<(u64, u128)>()];
-        assert_eq!(sizes, [32, 80, 96, 48, 32], "PieceId, Entry, the pairs of entries, by_id, texts: update D249");
-        for n in [0, 1, 3, 7, 8, 14, 15, 16, 28, 29, 1_000, 65_536] {
-            let m: HashMap<u64, Entry> = HashMap::with_capacity(n);
-            assert!(m.capacity() >= n && pm::table_bytes(m.capacity(), size_of::<(u64, Entry)>()) == pm::table_bytes(n, size_of::<(u64, Entry)>()), "{n}: room {}", m.capacity());
+    /// The table as change 3b-2 had it: two maps, each entry with the place of its bytes.
+    #[derive(Debug)]
+    struct Entry {
+        id: PieceId,
+        pointed: bool,
+        glued: bool,
+        at: Option<(u64, u32, u8, u32, u32)>,
+    }
+    #[derive(Default)]
+    struct OldTable {
+        entries: HashMap<u64, Entry>,
+        by_id: HashMap<PieceId, u64>,
+    }
+    struct OldTables {
+        /// `None`: PLAIN.
+        hours: HashMap<i64, Option<OldTable>>,
+        entries: usize,
+        limit: usize,
+        stop: Option<u64>,
+    }
+    impl OldTables {
+        fn new(limit: usize) -> OldTables {
+            OldTables { hours: HashMap::new(), entries: 0, limit, stop: None }
+        }
+        fn make_plain(&mut self, hour: i64) {
+            self.entries -= self.hours.insert(hour, None).flatten().map_or(0, |t| t.entries.len());
         }
     }
 
@@ -956,16 +730,9 @@ mod tests {
     /// piece with the same identity by a walk of the pieces before. The plan of now must give the same, for every
     /// text (`the_plan_is_the_reference`).
     #[allow(clippy::all)]
-    fn plan_reference(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, next: &mut u64) -> Option<Planned> {
+    fn plan_reference(tables: &mut OldTables, hour: i64, cut: &CutText, here: &Here, next: &mut u64) -> Option<Planned> {
         let limit = tables.limit;
-        if !tables.hours.contains_key(&hour) {
-            let t = Table::new(pm::unmetered());
-            tables.hours.insert(hour, Hour::Table(t), Why::Test).unwrap();
-        }
-        let table = match tables.hours.get_mut(&hour).unwrap() {
-            Hour::Plain => return None,
-            Hour::Table(t) => t,
-        };
+        let table = tables.hours.entry(hour).or_insert_with(|| Some(OldTable::default())).as_mut()?;
         let text = cut.text.as_str();
         let n = cut.pieces.len();
         let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
@@ -979,7 +746,7 @@ mod tests {
             is.push(match (table.by_id.get(&id).copied(), first) {
                 (_, Some(j)) => Is::Again(j),
                 (Some(number), None) => {
-                    let e = table.entries[&number];
+                    let e = &table.entries[&number];
                     let same = match e.at {
                         // The owner is a span of this batch (or this span): its bytes are in memory.
                         Some((batch, item, which, from, to)) if batch == here.batch => {
@@ -1040,9 +807,9 @@ mod tests {
             let at = Some((here.batch, here.item, here.which, start(i) as u32, cut.pieces[i].0 as u32));
             // An own piece that is never the target of a pointer (a copy, a hit with other bytes) has its entry, and is
             // not in `by_id`: row 1 of 3.7 can prove that nothing points to it.
-            table.entries.insert(number[i], Entry { id: cut.ids[i], pointed: false, glued: false, at }, Why::Test).unwrap();
+            table.entries.insert(number[i], Entry { id: cut.ids[i], pointed: false, glued: false, at });
             if is[i] == Is::New {
-                table.by_id.insert(cut.ids[i], number[i], Why::Test).unwrap();
+                table.by_id.insert(cut.ids[i], number[i]);
             }
             tables.entries += 1;
         }
@@ -1161,24 +928,22 @@ mod tests {
         CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids, hash }
     }
 
-    /// What a table holds, in a fixed order (for a compare of two tables).
+    /// What a table holds, in a fixed order (for a compare with the old table): each piece with its number, its identity,
+    /// POINTED, GLUED, and: it is found by its identity.
     fn state(t: &Tables) -> String {
-        let mut hours: Vec<String> = t
-            .hours
-            .iter()
-            .map(|(h, x)| match x {
-                Hour::Plain => format!("{h}: PLAIN"),
-                Hour::Table(t) => {
-                    let mut e: Vec<_> = t.entries.iter().map(|(n, e)| format!("{n}:{:?}", e)).collect();
-                    let mut b: Vec<_> = t.by_id.iter().map(|(id, n)| format!("{id:?}>{n}")).collect();
-                    e.sort();
-                    b.sort();
-                    format!("{h}: {e:?} {b:?}")
-                }
-            })
-            .collect();
-        hours.sort();
-        format!("{hours:?} entries {} stop {:?}", t.entries, t.stop)
+        let hours: Vec<String> = t.in_order().into_iter().map(|(h, x)| format!("{h}: {:?}", x.map(|t| t.pieces().collect::<Vec<_>>()))).collect();
+        format!("{hours:?} entries {} stopped {}", t.entries(), t.stopped())
+    }
+    fn old_state(t: &OldTables) -> String {
+        let mut hours: Vec<_> = t.hours.iter().collect();
+        hours.sort_by_key(|(h, _)| **h);
+        let pieces = |t: &OldTable| {
+            let mut v: Vec<_> = t.entries.iter().map(|(n, e)| (*n, e.id, e.pointed, e.glued, t.by_id.get(&e.id) == Some(n))).collect();
+            v.sort_by_key(|x| x.0);
+            v
+        };
+        let hours: Vec<String> = hours.into_iter().map(|(h, x)| format!("{h}: {:?}", x.as_ref().map(pieces))).collect();
+        format!("{hours:?} entries {} stopped {}", t.entries, t.stop.is_some())
     }
 
     /// A small random source (xorshift).
@@ -1242,7 +1007,7 @@ mod tests {
             let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
             let h = PieceHasher::default();
             let limit = if seed % 4 == 0 { 9 } else { TABLE_LIMIT };
-            let (mut new, mut old) = (Tables::new(limit, pm::unmetered()), Tables::new(limit, pm::unmetered()));
+            let (mut new, mut old) = (Tables::new(limit, pm::unmetered()), OldTables::new(limit));
             let (mut next_new, mut next_old) = (0u64, 0u64);
             let mut history = String::new();
             let mut made: Vec<String> = Vec::new();
@@ -1314,7 +1079,7 @@ mod tests {
                         assert_eq!(set(&a), set(&b), "seed {seed}, batch {batch}, item {k}, text {which}: W differs");
                         let rest = |p: &Option<Planned>| p.as_ref().map(|p| format!("{:?}", Planned { words: None, ..p.clone() }));
                         assert_eq!(rest(&a), rest(&b), "seed {seed}, batch {batch}, item {k}, text {which}: the plans differ");
-                        assert_eq!(state(&new), state(&old), "seed {seed}, batch {batch}, item {k}: the tables differ");
+                        assert_eq!(state(&new), old_state(&old), "seed {seed}, batch {batch}, item {k}: the tables differ");
                         assert_eq!(next_new, next_old);
                     }
                 }
@@ -1338,7 +1103,7 @@ mod tests {
         pm::set_test_limit("words", Some(160 << 10));
         let mut words = bw();
         pm::set_test_limit("words", None);
-        let (mut new, mut old) = (Tables::new(TABLE_LIMIT, pm::unmetered()), Tables::new(TABLE_LIMIT, pm::unmetered()));
+        let (mut new, mut old) = (Tables::new(TABLE_LIMIT, pm::unmetered()), OldTables::new(TABLE_LIMIT));
         let (mut a, mut b) = (0u64, 0u64);
         let texts: Vec<String> = (0..6).map(|t| { let half: String = (0..1500).map(|i| format!("t{t}x{i} ")).collect(); format!("{half}{half}") }).collect();
         let items: Vec<[Option<String>; 2]> = texts.iter().map(|t| [Some(t.clone()), None]).collect();
@@ -1372,6 +1137,7 @@ mod tests {
         let mut words = bw();
         let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next, &mut words).unwrap();
         let (old, before, at) = (planned.own, state(&tables), next);
+        assert!(trial(&tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &[[Some(text.replacen("w0 ", "w9 ", 1)), None]] }, old, &mut words).is_none(), "the old text in memory with other bytes");
         // Another batch: the hash of the text is trusted.
         let here = Here { batch: 2, item: 0, which: 0, texts: &texts };
         // At the last piece: the pieces of the old text and one more, under the old text's hash.
@@ -1380,15 +1146,14 @@ mod tests {
         assert!(trial(&tables, 0, &last, &here, old, &mut words).is_none(), "the trial fails at the last piece");
         assert!(trial(&tables, 1, &cut, &here, old, &mut words).is_none(), "another hour: no table there");
         assert!(trial(&tables, 0, &CutText { hash: cut.hash ^ 1, ..cut_text(&text, 0, &h) }, &here, old, &mut words).is_none(), "another hash of the text");
-        assert!(trial(&tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &[[Some(text.replacen("w0 ", "w9 ", 1)), None]] }, old, &mut words).is_none(), "the old text in memory with other bytes");
         let t = trial(&tables, 0, &cut, &here, old, &mut words).expect("the same text: the trial gives the old run again");
         assert_eq!((state(&tables), next), (before.clone(), at), "a trial, failed or not, leaves the table and the counter as they were");
         let there = Here { batch: 2, item: 5, which: 0, texts: &texts };
-        adopt(&mut tables, 0, &cut, &there, &t);
-        let kept = keep(&mut tables, 0, &cut, &there, t);
+        adopt(&cut, &there, &t, &mut words);
+        let kept = keep(&mut tables, 0, &there, t, &words);
         assert_eq!(format!("{:?}", Planned { counts: PlanCounts::default(), ..kept }), format!("{:?}", Planned { counts: PlanCounts::default(), ..planned }), "the same part of the document");
-        let moved = state(&tables);
-        assert!(moved != before && moved.replace("Some((2, 5, 0,", "Some((1, 0, 0,") == before, "only where the bytes are changed: {moved}");
+        assert_eq!(state(&tables), before, "only where the bytes are changed");
+        assert!((old.0..old.0 + old.1 as u64).all(|n| words.places().get(&n).is_some_and(|p| p.item == 5)), "the bytes of the own pieces are the ones of this span");
         tables.make_plain(0);
         assert!(trial(&tables, 0, &cut, &here, old, &mut words).is_none(), "a PLAIN hour: no trial");
     }
@@ -1415,14 +1180,12 @@ mod tests {
         assert!(t2.lose(0, first, count));
         assert_eq!(t2.entries(), 0);
         // One entry missing below the stop place (there is none: the table learned all): a doubt, nothing goes.
-        let Some(Hour::Table(t)) = tables.hours.get_mut(&0) else { panic!("hour 0 has a table") };
-        t.entries.remove(&(first + 1));
-        tables.entries -= 1;
+        assert!(tables.lose(0, first + 1, 1));
         let before = tables.entries();
         assert!(!tables.lose(0, first, count), "a missing entry below the stop place was taken as no pointer");
         assert_eq!(tables.entries(), before, "a lose that proves nothing takes nothing out");
         // At or above the stop place: no entry, and known to have no pointer.
-        tables.stop = Some(first + 1);
+        tables.stop_at(first + 1);
         assert!(tables.lose(0, first, count));
     }
 }

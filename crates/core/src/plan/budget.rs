@@ -171,6 +171,17 @@ pub(super) struct PieceWords {
     pub edges: Box<[(u32, u32)]>,
 }
 
+/// Where the bytes of an own piece are, when its span is in the batch in work: the item, the text, the first byte and the
+/// end byte.
+#[derive(Clone, Copy)]
+pub(super) struct Place {
+    pub item: u32,
+    pub which: u8,
+    pub from: u32,
+    pub to: u32,
+}
+pub(super) type Places = BMap<u64, Place, Numbers>;
+
 /// The words of the pieces of the batch in work (D170, F69): for each piece number that a text of the batch has
 /// (own, or pointed to), its words once, as ids, and its edges (`PieceWords`). A piece is tokenized once in a batch,
 /// not once for each text that sends it again. It is a cache: what is not in it is made from the text in work. A
@@ -203,6 +214,11 @@ pub(crate) struct BatchWords {
     /// The buffers of `tokenizer::each_word`, under `tool`; let go by `empty`.
     buffers: [String; 2],
     tool: Lease,
+    /// The places of the own pieces of the batch `in_work`, by their number: a hit on one of them compares bytes (3.3), and a
+    /// pointer of a span to itself sets no POINTED (D159). Not a part of a table: it is needed for a moment, and a table
+    /// is there for hours. No room for a place: then the hash is trusted, as for every earlier batch.
+    places: Places,
+    in_work: u64,
 }
 
 /// The hash of a word. (`hash_one` writes the length of the bytes first: a second write for each word. One write is enough
@@ -229,6 +245,8 @@ impl BatchWords {
             edges: BVec::new(&a),
             buffers: Default::default(),
             tool: a.empty(),
+            places: BMap::new(budget.w()),
+            in_work: 0,
             budget,
         }
     }
@@ -254,6 +272,26 @@ impl BatchWords {
         self.edges.free();
         self.buffers = Default::default();
         self.tool.shrink(self.tool.bytes());
+    }
+
+    /// The batch is done, or it failed: nothing of it stays.
+    pub fn done(&mut self) {
+        self.empty();
+        self.places.free();
+    }
+
+    /// The batch in work is `batch`: the places of another one go.
+    pub(super) fn batch(&mut self, batch: u64) {
+        if self.in_work != batch {
+            self.places.free();
+            self.in_work = batch;
+        }
+    }
+    pub(super) fn places(&self) -> &Places {
+        &self.places
+    }
+    pub(super) fn put(&mut self, number: u64, place: Place) {
+        let _ = self.places.insert(number, place, Why::Table);
     }
 
     /// The word of an id.

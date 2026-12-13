@@ -411,6 +411,22 @@ fn workload() -> Vec<Call> {
     calls
 }
 
+/// The workload, and then 600 traces that are open at the same time (two calls of a chat, a commit, the next call): their
+/// tables (about 400 bytes each, D-C-1) do not fit in a tiny W.
+fn crowded() -> Vec<Call> {
+    let chats: Vec<Vec<Span>> = (0..600).map(|t| chat(&format!("crowd{t}"), 10_000 + t, 3, 40)).collect();
+    let mut calls = workload();
+    for c in chats.chunks(100) {
+        calls.push(Call::Write(c.iter().flat_map(|c| c[..2].to_vec()).collect()));
+    }
+    calls.push(Call::Commit);
+    for c in chats.chunks(100) {
+        calls.push(Call::Upsert(c.iter().map(|c| c[2].clone()).collect()));
+    }
+    calls.push(Call::Commit);
+    calls
+}
+
 fn run(st: &Store, calls: &[Call]) -> Result<()> {
     for c in calls {
         match c {
@@ -476,10 +492,10 @@ fn same_reads(when: &str, got: &[(String, String)], want: &[(String, String)]) {
 }
 
 /// The reads of the workload on a control store (pieces off), and again after a reopen.
-fn control(tag: &str) -> Result<[Vec<(String, String)>; 2]> {
+fn control(tag: &str, calls: &[Call]) -> Result<[Vec<(String, String)>; 2]> {
     let d = dir(&format!("{tag}-control"));
     let st = Store::open(&d, small_cache(false))?;
-    run(&st, &workload())?;
+    run(&st, calls)?;
     let first = reads(&st)?;
     st.close()?;
     let st = Store::open(&d, small_cache(false))?;
@@ -498,7 +514,7 @@ fn control(tag: &str) -> Result<[Vec<(String, String)>; 2]> {
 #[test]
 fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
     let _one = one();
-    let want = control("tiny")?;
+    let want = control("tiny", &crowded())?;
     let d = dir("tiny");
     pm::set_test_limit("writer", Some(224 << 10));
     pm::set_test_limit("words", Some(48 << 10));
@@ -508,7 +524,7 @@ fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
     let (st, accounts) = got?;
     let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
     mark();
-    run(&st, &workload())?;
+    run(&st, &crowded())?;
     let s = seen();
     eprintln!("tiny: W high {} of {}, words high {}, notes {:?}, refusals {:?}, recorder over {} peak {}", w.high(), w.limit(), words.high(), w.notes(), w.refusals(), s.over[WRITER], s.ph_peak[WRITER]);
     assert!(s.over[WRITER] <= 0, "an allocation of the writer's pieces took them {} bytes over what W reserved", s.over[WRITER]);
@@ -541,7 +557,7 @@ fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
 #[test]
 fn the_hidden_w_of_the_window_and_its_ledger() -> Result<()> {
     let _one = one();
-    let want = control("hiddenw")?;
+    let want = control("hiddenw", &crowded())?;
     let d = dir("hiddenw");
     testing::WRITER_BYTES.set(224 << 10);
     let got = open(&d, manual(true));
@@ -550,7 +566,7 @@ fn the_hidden_w_of_the_window_and_its_ledger() -> Result<()> {
     let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
     assert_eq!((w.limit(), words.limit()), (224 << 10, 28 << 10), "W from the hook, its word cache an eighth of it");
     mark();
-    run(&st, &workload())?;
+    run(&st, &crowded())?;
     let s = seen();
     assert!(s.over[WRITER] <= 0, "an allocation of the writer's pieces took them {} bytes over what W reserved", s.over[WRITER]);
     let n = w.notes();
@@ -666,7 +682,7 @@ fn a_trace_that_alone_outgrows_w_is_told_from_many_that_fill_it() -> Result<()> 
 #[test]
 fn pressure_at_every_reserve_point() -> Result<()> {
     let _one = one();
-    let want = control("every")?;
+    let want = control("every", &workload())?;
     // The admissions of the workload with no refusal.
     let d = dir("every-count");
     let (st, accounts) = open(&d, small_cache(true))?;
@@ -1006,8 +1022,8 @@ fn the_tables_of_a_load_are_in_w_once_and_its_facts_are_not() -> Result<()> {
     let (st, accounts) = open(&d, manual(true))?;
     let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
     let before = mark();
-    // A short text: nothing is planned, so the load is all that asks W in this commit.
-    st.upsert(vec![sp("t", "new", 5_000, "a short text", "")])?;
+    // The next call of the chat: its text repeats, so the trace loads (D-C-3).
+    st.upsert(vec![chat("t", 1_000, 11, 120).pop().expect("eleven calls")])?;
     st.commit()?;
     let (s, c, acc) = (seen(), testing::piece_counts(&st), testing::reload_accounts(&st));
     // The blocks of the phase `Writer` in use now are the tables (the word cache and the plans went with the batch).
@@ -1048,8 +1064,8 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 /// on, for every k up to one more than a load asks for (each time on a fresh copy of the same store, so each load
 /// asks the same): under each, the load is refused for room and leaves nothing (W and the sublimit at 0), and with k
 /// one more than the load's admissions it is published though W admits nothing more: the handoff of its tables and
-/// the publication ask no account. Every admission of W came through the reload sublimit (a move that asks W again,
-/// as the first interface's `move_to`, is one admission of W more). The reads are the control's every time.
+/// the publication ask no account (a move that asks W again, as the first interface's `move_to`, is refused there).
+/// The reads are the control's every time.
 #[test]
 fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<()> {
     let _one = one();
@@ -1060,8 +1076,8 @@ fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<
         st.commit()?;
         st.close()?;
     }
-    // One write of a short text to the trace: nothing is planned, so the load is all that asks W.
-    let new = sp("t", "new", 9_000, "a short text", "");
+    // The next call of the chat: its text repeats, so the trace loads (D-C-3), and after the load the text is planned.
+    let new = chat("t", 1_000, 9, 120).pop().expect("nine calls");
     let control = Store::open(&dc, manual(false))?;
     control.upsert(vec![new.clone()])?;
     control.commit()?;
@@ -1096,10 +1112,10 @@ fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<
         std::fs::remove_dir_all(&d)?;
         Ok(([c[24], c[25]], granted, acc))
     };
-    let (free, [asked, in_sublimit], held) = step(0)?;
+    // (`asked`: the admissions of the load, all through its sublimit. The plan of the text asks W after them.)
+    let (free, [all, asked], held) = step(0)?;
     assert_eq!(free, [1, 0], "with room the trace loads");
-    assert!(asked > 3 && held[0] > 0 && held[2] == 0, "a load asks W as it needs: {asked} admissions; W keeps its tables ({held:?})");
-    assert_eq!(asked, in_sublimit, "every admission of W came through the reload sublimit: the handoff and the publication asked W for nothing");
+    assert!(asked > 3 && all > asked && held[0] > 0 && held[2] == 0, "a load asks W as it needs: {asked} admissions of {all}; W keeps its tables ({held:?})");
     for k in 1..=asked + 1 {
         let (got, [granted, _], held) = step(k)?;
         if k <= asked {
@@ -1116,12 +1132,10 @@ fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<
 }
 
 /// W counts what the tables of a SMALL trace hold (the review of gate 6 steps 1 and 2, M3, its probe R6): 1,000 new
-/// traces, each one span with a text of about 1 KB (one or two pieces). Before, every table under 15 entries counted
-/// as 16 buckets and started with room for 4 (8 buckets): W reserved 7,552 bytes a trace for tables that held 3,264
-/// (0.43), so W was "full" (and evicted the facts of traces) with less than half of it in use. Now a table is
-/// counted as hashbrown makes it (4, 8 or 16 buckets) and starts with 4 buckets: W reserves 1,865 bytes a trace for
-/// tables that hold 1,657 (0.89; `results/gate6/failing-first-item6-87370ff.txt` has both runs). The test: at most
-/// 2,560 bytes a trace, the blocks of the writer's phase at least three quarters of what W reserves and never more.
+/// traces, each one span with a text of about 1 KB (one or two pieces). The first tables were three hash maps that W
+/// counted too high (7,552 bytes a trace for 3,264), then 1,865 for 1,657; the compact table (D-C-1) takes 256 for 224.
+/// The test: at most 320 bytes a trace, the blocks of the writer's phase at least three quarters of what W reserves and
+/// never more.
 #[test]
 fn w_counts_what_the_tables_of_a_small_trace_hold() -> Result<()> {
     let _one = one();
@@ -1140,7 +1154,7 @@ fn w_counts_what_the_tables_of_a_small_trace_hold() -> Result<()> {
     eprintln!("{traces} small traces ({} texts planned, {} new pieces): W reserves {} ({} a trace), the phase holds {in_use} ({} a trace): in use / reserved {:.2}", c[0], c[2], w.reserved(), w.reserved() / traces, in_use / traces, in_use as f64 / w.reserved() as f64);
     assert!(c[0] == traces as u64 && c[2] >= traces as u64, "each text is planned and has a piece or more: {c:?}");
     assert!(s.over[WRITER] <= 0 && w.late() == 0 && w.forced() == 0, "{} bytes over the reservation, {} late and {} forced charges", s.over[WRITER], w.late(), w.forced());
-    assert!(w.reserved() / traces <= 2_560, "W reserves {} bytes for the tables of a trace of one small span", w.reserved() / traces);
+    assert!(w.reserved() / traces <= 320, "W reserves {} bytes for the tables of a trace of one small span", w.reserved() / traces);
     assert!(in_use * 4 >= w.reserved() * 3, "the tables hold {in_use} bytes and W counts {}: W is full with less than three quarters of it in use", w.reserved());
     st.close()?;
     std::fs::remove_dir_all(&d)?;
