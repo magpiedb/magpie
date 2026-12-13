@@ -9,7 +9,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use magpiedb::Store;
@@ -18,6 +18,7 @@ use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWrite
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::HasLen;
 
+use crate::copy::{Copy, CopyOptions, CopyStatus};
 use crate::{plant, redact, show, wire, Bucket, FileAt, Manifest, Moment, Res};
 
 #[derive(Clone, Debug)]
@@ -135,36 +136,30 @@ impl Cache {
     }
 }
 
-/// The manifest that the two folders show.
-#[derive(Default)]
-struct Current {
-    n: u64,
-    wal_seq: u64,
-    writer_epoch: u64,
-    spans_meta: Vec<u8>,
-    traces_meta: Vec<u8>,
-    bytes: u64,
-}
-
 /// A store in a bucket, as its two Tantivy folders see it: the manifest they show, and the block cache.
 pub struct Reader {
     bucket: Arc<Bucket>,
     block: u64,
     cache: Mutex<Cache>,
-    /// Where the files of the manifest shown are, and those of the one before it. A file never changes.
-    files: RwLock<[HashMap<String, FileAt>; 2]>,
-    current: RwLock<Current>,
-    /// One refresh at a time.
-    refreshing: Mutex<()>,
+    /// The manifest that the two folders show, and the one before it: a query that started on that one may still open
+    /// a file of it. (A file never changes.)
+    folders: RwLock<[Arc<Manifest>; 2]>,
+    /// The newest manifest that this reader knows. The folders show it too, but while a full copy answers.
+    newest: Mutex<Arc<Manifest>>,
+    /// One refresh at a time. A copy takes it too, to switch the questions.
+    pub(crate) refreshing: Mutex<()>,
+    /// The full local copy (`keep_copy`).
+    copy: OnceLock<Arc<Copy>>,
     requests: AtomicU64,
     fetched: AtomicU64,
     not_found: AtomicU64,
     refreshes: AtomicU64,
     retries: AtomicU64,
-    /// The manifest that the store shows to queries, and its last write: set when the store has loaded it. (For a
-    /// moment after a newer manifest is read, the folders show it and the store does not yet.)
+    /// The manifest that the store shows to queries, its last write and its writer epoch: set when the store has loaded
+    /// it. (For a moment after a newer manifest is read, the folders show it and the store does not yet.)
     shown: AtomicU64,
     shown_seq: AtomicU64,
+    shown_epoch: AtomicU64,
     /// Blocks that a read took from the cache dir, and blocks it had to fetch.
     hits: AtomicU64,
     misses: AtomicU64,
@@ -178,6 +173,16 @@ pub struct Reader {
     /// The last refresh that worked (at the start: the open), and why the last one failed, until one works.
     checked: Moment,
     refresh_error: Mutex<Option<String>>,
+}
+
+/// Why the store of the bucket moves to the newest manifest.
+enum Why {
+    /// The time is over. Not while a full copy answers.
+    Timer,
+    /// A question needs it now.
+    Question,
+    /// The full copy gave this error, and the bucket had the answer: the bucket answers from now on.
+    Damage(String),
 }
 
 impl std::fmt::Debug for Reader {
@@ -209,13 +214,15 @@ impl Reader {
             Err(_) if std::fs::read_dir(cache_dir)?.next().is_none() => std::fs::write(cache_dir.join(CACHE_NOTE), note.to_string())?,
             Err(_) => return Err(format!("{}: not empty and not a cache dir of magpie. Give an empty --cache-dir.", cache_dir.display()).into()),
         }
+        let m = Arc::new(m);
         let r = Arc::new(Reader {
             bucket: bucket.clone(),
             block: opts.block_bytes,
             cache: Mutex::new(Cache::open(cache_dir, opts.cache_bytes)?),
-            files: RwLock::default(),
-            current: RwLock::default(),
+            folders: RwLock::new([m.clone(), m.clone()]),
+            newest: Mutex::new(m),
             refreshing: Mutex::new(()),
+            copy: OnceLock::new(),
             requests: AtomicU64::new(0),
             fetched: AtomicU64::new(0),
             not_found: AtomicU64::new(0),
@@ -223,6 +230,7 @@ impl Reader {
             retries: AtomicU64::new(0),
             shown: AtomicU64::new(0),
             shown_seq: AtomicU64::new(0),
+            shown_epoch: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             tmp: AtomicU64::new(0),
@@ -234,17 +242,50 @@ impl Reader {
         });
         r.checked.set_now();
         r.requests.fetch_add(2, Relaxed); // the LIST and the GET of `newest`
-        r.show(m);
         Ok(r)
     }
 
-    /// Loads the newest manifest if it is newer than the one shown: one LIST, and one GET if so. A manifest of
+    /// Keeps a full copy of the store in the folder `dir` (ANU-145): a thread downloads the newest manifest into it
+    /// (`sync`), and each newer one that a `refresh` finds. Until the copy is whole for the first time, the bucket
+    /// answers as without it; from then on `serving` and `query` use the copy. Call it once, after `open`, and then
+    /// `refresh` as before: without it the copy never hears of a newer manifest.
+    ///
+    /// `dir`: empty, or the copy of an earlier reader of this bucket. Not the cache dir. An error: the folder holds
+    /// something else, or another process keeps its copy there. A disk with no room is no error here: the bucket goes
+    /// on answering, and `copy` says why.
+    pub fn keep_copy(self: &Arc<Self>, dir: &Path, opts: CopyOptions) -> Res<()> {
+        let copy = Copy::start(dir, opts, &self.bucket, self.newest.lock().unwrap().clone())?;
+        self.copy.set(copy.clone()).map_err(|_| "this reader keeps a copy already")?;
+        copy.run(&self.bucket, Arc::downgrade(self))
+    }
+
+    /// What the copy of `keep_copy` is at. None: this reader keeps none.
+    pub fn copy(&self) -> Option<CopyStatus> {
+        self.copy.get().map(|c| c.status())
+    }
+
+    /// Ends the thread of `keep_copy` and waits for it: the folder can be deleted or given to another reader after it.
+    /// The bucket answers from then on. Not needed at the end of a process: a copy that is stopped at any moment goes
+    /// on at the next start.
+    pub fn stop_copy(&self) {
+        if let Some(c) = self.copy.get() {
+            c.stop();
+        }
+    }
+
+    /// The store that answers questions now: the full copy while it can, else `store` (from `Reader::store`). Ask it
+    /// for each question: the copy can take over, or stop, between two of them.
+    pub fn serving(&self, store: &Arc<Store>) -> Arc<Store> {
+        self.copy.get().and_then(|c| c.store()).unwrap_or_else(|| store.clone())
+    }
+
+    /// Looks for a newer manifest than the newest one known: one LIST, and one GET if there is one. A manifest of
     /// another compatibility number is never shown: the reader keeps the one it has, `json` says why, and the
     /// error goes to the caller.
-    fn update(&self) -> Res<bool> {
+    fn look(&self) -> Res<bool> {
         self.requests.fetch_add(1, Relaxed);
         let Some(&(n, _)) = self.bucket.manifests()?.last() else { return Ok(false) };
-        if n <= self.current.read().unwrap().n {
+        if n <= self.newest.lock().unwrap().n {
             return Ok(false);
         }
         self.requests.fetch_add(1, Relaxed);
@@ -262,19 +303,24 @@ impl Reader {
             eprintln!("magpie-server: {}", slow.as_deref().unwrap_or_default());
         }
         *self.too_slow.lock().unwrap() = slow;
-        self.show(m);
+        *self.newest.lock().unwrap() = Arc::new(m);
         Ok(true)
     }
 
-    fn show(&self, m: Manifest) {
-        let bytes = m.bytes();
-        {
-            // The files of the manifest before stay: a query that started on it may still open one.
-            let mut files = self.files.write().unwrap();
-            let before = std::mem::replace(&mut files[0], m.files.into_iter().collect());
-            files[1] = before;
+    /// The folders show the newest manifest that the reader knows. True: they did not before.
+    fn show(&self) -> bool {
+        let newest = self.newest.lock().unwrap().clone();
+        let mut f = self.folders.write().unwrap();
+        if f[0].n == newest.n {
+            return false;
         }
-        *self.current.write().unwrap() = Current { n: m.n, wal_seq: m.wal_seq, writer_epoch: m.writer_epoch, spans_meta: m.spans_meta.into_bytes(), traces_meta: m.traces_meta.into_bytes(), bytes };
+        *f = [newest, f[0].clone()];
+        true
+    }
+
+    /// The manifest that the folders show.
+    fn current(&self) -> Arc<Manifest> {
+        self.folders.read().unwrap()[0].clone()
     }
 
     /// The store, read-only, at the manifest shown. Before Tantivy opens the segments, the core reads the end of
@@ -284,35 +330,58 @@ impl Reader {
         let before = self.not_found();
         let store = match open() {
             // The writer's cleanup deleted a file between the manifest and the open: the newest manifest, once more.
-            Err(_) if self.not_found() != before && self.update()? => open()?,
+            Err(_) if self.not_found() != before && self.look()? && self.show() => open()?,
             res => res?,
         };
-        self.loaded();
+        self.shown_is(&self.current());
         Ok(store)
     }
 
-    /// The store has loaded the manifest that the folders show.
-    fn loaded(&self) {
-        let c = self.current.read().unwrap();
-        self.shown.store(c.n, Relaxed);
-        self.shown_seq.store(c.wal_seq, Relaxed);
+    /// The questions see `m` from now on.
+    pub(crate) fn shown_is(&self, m: &Manifest) {
+        self.shown.store(m.n, Relaxed);
+        self.shown_seq.store(m.wal_seq, Relaxed);
+        self.shown_epoch.store(m.writer_epoch, Relaxed);
+    }
+
+    /// The number of the manifest that the questions see.
+    pub(crate) fn shown(&self) -> u64 {
+        self.shown.load(Relaxed)
     }
 
     /// Moves `store` (from `Reader::store`) to the newest manifest. True: there was a newer one.
     ///
     /// When it fails, the store keeps the manifest it shows and goes on answering from it: its answers get
     /// older. `json` says since when (`lastRefreshAgeMs`) and why (`lastRefreshError`), S04.
+    ///
+    /// With a full copy (`keep_copy`): tells the copy about the newest manifest, which takes it when it is downloaded.
+    /// While the copy answers, `store` stays where it is.
     pub fn refresh(&self, store: &Store) -> Res<bool> {
+        self.move_on(store, Why::Timer)
+    }
+
+    fn move_on(&self, store: &Store, why: Why) -> Res<bool> {
         let _one = self.refreshing.lock().unwrap();
         let res = (|| {
-            let moved = self.update()?;
+            let newer = self.look()?;
+            let newest = self.newest.lock().unwrap().clone();
+            if self.copy.get().is_some_and(|c| c.saw(&newest)) && matches!(why, Why::Timer) {
+                return Ok(newer);
+            }
+            self.show();
             // Also when nothing is new: a refresh that failed before (the store kept its commit) is tried again.
             store.refresh()?;
-            Res::Ok(moved)
+            match (self.copy.get(), why) {
+                (Some(c), Why::Question) if c.store().is_some() => return Ok(newer),
+                (Some(c), Why::Timer) => c.leave(None),
+                (Some(c), Why::Damage(e)) => c.leave(Some(e)),
+                _ => {}
+            }
+            self.shown_is(&self.current());
+            Res::Ok(newer)
         })();
         match &res {
             Ok(_) => {
-                self.loaded();
                 self.refreshes.fetch_add(1, Relaxed);
                 self.checked.set_now();
                 *self.refresh_error.lock().unwrap() = None;
@@ -326,14 +395,32 @@ impl Reader {
     /// Runs a query on `store` (from `Reader::store`). If a GET answered "no such object" while it ran (the writer's
     /// cleanup deleted a file that the query read), the newest manifest is loaded and the query runs once more.
     /// Also when the query gave an answer: an answer made while a file was missing is not trusted.
+    ///
+    /// With a full copy that answers, the query runs on the copy. When it fails there for a file that cannot be read,
+    /// it runs once more on the bucket. If the bucket has the answer, a file of the copy is damaged: the bucket answers
+    /// from then on, and the copy reads all of its files against their checksums before it answers again.
     pub fn query<T>(&self, store: &Store, f: impl Fn(&Store) -> magpiedb::Result<T>) -> magpiedb::Result<T> {
+        if let Some(copy) = self.copy.get().and_then(|c| c.store()).filter(|_| !plant("copy-not-used")) {
+            let e = match f(&copy) {
+                Err(e @ (magpiedb::Error::Index(_) | magpiedb::Error::Io(_))) => e,
+                res => return res,
+            };
+            if self.move_on(store, Why::Question).is_err() {
+                return Err(e); // the bucket cannot be reached: the copy goes on
+            }
+            let res = f(store);
+            if res.is_ok() {
+                let _ = self.move_on(store, Why::Damage(e.to_string()));
+            }
+            return res;
+        }
         let before = self.not_found();
         let res = f(store);
         if self.not_found() == before || plant("no-retry") {
             return res;
         }
         self.retries.fetch_add(1, Relaxed);
-        if let Err(e) = self.refresh(store) {
+        if let Err(e) = self.move_on(store, Why::Question) {
             return Err(magpiedb::Error::Io(io::Error::other(format!("a file of the store was deleted in the bucket, and the newest manifest could not be loaded: {e}"))));
         }
         f(store)
@@ -345,14 +432,14 @@ impl Reader {
         self.not_found.load(Relaxed)
     }
 
-    /// The number of the manifest shown.
+    /// The number of the manifest that the folders show.
     pub fn manifest(&self) -> u64 {
-        self.current.read().unwrap().n
+        self.current().n
     }
 
-    /// Bytes of the files of the manifest shown, and of its two `meta.json`.
+    /// Bytes of the files of that manifest, and of its two `meta.json`.
     pub fn manifest_bytes(&self) -> u64 {
-        self.current.read().unwrap().bytes
+        self.current().bytes()
     }
 
     /// (requests, bytes fetched) so far.
@@ -361,22 +448,21 @@ impl Reader {
     }
 
     pub fn json(&self) -> serde_json::Value {
-        let c = self.current.read().unwrap();
         let cache = self.cache.lock().unwrap();
         serde_json::json!({
-            "mode": "s3-reader", "url": self.bucket.url, "manifest": self.shown.load(Relaxed), "walSeq": self.shown_seq.load(Relaxed), "writerEpoch": c.writer_epoch,
+            "mode": "s3-reader", "url": self.bucket.url, "manifest": self.shown.load(Relaxed), "walSeq": self.shown_seq.load(Relaxed), "writerEpoch": self.shown_epoch.load(Relaxed),
             "refreshes": self.refreshes.load(Relaxed), "requests": self.requests.load(Relaxed), "fetchedBytes": self.fetched.load(Relaxed),
             "notFound": self.not_found.load(Relaxed), "retries": self.retries.load(Relaxed), "refused": *self.refused.lock().unwrap(),
             "lastRefreshAgeMs": self.checked.age_ms(), "lastRefreshError": *self.refresh_error.lock().unwrap(), "refreshTooSlow": *self.too_slow.lock().unwrap(),
-            "wire": self.bucket.wire().json(),
+            "wire": self.bucket.wire().json(), "copy": self.copy().map(|c| c.json()),
             "cache": {"bytes": cache.bytes, "limitBytes": cache.limit, "blocks": cache.blocks.len(), "evicted": cache.evicted, "blockBytes": self.block,
                       "hits": self.hits.load(Relaxed), "misses": self.misses.load(Relaxed)},
         })
     }
 
     fn at(&self, name: &str) -> Option<FileAt> {
-        let files = self.files.read().unwrap();
-        files[0].get(name).or_else(|| files[1].get(name)).cloned()
+        let f = self.folders.read().unwrap();
+        f[0].files.get(name).or_else(|| f[1].files.get(name)).cloned()
     }
 
     fn get(&self, key: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
@@ -391,6 +477,15 @@ impl Reader {
                 Err(io::Error::new(io::ErrorKind::NotFound, format!("{}: {key} is not in the bucket any more (the cleanup of the writer deleted it; this reader did not refresh for longer than the writer's grace time)", self.bucket.url)))
             }
             Err(e) => Err(io::Error::other(redact::s3("GET seg", &e))),
+        }
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        // Not waited for: the thread can be the one that drops the last handle.
+        if let Some(c) = self.copy.get() {
+            c.tell_to_stop();
         }
     }
 }
@@ -489,8 +584,8 @@ impl Directory for S3Dir {
         if path != Path::new("meta.json") {
             return Err(OpenReadError::FileDoesNotExist(path.into())); // .managed.json: only a writer keeps one
         }
-        let c = self.r.current.read().unwrap();
-        Ok(if self.sub.is_empty() { c.spans_meta.clone() } else { c.traces_meta.clone() })
+        let m = self.r.current();
+        Ok(if self.sub.is_empty() { &m.spans_meta } else { &m.traces_meta }.as_bytes().to_vec())
     }
     fn exists(&self, path: &Path) -> Result<bool, OpenReadError> {
         Ok(path == Path::new("meta.json") || self.r.at(&format!("{}{}", self.sub, path.display())).is_some())
