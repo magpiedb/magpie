@@ -84,6 +84,8 @@ From Rule 1 of the root `AGENTS.md`: no claim without proof. Each line is a mist
 - The first walk of a critical path said that the caller held all of its 3.8 s and the merges 3 s more than they did. The walk followed every wait, also waits of some microseconds for a lock of the allocator, and then stayed on that other thread. A wait under 0.2 ms now stays with its thread (`critical.py`), and a second method (the replay) had to give the measured time before its forecasts were read (ANU-131).
 - "More workers" missed the disk limit in one test and met it in another with the same number of workers: what counts is that one segment is one stretch of the input. Say how the documents are dealt to the workers, not only how many there are (ANU-131).
 - A memory limit that held on 64 CPUs did not hold on 4: the limits of a load follow the CPUs, and fewer workers have larger groups. GitHub's machine found it after the push (2026-12-13, F158). When a limit depends on the machine, the test makes the limits of a small machine too (`testing::BULK_CORES`), and the suite runs once under `taskset -c 0-3` before a push.
+- The next speed-up was planned from an idea (a faster scan of words), and the profile said otherwise: the scan was a small part, and the largest part was the wait for two places in the memory per word (2026-12-13, F-T-1). Run `perf` on the real load before you write the next fast path, and look at the lines that are hot, not only at the functions.
+- A planted bug that no test finds can have a second check behind it (the field of a text was in its hash and compared again, ANU-140). Plant the bug in both places before you call the test weak.
 
 ## The launch proof campaign
 

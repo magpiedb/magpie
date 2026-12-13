@@ -1,0 +1,58 @@
+# final-perf, small: percent of the CPU time, kind of thread, function
+ 24.61  docstore-compre
+ 20.05  docstore-compre|[.] ZSTD_RowFindBestMatch_noDict_5_4.constprop.0
+  1.25  docstore-compre|[.] ZSTD_compressBlock_lazy2_row
+  0.66  docstore-compre|[.] ZSTD_encodeSequences
+  0.40  docstore-compre|[.] ZSTD_compressBlock_doubleFast
+  0.36  docstore-compre|[.] __GI___memset_generic
+ 10.74  final-perf
+  1.51  final-perf|[.] _int_malloc
+  1.13  final-perf|[.] malloc
+  0.88  final-perf|[.] __GI___memcpy_sve
+  0.68  final-perf|[.] magpiedb::trace::preview
+  0.59  final-perf|[.] <serde_json::read::SliceRead>::skip_to_escape
+  0.58  final-perf|[.] _int_free
+  0.39  final-perf|[.] realloc
+  0.38  final-perf|[.] unlink_chunk.constprop.0
+ 51.48  load
+  6.25  load|[.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionR
+  4.63  load|[.] __GI___memcpy_sve
+  4.08  load|[.] <tantivy_fst::raw::registry::Registry>::entry
+  2.87  load|[.] <magpiedb::tokenizer::WordTokenStream as tantivy_tokenizer_api::TokenStream>::advance
+  2.58  load|[.] <tantivy::postings::repeats::TreeWriter>::write_term::<alloc::io::buffered::bufwriter::BufWriter<alloc::bo
+  2.40  load|[.] <tantivy::postings::term_table::TermTable>::look_ahead::<core::iter::adapters::map::Map<core::slice::iter:
+  1.63  load|[.] ZSTD_compressBlock_fast_noDict_5_1
+  1.38  load|[.] _int_free
+  1.30  load|[.] <tantivy::index::inverted_index_plugin::InvertedIndexPluginWriter>::index_document::<tantivy::schema::docu
+  1.21  load|[.] memcmp
+  1.20  load|[.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Bo
+  0.84  load|[.] <tantivy::postings::term_table::Batch>::push
+  0.78  load|[.] <tantivy::postings::term_table::TermTable>::mutate_or_create::<tantivy::postings::recorder::DocIdRecorder,
+  0.72  load|[.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterS
+  0.71  load|[.] tantivy_common::vint::read_u32_vint
+  0.64  load|[.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder>
+  0.64  load|[.] malloc
+  0.59  load|[.] <tantivy::postings::repeats::Repeats>::end
+  0.58  load|[.] magpiedb::tokenizer::push_folded
+  0.53  load|[.] <tantivy::schema::document::default_document::CompactDocValue as tantivy::schema::document::value::Value>:
+  0.50  load|[.] _int_malloc
+  0.48  load|[.] <magpiedb::tokenizer::GlueStream<magpiedb::tokenizer::WordTokenStream> as tantivy_tokenizer_api::TokenStre
+  0.47  load|[.] core::slice::sort::unstable::quicksort::quicksort::<(tantivy::schema::field::Field, tantivy::indexer::path
+  0.47  load|[.] <tantivy::postings::serializer::PostingsSerializer>::write_doc
+  0.46  load|[.] <tantivy_columnar::dictionary::DictionaryBuilder>::get_or_allocate_id
+  0.42  load|[.] cfree@GLIBC_2.17
+  0.39  load|[.] <tantivy_stacker::shared_arena_hashmap::SharedArenaHashMap>::mutate_or_create::<tantivy_columnar::columnar
+  0.36  load|[.] <tantivy_stacker::expull::ExpUnrolledLinkedListWriter>::extend_from_slice
+  0.36  load|[.] <tantivy::store::writer::StoreWriter>::store::<tantivy::schema::document::default_document::CompactDoc>
+  9.85  magpie-writer
+  1.16  magpie-writer|[.] cfree@GLIBC_2.17
+  1.11  magpie-writer|[.] unlink_chunk.constprop.0
+  0.77  magpie-writer|[.] _int_free
+  0.74  magpie-writer|[.] _int_malloc
+  0.73  magpie-writer|[.] __GI___memcpy_sve
+  0.63  magpie-writer|[.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+  0.62  magpie-writer|[.] malloc_consolidate
+  0.38  magpie-writer|[.] realloc
+  0.37  magpie-writer|[.] <magpiedb::store::Writer>::apply
+  4.71  thrd-tantivy-in
+  0.99  thrd-tantivy-in|[.] <tantivy_fst::raw::registry::Registry>::entry

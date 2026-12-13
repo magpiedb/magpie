@@ -1,0 +1,39 @@
+# The machine of the timed runs of ANU-140 (one m7gd.4xlarge in us-east-1, run fair-20261212T2056-b5e20b, from 2026-12-12T21:00:36Z)
+instanceType=m7gd.4xlarge
+rustc=rustc 1.99.1 (58cf8f9c3 2026-10-13)
+node=v24.11.0
+pnpm=10.33.0
+uv=uv 0.11.29 (aarch64-unknown-linux-gnu)
+python_chdb=Python 3.12.13
+docker=25.0.18
+kernel=6.18.65-133.195.amzn2023.aarch64
+os=Amazon Linux 2023.12.20261211
+cpus=16
+memKiB=64646784
+nvme=885G
+
+# The programs (sha256) and the commit of each: -server is magpie-server, -perf is the same code with the names of the functions.
+f6c5c190c4017fce4f579109e370ac7455a8f9f08b0fea354b6ba26677d2c131 ahead         a first version with the table of the terms (only in tries.jsonl)
+9a2521aed86b566126aa0d452a8ac3a420c3b00f46526269ea78cd5f65015d2d ahead-perf    
+6cbce6acb8bc98a47b5c64467944b928428bb820b15ff8aefa1b67cbab44aa48 ahead-server  
+9db0913fbbc67159006dd5e1862aa16d8ae27f0ba1ba5826ece9d59072cbfdfa base          13a34558, the branch of ANU-131 before it was in main (only in tries.jsonl)
+6fb112aef7fe0c5e590c4d57d0f51368f9d09b114f7987a4e123944a007b5eb5 base-server   
+989537608413d7a7942b03d5d53396211b091aa3dc6f4d36c29dd302276c64c6 final         stepb + the table of the terms: all of this change, on 151a9203
+93914114d29a4018266e1ce1dc2850926e6acc5a42e7917572b032e58f46d36a final-perf    
+fa12924ca0273e91434d5810e59e7d28e410819d15d5b37924edc6932db847bf final-server  
+7c80a80a7b68a0e45fcb79219f9d625d2e7cfbedc177e1919818768aa6fced21 main          151a9203, main
+b8781a385a2f67566c53650b5ca68b7d97e2e4e35cff78e33136cb7001f0623c main-perf     
+eb5a5ef23ceb5d4b0abdf55ae4b36fccfc90bbcb73f47c4f1b4ff3a9c4858173 main-server   
+b6736ba101c223fd96ee0345c37cd150d17733bdaa18b61a1217d49e994bee6e new           a first version (only in tries.jsonl)
+c1d167a48d4e08875dac6aca7fb35c4a644a30c59e3c2c23e155abb5761ac682 new-perf      
+30fb6fa606e5a77f242f3a7b9b3c5d4de0dc2f35a526ed0ce5d558ae2e7b6f6a new-server    
+4111ad7a22bfd94c240ad53eaf19db7c73644e4aa44f105c464e475e4e46c33d stepa         main + the merge that copies positions
+334fa8906152b9fbc3cee3bea71ff1c43da00c3866e30a0ca74b38f52f282a96 stepa-server  
+ded43c9dded56f6ae4bb62571631078bf949e919e2ea92fd87260a63a3f55b02 stepb         stepa + the texts that repeat
+e6ee03ed134b81078fbb92a01f2ea3e547ea62bdaa5682368e567e3615d284c8 stepb-server  
+3d217272c0cc8b45333a530ed8fce6957b5f7ec13715c5648412653029ec387a tune          reads its numbers from the environment (only in tries.jsonl)
+1106ddda4f120ed7b233c3c5a2119b2ed7d47b26cedb7134c6b5209e2fd7e17b tune-server   
+
+The programs of write-log.jsonl (magpie-bench):
+f56a7aedde108feaa166f335376b394063f0712db92581a100077fb5ad11d92b main2         ee5f987e, main with F158
+437d84cc34ea64d163728aa975c65595dc94dab9d78eaa05721a8a726adc4dac final2        all of this change on ee5f987e

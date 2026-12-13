@@ -1,0 +1,27 @@
+{"digest": "the file", "set": "real-lmcache", "lines_and_hash": "48034 f87dd79bb91d51c4a925445adff02586"}
+{"bin": "main", "set": "real-lmcache", "round": 1, "rc": 0, "import_s": 7.14, "cpu_s": 67.6, "spans": 48034, "in_store": 48034, "peak_anon_bytes": 1379016704}
+{"digest": "main", "set": "real-lmcache", "lines_and_hash": "48034 6f193901f8c7d1b454d7a578cdd8c12d"}
+{"bin": "final", "set": "real-lmcache", "round": 1, "rc": 0, "import_s": 4.23, "cpu_s": 34.9, "spans": 48034, "in_store": 48034, "peak_anon_bytes": 996995072}
+{"digest": "final", "set": "real-lmcache", "lines_and_hash": "48034 6f193901f8c7d1b454d7a578cdd8c12d"}
+{"bin": "final", "set": "real-lmcache", "round": 2, "rc": 0, "import_s": 4.25, "cpu_s": 34.8, "spans": 48034, "in_store": 48034, "peak_anon_bytes": 993361920}
+{"bin": "main", "set": "real-lmcache", "round": 2, "rc": 0, "import_s": 7.18, "cpu_s": 67.6, "spans": 48034, "in_store": 48034, "peak_anon_bytes": 1372241920}
+{"bin": "main", "set": "real-lmcache", "round": 3, "rc": 0, "import_s": 7.18, "cpu_s": 67.5, "spans": 48034, "in_store": 48034, "peak_anon_bytes": 1340305408}
+{"bin": "final", "set": "real-lmcache", "round": 3, "rc": 0, "import_s": 4.23, "cpu_s": 34.9, "spans": 48034, "in_store": 48034, "peak_anon_bytes": 1019482112}
+{"digest": "the file", "set": "heavy", "lines_and_hash": "126502 22eecc5222459347028473651d86798a"}
+{"bin": "main", "set": "heavy", "round": 1, "rc": 0, "import_s": 20.27, "cpu_s": 223.3, "spans": 126502, "in_store": 126502, "peak_anon_bytes": 1683382272}
+{"digest": "main", "set": "heavy", "lines_and_hash": "126502 1f914ebe1208b9e88b6461f1fba48fff"}
+{"bin": "final", "set": "heavy", "round": 1, "rc": 0, "import_s": 13.39, "cpu_s": 135.8, "spans": 126502, "in_store": 126502, "peak_anon_bytes": 1470406656}
+{"digest": "final", "set": "heavy", "lines_and_hash": "126502 1f914ebe1208b9e88b6461f1fba48fff"}
+{"bin": "final", "set": "heavy", "round": 2, "rc": 0, "import_s": 13.26, "cpu_s": 135.9, "spans": 126502, "in_store": 126502, "peak_anon_bytes": 1473257472}
+{"bin": "main", "set": "heavy", "round": 2, "rc": 0, "import_s": 19.84, "cpu_s": 221.0, "spans": 126502, "in_store": 126502, "peak_anon_bytes": 1690570752}
+{"bin": "main", "set": "heavy", "round": 3, "rc": 0, "import_s": 19.96, "cpu_s": 220.6, "spans": 126502, "in_store": 126502, "peak_anon_bytes": 1695600640}
+{"bin": "final", "set": "heavy", "round": 3, "rc": 0, "import_s": 13.38, "cpu_s": 136.9, "spans": 126502, "in_store": 126502, "peak_anon_bytes": 1435688960}
+{"digest": "the file", "set": "real-swe-smith-full-history", "lines_and_hash": "341370 9105b4637b217ada1f572f0068a61824"}
+{"bin": "main", "set": "real-swe-smith-full-history", "round": 1, "rc": 0, "import_s": 53.12, "cpu_s": 362.2, "spans": 341370, "in_store": 341370, "peak_anon_bytes": 1644625920}
+{"digest": "main", "set": "real-swe-smith-full-history", "lines_and_hash": "341370 d0bbdc08da4da6b9156a1f6908c7e61e"}
+{"bin": "final", "set": "real-swe-smith-full-history", "round": 1, "rc": 0, "import_s": 38.7, "cpu_s": 217.9, "spans": 341370, "in_store": 341370, "peak_anon_bytes": 1459290112}
+{"digest": "final", "set": "real-swe-smith-full-history", "lines_and_hash": "341370 d0bbdc08da4da6b9156a1f6908c7e61e"}
+{"bin": "final", "set": "real-swe-smith-full-history", "round": 2, "rc": 0, "import_s": 38.47, "cpu_s": 218.1, "spans": 341370, "in_store": 341370, "peak_anon_bytes": 1469911040}
+{"bin": "main", "set": "real-swe-smith-full-history", "round": 2, "rc": 0, "import_s": 50.13, "cpu_s": 363.8, "spans": 341370, "in_store": 341370, "peak_anon_bytes": 1614962688}
+{"bin": "main", "set": "real-swe-smith-full-history", "round": 3, "rc": 0, "import_s": 53.15, "cpu_s": 359.4, "spans": 341370, "in_store": 341370, "peak_anon_bytes": 1630003200}
+{"bin": "final", "set": "real-swe-smith-full-history", "round": 3, "rc": 0, "import_s": 30.53, "cpu_s": 211.4, "spans": 341370, "in_store": 341370, "peak_anon_bytes": 1383677952}

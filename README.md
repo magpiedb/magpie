@@ -117,4 +117,4 @@ All of them: [docs/guide/limits.md](docs/guide/limits.md).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). The folder `crates/tantivy` is our copy of [Tantivy](https://github.com/quickwit-oss/tantivy), with a few changes, under its own license: [MIT](crates/tantivy/LICENSE).

@@ -10128,3 +10128,146 @@ The third change shows where every piece is one that another span needs (`crates
 **Tests.** `tests/trace_memory.rs` counts the bytes on seven traces: at most 1.2 times the peak of pieces off (now 1.09 at most, before up to 2.08), and at most 1.3 times all the bytes asked for (now 1.22, before 1.58). `tests/owners.rs`: the pieces kept are exactly those that other documents need, after merges in both orders, with one number in two hours; the length of each text is its capacity; nine damaged traces give the error of before; the answers during a purge. The new tests failed on the code before, but the last two, which hold what must not change. Nine planted bugs, all caught (`planted.jsonl`).
 
 **Limits.** Synthetic text. The memory of the process (what the system counts) was not measured here; only what the program asks for. The traces with every text in two spans are in the table at 25,000 spans, because larger ones have no pointer at all: the writer's table of one hour holds 65,536 pieces, and this trace writes one span in four again. With 32,000 spans 64,114 pieces were needed, with 33,000 none. That is how the writer was before; this change is in the read only.
+
+---
+
+
+## F-T-1. Loads of agent runs take 25% to 43% less time without a write log, 12% to 25% with one (ANU-140): a step that repeats the chat until then is read once, merges copy packed positions, and the words wait for the memory together
+
+**Status: MEASURED, timed, every answer right (60 loads in 5 rounds and 48 in 3 rounds, Q1 to Q8 after each load and again after its merges: 0 wrong answers, 0 failed steps; `real-swe-smith-full-history` has no list of right answers, so its queries were not asked).** Date: 2026-12-13. Machine: one m7gd.4xlarge in us-east-1 (16 vCPU Graviton3, 64 GiB, local NVMe, the type of F105 and F155), nothing else running, each timed step after 5 s with the CPUs at most 2% busy. Settings of F105: zstd 9 in blocks of 1 MiB, one calling thread, no write log, the clock from open through close. The two builds ran in turn, in the other order in every second round. Main is `151a9203` (the groups of F155 with the fix of F157); in the table with the write log both builds are on `ee5f987e` (the fix of F158), the code that is to be merged. Raw files, scripts and how to run them: `results/anu140-less-work/` (`README.md` there).
+
+**What changed.** Three changes inside our own copy of Tantivy (D-T-1 to D-T-6, `crates/tantivy/CHANGES-FROM-TANTIVY.md`). Nothing to set. The files of the index have the same bytes as before for the same segment.
+
+### The load
+
+Seconds: the median (the fastest to the slowest; the number of loads).
+
+| data set | main, s | new, s | | CPU seconds | the merges after it, s | own memory, MiB | texts that began with an earlier one; their text that was not read again | disk after the merges |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `heavy` (long agent runs, made) | 17.8 (17.6 to 18.1) | **10.1 (10.0 to 10.3)** | **-43%** | 203, 119 | 26, 18 | 1,406, 1,107 | 67,414; 2,795 MB | 0.00% |
+| `real-lmcache` (real agent runs, each call with its whole message list as recorded) | 7.2 (7.2 to 7.2) | **4.2 (4.1 to 4.3)** | **-41%** | 54, 20 | 9, 7 | 1,099, 508 | 31,373; 2,289 MB | 0.00% |
+| `real-swe-smith-full-history` (the runs of `real-swe-smith`, each call with all messages before it) | 33.0 (32.9 to 33.1) | **24.8 (24.6 to 25.4)** | **-25%** | 285, 131 | 14, 10 | 1,251, 689 | 210,506; 10,748 MB | 0.00% |
+| `real-wildchat` (real chats) | 8.5 (8.4 to 8.6) | **7.9 (7.9 to 8.0)** | **-7%** | 59, 54 | 6, 6 | 1,678, 1,628 | 141,705; 153 MB | +0.20% |
+| `small` (short spans, made) | 10.8 (10.8 to 11.0) | **10.3 (10.2 to 10.6)** | **-5%** | 59, 49 | 6, 5 | 1,611, 1,543 | 357,545; 374 MB | 0.00% |
+| `real-swe-smith` (real agent runs, each call with its new messages only) | 6.0 (5.9 to 6.1) | **5.8 (5.7 to 5.9)** | **-4%** | 38, 37 | 4, 4 | 941, 974 | 76,269; 101 MB | 0.00% |
+
+- **Agent runs that repeat the chat load in 0.57 to 0.75 of the time**, with 0.37 to 0.59 of the CPU time. The slowest new load is faster than the fastest load of main on five of the six sets; on `real-swe-smith` the two meet (5.875 and 5.871 s).
+- **The full history is bound by the caller now.** The bench reads 12.6 GB of JSON with one thread, and that thread alone took about 22 s of a load of 25 s in the profile of the first version. An import reads on several threads (next table). A program that already has its spans in memory was not measured.
+- **Where little repeats, nothing is slower**: 4% to 7% less time, from the third change.
+- **Less memory while it loads** on the sets that repeat: a word that is not stored again takes no memory.
+- The load and the merges together: `heavy` 28.5 s in place of 44.1, `real-lmcache` 11.3 in place of 16.3, the full history 35.1 in place of 47.3.
+- The disk is the same within 0.01% on five sets, and +0.20% on `real-wildchat`, where the segments end at other places (below).
+
+### The same sets with an import
+
+`magpie-server import` of the export of a store into an empty store: whole runs, 3 rounds, the two builds in turn (`import.jsonl`). The export of each new store has the same lines with both builds (the count and the sum of the hashes of the lines).
+
+| data set | spans | main, s | new, s | | CPU seconds | own memory, MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| `heavy` | 126,502 | 20.0 (19.8 to 20.3) | **13.4 (13.3 to 13.4)** | **-33%** | 221, 136 | 1,612, 1,402 |
+| `real-lmcache` | 48,034 | 7.2 (7.1 to 7.2) | **4.2 (4.2 to 4.3)** | **-41%** | 68, 35 | 1,309, 950 |
+| `real-swe-smith-full-history` | 341,370 | 53.1 (50.1 to 53.2) | **38.5 (30.5 to 38.7)** | **-28%** | 362, 218 | 1,554, 1,392 |
+
+One new import of the full history took 30.5 s and the other two 38.5 and 38.7, with the same CPU time. The cause was not looked into.
+
+### With the write log on the disk (the default of the library)
+
+The same loads with `Durability::Disk`: each write is in the log on the disk before the call returns. 3 rounds, the two builds in turn, both on `ee5f987e` (`write-log.jsonl`). Every answer is right.
+
+| data set | main, s | new, s | | CPU seconds | own memory, MiB |
+|---|---:|---:|---:|---:|---:|
+| `heavy` | 18.4 (18.3 to 20.8) | **13.8 (13.5 to 14.2)** | **-25%** | 205, 124 | 1,302, 1,058 |
+| `real-lmcache` | 9.4 (9.3 to 9.4) | **7.8 (7.7 to 8.0)** | **-17%** | 57, 24 | 887, 384 |
+| `real-swe-smith-full-history` | 48.7 (48.4 to 53.6) | **42.8 (42.3 to 43.4)** | **-12%** | 303, 145 | 1,021, 626 |
+| `real-wildchat` | 11.1 (10.1 to 11.1) | 10.3 (9.4 to 10.3) | -7% | 64, 58 | 1,448, 1,481 |
+| `small` | 13.0 (11.8 to 13.0) | 12.7 (11.6 to 12.9) | -2% | 64, 53 | 1,515, 1,420 |
+| `real-swe-smith` | 8.0 (7.5 to 8.2) | 7.9 (7.4 to 8.0) | -1% | 41, 39 | 738, 807 |
+
+- **The CPU time falls as much as without the log, the seconds fall less.** The log takes every text in full, one write after the other. With the new code the full history took about 18 s more with the log than without it (main: 16), and `real-lmcache` 3.5 s more (main: 2.2; the loads without the log are those of the first table). So the log and the one thread that calls look like the limit now, not the index. The thread of the log was not profiled.
+- An import and the runs of F105 have no write log by default; a program that uses the library has one until it asks for `Durability::None`.
+- The disk after the merges is the same within 0.01% on five sets and +0.20% on `real-wildchat`, as above.
+- Without the log on the same two builds (3 rounds): `heavy` 20.2 to 10.8 s (-46%), `real-wildchat` 9.3 to 8.6 s (-8%). In most rounds of this session both builds took about 10% more time and CPU than in the first one. The cause was not looked into; each pair ran back to back.
+
+### What each change gives
+
+One change after the other, 3 rounds, medians (`steps.jsonl`):
+
+| | `heavy`: load, s (CPU s) | the merges, s | `real-lmcache`: load, s (CPU s) | the merges, s | `small`: load, s (CPU s) | the merges, s |
+|---|---:|---:|---:|---:|---:|---:|
+| main | 17.9 (203) | 26 to 30 | 7.2 (54) | 9 | 10.8 (59) | 6 |
+| + a merge copies packed positions (D-T-2) | 17.9 (203) | **19 to 22** | 7.1 (54) | **7** | 10.7 (59) | **5** |
+| + a text that repeats is read once (D-T-3) | **12.9** (152) | 19 to 22 | **4.3** (21) | 7 | 10.8 (57) | 5 |
+| + the words go into the table 32 at a time (D-T-6) | **10.4** (120) | 19 | 4.2 (20) | 7 | **10.3** (49) | 5 |
+
+- The merges of a load run after it, so the first change is not in the seconds of a load. It takes 16% to 27% off them. (Their seconds come in steps of one or more, 19.3, 22.3, 26.3, so a small difference is not seen.)
+- The second change is the large one for agent runs. It costs nothing that can be seen where little repeats (`small`: the same seconds, 2 CPU seconds less).
+- The third one helps every text: 14% of the CPU time of `small`, 21% of `heavy`.
+
+### The queries
+
+Nothing of a query changed, and the files are the same for the same segment. Checked all the same: Q1 to Q8, 8 runs each, after each load and again after its merges.
+
+- Over the 80 medians of the first 60 loads (5 sets, 8 queries, after the load and after the merges) the change is +0.5% in the middle, between -7.1% and +3.5% for 78 of them. A change of half a percent in most columns looks like the new place of the code in the program (the package of Tantivy has another name); not looked into.
+- **The two others are `real-wildchat` after its merges: Q3 0.0345 to 0.0404 ms (+17%) and Q8 0.0069 to 0.0072 ms (+5%)**, in every round. The cause is the shape of the store, not the reading: a group of real chats fills the memory of its segment, so it ends in two, and where that happens moves a little when words are not stored twice. The new load leaves 27 segments in place of 30 (and is 7% faster in Q3 and Q8 until the merges), and the merges then stop at 6 in place of 4, because the rest is too small to be worth one more. The later runs say the same (Q3 +16% with the log, +19% without). Both stay at their place of F105 (Q3 third, at 0.0493 ms there; Q8 first, the next one at 0.0110).
+
+### Live writes
+
+3 rounds, the two builds in turn, medians (the lowest to the highest).
+
+A server (`server-live.jsonl`; OTLP/JSON, 20 spans in a request, 8 senders, the write log on the disk). First 160 requests a second for 60 s with queries beside them, then as fast as it answers for 30 s:
+
+| | main | new |
+|---|---:|---:|
+| CPU seconds of the 60 s at the fixed rate | 34.4 (34.4 to 36.0) | **31.0 (31.0 to 31.2)** |
+| a write, p50 and p99, ms | 0.73, 0.98 | 0.72, 0.97 |
+| a text search beside the writes, p50 and p99, ms | 0.91, 1.32 | 0.92, 1.31 |
+| at full speed, spans a second | 23,464 (23,031 to 23,548) | **26,961 (26,477 to 27,105)** |
+| at full speed, a write, p50 and p99, ms | 1.19, 6.27 | 1.38, 4.81 |
+| the slowest write at full speed, ms | 1,093 (913 to 1,157) | 1,149 (1,050 to 1,176) |
+| the most memory of the process, MiB | 712 | 746 |
+
+The library with small commits (`lib-live.jsonl`; `magpie-bench live`: each span written twice, a commit every 2,000 writes, no write log):
+
+| | main, s | new, s | CPU seconds |
+|---|---:|---:|---:|
+| `heavy` | 232 (230 to 243) | **221 (220 to 222)** | 670, 588 |
+| `small` | 130 (125 to 135) | 120 (114 to 143) | 526, 537 |
+
+- Live writes cost 10% less CPU in a server, and it takes 15% more at full speed. The gain of `heavy` in the library is 5%: a step finds the one before it only in the same segment, and with a commit every 2,000 writes the segments are small.
+- **`small` with small commits: no difference that can be claimed.** The rounds overlap, and the CPU time is the same within its spread (501 to 569 s).
+- The median write at full speed takes longer (1.19 to 1.38 ms) while the server takes 15% more of them. The slowest write, a little over one second, is the same wait as before; not looked into here.
+
+### Where the time of a load goes now
+
+`perf` of one load of each build, percent of its CPU time (`profile/`):
+
+| | `heavy` | `real-lmcache` | `small` | `real-wildchat` |
+|---|---:|---:|---:|---:|
+| the words into the lists in memory (`postings_writer`, the table of the terms), main | 47.6 | 33.6 | 27.4 | 19.1 |
+| the same, new | 14.6 | 5.6 | 10.9 | 10.9 |
+| the scan of the words (the tokenizer, lower case, accents), main | 9.6 | 27.4 | 5.9 | 17.2 |
+| the same, new | 7.1 | 4.0 | 4.7 | 16.6 |
+| the lists of the repeated texts (`TreeWriter`), new | 4.2 | 5.6 | 2.6 | 1.5 |
+| the compression of the stored texts (the `docstore` threads), main | 17.7 | 13.1 | 19.7 | 22.1 |
+| the same, new | 34.1 | 36.7 | 24.6 | 24.7 |
+
+- The percents of the new build are parts of a smaller whole (`heavy`: 119 CPU seconds, not 203).
+- **The compression of the stored texts is the largest part now**, with zstd 9. A text that repeats is still stored in full and compressed again.
+- The scan of the words is 4% to 7% where the text is plain ASCII. So a faster scan for ASCII was not built (D-T-7). In `real-wildchat` another 9% are three functions for letters that are not ASCII (two lookups in the Unicode tables and the lower case). That is open.
+- A function under 0.35% is not in the files, so each sum is a little low.
+
+### The room for the kept texts
+
+A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries.jsonl`, `u1-` and `u2-`): with 1/2 to 1/64 the loads of `heavy`, `real-lmcache` and the full history take the same time (within 3%) and find the same texts (1/64 finds 1% to 3% fewer). More room costs where little repeats: `real-wildchat` ends with 32 segments and +1.4% of disk after the load at 1/4, 27 segments and -0.2% at 1/16; `small` with 42 segments in place of 22 at 1/2.
+
+### What was tested
+
+- **The same bytes.** `crates/core/tests/repeats.rs`: 400 random sets of chats with the tokenizer of the store (cuts in the middle of a word, escapes, composed and decomposed letters, emoji, right to left, words over the length limit, empty texts, the same text twice, three fields at once): the files of the segment are those of a segment that read every text in full. `crates/tantivy/tests/magpie_changes.rs`: the same against the PUBLISHED Tantivy 0.27.0, and 68 merges with seams at every place of a block.
+- **The same answers.** A store with deletes, private words that are masked, a purge, a reopen, and 600 phrases over the ends of the steps (`a_store_gives_the_same_answers`). The model test makes chats in 15% of its inputs now.
+- **With 0.1.0, in both directions** (`two-versions.json`): the published Python package and this code write a store in turns (four orders), delete, purge and answer 543 questions; every answer is the same from each store and each reader.
+- **The crash test** with chats and with the usual texts: 12 runs of 40 kills, 3 settings of the write log, no failure (`crash/`).
+- **The memory**: `tests/load_memory.rs` has two kinds more. Chats where every step holds the one before: a peak of 592 MB of 1,536. Chats of one word, where a segment takes as many words over as it may: 178 MB.
+- **25 planted bugs**, each found by the test of its rule (`plant/plant.jsonl`).
+- The tests of Tantivy on our copy: 1,408 pass, 0 fail (1,346 unit tests, 5 of them ours; our 4 of `magpie_changes.rs`; 53 examples in the docs; 5 with the fail points). Not run: 8 unit tests and 2 examples that Tantivy itself marks as ignored, and the tests of the features `quickwit` and `jitexpr`, which we do not build. Two of the unit tests look for a panic of a debug check, so they need a build without `--release` (`crates/tantivy/upstream.sh test` does that).
+
+**Limits.** One machine type (Graviton3); no timed run on a laptop or on x64. The tables without a write log, the steps, the live writes, the imports and the profiles are of this code on `151a9203`, before the rebase on `ee5f987e`, which changes only when a load with a write log commits; the suites ran again after the rebase. `Durability::Os` was not timed. The gain depends on how much the texts have in common from their START: everything after the first difference is read in full, and a text whose first 256 bytes are new is read in full. An earlier text is found only in the same segment, and only while it has a place in the kept texts. Only the tokenizer of the store gives the promise of D-T-4.
