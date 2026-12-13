@@ -13,7 +13,7 @@ Start a server first ([quick-start.md](quick-start.md)).
 
 These are the standard OTLP ports. Change them with `--http-addr` and `--grpc-addr`.
 
-Magpie stores traces only. Metrics and logs sent to the same address (`/v1/metrics`, `/v1/logs`, or gRPC) get `200` and are not stored: see "What the server answers".
+Magpie stores traces. From the next release, it also keeps [GenAI events in logs](https://docs.magpiedb.com/guides/genai-events). See "What the server answers".
 
 ## Point your app at Magpie
 
@@ -146,7 +146,7 @@ Some rules to know:
 - **A text cut inside an emoji is kept.** The half character is stored as U+FFFD (`�`), as the protobuf exporters send it, and `partialSuccess` says how many there were. `"NaN"` and `"Infinity"` in a JSON `doubleValue` are kept as those values. The rules per value: [`crates/server/README.md`, "Send traces to it"](../../crates/server/README.md#send-traces-to-it).
 - **Every stored span has `magpie.mapping`** (3 in 0.1.0, 4 in the next release) in its attributes: the version of the mapping. The GenAI conventions are still in development. When they change, the mapping gets a new version. Spans that are stored keep the old one.
 
-**Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP: OpenTelemetry has no standard name for them.
+**Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. OpenTelemetry has no standard name for `tags`. From the next release, Magpie reads `langfuse.trace.tags`.
 
 ## What the server answers
 
@@ -160,7 +160,7 @@ Some rules to know:
 | `429` (gRPC `UNAVAILABLE`) | too many writes at once | yes |
 | `503` (gRPC `UNAVAILABLE`) | the store cannot write now (for example, the disk is full) | yes |
 
-**Metrics and logs** (`POST /v1/metrics`, `POST /v1/logs` and their gRPC services) get `200` (gRPC `OK`) with `partialSuccess`: every data point or log record is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` and `OTEL_LOGS_EXPORTER=none` in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`). Keys, tenants, the body limit and `429` hold as for traces.
+**Metrics and ordinary logs** (`POST /v1/metrics`, `POST /v1/logs` and their gRPC services) get `200` (gRPC `OK`) with `partialSuccess`: every data point or ordinary log record is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` and `OTEL_LOGS_EXPORTER=none` in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`). Keys, tenants, the body limit and `429` hold as for traces.
 
 The largest request is 64 MiB by default (`--max-body-bytes 67108864`, the default that the OTLP spec recommends). That takes an SDK's full batch with the default settings: 512 spans of 50 KB each, about 26 MB, over HTTP and gRPC (`crates/server/tests/sdk_batch.rs`). For larger batches, raise `--max-body-bytes`, or send fewer spans per export (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`). A `413` is not sent again: the batch is lost.
 

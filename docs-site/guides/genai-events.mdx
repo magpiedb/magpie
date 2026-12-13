@@ -20,7 +20,7 @@ export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only
 Older versions need the first variable. On new ones it does no harm.
 
 <Warning>
-`opentelemetry-instrumentation-openai-v2` 2.4b0 (the newest on 2026-12-10) does not start with `opentelemetry-util-genai` 1.2b0 or 1.3b0, which `pip` installs by default: `ModuleNotFoundError: No module named 'opentelemetry.util.genai.instruments'`. Pin `opentelemetry-util-genai==1.1b0`.
+`opentelemetry-instrumentation-openai-v2` 2.4b0 (the newest on 2026-12-10) does not start with `opentelemetry-util-genai` 1.2b0 or 1.3b0, which `pip` installs by default: `ModuleNotFoundError: No module named 'opentelemetry.util.genai.instruments'`. Pin `opentelemetry-util-genai==1.1b0`. Install `httpx` too. The instrumentation imports it even if your OpenAI SDK uses `httpx2`.
 </Warning>
 
 The model-call span then has `gen_ai.input.messages`, `gen_ai.output.messages` and `gen_ai.system_instructions`. Magpie reads them into `input` and `output` of that span. You need only a trace exporter.
@@ -44,7 +44,7 @@ Keep your settings and add a log exporter to the same address. `magpie-server` k
 
 ```sh
 pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http \
-  opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
+  opentelemetry-instrumentation-openai-v2==2.4b0 opentelemetry-util-genai==1.1b0 httpx
 ```
 
 ```python app.py

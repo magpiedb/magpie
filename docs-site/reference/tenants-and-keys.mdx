@@ -39,7 +39,7 @@ In 0.1.0 an open store holds 13 threads and one more for each CPU up to 8: 21 wi
 
 ## API keys
 
-`--auth keys --keys-file keys.jsonl`. Every request needs a key, except `GET /healthz` and the files of the viewer (`/`, `/ui/...`), which hold no data.
+`--auth keys --keys-file keys.jsonl`. Every request needs a key, except `GET /healthz` and the files of the viewer (`/`, `/ui/...`), which hold no data. From the next release, the [MCP browser login](/guides/mcp#log-in-from-the-browser) also has public routes.
 
 ```sh
 magpie-server keygen --tenant acme --rights read,write >> keys.jsonl

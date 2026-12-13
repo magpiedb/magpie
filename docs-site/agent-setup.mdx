@@ -213,7 +213,7 @@ The `grpc` line works only when the SDK makes its exporter from these variables 
 
 Set them in the shell that runs the app, or where the project keeps its settings (ask the user which). Magpie reads the GenAI attribute names of OpenTelemetry (`gen_ai.*`), so the spans of the model calls must have them.
 
-Magpie stores traces only. If the app also sends metrics or logs, the server answers them with `200` and stores nothing. That is not an error: do not report it as one.
+Magpie rejects metrics and ordinary logs with `200` and `partialSuccess`. From the next release, it keeps [GenAI log events](/guides/genai-events).
 
 ### Vercel AI SDK
 
@@ -319,7 +319,7 @@ opentelemetry-instrument python app.py
 
 - Put the start file of the app in place of `app.py`, and a name for the app in place of `my-app`.
 - The last spans are sent when the app exits normally. A killed process loses them.
-- `OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`: Magpie stores traces only.
+- `OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`: this setup sends only traces.
 
 ### Anthropic SDK (Python)
 

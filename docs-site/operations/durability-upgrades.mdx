@@ -17,7 +17,7 @@ magpie-server --dir traces --durability disk
 |---|---|---|
 | `disk` (default) | a crash of the machine: the write is in the write log on disk before the answer | live traffic |
 | `os` | a crash of the server process, not of the machine | faster writes, if a machine crash may lose the last moment |
-| `none` | nothing after the last commit (about every 0.5 s) | imports and loads that you can run again |
+| `none` | nothing after the last commit | imports and loads that you can run again |
 
 A restart replays the write log. The crash tests (`kill -9` in the middle of writes, with checked answers) are in [`docs/FINDINGS.md` F17](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md). A live demo: [`docs/DEMO.md`](https://github.com/magpiedb/magpie/blob/main/docs/DEMO.md), step 7.
 

@@ -1,11 +1,11 @@
 ---
 title: "Query traces from an AI agent (MCP)"
 sidebarTitle: "MCP for agents"
-description: "Connect Claude Code, Cursor, Codex or VS Code to magpie-server over MCP, with a key or a login from the browser. The agent gets read-only tools: find traces, search spans, read a trace or a span, sessions and sums (the next release adds any query and three ready-made prompts)."
+description: "Connect Claude Code, Cursor, Codex or VS Code to magpie-server over MCP, with a key or a login from the browser. The agent gets read-only tools: find traces, search spans, read a trace or a span, sessions and sums (the next release adds run comparisons, any read query and three prompts)."
 icon: "plug"
 ---
 
-`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with six read-only tools (the next release adds a seventh, `query`, and three prompts). It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
+`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with six read-only tools (the next release adds `query`, `diff_traces`, `why_traces` and three prompts). It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
 
 ## Connect your agent
 

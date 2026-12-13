@@ -18,10 +18,15 @@ Install it on macOS or Linux, and start it:
 
 ```sh
 curl -fsSL https://magpiedb.com/install.sh | sh
+```
+
+If the installer prints an `export PATH` line, run it in this terminal. Then start the server:
+
+```sh
 magpie-server --dir traces
 ```
 
-Then follow the [quick start](/quickstart): it sends a sample run, finds it in the browser, and connects your own app. To keep traces inside your app with no server, use [the library](/library-quickstart).
+Leave the server running. In a second terminal, [send a sample run](/quickstart#send-a-sample-run), then find it in the browser. To keep traces inside your app with no server, use [the library](/library-quickstart).
 
 ## What it does
 
