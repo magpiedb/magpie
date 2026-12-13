@@ -201,6 +201,30 @@ fn the_loads_are_a_small_part_of_the_work() {
     same("a small cache", &with, &without);
 }
 
+/// A store that has no piece yet, and more open traces than it remembers: every trace is forgotten before its second step.
+/// The first text that repeats loads its trace, also when no trace ever had a piece. (Before, a store with no piece made no
+/// load, and with no load it never got its first piece: nothing was shared for as long as the traffic was like this. The
+/// same for a store that was made with the option off.)
+#[test]
+fn a_store_with_no_piece_yet_shares_too() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (a, b) = (Dir::new("first-piece"), Dir::new("first-piece-off"));
+    let (with, without) = (open(&a.0, Options { trace_cache_spans: 50, ..manual(true) }, 0), open(&b.0, manual(false), 0));
+    let mut agents = Agents::new(200);
+    for k in 0..5 {
+        for part in agents.step(k).chunks(25) {
+            for st in [&with, &without] {
+                st.write(part.to_vec()).unwrap();
+                st.commit().unwrap();
+            }
+        }
+    }
+    let p = testing::piece_counts(&with);
+    eprintln!("200 agents, all forgotten: {} loads, {} pointers", p[LOADED], p[POINTERS]);
+    assert!(p[LOADED] > 20 && p[POINTERS] > 5, "{p:?}");
+    same("the first piece", &with, &without);
+}
+
 /// A trace gets its tables back in the MIDDLE of a commit, at the first text that repeats (D-C-3). What the commit did to
 /// the trace before that counts: a span that was replaced owns nothing any more, and an hour that is written again whole
 /// shares nothing. (A pointer to a piece of a replaced span would have no owner: its text could not be read.)

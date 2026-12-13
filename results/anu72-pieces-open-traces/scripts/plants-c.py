@@ -29,8 +29,10 @@ P = [
 ('a-load-with-no-debt', C+'load.rs', 'self.bytes = self.bytes.saturating_sub_unsigned(cost.saturating_sub(cut));', 'self.bytes = (self.bytes - cost.saturating_sub(cut) as i64).max(0);', L),
 ('the-purse-has-no-top', C+'load.rs', 'saturating_add_unsigned(text / SHARE).min(FULL)', 'saturating_add_unsigned(text / SHARE)', L),
 ('a-load-for-a-short-text', C+'store.rs', 'p.tables.is_none() && cut_text > 0 && !p.tried', 'p.tables.is_none() && !p.tried', O),
+('no-load-without-a-first-piece', C+'store.rs', '&& !p.stale && on && !self.replaying', '&& !p.stale && on && self.next_piece > 0 && !self.replaying', O),
 ('a-refused-load-again-and-again', C+'store.rs', '        p.tried = true;\n', '', O),
-('a-dirty-hour-shares-after-a-load', C+'store.rs', '                p.dirty.keys().for_each(|hour| tables.make_plain(*hour));\n', '', O),
+# (Not here: the load that makes a dirty hour PLAIN. Without that line nothing changes: a text for a dirty hour is not
+# planned, and the rebuild of the commit makes the hour PLAIN.)
 ('a-replaced-span-owns-after-a-load', C+'store.rs', 'if !parts.iter().all(|&(first, count)| tables.lose(hour, first, count)) {', 'if false && !parts.iter().all(|&(first, count)| tables.lose(hour, first, count)) {', O),
 # the old versions in traces/ (D-C-4)
 ('old-versions-wait', C+'merge.rs', 'found.extend(old_versions(&order, cap, &found));', '', M),

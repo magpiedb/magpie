@@ -2596,7 +2596,9 @@ impl Writer {
                         // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
                         // marked by `repair`, loads from the last commit: then it shares. Not in a replay. Only for a
                         // text that repeats (a cut one), once in a commit, and when the purse can pay for it (D-C-3).
-                        p.tables.is_none() && cut_text > 0 && !p.tried && !p.new && !p.reset && !p.stale && on && self.next_piece > 0 && !self.replaying && self.purse.pays(cut_text)
+                        // Also in a store with no piece yet: a trace of which no text was cut has an empty table,
+                        // and without it the store would never get its first piece.
+                        p.tables.is_none() && cut_text > 0 && !p.tried && !p.new && !p.reset && !p.stale && on && !self.replaying && self.purse.pays(cut_text)
                     };
                     if load {
                         self.load(&trace_id, cut_text, place);
