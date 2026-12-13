@@ -297,3 +297,34 @@ fn a_busy_port_does_not_stop_the_demo() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot listen"));
     drop(taken);
 }
+
+/// A demo that is refused changes nothing (F-RC-1). `--retention` drops old spans when a store opens for writing: the
+/// refusal of a store with real traces came after that, and the old traces were gone. And a port that the demo cannot
+/// have is refused before the samples are written.
+#[test]
+fn a_refused_demo_drops_nothing_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("real");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    {
+        let store = magpiedb::Store::open(&d, magpiedb::Options::default()).unwrap();
+        store.write([("old", now - 30 * 3_600_000), ("new", now)].map(|(t, at)| magpiedb::Span::new(t, "r", "agent_run", at))).unwrap();
+        store.close().unwrap();
+    }
+    let free = ["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"];
+    let out = server().args(["demo", "--dir", d.to_str().unwrap(), "--retention", "1h"]).args(free).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("2 spans that are not a demo sample"), "the old span counts too: {err}");
+    let store = magpiedb::Store::open(&d, magpiedb::Options { read_only: true, ..Default::default() }).unwrap();
+    assert_eq!(store.count(&magpiedb::Filter::default()).unwrap(), 2, "the refused demo dropped a real trace: {err}");
+
+    // The demo takes free ports for its two ports, not for --metrics-addr.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().to_string();
+    let fresh = dir.path().join("fresh");
+    let out = server().args(["demo", "--dir", fresh.to_str().unwrap(), "--metrics-addr", &busy]).args(free).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.code() == Some(1) && err.contains("--metrics-addr"), "{err}");
+    assert!(!fresh.exists(), "a refused demo made its store");
+}

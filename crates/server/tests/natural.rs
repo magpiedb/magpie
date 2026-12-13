@@ -23,10 +23,13 @@ struct Sample {
 impl Sample {
     fn new(tag: &str) -> Sample {
         let file: Value = serde_json::from_str(include_str!("../../../testdata/query-examples.json")).unwrap();
+        Sample::of(tag, serde_json::from_value(file["spans"].clone()).unwrap())
+    }
+
+    fn of(tag: &str, spans: Vec<Span>) -> Sample {
         let dir = std::env::temp_dir().join(format!("magpie-server-natural-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = Arc::new(Store::open(&dir, Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap());
-        let spans: Vec<Span> = serde_json::from_value(file["spans"].clone()).unwrap();
         store.write(spans).unwrap();
         store.commit().unwrap();
         Sample { app: Server::new(store.clone(), 1 << 20).http(), store, dir }
@@ -139,10 +142,13 @@ async fn get_v1_traces_says_what_to_send() {
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(headers["allow"], "POST");
     let e = v["error"].as_str().unwrap();
-    assert!(e.contains("POST /v1/traces/find") && e.contains("curl -X POST") && e.contains("\"q\""), "{e}");
+    assert!(e.contains("POST /v1/traces/find") && e.contains("content-type: application/json") && e.contains("\"q\""), "{e}");
+    // The server does not know the address that the client asked (another port, TLS, a proxy): it names the route, never
+    // a fixed address (F-RC-1: a server on another port sent people to 127.0.0.1:4318).
+    assert!(!e.contains("http://") && !e.contains("127.0.0.1") && !e.contains("4318"), "{e}");
     // The example in the message works.
-    let example = e.split("-d '").nth(1).unwrap().split('\'').next().unwrap();
-    let from_now = s.ok("/v1/traces/find", example).await;
+    let example = e.split("the body ").nth(1).unwrap().split("}").next().unwrap().to_string() + "}";
+    let from_now = s.ok("/v1/traces/find", &example).await;
     assert_eq!(from_now["count"], 0, "the sample is from 1970, older than 24h");
     s.close();
 }
@@ -164,8 +170,20 @@ async fn answers_have_iso_times_and_dollars_next_to_the_raw_numbers() {
     }
     let one = s.call("GET", "/v1/traces/t1/spans/m1", None).await.2;
     assert_eq!((&one["startedAtIso"], &one["cost"]), (&json!("1970-01-01T00:00:01.100Z"), &json!(0.0015)));
+    // The same names as in the lists, so one reader of a cost works on every answer (the README names both routes).
+    let m1 = trace["spans"].as_array().unwrap().iter().find(|sp| sp["spanId"] == "m1").unwrap();
+    for sp in [&one, m1] {
+        for (raw, usd) in [("cost", "costUsd"), ("inputCost", "inputCostUsd"), ("outputCost", "outputCostUsd")] {
+            assert_eq!(sp.get(raw).filter(|c| !c.is_null()), sp.get(usd), "{usd} of {sp}");
+        }
+        assert_eq!(sp["costUsd"], json!(0.0015), "{sp}");
+    }
+    let root = trace["spans"].as_array().unwrap().iter().find(|sp| sp["spanId"] != "m1" && sp["cost"].as_f64().unwrap_or(0.0) == 0.0).expect("a span with no cost");
+    assert!(root.get("costUsd").is_none(), "no cost, no costUsd: {root}");
     let list = s.call("GET", "/v1/traces/t1/spans", None).await.2;
     assert!(list["spans"][0]["startedAtIso"].is_string(), "{list}");
+    let m1 = list["spans"].as_array().unwrap().iter().find(|sp| sp["spanId"] == "m1").unwrap();
+    assert_eq!((&m1["cost"], &m1["costUsd"]), (&json!(0.0015), &json!(0.0015)), "{list}");
     let search = s.ok("/v1/search", r#"{"filter": {"traceId": "t1"}}"#).await;
     assert!(search["spans"][0]["startedAtIso"].is_string(), "{search}");
     let sessions = s.ok("/v1/sessions/find", "{}").await;
@@ -196,4 +214,220 @@ async fn the_short_forms_keep_the_word_limit() {
     let ok = vec!["w"; 10_000].join(" ");
     s.ok("/v1/count", &format!(r#"{{"q": "{ok}"}}"#)).await;
     s.close();
+}
+
+/// A `null` is a missing field (README "Query API"), also where a condition at the top of a body meets the same
+/// condition in `filter` (F-RC-1): `{"userId": "alice", "filter": {"userId": null}}` gave the sessions of every user.
+/// And two values that are not the same: both must hold, on every route.
+#[tokio::test]
+async fn a_null_never_widens_a_query() {
+    let span = |trace: &str, user: &str, session: &str, at: i64| {
+        let mut s = Span::new(trace, "r", "agent_run", at);
+        (s.user_id, s.session_id, s.input) = (Some(user.into()), Some(session.into()), format!("{user} asks"));
+        s
+    };
+    let s = Sample::of("null", vec![span("t1", "alice", "s1", 1_000), span("t2", "bob", "s2", 2_000), span("t3", "alice", "s3", 3_000)]);
+    let count = |v: &Value| v["count"].as_u64().unwrap();
+    // (route, body with a top-level condition) -> how many. The strict body of each is the first of its group.
+    for (want, bodies) in [
+        (2, &[
+            r#"{"filter": {"userId": "alice"}}"#,
+            r#"{"userId": "alice"}"#,
+            r#"{"userId": "alice", "filter": null}"#,
+            r#"{"userId": "alice", "filter": {}}"#,
+            r#"{"userId": "alice", "filter": {"userId": null}}"#,
+            r#"{"userId": null, "filter": {"userId": "alice"}}"#,
+            r#"{"userId": "alice", "filter": {"userId": "alice"}}"#,
+            r#"{"userId": "alice", "from": null, "to": null, "filter": {"from": null, "userId": null, "to": null}}"#,
+            r#"{"q": null, "userId": "alice", "filter": {"userId": null}}"#,
+        ][..]),
+        (1, &[
+            r#"{"filter": {"userId": "alice", "from": 2000}}"#,
+            r#"{"userId": "alice", "from": 2000, "filter": {"from": null}}"#,
+            r#"{"userId": "alice", "from": null, "filter": {"from": 2000}}"#,
+            r#"{"userId": "alice", "from": 2000, "filter": {"from": 500}}"#,
+            r#"{"userId": "alice", "from": 500, "filter": {"from": 2000}}"#,
+            r#"{"userId": "alice", "from": "1970-01-01T00:00:02Z", "filter": {"from": "500"}}"#,
+            r#"{"userId": "alice", "to": 2000, "filter": {"to": 9000}}"#,
+            r#"{"userId": "alice", "to": 9000, "filter": {"to": 2000}}"#,
+        ]),
+        // Two users: no session, trace or span is of both.
+        (0, &[
+            r#"{"userId": "alice", "filter": {"userId": "bob"}}"#,
+            r#"{"userId": "bob", "filter": {"userId": "alice"}}"#,
+            r#"{"userId": "bob", "filter": {"userId": "alice", "from": 500, "to": 9000}}"#,
+            r#"{"userId": "bob", "from": 500, "to": 9000, "filter": {"userId": "alice"}}"#,
+            r#"{"userId": "", "filter": {"userId": "alice"}}"#,
+            r#"{"userId": "alice", "filter": {"userId": ""}}"#,
+            r#"{"from": 2500, "filter": {"to": 1500}}"#,
+        ]),
+        (3, &["{}", r#"{"userId": null}"#, r#"{"userId": null, "filter": {"userId": null}}"#, r#"{"filter": {"userId": null}, "q": null}"#]),
+    ] {
+        for path in ["/v1/sessions/find", "/v1/traces/find", "/v1/count"] {
+            for body in bodies {
+                let v = s.ok(path, body).await;
+                assert_eq!(count(&v), want, "{path} {body}: {v}");
+            }
+        }
+        for body in bodies {
+            let spans = s.ok("/v1/search", body).await["spans"].as_array().unwrap().len() as u64;
+            let rows = s.ok("/v1/aggregate", &format!(r#"{{"groupBy": {{"field": "userId"}}, {}"#, &body[1..]).replace(", }", "}")).await;
+            let rows: u64 = rows["rows"].as_array().unwrap().iter().map(|r| r["count"].as_u64().unwrap()).sum();
+            assert_eq!((spans, rows), (want, want), "{body}");
+        }
+    }
+    // The groups of `why` take the same short forms.
+    let why = |a: &str| format!(r#"{{"a": {a}, "b": {{"userId": "bob"}}}}"#);
+    let strict = s.ok("/v1/traces/why", &why(r#"{"filter": {"userId": "alice"}}"#)).await;
+    for a in [r#"{"userId": "alice", "filter": {"userId": null}}"#, r#"{"q": null, "userId": "alice"}"#] {
+        assert_eq!(s.ok("/v1/traces/why", &why(a)).await["a"], strict["a"], "{a}");
+    }
+    // A wrong type is still an error, on either side.
+    for body in [r#"{"userId": 5, "filter": {"userId": "alice"}}"#, r#"{"userId": "alice", "filter": {"userId": 5}}"#, r#"{"from": true, "filter": {"from": 5}}"#, r#"{"from": 5, "filter": {"from": [1]}}"#] {
+        for path in ["/v1/sessions/find", "/v1/traces/find", "/v1/count"] {
+            assert_eq!(s.call("POST", path, Some(body)).await.0, StatusCode::BAD_REQUEST, "{path} {body}");
+        }
+    }
+    s.close();
+}
+
+/// "`null` is the same as a missing field" (README "Query API"): every field that the OpenAPI document gives a body, on
+/// every route that reads one, alone and next to a short form (a body with one is read in another way, `src/input.rs`).
+#[tokio::test]
+async fn a_null_is_a_missing_field_on_every_route() {
+    let s = Sample::new("null-field");
+    let doc: Value = serde_json::from_str(magpie_server::openapi::DOCUMENT).unwrap();
+    let (mut checked, mut wrong) = (0, Vec::new());
+    for (path, base, short) in [
+        ("/v1/search", json!({}), Some("q")),
+        ("/v1/count", json!({}), Some("text")),
+        ("/v1/traces/find", json!({}), Some("q")),
+        ("/v1/traces/stats", json!({}), None),
+        ("/v1/traces/diff", json!({"a": "t1", "b": "t2"}), None),
+        ("/v1/traces/why", json!({"a": {"hasError": true}}), None),
+        ("/v1/aggregate", json!({"groupBy": "all"}), Some("text")),
+        ("/v1/scores/aggregate", json!({"score": {"name": "quality"}}), None),
+        ("/v1/sessions/find", json!({}), Some("from")),
+        ("/v1/export/scores", json!({}), None),
+    ] {
+        let mut schema = &doc["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"];
+        while let Some(r) = schema["$ref"].as_str() {
+            schema = doc.pointer(&r[1..]).unwrap();
+        }
+        let fields: Vec<String> = schema["properties"].as_object().unwrap().keys().filter(|k| base.get(k.as_str()).is_none()).cloned().collect();
+        let mut bases = vec![base.clone()];
+        if let Some(k) = short {
+            let mut b = base.clone();
+            b[k] = if k == "from" { json!("1970-01-01") } else { json!("refund") };
+            bases.push(b);
+        }
+        for base in bases {
+            let send = async |v: &Value| {
+                let req = Request::builder().method("POST").uri(path).header("content-type", "application/json").body(Body::from(v.to_string())).unwrap();
+                let resp = s.app.clone().oneshot(req).await.unwrap();
+                let (status, bytes) = (resp.status(), axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap());
+                (status, String::from_utf8(bytes.to_vec()).unwrap())
+            };
+            let plain = send(&base).await;
+            assert_eq!(plain.0, StatusCode::OK, "{path} {base}: {}", plain.1);
+            for k in fields.iter().filter(|k| base.get(k.as_str()).is_none()) {
+                let mut body = base.clone();
+                body[k] = Value::Null;
+                let with = send(&body).await;
+                // `why` says how long it took.
+                if with != plain && !(path == "/v1/traces/why" && with.0 == plain.0) {
+                    wrong.push(format!("{path} {body}: {} {:.150}", with.0, with.1));
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(checked > 150, "{checked}");
+    s.close();
+}
+
+/// A wrong time gets the sentence about times AND an example of the route that works, as every other body that cannot
+/// be read (README "Query API"). Also from the groups of `why`.
+#[tokio::test]
+async fn a_wrong_time_ends_with_an_example_that_works() {
+    let s = Sample::new("example");
+    for (path, body) in [
+        ("/v1/count", r#"{"from": "yesterday"}"#),
+        ("/v1/search", r#"{"filter": {"to": "last week"}}"#),
+        ("/v1/traces/find", r#"{"from": "yesterday"}"#),
+        ("/v1/traces/stats", r#"{"query": {"filter": {"from": "yesterday"}}}"#),
+        ("/v1/traces/why", r#"{"a": {"from": "yesterday"}}"#),
+        ("/v1/sessions/find", r#"{"from": "yesterday"}"#),
+        ("/v1/aggregate", r#"{"groupBy": "all", "from": "yesterday"}"#),
+        ("/v1/scores/aggregate", r#"{"score": {"name": "quality", "from": "yesterday"}}"#),
+        ("/v1/export/scores", r#"{"from": "yesterday"}"#),
+    ] {
+        let (status, _, v) = s.call("POST", path, Some(body)).await;
+        let e = v["error"].as_str().unwrap();
+        assert!(status == StatusCode::BAD_REQUEST && e.contains("must be a time: ") && !e.contains("yesterday"), "{path}: {e}");
+        let (_, example) = e.split_once(" For example: ").unwrap_or_else(|| panic!("{path}: no example: {e}"));
+        let req = Request::builder().method("POST").uri(path).header("content-type", "application/json").body(Body::from(example.to_string())).unwrap();
+        let status = s.app.clone().oneshot(req).await.unwrap().status();
+        assert_eq!(status, StatusCode::OK, "{path}: the example {example}");
+    }
+    s.close();
+}
+
+/// A query that cannot be answered is the same 400 on an empty store as with data (F-RC-1): `POST /v1/traces/stats`
+/// said 200 and zeros for a new store, so a wrong query looked like a store with nothing in it.
+#[tokio::test]
+async fn a_wrong_query_is_the_same_error_on_an_empty_store() {
+    let (full, empty) = (Sample::new("full"), Sample::of("empty", vec![]));
+    let deep = format!("{}{{}}{}", r#"{"not": "#.repeat(40), "}".repeat(40));
+    let traces = [
+        r#"{"steps": [{"after": "missing"}]}"#.to_string(),
+        r#"{"steps": [{"name": "a"}, {"name": "a"}]}"#.into(),
+        r#"{"anySpan": [{"text": {"words": "!!"}}]}"#.into(),
+        r#"{"root": {"text": {"contains": ""}}}"#.into(),
+        r#"{"filter": {"traceId": ""}}"#.into(),
+        r#"{"anyScore": [{}]}"#.into(),
+        format!(r#"{{"filter": {deep}}}"#),
+    ];
+    let mut cases: Vec<(&str, String)> = Vec::new();
+    for t in &traces {
+        cases.push(("/v1/traces/find", t.clone()));
+        cases.push(("/v1/traces/stats", format!(r#"{{"query": {t}}}"#)));
+        cases.push(("/v1/traces/why", format!(r#"{{"a": {t}}}"#)));
+        // A window that no trace is in asks for no trace either.
+        let window = format!(r#"{{"filter": {{"from": 1000000, "to": 2000000}}, {}"#, &t[1..]);
+        if !t.contains("filter") {
+            cases.push(("/v1/traces/find", window.clone()));
+            cases.push(("/v1/traces/stats", format!(r#"{{"query": {window}}}"#)));
+        }
+    }
+    for f in [r#"{"text": {"words": "!!"}}"#, r#"{"text": {"contains": ""}}"#, r#"{"text": {"prefix": " "}}"#, &deep] {
+        for (path, rest) in [("/v1/search", ""), ("/v1/count", ""), ("/v1/aggregate", r#", "groupBy": "all""#), ("/v1/export", "")] {
+            cases.push((path, format!(r#"{{"filter": {f}{rest}}}"#)));
+        }
+    }
+    for (path, body) in [
+        ("/v1/aggregate", r#"{"groupBy": {"field": "costNanos"}}"#),
+        ("/v1/aggregate", r#"{"groupBy": "all", "percentiles": [{"metric": "durationMs", "p": 200}]}"#),
+        ("/v1/aggregate", r#"{"groupBy": "all", "limit": 0}"#),
+        ("/v1/scores/aggregate", r#"{"score": {}}"#),
+        ("/v1/scores/aggregate", r#"{"score": {"name": ""}}"#),
+        ("/v1/scores/aggregate", r#"{"score": {"name": "q"}, "percentiles": [200]}"#),
+        ("/v1/sessions/find", r#"{"cursor": "x"}"#),
+        ("/v1/traces/find", r#"{"cursor": "x"}"#),
+        ("/v1/search", r#"{"cursor": "x"}"#),
+        ("/v1/traces/diff", r#"{"a": "", "b": ""}"#),
+    ] {
+        cases.push((path, body.into()));
+    }
+    let mut refused = 0;
+    for (path, body) in &cases {
+        let ((a, _, x), (b, _, y)) = (full.call("POST", path, Some(body)).await, empty.call("POST", path, Some(body)).await);
+        let short = &body[..body.len().min(90)];
+        assert_eq!((a, &x["error"]), (b, &y["error"]), "{path} {short}");
+        refused += (a == StatusCode::BAD_REQUEST) as usize;
+    }
+    assert!(refused * 10 >= cases.len() * 8, "the cases are wrong queries: {refused} of {} are", cases.len());
+    full.close();
+    empty.close();
 }

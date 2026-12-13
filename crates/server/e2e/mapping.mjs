@@ -61,7 +61,7 @@ export function readableSpan(s, resource, instrumentationScope) {
   };
 }
 
-/** What the mapping makes of a text attribute (genai.rs `to_text`), for the shapes of the benchmark data only: a
+/** What the mapping makes of a text attribute (genai/text.rs), for the shapes of the benchmark data only: a
  * plain text loses its trailing white space; a JSON object `{"query": "..."}` (the tool arguments) becomes
  * `query: ...`. Any other JSON text throws: this check does not model it. */
 export function mappedText(t) {

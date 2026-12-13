@@ -13,6 +13,8 @@
 //!   "from": "1h"}`): moved into `filter` (with `and`). On a trace list, a condition of one span (`text`, `model`,
 //!   `kind`) becomes an `anySpan`.
 //! - `POST /v1/traces/why`: `q` and the conditions of a trace list stand inside its two groups, `a` and `b`.
+//! - A short form that is `null` is not there, as any field. A condition that is at the top AND in `filter`: both must
+//!   hold, on every route (D-RC-2). Two users that are not the same match nothing.
 //!
 //! So a body that the engine reads gives the same answer as before, and a 400 of a body that cannot be read says
 //! what to write instead (an example of the route). A message never quotes the request (D262).
@@ -74,8 +76,10 @@ pub(crate) fn read_at<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, exa
     let Ok(text) = std::str::from_utf8(body) else { return Err(as_it_is()) };
     let Ok(mut v) = magpiedb::internals::plain_json(text) else { return Err(as_it_is()) };
     let mut changed = false;
+    let said = |e| ApiError(StatusCode::BAD_REQUEST, format!("bad request body: {e}. For example: {example}"));
+    // The times first: a time at the top and one in the filter are compared below.
+    plain(&mut v, now, &mut changed).map_err(said)?;
     if let Value::Object(m) = &mut v {
-        let said = |e| ApiError(StatusCode::BAD_REQUEST, format!("bad request body: {e}. For example: {example}"));
         take_q(m, shape, &mut changed).map_err(said)?;
         lift::<T>(m, shape, &mut changed);
         for group in ["a", "b"].into_iter().filter(|_| shape == Shape::Groups) {
@@ -85,7 +89,6 @@ pub(crate) fn read_at<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, exa
             }
         }
     }
-    plain(&mut v, now, &mut changed).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("bad request body: {e}")))?;
     if !changed {
         return Err(as_it_is());
     }
@@ -469,6 +472,9 @@ fn push_and(m: &mut Map<String, Value>, cond: Value) {
 fn take_q(m: &mut Map<String, Value>, shape: Shape, changed: &mut bool) -> Result<(), String> {
     let Some(q) = m.remove("q") else { return Ok(()) };
     *changed = true;
+    if q.is_null() {
+        return Ok(());
+    }
     let Value::String(q) = q else { return Err("q must be a text in the search syntax of the viewer (refund model:gpt-6.2-sol is:error)".into()) };
     let p = parse(&q);
     match shape {
@@ -489,7 +495,8 @@ fn has_field<T: DeserializeOwned + Send>(key: &str) -> bool {
     }
 }
 
-/// Moves the conditions at the top of a body that are not fields of the request `T` into its filter.
+/// Moves the conditions at the top of a body that are not fields of the request `T` into its filter. One that is `null`
+/// is no condition.
 fn lift<T: DeserializeOwned + Send>(m: &mut Map<String, Value>, shape: Shape, changed: &mut bool) {
     if matches!(shape, Shape::Plain | Shape::Groups) {
         return;
@@ -505,7 +512,10 @@ fn lift<T: DeserializeOwned + Send>(m: &mut Map<String, Value>, shape: Shape, ch
             _ => continue,
         };
         let v = m.remove(&k).expect("a key of m");
-        to.insert(k, v);
+        *changed = true;
+        if !v.is_null() {
+            to.insert(k, v);
+        }
     }
     if !span.is_empty() {
         own.insert("anySpan".into(), Value::Array(vec![Value::Object(span)]));
@@ -513,28 +523,43 @@ fn lift<T: DeserializeOwned + Send>(m: &mut Map<String, Value>, shape: Shape, ch
     if own.is_empty() {
         return;
     }
-    *changed = true;
     if shape == Shape::Sessions {
-        // A session filter has no `and`: a field that the filter has already stays as it is.
         let f = m.entry("filter").or_insert_with(|| Value::Object(Map::new()));
         if f.is_null() {
             *f = Value::Object(Map::new());
         }
         if let Value::Object(f) = f {
-            for (k, v) in own {
-                f.entry(k).or_insert(v);
-            }
+            own.into_iter().for_each(|(k, v)| both(f, &k, v));
         }
         return;
     }
     push_and(m, Value::Object(own));
 }
 
+/// Adds the condition `k: v` to a session filter, which has no `and`: what the filter has already holds too.
+fn both(f: &mut Map<String, Value>, k: &str, v: Value) {
+    let Some(old) = f.get(k).filter(|old| !old.is_null() && **old != v) else {
+        f.insert(k.to_string(), v);
+        return;
+    };
+    match (k, old.as_i64(), v.as_i64()) {
+        ("from", Some(a), Some(b)) => drop(f.insert(k.into(), a.max(b).into())),
+        ("to", Some(a), Some(b)) => drop(f.insert(k.into(), a.min(b).into())),
+        // Two users: a session has one, so none matches. A range with nothing in it says that.
+        ("userId", ..) if old.is_string() && v.is_string() => f.extend([("from".to_string(), 0.into()), ("to".to_string(), 0.into())]),
+        // One of the two has a wrong type: that one stays, and the reader refuses it.
+        ("userId", ..) if !old.is_string() => {}
+        ("from" | "to", None, _) => {}
+        _ => drop(f.insert(k.into(), v)),
+    }
+}
+
 // ---- answers a person can read (D406) ----
 
 /// Adds to a list answer (`traces`, `spans`, `sessions`, `session` and the answer itself) the fields a person reads next to the
 /// raw numbers: `startedAtIso`, `endedAtIso` (UTC, ms) and `costUsd`, `inputCostUsd`, `outputCostUsd` (US dollars,
-/// next to `costNanos`, `inputCostNanos`, `outputCostNanos`; left out when 0). The raw fields stay as they are.
+/// next to `costNanos`, `inputCostNanos`, `outputCostNanos`, or next to `cost`, `inputCost`, `outputCost` of a span,
+/// which are in dollars; left out when 0). The raw fields stay as they are.
 pub(crate) fn readable(v: &mut Value) {
     let Value::Object(top) = v else { return };
     add_readable(top);
@@ -563,10 +588,16 @@ fn add_readable(o: &mut Map<String, Value>) {
             o.insert(usd.into(), (n as f64 / 1e9).into());
         }
     }
+    for (raw, usd) in [("cost", "costUsd"), ("inputCost", "inputCostUsd"), ("outputCost", "outputCostUsd")] {
+        if let Some(n) = o.get(raw).and_then(Value::as_f64).filter(|n| *n > 0.0) {
+            o.insert(usd.into(), n.into());
+        }
+    }
 }
 
-/// A span with its times as ISO dates next to the ms (its `cost` is in dollars already). Typed: a span holds free
-/// JSON of a client (`attributes`, `events`) that is never made a `Value` again here.
+/// A span with its times as ISO dates next to the ms, and its costs under the names of the lists too (D-RC-3): `cost` of
+/// a span is in dollars already, but a reader of a list knows `costUsd`. Left out when there is none, as in the lists.
+/// Typed: a span holds free JSON of a client (`attributes`, `events`) that is never made a `Value` again here.
 #[derive(Serialize)]
 pub(crate) struct ReadableSpan {
     #[serde(flatten)]
@@ -575,12 +606,20 @@ pub(crate) struct ReadableSpan {
     started: String,
     #[serde(rename = "endedAtIso", skip_serializing_if = "Option::is_none")]
     ended: Option<String>,
+    #[serde(rename = "costUsd", skip_serializing_if = "Option::is_none")]
+    cost: Option<f64>,
+    #[serde(rename = "inputCostUsd", skip_serializing_if = "Option::is_none")]
+    input_cost: Option<f64>,
+    #[serde(rename = "outputCostUsd", skip_serializing_if = "Option::is_none")]
+    output_cost: Option<f64>,
 }
 
 impl From<Span> for ReadableSpan {
     fn from(span: Span) -> ReadableSpan {
         let (started, ended) = (iso(span.started_at), span.ended_at.map(iso));
-        ReadableSpan { span, started, ended }
+        let usd = |cost: Option<f64>| cost.filter(|c| *c > 0.0);
+        let (cost, input_cost, output_cost) = (usd(span.cost), usd(span.input_cost), usd(span.output_cost));
+        ReadableSpan { span, started, ended, cost, input_cost, output_cost }
     }
 }
 
@@ -750,5 +789,18 @@ mod tests {
         s.attributes = Some(json!({"startedAt": 5}));
         let text = serde_json::to_string(&ReadableSpan::from(s)).unwrap();
         assert!(text.contains(r#""startedAtIso":"2026-12-10T09:30:00.000Z""#) && text.contains(r#""attributes":{"startedAt":5}"#) && !text.contains("endedAtIso"), "{text}");
+        assert!(!text.contains("Usd"), "{text}");
+        let mut s = Span::new("t", "s", "k", NOW);
+        (s.cost, s.input_cost, s.output_cost) = (Some(0.001455), Some(0.001455), Some(0.0));
+        let text = serde_json::to_string(&ReadableSpan::from(s)).unwrap();
+        assert!(text.ends_with(r#","costUsd":0.001455,"inputCostUsd":0.001455}"#), "{text}");
+    }
+
+    /// A session filter has no `and`, so `both` joins its fields one by one: a new field of the engine needs its rule
+    /// there (else the condition at the top of a body would replace the one in `filter`).
+    #[test]
+    fn every_field_of_a_session_filter_has_its_rule() {
+        let Value::Object(all) = serde_json::to_value(SessionFilter::default()).unwrap() else { unreachable!() };
+        assert_eq!(all.keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>(), ["from", "to", "userId"].into());
     }
 }

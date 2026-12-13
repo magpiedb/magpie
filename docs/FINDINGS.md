@@ -10638,3 +10638,24 @@ The goal is met: all seven are smaller, and the five that won before win more.
 | `heavy` | 787.9 | 765.7 | 0.972 |
 
 So a user who never turns the option on pays nothing for it in a load.
+
+## F-RC-1. The check of 0.2.0: eight faults that a user can meet, two of them lose data; fixed, each with a test that failed before
+
+**Status: FIXED. No time was taken.** Date: 2026-12-13. Found by another model on the release candidate; the cases were scripts of a customer against the real program. Decisions: D-RC-1 to D-RC-4. "In 0.1.0" was looked at with the published program of 0.1.0 (macOS arm64, its SHA-256 compared with `SHA256SUMS`).
+
+| what a user saw | in 0.1.0 | the test |
+|---|---|---|
+| A tool call with `{"id": "orchard", "value": "Mumbai"}` was stored as `Mumbai`. The `id` was gone from the span, from the search and from the diff | **yes** (seen) | `genai.rs` `a_tool_keeps_every_key_of_its_arguments_and_its_result` and 8 more; `tests/diff.rs` `a_tool_that_got_another_customer_is_a_difference_and_is_found` |
+| `--retention 1h` on a port in use: the server dropped the old spans, then said "cannot listen" and ended | **yes** (seen: 2 spans before, 1 after) | `tests/retention.rs` `a_refused_start_drops_nothing` |
+| `demo --dir STORE --retention 1h` refused a store with real data, after it dropped the old part of it | no: `demo` is new | `tests/demo.rs` `a_refused_demo_drops_nothing_and_writes_nothing` |
+| `{"userId": "ana", "filter": {"userId": null}}` gave the sessions of all users | no: the short forms are new | `tests/natural.rs` `a_null_never_widens_a_query`, `a_null_is_a_missing_field_on_every_route` |
+| `POST /v1/traces/stats` took a wrong query on an empty store (200 with zeros; 400 with data) | **yes** (seen with a text that has no word) | `tests/natural.rs` `a_wrong_query_is_the_same_error_on_an_empty_store` |
+| The spans of a trace had no `costUsd`, which the README promises | no: the names are new | `tests/natural.rs` `answers_have_iso_times_and_dollars_next_to_the_raw_numbers` |
+| The error for a wrong time had no example | no: such times are new | `tests/natural.rs` `a_wrong_time_ends_with_an_example_that_works` |
+| `GET /v1/traces` sent people to `http://127.0.0.1:4318`, also when the server has another port | no: no text at all | `tests/natural.rs` `get_v1_traces_says_what_to_send` |
+
+**Found next to them, and fixed.** An import of a LangSmith tool run lost keys by the same rule (seen in 0.1.0 too). A JSON answer of a model, and data in a step of a chain, did too. `{"query": null}` on `/v1/traces/stats` was a `400`. The light list `GET /v1/traces/:id/spans` had no dollars by these names. Two flags with the same port gave an error that did not name them.
+
+**How the rule of the text was tested.** A list of every key that the old rule knew, one at a time beside an `id`; 4,000 made-up values (nested objects, lists, JSON inside a text): every key and every value is in the text, in its order; the shapes of the messages of OpenAI (two APIs), Anthropic, the AI SDK, LangChain, Gemini, Bedrock and the four captured frameworks; deep and dense JSON: the text is at most 4 times the JSON and 1 KB more; JSON inside JSON, 16 times, on a thread with 2 MiB of stack.
+
+**What stays.** Spans that 0.1.0 or an earlier build stored do not get the lost keys back: the key was not kept. Such a span has `magpie.mapping` 3 or lower; send it again to repair it. Two values that differ only in their kind (`"1"` and `1`, `"null"` and `null`) have the same text. The chat view of the web viewer shows the nested arguments of a tool call inside a message as plain text, not in the code style; the tool span itself has the code style. The start was tested on macOS. Not run on Linux yet: there a client of a port that is taken but not open is refused, and the test expects that (`tests/hardening.rs` `a_port_is_taken_but_closed_until_the_store_is_ready`).

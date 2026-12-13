@@ -138,7 +138,7 @@ The full table (cached and reasoning tokens, time to first token, cost, every na
 
 Some rules to know:
 
-- **Text is made readable.** A message list becomes one `role: text` line per message (for example `user: Where is my parcel?`). Other JSON objects become `key: value` lines.
+- **Text is made readable.** A message list becomes one `role: text` line per message (for example `user: Where is my parcel?`). Other JSON objects become `key: value` lines. From the next release (mapping 4) the arguments and the result of a tool keep every key; 0.1.0 can lose one.
 - **Tokens come from model calls only.** An agent span reports the sum of the model calls under it. Magpie does not count those tokens twice. The agent's own numbers stay in its attributes.
 - **Cost.** The GenAI conventions have no cost attribute. Magpie reads `gen_ai.usage.cost` and OpenInference `llm.cost.*`. Or give the server a price table (`--prices`), and it computes the cost of each model call: [`crates/server/README.md`, "Cost"](../../crates/server/README.md#cost).
 - **A retry does not make a copy.** Spans are written with `upsert`: a span with the same trace id and span id replaces the one before.

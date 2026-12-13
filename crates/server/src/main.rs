@@ -10,7 +10,7 @@ use magpie_server::say::{self, commas, count, size};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
 use magpie_server::{demo, doctor, genai, import, serve, setup, upgrading, Server};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::watch;
 
 /// The one line after the reason of a wrong flag (user review F8: the whole usage after it hid the reason).
@@ -875,6 +875,13 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         (_, None) if a.logins_file.is_some() => return Err("--logins-file is for --public-url (the MCP browser login)".into()),
         _ => {}
     }
+    // On Linux both would be taken, and the second one fails only when the store is open (`Ports::open`).
+    let at = [("--http-addr", Some(a.http)), ("--grpc-addr", Some(a.grpc)), ("--metrics-addr", a.metrics)];
+    for (i, (one, addr)) in at.iter().enumerate() {
+        if let Some((other, _)) = at[i + 1..].iter().find(|(_, b)| addr.is_some_and(|a| a.port() != 0) && b == addr) {
+            return Err(format!("{one} and {other} have the same address and port: give each its own port"));
+        }
+    }
     a.tls = match (cert, key) {
         (Some(c), Some(k)) => Some((c, k)),
         (None, None) => None,
@@ -895,22 +902,73 @@ fn default_dir(a: &Args, demo: bool) -> Result<PathBuf, String> {
 
 /// `magpie-server demo`: writes the samples into the store of `a`, with the options the server opens it with.
 async fn write_demo(a: &Args, prices: Option<magpiedb::Prices>, mask: Option<magpiedb::MaskPolicy>) -> Result<demo::Written, String> {
-    let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
+    // Never with the retention: it drops old spans at the open, and the demo can still refuse this store (F-RC-1).
+    let opts = Options { durability: a.durability, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
     let dir = a.dir.clone();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     tokio::task::spawn_blocking(move || demo::prepare(&dir, opts, now)).await.expect("demo")
 }
 
-/// Binds both ports. The demo takes free ports when one is in use (a server runs already on 4318).
-async fn listen(http: SocketAddr, grpc: SocketAddr, demo: bool) -> std::io::Result<(TcpListener, TcpListener)> {
-    let both = |h, g| async move { Ok::<_, std::io::Error>((TcpListener::bind(h).await?, TcpListener::bind(g).await?)) };
-    match both(http, grpc).await {
-        Err(e) if demo && e.kind() == std::io::ErrorKind::AddrInUse => {
-            eprintln!("magpie-server: demo: {http} or {grpc} is in use (another magpie-server?): the demo listens on free ports");
-            both(SocketAddr::new(http.ip(), 0), SocketAddr::new(grpc.ip(), 0)).await
-        }
-        r => r,
+/// The ports of the server from the first moment of its start (D-RC-1). They are taken before anything of a store, a
+/// bucket or a folder changes, so a port that is in use stops a start that has changed nothing. They are closed until the
+/// store is there, so a probe that only connects (the Helm chart) does not take the server for ready: Linux and Windows
+/// refuse a connection, as when no server runs, and macOS leaves the client waiting until the port opens.
+struct Ports {
+    taken: Option<(TcpSocket, TcpSocket)>,
+    metrics: Option<TcpSocket>,
+    /// Open: the server serves them, or an upgrade answers on them meanwhile (`upgrading.rs`).
+    open: Option<upgrading::Ports>,
+    http: SocketAddr,
+    grpc: SocketAddr,
+    /// The demo: a port was in use, so it has free ones.
+    moved: bool,
+}
+
+/// How many connections wait at an open port until the server takes them: as `TcpListener::bind`.
+const BACKLOG: u32 = 128;
+
+impl Ports {
+    /// Takes the ports. The demo takes free ones when one is in use (a server runs already on 4318). Err: a line for
+    /// the user.
+    fn take(a: &Args, demo: bool) -> Result<Ports, String> {
+        let one = |addr: SocketAddr| {
+            let s = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+            // As `TcpListener::bind`: a restart takes a port whose old connections still end. (On Windows this option
+            // means something else.)
+            #[cfg(not(windows))]
+            s.set_reuseaddr(true)?;
+            s.bind(addr)?;
+            Ok::<_, std::io::Error>(s)
+        };
+        let both = |h, g| Ok::<_, std::io::Error>((one(h)?, one(g)?));
+        let free = |addr: SocketAddr| SocketAddr::new(addr.ip(), 0);
+        let (taken, moved) = match both(a.http, a.grpc) {
+            Err(e) if demo && e.kind() == std::io::ErrorKind::AddrInUse => (both(free(a.http), free(a.grpc)), true),
+            r => (r, false),
+        };
+        let taken = taken.map_err(|e| cannot_listen(a.http, a.grpc, &e))?;
+        let metrics = a.metrics.map(one).transpose().map_err(|e| cannot_listen_metrics(a, &e))?;
+        Ok(Ports { taken: Some(taken), metrics, open: None, http: a.http, grpc: a.grpc, moved })
     }
+
+    /// Opens the two ports (once; after an upgrade they are open already). It can fail on Linux: two programs can take
+    /// the same port while neither listens, and the second one hears it here.
+    fn open(&mut self) -> Result<upgrading::Ports, String> {
+        if let Some(open) = self.open.take() {
+            return Ok(open);
+        }
+        let (http, grpc) = self.taken.take().expect("taken at the start");
+        let both = || Ok(upgrading::Ports { http: http.listen(BACKLOG)?, grpc: grpc.listen(BACKLOG)? });
+        both().map_err(|e: std::io::Error| cannot_listen(self.http, self.grpc, &e))
+    }
+}
+
+fn cannot_listen(http: SocketAddr, grpc: SocketAddr, e: &std::io::Error) -> String {
+    format!("cannot listen on {http} / {grpc}: {e}")
+}
+
+fn cannot_listen_metrics(a: &Args, e: &std::io::Error) -> String {
+    format!("cannot listen on {} (--metrics-addr): {e}", a.metrics.expect("given"))
 }
 
 /// For the tests of `tests/upgrade.rs`, as MAGPIE_BACKUP_ABORT_AT_STEP: a kill after a step of an upgrade, a panic
@@ -1015,9 +1073,9 @@ fn say_when_upgraded(status: Arc<magpie_s3::Status>, from: u32, url: String, gra
 }
 
 /// Upgrades the one store of the server in `dir` when it has an older format, with both ports open and every request
-/// answered 503 (`upgrading.rs`). Ok: the store can be opened now; `ports` and `stop` are held from here on when there
-/// was an upgrade. Err: the server ends with this code (it said why).
-async fn upgrade_first(a: &Args, dir: &std::path::Path, tls: &Option<tls::Tls>, limits: serve::Limits, ports: &mut Option<upgrading::Ports>, stop: &mut Option<StopSignal>) -> Result<(), ExitCode> {
+/// answered 503 (`upgrading.rs`). Ok: the store can be opened now; `ports` are open and `stop` is held from here on when
+/// there was an upgrade. Err: the server ends with this code (it said why).
+async fn upgrade_first(a: &Args, dir: &std::path::Path, tls: &Option<tls::Tls>, limits: serve::Limits, ports: &mut Ports, stop: &mut Option<StopSignal>) -> Result<(), ExitCode> {
     // The options of the store. With the memory of a bulk load (`store_options` has none: a server takes small
     // writes): nothing else runs meanwhile, and the window is several times shorter.
     let opts = Options { durability: a.durability, pieces: a.pieces, min_free_bytes: a.min_free, load_memory_bytes: None, ..magpie_server::store_options() };
@@ -1030,15 +1088,12 @@ async fn upgrade_first(a: &Args, dir: &std::path::Path, tls: &Option<tls::Tls>, 
             return Err(ExitCode::FAILURE);
         }
     };
-    let held = match ports.take() {
-        Some(held) => held,
-        None => match listen(a.http, a.grpc, false).await {
-            Ok((http, grpc)) => upgrading::Ports { http, grpc },
-            Err(e) => {
-                eprintln!("magpie-server: cannot listen on {} / {}: {e}", a.http, a.grpc);
-                return Err(ExitCode::FAILURE);
-            }
-        },
+    let held = match ports.open() {
+        Ok(held) => held,
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return Err(ExitCode::FAILURE);
+        }
     };
     let at = |l: &TcpListener, flag| say::reach(l.local_addr().unwrap_or(flag));
     let bucket = if a.s3.is_some() { " The read-only servers of the bucket go on with the old files." } else { "" };
@@ -1052,7 +1107,7 @@ async fn upgrade_first(a: &Args, dir: &std::path::Path, tls: &Option<tls::Tls>, 
     let how = upgrading::How { tls: tls.as_ref().map(|t| (t.http.clone(), t.grpc.clone())), limits, max_connections: a.max_connections, grpc_max_age: a.grpc_max_age };
     match upgrading::upgrade(dir, opts, held, &how, signal.wait()).await {
         upgrading::End::Ready(held) => {
-            *ports = Some(held);
+            ports.open = Some(held);
             Ok(())
         }
         upgrading::End::Stopped => Err(ExitCode::SUCCESS),
@@ -1324,6 +1379,47 @@ async fn main() -> ExitCode {
         }
     };
     let masked = mask.as_ref().map(|m| format!("{}, {}", count(m.rules.len() as u64, "rule"), count(m.drop_attributes.len() as u64, "dropped attribute path")));
+    let cors = match (!a.cors_origins.is_empty()).then(|| magpie_server::cors::Cors::new(&a.cors_origins, keys.is_some())).transpose() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // The settings per tenant: a file that is wrong stops the start, before any store opens (a store that opens with the
+    // wrong retention drops at once).
+    let settings = match a.tenant_settings.clone().map(magpie_server::tenant_settings::Settings::open).transpose() {
+        Ok(s) => s.map(Arc::new),
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut ports = match Ports::take(&a, demo) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // The MCP browser login (`oauth.rs`): its file is made now, so a folder the server cannot write stops the start.
+    let oauth = match (&a.public_url, &a.keys_file) {
+        (Some(url), Some(keys_file)) => {
+            let file = a.logins_file.clone().unwrap_or_else(|| magpie_server::oauth_book::default_path(keys_file));
+            match magpie_server::oauth::OAuth::open(url, &file, !a.tenants) {
+                Ok(o) => Some(Arc::new(o)),
+                Err(e) => {
+                    eprintln!("magpie-server: the MCP browser login cannot start: {e}. Give --logins-file <path> in a folder this server can write (not the store folder)");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => None,
+    };
+    // From here on the start changes things: folders, the claim of a bucket, the files of a store. Everything that can
+    // refuse the start by itself is above (D-RC-1), and what deletes is below: the retention starts when the ports are
+    // open and the server is sure to run.
+    //
     // `magpie-server demo`: the samples go into the store first (ANU-95); then the server opens it as usual.
     // After every check of the flags and files: a wrong flag makes no folder.
     if a.default_dir {
@@ -1334,7 +1430,12 @@ async fn main() -> ExitCode {
     }
     let demo_written = if demo {
         match write_demo(&a, prices.clone(), mask.clone()).await {
-            Ok(w) => Some(w),
+            Ok(w) => {
+                if ports.moved {
+                    eprintln!("magpie-server: demo: {} or {} is in use (another magpie-server?): the demo listens on free ports", a.http, a.grpc);
+                }
+                Some(w)
+            }
             Err(e) => {
                 eprintln!("magpie-server: {e}");
                 return ExitCode::FAILURE;
@@ -1349,8 +1450,8 @@ async fn main() -> ExitCode {
     let mut local = None;
     // Deadlines and the body limit of HTTP/1.1 (D264; D424: the rest of a refused body is read within them).
     let limits = serve::Limits { header_timeout: a.header_timeout, body_timeout: a.body_timeout, max_body: a.max_body as u64 };
-    // Both ports and the stop signal, when an upgrade of the store needed them before the store was there.
-    let (mut ports, mut stop) = (None::<upgrading::Ports>, None::<StopSignal>);
+    // The stop signal, when an upgrade of the store needed it before the store was there.
+    let mut stop = None::<StopSignal>;
     if !a.tenants && a.s3.is_none() && a.upgrade == magpiedb::Upgrade::Auto {
         // An older store: its upgrade runs with the ports open (`upgrading.rs`), then the server opens it as usual.
         match upgrade_first(&a, &a.dir, &tls, limits, &mut ports, &mut stop).await {
@@ -1360,16 +1461,6 @@ async fn main() -> ExitCode {
     }
     let (srv, store, tenants) = if a.tenants {
         let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..magpie_server::store_options() };
-        // The settings per tenant: a file that is wrong stops the start, before any store opens (a store that
-        // opens with the wrong retention drops at once).
-        let settings = match a.tenant_settings.clone().map(magpie_server::tenant_settings::Settings::open) {
-            None => None,
-            Some(Ok(s)) => Some(Arc::new(s)),
-            Some(Err(e)) => {
-                eprintln!("magpie-server: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
         match Tenants::new(&a.dir, opts, a.max_open).map(|t| match settings {
             Some(s) => t.with_settings(s),
             None => t,
@@ -1403,8 +1494,8 @@ async fn main() -> ExitCode {
         }
     } else if a.s3.is_none() {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
-        // disk with no room (`local.rs`).
-        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
+        // disk with no room (`local.rs`). With no retention yet: see below.
+        let opts = Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let dir = a.dir.clone();
         match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
             Ok(l) => {
@@ -1418,7 +1509,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
+        let opts = Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
         let writer = magpie_s3::WriterOptions { upgrade: a.upgrade, ..a.writer.clone() };
         let s3 = a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, writer, cache));
@@ -1473,40 +1564,37 @@ async fn main() -> ExitCode {
     };
     let srv = if a.ui { srv.with_ui() } else { srv };
     let srv = if a.mcp { srv.with_mcp() } else { srv };
-    // The MCP browser login (`oauth.rs`): its file is made now, so a folder the server cannot write stops the start.
-    let oauth = match (&a.public_url, &a.keys_file) {
-        (Some(url), Some(keys_file)) => {
-            let file = a.logins_file.clone().unwrap_or_else(|| magpie_server::oauth_book::default_path(keys_file));
-            match magpie_server::oauth::OAuth::open(url, &file, !a.tenants) {
-                Ok(o) => Some(Arc::new(o)),
-                Err(e) => {
-                    eprintln!("magpie-server: the MCP browser login cannot start: {e}. Give --logins-file <path> in a folder this server can write (not the store folder)");
-                    return ExitCode::FAILURE;
-                }
-            }
-        }
-        _ => None,
-    };
     let srv = match &oauth {
         Some(o) => srv.with_oauth(o.clone()),
         None => srv,
     };
-    let srv = if a.cors_origins.is_empty() {
-        srv
-    } else {
-        match magpie_server::cors::Cors::new(&a.cors_origins, keys.is_some()) {
-            Ok(c) => srv.with_cors(c),
-            Err(e) => {
-                eprintln!("magpie-server: {e}");
-                return ExitCode::from(2);
-            }
-        }
+    let srv = match cors {
+        Some(c) => srv.with_cors(c),
+        None => srv,
     };
     // DNS rebinding (D266, D274): with no keys, on a loopback address or with --allowed-host, only localhost, IP
     // addresses and the names of --allowed-host. With keys, no check: a rebound page has no key.
     let checked = |addr: SocketAddr| keys.is_none() && (addr.ip().is_loopback() || !a.allowed_hosts.is_empty());
     let for_port = |addr| if checked(addr) { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
     let (http_srv, grpc_srv) = (for_port(a.http), for_port(a.grpc));
+    let listening = ports.open().and_then(|p| Ok((p, ports.metrics.take().map(|m| m.listen(BACKLOG)).transpose().map_err(|e| cannot_listen_metrics(&a, &e))?)));
+    let (upgrading::Ports { http, grpc }, metrics) = match listening {
+        Ok(open) => open,
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Only now: a drop cannot be taken back, so a start that ends before this line deletes nothing (D-RC-1). The stores
+    // of tenants take their retention at their open, and none is open before the server serves (`visit` below).
+    if let Some(keep) = a.retention {
+        if let Some(l) = &local {
+            l.start_retention(keep);
+        }
+        if let Some(Err(e)) = store.as_ref().map(|s| s.set_retention(Some(keep))) {
+            eprintln!("magpie-server: the retention does not run: {e}");
+        }
+    }
     {
         // The price file is read again when it changes (as the key file), and the models with no price are told
         // once a minute (pricing.rs).
@@ -1676,26 +1764,6 @@ async fn main() -> ExitCode {
             }
         })
     });
-    let upgrading::Ports { http, grpc } = match ports {
-        Some(held) => held,
-        None => match listen(a.http, a.grpc, demo).await {
-            Ok((http, grpc)) => upgrading::Ports { http, grpc },
-            Err(e) => {
-                eprintln!("magpie-server: cannot listen on {} / {}: {e}", a.http, a.grpc);
-                return ExitCode::FAILURE;
-            }
-        },
-    };
-    let metrics = match a.metrics.map(TcpListener::bind) {
-        None => None,
-        Some(bind) => match bind.await {
-            Ok(l) => Some(l),
-            Err(e) => {
-                eprintln!("magpie-server: cannot listen on {} (--metrics-addr): {e}", a.metrics.expect("given"));
-                return ExitCode::FAILURE;
-            }
-        },
-    };
     let scheme = if tls.is_some() { "https" } else { "http" };
     let bound = [http.local_addr().unwrap_or(a.http), grpc.local_addr().unwrap_or(a.grpc)];
     let viewer = format!("{scheme}://{}/", say::reach(bound[0]));

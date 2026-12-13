@@ -32,10 +32,15 @@ pub const MAX_BARS: u32 = 200;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatsIn {
-    #[serde(default)]
+    /// `null`: no conditions, as a query that is left out (README "Query API").
+    #[serde(default, deserialize_with = "null_default")]
     pub query: TraceQuery,
     #[serde(default)]
     pub bars: Option<u32>,
+}
+
+fn null_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<TraceQuery, D::Error> {
+    Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -252,6 +257,17 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
             upper = Some(start);
             width = width.saturating_mul(2);
         }
+    }
+    if work.calls == 0 {
+        // No trace was asked for (an empty store, a window outside its traces), so nothing has read the query yet: a
+        // query that is wrong is the same error as with data, never a 200 with zeros (D-RC-2).
+        let mut q = query.clone();
+        (q.limit, q.sort, q.preview_chars, q.cursor) = (0, Sort::Newest, None, None);
+        // With a time that nothing has, so the check costs nothing on a large store.
+        (q.filter.from, q.filter.to) = (Some(i64::MAX), Some(i64::MAX));
+        bound_filter(&mut q.filter, i64::MAX);
+        q.root.iter_mut().chain(q.any_span.iter_mut()).for_each(|c| bound_span(c, i64::MAX));
+        store.find_traces(&q)?;
     }
     // A window that ends exactly at the cap is complete only when nothing older matches; the loop above leaves
     // `complete` true only when it read down to the floor.
