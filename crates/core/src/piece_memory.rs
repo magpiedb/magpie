@@ -1040,8 +1040,7 @@ fn hooked(a: &Arc<Account>) {
 mod tests {
     use super::*;
 
-    /// Items that come and go: a table (and a map) that was made for a few stays small. What a removed item leaves behind
-    /// takes the room, and making it again with the same room clears it.
+    /// Items that come and go: a table (and a map) that holds a few at a time stays small.
     #[test]
     fn a_table_of_things_that_come_and_go_stays_small() {
         let account = Account::new("t", Phase::Test, usize::MAX);

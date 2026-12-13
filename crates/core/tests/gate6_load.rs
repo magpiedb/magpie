@@ -224,7 +224,8 @@ fn same(when: &str, got: &[(String, String)], want: &[(String, String)]) {
     assert_eq!(got.len(), want.len(), "{when}");
 }
 
-/// The writer's loads (gate 3d: the first write of a commit to a trace after a reopen), under the default byte limit
+/// The writer's loads (gate 3d: the first text of a commit to a trace after a reopen that is cut; every long text here,
+/// `testing::CUT_ALL`), under the default byte limit
 /// and under 512 KiB (`testing::LOAD_LIMITS`): every load holds no more than it reserved, through its publication. Two
 /// traces: one with a text of 4 MB that compresses to almost nothing, one chat. A store with pieces off gets the same calls: every answer is the same.
 #[test]
@@ -233,7 +234,7 @@ fn the_writer_loads_inside_their_reservation() -> Result<()> {
     let unit = words("big", 80);
     let big = unit.repeat(4_000_000 / unit.len());
     let first: Vec<Span> = [sp("t", "big", 1_000, &big, ""), sp("t", "p", 1_100, &format!("{big}{}", words("p", 20)), "")].into_iter().chain(chat("u", 2_000, 12, 200)).collect();
-    let again = vec![sp("t", "q", 1_200, &format!("{big}{}", words("q", 20)), ""), sp("u", "c99", 3_000, &words("uq0w", 30), "fresh")];
+    let again = vec![sp("t", "q", 1_200, &format!("{big}{}", words("q", 20)), ""), sp("u", "c99", 3_000, &words("uq0w", 60), "fresh")];
     let finds = [Text::words("bigw7"), Text::phrase("bigw79 bigw0"), Text::words("qw3"), Text::phrase("uq3w5 uq3w6"), Text::words("fresh")];
     for (limit, name) in [(0u64, "default"), (512 << 10, "512 KiB")] {
         let dirs = [dir(&format!("writer-{name}-on")), dir(&format!("writer-{name}-off"))];
@@ -245,7 +246,9 @@ fn the_writer_loads_inside_their_reservation() -> Result<()> {
             st.close()?;
         }
         testing::LOAD_LIMITS.set([0, limit, 0, 0]);
+        testing::CUT_ALL.set(true);
         let stores = [Store::open(&dirs[0], opts(true))?, Store::open(&dirs[1], opts(false))?];
+        testing::CUT_ALL.set(false);
         testing::LOAD_LIMITS.set([0; 4]);
         rec::reset();
         stores[0].upsert(again.clone())?;

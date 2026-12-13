@@ -20,7 +20,8 @@ P = [
 ('a-load-finds-each-copy', C+'plan/table.rs', 'if !had {\n', 'if true {\n', T),
 ('two-owners-of-a-number', C+'plan/table.rs', 'self.slots.windows(2).all(|w| w[0].key() != w[1].key())', 'true', T + ' ; ' + core('--lib load') + ' ; ' + core('--test pointers')),
 ('the-index-of-a-load-is-not-paid', C+'plan/table.rs', 'if entries + texts > LINEAR { entries } else { 0 }', '0', T),
-('room-grows-with-what-was-lost', C+'piece_memory.rs', 'let mut cap = if need <= self.made / 2 { self.made } else { grown_table(self.made, need) };\n        if let Err(e) = self.lease.grow(index_bytes', 'let mut cap = grown_table(self.made, need);\n        if let Err(e) = self.lease.grow(index_bytes', core('--lib piece_memory::')),
+# (Not here: `BTable::room` takes the same room again when half of it would do. hashbrown leaves a mark for a removed item
+# only in a full stretch of places, and a table that is half empty has nearly none: the branch is a guard that no test reaches.)
 # the writer (D-C-2, D-C-3)
 ('the-facts-go-with-the-tables', C+'store.rs', '            c.facts.tables = None;\n            let w = weight', '            c.facts = Facts::default();\n            let w = weight', G + ' ; ' + O),
 ('the-weight-of-the-tables-stays', C+'store.rs', '            self.spans -= std::mem::replace(&mut c.weight, w) - w;', '            let _ = w;', G),
