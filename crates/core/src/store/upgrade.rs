@@ -848,6 +848,17 @@ fn room(root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) 
     Ok(())
 }
 
+/// The error of an upgrade that had its room at the start and then no more. (The texts of the store for a full disk are
+/// for a server that takes writes: "writes are taken again when there is room".)
+fn filled_meanwhile(root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) -> Error {
+    let mb = |b: u64| b.div_ceil(1 << 20);
+    let now = room_numbers(root, source_bytes, tail_bytes, min_free).map_or_else(String::new, |(need, free, _)| format!(": it needs {} MB free, and {} MB are free now that its new files are removed", mb(need), mb(free)));
+    Error::Io(std::io::Error::new(
+        std::io::ErrorKind::StorageFull,
+        format!("DISK_FULL: the volume of the store ran out of room while the upgrade wrote the new files{now}. It had the room when it began, so another program wrote to this volume at the same time"),
+    ))
+}
+
 /// Removes a generation folder that never became the store. A folder that cannot be removed is an error that
 /// names it (D106): it holds text of the store.
 fn remove_build(gen: &Path) -> Result<()> {
@@ -1010,8 +1021,10 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         Ok(state) => state,
         Err(e) => {
             let _ = fs::remove_file(root.join(door::RECORD_TMP_NAME));
+            let cleaned = remove_build(&gen);
+            let e = if crate::space::disk_full(&e) { filled_meanwhile(root, source_bytes, tail.bytes, opts.min_free_bytes) } else { e };
             // The cause stays the error of the call: a clean-up that fails too is added to it, never in its place.
-            return Err(match remove_build(&gen) {
+            return Err(match cleaned {
                 Ok(()) => e,
                 Err(clean) => also(e, &clean),
             });

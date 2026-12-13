@@ -4982,6 +4982,8 @@ struct Front {
     max_queued_bytes: usize,
     /// The reserve of free space of this store (`Options::min_free_bytes`).
     space: Arc<crate::space::Space>,
+    /// The build store of an upgrade (`open_in` with a commit number): see `Store::room`.
+    build: bool,
     /// The queue of the log sink and its thread (`Options::log_sink`, sink.rs). None: no sink.
     sink: Option<Arc<crate::sink::Queue>>,
     sink_thread: Mutex<Option<JoinHandle<()>>>,
@@ -5739,6 +5741,7 @@ impl Store {
                 durability: opts.durability,
                 max_queued_bytes: opts.max_queued_bytes,
                 space,
+                build: commit_as.is_some(),
                 sink,
                 sink_thread: Mutex::new(sink_thread),
                 _lock: lock,
@@ -5949,6 +5952,9 @@ impl Store {
     /// `bytes` bytes of new data? The error `DISK_FULL` when not. Asked before the record of the write is made.
     fn room(&self, bytes: usize) -> Result<()> {
         match &self.front {
+            // The build store of an upgrade holds no write that somebody was told is accepted, and the upgrade asked for
+            // the room of all its files before it began (`upgrade::room`): only the reserve counts (D-U-17).
+            Some(f) if f.build => f.space.room(0, 0),
             // The write's own room: its record in the write log, and the commit of its bytes.
             Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),
             None => Ok(()),
