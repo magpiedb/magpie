@@ -73,6 +73,16 @@ macro_rules! ensure {
 /// The upgrade in place of a store in a bucket (ANU-118, gate S).
 #[path = "s3/upgrade.rs"]
 mod upgrade;
+/// A folder that follows the bucket, and the full copy of a reader (ANU-145).
+#[path = "s3/sync.rs"]
+mod sync;
+#[path = "s3/copy.rs"]
+mod copy;
+/// A disk that really fills.
+#[cfg(target_os = "macos")]
+#[path = "../../core/tests/shared/disk_image.rs"]
+#[allow(dead_code)]
+mod disk_image;
 
 // ---------- processes ----------
 
@@ -956,12 +966,21 @@ fn second_writer_is_refused_then_takes_over(env: &Env) -> Res<Value> {
     pause(2000);
     ensure!(w1.storage()?["manifest"].as_u64() == Some(manifest_of_fenced), "the fenced writer made another manifest");
     bucket_is_whole(&bucket, true)?;
-    // The fenced writer's folder: it may not come back as the writer (its store and the bucket differ now).
+    // The fenced writer's folder: it does not come back as the writer while the other one is alive, and the refusal
+    // leaves it as it is.
     let fenced_out = w1.stop().err().unwrap_or_default();
     ensure!(fenced_out.contains("fenced"), "the fenced writer ended without saying that its last commit is not in the bucket: {fenced_out}");
-    let again = Srv::writer(env, "two-w1-again", p, &env.dir("two-1"), &[&lease[..], &["--s3-take-over"]].concat()).err().ok_or("the folder of the fenced writer became the writer again")?;
-    ensure!(again.contains("another writer") && again.contains("empty --dir"), "the refusal does not say what to do: {again}");
+    let was = tree(&env.dir("two-1"));
+    let again = Srv::writer(env, "two-w1-again", p, &env.dir("two-1"), &lease).err().ok_or("the folder of the fenced writer became the writer again")?;
+    ensure!(again.contains("another writer may hold"), "the refusal does not say why: {again}");
+    ensure!(changes(&was, &tree(&env.dir("two-1"))).is_empty(), "the refused start changed the folder: {:?}", changes(&was, &tree(&env.dir("two-1"))));
+    // After that one it does. Every write of the folder is in the bucket, so it catches up (ANU-145). With a write that
+    // is not there it is refused: `a_folder_and_its_bucket`.
     w2.stop()?;
+    let w1 = Srv::writer(env, "two-w1-again", p, &env.dir("two-1"), &[&lease[..], &["--s3-take-over"]].concat())?;
+    ensure!(w1.output().contains("caught up to manifest"), "the start does not say that the folder caught up: {}", w1.output());
+    check(&w1, &state(&ops), usize::MAX, "the folder that was fenced, after it caught up")?;
+    w1.stop()?;
     Ok(json!({"leaseRenewalsWhileIdle": renewals, "epochs": [e1, e2], "writes": ops.len()}))
 }
 
@@ -1276,8 +1295,27 @@ fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
         ops.push(op);
     }
     w.stop()?;
-    let old = Srv::writer(env, "folder-backup", p, &backup, &[&lease[..], &["--s3-take-over"]].concat()).err().ok_or("a folder that is older than the bucket became the writer")?;
-    ensure!(old.contains("is older than") && old.contains("empty --dir"), "the refusal does not say what to do: {old}");
+    // With a write of its own, that the bucket does not have: refused, and nothing changed.
+    let own_write = |d: &Path| -> Res<()> {
+        let st = magpiedb::Store::open(d, store_opts()).map_err(s)?;
+        st.write(vec![magpiedb::Span::new("plain-trace", "s", "k", 1)]).map_err(s)?;
+        st.close().map_err(s)
+    };
+    let dirty = env.dir("folder-1-backup-dirty");
+    ensure!(Command::new("cp").arg("-R").arg(&backup).arg(&dirty).status().is_ok_and(|s| s.success()), "cp failed");
+    own_write(&dirty)?;
+    let was = tree(&dirty);
+    let old = Srv::writer(env, "folder-backup-dirty", p, &dirty, &[&lease[..], &["--s3-take-over"]].concat()).err().ok_or("a folder that is older than the bucket and has writes of its own became the writer")?;
+    ensure!(old.contains("is older than") && old.contains("cannot catch up: it holds writes after write 90") && old.contains("empty --dir"), "the refusal does not say what to do: {old}");
+    ensure!(changes(&was, &tree(&dirty)).is_empty(), "a refused folder changed: {:?}", changes(&was, &tree(&dirty)));
+    // With nothing of its own: it waits for the lease as an empty folder does (the writer of the first folder could be
+    // alive), and then downloads only what is missing.
+    let soon = Srv::writer(env, "folder-backup-soon", p, &backup, &lease).err().ok_or("an older folder took the store during the lease of another writer")?;
+    ensure!(soon.contains("another writer may hold"), "the refusal does not say why: {soon}");
+    let w = Srv::writer(env, "folder-backup", p, &backup, &[&lease[..], &["--s3-take-over"]].concat())?;
+    ensure!(w.output().contains("was behind") && w.output().contains("it caught up to manifest"), "the start does not say that the folder caught up: {}", w.output());
+    check(&w, &state(&ops), usize::MAX, "an older folder that caught up")?;
+    w.stop()?;
     // Another folder takes the store (empty folder: from the bucket) and writes. The first folder is then refused.
     let d2 = env.dir("folder-2");
     let w2 = Srv::writer(env, "folder-w2", p, &d2, &[&lease[..], &["--s3-take-over"]].concat())?;
@@ -1288,8 +1326,15 @@ fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
         ops.push(op);
     }
     w2.stop()?;
-    let refused = Srv::writer(env, "folder-w-4", p, &d1, &[&lease[..], &["--s3-take-over"]].concat()).err().ok_or("a folder became the writer again after another folder wrote")?;
-    ensure!(refused.contains("another writer") && refused.contains("empty --dir"), "the refusal does not say what to do: {refused}");
+    let dirty = env.dir("folder-1-dirty");
+    ensure!(Command::new("cp").arg("-R").arg(&d1).arg(&dirty).status().is_ok_and(|s| s.success()), "cp failed");
+    own_write(&dirty)?;
+    let refused = Srv::writer(env, "folder-w-4-dirty", p, &dirty, &[&lease[..], &["--s3-take-over"]].concat()).err().ok_or("a folder with writes of its own became the writer again after another folder wrote")?;
+    ensure!(refused.contains("another writer") && refused.contains("cannot catch up: it holds writes") && refused.contains("empty --dir"), "the refusal does not say what to do: {refused}");
+    // The first folder has nothing that the bucket does not have: it catches up, and is the writer again.
+    let w = Srv::writer(env, "folder-w-4", p, &d1, &[&lease[..], &["--s3-take-over"]].concat())?;
+    check(&w, &state(&ops), usize::MAX, "the first folder, after another folder wrote")?;
+    w.stop()?;
     // A download that did not finish (the marker is left): the next start downloads again.
     let d3 = env.dir("folder-3");
     std::fs::create_dir_all(&d3).map_err(|e| e.to_string())?;
@@ -1769,8 +1814,9 @@ fn a_restore_keeps_its_mark_until_the_store_is_whole(env: &Env) -> Res<Value> {
     let d = env.dir("door-m");
     *magpie_s3::testing::STEPS.lock().unwrap() = Some(Vec::new());
     let res = magpie_s3::restore(&b, &d, &m);
-    let steps = magpie_s3::testing::STEPS.lock().unwrap().take().unwrap_or_default();
+    let mut steps = magpie_s3::testing::STEPS.lock().unwrap().take().unwrap_or_default();
     res.map_err(s)?;
+    steps.retain(|s| *s != "a file");
     let want = [
         "make mark",
         "flush mark",
@@ -1780,6 +1826,7 @@ fn a_restore_keeps_its_mark_until_the_store_is_whole(env: &Env) -> Res<Value> {
         "write meta.json",
         "flush traces/",
         "flush folder",
+        "write note",
         "write record",
         "remove mark",
         "flush folder",
@@ -3645,8 +3692,28 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_bucket_that_says_slow_down_gets_no_storm", a_bucket_that_says_slow_down_gets_no_storm, Needs::Proxy),
     ("a_writer_that_comes_back_after_the_cleanup_is_fenced", a_writer_that_comes_back_after_the_cleanup_is_fenced, Needs::Proxy),
     ("a_start_slower_than_the_cleanup_looks_again", a_start_slower_than_the_cleanup_looks_again, Needs::Bucket),
+    ("sync_takes_only_what_is_missing", sync::takes_only_what_is_missing, Needs::Bucket),
+    ("sync_never_drops_local_writes", sync::never_drops_local_writes, Needs::Bucket),
+    ("sync_refuses_another_format", sync::refuses_another_format, Needs::Bucket),
+    ("sync_takes_a_delete_file_by_its_object", sync::takes_a_delete_file_by_its_object, Needs::Bucket),
+    ("sync_finds_lost_and_cut_files", sync::finds_lost_and_cut_files, Needs::Bucket),
+    ("sync_needs_room", sync::needs_room, Needs::Proxy),
+    ("sync_starts_again_after_a_cleanup", sync::starts_again_after_a_cleanup, Needs::Bucket),
+    ("sync_keeps_the_generation_of_a_folder", sync::keeps_the_generation_of_a_folder, Needs::Bucket),
+    ("sync_a_start_of_a_writer_catches_up", sync::a_start_of_a_writer_catches_up, Needs::Bucket),
+    ("sync_killed_at_each_step", sync::killed_at_each_step, Needs::Bucket),
+    ("sync_killed_at_any_moment", sync::killed_at_any_moment, Needs::Proxy),
+    ("sync_an_open_reader_sees_one_manifest", sync::an_open_reader_sees_one_manifest, Needs::Bucket),
+    ("copy_a_server_answers_from_its_copy", copy::a_server_answers_from_its_copy, Needs::Proxy),
+    ("copy_a_disk_that_is_too_small", copy::a_disk_that_is_too_small_for_the_copy, Needs::Bucket),
+    ("copy_that_cannot_follow_gives_the_questions_back", copy::a_copy_that_cannot_follow_gives_the_questions_back, Needs::Bucket),
+    ("copy_that_is_damaged_is_repaired", copy::a_damaged_copy_is_repaired, Needs::Bucket),
+    ("copy_goes_to_the_store_that_is_there", copy::a_copy_goes_to_the_store_that_is_there, Needs::Bucket),
+    ("copy_answers_never_go_back", copy::answers_never_go_back, Needs::Proxy),
+    ("copy_first_questions_with_and_without_a_copy", copy::first_questions_with_and_without_a_copy, Needs::Bucket),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
     ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
+    ("upgrade_and_the_copy_of_a_reader", upgrade::and_the_copy_of_a_reader, Needs::OldBuild),
     ("upgrade_of_an_empty_folder", upgrade::of_an_empty_folder, Needs::OldBuild),
     ("upgrade_by_the_command_and_back", upgrade::by_the_command_and_back, Needs::OldBuild),
     ("upgrade_while_another_writer_takes_the_bucket", upgrade::while_another_writer_takes_the_bucket, Needs::OldBuild),
@@ -3656,8 +3723,11 @@ const TESTS: &[(&str, Test, Needs)] = &[
 ];
 
 fn main() {
-    let filter = std::env::args().skip(1).find(|a| !a.starts_with('-')).unwrap_or_default();
-    let tests: Vec<&(&str, Test, Needs)> = TESTS.iter().filter(|(name, _, _)| name.contains(&filter)).collect();
+    if std::env::var_os("MAGPIE_S3_SYNC_CHILD").is_some() {
+        sync::child_main();
+    }
+    let filters: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
+    let tests: Vec<&(&str, Test, Needs)> = TESTS.iter().filter(|(name, _, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f))).collect();
     let external = std::env::var("S3_TEST_BUCKET").ok().filter(|b| !b.is_empty());
     println!("\nrunning {} tests (magpie-server --s3 against {})", tests.len(), if external.is_some() { "the bucket of S3_TEST_BUCKET" } else { "a local MinIO" });
     let planted = std::env::var("MAGPIE_S3_PLANT").ok().filter(|b| !b.is_empty());
