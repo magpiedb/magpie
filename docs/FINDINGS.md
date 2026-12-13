@@ -10622,4 +10622,10 @@ The goal is met: all seven are smaller, and the five that won before win more.
 - The exports of both sides have the same count and the same sum of the hashes of their lines, on every set and in every round.
 - One run with pieces OFF failed in `model_rebuild` (seed 7007). The fault was in the test: it copies the files of a running store one by one, and a commit that had just ended could delete two log files between two copies, so the copy had a hole that no crash leaves. The same failure was made on main `d9b3ac45` with a slow copy and a slow delete (seed 7015). The copy now takes the newest log file first, and with the same slow copy and slow delete three runs (72 cases) pass.
 
-**Limits.** A shared machine: the CPU seconds are a direction. What was seen is in memory only: after an open, and for what is older than about 230,000 to 460,000 pieces, the first copy of a text is whole again. The made-up sets are made of random words, so their own sizes say nothing about real data; only on against off counts.
+**Limits.** A shared machine: the CPU seconds are a direction. What was seen is in memory only: after an open, and for what is older than about 230,000 to 460,000 pieces, the first copy of a text is whole again. The made-up sets are made of random words, so their own sizes say nothing about real data; only on against off counts. 
+
+**After the review (2026-12-13).** The reviewer found no wrong answer and no lost write, and named four limits that were not written here:
+- Two loads of the same input can cut a few texts in another way: the sorts of texts share 256 slots by a key that is new at each open. Only the size moves.
+- The table of the texts that were seen takes up to 13.1 MB for each open store with pieces, and no limit of the process counts it. With `--max-open-tenants 100` (the default) that is up to 1.31 GB (calculated). A store without pieces has no table.
+- One text of 30 MB that came three times in one trace got no pointer (24,875 pieces were not learned). The answers were right; nothing was saved.
+- The CPU seconds of the loads WITHOUT pieces are 2% to 7% higher in the table above than in the one of F167, on all seven sets. The two were made at other hours of a shared machine. If it is the code or the machine is OPEN until the instructions of both are counted.
