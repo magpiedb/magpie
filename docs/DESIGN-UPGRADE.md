@@ -900,7 +900,7 @@ One line each. No mechanism.
 - **Nothing of part B was run with Magpie's own folders:** a source opened with its own schema through `Pinned` and `Packed` with no `check_schema`; `Fields::new` on a schema of an older number (none exists with a record); a relinked store opened by `Store::open`; hard links through `IndexDir`. The probe of the added fields is plain Tantivy.
 - **`Index::validate_checksum` through `Packed`** (the checksum is of the logical bytes): not run.
 - **A delete of an empty list of ids as a record that does nothing** (B7): not read to the end, not run.
-- **What `Follow` does in a read-only store of the old build after `--finalize`** (B4): run in gate C: it keeps the data of before the upgrade and gives no error; the docs say to restart it.
+- **What `Follow` does in a read-only store of the old build after `--finalize`** (B4): run with the published 0.1.0 (F-U-1, point 12): it keeps the data of before the upgrade and gives no error; after `--finalize` its `refresh` fails and its queries still answer the old data. The docs say to restart it.
 - **The uploader after a relink** (B9): whether a new writer id uploads every linked file again: not read.
 - **The cleanup (`gc`) of the S3 writer:** only its doc comment was read (gate S read it and tests it with an upgrade). **`crates/server/src/backup.rs`, `local.rs`, `tenants.rs`:** read in part (the opens, the failures). **The bindings (Node, Python):** not read.
 - **The factor 2 of the room check, and every time and memory number:** measured in gate M (F-U-3).

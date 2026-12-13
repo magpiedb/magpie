@@ -179,7 +179,7 @@ upgrade.finalize("traces")  # or upgrade.undo("traces")
 `open` refuses an older store and changes nothing, unless you give the option `upgrade` the value `auto`. A read-only open never upgrades.
 
 <Warning>
-Restart every program that holds the store open read-only over an upgrade. A program of the new release gets the error "the store moved to another generation: open it again". A program of release 0.1.0 gets no error: it goes on with the data of before the upgrade.
+Restart every program that holds the store open read-only over an upgrade. A program of the new release gets the error "the store moved to another generation: open it again". A program of release 0.1.0 does not notice: it goes on with the data of before the upgrade.
 </Warning>
 
 With a log sink (Rust), read ["An upgrade in place and the sink"](https://github.com/magpiedb/magpie/blob/main/docs/guide/log-sink.md) first. The design: [`docs/DESIGN-UPGRADE.md`](https://github.com/magpiedb/magpie/blob/main/docs/DESIGN-UPGRADE.md), part B.
