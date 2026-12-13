@@ -227,6 +227,15 @@ nodocker() {
     else echo "Docker is running: quit Docker Desktop for the in-process engines (its VM takes RAM and CPU)" >&2; exit 2; fi
   fi
   # Builds and installs first, so no build runs between two timed steps (the harnesses skip theirs: FAIR_PREBUILT=1).
+  # The release machine builds once, before dev. Check that very binary again before each data set.
+  if [ -n "${FAIR_MAGPIE_SHA256:-}" ]; then
+    [ "$PLANNED" = magpie:zstd9-b1048576 ] && [ "$PART" = nodocker ] && [ -n "${CARGO_TARGET_DIR:-}" ] &&
+      printf '%s  %s\n' "$FAIR_MAGPIE_SHA256" "$CARGO_TARGET_DIR/release/magpie-bench" | shasum -a 256 -c - ||
+      { echo 'expected the prebuilt release binary and only Magpie' >&2; exit 2; }
+    export FAIR_PREBUILT=1
+    step "$PLANNED"
+    return
+  fi
   echo "=== builds | $(date +%T)" | tee -a "$LOG"
   # shellcheck disable=SC2086
   (CARGO_BUILD_JOBS=4 ${FAIR_HEAVY_WRAP:-} env PATH="$PATH" cargo build --release -p magpie-bench) >> "$RAW" 2>&1 || { echo "build of bench/magpie failed, see $RAW" >&2; exit 2; }

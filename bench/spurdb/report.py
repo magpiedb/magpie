@@ -6,9 +6,12 @@ fastest right one (report.py <folder> sql prints each way, its SQL and its time)
 import glob, json, os, re, statistics, sys
 
 D = sys.argv[1]
+release = sys.argv[3] if len(sys.argv) == 4 and sys.argv[2] == "release" else None
 R = []
 for p in sorted(glob.glob(f"{D}/**/*.json", recursive=True)):
-    if any(x in p for x in ("/smoke/", "/not-valid/", "/profile-load/")):
+    if release and os.path.basename(os.path.dirname(p)) not in ("magpie", release):
+        continue
+    if not release and any(x in p for x in ("/smoke/", "/not-valid/", "/profile-load/")):
         continue
     try:
         r = json.load(open(p))
@@ -171,7 +174,16 @@ def sql():
                     print(f"\n- {NAMES.get(q, q)}, {x['how']}: {'right' if x['ok'] else 'FAIL: ' + x.get('why', '')[:200]}; warm {ms(w.get('median_ms'))} / {ms(w.get('p95_ms'))} ms, {w.get('runs', 0)} runs; cold {ms(c.get('median_ms'))} / {ms(c.get('p95_ms'))} ms, {c.get('runs', 0)} runs\n  `{x['sql'] if 'sql' in x else json.dumps(x['request'])}`")
 
 
-if len(sys.argv) > 2:
+if release:
+    # Only the unmodified public binaries. Never pool versions or include the patched thread columns.
+    for data in ("long", "swe", "heavy"):
+        rows(f"### `{data}` local disk, 4 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie", "Magpie, pieces on"],
+             [x.format("@local") for x in S + M[::2]], data, (0, 1), 2)
+    rows("### `long` S3, 4 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie"],
+         [x.format("@s3") for x in S + M[:1]], "long", (0, 1), 2)
+    rows("### `long` local disk, 8 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie", "Magpie, pieces on"],
+         [x.format("+c8@local") for x in S + M[::2]], "long", (0, 1), 2)
+elif len(sys.argv) > 2:
     sql()
 else:
     data_tables()
