@@ -132,6 +132,34 @@ async fn a_tool_that_got_another_customer_is_a_difference_and_is_found() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The review of F171: two runs of the OpenAI SDK whose model answered with JSON that looks like a tool call. The
+/// `id` in it is what the model said: a search finds it, and the two runs are different.
+#[tokio::test]
+async fn an_answer_that_looks_like_a_tool_call_is_found_and_is_a_difference() {
+    let dir = temp("structured");
+    let (app, store) = serve(&dir);
+    for (trace, id) in [(GOOD, "orchard"), (BAD, "harbour")] {
+        let answer = json!({"type": "tool_call", "name": "edit", "id": id, "args": {"column": "city"}}).to_string();
+        let messages = json!([{"role": "assistant", "parts": [{"type": "text", "content": answer}], "finish_reason": "stop"}]).to_string();
+        let mut body = run(trace, true);
+        let span = &mut body["resourceSpans"][0]["scopeSpans"][0]["spans"][1];
+        let attrs = span["attributes"].as_array_mut().unwrap();
+        attrs.retain(|a| a["key"] != "gen_ai.output.messages");
+        attrs.push(attr("gen_ai.output.messages", &messages));
+        let (s, v) = post(&app, "/v1/traces", &[], &body.to_string()).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    store.commit().unwrap();
+    let (s, hits) = post(&app, "/v1/search", &[], &json!({"q": "harbour"}).to_string()).await;
+    assert_eq!((s, hits["spans"].as_array().map(Vec::len), &hits["spans"][0]["traceId"]), (StatusCode::OK, Some(1), &json!(BAD)), "{hits:#}");
+    let (s, d) = post(&app, "/v1/traces/diff", &[], &json!({"a": GOOD, "b": BAD}).to_string()).await;
+    assert_eq!(s, StatusCode::OK, "{d:#}");
+    assert!(d["firstDifference"]["differs"].as_array().is_some_and(|a| a.contains(&json!("output"))), "{d:#}");
+    drop(app);
+    Arc::try_unwrap(store).ok().expect("one handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test]
 async fn a_missing_trace_is_a_404_and_a_wrong_body_a_400_that_quotes_nothing() {
     let dir = temp("errors");

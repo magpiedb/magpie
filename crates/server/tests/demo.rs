@@ -328,3 +328,39 @@ fn a_refused_demo_drops_nothing_and_writes_nothing() {
     assert!(out.status.code() == Some(1) && err.contains("--metrics-addr"), "{err}");
     assert!(!fresh.exists(), "a refused demo made its store");
 }
+
+/// Two ports that cannot both listen: refused before the demo writes a sample. Linux binds both and says no at the
+/// `listen`, which came after the 103 samples (the review of F171). On macOS a wildcard address and one of its own
+/// addresses can both listen, so there only the flags say it.
+#[test]
+fn a_demo_whose_ports_cannot_both_listen_writes_nothing() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let of = |ip: &str| format!("{ip}:{free}");
+    let mut cases = vec![vec!["--http-addr".to_owned(), of("0.0.0.0"), "--grpc-addr".to_owned(), of("127.0.0.1")], vec!["--http-addr".to_owned(), of("127.0.0.1"), "--grpc-addr".to_owned(), "127.0.0.1:0".to_owned(), "--metrics-addr".to_owned(), of("0.0.0.0")]];
+    // Here the flags do not say it: whether an IPv6 wildcard takes the IPv4 port too is a setting of the machine.
+    if cfg!(target_os = "linux") && std::net::TcpListener::bind("[::]:0").is_ok() {
+        cases.push(vec!["--http-addr".to_owned(), of("[::]"), "--grpc-addr".to_owned(), of("127.0.0.1")]);
+        cases.push(vec!["--http-addr".to_owned(), of("127.0.0.1"), "--grpc-addr".to_owned(), "127.0.0.1:0".to_owned(), "--metrics-addr".to_owned(), of("[::]")]);
+    }
+    for flags in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store");
+        let mut child = server().args(["demo", "--dir", store.to_str().unwrap()]).args(&flags).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let code = loop {
+            if let Some(code) = child.try_wait().unwrap() {
+                break code.code();
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{flags:?}: the demo runs, with two servers on one port");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        assert!(matches!(code, Some(1 | 2)), "{flags:?}: {code:?} {err}");
+        assert!(!store.exists(), "{flags:?}: a demo that cannot listen wrote its samples: {err}");
+    }
+}

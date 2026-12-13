@@ -52,7 +52,7 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 ## Routes and answers
 
 - A start deletes only when nothing can refuse it (D672).
-- `genai/text.rs` (D675): a tool keeps every key; a message is its whole shape, not one key.
+- `genai/text.rs` (D675): what is around a value makes it a message, never its look inside data.
 - A local read-only store answers writes with 503 (`store_that_cannot_write_gets_503`). Do not change how `Error::ReadOnly` maps. A read-only server on a bucket answers 405.
 
 ## Import
