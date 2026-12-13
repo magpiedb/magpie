@@ -1,4 +1,4 @@
-// The tables of F-T-1: node table.mjs <runs.jsonl> [main] [new]
+// The tables of F160: node table.mjs <runs.jsonl> [main] [new]
 import fs from 'node:fs'
 const [file, a = 'main', b = 'new'] = process.argv.slice(2)
 const runs = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))

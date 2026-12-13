@@ -2,7 +2,7 @@
 
 This folder is [Tantivy](https://github.com/quickwit-oss/tantivy) 0.27.0 with the changes below. The commit "The source of Tantivy 0.27.0 as published on crates.io, not changed" holds the untouched source: `git diff <that commit> -- crates/tantivy` shows every line of ours. `crates/tantivy/upstream.sh diff` shows the same against the crate on crates.io, with no history needed.
 
-**Why a copy.** The load of agent runs needs two things inside the writer of Tantivy, which it has no place for from outside (decisions D-T-1 to D-T-3 in `docs/PLAN.md`). We do not wait for a release of somebody else, and a crate on crates.io cannot use a `[patch]` or a crate that is only a folder.
+**Why a copy.** The load of agent runs needs two things inside the writer of Tantivy, which it has no place for from outside (decisions D612 to D614 in `docs/PLAN.md`). We do not wait for a release of somebody else, and a crate on crates.io cannot use a `[patch]` or a crate that is only a folder.
 
 **The names.** The package is `magpiedb-tantivy` (the name `tantivy` is taken), the library is still called `tantivy`, so no `use` line changes:
 `tantivy = { package = "magpiedb-tantivy", path = "crates/tantivy", version = "=<the version of Magpie>" }`. It has the version of Magpie: every release publishes both, the copy first (`docs/RELEASE.md`).

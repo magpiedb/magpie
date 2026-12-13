@@ -10132,11 +10132,11 @@ The third change shows where every piece is one that another span needs (`crates
 ---
 
 
-## F-T-1. Loads of agent runs take 25% to 43% less time without a write log, 12% to 25% with one (ANU-140): a step that repeats the chat until then is read once, merges copy packed positions, and the words wait for the memory together
+## F160. Loads of agent runs take 25% to 43% less time without a write log, 12% to 25% with one (ANU-140): a step that repeats the chat until then is read once, merges copy packed positions, and the words wait for the memory together
 
 **Status: MEASURED, timed, every answer right (60 loads in 5 rounds and 48 in 3 rounds, Q1 to Q8 after each load and again after its merges: 0 wrong answers, 0 failed steps; `real-swe-smith-full-history` has no list of right answers, so its queries were not asked).** Date: 2026-12-13. Machine: one m7gd.4xlarge in us-east-1 (16 vCPU Graviton3, 64 GiB, local NVMe, the type of F105 and F155), nothing else running, each timed step after 5 s with the CPUs at most 2% busy. Settings of F105: zstd 9 in blocks of 1 MiB, one calling thread, no write log, the clock from open through close. The two builds ran in turn, in the other order in every second round. Main is `151a9203` (the groups of F155 with the fix of F157); in the table with the write log both builds are on `ee5f987e` (the fix of F158), the code that is to be merged. Raw files, scripts and how to run them: `results/anu140-less-work/` (`README.md` there).
 
-**What changed.** Three changes inside our own copy of Tantivy (D-T-1 to D-T-6, `crates/tantivy/CHANGES-FROM-TANTIVY.md`). Nothing to set. The files of the index have the same bytes as before for the same segment.
+**What changed.** Three changes inside our own copy of Tantivy (D612 to D617, `crates/tantivy/CHANGES-FROM-TANTIVY.md`). Nothing to set. The files of the index have the same bytes as before for the same segment.
 
 ### The load
 
@@ -10170,6 +10170,19 @@ Seconds: the median (the fastest to the slowest; the number of loads).
 
 One new import of the full history took 30.5 s and the other two 38.5 and 38.7, with the same CPU time. The cause was not looked into.
 
+### On a laptop
+
+The laptop of F157 on power (10 CPUs), the local trace service off, 5 rounds, the two builds in turn, no write log (`laptop.jsonl`). Loads only: the answers were checked on the AWS machine.
+
+| data set | main, s | new, s | | own memory, MiB |
+|---|---:|---:|---:|---:|
+| `heavy` | 17.0 (16.5 to 18.3) | **10.0 (9.9 to 10.2)** | **-41%** | 1,629, 1,485 |
+| `real-lmcache` | 5.4 (4.7 to 5.5) | **2.2 (2.1 to 2.4)** | **-59%** | 1,159, 645 |
+| `small` | 5.2 (5.2 to 5.3) | **4.4 (4.4 to 4.5)** | **-15%** | 2,132, 1,733 |
+| `real-wildchat` | 4.7 (4.6 to 4.7) | **4.2 (4.2 to 4.3)** | **-10%** | 2,247, 2,041 |
+
+The slowest new load is faster than the fastest one of main on all four sets. The disk after the load is the same within 0.03%.
+
 ### With the write log on the disk (the default of the library)
 
 The same loads with `Durability::Disk`: each write is in the log on the disk before the call returns. 3 rounds, the two builds in turn, both on `ee5f987e` (`write-log.jsonl`). Every answer is right.
@@ -10195,9 +10208,9 @@ One change after the other, 3 rounds, medians (`steps.jsonl`):
 | | `heavy`: load, s (CPU s) | the merges, s | `real-lmcache`: load, s (CPU s) | the merges, s | `small`: load, s (CPU s) | the merges, s |
 |---|---:|---:|---:|---:|---:|---:|
 | main | 17.9 (203) | 26 to 30 | 7.2 (54) | 9 | 10.8 (59) | 6 |
-| + a merge copies packed positions (D-T-2) | 17.9 (203) | **19 to 22** | 7.1 (54) | **7** | 10.7 (59) | **5** |
-| + a text that repeats is read once (D-T-3) | **12.9** (152) | 19 to 22 | **4.3** (21) | 7 | 10.8 (57) | 5 |
-| + the words go into the table 32 at a time (D-T-6) | **10.4** (120) | 19 | 4.2 (20) | 7 | **10.3** (49) | 5 |
+| + a merge copies packed positions (D613) | 17.9 (203) | **19 to 22** | 7.1 (54) | **7** | 10.7 (59) | **5** |
+| + a text that repeats is read once (D614) | **12.9** (152) | 19 to 22 | **4.3** (21) | 7 | 10.8 (57) | 5 |
+| + the words go into the table 32 at a time (D617) | **10.4** (120) | 19 | 4.2 (20) | 7 | **10.3** (49) | 5 |
 
 - The merges of a load run after it, so the first change is not in the seconds of a load. It takes 16% to 27% off them. (Their seconds come in steps of one or more, 19.3, 22.3, 26.3, so a small difference is not seen.)
 - The second change is the large one for agent runs. It costs nothing that can be seen where little repeats (`small`: the same seconds, 2 CPU seconds less).
@@ -10253,7 +10266,7 @@ The library with small commits (`lib-live.jsonl`; `magpie-bench live`: each span
 
 - The percents of the new build are parts of a smaller whole (`heavy`: 119 CPU seconds, not 203).
 - **The compression of the stored texts is the largest part now**, with zstd 9. A text that repeats is still stored in full and compressed again.
-- The scan of the words is 4% to 7% where the text is plain ASCII. So a faster scan for ASCII was not built (D-T-7). In `real-wildchat` another 9% are three functions for letters that are not ASCII (two lookups in the Unicode tables and the lower case). That is open.
+- The scan of the words is 4% to 7% where the text is plain ASCII. So a faster scan for ASCII was not built (D618). In `real-wildchat` another 9% are three functions for letters that are not ASCII (two lookups in the Unicode tables and the lower case). That is open.
 - A function under 0.35% is not in the files, so each sum is a little low.
 
 ### The room for the kept texts
@@ -10270,4 +10283,4 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 - **25 planted bugs**, each found by the test of its rule (`plant/plant.jsonl`).
 - The tests of Tantivy on our copy: 1,408 pass, 0 fail (1,346 unit tests, 5 of them ours; our 4 of `magpie_changes.rs`; 53 examples in the docs; 5 with the fail points). Not run: 8 unit tests and 2 examples that Tantivy itself marks as ignored, and the tests of the features `quickwit` and `jitexpr`, which we do not build. Two of the unit tests look for a panic of a debug check, so they need a build without `--release` (`crates/tantivy/upstream.sh test` does that).
 
-**Limits.** One machine type (Graviton3); no timed run on a laptop or on x64. The tables without a write log, the steps, the live writes, the imports and the profiles are of this code on `151a9203`, before the rebase on `ee5f987e`, which changes only when a load with a write log commits; the suites ran again after the rebase. `Durability::Os` was not timed. The gain depends on how much the texts have in common from their START: everything after the first difference is read in full, and a text whose first 256 bytes are new is read in full. An earlier text is found only in the same segment, and only while it has a place in the kept texts. Only the tokenizer of the store gives the promise of D-T-4.
+**Limits.** Two machines (Graviton3 and a laptop, both arm64); no timed run on x64. The tables without a write log, the steps, the live writes, the imports and the profiles are of this code on `151a9203`, before the rebase on `ee5f987e`, which changes only when a load with a write log commits; the suites ran again after the rebase. `Durability::Os` was not timed. The gain depends on how much the texts have in common from their START: everything after the first difference is read in full, and a text whose first 256 bytes are new is read in full. An earlier text is found only in the same segment, and only while it has a place in the kept texts. Only the tokenizer of the store gives the promise of D615.

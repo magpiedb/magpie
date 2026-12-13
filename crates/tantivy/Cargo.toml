@@ -4,7 +4,7 @@
 [package]
 name = "magpiedb-tantivy"
 version.workspace = true
-authors = ["Paul Masurel <paul.masurel@gmail.com>", "The Tantivy authors (AUTHORS)"]
+authors = ["The Tantivy authors (see AUTHORS)", "The Magpie authors"]
 license = "MIT"
 description = "Tantivy 0.27.0 with the small changes that Magpie needs. For Magpie only: use the crate `tantivy` for your own work."
 repository.workspace = true

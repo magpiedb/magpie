@@ -1,5 +1,5 @@
 //! A text that starts with the text of an earlier document of its segment (the next step of a chat) is read from there
-//! on only (ANU-140, D-T-3; the copy of Tantivy, `postings/repeats.rs`). Here with the tokenizer of the store: the index
+//! on only (ANU-140, D614; the copy of Tantivy, `postings/repeats.rs`). Here with the tokenizer of the store: the index
 //! must have the same bytes as one that read every text in full, and a store gives the same answers.
 //!
 //! `tantivy::postings::COUNTS` counts for the whole process: these tests run one at a time (`ONE`).

@@ -72,7 +72,7 @@ pub fn field_analyzer() -> TextAnalyzer {
 
 /// Gives an index the analyzer of its text fields.
 ///
-/// RESTARTABLE (D-T-3): a text that starts with the text of an earlier document of its segment (the next step of a
+/// RESTARTABLE (D614): a text that starts with the text of an earlier document of its segment (the next step of a
 /// chat) is read from there on only. That is right for this tokenizer, because it carries nothing over the end of a
 /// word that an ASCII separator follows: the count of backslashes starts again after each word, a run of pairs ends
 /// there, and the word without its escape letters (`variant`) comes before the cut. The words that are not in the text
