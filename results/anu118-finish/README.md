@@ -1,6 +1,6 @@
 # The end of the upgrade in place (ANU-118): raw results
 
-The findings: F-U-1 (the 12 points of the last review, the crash run), F-U-2 (a store in a bucket), F-U-3 (time, memory, disk) in `docs/FINDINGS.md`. The decisions: D-U-1 to D-U-15 in `docs/PLAN.md`. Counts, times and sizes only, never a text of a data set.
+The findings: F-U-1 (the 12 points of the last review, the crash run), F-U-2 (a store in a bucket), F-U-3 (time, memory, disk) in `docs/FINDINGS.md`. The decisions: D-U-1 to D-U-17 in `docs/PLAN.md`. Counts, times and sizes only, never a text of a data set.
 
 | file | what | made by |
 |---|---|---|
@@ -17,7 +17,7 @@ The findings: F-U-1 (the 12 points of the last review, the crash run), F-U-2 (a 
 | `check-scale12m.json` | the queries of `bench/scale` on the large store after its upgrade, each answer checked against the generator | `scripts/final.sh` |
 | `owner.txt` | point 9 as root on Linux, with the fix and without it | `scripts/owner.sh` |
 | `s3-kills.json` | 300 kills of a writer that upgrades a store in a bucket (MinIO) | `crates/server/tests/s3/upgrade.rs` |
-| `plant.py` | the 33 planted bugs; the result is `../planted-bugs-anu118-finish.jsonl` | itself |
+| `plant.py` | the 34 planted bugs; the result is `../planted-bugs-anu118-finish.jsonl` | itself |
 | `planted-bugs-of-the-gates-before.jsonl` | the bugs of the gates C, R, L and N planted again in the code of this branch | `../anu118/plant.py` |
 | `s3-planted-again.jsonl` | the 15 older planted bugs of the S3 code, in this branch | `crates/server/tests/s3-planted.sh` |
 | `machine.txt`, `cleanup-proof.txt` | the machine, and that nothing of it is left | `bench/ec2/fair.sh` |
