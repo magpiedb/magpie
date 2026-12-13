@@ -10090,3 +10090,41 @@ The test now makes the limits of 4 CPUs on every machine (`testing::BULK_CORES`)
 **The price.** None that is clear: 5 loads each in turn on the laptop of F157 with a write log (`os`): `small` 5.80 s before (5.74 to 5.98) and 6.04 after (5.77 to 6.13), `real-wildchat` 6.00 (5.80 to 6.11) and 5.88 (5.56 to 6.16). Files: `results/load-steps-2026-12-13/log-limit.jsonl`.
 
 **Limits.** The memory of the process itself on 4 CPUs was not measured, only what the program asks for.
+
+---
+
+## F-R-1. `get_trace` with pieces on took 1.8 times the memory of pieces off on a big trace. Now about the same, with the same answers and errors (ANU-72)
+
+**Status: COUNTED, BUILT, TESTED, 2026-12-13.** Bytes, no times (a shared Linux machine). "Peak" is the most memory that one call of `get_trace` had allocated at one time, as the program asks for it. Every answer was compared with the spans that were written. Files: `results/trace-read-memory-2026-12-13/` (`README.md` there). The plan came from `docs/plans/PIECES-WIN.md` on the branch `astra/pieces-win`; its numbers were counted again here.
+
+The two big traces of `magpie-stress bigtrace`, 100,000 spans, peak in MB:
+
+| | each span sends the message of its parent again (412 MB of text) | no repeats on purpose (208 MB of text) |
+|---|---|---|
+| pieces off | 512 | 308 |
+| **pieces on, before** | **909** | **543** |
+| 1. a text has exactly its length | 853 | 502 |
+| 2. only the pieces that another document needs are kept | 528 | 327 |
+| **3. a piece goes at the last text that needs it** | **528** | **323** |
+| pieces kept, before and now | 268,282 and 11,299 | 188,626 and 6,714 |
+
+**Why it was so much.** (1) A text of several pieces was put into a string that grows, and such a string doubles: 58 and 40 MB of spare room in these answers, in any trace with pieces on. (2) One pointer anywhere made the call keep every own piece of every document, next to the finished texts. Which pieces another document needs is in the columns, so the call knows it now before it reads the first document. (3) A kept piece stayed until the end of the call.
+
+The third change shows where every piece is one that another span needs (`crates/core/tests/trace_memory.rs`, peak in MB):
+
+| trace | off | on, before | 1 | 1 and 2 | 1, 2 and 3 |
+|---|---|---|---|---|---|
+| one pointer in 100,000 spans | 511 | 1,160 | 946 | 511 | 511 |
+| no pointer, 100,000 spans | 511 | 725 | 511 | 511 | 511 |
+| every text in two spans, 25,000 spans | 132 | 214 | 187 | 188 | **142** |
+| the same, each owner written after its user | 182 | 217 | 191 | 192 | **147** |
+| 8 texts of 1 MB, each in two spans | 14.7 | 21.1 | 19.1 | 19.2 | **15.0** |
+| a chat of 100 spans, each with all messages before it | 7.9 | 4.3 | 4.2 | 4.1 | 4.0 |
+
+**Left out: finish a document as soon as its owners are known.** The plan had this as its third change. Alone it took no byte from the peak at 4,000 spans (five of six traces exactly the same, the chat 0.04% more). On top of change 3 it would give 0.1% to 3%. Its price is work for nothing: an `upsert` writes an owner again after its user, so up to every document with a pointer was tried and had to wait (2,000 of 2,000; 1,000 of 2,000; 149 of 198; 15 of 3,933). Letting a piece go at its last use needs no order at all, and the errors of a damaged trace keep their order (`finish-early.jsonl`).
+
+**The other reads of big answers** hold their pieces in a cache with a limit, and next to it a list of the owners of the trace hour, never the pieces of the whole trace. They take more with pieces on, before and now. Peak in MB, off and on: `get_span` 0.6 and 5.3 (cache 4 MB), a page of 1,000 spans with previews of 3,000 characters 3.0 and 11.4 (4 MB), the run diff 3.7 and 9.0 (4 MB), all three on the first trace of `trace_memory.rs`. The export is the largest: 5.6 and 62.7 where every text is in two spans (cache 64 MB). Not changed here.
+
+**Tests.** `tests/trace_memory.rs` counts the bytes on seven traces: at most 1.2 times the peak of pieces off (now 1.09 at most, before up to 2.08), and at most 1.3 times all the bytes asked for (now 1.22, before 1.58). `tests/owners.rs`: the pieces kept are exactly those that other documents need, after merges in both orders, with one number in two hours; the length of each text is its capacity; nine damaged traces give the error of before; the answers during a purge. The new tests failed on the code before, but the last two, which hold what must not change. Nine planted bugs, all caught (`planted.jsonl`).
+
+**Limits.** Synthetic text. The memory of the process (what the system counts) was not measured here; only what the program asks for. The traces with every text in two spans are in the table at 25,000 spans, because larger ones have no pointer at all: the writer's table of one hour holds 65,536 pieces, and this trace writes one span in four again. With 32,000 spans 64,114 pieces were needed, with 33,000 none. That is how the writer was before; this change is in the read only.

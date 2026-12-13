@@ -553,7 +553,7 @@ One piece of code for `get_span`, `export`, a long preview, the scan search and 
 
 | Call | Today (code read) | With pieces | Other documents read |
 |---|---|---|---|
-| `get_trace` (`query.rs`) | every stored document of the trace, in address order | **Two steps**: read every document of the trace in address order, as today, and keep the own values; then build each text from them. Every owner is one of these documents | **None** |
+| `get_trace` (`query.rs`) | every stored document of the trace, in address order | **Two steps**: read every document of the trace in address order, as today, and keep the own values that another document needs (the recipes say it before the first read; each goes at its last use, D-R-1); then build each text from them. Every owner is one of these documents | **None** |
 | `get_span` (`export.rs`) | one stored document | The document, a resolver, its owners | **Measured** in the bench, step 1d (`results/pieces-1d-TABLES.md` section 4): median 0 to 2, 99th percentile up to 90. Blocks unpacked and column visits: **OPEN** (gate 3b) |
 | `trace_spans` | columns, and the parent id (`ParentOf`) | No change | None |
 | `export` | a segment is opened at its earliest start; **a segment with no matching row is dropped at once** (`Export::open_segment`) | **Owners are looked for in a list of ALL segments of the commit, kept apart from the rows.** A segment leaves that list only when every row that starts in an hour it covers has been made into a line; not when `next_row` has only handed such a row out (`Export::chunk` builds the lines later) | **Not measured** |
