@@ -329,6 +329,14 @@ pub mod internals {
         Ok(index)
     }
 
+    /// What an index holds now. `Index::reader` starts a thread that looks at the folder and can still make its lock
+    /// file there after the reader is gone: a test that then removes the folder failed once in some thousand runs with
+    /// "Directory not empty". This reader has no such thread, as the readers of a store.
+    pub fn searcher(index: &tantivy::Index) -> tantivy::Result<tantivy::Searcher> {
+        let reader: tantivy::IndexReader = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into()?;
+        Ok(reader.searcher())
+    }
+
     /// The folder of the live files of the store in `dir` (door.rs `live`): `dir` itself, or the generation folder
     /// that its record names after an upgrade in place (docs/DESIGN-UPGRADE.md B3). For tests and tools of this
     /// repo that look into the files of a store (`meta.json`, `traces/`, `wal/`, `spool/`): join the name onto this,

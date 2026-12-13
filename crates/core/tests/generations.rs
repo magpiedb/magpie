@@ -168,7 +168,7 @@ fn a_store_in_a_generation_answers_as_in_the_root() -> Result<()> {
     assert!(e.contains("gen-0000000002"), "{e}");
     // The index folders, for the tools of the repo.
     for sub in ["", "traces"] {
-        let docs = |d: &Path| magpiedb::internals::open_index(d.join(sub)).unwrap().reader().unwrap().searcher().num_docs();
+        let docs = |d: &Path| magpiedb::internals::searcher(&magpiedb::internals::open_index(d.join(sub)).unwrap()).unwrap().num_docs();
         assert_eq!(docs(&gen), docs(&root), "open_index of {sub:?}");
     }
 

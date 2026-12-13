@@ -224,7 +224,7 @@ fn an_owned_read_of_the_column_of_trace_ids_is_reserved() -> Result<()> {
     let control = &stores[1];
     // Opened through the store's packed folder (schema 14: never a bare `MmapDirectory`).
     let index = magpiedb::internals::open_index(&dirs[0])?;
-    let searcher = index.reader()?.searcher();
+    let searcher = magpiedb::internals::searcher(&index)?;
     assert_eq!(searcher.segment_readers().len(), 1, "one segment");
     let handles = searcher.segment_reader(0).fast_fields().dynamic_column_handles("trace_id")?;
     let handle = handles.iter().find(|h| h.column_type() == tantivy::columnar::ColumnType::Str).expect("the column of trace ids");

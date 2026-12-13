@@ -48,7 +48,7 @@ fn vint_len(v: u64) -> u64 {
 /// `insert_value`: the previous key is cleared at each block); a dictionary of ids has no value bytes.
 fn dictionaries(d: &std::path::Path) -> Vec<(u64, u64, Vec<u64>)> {
     let index = magpiedb::internals::open_index(d).unwrap(); // the folder that reads the packed .idx and .pos files (schema 14)
-    let searcher = index.reader().unwrap().searcher();
+    let searcher = magpiedb::internals::searcher(&index).unwrap();
     let mut out = Vec::new();
     for seg in searcher.segment_readers() {
         let Some(col) = seg.fast_fields().str("trace_id").unwrap() else { continue };
