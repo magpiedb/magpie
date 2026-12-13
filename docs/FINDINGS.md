@@ -10480,3 +10480,79 @@ The other tests: the text of the `429` and the four gauges say the numbers in us
 **Tests.** Two, with the cleanup of the second writer at once (grace 0). Both fail without the fix (`before.txt`), both pass with it (`after.txt`), 20 rounds of 20 (`rounds-20.txt`).
 
 **Limits.** MinIO only. A grace time of 30 minutes was not waited for.
+
+---
+
+## F-LC-1. A folder that is behind the bucket catches up, and a read-only server can keep a full local copy (ANU-145)
+
+**Status: TESTED on MinIO, 2026-12-13. Not run on Amazon S3. Not timed: the machine was shared.** Files: `results/anu145-local-copy/`. How it works: `docs/S3.md`, "A folder that is behind catches up" and "A read-only server with a full local copy". Decisions: D-LC-1 to D-LC-14.
+
+**What the first question costs a read-only server** (GET requests and bytes from the bucket; counts, no times). One synthetic store of 60,000 spans (78.2 MB, 77 files), blocks of 256 KB. "From the bucket": a new server with an empty cache folder for each question, after its open. "On the copy": `--copy-dir`, when the copy is whole. The 8 kinds are those of F145; the store is another one, so compare the two columns, not this table with F145.
+
+| question | from the bucket: GETs | bytes | on the copy |
+|---|---|---|---|
+| one whole trace by its id | 13 | 3.7 MB | 0 requests, 0 bytes |
+| count of the spans with a rare word | 18 | 42.5 MB | 0 requests, 0 bytes |
+| the 50 newest spans with a common word | 3 | 7.1 MB | 0 requests, 0 bytes |
+| count of an exact phrase | 42 | 48.8 MB | 0 requests, 0 bytes |
+| the 50 newest traces of one user | 0 | 0 | 0 requests, 0 bytes |
+| tokens per model, last day | 0 | 0 | 0 requests, 0 bytes |
+| traces where a tool failed and a given model ran | 0 | 0 | 0 requests, 0 bytes |
+| count of the tool calls with a common word, last day | 14 | 9.7 MB | 0 requests, 0 bytes |
+
+- The open of the server costs the same in both cases: 78 GETs, 5.8 MB. Three questions need no request after it: the blocks of the open hold what they read.
+- The fill of the copy, with that open: 155 GETs, 83.9 MB. The store has 78.2 MB, so the open is paid on top.
+- Each answer on the copy was equal to the answer from the bucket.
+
+**What a folder that is behind costs.** A folder at manifest 5 went to manifest 9: 51 of 78 files came, with one GET each; a download into an empty folder takes 78 GETs. The store is small (about 80 files, merged often): how much a real store saves depends on how much was merged since. A server whose folder was put back to an older state started with 55 GETs and fetched 53 files; its second start sent 18 GETs and fetched nothing.
+
+**What the tests show** (`crates/server/tests/s3/sync.rs`, `copy.rs`; `crates/core/tests/switch.rs`; the counts are of the last full run, `tests.txt`):
+
+| question | answer |
+|---|---|
+| Is the folder what a fresh download gives? | Yes: the same files with the same bytes, after a catch-up, after each stop, and after the next call on a stopped one. |
+| A stop at each step | 40 stops in three kinds of folder: 40 ended well with the next call. |
+| A stop at a random moment | 100 kills through the fault proxy (errors, cuts and delays on one run in three). 68 of them left a folder in the middle. 0 wrong folders. A reader that was open the whole time showed one whole state after each kill. |
+| An open read-only store under 50 catch-ups | 9,191 answers of one open reader and 776 of new ones, under writes, deletes, purges and merges: each was the answer of one manifest, and none was older than the one before. 38 of the 50 brought a delete file, 9 a merge. |
+| A purged text | In no file of the folder after the catch-up that brought the purge (39 texts). |
+| Questions that move between the bucket and the copy | 1,845 answers, 709 from the bucket and 1,136 from the copy, while the copy was made to fall behind again and again: none went back in time. |
+| Writes that the bucket does not have | Refused in 8 cases, nothing changed; with the word of the caller the folder follows. |
+| A manifest of another format version | Refused in 4 cases, nothing changed. |
+
+**What is found in a folder, and what is not** (39 files, each one damaged in turn):
+
+| damage | found by a normal catch-up | with `check_bytes` |
+|---|---|---|
+| a lost file, a file that was cut, a file whose end was never written | each one | each one |
+| one wrong bit in the middle of a file of the right size | **0 of 6** | 6 of 6 |
+
+A copy that answers finds a wrong byte only when a question cannot read it. The bucket then answers, and every file is checked. A wrong byte that still reads as a value gives a wrong answer, as on every local store.
+
+**Planted bugs.** 27 in the source, one at a time, each with the one test that must see it (`planted.jsonl`, made by `plant.py`), and 5 in the server processes (`planted-servers.jsonl`, with a control run that passes): all 32 were caught. Two needed a second try:
+
+- "A reader does not read the token again after it opened its files" was seen in one run and not in the next: the test met that moment by chance. A test of its own makes the moment now (`a_switch_in_the_middle_of_an_open_is_seen`): caught in 7 runs of 7.
+- "A file of the new state replaces one of the old state before the switch" first failed only because a rename had no file. It was planted in another way.
+
+**Bugs of our own that the tests found on the way:**
+
+- Tantivy keeps the memory map of a file by its NAME for as long as a reader holds it. A delete file that was replaced by one with the same name and other bytes was read with its old bytes by an open reader. A catch-up now makes the store forget its maps (`IndexDir::forget`).
+- A writer that is killed while it writes one of its two lists leaves a small temporary file. A catch-up kept it for ever. It deletes it now. (Found because a test copied a folder in that moment, in one run of three. The test makes such files itself now.)
+- A folder whose files cannot be read was taken for "holds no writes of its own". Now it is refused. (Found by reading the code again; the line has no test of its own.)
+
+**Limits.** MinIO on localhost and small stores (up to 78.2 MB), one machine (macOS), so no real network and no large merge. The kills stop a process, they are not power cuts; the order of the flushes was read in the code, not tested with a drive that loses its cache. How long a copy of a large store takes, and how much its download slows the questions at that time: not measured.
+
+---
+
+## F-LC-2. A service that needs 3 s for each answer is asked once for each small request (ANU-145)
+
+**Status: TESTED with a service made for the test and with the fault proxy, 2026-12-13.** Since F164 a small request waits 2 s for its answer, then it is sent again. A service that needs 3 s for EVERY answer got each request twice, and each took 5 s. Now the first wait is twice the slowest of the last eight answers, at least 2 s and at most 30 s (D-LC-15).
+
+| a service that needs 3 s for each answer | before | now |
+|---|---|---|
+| the first request | 2 tries, 5 s | 2 tries, 5 s |
+| each request after it | 2 tries, 5 s | 1 try, 3 s |
+| after eight quick answers | | the first wait is 2 s again |
+
+The seconds are waits on a clock that the test moves, so they are exact (`a_slow_service_is_asked_once_for_each_request` in `crates/s3/src/wire.rs`; it failed on the code before). With the proxy and real servers: a refresh of a reader gives up no request (`a_slow_service_still_works`).
+
+**Limits.** The rule looks at the last eight answers of one client. A service that is slow only now and then (one answer in ten) still gets a second request for that one, which is what the rule of F164 is for.

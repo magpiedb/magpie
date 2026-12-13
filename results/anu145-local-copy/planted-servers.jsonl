@@ -1,0 +1,6 @@
+{"bug": "restore-older", "what": "an empty folder is filled from the manifest before the newest one", "tests": "a_folder_and second_writer copy_a_server", "exit": 1, "failed": ["a_folder_and_its_bucket"], "passed": 2}
+{"bug": "no-folder-check", "what": "a folder with a store is not checked against the bucket", "tests": "a_folder_and second_writer copy_a_server", "exit": 1, "failed": ["a_folder_and_its_bucket"], "passed": 2}
+{"bug": "no-older-check", "what": "a folder that is older than the bucket becomes the writer", "tests": "a_folder_and second_writer copy_a_server", "exit": 1, "failed": ["a_folder_and_its_bucket"], "passed": 2}
+{"bug": "sync-drops-local-writes", "what": "ANU-145: a folder that is behind catches up although it holds writes of its own", "tests": "a_folder_and second_writer copy_a_server", "exit": 1, "failed": ["a_folder_and_its_bucket"], "passed": 2}
+{"bug": "copy-not-used", "what": "ANU-145: the questions go to the bucket although the full copy is whole", "tests": "a_folder_and second_writer copy_a_server", "exit": 1, "failed": ["copy_a_server_answers_from_its_copy"], "passed": 2}
+{"bug": "", "what": "control: the same build with no bug planted (must pass: exit 0)", "tests": "a_folder_and second_writer copy_a_server", "exit": 0, "failed": [], "passed": 3}

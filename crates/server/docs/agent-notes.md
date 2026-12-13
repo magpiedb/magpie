@@ -40,3 +40,9 @@ Read with `crates/server/AGENTS.md`.
 - One store, and the writer of a bucket, with `--upgrade auto` (D619, `src/upgrading.rs`): the ports open BEFORE the upgrade and a small desk answers every request with 503 until the server takes the same sockets over. A new route, port or flag of the server needs nothing there. Its texts start with `UPGRADE: ` (`WORD`); `/healthz` leaves the word out. Change together: `dist/healthcheck.sh` and `doctor.rs` read the line "the store is being upgraded".
 - An error in a line for a person goes through `upgrading::why` (no "io:", one full stop), and a command through `magpiedb::upgrade::command` or `tenants::command` (quotes).
 - With `--s3`: `magpie_s3::prepare` gives `NeedsUpgrade`, `main.rs` upgrades the folder and calls `prepare` again (D629).
+
+## The full copy of a read-only server (`--copy-dir`, ANU-145)
+
+- `Storage::serving` gives the store that answers now (the copy or the bucket): ask it for each request (`blocking`, `/metrics`), never keep it.
+- A new field of `copy` in `GET /v1/storage` (`magpie_s3::CopyStatus::json`) goes into `openapi.json`, the README ("S3", "Metrics") and `docs-site/reference/server-s3.mdx` in the same change.
+- Tests: `tests/s3/copy.rs` (the server, and a `Reader` in the test process), `tests/s3/sync.rs` (the folder; its kill tests start this test program again with `MAGPIE_S3_SYNC_CHILD`). `S3_SYNC_KILLS=300` for a longer kill run.
