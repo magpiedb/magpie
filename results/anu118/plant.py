@@ -11,7 +11,7 @@ folder (the tests) or in the worktree (`target/`, `stress/work`)."""
 import json, os, re, subprocess, sys
 
 gate, repo, out = sys.argv[1], sys.argv[2], sys.argv[3]
-env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4")
+env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS=os.environ.get("CARGO_BUILD_JOBS", "4"))
 NICE = ["nice", "-n", "15"]
 CORE = ["cargo", "test", "--release", "-p", "magpiedb"]
 S3 = ["cargo", "test", "--release", "-p", "magpie-server", "--features", "magpiedb/test-gen-layout", "--target-dir", "target/test-feature-test-gen-layout", "--test", "s3"]
@@ -60,9 +60,9 @@ BUGS = {"L": [
      [(STORE, "                crate::wal::empty_spool(&live)?;", "                crate::wal::empty_spool(&root)?;")], BOTH),
     ("the leftover rule removes the generation below the live one too", [(UPGRADE, "is_some_and(|g| g > live_gen)", "is_some_and(|g| g != live_gen)")], BOTH),
     ("the leftover rule runs before the door",
-     [(STORE, "        let look = crate::door::look(&root, false)?;\n        let path = match look {",
-       "        crate::upgrade::remove_leftovers(&root, &crate::door::live(&root).unwrap_or_else(|_| root.clone()))?;\n        let look = crate::door::look(&root, false)?;\n        let path = match look {")], BOTH),
-    ("the backup copies the files of the store folder", [(BACKUP, "let snap = snapshot(&live).map_err(|e| named(e, &live, from))?;", "let snap = snapshot(from)?;")], BOTH),
+     [(STORE, "        let look = match crate::door::look(&root, false) {",
+       "        crate::upgrade::remove_leftovers(&root, &crate::door::live(&root).unwrap_or_else(|_| root.clone()))?;\n        let look = match crate::door::look(&root, false) {")], BOTH),
+    ("the backup copies the files of the store folder", [(BACKUP, "let snap = snapshot(from, &live, waiting).map_err(|e| named(e, &live, from))?;", "let snap = snapshot(from, from, waiting)?;")], BOTH),
     ("disk_bytes counts the files of the store folder",
      [(STORE, "        let Some((_, path)) = &self.path else {\n            return Ok(self.follow", "        let Some((path, _)) = &self.path else {\n            return Ok(self.follow")], BOTH),
     ("the uploader opens the files of a commit in the store folder",
@@ -71,9 +71,9 @@ BUGS = {"L": [
     ("open_room reads the log and the segment files of the store folder",
      [(SPACE, "log_and_unfinished(&crate::door::live(dir).unwrap_or_else(|_| dir.to_path_buf()));", "log_and_unfinished(dir);")], BOTH),
     ("the S3 writer asks the store folder if it has a store (has_store)",
-     [(S3W, 'let has_store = !restoring && magpiedb::internals::live_folder(dir)?.join("meta.json").exists();', 'let has_store = !restoring && dir.join("meta.json").exists();')], ["gen_layout_s3", "gen_layout_s3_no_old_store"]),
+     [(S3W, 'let has_store = !restoring && magpiedb::internals::live_folder_of_any(dir)?.join("meta.json").exists();', 'let has_store = !restoring && dir.join("meta.json").exists();')], ["gen_layout_s3", "gen_layout_s3_no_old_store"]),
     ("the S3 writer reads the commit number of the store folder (local_seq)",
-     [(S3W, 'std::fs::read(magpiedb::internals::live_folder(dir)?.join("meta.json"))?', 'std::fs::read(dir.join("meta.json"))?')], ["gen_layout_s3", "gen_layout_s3_no_old_store"]),
+     [(S3W, 'std::fs::read(magpiedb::internals::live_folder_of_any(dir)?.join("meta.json"))?', 'std::fs::read(dir.join("meta.json"))?')], ["gen_layout_s3", "gen_layout_s3_no_old_store"]),
     ("an open of a generation folder is taken as an open of a store folder", [(DOOR, "Some(up) if is_gen && up.join(RECORD).exists() =>", "Some(up) if false && is_gen && up.join(RECORD).exists() =>")], BOTH),
     ("the backup looks in the store folder for writes that are only in the write log",
      [(BACKUP, "    all_committed(from, &live, snap.point.wal_seq)?;", "    all_committed(from, from, snap.point.wal_seq)?;")], BOTH),
@@ -84,7 +84,7 @@ BUGS = {"L": [
      [(STORE, "scores.into_iter().map(|s| self.fields.score_doc_as_it_is(s))", "scores.into_iter().map(|s| self.fields.score_to_doc(s))")], ["replay_unit"]),
     ("the new store has pieces when the caller says so, not when the source has them",
      [(UP, "        pieces: source.next_piece > 0,\n        ..opts.clone()\n    };\n    // Every commit", "        pieces: opts.pieces,\n        ..opts.clone()\n    };\n    // Every commit")], R),
-    ("the commits of the build store hold their own numbers, not the commit number of the source", [(UP, "Store::open_in(root, gen, build, Some(source.base_seq()))?;", "Store::open_in(root, gen, build, None)?;")], R),
+    ("the commits of the build store hold their own numbers, not the commit number of the source", [(UP, "Store::open_in(root, gen, build.clone(), Some(source.base_seq()))?;", "Store::open_in(root, gen, build.clone(), None)?;")], R),
     ("a source that stopped in a drop or a delete gets the commit number of its span index",
      [(UP, "            Some(Apart::Drop(_) | Apart::Delete(_)) => self.trace_seq,", "            Some(Apart::Drop(_) | Apart::Delete(_)) => self.span_seq,")], R),
     ("a drop that stopped is not finished: every span of the span index is carried",
@@ -93,7 +93,7 @@ BUGS = {"L": [
      [(UP, "Box::new(BooleanQuery::new(vec![(Occur::Must, all), (Occur::MustNot, Box::new(ByNum::new(live.clone(), false)))])),", "{\n                let _ = live;\n                all\n            }")], R),
     ("a plain commit that stopped: its scores are carried", [(UP, "is_some_and(|k| score_keys.contains(k))", "is_some_and(|k| score_keys.contains(k) && k.is_empty())")], R),
     ("a plain commit that stopped: the scores that it replaced do not come back", [(UP, "            for score in old_scores {", "            for score in old_scores.iter().take(0) {")], R),
-    ("the check walks the source a second time, not the new generation", [(UP, "    let got = new.walk(|_| Ok(()), |_| Ok(()))?;", "    let got = source.walk(|_| Ok(()), |_| Ok(()))?;")], R),
+    ("the check walks the source a second time, not the new generation", [(UP, "    let got = new.walk(&w, progress, |_| Ok(()), Ok)?;", "    let got = source.walk(&w, progress, |_| Ok(()), Ok)?;")], R),
     ("the check compares the counts only", [(UP, "    if got != *sums {", "    if (got.spans, got.scores) != (sums.spans, sums.scores) {")], R),
     ("the tail is a hard link of the log files of the source, not a copy",
      [(UP, "        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&to)?;\n        std::io::copy(&mut File::open(from)?, &mut out)?;\n        flushed(&out, &to)?;", "        fs::hard_link(from, &to)?;")], R),
@@ -102,13 +102,13 @@ BUGS = {"L": [
     ("publish does not flush the generation folder", [(UP, 'steps.run("publish-flush-generation-folder", || flush(&gen))?;', 'steps.run("publish-flush-generation-folder", || Ok(()))?;')], R),
     ("publish does not flush the store folder after the rename", [(UP, 'steps.run("publish-flush-store-folder-again", || flush(root))?;\n    report.generation', 'steps.run("publish-flush-store-folder-again", || Ok(()))?;\n    report.generation')], R),
     ("the temporary record of publish is not flushed",
-     [(UP, "            file.write_all(&door::record_of(Some(from_gen + 1)))?;\n            flushed(&file, &root.join(door::RECORD_TMP_NAME))", "            file.write_all(&door::record_of(Some(from_gen + 1)))?;\n            Ok(())")], R),
+     [(UP, "            file.write_all(&door::record_of(Some(from_gen + 1)))?;\n            owner.gets(&root.join(door::RECORD_TMP_NAME));\n            flushed(&file, &root.join(door::RECORD_TMP_NAME))", "            file.write_all(&door::record_of(Some(from_gen + 1)))?;\n            owner.gets(&root.join(door::RECORD_TMP_NAME));\n            Ok(())")], R),
     ("a rebuild that fails leaves its generation folder", [(UP, "            return Err(match remove_build(&gen) {\n                Ok(()) => e,\n                Err(clean) => also(e, &clean),\n            });", "            return Err(e);")], R + ["upgrade_disk"]),
     ("the room check never refuses", [(UP, "    if free < need {", "    if free < need && need == 0 {")], R + ["upgrade_disk"]),
-    ("the room check reads the volume of the temporary folder of the system", [(UP, "crate::space::volume(root) else { return Ok(()) };", "crate::space::volume(&std::env::temp_dir()) else { return Ok(()) };")], ["upgrade_disk"]),
-    ("the checksums of the source are not looked at", [(UP, "        source.checksums(&what)?;\n        Ok((source, tail, source_bytes))", "        Ok((source, tail, source_bytes))")], R),
+    ("the room check reads the volume of the temporary folder of the system", [(UP, "    let (free, total) = crate::space::volume(root).ok()?;", "    let (free, total) = crate::space::volume(&std::env::temp_dir()).ok()?;")], ["upgrade_disk"]),
+    ("the checksums of the source are not looked at", [(UP, "        source.checksums(&live, &what, Workers::of(opts, &source, true).threads, progress, (1, [0, 100]))?;\n        Ok((source, tail, source_bytes))", "        Ok((source, tail, source_bytes))")], R),
     ("a second upgrade starts while the old copy of the first is there",
-     [(UP, "    if !old.is_empty() {\n        return Err(refuse(format!(", "    if !old.is_empty() && root.as_os_str().is_empty() {\n        return Err(refuse(format!(")], R),
+     [(UP, "    if !old.is_empty() {\n        let back", "    if !old.is_empty() && root.as_os_str().is_empty() {\n        let back")], R),
     ("finalize does not remove `meta.json` of the old copy first", [(UP, "            match fs::remove_file(&meta) {", "            match Ok::<(), std::io::Error>(drop(meta)) {")], R),
     ("undo does not look for writes after the upgrade", [(UP, "    if writes > 0 && !lose_writes {", "    if writes > u64::MAX - 1 && !lose_writes {")], R),
     ("undo counts the commits only, not the records of the write log", [(UP, "    let last = seq + wal::records_after(&live, seq)?;\n    let writes", "    let last = seq;\n    let writes")], R),
@@ -120,10 +120,10 @@ BUGS = {"L": [
     ("a generation folder is taken as a store folder by the upgrade", [(UP, "    door::not_a_generation(root)?;\n    let lock", "    let lock")], R),
     ("the log file that the build store made stays in the new generation", [(UP, "    for dir in [gen.join(\"wal\"), gen.join(wal::SPOOL_DIR)] {", "    for dir in [gen.join(\"wal\"), gen.join(wal::SPOOL_DIR)].into_iter().take(0) {")], R),
     ("the check adds the hashes with XOR (two equal copies of a span cancel)",
-     [(UP, "sums.span_sum.wrapping_add(hash(&line))", "sums.span_sum ^ hash(&line)"), (UP, "sums.score_sum.wrapping_add(hash(line))", "sums.score_sum ^ hash(line)")], R),
+     [(UP, "sums.span_sum.wrapping_add(hash(&line))", "sums.span_sum ^ hash(&line)"), (UP, "sums.score_sum.wrapping_add(hash(&line))", "sums.score_sum ^ hash(&line)")], R),
     ("the last log file of the tail is copied with one byte less",
      [(UP, "        std::io::copy(&mut File::open(from)?, &mut out)?;", "        std::io::copy(&mut std::io::Read::take(File::open(from)?, fs::metadata(from)?.len().saturating_sub(1)), &mut out)?;")], R),
-    ("the commits of the build store have the number 0 (the tail is applied on a store that holds it)", [(UP, "Store::open_in(root, gen, build, Some(source.base_seq()))?;", "Store::open_in(root, gen, build, Some(0))?;")], R),
+    ("the commits of the build store have the number 0 (the tail is applied on a store that holds it)", [(UP, "Store::open_in(root, gen, build.clone(), Some(source.base_seq()))?;", "Store::open_in(root, gen, build.clone(), Some(0))?;")], R),
     ("replay replaces a span of the same id (a second copy of a span is lost)",
      [(STORE, "prepare_spans_how(&self.fields, spans, false, self.hasher.as_deref(), places, self.keep, false)?;", "prepare_spans_how(&self.fields, spans, true, self.hasher.as_deref(), places, self.keep, false)?;")], R),
     ("replay runs `normalize`", [(STORE, REC, "        let mut spans = spans;\n        spans.iter_mut().for_each(Span::normalize);\n" + REC)], ["replay_unit"]),
@@ -134,7 +134,7 @@ BUGS = {"L": [
     ("finalize removes the live generation too", [(UP, "                if g < live_gen {", "                if g <= live_gen {")], R),
     ("publish removes `meta.json` of the old store",
      [(UP, 'steps.run("publish-flush-store-folder-again", || flush(root))?;\n    report.generation', 'steps.run("publish-flush-store-folder-again", || flush(root))?;\n    let _ = fs::remove_file(live.join("meta.json"));\n    report.generation')], R),
-    ("the build store is opened as a store of its own (`Store::open` on the generation folder)", [(UP, "Store::open_in(root, gen, build, Some(source.base_seq()))?;", "Store::open(gen, build)?;")], R),
+    ("the build store is opened as a store of its own (`Store::open` on the generation folder)", [(UP, "Store::open_in(root, gen, build.clone(), Some(source.base_seq()))?;", "Store::open(gen, build.clone())?;")], R),
     # After the rebase onto the log sink (ANU-122).
     ("the build store gets the log sink of the caller", [(UP, "        log_sink: None,\n        strict_log: false,\n", "")], R),
     ("the open that applies the tail has no log sink (the copy of the sink gets a gap)",
@@ -173,10 +173,10 @@ BUGS = {"L": [
     ("`--check` takes the writer lock", [(UP, "    door::not_a_generation(root)?;\n    let (live, from) = door::look_source(root)?;", "    door::not_a_generation(root)?;\n    let _lock = WriterLock::acquire(root)?;\n    let (live, from) = door::look_source(root)?;")], C),
     ("`--check` makes a file", [(UP, "    let (live, from) = door::look_source(root)?;\n    let generation", "    let (live, from) = door::look_source(root)?;\n    fs::write(root.join(\"checked\"), b\"\")?;\n    let generation")], C),
     ("a failed tenant ends the run", [(SRV_UP, "                failed.push(json!({\"tenant\": id, \"error\": e.to_string()}));", "                failed.push(json!({\"tenant\": id, \"error\": e.to_string()}));\n                break;")], ["server_next"]),
-    ("exit code 0 after a failed tenant", [(SRV_UP, "    let ok = failed.is_empty();", "    let ok = true;")], ["server_next"]),
+    ("exit code 0 after a failed tenant", [(SRV_UP, "    let ok = failed.is_empty() && not_begun.is_empty();", "    let ok = true;")], ["server_next"]),
     ("`--undo` without the count of the writes after the upgrade", [(UP, "    if writes > 0 && !lose_writes {", "    if writes > 0 && !lose_writes && root.as_os_str().is_empty() {")], C),
     ("the server upgrades without the flag",
-     [(MAIN, "pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..Options::default() };\n        let dir = a.dir.clone();", "pieces: a.pieces, upgrade: magpiedb::Upgrade::Auto, min_free_bytes: a.min_free, ..Options::default() };\n        let dir = a.dir.clone();")], ["server_next"]),
+     [(MAIN, "        upgrade: magpiedb::Upgrade::Never,\n", "        upgrade: magpiedb::Upgrade::Auto,\n")], ["server_next"]),
     ("the message of a refused start has no command",
      [(LOCAL, "            Err(e @ magpiedb::Error::NeedsUpgrade { .. }) => return Err(needs_upgrade(dir, &e)),", "            Err(magpiedb::Error::NeedsUpgrade { .. }) => return Err(format!(\"cannot open store {}: it needs an upgrade\", dir.display())),")], ["server_next"]),
     ("a tenant that needs an upgrade answers the error of the open (a path), not the fixed text",
@@ -191,7 +191,7 @@ BUGS = {"L": [
     ("the sink is not asked in the first step of the upgrade", [(UP, "        sink_fits(root, &live, opts, &tail, source.base_seq(), plan.queries_change)?;\n", "")], C),
     ("after an undo to another format the refusal names the restore from the copy", [(UP, "    if mark.from_compat == mark.to_compat {\n        format!(\"Two ways out.", "    if mark.from_compat <= mark.to_compat || true {\n        format!(\"Two ways out.")], C),
     ("the old copy has no log line in the server", [(LOCAL, "    if let Ok(Some((bytes, since))) = store.old_copy() {", "    if let Ok(Some((bytes, since))) = store.old_copy().map(|_| None::<(u64, Option<i64>)>) {")], ["server_next"]),
-    ("the upgrade of the command keeps no old copy", [(SRV_UP, "            let r = magpiedb::upgrade::run(dir, opts)?;", "            let r = magpiedb::upgrade::run_no_old_copy(dir, opts)?;")], ["server_next"]),
+    ("the upgrade of the command keeps no old copy", [(SRV_UP, "            magpiedb::upgrade::run_with(dir, opts, true, &progress)\n", "            magpiedb::upgrade::run_with(dir, opts, false, &progress)\n"), (SRV_UP, "            return magpiedb::upgrade::run_with(dir, opts, true, &progress);", "            return magpiedb::upgrade::run_with(dir, opts, false, &progress);")], ["server_next"]),
 ]}[gate]
 
 
