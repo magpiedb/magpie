@@ -5618,7 +5618,7 @@ fn model_cut() {
     }
 }
 
-/// `model_cut` with the rule of the product that says which texts are cut (D-W-8, `src/seen.rs`): only a text that
+/// `model_cut` with the rule of the product that says which texts are cut (D651, `src/seen.rs`): only a text that
 /// repeats. What was seen is lost at every reopen, so the same text is cut once and whole another time. No answer may
 /// change.
 #[test]

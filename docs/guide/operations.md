@@ -112,7 +112,7 @@ Run the app of `acme` once with its key, or send a sample run in its place:
 
 ```sh
 export MAGPIE_KEY=mgp_...
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
+curl -fsSL https://magpiedb.com/sample.sh | bash
 ```
 
 Then open `http://127.0.0.1:4318`. The viewer asks for a key:
@@ -165,8 +165,7 @@ A person asks you to delete their data (a GDPR request). You look what there is,
 The commands use the user id `user-42`. With [API keys](#api-keys), add `-H "authorization: Bearer $MAGPIE_KEY"` to each one. To try it on made-up data first, send a sample run of that user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
-  bash -s -- --user user-42
+curl -fsSL https://magpiedb.com/sample.sh | bash -s -- --user user-42
 ```
 
 See what will go. `count` is the number of traces that have a span of this user, and the delete takes the same ones:
@@ -268,8 +267,7 @@ magpie-server --dir traces --mask mask.json
 Run your app once, or send a sample run with an address in its prompt:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
-  bash -s -- --text "My mail is bob@example.com"
+curl -fsSL https://magpiedb.com/sample.sh | bash -s -- --text "My mail is bob@example.com"
 ```
 
 Open the run in the viewer (`http://127.0.0.1:4318`): the prompt is `My mail is [EMAIL]`. `GET /v1/mask` counts the matches of each rule:
@@ -537,7 +535,7 @@ So, today:
 
 - **From 0.1.0 to the next release there is nothing to upgrade.** Both use format 14: make a copy of the store, stop the server, change the program, start it on the same folder. The way back is the same: 0.1.0 opens a store that the new build wrote. What is different in the answers: [`CHANGELOG.md`](../../CHANGELOG.md), "If you upgrade from 0.1.0". The check: `docs/FINDINGS.md` F146.
 - **In 0.1.0 there is no upgrade in place.** A store of another format is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)). The import keeps one copy of a span that the library's `write` stored twice.
-- From the next release: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
+- From the next release: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. A server with `--upgrade auto` does it at its start and answers `503` meanwhile, with no way back. A store in a bucket: update the writer first, then the read-only servers. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
 - A newer store in an older build is refused too, and nothing is changed: go back to the newer build.
 - A folder with files and no `store.json` is refused. A new store needs an empty folder.
 - The design of the upgrade in place: [`docs/DESIGN-UPGRADE.md`](../DESIGN-UPGRADE.md), part B.

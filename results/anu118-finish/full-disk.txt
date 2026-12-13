@@ -1,0 +1,15 @@
+== the volume has no room: the room check (1384 MB free, the reserve is 600 MB)
+magpie-server upgrade: NOT upgraded: DISK_FULL: the upgrade of /mnt/nvme/small-disk/store needs 1467 MB on the volume of the store (2 times the 434 MB of its files, 3 times the 0 MB of its write log, and the 600 MB that the store keeps free), and it has 1384 MB free. With the old copy kept, the store needs its size twice until the upgrade is finalized. Nothing was changed. The store is as it was before the command: the release that wrote it still opens it. Fix the cause and run the command again.
+exit 1
+every file of the store is as before
+== another program fills the volume while the upgrade copies (the reserve is 50 MB)
+magpie-server upgrade: NOT upgraded: DISK_FULL: the volume of the store ran out of room while the upgrade wrote the new files: it needs 917 MB free, and 134 MB are free now that its new files are removed. It had the room when it began, so another program wrote to this volume at the same time. The store is as it was before the command: the release that wrote it still opens it. Fix the cause and run the command again.
+exit 1
+the other program took 1250 MB
+every file of the store is as before
+no folder of the upgrade is left
+== the other program is gone: the command again (1384 MB free)
+magpie-server upgrade: upgraded: /mnt/nvme/small-disk/store now has format version 15 (it had 14): 809982 spans and 0 scores of the old files were written again and checked against them, then 0 records of the write log were applied. Now: start the server of this build. The old files are kept as the old copy (434 MB): when you are sure, free them with `magpie-server upgrade --finalize --dir /mnt/nvme/small-disk/store`; to go back, run `magpie-server upgrade --undo --dir /mnt/nvme/small-disk/store`. An older release of Magpie now refuses this store.
+exit 0
+809982 spans
+DISK DONE

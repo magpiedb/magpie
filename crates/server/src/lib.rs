@@ -11,6 +11,7 @@ pub mod query_cli;
 pub mod auth;
 pub mod backup;
 pub mod upgrade;
+pub mod upgrading;
 mod mcp;
 pub mod mcp_configure;
 mod mcp_prompts;
@@ -69,7 +70,8 @@ pub fn store_options() -> magpiedb::Options {
     magpiedb::Options { load_memory_bytes: Some(0), ..magpiedb::Options::default() }
 }
 
-/// Writes (OTLP exports, scores) that read, decode and write at the same time (D263).
+/// Writes (OTLP exports, scores) that read, decode and write at the same time (D263), if `with_ingest_places` does not
+/// say it.
 const INGEST_SLOTS: usize = 16;
 /// Writes that wait for one of the `INGEST_SLOTS`, with their bodies not read yet. More: 429 / UNAVAILABLE at once.
 const INGEST_QUEUE: usize = 64;
@@ -190,12 +192,14 @@ pub(crate) struct Extra {
     handler: MethodRouter<()>,
 }
 
-/// The places of writes (D263): at most `INGEST_SLOTS` run, at most `INGEST_QUEUE` more wait, and the rest get 429
+/// The places of writes (D263): at most `running` run, at most `waiting` more wait, and the rest get 429
 /// (gRPC UNAVAILABLE: OTLP clients send it again later) at once. A write takes its place before its body is read
 /// (HTTP) or decoded (gRPC), so a waiting write holds no body: it waits in the socket. It keeps its place until its
 /// work on the store ends, also when the client goes away (the place goes into the blocking task).
 #[derive(Clone)]
 struct Admission {
+    running: usize,
+    waiting: usize,
     slots: Arc<Semaphore>,
     places: Arc<Semaphore>,
     /// The memory of the decodes in flight, in KiB (D269).
@@ -212,17 +216,23 @@ pub(crate) struct Place {
 
 impl Admission {
     fn new(memory: u64) -> Admission {
+        Admission::with_places(INGEST_SLOTS, INGEST_QUEUE, memory)
+    }
+
+    fn with_places(running: usize, waiting: usize, memory: u64) -> Admission {
         let memory_kib = u32::try_from(memory.div_ceil(1024)).unwrap_or(u32::MAX).max(1);
         Admission {
-            slots: Arc::new(Semaphore::new(INGEST_SLOTS)),
-            places: Arc::new(Semaphore::new(INGEST_SLOTS + INGEST_QUEUE)),
+            running,
+            waiting,
+            slots: Arc::new(Semaphore::new(running)),
+            places: Arc::new(Semaphore::new(running.saturating_add(waiting))),
             memory: Arc::new(Semaphore::new(memory_kib as usize)),
             memory_kib,
         }
     }
 
     async fn enter(&self) -> Result<Place, Failure> {
-        let busy = || (StatusCode::TOO_MANY_REQUESTS, format!("BUSY: {INGEST_SLOTS} writes run and {INGEST_QUEUE} wait; send it again later"));
+        let busy = || (StatusCode::TOO_MANY_REQUESTS, format!("BUSY: {} writes run and {} wait; send it again later", self.running, self.waiting));
         let place = self.places.clone().try_acquire_owned().map_err(|_| busy())?;
         let slot = self.slots.clone().acquire_owned().await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
         Ok(Place { _place: place, _slot: slot, _memory: None })
@@ -381,7 +391,35 @@ impl Server {
     /// The memory that the decodes of the writes in flight may take at once (`--ingest-memory-mb`, D269). Left
     /// out: `INGEST_MEMORY`.
     pub fn with_ingest_memory(mut self, bytes: u64) -> Server {
-        self.admission = Admission::new(bytes);
+        self.admission = Admission::with_places(self.admission.running, self.admission.waiting, bytes);
+        self
+    }
+
+    /// At most `running` writes (OTLP exports, scores) read, decode and write at once. `waiting` more wait, with their
+    /// bodies not read yet. The next one gets `429` (gRPC `UNAVAILABLE`) at once, and an OTLP client sends it again.
+    /// Left out: 16 and 64. The memory of the decodes keeps its own limit (`with_ingest_memory`).
+    ///
+    /// Take more places when a write waits for something slow while the CPU has nothing to do: a log sink
+    /// (`magpiedb::LogSink`) that takes 250 ms for a call. The writes that run at the same moment share one call, so 16
+    /// places give at most 64 writes a second, and 64 places 256. Writes that wait for the CPU or for the disk of the
+    /// store gain nothing.
+    ///
+    /// A running write holds its body and its spans (up to the body limit and `with_request_caps`): the most memory
+    /// that writes can take grows with `running`.
+    ///
+    /// While it works on the store or waits for the sink, it also holds one thread of the blocking pool of the tokio
+    /// runtime (512 threads, if the program does not set `max_blocking_threads`). Queries use the same pool, so keep
+    /// `running` well under its size. With more, nothing locks up: the writes take turns on the threads, and a query
+    /// waits for its turn behind them. But a sink must then need no thread of this pool (a lookup of a host name by
+    /// tokio or reqwest needs one): give it a runtime of its own, or it waits for writes that wait for it.
+    ///
+    /// # Panics
+    ///
+    /// When `running` is 0 (no write could ever run), or the two together are more than
+    /// `tokio::sync::Semaphore::MAX_PERMITS`.
+    pub fn with_ingest_places(mut self, running: usize, waiting: usize) -> Server {
+        assert!(running > 0, "with_ingest_places(0, {waiting}): at least 1 write must be able to run. To stop the writes, use with_write_door");
+        self.admission = Admission::with_places(running, waiting, u64::from(self.admission.memory_kib) * 1024);
         self
     }
 
@@ -922,6 +960,7 @@ pub(crate) struct RpcStatus {
 }
 
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
+    let upgrade = message.starts_with(upgrading::WORD);
     let code = match status {
         StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => 14, // UNAVAILABLE
         StatusCode::PAYLOAD_TOO_LARGE => 8,             // RESOURCE_EXHAUSTED
@@ -934,17 +973,19 @@ fn otlp_error(json: bool, (status, message): Failure) -> Response {
         RpcStatus { code, message }.encode_to_vec()
     };
     let mut resp = (status, [(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response();
-    retry_after(&mut resp);
+    retry_after(&mut resp, upgrade);
     resp
 }
 
-/// A 429 and a 503 say when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`). A 408 closes its
+/// A 429 and a 503 say when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`); in 5 s while the
+/// store is upgraded (`upgrade`), which takes longer than a moment. (An SDK of OpenTelemetry gives up after 10 s by
+/// default: with 5 s it tries twice.) A 408 closes its
 /// connection: the rest of the body may still come.
-pub(crate) fn retry_after(resp: &mut Response) {
+pub(crate) fn retry_after(resp: &mut Response, upgrade: bool) {
     match resp.status() {
         // A 503 too (ANU-88): the store cannot take the request now (the limit of open stores, of threads, a full
         // disk), and the same request passes later.
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"))),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static(if upgrade { "5" } else { "1" }))),
         StatusCode::REQUEST_TIMEOUT => drop(resp.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"))),
         _ => {}
     }

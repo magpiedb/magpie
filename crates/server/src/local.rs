@@ -94,14 +94,18 @@ pub fn needs_upgrade(dir: &Path, e: &magpiedb::Error) -> String {
         magpiedb::Error::NeedsUpgrade { from, to, .. } => (*from, *to),
         _ => (0, 0),
     };
-    let d = dir.display();
+    let cmd = |flags| magpiedb::upgrade::command(flags, dir);
     format!(
-        "the server did not start: the store {d} needs an upgrade. An older release of Magpie wrote it (format version {from}); this build works with format version {to}. Nothing was changed. Do one of:\n  \
-         1. See what it takes:  magpie-server upgrade --check --dir {d}\n     \
-            Then upgrade:       magpie-server upgrade --dir {d}\n     \
-            (it keeps the old files as an old copy, so `magpie-server upgrade --undo --dir {d}` goes back). Then start the server again.\n  \
+        "the server did not start: the store {} needs an upgrade. An older release of Magpie wrote it (format version {from}); this build works with format version {to}. Nothing was changed. Do one of:\n  \
+         1. See what it takes:  {}\n     \
+            Then upgrade:       {}\n     \
+            (it keeps the old files as an old copy, so `{}` goes back). Then start the server again.\n  \
          2. Or let the server do it at its start: add --upgrade auto (no old copy is kept: no undo).\n  \
-         3. Or start the release of Magpie that wrote the store: it still opens it."
+         3. Or start the release of Magpie that wrote the store: it still opens it.",
+        dir.display(),
+        cmd("--check"),
+        cmd(""),
+        cmd("--undo")
     )
 }
 
@@ -110,8 +114,8 @@ const OLD_COPY_LINE: Duration = Duration::from_secs(24 * 3600);
 
 /// One log line a day while a store has the old copy of an upgrade in place (docs/DESIGN-UPGRADE.md B10): it holds
 /// text that deletes and the retention removed from the store since, and it uses disk. `said`: when the line was
-/// last written for this store. `flags`: the flags that name the store to the command.
-pub(crate) fn say_old_copy(store: &Store, what: &str, flags: &str, said: &mut Option<Instant>) {
+/// last written for this store. `finalize`: the command that removes the copy.
+pub(crate) fn say_old_copy(store: &Store, what: &str, finalize: &str, said: &mut Option<Instant>) {
     if said.is_some_and(|at| at.elapsed() < OLD_COPY_LINE) {
         return;
     }
@@ -122,7 +126,7 @@ pub(crate) fn say_old_copy(store: &Store, what: &str, flags: &str, said: &mut Op
             format!(", kept for {} days", (now - ms).max(0) / 86_400_000)
         });
         eprintln!(
-            "magpie-server: {what} still has the old copy of its upgrade ({} MB{}). It holds the store as it was before the upgrade, also text that was deleted or dropped since. When you are sure of the upgrade, remove it: `magpie-server upgrade --finalize {flags}` (stop the server first). A purge removes it too.",
+            "magpie-server: {what} still has the old copy of its upgrade ({} MB{}). It holds the store as it was before the upgrade, also text that was deleted or dropped since. When you are sure of the upgrade, remove it: `{finalize}` (stop the server first). A purge removes it too.",
             bytes.div_ceil(1 << 20),
             days.unwrap_or_default()
         );
@@ -235,7 +239,7 @@ impl Local {
         }
         let mut state = self.state.lock().unwrap();
         if let Some(s) = self.slot.read().unwrap().as_ref() {
-            say_old_copy(s, "the store", &format!("--dir {}", self.dir.display()), &mut self.old_copy_said.lock().unwrap());
+            say_old_copy(s, "the store", &magpiedb::upgrade::command("--finalize", &self.dir), &mut self.old_copy_said.lock().unwrap());
         }
         let (health, refused) = match self.slot.read().unwrap().as_ref() {
             Some(s) => (Some(s.health()), s.refused_writes()),

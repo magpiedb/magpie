@@ -46,8 +46,7 @@ magpie-server --dir traces --mask mask.json
 Run your app once, or send a sample run with an address in its prompt:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
-  bash -s -- --text "My mail is bob@example.com"
+curl -fsSL https://magpiedb.com/sample.sh | bash -s -- --text "My mail is bob@example.com"
 ```
 
 Open the run in the [viewer](http://127.0.0.1:4318): the prompt is `My mail is [EMAIL]`. `GET /v1/mask` counts the matches of each rule, and never shows a value:

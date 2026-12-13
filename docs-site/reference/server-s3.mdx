@@ -80,7 +80,8 @@ The store is on the local disk, as without `--s3`: writes, the write log and que
 | commits between two uploads | Uploaded as one. Files made and merged away in between are never uploaded. Only the newest waiting commit waits (F88). |
 | no writes | A manifest every half of `--s3-lease` (30 s), so the lease stays fresh. |
 | an upload fails | Tried again about every second. Writes are still accepted, on the local disk. `GET /v1/storage` shows `lastError` and how far the bucket is behind. Nothing limits how far. |
-| an answer is lost (timeout, broken connection, `500`) | The writer reads what the bucket holds under that number. The status never says more than the bucket holds (F88). |
+| an answer is lost (timeout, broken connection, `500`) | The writer sends the manifest again and reads what the bucket holds under that number. The status never says more than the bucket holds (F88). |
+| an answer does not come | Sent again on a new connection after 2 s, then after 4, 8 and 16 s more (from the next release; 30 s each time before). A file over 512 KiB waits 30 s. A read-only server does the same. |
 | SIGINT or SIGTERM | The server closes the store, uploads the last commit and says `the last commit is in the bucket (manifest N)`. If that upload fails, it ends with an error; the next start on the same folder uploads it. |
 | an error of the service | Shown as the action, the kind, the HTTP status and the error code: `S3 request failed (PUT manifest): an error answer, HTTP 503 SlowDown, after 10 retries`. Never the URL, the body of the answer or a key id. |
 
@@ -99,8 +100,11 @@ When a writer starts, it compares its `--dir` with the bucket. The folder rememb
 | a store that made the newest manifest, with an older last commit | newer | **Refused.** The disk was put back to an older state, from the same run of the writer. |
 | a store that this bucket never saw | a store | **Refused.** |
 | a store of this bucket | another writer wrote since | **Refused.** The folder and the bucket hold different writes. |
-| a store of another format version | any | **Refused** before anything is written. |
-| any | a newest manifest of another format version | **Refused** before anything is written. A read-only server keeps the manifest it shows and says why in `GET /v1/storage` (`refused`). |
+| a store of an older format | the same store, or no store | From the next release: **refused** with the commands, or upgraded first with `--upgrade auto`. Then the new files are uploaded ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
+| empty, or not there | a store of an older format | From the next release: **refused** before the download, or downloaded and upgraded with `--upgrade auto`. |
+| any | a store of a newer format | **Refused** before anything is written. |
+
+A read-only server that meets a manifest of another format keeps the manifest it shows and says why in `GET /v1/storage` (`refused`).
 
 Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, gets `another writer (epoch N) wrote to ... after this folder's last upload`.
 

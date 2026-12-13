@@ -39,7 +39,7 @@
 //! stands still keeps its slot and no more: the groups behind it have ended, and what waits of them in the queue is the
 //! name of a segment, until the load commits (`commit_text`). Test: `tests/load_memory.rs`.
 //!
-//! **Pieces (ANU-72, D-W-1 to D-W-4).** A store with pieces makes groups too. Everything that has an order stays with
+//! **Pieces (ANU-72, D644 to D647).** A store with pieces makes groups too. Everything that has an order stays with
 //! the one writer thread: which span owns a piece, the numbers, the tables, the proof that a replaced text has no
 //! pointer. A worker gets documents that are finished, and nothing else. What the pieces add to the memory is counted
 //! before it is made: the writer's account W is a part of the memory of the load (`limits`); the cut texts of a batch
@@ -723,7 +723,7 @@ mod tests {
         assert_eq!((least(0), least(w)), (Some(1225), Some(1396)), "the numbers in the docs of `Options::load_memory_bytes`");
     }
 
-    /// A document that is larger than a group gets its room before the writer thread makes it (D-W-2): the group that is
+    /// A document that is larger than a group gets its room before the writer thread makes it (D645): the group that is
     /// collected goes to a worker, and the room is there only when the groups in work have ended.
     #[test]
     fn the_room_of_a_large_document_comes_first() {

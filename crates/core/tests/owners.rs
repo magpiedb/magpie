@@ -828,9 +828,9 @@ fn trace_reads(when: &str, st: &Store, control: &Store) -> Result<Vec<(String, u
 /// the store takes its segments in any order).
 fn one_segment(dir: &std::path::Path, earliest_first: bool) -> Result<()> {
     let _lock = internals::writer_lock(dir)?;
-    let index = internals::open_index(&testing::live(dir))?;
+    let index = internals::open_index(dir)?;
     let mut ids = Vec::new();
-    for seg in index.reader()?.searcher().segment_readers() {
+    for seg in magpiedb::internals::searcher(&index)?.segment_readers() {
         ids.push((seg.fast_fields().i64("started_at")?.min_value(), seg.segment_id()));
     }
     ids.sort_unstable();
@@ -991,7 +991,7 @@ fn a_damaged_trace_gives_the_same_error_as_before() -> Result<()> {
         st.close()?;
         {
             let _lock = internals::writer_lock(&d)?;
-            let index = internals::open_index(&testing::live(&d))?;
+            let index = internals::open_index(&d)?;
             let schema = index.schema();
             let field = |name: &str| schema.get_field(name).unwrap();
             let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20)?;

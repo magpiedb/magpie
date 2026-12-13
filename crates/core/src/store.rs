@@ -171,7 +171,7 @@ pub struct Options {
     /// Store a repeated text once (ANU-72, docs/DESIGN-PIECES.md, F68): a long text that has at least 1 KB, and at least
     /// a sixteenth of its bytes, in common with other texts of the same trace and hour is cut into pieces of about 1 KB,
     /// and a piece that an earlier span of them holds is kept once, as a pointer. Every other text is written as without
-    /// this option (`seen.rs`, F-W-2). The store remembers what it saw in about 13 MB of memory, which is empty at each open.
+    /// this option (`seen.rs`, F168). The store remembers what it saw in about 13 MB of memory, which is empty at each open.
     /// The rule is conservative: a trace shares only when the writer knew it from its first span; a replaced text
     /// that others point to makes its hour be written whole again, and that hour then stays whole ("PLAIN"). Every
     /// read gives the whole text back. Until the fast search (gate 4), a text query reads every span with a pointer,
@@ -1944,6 +1944,15 @@ pub mod testing {
     /// Every upgrade, finalize and undo of this process (store/upgrade.rs) stops the process (`abort`, no clean-up)
     /// right after its step with this number (1: the first; the names: `UPGRADE_STEPS`). 0: never.
     pub static UPGRADE_ABORT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// The same, with a panic before the step, once: the next upgrade of the process runs. 0: never.
+    pub static UPGRADE_PANIC_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// The step with this number of every such call of the process waits before it runs while this file is there.
+    pub static UPGRADE_HOLD: std::sync::Mutex<Option<(u64, std::path::PathBuf)>> = std::sync::Mutex::new(None);
+    /// `QUERIES_CHANGE` for every thread of the process.
+    pub static QUERIES_CHANGE_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// The threads that read the source and the new generation in every upgrade of this process (store/upgrade.rs
+    /// `Workers`). 0: what the machine and the options say.
+    pub static UPGRADE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     /// The rules of this build refuse a span that an older build took (`upgrade::Step::rules_change`): with this
     /// on, `Span::rules` refuses a span of the kind `RULES_CHANGE_KIND`. For the whole process (the rules are asked
     /// on the thread of the caller and on the writer thread).
@@ -2190,6 +2199,7 @@ enum Prepared {
 
 /// A write between its two halves (`Store::prepare`, `Store::put`).
 pub(crate) struct Batch {
+    /// Spans, or scores (`Store::prepare_replay_scores`).
     spans: usize,
     /// What it counts in the queue.
     bytes: usize,
@@ -4995,6 +5005,8 @@ struct Front {
     max_queued_bytes: usize,
     /// The reserve of free space of this store (`Options::min_free_bytes`).
     space: Arc<crate::space::Space>,
+    /// The build store of an upgrade (`open_in` with a commit number): see `Store::room`.
+    build: bool,
     /// The queue of the log sink and its thread (`Options::log_sink`, sink.rs). None: no sink.
     sink: Option<Arc<crate::sink::Queue>>,
     sink_thread: Mutex<Option<JoinHandle<()>>>,
@@ -5344,7 +5356,7 @@ impl Store {
             // takes the writer lock itself), with no old copy kept, then this open again.
             Err(Error::NeedsUpgrade { .. }) if opts.upgrade == Upgrade::Auto => {
                 drop(lock);
-                upgrade::rebuild(&root, &opts, false, false)?;
+                upgrade::rebuild(&root, &opts, false, false, &upgrade::UpgradeProgress::new())?;
                 return Store::open_how(&root, opts, apply_log);
             }
             look => look?,
@@ -5361,9 +5373,7 @@ impl Store {
                 // open that is refused changes nothing.
                 crate::upgrade::remove_leftovers(&root, &live)?;
                 // The old files of an upgrade at an open (`Upgrade::Auto`), when a stop left them: they go now.
-                if opts.upgrade == Upgrade::Auto {
-                    upgrade::finish_auto(&root, &live)?;
-                }
+                upgrade::finish_auto(&root, &live)?;
                 live
             }
             // A new store: its record first, then its indexes. A stop between the two leaves a folder with the
@@ -5754,6 +5764,7 @@ impl Store {
                 durability: opts.durability,
                 max_queued_bytes: opts.max_queued_bytes,
                 space,
+                build: commit_as.is_some(),
                 sink,
                 sink_thread: Mutex::new(sink_thread),
                 _lock: lock,
@@ -5964,6 +5975,9 @@ impl Store {
     /// `bytes` bytes of new data? The error `DISK_FULL` when not. Asked before the record of the write is made.
     fn room(&self, bytes: usize) -> Result<()> {
         match &self.front {
+            // The build store of an upgrade holds no write that somebody was told is accepted, and the upgrade asked for
+            // the room of all its files before it began (`upgrade::room`): only the reserve counts (D635).
+            Some(f) if f.build => f.space.room(0, 0),
             // The write's own room: its record in the write log, and the commit of its bytes.
             Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),
             None => Ok(()),
@@ -6105,37 +6119,44 @@ impl Store {
     /// wrote them accepted them: so no mask, no price table, no `normalize`, no depth rule and no `Span::rules`
     /// here. A span is carried as it is, also one that the rules of this build would refuse. Never a replace: every
     /// stored copy of the source is a copy of the new store.
+    #[cfg(test)]
     pub(crate) fn replay(&self, spans: Vec<Span>) -> Result<usize> {
+        self.prepare_replay(spans)?.map_or(Ok(0), |b| self.put(b))
+    }
+
+    /// The first half of `replay`, as `prepare`: any thread may do it. `put` gives the batch to the store.
+    pub(crate) fn prepare_replay(&self, spans: Vec<Span>) -> Result<Option<Batch>> {
         if self.front.is_none() {
             return Err(Error::ReadOnly);
         }
         let n = spans.len();
         if n == 0 {
-            return Ok(0);
+            return Ok(None);
         }
         let mut record = self.record(&OpRef::Spans { replace: false, spans: &spans })?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
         let (bytes, op) = prepare_spans_how(&self.fields, spans, false, self.seen.as_deref(), places, self.keep, false)?;
-        self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;
-        self.submit(bytes, record, op)?;
-        Ok(n)
+        Ok(Some(Batch { spans: n, bytes, record, op, masked: None }))
     }
 
     /// `replay` for scores: no `Score::normalized`, no mask.
+    #[cfg(test)]
     pub(crate) fn replay_scores(&self, scores: Vec<Score>) -> Result<usize> {
+        self.prepare_replay_scores(scores)?.map_or(Ok(0), |b| self.put(b))
+    }
+
+    pub(crate) fn prepare_replay_scores(&self, scores: Vec<Score>) -> Result<Option<Batch>> {
         if self.front.is_none() {
             return Err(Error::ReadOnly);
         }
         let n = scores.len();
         if n == 0 {
-            return Ok(0);
+            return Ok(None);
         }
         let record = self.record(&OpRef::Scores(&scores))?;
         let bytes = scores.iter().map(score_bytes).sum::<usize>().max(record.as_ref().map_or(0, |r| r.bytes.len()));
         let docs = scores.into_iter().map(|s| self.fields.score_doc_as_it_is(s)).collect::<Result<Vec<_>>>()?;
-        self.room(bytes)?;
-        self.submit(bytes, record, Prepared::Scores(docs, bytes))?;
-        Ok(n)
+        Ok(Some(Batch { spans: n, bytes, record, op: Prepared::Scores(docs, bytes), masked: None }))
     }
 
     /// How much `Options::mask` masked since this store opened: matches replaced per rule, and attribute values
@@ -6278,10 +6299,21 @@ impl Store {
         }
     }
 
+    /// Is the store still in the files that this store reads? An error: an upgrade in place (or its undo) moved it to
+    /// other files since a read-only store was opened, so open it again. Every read that can fail asks this by
+    /// itself. A writer store: always Ok (nobody moves a store that has a writer).
+    pub fn check_live(&self) -> Result<()> {
+        self.still_live()
+    }
+
+    /// The spans of the commit that this store shows. It cannot fail, so it cannot say that a read-only store is of
+    /// the past: where an upgrade in place can run next to a reader, ask `check_live` first (the Node and Python
+    /// packages do).
     pub fn span_count(&self) -> u64 {
         self.searcher().num_docs() // the span index holds spans only
     }
 
+    /// The traces of the commit that this store shows. As `span_count`: `check_live` says if it is of the past.
     pub fn trace_count(&self) -> u64 {
         let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_TRACE), IndexRecordOption::Basic);
         self.tsearcher().search(&q, &Count).unwrap_or(0) as u64
@@ -6315,6 +6347,7 @@ impl Store {
 
     /// Bytes of all files of the store. On folders (`open_on`): of the files of the commit it shows.
     pub fn disk_bytes(&self) -> Result<u64> {
+        self.still_live()?;
         // The live files: not the old files that an upgrade keeps in the store folder until it is finalized.
         let Some((_, path)) = &self.path else {
             return Ok(self.follow.as_ref().map_or(0, |f| f.bytes()));
@@ -6415,7 +6448,7 @@ mod tests {
         Span::new(trace, id, "tool_call", at)
     }
 
-    /// The queue counts what a cut text holds next to its text (D-W-3): its pieces and their identities, as many as
+    /// The queue counts what a cut text holds next to its text (D646): its pieces and their identities, as many as
     /// there are. A queue that does not count them holds more than `max_queued_bytes`.
     #[test]
     fn the_queue_counts_the_pieces_of_a_cut_text() {

@@ -1,0 +1,8 @@
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/back-late with manifest 5. This server (epoch 1) accepts no more writes. Its writes after manifest 4 are on its local disk only, not in the store.
+test a_writer_that_comes_back_after_the_cleanup_is_fenced ... FAILED
+---- a_writer_that_comes_back_after_the_cleanup_is_fenced ----
+the fenced writer says write 2 is in the bucket, and only write 1 is
+test a_start_slower_than_the_cleanup_looks_again ... FAILED
+---- a_start_slower_than_the_cleanup_looks_again ----
+a start claimed epoch 2, and the newest manifest (4) is of epoch 1
+

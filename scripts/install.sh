@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs magpie-server from GitHub Releases (ANU-95):
 #
-#   curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+#   curl -fsSL https://magpiedb.com/install.sh | sh
 #
 # It downloads the archive of your system and SHA256SUMS of the release, checks the checksum, and puts the program
 # in ~/.local/bin (it changes no shell file; it prints the PATH line if that folder is not on your PATH).

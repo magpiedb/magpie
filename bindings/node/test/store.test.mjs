@@ -747,6 +747,34 @@ test('upgrade: a store of this format needs nothing', async () => {
   await again.close()
 })
 
+// An upgrade of another process moves the store to a new folder in its folder, in one step: the record `store.json`
+// then names it. Made by hand here, because this package has no older format. A store that is open read-only says so in
+// every read, also in the counts, and does not go on with the old numbers.
+test('upgrade: a read-only store says that the store moved, also in its counts', async () => {
+  const dir = newDir()
+  const s = await Store.open(dir, quiet)
+  await s.write([{ traceId: 't', spanId: 'a', kind: 'llm_call', startedAt: 1000 }])
+  await s.close()
+  const r = await Store.open(dir, { ...quiet, readOnly: true })
+  assert.deepEqual([await r.spanCount(), await r.traceCount()], [1, 1])
+  const gen = path.join(dir, 'gen-0000000002')
+  fs.mkdirSync(gen)
+  for (const f of fs.readdirSync(dir)) {
+    if (f !== 'store.json' && !f.endsWith('.lock') && !f.startsWith('gen-')) fs.cpSync(path.join(dir, f), path.join(gen, f), { recursive: true })
+  }
+  const record = JSON.parse(fs.readFileSync(path.join(dir, 'store.json'), 'utf8'))
+  fs.writeFileSync(path.join(dir, 'new-record'), JSON.stringify({ ...record, generation: 2 }))
+  fs.renameSync(path.join(dir, 'new-record'), path.join(dir, 'store.json'))
+  await new Promise((ok) => setTimeout(ok, 100)) // a read asks the record at most every 50 ms
+  for (const read of [() => r.spanCount(), () => r.traceCount(), () => r.segmentCount(), () => r.count({})]) {
+    await assert.rejects(read(), /the store moved to another generation: open it again/)
+  }
+  await r.close()
+  const again = await Store.open(dir, { ...quiet, readOnly: true })
+  assert.deepEqual([await again.spanCount(), await again.traceCount()], [1, 1])
+  await again.close()
+})
+
 // 12 runs that fail at the tool refund, all paid with a gift card; 12 good ones, paid with a visa card.
 function refunds() {
   const spans = []

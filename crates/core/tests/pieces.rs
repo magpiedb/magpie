@@ -71,9 +71,7 @@ fn an_empty_text_has_no_value() -> Result<()> {
 
     // The files: no document has a value for a text that is empty, and no gap mark is a word of the index.
     let index = magpiedb::internals::open_index(&d)?;
-    // (A reader with no watcher, here and below: the thread of the watcher loads the files one more time at its start and
-    // makes a lock file for it, and on a busy machine that file came while the test removed its folder.)
-    let s = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().map_err(Error::Index)?.searcher();
+    let s = magpiedb::internals::searcher(&index).map_err(Error::Index)?;
     let field = |n: &str| index.schema().get_field(n).unwrap();
     let (mut docs, mut values) = (0, Vec::new());
     for seg in s.segment_readers() {
@@ -137,7 +135,7 @@ fn a_query_that_ends_with_a_long_word() -> Result<()> {
     // The files: the store indexes with the analyzer of the text fields. A text that ends with a long word has the
     // end mark, at the position of that word; no other text has it.
     let index = magpiedb::internals::open_index(&d)?;
-    let s = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().map_err(Error::Index)?.searcher();
+    let s = magpiedb::internals::searcher(&index).map_err(Error::Index)?;
     let mut marks = Vec::new();
     for name in ["input", "output", "error"] {
         let field = index.schema().get_field(name).unwrap();
@@ -431,7 +429,7 @@ fn next_piece_survives_a_crash() -> Result<()> {
 /// The terms of `r_piece` in the span index of a store folder (no store open).
 fn testing_pointers(d: &std::path::Path) -> Result<u64> {
     let index = magpiedb::internals::open_index(d)?;
-    let s = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().map_err(Error::Index)?.searcher();
+    let s = magpiedb::internals::searcher(&index).map_err(Error::Index)?;
     let field = index.schema().get_field("r_piece").unwrap();
     let mut n = 0;
     for seg in s.segment_readers() {
@@ -463,7 +461,7 @@ fn the_option_makes_pointers_and_changes_no_answer() -> Result<()> {
         let counts = (st.count(&text(Text::phrase("word7 word14")))?, st.count(&text(Text::words("word1")))?, st.span_count());
         drop(st);
         let index = magpiedb::internals::open_index(&d)?;
-        let s = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().map_err(Error::Index)?.searcher();
+        let s = magpiedb::internals::searcher(&index).map_err(Error::Index)?;
         // off: every field of pieces (schema 10 and 11) is empty: no term, no column value, no stored value
         let mut new_fields = 0;
         for name in ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"].into_iter().filter(|_| !pieces) {
@@ -622,7 +620,7 @@ fn schema12_keeps_no_fieldnorms_and_no_terms_of_range_fields() -> Result<()> {
             let entry = schema.get_field_entry(schema.get_field(name).unwrap());
             assert!(entry.is_fast() && !entry.is_indexed(), "{name}: a column with no terms");
         }
-        let searcher = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().unwrap().searcher();
+        let searcher = magpiedb::internals::searcher(&index).unwrap();
         assert!(!searcher.segment_readers().is_empty(), "{}", folder.display());
         let mut columns = std::collections::BTreeMap::new();
         for seg in searcher.segment_readers() {
@@ -703,7 +701,7 @@ fn schema13_keeps_no_terms_of_parent_and_root_ids() -> Result<()> {
         let form = (entry.is_indexed(), entry.is_fast(), entry.is_stored());
         let want = match what { "stored" => (false, false, true), "column" => (false, true, false), _ => (true, false, false) };
         assert_eq!(form, want, "{name}: (terms, column, stored)");
-        let searcher = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().unwrap().searcher();
+        let searcher = magpiedb::internals::searcher(&index).unwrap();
         let (mut terms, mut values) = (0, 0);
         for seg in searcher.segment_readers() {
             terms += seg.inverted_index(field).unwrap().terms().num_terms() as u64;
@@ -873,7 +871,7 @@ fn same_reads(when: &str, got: &[(String, String)], want: &[(String, String)]) {
 /// many have end bytes. [input, output].
 fn values_in_the_files(d: &std::path::Path) -> Result<([usize; 2], [usize; 2])> {
     let index = magpiedb::internals::open_index(d)?;
-    let s = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().map_err(Error::Index)?.searcher();
+    let s = magpiedb::internals::searcher(&index).map_err(Error::Index)?;
     let field = |n: &str| index.schema().get_field(n).unwrap();
     let (mut many, mut ends) = ([0; 2], [0; 2]);
     for seg in s.segment_readers() {
@@ -1005,7 +1003,7 @@ fn a_cut_text_reads_back_everywhere() -> Result<()> {
 /// (field, word, span id, position) of every entry of the text fields in the span index of a store.
 fn entries(d: &std::path::Path) -> Result<std::collections::BTreeSet<(&'static str, String, String, u32)>> {
     let index = magpiedb::internals::open_index(d)?;
-    let s = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().map_err(Error::Index)?.searcher();
+    let s = magpiedb::internals::searcher(&index).map_err(Error::Index)?;
     let mut out = std::collections::BTreeSet::new();
     for seg in s.segment_readers() {
         let ids = seg.fast_fields().str("span_id").map_err(Error::Index)?.expect("the span id column");
@@ -1142,7 +1140,7 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
     st.close()?;
     let limit = next_piece(&d)[0];
     let index = magpiedb::internals::open_index(&d)?;
-    let s = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().map_err(Error::Index)?.searcher();
+    let s = magpiedb::internals::searcher(&index).map_err(Error::Index)?;
     let field = |n: &str| index.schema().get_field(n).unwrap();
     let mut cutter = internals::Cutter::new(internals::TARGET);
     let (mut seen, mut docs, mut cut_texts, mut two_runs, mut toks) = (std::collections::BTreeSet::new(), 0, 0, 0, Vec::new());
@@ -1240,7 +1238,7 @@ fn by_hand(docs: &[&[&str]]) -> tantivy::Searcher {
         w.add_document(d).unwrap();
     }
     w.commit().unwrap();
-    index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into().unwrap().searcher()
+    magpiedb::internals::searcher(&index).unwrap()
 }
 
 /// How many documents of an index made by hand the store's query for a filter finds (`testing::query`: the query

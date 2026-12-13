@@ -87,6 +87,7 @@ From Rule 1 of the root `AGENTS.md`: no claim without proof. Each line is a mist
 - The next speed-up was planned from an idea (a faster scan of words), and the profile said otherwise: the scan was a small part, and the largest part was the wait for two places in the memory per word (2026-12-13, F160). Run `perf` on the real load before you write the next fast path, and look at the lines that are hot, not only at the functions.
 - A planted bug that no test finds can have a second check behind it (the field of a text was in its hash and compared again, ANU-140). Plant the bug in both places before you call the test weak.
 - Main had no CI run for one commit (79466ff6, 2026-12-13): a new `run:` line in `ci.yml` held `postings:: positions::`, and `: ` in a plain YAML value is an error. Every test was green, because no test reads the workflow files. After a change there: `for f in .github/workflows/*.yml; do ruby -ryaml -e 'YAML.load_file(ARGV[0])' $f || echo "BAD $f"; done`, and a command with a colon goes into a `run: |` block.
+- A core test failed once on GitHub with "Directory not empty" when it removed its folder (2026-12-13). Not the engine: the TEST read the index with `Index::reader()`, whose thread looks at the folder and makes a lock file there after the reader is gone (1 of 3,000 removes failed in a loop; 0 of 3,000 with `ReloadPolicy::Manual`). In a test on a folder: `magpiedb::internals::searcher(&index)`.
 
 ## The launch proof campaign
 

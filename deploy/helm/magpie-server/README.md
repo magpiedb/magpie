@@ -18,7 +18,7 @@ metrics: `docs-site/operations/kubernetes.mdx`. Every value: `values.yaml` (with
 |---|---|
 | A StatefulSet with one replica, no `replicaCount` | One store allows one writer process. A StatefulSet stops the old pod before it starts the new one. |
 | A volume claim template on `/data` | The store. `persistence.enabled: false` gives an `emptyDir` (a test only). |
-| Startup and liveness: a TCP connect. Readiness: `GET /healthz` | `/healthz` is `503` while writes are refused (a nearly full disk). The pod then leaves the Service, but a restart would not make room. |
+| Startup, readiness and liveness: a TCP connect, never `GET /healthz` | `/healthz` is `503` while writes are refused (a nearly full disk), but queries still work, and a restart would not make room. It is `503` too while the server upgrades a store of an older release (`--upgrade auto`): the port is open then, so no probe stops a long upgrade. |
 | uid 10001, read-only root, no capabilities, `fsGroup: 10001` | The image's user. `/tmp` is an `emptyDir`. |
 | With no keys, `--allowed-host` gets the four names of the Service (and of the metrics Service, when it is on) | The server's host check refuses other names (DNS rebinding); `--metrics-addr` has the same check. Prometheus scrapes by the pod's IP, which passes. Add an Ingress host in `server.allowedHosts`. |
 | Keys: the whole Secret is mounted as a folder, not with `subPath` | The kubelet then updates the file in the pod, and the server reads it again every 2 s: a changed Secret needs no restart. |

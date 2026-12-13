@@ -18,6 +18,7 @@
 #                                        <prefix>/out/out.tar.gz; it is unpacked to $NOTES/<dir>
 #   bench/ec2/fair.sh cost               hours since the launch x 0.8543 USD (the on-demand price of the type)
 #   bench/ec2/fair.sh down               ALWAYS at the end: delete everything, write $NOTES/cleanup-proof.txt
+# USER_DATA=<file>: another first boot (results/anu118-finish/scripts/user-data.sh); NO_DATA=1: no data set is uploaded.
 # State (resource ids, never the account id): $NOTES/state.env. Never prints a key or the account id.
 set +x
 set -uo pipefail
@@ -62,15 +63,19 @@ up() {
   # The inputs: the code (a git bundle of the branch and of the branches named in EXTRA_REFS), the macOS word list, the
   # sha256 of the laptop's data sets, and real-wildchat (a private data set: this prefix only, deleted by `down`).
   local d; d=$(mktemp -d)
-  mkdir -p "$d/data/real-wildchat"
   git -C "$ROOT" bundle create "$d/repo.bundle" "$BRANCH" ${EXTRA_REFS:-} 2> /dev/null || die "bundle"
   git -C "$ROOT" rev-parse "$BRANCH" > "$d/BRANCH_SHA"
   cp /usr/share/dict/words "$d/words"
-  (cd "$ROOT" && shasum -a 256 data/dev/spans.ndjson data/dev/truth.json data/small/spans.ndjson data/small/truth.json \
-    data/heavy/spans.ndjson data/heavy/truth.json data/real-wildchat/spans.ndjson data/real-wildchat/truth.json) > "$d/data.sha256"
-  cp -c "$ROOT/data/real-wildchat/spans.ndjson" "$ROOT/data/real-wildchat/truth.json" "$d/data/real-wildchat/" 2> /dev/null \
-    || cp "$ROOT/data/real-wildchat/spans.ndjson" "$ROOT/data/real-wildchat/truth.json" "$d/data/real-wildchat/"
-  (cd "$d" && shasum -a 256 repo.bundle BRANCH_SHA words data.sha256 data/real-wildchat/spans.ndjson data/real-wildchat/truth.json > SHA256SUMS)
+  local files=(repo.bundle BRANCH_SHA words)
+  if [ "${NO_DATA:-0}" = 0 ]; then   # NO_DATA=1: a run that makes its data sets itself (with USER_DATA)
+    mkdir -p "$d/data/real-wildchat"
+    (cd "$ROOT" && shasum -a 256 data/dev/spans.ndjson data/dev/truth.json data/small/spans.ndjson data/small/truth.json \
+      data/heavy/spans.ndjson data/heavy/truth.json data/real-wildchat/spans.ndjson data/real-wildchat/truth.json) > "$d/data.sha256"
+    cp -c "$ROOT/data/real-wildchat/spans.ndjson" "$ROOT/data/real-wildchat/truth.json" "$d/data/real-wildchat/" 2> /dev/null \
+      || cp "$ROOT/data/real-wildchat/spans.ndjson" "$ROOT/data/real-wildchat/truth.json" "$d/data/real-wildchat/"
+    files+=(data.sha256 data/real-wildchat/spans.ndjson data/real-wildchat/truth.json)
+  fi
+  (cd "$d" && shasum -a 256 "${files[@]}" > SHA256SUMS)
   aws s3 cp --only-show-errors --recursive "$d/" "s3://$BUCKET/$PREFIX/in/" || die "upload"
   cp "$d/SHA256SUMS" "$NOTES/in-SHA256SUMS"
   rm -rf "$d"
@@ -94,7 +99,7 @@ launch() {   # the instance only (again after a refused launch: the rest of `up`
   vpc=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
   subnet=$(aws ec2 describe-subnets --filters Name=vpc-id,Values=$vpc Name=availability-zone,Values=us-east-1a --query 'Subnets[0].SubnetId' --output text)
   ud=$(mktemp)
-  sed -e "s#@BUCKET@#$BUCKET#" -e "s#@PREFIX@#$PREFIX#" "$ROOT/bench/ec2/fair-user-data.sh" > "$ud"
+  sed -e "s#@BUCKET@#$BUCKET#" -e "s#@PREFIX@#$PREFIX#" "${USER_DATA:-$ROOT/bench/ec2/fair-user-data.sh}" > "$ud"
   for i in $(seq 1 20); do   # a new instance profile takes some seconds to be usable; a new account can say PendingVerification
     id=$(aws ec2 run-instances --image-id "$AMI" --instance-type $TYPE --count 1 \
       --iam-instance-profile Name="$PROFILE" \

@@ -299,7 +299,7 @@ impl serde::Serialize for Text<'_> {
 }
 
 /// The plain layout of `serde_json` (no spaces), and bytes as a JSON text. `serde_json` looks at each byte of a text on
-/// its own, and that was the largest part of making a record of the write log; here eight at a time (D-W-6).
+/// its own, and that was the largest part of making a record of the write log; here eight at a time (D649).
 struct Compact;
 
 impl serde_json::ser::Formatter for Compact {

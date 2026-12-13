@@ -1,4 +1,4 @@
-//! Bulk loads in groups (bulk.rs, ANU-131) of a store with pieces (ANU-72; D-W-1 to D-W-4): the writer thread decides
+//! Bulk loads in groups (bulk.rs, ANU-131) of a store with pieces (ANU-72; D644 to D647): the writer thread decides
 //! which span owns a piece, the workers index finished documents. So a pointer and its owner are often in two groups
 //! that are indexed side by side, in any order.
 //!
@@ -375,7 +375,7 @@ fn a_hard_stop_in_the_middle_of_groups_with_pieces() {
 }
 
 /// A chat that goes over the border of an hour inside one batch: a step is cut from the end of the step before it on
-/// (D-W-5), but the pieces of the new hour have identities of their own. So the first step of the hour owns all of its
+/// (D648), but the pieces of the new hour have identities of their own. So the first step of the hour owns all of its
 /// text, and a later step, also in another batch, points to it.
 #[test]
 fn a_chat_over_the_border_of_an_hour_in_one_batch() {

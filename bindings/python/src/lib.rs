@@ -201,9 +201,9 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         // aggregate_query, not aggregate(filter, group_by, metrics): that one ignores percentiles, sort and limit
         "aggregate" => out(s.aggregate_query(&parse(arg)?).map_err(e)?),
         "mask_counts" => out(s.mask_counts()),
-        "span_count" => out(s.span_count()),
-        "trace_count" => out(s.trace_count()),
-        "segment_count" => out(s.segment_count()),
+        "span_count" => s.check_live().map_err(e).and_then(|()| out(s.span_count())),
+        "trace_count" => s.check_live().map_err(e).and_then(|()| out(s.trace_count())),
+        "segment_count" => s.check_live().map_err(e).and_then(|()| out(s.segment_count())),
         "disk_bytes" => out(s.disk_bytes().map_err(e)?),
         "refresh" => out(s.refresh().map_err(e)?),
         _ => Err(format!("unknown call {op:?}")),

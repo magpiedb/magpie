@@ -1,0 +1,4 @@
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/back-late with manifest 5. This server (epoch 1) accepts no more writes. Its writes after manifest 2 are on its local disk only, not in the store.
+test a_writer_that_comes_back_after_the_cleanup_is_fenced ... ok {"itsNextNumber":3,"manifests":[3,5],"newest":5}
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/claim-late with manifest 5. This server (epoch 1) accepts no more writes. Its writes after manifest 4 are on its local disk only, not in the store.
+test a_start_slower_than_the_cleanup_looks_again ... ok {"claimed":5,"rounds":2,"saw":2}

@@ -9,7 +9,7 @@ use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::say::{self, commas, count, size};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
-use magpie_server::{demo, doctor, genai, import, serve, setup, Server};
+use magpie_server::{demo, doctor, genai, import, serve, setup, upgrading, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -67,9 +67,10 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  (default): the server does not start on it (with --tenants-dir: that tenant
                                  answers 503) and names the command `magpie-server upgrade`. auto: the server
                                  upgrades it in place at the start (with --tenants-dir: at the first request of
-                                 the tenant, one tenant at a time; it answers 503 until it is done). With auto NO
-                                 old copy is kept: there is no undo, and the older release refuses the store
-                                 from then on. Make your own copy first
+                                 the tenant, one tenant at a time). The ports are open meanwhile: requests get
+                                 503, and GET /healthz says how far it is. With --s3 the new files then go up. With
+                                 auto NO old copy is kept: there is no undo, and the older release refuses the
+                                 store from then on. Make your own copy first
   [--min-free-mb N]              the free space that every store keeps on its volume: under it, new spans and
                                  scores are refused (503 DISK_FULL) while queries, deletes, drops and the purge
                                  go on, and /healthz is 503. Default: 5% of the volume, at least 16, at most
@@ -652,9 +653,10 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
         (res, counts, store.close())
     });
     tokio::pin!(work);
+    let mut signal = StopSignal::listen();
     let (res, counts, closed) = tokio::select! {
         r = &mut work => r.expect("import"),
-        _ = StopSignal::listen().wait() => {
+        _ = signal.wait() => {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             eprintln!("magpie-server import: stopping (the temporary files are removed; run the import again to finish it)");
             work.await.expect("import")
@@ -810,8 +812,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     if a.tenant_settings.is_some() && !a.tenants {
         return Err("--tenant-settings is for --tenants-dir: with one store, --retention is its retention".into());
     }
-    if a.upgrade == magpiedb::Upgrade::Auto && a.s3.is_some() {
-        return Err("--upgrade auto does not work with --s3 yet: the upgrade in place of a store in a bucket is not built".into());
+    if a.upgrade == magpiedb::Upgrade::Auto && a.read_only {
+        return Err("--upgrade auto is for the writer: a read-only server changes no store. Upgrade the writer of the bucket, then start this server".into());
     }
     match (&a.s3, a.read_only) {
         (None, true) => return Err("--read-only needs --s3 <s3://bucket/prefix>: a read-only server reads its store from a bucket".into()),
@@ -911,6 +913,29 @@ async fn listen(http: SocketAddr, grpc: SocketAddr, demo: bool) -> std::io::Resu
     }
 }
 
+/// For the tests of `tests/upgrade.rs`, as MAGPIE_BACKUP_ABORT_AT_STEP: a kill after a step of an upgrade, a panic
+/// before one, a wait before one while a file is there ("3:/a/file"), and a step that changes what a query means.
+fn upgrade_tests() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let get = |name: &str| std::env::var(name).ok();
+    let number = |name: &str| get(name).and_then(|v| v.parse().ok());
+    if let Some(n) = number("MAGPIE_UPGRADE_ABORT_AT_STEP") {
+        magpiedb::testing::UPGRADE_ABORT_AT.store(n, Relaxed);
+    }
+    if let Some(n) = number("MAGPIE_UPGRADE_PANIC_AT_STEP") {
+        magpiedb::testing::UPGRADE_PANIC_AT.store(n, Relaxed);
+    }
+    if let Some((n, file)) = get("MAGPIE_UPGRADE_HOLD").as_deref().and_then(|v| v.split_once(':')) {
+        *magpiedb::testing::UPGRADE_HOLD.lock().unwrap() = n.parse().ok().map(|n| (n, file.into()));
+    }
+    if let Some(n) = number("MAGPIE_UPGRADE_WORKERS") {
+        magpiedb::testing::UPGRADE_WORKERS.store(n as usize, Relaxed);
+    }
+    if number("MAGPIE_UPGRADE_QUERIES_CHANGE") == Some(1) {
+        magpiedb::testing::QUERIES_CHANGE_ALL.store(true, Relaxed);
+    }
+}
+
 /// How the one store of the server is in a bucket.
 enum S3 {
     No,
@@ -918,12 +943,25 @@ enum S3 {
     Reader(Arc<magpie_s3::Reader>),
 }
 
+/// Why `open_store` gives no store.
+enum NotOpen {
+    /// The store of a writer has an older format (`Error::NeedsUpgrade`). Nothing of the bucket was changed.
+    Older(magpiedb::Error),
+    Other(String),
+}
+
+impl From<String> for NotOpen {
+    fn from(e: String) -> NotOpen {
+        NotOpen::Other(e)
+    }
+}
+
 type S3Args = (String, Option<String>, bool, magpie_s3::WriterOptions, magpie_s3::ReaderOptions);
 
 /// Opens the one store of the server. With `--s3`: a writer first checks its folder against the bucket, downloads
 /// the store if the folder is empty and takes the store (`magpie_s3::prepare`); a read-only server opens the store
 /// in the bucket, with `dir` as its cache. Blocks on requests to the bucket.
-fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Result<(Store, S3), String> {
+fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Result<(Store, S3), NotOpen> {
     let local = |opts| Store::open(dir, opts).map_err(|e| format!("cannot open store {}: {e}", dir.display()));
     let Some((url, endpoint, read_only, writer, cache)) = s3 else { return Ok((local(opts)?, S3::No)) };
     let bucket = magpie_s3::Bucket::open(&url, endpoint.as_deref()).map_err(|e| format!("--s3 {url}: {e}"))?;
@@ -937,14 +975,92 @@ fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Resul
     // The decision of the start, asked again right before the claim (ANU-130): a start that sees another writer
     // take the store during its download, or win the race to the claim, stops and keeps its download.
     let writer = magpie_s3::WriterOptions { before_claim: Some(magpie_s3::refuse_a_newer_epoch()), ..writer };
-    let prepared = magpie_s3::prepare(&bucket, dir, writer).map_err(|e| format!("cannot start as the writer of {url}: {e}"))?;
+    let downloaded = |n: u64| eprintln!("magpie-server: {} was empty: the store is downloaded from {url} (manifest {n})", dir.display());
+    let prepared = magpie_s3::prepare(&bucket, dir, writer).map_err(|e| match e.downcast::<magpie_s3::NeedsUpgrade>() {
+        Ok(older) => {
+            older.restored.iter().copied().for_each(downloaded);
+            NotOpen::Older(older.error)
+        }
+        Err(e) => NotOpen::Other(format!("cannot start as the writer of {url}: {e}")),
+    })?;
     if let Some(n) = prepared.restored {
-        eprintln!("magpie-server: {} was empty: the store is downloaded from {url} (manifest {n})", dir.display());
+        downloaded(n);
     }
     eprintln!("magpie-server: this server is the writer of {url} (writer epoch {})", prepared.writer_epoch());
-    let store = local(opts)?;
+    let (store, older, grace) = (local(opts)?, prepared.older, prepared.gc_grace());
     let uploader = prepared.attach(&store).map_err(|e| e.to_string())?;
+    if let Some(from) = older {
+        say_when_upgraded(uploader.status(), from, url, grace);
+    }
     Ok((store, S3::Writer(uploader)))
+}
+
+/// After an upgrade in place the whole store goes up again. The line that says that it is done tells what to do next:
+/// the readers of the bucket are of the older release.
+fn say_when_upgraded(status: Arc<magpie_s3::Status>, from: u32, url: String, grace: Duration) {
+    let to = magpiedb::internals::SCHEMA_VERSION;
+    eprintln!("magpie-server: {url} still holds the store with format version {from}. The new files (format version {to}) go up now; the read-only servers of the bucket answer from the old files until then.");
+    let wait = move || {
+        // The end of the server ends the wait too: the next start says it again.
+        if let Ok(done) = status.wait_uploaded(Duration::MAX) {
+            eprintln!(
+                "magpie-server: the upgraded store is in {url} (manifest {}, {} uploaded). Now upgrade and restart the read-only servers of this bucket: a server of the older release answers from the old files for {} more (--s3-gc-grace), then its queries fail.",
+                done.manifest,
+                size(status.bytes.load(std::sync::atomic::Ordering::Relaxed)),
+                say::took(grace)
+            );
+        }
+    };
+    let _ = std::thread::Builder::new().name("magpie-s3-upgraded".into()).spawn(wait);
+}
+
+/// Upgrades the one store of the server in `dir` when it has an older format, with both ports open and every request
+/// answered 503 (`upgrading.rs`). Ok: the store can be opened now; `ports` and `stop` are held from here on when there
+/// was an upgrade. Err: the server ends with this code (it said why).
+async fn upgrade_first(a: &Args, dir: &std::path::Path, tls: &Option<tls::Tls>, limits: serve::Limits, ports: &mut Option<upgrading::Ports>, stop: &mut Option<StopSignal>) -> Result<(), ExitCode> {
+    // The options of the store. With the memory of a bulk load (`store_options` has none: a server takes small
+    // writes): nothing else runs meanwhile, and the window is several times shorter.
+    let opts = Options { durability: a.durability, pieces: a.pieces, min_free_bytes: a.min_free, load_memory_bytes: None, ..magpie_server::store_options() };
+    let (d, o) = (dir.to_path_buf(), opts.clone());
+    let line = match tokio::task::spawn_blocking(move || upgrading::look(&d, &o)).await.expect("look") {
+        Ok(None) => return Ok(()),
+        Ok(Some(line)) => line,
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return Err(ExitCode::FAILURE);
+        }
+    };
+    let held = match ports.take() {
+        Some(held) => held,
+        None => match listen(a.http, a.grpc, false).await {
+            Ok((http, grpc)) => upgrading::Ports { http, grpc },
+            Err(e) => {
+                eprintln!("magpie-server: cannot listen on {} / {}: {e}", a.http, a.grpc);
+                return Err(ExitCode::FAILURE);
+            }
+        },
+    };
+    let at = |l: &TcpListener, flag| say::reach(l.local_addr().unwrap_or(flag));
+    let bucket = if a.s3.is_some() { " The read-only servers of the bucket go on with the old files." } else { "" };
+    let signal = stop.get_or_insert_with(StopSignal::listen);
+    eprintln!(
+        "magpie-server: {line} Until it is done every request gets 503 ({}://{} and gRPC {}), and GET /healthz says how far it is. Then the server goes on by itself.{bucket} Ctrl-C stops it and leaves the store as it was.",
+        if tls.is_some() { "https" } else { "http" },
+        at(&held.http, a.http),
+        at(&held.grpc, a.grpc)
+    );
+    let how = upgrading::How { tls: tls.as_ref().map(|t| (t.http.clone(), t.grpc.clone())), limits, max_connections: a.max_connections, grpc_max_age: a.grpc_max_age };
+    match upgrading::upgrade(dir, opts, held, &how, signal.wait()).await {
+        upgrading::End::Ready(held) => {
+            *ports = Some(held);
+            Ok(())
+        }
+        upgrading::End::Stopped => Err(ExitCode::SUCCESS),
+        upgrading::End::Error(e) => {
+            eprintln!("magpie-server: {e}");
+            Err(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// Ctrl-C or SIGTERM, heard from the moment this is made: a signal that comes before `wait` is kept for it.
@@ -967,7 +1083,7 @@ impl StopSignal {
     }
 
     #[cfg(unix)]
-    async fn wait(mut self) {
+    async fn wait(&mut self) {
         tokio::select! {
             _ = self.int.recv() => {}
             _ = self.term.recv() => {}
@@ -975,7 +1091,7 @@ impl StopSignal {
     }
 
     #[cfg(not(unix))]
-    async fn wait(self) {
+    async fn wait(&mut self) {
         let _ = tokio::signal::ctrl_c().await;
     }
 }
@@ -1072,12 +1188,20 @@ async fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        // For the tests of a kill in the middle of an upgrade (`tests/upgrade.rs`), as MAGPIE_BACKUP_ABORT_AT_STEP.
-        if let Some(n) = std::env::var("MAGPIE_UPGRADE_ABORT_AT_STEP").ok().and_then(|v| v.parse().ok()) {
-            magpiedb::testing::UPGRADE_ABORT_AT.store(n, std::sync::atomic::Ordering::Relaxed);
-        }
+        upgrade_tests();
         magpie_server::backup::raise_open_files();
-        let out = tokio::task::spawn_blocking(move || magpie_server::upgrade::run(&a)).await.expect("upgrade");
+        // Ctrl-C: the upgrade ends at once, removes what it made and leaves the store as it was.
+        let progress = std::sync::Arc::new(magpie_server::upgrade::Run::default());
+        let (run, mut signal) = (progress.clone(), StopSignal::listen());
+        let mut work = tokio::task::spawn_blocking(move || magpie_server::upgrade::run(&a, &run));
+        let out = tokio::select! {
+            out = &mut work => out,
+            _ = signal.wait() => {
+                progress.stop();
+                work.await
+            }
+        }
+        .expect("upgrade");
         // The plain lines first (what happened, what to do now), then the numbers.
         for line in &out.lines {
             eprintln!("magpie-server upgrade: {line}");
@@ -1135,6 +1259,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    upgrade_tests();
     magpie_server::metrics::describe(a.dir.clone(), a.tenants.then_some(a.max_open));
     // Keys and certificates first: a bad file stops the server before it opens a store.
     let keys = match &a.keys_file {
@@ -1222,6 +1347,17 @@ async fn main() -> ExitCode {
     // `max_open` of them may take writes at once (README "Tenants").
     let (mut uploader, mut reader) = (None, None);
     let mut local = None;
+    // Deadlines and the body limit of HTTP/1.1 (D264; D424: the rest of a refused body is read within them).
+    let limits = serve::Limits { header_timeout: a.header_timeout, body_timeout: a.body_timeout, max_body: a.max_body as u64 };
+    // Both ports and the stop signal, when an upgrade of the store needed them before the store was there.
+    let (mut ports, mut stop) = (None::<upgrading::Ports>, None::<StopSignal>);
+    if !a.tenants && a.s3.is_none() && a.upgrade == magpiedb::Upgrade::Auto {
+        // An older store: its upgrade runs with the ports open (`upgrading.rs`), then the server opens it as usual.
+        match upgrade_first(&a, &a.dir, &tls, limits, &mut ports, &mut stop).await {
+            Ok(()) => {}
+            Err(code) => return code,
+        }
+    }
     let (srv, store, tenants) = if a.tenants {
         let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..magpie_server::store_options() };
         // The settings per tenant: a file that is wrong stops the start, before any store opens (a store that
@@ -1268,7 +1404,7 @@ async fn main() -> ExitCode {
     } else if a.s3.is_none() {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
         // disk with no room (`local.rs`).
-        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..magpie_server::store_options() };
+        let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let dir = a.dir.clone();
         match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
             Ok(l) => {
@@ -1284,9 +1420,24 @@ async fn main() -> ExitCode {
     } else {
         let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
-        let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), cache)));
-        // The requests to the bucket block: not on the threads that serve.
-        let opened = tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open");
+        let writer = magpie_s3::WriterOptions { upgrade: a.upgrade, ..a.writer.clone() };
+        let s3 = a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, writer, cache));
+        let mut upgraded = false;
+        let opened = loop {
+            let (dir, opts, s3) = (a.dir.clone(), opts.clone(), s3.clone());
+            // The requests to the bucket block: not on the threads that serve.
+            match tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open") {
+                Ok(opened) => break Ok(opened),
+                Err(NotOpen::Other(e)) => break Err(e),
+                Err(NotOpen::Older(e)) if a.upgrade == magpiedb::Upgrade::Never || upgraded => break Err(magpie_server::local::needs_upgrade(&a.dir, &e)),
+                // An older store of a writer: its upgrade runs as the one of a store with no bucket, with the ports
+                // open, before anything of the bucket changes. Then the start begins again, and takes the store there.
+                Err(NotOpen::Older(_)) => match upgrade_first(&a, &a.dir, &tls, limits, &mut ports, &mut stop).await {
+                    Ok(()) => upgraded = true,
+                    Err(code) => return code,
+                },
+            }
+        };
         match opened {
             Ok((s, how)) => {
                 let s = Arc::new(s);
@@ -1525,12 +1676,15 @@ async fn main() -> ExitCode {
             }
         })
     });
-    let (http, grpc) = match listen(a.http, a.grpc, demo).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("magpie-server: cannot listen on {} / {}: {e}", a.http, a.grpc);
-            return ExitCode::FAILURE;
-        }
+    let upgrading::Ports { http, grpc } = match ports {
+        Some(held) => held,
+        None => match listen(a.http, a.grpc, demo).await {
+            Ok((http, grpc)) => upgrading::Ports { http, grpc },
+            Err(e) => {
+                eprintln!("magpie-server: cannot listen on {} / {}: {e}", a.http, a.grpc);
+                return ExitCode::FAILURE;
+            }
+        },
     };
     let metrics = match a.metrics.map(TcpListener::bind) {
         None => None,
@@ -1563,7 +1717,7 @@ async fn main() -> ExitCode {
         (_, Some(k)) => {
             let file = a.keys_file.as_ref().expect("keys").display();
             rows.push(("API keys", match (k.len(), k.expired()) {
-                (0, _) => format!("none in {file}, so every request is refused. Add one: magpie-server keygen --rights read,write --keys-file {file}"),
+                (0, _) => format!("none in {file}, so every request is refused. Add one: magpie-server keygen --rights read,write --keys-file {}", magpiedb::upgrade::quoted(&file.to_string())),
                 (n, 0) => format!("{n} in {file}"),
                 (n, expired) => format!("{n} ({expired} expired) in {file}"),
             }));
@@ -1587,7 +1741,7 @@ async fn main() -> ExitCode {
     rows.push(say::addresses(bound[0], bound[1], tls.is_some(), a.read_only));
     // Before the start message: a supervisor may stop the server as soon as it reads it, and that stop must be a
     // clean one too (exit code 0, the store closed).
-    let stop = StopSignal::listen();
+    let mut stop = stop.unwrap_or_else(StopSignal::listen);
     eprint!("{}", say::started(&rows));
     // ANU-104: a server that anyone on the network can read says so, loudly, with the fix.
     if let Some(w) = auth::open_warning(&bound, keys.is_some(), matches!(a.auth, AuthMode::TrustedHeader)) {
@@ -1610,8 +1764,6 @@ async fn main() -> ExitCode {
             let _ = rx.wait_for(|v| *v).await;
         }
     };
-    // Deadlines and the body limit of HTTP/1.1 (D264; D424: the rest of a refused body is read within them).
-    let limits = serve::Limits { header_timeout: a.header_timeout, body_timeout: a.body_timeout, max_body: a.max_body as u64 };
     // Only `/metrics`. The host check as on a port with no keys: on a loopback address, or with --allowed-host. It
     // holds the stores: it ends before they close (below).
     let metrics_run = metrics.map(|l| {

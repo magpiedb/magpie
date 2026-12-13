@@ -1,0 +1,42 @@
+# the tests of this branch on the S3 code of main (d9b3ac45), the limit of 10 s of each step as it is
+test a_start_waits_seconds_for_a_lost_answer ... FAILED
+---- a_start_waits_seconds_for_a_lost_answer ----
+a start whose list gets no answer: took 30.130717842s after ONE answer that did not come
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test an_upload_waits_seconds_for_a_lost_answer ... FAILED
+---- an_upload_waits_seconds_for_a_lost_answer ----
+an upload whose file gets no answer: took 30.123018831s after ONE answer that did not come
+test a_reader_waits_seconds_for_a_lost_answer ... FAILED
+---- a_reader_waits_seconds_for_a_lost_answer ----
+a read whose block gets no answer: took 30.105122077s after ONE answer that did not come
+test a_claim_whose_answer_comes_late_is_one_claim ... FAILED
+---- a_claim_whose_answer_comes_late_is_one_claim ----
+a start whose claim is made and not answered: took 30.031684559s after ONE answer that did not come
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test two_starts_at_once_with_lost_answers_have_one_writer ... FAILED
+---- two_starts_at_once_with_lost_answers_have_one_writer ----
+delay: exactly one start must be the writer: [Err("S3 request failed (PUT manifest): no answer in time"), Err("S3 request failed (PUT manifest): no answer in time")]
+test a_slow_service_still_works ... ok {"seconds":{"firstStart":21.029224539,"reader":9.009121697,"refresh":9.005874646,"startFromTheBucket":27.041038607,"upload":9.049298876,"uploadAndStop":9.01597958}}
+test a_thin_line_is_not_cut ... ok {"bigFileBytes":30383847,"blocks":12,"openSeconds":4.004997621,"parts":5}
+test a_bucket_that_says_slow_down_gets_no_storm ... ok {"secondsUntilTheError":{"claim":4.053272503,"list":2.659446602}}
+
+# again with S3_TEST_TIME_SCALE=12 (a step may take 120 s), so each test shows its seconds
+test a_start_waits_seconds_for_a_lost_answer ... FAILED
+---- a_start_waits_seconds_for_a_lost_answer ----
+a start whose claim gets no answer: S3 request failed (PUT manifest): no answer in time
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): no answer in time
+magpie-server: s3 cleanup failed (it runs again later): S3 request failed (DELETE): no answer in time
+test an_upload_waits_seconds_for_a_lost_answer ... ok {"seconds":{"delete":30.069996374,"file":30.125460318,"manifest":30.025134937}}
+test a_reader_waits_seconds_for_a_lost_answer ... ok {"seconds":{"block":30.105413374,"list":30.10709157,"manifest":30.107834351}}
+test a_claim_whose_answer_comes_late_is_one_claim ... ok {"seconds":30.046240187}
+test a_conflict_with_its_own_first_try_is_one_claim ... FAILED
+---- a_conflict_with_its_own_first_try_is_one_claim ----
+waited 360 s for: a try that meets the first one
+test a_slow_service_still_works ... ok {"seconds":{"first":{"startOnAnEmptyPrefix":21.032701209},"reader":{"open":9.019202957,"refresh":9.00677733},"writer":{"startFromTheBucket":24.056382266,"stop":0.004822234,"upload":12.019732284}}}
+test a_thin_line_is_not_cut ... ok {"bigFileBytes":30383847,"blocks":12,"openSeconds":4.005318782,"parts":5}
+test a_bucket_that_says_slow_down_gets_no_storm ... ok {"secondsUntilTheError":{"claim":3.128892351,"list":5.121197053}}
+test two_starts_at_once_with_lost_answers_have_one_writer ... FAILED
+---- two_starts_at_once_with_lost_answers_have_one_writer ----
+delay: exactly one start must be the writer: [Err("S3 request failed (PUT manifest): no answer in time"), Err("S3 request failed (PUT manifest): no answer in time")]

@@ -1,4 +1,4 @@
-# planted bugs of F-W-2: each must make its test fail. Runs on the build machine in a scratch copy of the source.
+# planted bugs of F168: each must make its test fail. Runs on the build machine in a scratch copy of the source.
 import subprocess,sys,time  # (nothing here needs the build machine: run it in a copy of the repository)
 C='crates/core/src/'
 core=lambda t: f'cargo test --release -p magpiedb {t}'

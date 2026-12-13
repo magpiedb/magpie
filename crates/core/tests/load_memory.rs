@@ -138,10 +138,14 @@ fn peak_of(f: impl FnOnce()) -> usize {
     PEAK.load(Relaxed) - before
 }
 
-/// With pieces too (`Options::pieces`, D-W-1): there the limit holds the writer's account W, the cut texts, and the
+/// With pieces too (`Options::pieces`, D644): there the limit holds the writer's account W, the cut texts, and the
 /// documents that the writer thread makes of them, which are copies.
 #[test]
 fn a_load_stays_in_its_memory() {
+    // `copy` leaves the lock files out, and the decoy of the generation layout has some: the layout without a decoy.
+    if testing::GEN_LAYOUT.get() == 1 {
+        testing::GEN_LAYOUT.set(2);
+    }
     for pieces in [false, true] {
         println!("pieces: {pieces}");
         loads(pieces);

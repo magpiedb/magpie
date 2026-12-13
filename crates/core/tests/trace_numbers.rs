@@ -25,7 +25,7 @@ impl Folder {
         let mut summaries = BTreeMap::new();
         let mut spans = BTreeSet::new();
         for (summary, path) in [(true, self.0.join("traces")), (false, self.0.clone())] {
-            let s = internals::open_index(path)?.reader()?.searcher();
+            let s = internals::searcher(&internals::open_index(path)?)?;
             for seg in s.segment_readers() {
                 let nums = seg.fast_fields().u64("trace_num")?;
                 let ids = seg.fast_fields().str("trace_id")?;
@@ -177,7 +177,7 @@ fn repair_finds_an_orphan_whose_summary_is_in_no_dictionary() -> Result<()> {
         w.merge(&index.searchable_segment_ids()?).wait()?;
         w.wait_merging_threads()?;
         let id = index.schema().get_field("tr_id")?;
-        for seg in index.reader()?.searcher().segment_readers() {
+        for seg in magpiedb::internals::searcher(&index)?.segment_readers() {
             assert!(seg.inverted_index(id)?.terms().get(b"a")?.is_none(), "the dead summary is still in a dictionary");
         }
     }

@@ -10285,9 +10285,205 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 
 **Limits.** Two machines (Graviton3 and a laptop, both arm64); no timed run on x64. The tables without a write log, the steps, the live writes, the imports and the profiles are of this code on `151a9203`, before the rebase on `ee5f987e`, which changes only when a load with a write log commits; the suites ran again after the rebase. `Durability::Os` was not timed. The gain depends on how much the texts have in common from their START: everything after the first difference is read in full, and a text whose first 256 bytes are new is read in full. An earlier text is found only in the same segment, and only while it has a place in the kept texts. Only the tokenizer of the store gives the promise of D615.
 
-## F-W-1. Bulk loads in groups for stores with pieces (ANU-72, step A): the CPU work of a load with pieces falls from 1.33 to 2.36 times the load without to 0.98 to 1.42 times; the answers are the same
+## F161. The upgrade in place, the last 12 points (ANU-118): what the person at the keyboard sees, and the test of each point
 
-**Status: MEASURED in bytes, counts and CPU seconds, one load of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine: the shared build machine (m8gd.16xlarge, 64 CPUs, load 30 to 70 from other work); each load held to 8 CPUs (`taskset`). CPU seconds of a shared machine move with what runs beside them, so a difference under about 5% says nothing. Settings of F105: zstd 9 in blocks of 1 MiB, no write log, one calling thread, batches of 1,000 spans; then `magpie-bench merge`. Main is `d9b3ac45`. Files: `results/anu72-pieces-win/` (`README.md` there). Decisions: D-W-1 to D-W-7.
+**Status: BUILT and checked, 2026-12-13 (branch `t3/anu118-finish`). Counts, no times. The decisions: D619 to D628 and D633.** The review of gate C left 12 points, found by reading. Each got a test that was seen to fail first (the planted bugs 1 to 18 of `results/planted-bugs-anu118-finish.jsonl` put each fault back: the test fails again). The tests of the server run the real binary with the test format 15 on copies of the stores that the code of 0.1.0 made (`testdata/stores/v14-*`).
+
+| Point of the review | What a person sees now | The test |
+|---|---|---|
+| 1. `--upgrade auto` opened its ports only after the upgrade, with no line in the log; a limit on the start killed it for ever | The ports are open at once. Every request gets 503 with `Retry-After` and "step 2 of 5 (copying the spans and scores), 41% of it done"; `/healthz`, gRPC, `doctor` and the health check of the image know it. The log has the start, a line every 30 s, the end. A stop leaves the store as it was. After 3 starts with no end no fourth one begins, and the log names the command. After a failed upgrade a person runs the command next to the server, and the server goes on by itself | `the_ports_are_open_while_the_store_is_upgraded`, `a_stop_in_the_middle_of_the_upgrade_of_a_server`, `an_upgrade_that_cannot_begin_stops_the_start`; core: `an_upgrade_says_how_far_it_is_and_stops_when_asked`, `an_upgrade_by_itself_that_never_ends_is_not_started_for_ever` |
+| 2. Tenants with `auto`: a stop right after the publish left the old copy | The next open of the tenant removes it | `the_old_files_of_a_killed_upgrade_of_a_tenant_go_at_its_next_open`; core: `any_writer_open_removes_the_old_files_of_an_upgrade_with_no_old_copy` |
+| 3. A command in a message had no quotes around a path with a space | Each command can be copied into a shell | `the_commands_of_the_messages_work_for_a_folder_with_a_space` (it runs the copied lines in `sh`) |
+| 4. `magpie-server upgrade` on the folder of an S3 writer | It works, and the line says that the bucket still has the old files and what to do next (gate S, D632) | `upgrade_by_the_command_and_back` (`tests/s3/upgrade.rs`) |
+| 5. A panic in the upgrade of a tenant: 503 until a restart, and for every tenant that waited behind it | That tenant answers "failed" and the log names the command; the next tenant gets its turn | `a_panic_in_the_upgrade_of_a_tenant_is_a_failure_of_that_tenant` |
+| 6. Deletes that were not run were not in the log with `auto` | One line with their number and what to do | `a_delete_that_an_upgrade_by_itself_did_not_run_is_in_the_log` |
+| 7. `span_count` and `trace_count` of a read-only store stayed old | `Store::check_live`; Node and Python raise the error in both counts, as every other read does | core: `a_reader_of_a_moved_store_can_ask_before_it_counts` |
+| 8. `--max-open-tenants 1`: the others got a 503 with a wrong reason | The others work (D626) | `an_upgrade_never_takes_the_last_place_of_the_open_tenants` |
+| 9. An upgrade as root left files that the server cannot open | The new files get the owner of the store; the docs say what a user who is not root must do | `the_files_of_an_upgrade_belong_to_the_owner_of_the_store` (run as root on Linux: it fails without the fix, with it a server of another user opens the store and takes a write; where the user is not root and has one group it prints SKIPPED) |
+| 10. Two messages could be untrue after a failed finalize | No undo is offered when the finalize removed a part, and "nothing was removed" is said only when it is so | `after_a_finalize_that_stopped_every_line_is_true`, `a_failed_finalize_says_what_is_left_of_the_old_copy`; core: `after_a_finalize_that_stopped_nothing_offers_an_undo` |
+| 11. A log sink and a step that changes queries | The upgrade is refused in its first step when the sink lacks a record of the log, so the copy never gets a record that the upgrade changed | core: `a_step_that_changes_queries_never_gives_the_sink_a_changed_record` |
+| 12. Docs: a 0.1.0 reader that stays open keeps the old data | `docs-site/operations/upgrade.mdx`, the READMEs of the server, Node and Python: restart every program that reads the store | a sentence, and one run of the published package (`magpiedb@0.1.0` of npm on Linux, a store open read-only): after the upgrade it answers the 16 spans and 7 traces of before with no error; after `--finalize` its queries still answer them and its `refresh` fails ("Failed to open file for read: meta.json"); a new open is refused. 0.1.0 is published and cannot be changed |
+
+**The rebuild on several threads** (D622): `a_rebuild_on_many_threads_gives_the_store_of_one_thread` compares the stores that 1 and 4 threads made with the source: every answer, and the export line by line, in its order, and the planted bugs "the walk loses the parts with an odd number of rows" and "the threads hold more memory than the limit" are caught.
+
+**The crash run** (two real builds: the older one writes and is killed, the new one upgrades and is killed or ends, every accepted write is looked for, the undo goes back): 500 kills, of them 250 with `--durability os`, 150 with `disk` (a full flush for each write), 100 with pieces. 0 acknowledged writes lost, 0 wrong stores, 500 of 500 undos gave the older build its store back, 143 kills were between the two commits of a commit, 10 after the record named the new files. Files: `results/stress-upgrade-crash-anu118-finish-two-builds-{os,disk,pieces-os}.json`. (The first run of the 500 kills lost nothing too, but said `pass: false`: the tool counted no kill between the two commits, because its counter could not read a store of the older format. The counter is fixed, and the run was made again.)
+
+**After the merge of main `d9b3ac45`** (our own Tantivy, F160), and after D635, everything that can be changed by it ran again, on Linux arm64: the whole engine suite (860 tests) normally, on 4 CPUs, with the test format 15 and in the generation layout; the server with its S3 tests on MinIO (516, and 515 with the test format); Node 317, Python 36; the published 0.1.0 against this build (`scripts/upgrade-from-release.sh`); 350 kills of two builds, 0 acknowledged writes lost, 350 undos (`results/stress-upgrade-crash-anu118-finish-merged-{os,disk,pieces-os}.json`; a first run with 50 kills and `disk` lost nothing too but said `pass: false`, because no kill of so few left a log that is applied as a load). The planted bugs of the gates C, R, L and N again: 82 of 83 caught, and the one that is not needs a disk image of macOS (`planted-bugs-of-the-gates-before.jsonl`). The 13 bugs of the full disk (F98) that touch the room rule: all caught (`disk-full-planted-again.jsonl`). Not run on this branch: the tests that need macOS (`real_disk` in `tests/disk_space.rs`, `crates/server/tests/disk_full.rs`).
+
+**Limits.**
+- Every real upgrade here is from 14 to the test format 15: no published format needs one yet.
+- No reads while a server upgrades its store (D619).
+- A failed tenant is tried again at the next start of the server, or when a person runs the command, not by itself.
+- An upgrade that was stopped begins again from zero.
+
+## F162. The upgrade in place of a store in a bucket (ANU-118, gate S): the writer first, then the readers; 300 kills, 0 wrong stores
+
+**Status: BUILT and checked on MinIO (Linux arm64), 2026-12-13. Not run on Amazon S3. Counts, no times. The decisions: D629 to D632.** Every test has a real server of the normal build (format 14) on the old side and a server with the test format 15 on the new side: `crates/server/tests/s3/upgrade.rs`.
+
+| What | Result |
+|---|---|
+| `upgrade_of_a_writer_and_its_readers` | The new writer with `--upgrade auto` upgrades its folder. The bucket does not change until then (every object compared). The older reader answers all the time, then keeps the older store and says `refused`. A new reader that starts too early stops with "Upgrade the writer first". With `Never`, the writer stops and changes nothing, here or in the bucket |
+| `upgrade_of_an_empty_folder` | A new machine: the older store is downloaded, upgraded, uploaded. With `Never`, nothing is downloaded and no probe is written |
+| `upgrade_by_the_command_and_back` | `magpie-server upgrade` on the folder of the writer, then the server; `--undo`, and the older server on a new prefix |
+| `upgrade_while_another_writer_takes_the_bucket` | The upgraded folder is refused, and nothing is uploaded |
+| `upgrade_and_a_lost_answer` | The answer of the first manifest after the upgrade is lost (a proxy): one manifest, the same store |
+| `upgrade_killed_after_each_step` | 34 kills, one after each step of the upgrade, for a folder with the store and for an empty folder. The bucket is unchanged after each, and the next start of the new server goes on. Before the store moves the way back is free: 12 starts of the OLDER server after such a kill, and it is the writer again |
+| `upgrade_killed_at_any_moment`, 300 kills | 47 before the store was in the folder, 41 in the upgrade, 60 between the switch to the new files and the claim, 66 between the claim and the first upload, 86 after it. An older reader asked the whole time: 698,267 answers, all right. 0 wrong stores. `results/anu118-finish/s3-kills.json` |
+
+**A hole that was there before.** The lease of a writer was renewed only when nothing was uploaded. An upload that was longer than the lease let another writer take the store from one that works (seen: `a_long_upload_keeps_the_lease` fails on the code before, with a slow proxy). The first upload after an upgrade is the whole store, so this would have been a normal case. Now the lease is renewed while the files go up. Release 0.1.0 has the hole.
+
+**Limits.** MinIO only. The sizes were small (the largest upload took some seconds). Tenants have no bucket (`--s3` is for one store). Nothing deletes the manifests of the new format when a person goes back: a new prefix is the way (D632).
+
+## F163. What an upgrade takes (ANU-118, gate M): the time with no writes, the memory, the disk
+
+**Status: MEASURED, 2026-12-13, on one AWS machine** (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk with xfs), nothing else on it, each store cold (the memory of the system emptied before each run). The old stores: made by the build of format 14. The upgrade: `magpie-server upgrade` with the test format 15, so every span and score is written again. Files: `results/anu118-finish/` (`table.py` prints these tables).
+
+Three programs. "Before": main at `151a9203`, one thread (gate N). "Threads": this branch at `a6860583`, with the rebuild on several threads (D622) and the bulk loads of F155. **"Now": the code after the merge of main `d9b3ac45`**, so with the loads of F160 (a text that repeats the chat is read once), at `f306c6a6`.
+
+| The store | Its files | Before | Threads | **Now** | Memory now | New files, at most | Free disk asked for |
+|---|---|---|---|---|---|---|---|
+| `small`: 809,982 spans | 0.45 GB | 71.9 s (71.3 to 72.9) | 14.3 s (14.1 to 14.7) | **14.5 s** (14.1 to 14.9) | 1.86 GB | 0.47 GB | 1.98 GB |
+| `heavy`: 126,502 spans, long texts that repeat | 1.62 GB | 50.7 s (48.9 to 52.1) | 30.6 s (27.5 to 32.0) | **16.8 s** (15.8 to 17.4) | 1.60 GB | 1.62 GB | 4.32 GB |
+| `real-swe-smith`: 341,370 spans of real agent runs | 0.34 GB | 19.1 s (18.7 to 19.3) | 5.7 s (5.6 to 5.8) | **5.8 s** (5.8 to 6.0) | 1.58 GB | 0.35 GB | 1.74 GB |
+| `scale12m`: 12,000,000 spans of 5 KB | 20.97 GB | 1,095 s | 478 and 517 s | **308 and 311 s** | 2.94 GB | 28.04 GB | 43.01 GB |
+| 501,000 spans of `small`, all in the write log | 0.97 GB | 9.4 s (9.2 to 9.8) | 9.4 s (9.2 to 9.7) | 9.2 s (8.8 to 12.1) | 1.85 GB | 1.05 GB | 3.35 GB |
+| 24,000 spans of `heavy`, all in the write log | 1.12 GB | 6.3 s (5.8 to 6.5) | 6.2 s (6.2 to 6.3) | 4.6 s (4.6 to 6.8) | 1.45 GB | 1.22 GB | 3.80 GB |
+| `small` in commits and 71,600 spans in the write log on top | 0.59 GB | not run | 19.7 s (19.6 to 19.8) | 19.9 s (19.3 to 21.6) | 1.84 GB | 0.72 GB | 2.09 GB |
+
+Three rounds each (the large store two, and one with the program of before). Before and Threads ran in turn; Now ran hours later on the same machine, so a difference of a few percent between these two says nothing. Seconds: the median and the range. Memory: the most that the process held itself (without the mapped files), the median. After each upgrade of the first three sets the 8 checked queries of `bench/` gave the right answers; on the large store the 17 checks of `bench/scale` that this run makes agreed with the generator, with both programs. A store that is all write log is as fast as before, because its spans were always applied as a bulk load.
+
+**The window with no writes** is the whole upgrade. With `magpie-server upgrade` the server is down. With `--upgrade auto` the port is open and says 503 (a client sent a write every 20 ms the whole time; one run each):
+
+| The store | The first answer, before | The first answer, now | The first write that is taken, before | **now** |
+|---|---|---|---|---|
+| `small` | 71.6 s | 0.06 s (503) | 71.6 s | **14.1 s** |
+| `heavy` | 134.7 s | 0.05 s | 134.7 s | **16.7 s** |
+| `real-swe-smith` | 30.8 s | 0.05 s | 30.8 s | **5.5 s** |
+| `scale12m` | not run | 0.25 s | not run | **312 s** |
+| `small`, all write log | 26.5 s | 2.7 s | 26.5 s | 12.6 s |
+| `heavy`, all write log | 26.8 s | 2.1 s | 26.8 s | 7.3 s |
+
+Of the 312 s of the large store the check of the old files took 15 s, the copy 277 s, the comparison 20 s, the switch under 1 s. The port opens after the look at the write log, so a store of 1 GB that is all write log costs 2 to 3 s (1 to 2 s with "Threads"). An OpenTelemetry Collector gives a batch up after 5 minutes by default, so the large store needs the queue that the docs name.
+
+**Few CPUs** (`taskset` on the same machine, one run each):
+
+| | 16 CPUs | 4 CPUs | 2 CPUs |
+|---|---|---|---|
+| `small`, before and now | 71.9 s, 14.5 s | 73.5 s, 40.2 s | 72.6 s, 74.2 s |
+| `heavy`, before and now | 50.7 s, 16.8 s | 72.2 s, 39.9 s | 140.1 s, 94.5 s |
+
+With 2 CPUs the threads give nothing; the gain of `heavy` there is F160.
+
+**The threads of the walk** (`tune.jsonl`, one run each, 16 CPUs, the program of `cc3d19f3`, before F160): `small` took 73.5 s with 1, 42.4 s with 2, 24.7 s with 4, 17.7 s with 6, 15.5 s with 8, 13.3 s with 12, 12.7 s with 16; the memory went from 1.44 GB to 1.90 GB with 8 and 2.40 GB with 16. So half of the CPUs, 2 to 8 (D622).
+
+**The way back and the end:** `--undo` and `--finalize` of the large store took 0.06 and 0.05 s: both only move names and remove files.
+
+**Two faults that only these runs showed, both fixed.**
+
+1. *The memory of the check (D634).* The first runs of `scale12m` took 6.76 and 6.63 GB of memory (`before-the-check-in-pieces.jsonl`), more than three times a normal load. The check of the checksums read each file whole, and a packed index file (`.idx`, `.pos`) is unpacked whole for that: 16 threads held 16 unpacked files. Now each file is read in pieces of 1 MiB. `crates/core/tests/upgrade_memory.rs` counts every byte: 3.5 MB for a file of 53 MB, and 52.2 MB with the old way (planted bug 21).
+2. *A room check that was not enough (D635).* On a volume that had the room that the upgrade asks for, the upgrade of `small` stopped in the middle with `DISK_FULL`, and its message was the one of a server ("writes are taken again when there is room"). The new store asked for room as a store does for accepted writes: 3 times the text that waits for its commit, counted as it is in memory, while the files that the commit makes are many times smaller. Nothing was lost, but a person who made the room that the message asked for would have met it again. Now the new store asks only for the reserve, and the error for a volume that another program fills says that. The test `the_room_that_an_upgrade_asks_for_is_enough` fails without the fix (planted bug 34).
+
+**The memory, against the stop rule of the design** ("not above a normal load of the same data"). The rule does not hold as it is written: a normal load held 1.60, 1.13 and 0.97 GB for the first three sets (and 1.87 GB for the large store, with the program of before); the upgrade 1.86, 1.60, 1.58 and 2.94 GB. The walk reads while the groups are built, and both are there at once. What the rule was for is a machine that holds the store but not its upgrade. So the same upgrades ran in control groups with a memory limit and no swap, as a container has (one run each):
+
+| The limit | `small` | `heavy` | `real-swe-smith` | `scale12m` | `small`, all write log | `heavy`, all write log |
+|---|---|---|---|---|---|---|
+| 1 GB | 73.7 s, 0.95 GB | 83.3 s, 0.72 GB | 28.3 s, 0.74 GB | not run | **killed for its memory** | not run |
+| 1.5 GB | | | | | 20.7 s, 1.42 GB | |
+| 2 GB | 71.6 s, 0.95 GB | 81.1 s, 0.73 GB | 28.3 s, 0.72 GB | 1,341 s, 1.43 GB | 19.9 s, 1.42 GB | 13.7 s, 1.42 GB |
+| 4 GB | 72.2 s, 0.96 GB | 80.1 s, 0.74 GB | not run | not run | 19.7 s, 1.42 GB | not run |
+| 6 GB | 14.1 s, 1.47 GB | | | | | |
+| 8 GB | 13.9 s, 1.79 GB | | | 334 s, 2.73 GB | | |
+
+- Up to 4 GB the upgrade works on one thread and takes 4 to 5 times as long. From about 5 GB (a quarter of the memory must hold two groups of a bulk load) it uses its threads.
+- **The one that was killed is no larger than the store itself.** That store has 0.5 GB of write log and no commit. The OLDER server, that only opens it, is killed in 1 GB too, and is ready in 1.5 GB after about 24 s (`open-small.txt`). (A killed upgrade leaves the store as it was: the crash run, F161.) Such a log comes from a load on a large machine: with so little memory a store commits after 256 MB at the latest (`Writer::full`; read in the code, not measured).
+- So the only upgrade that a limit killed is that of a store which the limit does not hold either. That is what the stop rule is for (D634). `scale12m` was not tried in 1 GB.
+
+**The disk.** The new files took 1.0 to 1.22 times the old ones on the small sets, 1.34 times on the large one (28.04 of 20.97 GB, before the last merges; 1.36 with the program "Threads"), 1.47 times at the most (`heavy` on one thread with 4 GB of memory). The room check asks for 2 times the files, so it stays as it is (D523, D623). With the old copy kept, the store needs about its size twice until `--finalize`.
+
+**A volume that is too small, for real** (`full-disk.txt`: an ext4 volume of 1.9 GB of its own, as root, with `small` on it; the hash of every file of the store before and after):
+- No room at the start: refused before the first byte, "needs 1467 MB on the volume of the store (2 times the 434 MB of its files, ...), and it has 1384 MB free". Every file as before.
+- Another program takes 1,250 MB while the upgrade copies: it stops with "the volume of the store ran out of room while the upgrade wrote the new files ... another program wrote to this volume at the same time". Every file as before, the new folder is gone.
+- That program is gone, the same command again: upgraded, 809,982 spans.
+
+**Limits.** One machine type, local NVMe, one night. The upgrade is to a test format: the next format will have work of its own for each span. `scale12m`, `small` and `heavy` are synthetic. A store with pieces and a folder of many small tenants were not timed (both work on one thread). The first upload of an upgraded store to a real S3 was not timed. The times with few CPUs, in control groups, with `--upgrade auto` and of the threads are one run each.
+
+---
+
+## F164. One lost answer of a bucket costs 2 s now, not 30 s (ANU-143)
+
+**Status: TESTED against MinIO with a fault proxy, 2026-12-13. Not run on Amazon S3.** The seconds are of one run on a shared Linux machine. They are waits, not work, so they show the size of the gain and are no benchmark. Files: `results/anu143-s3-patience/`. The rule, and the class of every request: `docs/S3.md`, "A small request waits 2 s, not 30 s". Decisions: D636 to D640.
+
+**One answer never comes**, everything else is healthy. Seconds until the work is done. "Before" is the code of `d9b3ac45` with the same tests.
+
+| what was waiting | the answer that did not come | before | now |
+|---|---|---|---|
+| a start | the list | 30.1 | 2.1 |
+| a start | the claim (a manifest PUT) | **the start failed** after 30 s | 2.2 |
+| a start | the claim, which the bucket did make | 30.0 | 2.1 |
+| a start | the claim; the first try lands while the second is on its way (a `409`) | no second try | 2.4 |
+| two starts at the same time | both claims | **neither became the writer** | one writer |
+| an upload | a small file | 30.1 | 2.1 |
+| an upload | its manifest | 30.0 | 2.1 |
+| the cleanup | the delete | 30.1 | 2.2 |
+| a query on a read-only server | one block | 30.1 | 2.1 |
+| a refresh of a read-only server | the list, or the manifest | 30.1 | 2.1 |
+
+**The price: a service that needs 3 s for every request.** It still works, and each small request costs about 2 s more, because the first try is given up. A service that slow is not normal: S3 answers a small request in tens of milliseconds.
+
+| | before, s | now, s |
+|---|---|---|
+| start on an empty prefix | 21.0 | 42.9 |
+| start from the bucket | 24.1 | 48.0 |
+| upload | 12.0 | 30.6 |
+| reader: open, refresh | 9.0, 9.0 | 15.3, 15.3 |
+
+**What did not change, and has a test:** the parts of a large file on a thin line are not cut (12 blocks, 5 parts); a bucket that answers `503 SlowDown` gets the tries of `object_store` and no more.
+
+**A bug found on the way.** AWS may answer a create with `409` while an earlier create of the same key is on its way. With a second try after 2 s, that earlier one can be our own. The old code took a `409` with no manifest behind it for another writer's claim and looked again: then its own late try landed, and it met itself. Now the same create is sent again until the answer is clear (D639).
+
+**Tests.** Nine in `crates/server/tests/s3.rs`, two in `crates/s3/src/wire.rs`. Six of the nine fail on the old code (`before.txt`); the other three hold what must not change. Ten planted bugs, each caught by at least one test (`planted.txt`, `plant.py`): three were not caught at first, so the bug or the test was made sharper. Twenty rounds of the nine tests: all pass (`rounds-20.txt`).
+
+**Limits.** MinIO and a proxy on one machine: no real DNS change and no real dead machine of S3. The `409` was made by the proxy; MinIO does not send one by itself here.
+
+---
+
+## F165. A program that embeds the server can run more writes at once (ANU-144)
+
+**Status: TESTED, 2026-12-13.** One run on a shared Linux machine; the time is the wait of the sink, so it is no benchmark. Files: `results/anu144-ingest-places/`. Decisions: D641, D642.
+
+64 clients send 192 writes to a server whose log sink takes 200 ms per call (`crates/server/tests/ingest_places.rs`):
+
+| places (`with_ingest_places`) | seconds | most records in one call of the sink |
+|---|---|---|
+| 16, as before | 4.8 | at most 16 |
+| 64 | 1.2 | 63 |
+
+The sink is called once for all writes that wait at that moment. So with a slow sink the number of places is the number of writes per call, and the CPU had nothing to do with it. With no slow sink more places only take more memory: the default stays 16 and 64.
+
+The other tests: the text of the `429` and the four gauges say the numbers in use; the memory limit of the decodes holds in both orders of the two calls; 32 places on a runtime with 2 threads for blocking work lock nothing up. Three planted bugs, all caught. Twenty rounds: all pass.
+
+---
+
+## F166. A writer that came back after the cleanup was not fenced, and said that its writes were in the bucket
+
+**Status: REPRODUCED, FIXED, TESTED on MinIO, 2026-12-13.** Seen on `d9b3ac45`; 0.1.0 has the same code (read, not run). Found while the late answers of ANU-143 were read. Files: `results/fence-after-cleanup/`. How it happens, and the rule now: `docs/S3.md`, "A number that the cleanup made free". Decision: D643.
+
+| | before | now |
+|---|---|---|
+| a writer is cut off, another takes the store, its cleanup runs, the first comes back | makes manifest 3 under the newest one (5). Not fenced. Its status says that write 2 is in the bucket: it is in no store | fenced at its first manifest; the status says write 1, which is true |
+| a start downloads while a live writer makes manifests and cleans up | claims manifest 3 of epoch 2 under the newest one (4, epoch 1) and starts: two writers | looks again, claims the number after the newest one; the other writer is fenced |
+
+**Who could meet it.** A writer that was away for longer than the grace time of the writer that took its place (30 minutes by default), or a first download that took that long while the old writer was alive. Such a writer took writes that no one else saw until it met a number that was still there. It makes at most one manifest per upload interval (10 s), so that could be hours after a long cut. The writes were on its own disk.
+
+**The first fix was wrong, and the test said so.** It looked at the newest manifest before the create. A writer that is cut off has a create on its way already, and the S3 client tries that one again for minutes: it landed after the look. So the look comes after the create.
+
+**Tests.** Two, with the cleanup of the second writer at once (grace 0). Both fail without the fix (`before.txt`), both pass with it (`after.txt`), 20 rounds of 20 (`rounds-20.txt`).
+
+**Limits.** MinIO only. A grace time of 30 minutes was not waited for.
+
+## F167. Bulk loads in groups for stores with pieces (ANU-72, step A): the CPU work of a load with pieces falls from 1.33 to 2.36 times the load without to 0.98 to 1.42 times; the answers are the same
+
+**Status: MEASURED in bytes, counts and CPU seconds, one load of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine: the shared build machine (m8gd.16xlarge, 64 CPUs, load 30 to 70 from other work); each load held to 8 CPUs (`taskset`). CPU seconds of a shared machine move with what runs beside them, so a difference under about 5% says nothing. Settings of F105: zstd 9 in blocks of 1 MiB, no write log, one calling thread, batches of 1,000 spans; then `magpie-bench merge`. Main is `d9b3ac45`. Files: `results/anu72-pieces-win/` (`README.md` there). Decisions: D644 to D650.
 
 **What changed.** D599 turned the groups of F155 off for a store with pieces, so it loaded in the old way. Now it loads in groups too: one writer thread decides which span owns a piece, and the workers get finished documents. `Options::pieces` is still off by default, nothing new to set, and the file format is the same.
 
@@ -10320,14 +10516,14 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 `small` is still larger with pieces. Its loss got smaller only because the groups are joined to 2 or 3 segments where main left 5 or 6.
 
 **Less work, and where it was** (instructions by function, `callgrind` on the first part of each set, `scripts/pwcg.sh`). The first build with groups had 1.33 to 2.44 times the CPU work, mostly the same work two times on one thread. Four changes:
-- The steps of a chat in one write are cut from the end of the step before on (D-W-5).
-- The record of the spool and of the write log is made 8 bytes at a time (D-W-6).
+- The steps of a chat in one write are cut from the end of the step before on (D648).
+- The record of the spool and of the write log is made 8 bytes at a time (D649).
 - The words of a document with pieces come to the index packed, with the room known before.
 - The whitespace tokenizer of our Tantivy reads 8 bytes at a time.
 
-A sieve for the words of new pieces was built, counted and taken out: 4% more instructions on `heavy`, not fewer on the others (D-W-7).
+A sieve for the words of new pieces was built, counted and taken out: 4% more instructions on `heavy`, not fewer on the others (D650).
 
-**The memory** is counted before it grows: the account of the writer's pieces (128 MiB) is a part of `load_memory_bytes`, the cut texts of a batch count in the queue, and a document with pieces asks for its room before it is made (D-W-2, D-W-4). With less memory there are fewer workers, then no groups, and never a lost write. `tests/load_memory.rs` has a case with pieces and holds the limit with an allocator that counts.
+**The memory** is counted before it grows: the account of the writer's pieces (128 MiB) is a part of `load_memory_bytes`, the cut texts of a batch count in the queue, and a document with pieces asks for its room before it is made (D645, D647). With less memory there are fewer workers, then no groups, and never a lost write. `tests/load_memory.rs` has a case with pieces and holds the limit with an allocator that counts.
 
 **Checked** (the build machine):
 - The whole suite of the engine (77 test files) with pieces off, also on 4 CPUs with 4 test threads, and with every store of every test making pieces (`pieces-default`). Main fails there since F155 and F160: 15 of the 19 tests of `bulk` and 1 of 4 of `repeats` with `pieces-default`, because they ask for groups. They pass now.
@@ -10339,9 +10535,9 @@ A sieve for the words of new pieces was built, counted and taken out: 4% more in
 
 **Limits.** One load of each side on a shared machine, so the CPU seconds are a direction and not a result to show. The order of the merges moves the size a little (0.2% between two loads of `real-wildchat` without pieces). A limit of `contains` and `prefix` counts words per segment: a store with pieces and one without can end their segments at other places, so one can refuse a very wide search that the other answers. When both answer, the answers are the same (`stores_with_other_segments_differ_in_the_refusal_alone` in `tests/limit.rs`).
 
-## F-W-2. Only a text that repeats is cut (ANU-72, step B): a store with pieces is smaller than one without on all seven data sets; the worst made-up set costs 1.3%. OPEN: 90,000 traces open at once cost 6% to 10%
+## F168. Only a text that repeats is cut (ANU-72, step B): a store with pieces is smaller than one without on all seven data sets; the worst made-up set costs 1.3%. OPEN: 90,000 traces open at once cost 6% to 10%
 
-**Status: MEASURED in bytes, counts and CPU seconds, three loads of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine, settings and the meaning of the columns: F-W-1. Before is step A (F-W-1). Files: `results/anu72-pieces-win/` (`README.md` there says which file is which). Decisions: D-W-8 to D-W-12.
+**Status: MEASURED in bytes, counts and CPU seconds, three loads of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13. Machine, settings and the meaning of the columns: F167. Before is step A (F167). Files: `results/anu72-pieces-win/` (`README.md` there says which file is which). Decisions: D651 to D655.
 
 **What changed.** Until now a store with pieces cut every text of 256 bytes or more. A cut costs 1% to 2.5% of a text, and most texts of `small` and `real-wildchat` have nothing to share. Now a text is cut only when at least 1,024 of its bytes, and a sixteenth of it, are in another text of the same trace and hour too. And a text is cut where an earlier text ended, so the next step of a chat points to all of the step before. `Options::pieces` is still off by default, nothing new to set, the file format is the same.
 
@@ -10411,9 +10607,9 @@ The goal is met: all seven are smaller, and the five that won before win more.
 - The four exports of each line are equal. `real-swe-smith` in a random order loses 5 to 6 points of the win of step A: more first copies are whole.
 - **All of `small` in a random order is LARGER with pieces: 1.062 to 1.097 in four loads, with about 18 minutes of CPU work** (held-out.jsonl, `shuffled-small-segments.txt`). All of `real-wildchat` is at 0.986 and all of `real-swe-smith` at 0.850.
 - Why: the tables of all open traces do not fit in the writer's account (128 MiB). In that load the writer pushed 347,720 traces out of its memory and committed 9 times for the room (the other three loads read 281,763 to 300,747 traces back from the index). Each commit writes the summaries of its traces again. After the merges the folder `traces/` had 361,297 documents and 266,976 of them were old versions: about 91 of its 123 MB by their share. Without them this store would be at 0.97 (calculated). The rule of the merges leaves them: a small segment of `traces/` waits for 8 neighbours, however many of its documents are deleted.
-- This is older than step B: the pieces of main do the same from a half of `small` on (25.8 times the CPU work, 132,577 traces read back; step B 2.6 times, 11,287). Step A had used 28 CPU minutes for 596,000 of the 809,982 spans when the machine stopped. Step B moves the point where it starts and does not take it away. The plan is in D-W-12.
+- This is older than step B: the pieces of main do the same from a half of `small` on (25.8 times the CPU work, 132,577 traces read back; step B 2.6 times, 11,287). Step A had used 28 CPU minutes for 596,000 of the 809,982 spans when the machine stopped. Step B moves the point where it starts and does not take it away. The plan is in D655.
 
-**A trace with very many pieces.** The writer holds at most 65,536 pieces for one hour of one trace. In `one-trace` (texts of 300 to 3,000 bytes, every text in two spans) the old rule was full after about 27,000 spans, and then 22,166 pieces were not learned. The new rule has 63,389 pieces at the end: 1.74 for a span, so the stop comes at about 37,600 spans (calculated). After it the new texts are written at full cost; no write fails. This stays OPEN (D-W-12).
+**A trace with very many pieces.** The writer holds at most 65,536 pieces for one hour of one trace. In `one-trace` (texts of 300 to 3,000 bytes, every text in two spans) the old rule was full after about 27,000 spans, and then 22,166 pieces were not learned. The new rule has 63,389 pieces at the end: 1.74 for a span, so the stop comes at about 37,600 spans (calculated). After it the new texts are written at full cost; no write fails. This stays OPEN (D655).
 
 **Checked** (the build machine, if not said):
 - The whole suite of the engine (78 test files) with pieces off, and with every store of every test making pieces (`pieces-default`, 77 files; then on a Mac, with the tests as they are now, the unit tests, `bulk`, `bulk_pieces`, `repeated`, `pieces` and `model` again). The last run with pieces off was on the Mac: 77 files passed, and one timer test of `bulk` failed while the Mac had a load of 30 (it wants a commit 600 ms after its time) and passed with a load of 4.

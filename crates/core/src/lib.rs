@@ -52,6 +52,7 @@ mod mask;
 mod merge;
 mod narrow;
 mod one_span;
+mod ordered;
 mod owners;
 mod packed;
 mod plan;
@@ -212,6 +213,9 @@ pub mod internals {
         store.loading()
     }
 
+    /// Work side by side with the results in order (ordered.rs): the import of `magpie-server` uses it too.
+    pub use crate::ordered::{ordered, Out};
+
     /// The memory of a bulk load on this machine when nobody says one (`Options::load_memory_bytes`): a quarter of the
     /// memory of the machine or of the limit of its container, at most 2 GiB.
     pub fn load_memory() -> u64 {
@@ -281,10 +285,21 @@ pub mod internals {
         crate::store::commit_seq(meta, what)?.ok_or_else(|| crate::Error::Io(std::io::Error::other(format!("{what}: no commit of a magpie store"))))
     }
 
-    /// Writes the record of a store (`store.json`, this build's number) into `dir`, with the flushes of a new store:
-    /// the S3 writer, after both `meta.json` of a download and before its mark goes.
-    pub fn write_record(dir: &std::path::Path) -> crate::Result<()> {
-        crate::door::write_record(dir)
+    /// The compatibility number of one `meta.json` of a commit point that is not in a folder: this build's, or the
+    /// number of an older store that this build upgrades in place. Every other number is refused, as `check_commit`
+    /// does. The S3 writer asks it of a manifest (a reader never takes an older one).
+    pub fn commit_number(meta: &[u8], what: &str) -> crate::Result<u32> {
+        match check_commit(meta, what) {
+            Err(crate::Error::NeedsUpgrade { from, .. }) => Ok(from),
+            other => other.map(|_| crate::span::SCHEMA_VERSION),
+        }
+    }
+
+    /// Writes the record of a store (`store.json`) into `dir`, with the flushes of a new store: the S3 writer, after
+    /// both `meta.json` of a download and before its mark goes. `number`: the compatibility number of the download
+    /// (`commit_number`): the record of an older store has its older number, and the store then needs an upgrade.
+    pub fn write_record(dir: &std::path::Path, number: u32) -> crate::Result<()> {
+        crate::door::write_record_bytes(dir, &crate::door::record_with(number, None))
     }
 
     /// The writer lock of a store folder (`store::WriterLock`), for code of this repo that changes files of a
@@ -315,12 +330,26 @@ pub mod internals {
         Ok(index)
     }
 
+    /// What an index holds now. `Index::reader` starts a thread that looks at the folder and can still make its lock
+    /// file there after the reader is gone: a test that then removes the folder failed once in some thousand runs with
+    /// "Directory not empty". This reader has no such thread, as the readers of a store.
+    pub fn searcher(index: &tantivy::Index) -> tantivy::Result<tantivy::Searcher> {
+        let reader: tantivy::IndexReader = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).try_into()?;
+        Ok(reader.searcher())
+    }
+
     /// The folder of the live files of the store in `dir` (door.rs `live`): `dir` itself, or the generation folder
     /// that its record names after an upgrade in place (docs/DESIGN-UPGRADE.md B3). For tests and tools of this
     /// repo that look into the files of a store (`meta.json`, `traces/`, `wal/`, `spool/`): join the name onto this,
     /// never onto the store folder. It reads the record only; a folder with no record gives `dir`.
     pub fn live_folder(dir: impl AsRef<std::path::Path>) -> crate::Result<std::path::PathBuf> {
         crate::door::live(dir.as_ref())
+    }
+
+    /// `live_folder`, also of a store of an older number that this build upgrades in place (the S3 writer looks at the
+    /// last commit of such a store before its upgrade).
+    pub fn live_folder_of_any(dir: impl AsRef<std::path::Path>) -> crate::Result<std::path::PathBuf> {
+        crate::door::live_or_source(dir.as_ref())
     }
 
     /// The store folder of an index folder: the folder above `traces/` when that one has the record of a store, else

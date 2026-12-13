@@ -1,0 +1,72 @@
+# a bug planted in the code of this branch (plant.py), then the named tests. Each bug must fail at least one of them.
+# 'believe', 'all-small' and 'same-pool' were caught only after a change of the bug or of the test (the second part).
+=== planted: one-wait
+test a_slow_service_still_works ... FAILED
+---- a_slow_service_still_works ----
+S3 request failed (LIST manifest): no answer, after 4 retries
+=== planted: all-small
+test a_thin_line_is_not_cut ... ok {"bigFileBytes":30383847,"blocks":12,"openSeconds":4.005179382,"parts":5}
+=== planted: whole-answer
+test a_thin_line_is_not_cut ... FAILED
+---- a_thin_line_is_not_cut ----
+33 GETs for 12 reads of the reader: an answer on its way was cut
+=== planted: storm
+test a_bucket_that_says_slow_down_gets_no_storm ... FAILED
+---- a_bucket_that_says_slow_down_gets_no_storm ----
+claim: 55 requests to a bucket that says SlowDown
+=== planted: no-409
+test a_conflict_with_its_own_first_try_is_one_claim ... FAILED
+---- a_conflict_with_its_own_first_try_is_one_claim ----
+a start whose claim meets its own first try: manifest 3 was refused as taken, and the bucket has no manifest 3. Start again.
+=== planted: replace
+test two_starts_at_once_with_lost_answers_have_one_writer ... FAILED
+---- two_starts_at_once_with_lost_answers_have_one_writer ----
+s3://magpie-test/patience-two-lose: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.
+test a_start_waits_seconds_for_a_lost_answer ... FAILED
+---- a_start_waits_seconds_for_a_lost_answer ----
+s3://magpie-test/patience-start: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.
+test an_upload_waits_seconds_for_a_lost_answer ... FAILED
+---- an_upload_waits_seconds_for_a_lost_answer ----
+s3://magpie-test/patience-upload: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.
+=== planted: believe
+test two_starts_at_once_with_lost_answers_have_one_writer ... ok [{"case":"lose","refused":"s3://magpie-test/patience-two-lose: the check before the claim refused manifest 3 (writer epoch 2): another writer took the store during this start: manifest 3 has writer epoch 2, and this start saw epoch 1 first. Only one writer can have the store. If it must be this one, stop the other one, then start this one again. Nothing
+=== planted: not-own
+test a_claim_whose_answer_comes_late_is_one_claim ... FAILED
+---- a_claim_whose_answer_comes_late_is_one_claim ----
+the store was at manifest 2 of epoch 1; the next one has epoch 2, and the newest (5) has epoch 3
+test a_start_waits_seconds_for_a_lost_answer ... ok {"seconds":{"claim":2.128913631,"file":2.123690292,"list":2.137095722,"manifest":2.127904574,"testObject":2.126498183}}
+=== planted: same-pool
+test a_start_waits_seconds_for_a_lost_answer ... ok {"seconds":{"claim":2.129902113,"file":2.122485326,"list":2.131311393,"manifest":2.124395676,"testObject":2.12557317}}
+=== no bug
+test an_upload_waits_seconds_for_a_lost_answer ... ok {"seconds":{"delete":2.190975568,"file":2.129505901,"manifest":2.1266912}}
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 176 billed; {"delete":0,"deleteBatches":5,"failed":5,"get":31,"head":0,"list":20,"multipartCalls":0,"multipartParts":0,"other":0,"put":125}
+test a_conflict_with_its_own_first_try_is_one_claim ... ok {"seconds":{"start":2.349777392,"upload":2.327008658}}
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 96 billed; {"delete":0,"deleteBatches":2,"failed":8,"get":31,"head":0,"list":7,"multipartCalls":0,"multipartParts":0,"other":0,"put":58}
+
+# the second part
+=== planted: believe
+test two_starts_at_once_with_lost_answers_have_one_writer ... FAILED
+---- two_starts_at_once_with_lost_answers_have_one_writer ----
+lose: exactly one start must be the writer: [Ok(2), Ok(2)]
+test a_start_waits_seconds_for_a_lost_answer ... FAILED
+---- a_start_waits_seconds_for_a_lost_answer ----
+a start whose testObject gets no answer: s3://magpie-test/patience-start: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.
+=== planted: replace-manifest
+test two_starts_at_once_with_lost_answers_have_one_writer ... FAILED
+---- two_starts_at_once_with_lost_answers_have_one_writer ----
+lose: exactly one start must be the writer: [Ok(2), Ok(2)]
+test a_claim_whose_answer_comes_late_is_one_claim ... ok {"seconds":2.134802129}
+=== planted: all-small
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): no answer in time, after 10 retries
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): no answer in time, after 10 retries
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): no answer in time, after 10 retries
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): no answer in time, after 10 retries
+test a_thin_line_is_not_cut ... FAILED
+---- a_thin_line_is_not_cut ----
+waited 120 s for: the upload of the big commit
+=== planted: same-pool (unit test)
+test wire::tests::a_small_request_waits_2_4_8_16_and_30_s ... FAILED
+assertion `left == right` failed
+  left: [("pool", 0), ("pool", 2), ("pool", 6), ("pool", 14), ("pool", 30)]
+ right: [("pool", 0), ("fresh", 2), ("fresh", 6), ("fresh", 14), ("fresh", 30)]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.00s

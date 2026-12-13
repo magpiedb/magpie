@@ -233,9 +233,9 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             out(rows)
         }
         "maskCounts" => out(s.mask_counts()),
-        "spanCount" => out(s.span_count()),
-        "traceCount" => out(s.trace_count()),
-        "segmentCount" => out(s.segment_count()),
+        "spanCount" => s.check_live().map_err(e).and_then(|()| out(s.span_count())),
+        "traceCount" => s.check_live().map_err(e).and_then(|()| out(s.trace_count())),
+        "segmentCount" => s.check_live().map_err(e).and_then(|()| out(s.segment_count())),
         "diskBytes" => out(s.disk_bytes().map_err(e)?),
         "refresh" => out(s.refresh().map_err(e)?),
         _ => Err(format!("unknown call {op:?}")),

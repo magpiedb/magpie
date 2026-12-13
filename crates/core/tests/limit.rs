@@ -517,7 +517,7 @@ fn the_limit_depends_on_the_segments() -> Result<()> {
     Ok(())
 }
 
-/// Two stores that load the same chats in groups, one with pieces and one without (D-W-3): a group ends by what its
+/// Two stores that load the same chats in groups, one with pieces and one without (D646): a group ends by what its
 /// documents hold, so the two have other segments, and with them other refusals. NOTHING ELSE differs: whenever both
 /// answer, the answer is the same, and the only error is the one of the limit. With the same segments (no groups) the
 /// two refuse the same texts too.

@@ -23,7 +23,7 @@ use object_store::ObjectStoreExt;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
-use crate::{now_ms, plant, redact, Bucket, FileAt, Manifest, Moment, Res, Wire, MANIFEST_FORMAT};
+use crate::{now_ms, plant, redact, wire, Bucket, FileAt, Manifest, Moment, Res, Wire, MANIFEST_FORMAT};
 
 /// A check that `prepare` asks right before each claim (`WriterOptions::before_claim`), with the manifest that the
 /// claim would follow. `Err(reason)`: no claim; `prepare` returns an error that holds `reason`.
@@ -55,7 +55,31 @@ pub struct WriterOptions {
     /// database), or `refuse_a_newer_epoch`. A download can take minutes, and another writer can take the store
     /// meanwhile, or win the race to the claim; a `prepare` that loses the claim goes round again.
     pub before_claim: Option<BeforeClaim>,
+    /// What `prepare` does with an EMPTY folder when the store in the bucket has an older format that this build
+    /// upgrades in place. `Never` (the default): it refuses before it changes anything. `Auto`: it downloads the store
+    /// and returns `NeedsUpgrade`: the caller upgrades the folder (`magpiedb::upgrade::run`) and calls `prepare`
+    /// again. (For a folder that holds an older store `prepare` returns `NeedsUpgrade` with both.)
+    pub upgrade: magpiedb::Upgrade,
 }
+
+/// The error of `prepare` for a folder whose store has an older format: nothing of the bucket was changed. Upgrade the
+/// store in the folder (`magpiedb::upgrade::run`), then call `prepare` again: it takes the store in the bucket, and
+/// the uploader puts the new files there. Find it with `downcast_ref` on the error.
+#[derive(Debug)]
+pub struct NeedsUpgrade {
+    /// The manifest that the folder was downloaded from by this call, if it was empty.
+    pub restored: Option<u64>,
+    /// `magpiedb::Error::NeedsUpgrade`: the two numbers.
+    pub error: magpiedb::Error,
+}
+
+impl std::fmt::Display for NeedsUpgrade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for NeedsUpgrade {}
 
 impl Default for WriterOptions {
     fn default() -> Self {
@@ -66,6 +90,7 @@ impl Default for WriterOptions {
             gc_grace: Duration::from_secs(30 * 60),
             gc_interval: Duration::from_secs(10 * 60),
             before_claim: None,
+            upgrade: magpiedb::Upgrade::Never,
         }
     }
 }
@@ -86,6 +111,7 @@ impl std::fmt::Debug for WriterOptions {
             .field("gc_grace", &self.gc_grace)
             .field("gc_interval", &self.gc_interval)
             .field("before_claim", &self.before_claim.as_ref().map(|_| Elided))
+            .field("upgrade", &self.upgrade)
             .finish()
     }
 }
@@ -129,6 +155,10 @@ struct Note {
     ids: Vec<String>,
     /// The last manifest this folder knows of. None: it never saw one.
     manifest: Option<u64>,
+    /// The folder is a download of a manifest by this writer, of an older format, and it did not take the store yet:
+    /// its upgrade runs between the download and the claim. It holds nothing that the bucket does not have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    download_of: Option<String>,
 }
 
 fn read_note(dir: &Path) -> Res<Option<Note>> {
@@ -162,7 +192,7 @@ fn new_id() -> String {
 /// The write-log number of the last commit of the store in `dir` (from the payload of its `meta.json`).
 fn local_seq(dir: &Path) -> Res<u64> {
     // The files of the store: in the store folder, or in its generation after an upgrade in place.
-    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(magpiedb::internals::live_folder(dir)?.join("meta.json"))?)?;
+    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(magpiedb::internals::live_folder_of_any(dir)?.join("meta.json"))?)?;
     let Some(payload) = meta["payload"].as_str() else { return Ok(0) };
     Ok(serde_json::from_str::<serde_json::Value>(payload)?["wal_seq"].as_u64().unwrap_or(0))
 }
@@ -184,16 +214,17 @@ fn is_empty(dir: &Path) -> std::io::Result<bool> {
 ///
 /// The door first (docs/DESIGN-UPGRADE.md A3): a manifest of another compatibility number is refused before the
 /// folder is even made, and a folder that holds a store of another number (a download of a later build that did not
-/// finish) before a byte changes.
+/// finish) before a byte changes. A manifest of an older number that this build upgrades in place is downloaded as it
+/// is: the folder is then a store of that number, which its release opens, and this build after an upgrade.
 pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
-    m.check(&bucket.url)?;
+    let number = m.number(&bucket.url)?;
     let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     magpiedb::internals::door(dir, true)?;
     if !is_empty(dir)? && !dir.join(RESTORING).exists() {
         return Err(format!("{} is not empty: a download needs an empty folder, or one where a download did not finish", dir.display()).into());
     }
     restore_locked(bucket, dir, m)?;
-    restore_done_locked(dir)
+    restore_done_locked(dir, number)
 }
 
 /// Flushes a folder: the names in it are on the drive (on macOS a full flush, `F_FULLFSYNC`).
@@ -222,7 +253,7 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
     let have = |name: &str, size: u64| !name.ends_with(".del") && std::fs::metadata(dir.join(name)).is_ok_and(|md| md.len() == size);
     let todo: Vec<(&String, &FileAt)> = m.files.iter().filter(|(name, at)| !have(name, at.size)).collect();
     bucket.block(
-        futures::stream::iter(todo.into_iter().map(|(name, at)| async move {
+        futures::stream::iter(todo.into_iter().map(|(name, at)| wire::sized(at.size, async move {
             let to = dir.join(name);
             let tmp = dir.join(format!("{name}.restoring"));
             let mut body = bucket.s3().get(&bucket.key(&at.key)).await.map_err(|e| format!("{}: {}: {}", bucket.url, at.key, redact::s3("GET seg", &e)))?.into_stream();
@@ -240,7 +271,7 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
             drop(f);
             tokio::fs::rename(&tmp, &to).await?;
             Res::Ok(())
-        }))
+        })))
         .buffer_unordered(PARALLEL * 2)
         .try_collect::<Vec<()>>(),
     )?;
@@ -271,9 +302,9 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
 
 /// The download into `dir` is whole: the folder is a store from now on. Its record first (with its own flushes),
 /// then the mark goes, and the folder is flushed. The caller holds the writer lock of the folder (as for the
-/// download: the mark of another download must not be taken away).
-fn restore_done_locked(dir: &Path) -> Res<()> {
-    magpiedb::internals::write_record(dir)?;
+/// download: the mark of another download must not be taken away). `number`: the format of the manifest.
+fn restore_done_locked(dir: &Path, number: u32) -> Res<()> {
+    magpiedb::internals::write_record(dir, number)?;
     crate::testing::step("write record");
     std::fs::remove_file(dir.join(RESTORING))?;
     crate::testing::step("remove mark");
@@ -294,6 +325,8 @@ pub struct Prepared {
     note: Note,
     /// The manifest the folder was downloaded from, if it was.
     pub restored: Option<u64>,
+    /// The bucket holds the store with this older format number, until the first upload: the folder was upgraded in place.
+    pub older: Option<u32>,
     _lock: File,
 }
 
@@ -310,6 +343,11 @@ pub struct Prepared {
 ///
 /// Then it takes the store: a new manifest with the same content, the next number and the next writer epoch.
 /// The writer that held the store before fails at its next upload and stops.
+///
+/// A store of an older format (docs/DESIGN-UPGRADE.md B9): the error is `NeedsUpgrade`, and nothing of the bucket was
+/// changed. The caller upgrades the folder and calls this again. The claim then has the content of the older manifest,
+/// so readers of the older release go on, and the first upload of the new files is the one step from the old store to
+/// the new one.
 pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Prepared> {
     let id = new_id();
     let url = &bucket.url;
@@ -324,42 +362,60 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
     let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{show}: {e}"))?;
     // The local door first (docs/DESIGN-UPGRADE.md A3): a store of another compatibility number, or a folder with
     // files that are not a store, is refused before this writes anything (the probe, the note, a download, a
-    // claim). A folder with a download that did not finish is taken: this finishes it.
-    magpiedb::internals::door(dir, true)?;
+    // claim). A folder with a download that did not finish is taken: this finishes it. A store of an older number
+    // that this build upgrades: the caller upgrades it first (B9), after the questions that need no upgrade.
+    let mut older = match magpiedb::internals::door(dir, true) {
+        Ok(()) => None,
+        Err(e @ magpiedb::Error::NeedsUpgrade { .. }) => Some(e),
+        Err(e) => return Err(e.into()),
+    };
+    let this = magpiedb::internals::SCHEMA_VERSION;
     let mut probed = false;
+    // Asked once, after every refusal that needs no write in the bucket, and before the first other write (the note,
+    // a download, the claim).
+    let mut probe = || -> Res<()> {
+        if !std::mem::replace(&mut probed, true) && !bucket.refuses_a_second_create(&id)? {
+            return Err(format!("{url}: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.").into());
+        }
+        Ok(())
+    };
     for _ in 0..CLAIM_ROUNDS {
         let note = read_note(dir)?;
         let restoring = dir.join(RESTORING).exists();
-        let has_store = !restoring && magpiedb::internals::live_folder(dir)?.join("meta.json").exists();
+        let has_store = !restoring && magpiedb::internals::live_folder_of_any(dir)?.join("meta.json").exists();
         let mine = note.as_ref().filter(|n| n.url == *url);
-        let newest = bucket.newest()?;
-        // The door on the manifest of THIS round, before its download and its claim: another writer may have made
-        // a manifest of a later build since the round before.
-        if let Some((m, _)) = &newest {
-            m.check(url)?;
-        }
-        // The probe after the first manifest passed the door (on a prefix with no manifest: after the local door).
-        if !probed {
-            if !bucket.refuses_a_second_create(&id)? {
-                return Err(format!("{url}: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.").into());
-            }
-            probed = true;
-        }
-        let Some((m, modified)) = newest else {
+        let Some((m, modified)) = bucket.newest()? else {
             if let Some(n) = mine.and_then(|n| n.manifest) {
                 return Err(format!("{show} was uploaded to {url} before (manifest {n}), but {url} has no manifest now. Is it the right bucket? To upload the folder as a new store, delete {show}/{NOTE}.").into());
             }
             if restoring {
                 return Err(format!("{show} holds a download from {url} that did not finish, and {url} has no manifest now. Delete the folder, or use the right bucket.").into());
             }
-            let note = Note { url: url.clone(), ids: vec![id.clone()], manifest: None };
+            if let Some(error) = older.take() {
+                return Err(NeedsUpgrade { restored: None, error }.into());
+            }
+            probe()?;
+            let note = Note { url: url.clone(), ids: vec![id.clone()], manifest: None, download_of: None };
             write_note(dir, &note, true)?;
-            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch: 1, last: None, note, restored: None, _lock: lock });
+            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch: 1, last: None, note, restored: None, older: None, _lock: lock });
         };
+        // The door on the manifest of THIS round, before its download and its claim: another writer may have made
+        // a manifest of a later build since the round before.
+        let number = m.number(url)?;
         // The newest manifest is by this folder: no other writer holds the store, so no lease to wait for.
         let owner = mine.is_some_and(|n| n.ids.contains(&m.writer_id));
         let own = has_store && (owner || plant("no-folder-check"));
-        if has_store && !own {
+        // The folder is the download of an older manifest, upgraded since, with no claim yet (`Note::download_of`).
+        let download = mine.filter(|_| has_store && !own).and_then(|n| n.download_of.as_ref().map(|w| (w, n.manifest.unwrap_or(0))));
+        if let Some((writer, n)) = download {
+            if *writer != m.writer_id || local_seq(dir)? < m.wal_seq {
+                return Err(format!(
+                    "another writer (epoch {}) wrote to {url} while the store in {show} was upgraded: the folder is a download of manifest {n}, and the bucket is at {}. Only one writer can have the store. Nothing is lost: the folder holds only what the bucket had. Stop that writer, delete the folder {show}, and start this one again.",
+                    m.writer_epoch, m.n
+                )
+                .into());
+            }
+        } else if has_store && !own {
             return Err(match mine {
                 None => format!(
                     "{show} has a store that was not uploaded to {url}, and {url} has a store already (manifest {}). To start from the bucket, give an empty --dir. To upload this folder, give a prefix with no store.",
@@ -378,14 +434,21 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
             let local = local_seq(dir)?;
             if local < m.wal_seq && !plant("no-older-check") {
                 return Err(format!(
-                    "{show} is older than {url}: its last commit holds write {local}, manifest {} holds write {}. Was the disk put back to an older state? To start from the bucket, give an empty --dir.",
+                    "{show} is older than {url}: its last commit holds write {local}, manifest {} holds write {}. Was the disk put back to an older state, or an upgrade undone? To start from the bucket, give an empty --dir.",
                     m.n, m.wal_seq
                 )
                 .into());
             }
         } else {
-            if !restoring && !is_empty(dir)? {
+            if download.is_none() && !restoring && !is_empty(dir)? {
                 return Err(format!("{show} is not empty and not a store. To start from {url}, give an empty --dir.").into());
+            }
+            if download.is_none() && number != this && opts.upgrade == magpiedb::Upgrade::Never {
+                return Err(format!(
+                    "{url} holds a store that an older release of Magpie wrote (manifest {}, format version {number}); this build works with format version {this}, and {show} holds no store. Nothing was changed. Start the server again with --upgrade auto: it downloads the store, upgrades it and uploads it. Or start the release of Magpie that wrote it.",
+                    m.n
+                )
+                .into());
             }
             let age = now_ms() - modified;
             if !owner && age < m.lease_ms as i64 && !opts.take_over && !plant("no-lease-check") {
@@ -398,9 +461,28 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
                 )
                 .into());
             }
+        }
+        // The store of the folder has an older format: its upgrade comes before every step in the bucket (no lease is
+        // held while it runs, and nobody waits for it).
+        if let Some(error) = older.take().filter(|_| has_store) {
+            return Err(NeedsUpgrade { restored: None, error }.into());
+        }
+        probe()?;
+        if !own && download.is_none() {
             // The manifest before this one is read for the planted bug only: a normal start sends no GET for it.
             let older = if plant("restore-older") { bucket.manifest(m.n.saturating_sub(1)).ok() } else { None };
             restore_locked(bucket, dir, older.as_ref().unwrap_or(&m))?;
+            if number != this {
+                // The folder is a store of the older number from here on. The note first: a start after a stop knows
+                // what the folder is.
+                write_note(dir, &Note { url: url.clone(), ids: vec![], manifest: Some(m.n), download_of: Some(m.writer_id.clone()) }, true)?;
+                restore_done_locked(dir, number)?;
+                return Err(match magpiedb::internals::door(dir, false) {
+                    Err(error @ magpiedb::Error::NeedsUpgrade { .. }) => NeedsUpgrade { restored: Some(m.n), error }.into(),
+                    Err(e) => e.into(),
+                    Ok(()) => format!("{show}: the download of manifest {} (format version {number}) is a store of this build", m.n).into(),
+                });
+            }
             restored = Some(m.n);
         }
         // The caller's check, after this round's download and before anything of the claim (ANU-130). Refused: no
@@ -408,7 +490,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         // folder is as it was.
         if let Some(check) = &opts.before_claim {
             if let Err(why) = check(&m) {
-                let kept = if own { format!("{show} is as it was") } else { format!("{show} keeps the download, unfinished: the next start fetches only what is new") };
+                let kept = if restored.is_none() { format!("{show} is as it was") } else { format!("{show} keeps the download, unfinished: the next start fetches only what is new") };
                 return Err(format!("{url}: the check before the claim refused manifest {} (writer epoch {}): {why}. Nothing was claimed; {kept}.", m.n, m.writer_epoch).into());
             }
         }
@@ -418,29 +500,33 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         // its download was gone). After a download it is another writer, which can be alive (ANU-133: the next round,
         // or the next start, then took it for this folder and did not look at its lease).
         let ids = if owner { vec![m.writer_id.clone(), id.clone()] } else { vec![id.clone()] };
-        let note = Note { url: url.clone(), ids, manifest: Some(m.n) };
+        let mut note = Note { url: url.clone(), ids, manifest: Some(m.n), download_of: download.map(|(w, _)| w.clone()) };
         write_note(dir, &note, true)?;
         crate::testing::before_claim();
         let claim = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: id.clone(), made_at_ms: now_ms(), lease_ms: opts.lease.as_millis() as u64, gc_grace_ms: opts.gc_grace.as_millis() as u64, ..m.clone() };
-        if claimed(bucket, &claim)? {
-            if !own {
-                restore_done_locked(dir)?;
+        // And it must be the newest: while this start downloaded, a writer that is alive made manifests, and its
+        // cleanup may have deleted the one after `m`. That number is then free, and a claim of it takes nothing.
+        if claimed(bucket, &claim)? && bucket.newest_number()? == claim.n {
+            if restored.is_some() {
+                restore_done_locked(dir, number)?;
             }
+            note.download_of = None; // goes with the next note: the newest manifest is by this folder now
             let epoch = claim.writer_epoch;
-            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch, last: Some(claim), note, restored, _lock: lock });
+            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch, last: Some(claim), note, restored, older: (number != this).then_some(number), _lock: lock });
         }
-        // Another writer made that number first. Look again: an own folder is then refused above; an empty one
-        // downloads what is new and tries the next number.
+        // Another writer made that number first, or later ones. Look again: an own folder is then refused above; an
+        // empty one downloads what is new and tries the next number.
     }
     Err(format!("could not take {url} in {CLAIM_ROUNDS} tries: another writer makes manifests faster than this one can follow. Stop that writer first.").into())
 }
 
 /// Makes the manifest that takes the store. True: it is in the bucket. False: another writer made that number.
 ///
-/// The answer can be lost after the service made the manifest (S08): a reset, a timeout, or a 500 after which the
-/// client's own second try is told "taken". A lost answer must not stop a start, and "taken" must not send a
-/// writer into a second round against its own manifest. So without a clear "made", the manifest under the number
-/// is read: it is this claim (the writer id of a start is in no other manifest), or it is another writer's.
+/// The answer can be lost after the service made the manifest (S08): a reset, a timeout, or a 500. The same bytes are
+/// then sent again to the same number (`Bucket::until_clear`), and that try is told "taken" when the first one was
+/// made, or lands between the two. A lost answer must not stop a start, and "taken" must not send a writer into a
+/// second round against its own manifest. So without a clear "made", the manifest under the number is read: it is this
+/// claim (the writer id of a start is in no other manifest), or it is another writer's.
 fn claimed(bucket: &Bucket, claim: &Manifest) -> Res<bool> {
     let lost = match bucket.put_manifest(claim) {
         Ok(true) => return Ok(true),
@@ -454,8 +540,8 @@ fn claimed(bucket: &Bucket, claim: &Manifest) -> Res<bool> {
         (Ok(Some(stored)), _) => Ok(stored.same_publication(claim)),
         // Not made, or the read failed too: the error of the claim itself.
         (_, Some(e)) => Err(e),
-        // "Taken", and nothing is there: look again.
-        (Ok(None), None) => Ok(false),
+        // Never "look again": a try of this claim can still land, and the next round would take it for another writer's.
+        (Ok(None), None) => Err(format!("manifest {} was refused as taken, and the bucket has no manifest {}. Start again.", claim.n, claim.n).into()),
         (Err(e), None) => Err(e),
     }
 }
@@ -789,6 +875,11 @@ impl Prepared {
         self.epoch
     }
 
+    /// How long the files that the store stops to need stay in the bucket.
+    pub fn gc_grace(&self) -> Duration {
+        self.opts.gc_grace
+    }
+
     /// Starts the uploader on the open store of the folder. When the prefix had no manifest, the store's current
     /// commit is uploaded before this returns (manifest 1): two writers that start at once on an empty prefix
     /// cannot both get it.
@@ -944,10 +1035,16 @@ impl Up {
                 return Err(format!("{name}: named by commit {}, but not in the bucket and not opened: this commit is skipped", cp.wal_seq).into());
             }
         }
-        let last = self.last.as_ref();
+        let (count, bytes) = (todo.len() as u64, todo.iter().map(|(_, at)| at.size).sum::<u64>());
+        // The files first: a manifest must never name an object that is not there.
+        let mut todo = Some(todo);
+        if !plant("manifest-first") {
+            self.put_files(todo.take().unwrap_or_default())?;
+        }
+        // Its number after the files: a long upload renewed the lease meanwhile.
         let m = Manifest {
             format: MANIFEST_FORMAT.into(),
-            n: last.map_or(0, |m| m.n) + 1,
+            n: self.last.as_ref().map_or(0, |m| m.n) + 1,
             writer_epoch: self.epoch,
             writer_id: self.id.clone(),
             made_at_ms: now_ms(),
@@ -958,16 +1055,10 @@ impl Up {
             files,
             gc_grace_ms: self.opts.gc_grace.as_millis() as u64,
         };
-        let (count, bytes) = (todo.len() as u64, todo.iter().map(|(_, at)| at.size).sum::<u64>());
-        // The files first: a manifest must never name an object that is not there.
-        let (stored, point) = if !plant("manifest-first") {
-            self.put_files(todo)?;
-            self.put(m, *point)?
-        } else {
-            let stored = self.put(m, *point)?;
-            self.put_files(todo)?;
-            stored
-        };
+        let (stored, point) = self.put(m, *point)?;
+        if let Some(todo) = todo {
+            self.put_files(todo)?; // the planted bug
+        }
         self.status.uploads.fetch_add(1, Relaxed);
         self.status.files.fetch_add(count, Relaxed);
         self.status.bytes.fetch_add(bytes, Relaxed);
@@ -975,24 +1066,36 @@ impl Up {
         Ok(())
     }
 
-    fn put_files(&self, todo: Vec<(File, FileAt)>) -> Res<()> {
-        let bucket = &self.bucket;
-        bucket.block(
-            futures::stream::iter(todo.into_iter().map(|(f, at)| async move {
-                let mut f = tokio::fs::File::from_std(f);
-                f.seek(std::io::SeekFrom::Start(0)).await?; // a second try of the same point
-                let mut w = BufWriter::new(bucket.s3().clone(), bucket.key(&at.key)); // one PUT, or multipart for a big file
-                let n = tokio::io::copy(&mut f, &mut w).await.map_err(|e| redact::io("PUT seg", e))?;
-                w.shutdown().await.map_err(|e| redact::io("PUT seg", e))?;
-                if n != at.size {
-                    return Err(format!("{}: {n} bytes uploaded, the file has {}", at.key, at.size).into());
-                }
-                Res::Ok(())
+    /// Uploads the files of a commit point. While they go up, the lease is renewed as an idle writer renews it: after
+    /// an upgrade in place the whole store goes up again, which takes longer than a lease, and another writer could
+    /// take the store in that time.
+    fn put_files(&mut self, todo: Vec<(File, FileAt)>) -> Result<(), Stop> {
+        let bucket = self.bucket.clone();
+        let mut work = Box::pin(
+            futures::stream::iter(todo.into_iter().map(|(f, at)| {
+                let bucket = &bucket;
+                wire::sized(at.size, async move {
+                    let mut f = tokio::fs::File::from_std(f);
+                    f.seek(std::io::SeekFrom::Start(0)).await?; // a second try of the same point
+                    let mut w = BufWriter::new(bucket.s3().clone(), bucket.key(&at.key)); // one PUT, or multipart for a big file
+                    let n = tokio::io::copy(&mut f, &mut w).await.map_err(|e| redact::io("PUT seg", e))?;
+                    w.shutdown().await.map_err(|e| redact::io("PUT seg", e))?;
+                    if n != at.size {
+                        return Err(format!("{}: {n} bytes uploaded, the file has {}", at.key, at.size).into());
+                    }
+                    Res::Ok(())
+                })
             }))
             .buffer_unordered(PARALLEL)
             .try_collect::<Vec<()>>(),
-        )?;
-        Ok(())
+        );
+        loop {
+            // The files go on where they were: the work only waits while the manifest of the renewal is made.
+            match bucket.block(async { tokio::time::timeout(self.opts.lease / 2, &mut work).await }) {
+                Ok(done) => return Ok(done.map(drop)?),
+                Err(_) => self.renew()?,
+            }
+        }
     }
 
     /// Publishes `m` and returns the manifest as the bucket holds it. If its number is taken by another writer,
@@ -1020,7 +1123,10 @@ impl Up {
     fn put(&mut self, mut m: Manifest, point: u64) -> Result<(Manifest, u64), Stop> {
         for _ in 0..3 {
             match self.bucket.put_manifest(&m) {
-                Ok(true) => return Ok((m, point)),
+                Ok(true) => {
+                    self.still_the_newest(m.n)?;
+                    return Ok((m, point));
+                }
                 Ok(false) => {}
                 Err(e) => {
                     // No answer: the service may have made it all the same (S01). Kept to know it when it is found.
@@ -1032,15 +1138,9 @@ impl Up {
             // failed, tried again later.
             let stored = self.bucket.manifest_if_there(m.n)?.ok_or_else(|| format!("manifest {} was refused as taken, and the bucket has no manifest {}", m.n, m.n))?;
             if stored.writer_id != self.id {
-                return Err(Stop::Fenced(format!(
-                    "fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. Its writes after manifest {} are on its local disk only, not in the store.",
-                    stored.writer_epoch,
-                    self.bucket.url,
-                    m.n,
-                    self.epoch,
-                    m.n - 1
-                )));
+                return Err(self.fenced_by(&stored));
             }
+            self.still_the_newest(stored.n)?;
             if stored.same_publication(&m) || plant("own-id-is-enough") {
                 // Our own request, sent twice: the first answer was lost. (The planted bug: any manifest of
                 // this writer counts as this upload.)
@@ -1058,6 +1158,31 @@ impl Up {
             self.done(stored, its_point);
         }
         Err(format!("manifest {}: three numbers in a row were taken by manifests of this writer that it does not know", m.n).into())
+    }
+
+    /// Fenced, when the bucket has a manifest after `n`, which this writer made. That its number was free is no proof
+    /// that no other writer has the store: the cleanup of that writer deletes its older manifests after its grace
+    /// time. Only a writer whose last manifest is old can meet that, so a healthy one sends no request for it.
+    fn still_the_newest(&self, n: u64) -> Result<(), Stop> {
+        let old = self.opts.lease.min(self.opts.gc_grace).as_millis() as i64;
+        if self.last.as_ref().is_some_and(|last| now_ms() - last.made_at_ms <= old) {
+            return Ok(());
+        }
+        match self.bucket.newest_number()? {
+            newest if newest > n => Err(self.fenced_by(&self.bucket.manifest(newest)?)),
+            _ => Ok(()),
+        }
+    }
+
+    fn fenced_by(&self, other: &Manifest) -> Stop {
+        Stop::Fenced(format!(
+            "fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. Its writes after manifest {} are on its local disk only, not in the store.",
+            other.writer_epoch,
+            self.bucket.url,
+            other.n,
+            self.epoch,
+            self.last.as_ref().map_or(0, |m| m.n)
+        ))
     }
 
     /// An idle writer: the same commit again with the next number, so that its lease stays fresh.

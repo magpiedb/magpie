@@ -1,0 +1,4 @@
+{"what": "--undo", "set": "scale12m", "rc": 0, "wall_s": 0.05, "old_copy_bytes": null}
+{"what": "--finalize", "set": "scale12m", "rc": 0, "wall_s": 0.05, "old_copy_bytes": null}
+{"what": "--undo", "bin": "merged", "set": "scale12m", "rc": 0, "wall_s": 0.06, "old_copy_bytes": null}
+{"what": "--finalize", "bin": "merged", "set": "scale12m", "rc": 0, "wall_s": 0.05, "old_copy_bytes": null}

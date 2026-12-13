@@ -22,3 +22,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 futures = "0.3"
 # The count of every request (src/wire.rs) is an `HttpService` of object_store: an async trait. In Cargo.lock already.
 async-trait = "0.1"
+
+[dev-dependencies]
+# The waits of a small request (src/wire.rs) are tested on a clock that does not wait.
+tokio = { version = "1", features = ["test-util"] }

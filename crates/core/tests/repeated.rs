@@ -1,4 +1,4 @@
-//! Which texts of a store with pieces are cut (ANU-72, D-W-8 to D-W-11; the rule: `src/seen.rs`), on whole stores: only a
+//! Which texts of a store with pieces are cut (ANU-72, D651 to D654; the rule: `src/seen.rs`), on whole stores: only a
 //! text that repeats, in the write of the other one or in a later one, however the spans are put into writes.
 //!
 //! THE RULE OF THESE TESTS: a control store with no pieces gets the same calls, and every answer is the same; the invariants

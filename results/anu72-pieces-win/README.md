@@ -1,24 +1,24 @@
 # Pieces that pay (ANU-72): raw results
 
-The findings are F-W-1 (bulk loads in groups) and F-W-2 (only a text that repeats is cut) in `docs/FINDINGS.md`, the decisions are D-W-1 to D-W-12 in `docs/PLAN.md`. One line of JSON per run: counts, bytes and CPU seconds only, never a text of a data set. NO time is in these files: the machine was shared.
+The findings are F167 (bulk loads in groups) and F168 (only a text that repeats is cut) in `docs/FINDINGS.md`, the decisions are D644 to D655 in `docs/PLAN.md`. One line of JSON per run: counts, bytes and CPU seconds only, never a text of a data set. NO time is in these files: the machine was shared.
 
 | file | what | made by |
 |---|---|---|
 | `main.jsonl` | main `d9b3ac45`: a load, its merges and the digest of its export, for 7 data sets with pieces off and on | `scripts/pwm.py` |
-| `step-a.jsonl` | the same with the groups for stores with pieces (F-W-1) | `scripts/pwm.py` |
+| `step-a.jsonl` | the same with the groups for stores with pieces (F167) | `scripts/pwm.py` |
 | `crash-a.jsonl` | the crash test with pieces and groups. Two upgrade runs say `pass: false`: the tool asked for groups in the replays of an upgrade, which makes none. The last six lines are upgrade runs with the tool as it is now | `scripts/crash.sh` |
 | `import-a.jsonl` | `magpie-server import` of two sets with pieces off and on, and two memory limits: the most memory of the process that is not a file, read from `/proc/<pid>/status` (`RssAnon`) | by hand |
-| `plants-a.txt` | 18 planted bugs of F-W-1 and the tests that found each | `scripts/plants-a.py` |
-| `step-b.jsonl` | three loads of each set and side with the new rule of the cut (F-W-2) | `scripts/pwm.py` |
+| `plants-a.txt` | 18 planted bugs of F167 and the tests that found each | `scripts/plants-a.py` |
+| `step-b.jsonl` | three loads of each set and side with the new rule of the cut (F168) | `scripts/pwm.py` |
 | `log-on-b.jsonl` | five sets with the write log on (`Durability::Os`), two loads: `L` is the bytes at rest, `cut` the texts that were cut, `ptr` the texts with a pointer | `scripts/vx.py` |
 | `instructions-b.jsonl` | the instructions (`callgrind`) of a load of the first part of five sets, with the write log off | `scripts/pwcg.sh` |
 | `held-out.jsonl` | the made-up sets and three real ones in a random order, with writes of 1, 20, 100 and 1,000 spans: `off`, `step-b`, and `cut-all` (the rule of step A) | `scripts/pwx.py`, table: `scripts/pwgrid.py` |
 | `limits-cut.jsonl`, `limits-sorts.jsonl` | other limits of the rule. They were set from outside in a build for this only; the product has no such switch | `scripts/vx.py`, `scripts/pwx.py` |
 | `shuffled.jsonl` | a quarter and a half of the traces of two sets, the spans in a random order: pieces off, main, step A, step B | `scripts/part.py`, `scripts/pwm.py` |
 | `shuffled-small-segments.txt` | all of `small` in a random order: the documents and the deleted ones of each segment before and after the merges | by hand |
-| `import-b.jsonl` | `magpie-server import` of two sets on a Mac with the code of F-W-2: the most memory (`peak memory footprint` of `/usr/bin/time -l`), the folder right after it, and the bytes at rest of `small` (`magpie-bench merge`) | `scripts/import.py` (the sets with `kind` in place of `spanType`) |
+| `import-b.jsonl` | `magpie-server import` of two sets on a Mac with the code of F168: the most memory (`peak memory footprint` of `/usr/bin/time -l`), the folder right after it, and the bytes at rest of `small` (`magpie-bench merge`) | `scripts/import.py` (the sets with `kind` in place of `spanType`) |
 | `crash-b.jsonl` | the crash test with pieces and the new rule: 13 runs, 332 kills | `scripts/crash.sh` |
-| `plants-b.txt` | 23 planted bugs of F-W-2 and the tests that found each | `scripts/plants-b.py` |
+| `plants-b.txt` | 23 planted bugs of F168 and the tests that found each | `scripts/plants-b.py` |
 
 | script | what |
 |---|---|

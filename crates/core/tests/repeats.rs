@@ -139,7 +139,7 @@ fn index(texts: &[(String, String, String)], restartable: bool, memory: usize) -
 }
 
 fn assert_same(got: &Index, want: &Index, what: &str) {
-    let seg = |i: &Index| i.reader().unwrap().searcher().segment_reader(0).clone();
+    let seg = |i: &Index| magpiedb::internals::searcher(i).unwrap().segment_reader(0).clone();
     let (got, want) = (seg(got), seg(want));
     let bytes = |s: &tantivy::SegmentReader, c| s.open_read(c).unwrap().read_bytes().unwrap().as_slice().to_vec();
     let parts = [SegmentComponent::Terms, SegmentComponent::Postings, SegmentComponent::Positions, SegmentComponent::FieldNorms];

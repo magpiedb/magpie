@@ -1,0 +1,28 @@
+# a bug planted in the code of this branch (results/anu143-s3-patience/plant.py), then tests/ingest_places.rs
+=== planted: memory-resets
+test no_place_to_run_is_refused - should panic ... ok
+test the_places_and_the_memory_of_the_decodes_keep_each_other ... FAILED
+test the_busy_answer_and_the_gauges_say_the_numbers_in_use ... ok
+test more_places_than_threads_lock_nothing_up ... ok
+test more_places_share_a_call_of_a_slow_sink ... ok
+thread 'the_places_and_the_memory_of_the_decodes_keep_each_other' (3310967) panicked at crates/server/tests/ingest_places.rs:174:9:
+  left: [0, 16, 0, 64]
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.22s
+=== planted: places-reset
+test no_place_to_run_is_refused - should panic ... ok
+test the_places_and_the_memory_of_the_decodes_keep_each_other ... FAILED
+test the_busy_answer_and_the_gauges_say_the_numbers_in_use ... ok
+test more_places_than_threads_lock_nothing_up ... ok
+test more_places_share_a_call_of_a_slow_sink ... ok
+thread 'the_places_and_the_memory_of_the_decodes_keep_each_other' (3341342) panicked at crates/server/tests/ingest_places.rs:175:9:
+  left: 536870912
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.12s
+=== planted: old-text
+test no_place_to_run_is_refused - should panic ... ok
+test the_places_and_the_memory_of_the_decodes_keep_each_other ... ok
+test the_busy_answer_and_the_gauges_say_the_numbers_in_use ... FAILED
+test more_places_than_threads_lock_nothing_up ... ok
+test more_places_share_a_call_of_a_slow_sink ... ok
+thread 'the_busy_answer_and_the_gauges_say_the_numbers_in_use' (3406719) panicked at crates/server/tests/ingest_places.rs:142:5:
+{"code":14,"message":"BUSY: 16 writes run and 64 wait; send it again later"}
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.44s

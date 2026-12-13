@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 pub use reader::{Reader, ReaderOptions, CACHE_NOTE};
 pub use redact::S3Failure;
 pub use wire::Wire;
-pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NotInBucket, Prepared, Status, Uploader, WriterOptions};
+pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NeedsUpgrade, NotInBucket, Prepared, Status, Uploader, WriterOptions};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -53,9 +53,6 @@ pub const MANIFEST_FORMAT: &str = "magpie-s3-1";
 /// part that Magpie adds to the prefix is at most 102 bytes: `/seg/<32>/traces/<32>.<20 digits>.del`. The rest is
 /// room for file names of a later version.
 pub const MAX_PREFIX_BYTES: usize = 800;
-
-/// How often a request of the start-up check is made again when its answer is lost.
-const PROBE_TRIES: usize = 3;
 
 /// A bug planted for the tests (`crates/server/tests/s3-planted.sh`): on only in a build with the feature
 /// `planted-bugs` and the variable `MAGPIE_S3_PLANT=<bug>`. In a normal build this is `false` at compile time.
@@ -159,13 +156,31 @@ impl Manifest {
         CommitPoint { wal_seq: self.wal_seq, spans_meta: self.spans_meta.clone().into_bytes(), traces_meta: self.traces_meta.clone().into_bytes() }
     }
 
-    /// The door on a manifest (docs/DESIGN-UPGRADE.md A3): both `meta.json` must hold this build's compatibility
-    /// number. Asked before a manifest is downloaded, claimed or shown to a reader.
+    /// The door on a manifest (docs/DESIGN-UPGRADE.md A3), for a reader: both `meta.json` must hold this build's
+    /// compatibility number. Asked before a manifest is shown.
     pub fn check(&self, url: &str) -> Res<()> {
-        for (meta, which) in [(&self.spans_meta, "the span index"), (&self.traces_meta, "the traces index")] {
-            magpiedb::internals::check_commit(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n))?;
+        let n = self.number(url)?;
+        if n != magpiedb::internals::SCHEMA_VERSION {
+            return Err(format!(
+                "{url}: manifest {} has format version {n}: the writer of this bucket is an older release of Magpie, or its store is not upgraded yet. This build reads format version {} only. Upgrade the writer first; when its new files are in the bucket, start this reader again. Until then a reader of the older release goes on.",
+                self.n,
+                magpiedb::internals::SCHEMA_VERSION
+            )
+            .into());
         }
         Ok(())
+    }
+
+    /// The door on a manifest for a writer and a download (docs/DESIGN-UPGRADE.md B9): the compatibility number of its
+    /// store, which is this build's, or an older one that this build upgrades in place. Every other number is refused,
+    /// and so are two `meta.json` of two numbers.
+    pub fn number(&self, url: &str) -> Res<u32> {
+        let of = |meta: &str, which: &str| magpiedb::internals::commit_number(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n));
+        let (spans, traces) = (of(&self.spans_meta, "the span index")?, of(&self.traces_meta, "the traces index")?);
+        if spans != traces {
+            return Err(format!("{url}: manifest {}: its span index has format version {spans} and its traces index {traces}: not a store of one build", self.n).into());
+        }
+        Ok(spans)
     }
 
     /// True: `other` is the same publication as this one, made again: the same writer and epoch, the same
@@ -348,6 +363,43 @@ impl Bucket {
         self.rt.as_ref().expect("runtime").block_on(f)
     }
 
+    /// Runs a small request that `object_store` tries again by itself (`wire::small`).
+    fn small<T>(&self, request: impl Future<Output = T>) -> T {
+        self.block(wire::small(0, request))
+    }
+
+    /// Runs a small request that `object_store` does NOT send again after a lost answer (a PUT with a condition, a
+    /// delete): sent again here while the answer is not clear (`S3Failure::unclear`), at most once for each wait of
+    /// `wire::WAITS`. Only for a request that may be done twice, and of which a first try may still land after a later
+    /// one.
+    fn until_clear<T, F: Future<Output = object_store::Result<T>>>(&self, what: &'static str, send: impl Fn() -> F) -> Result<T, S3Failure> {
+        let mut tries = 0;
+        loop {
+            match self.block(wire::small(tries, send())).map_err(|e| redact::s3(what, &e)) {
+                Err(f) if f.unclear && tries + 1 < wire::WAITS.len() => tries += 1,
+                res => return res,
+            }
+        }
+    }
+
+    /// Makes an object, only if the bucket has none with that key (`If-None-Match: *`). False: it has one. That can be
+    /// the object of THIS call: the answer to a try was lost, and the next try met what it had made. So after a
+    /// `false` the object is read. A try that lands later still never replaces an object.
+    fn create(&self, what: &'static str, key: &Key, body: object_store::PutPayload) -> Result<bool, S3Failure> {
+        let mode = || if plant("no-if-none-match") && what == "PUT manifest" { PutMode::Overwrite } else { PutMode::Create };
+        let made = self.until_clear(what, || async {
+            match self.s3.put_opts(key, body.clone(), PutOptions { mode: mode(), ..Default::default() }).await {
+                Ok(_) => Ok(true),
+                Err(e) if matches!(e, object_store::Error::AlreadyExists { .. }) && !redact::s3(what, &e).unclear => Ok(false),
+                Err(e) => Err(e),
+            }
+        });
+        match made {
+            Err(f) if f.status == Some(409) => Ok(false), // to the end: a service that says so for an object it has
+            made => made,
+        }
+    }
+
     /// The full object key of a key under the prefix. The prefix is taken as it is; the parts under it are the
     /// names that Magpie makes (digits, letters, dots), which no key writes in another way.
     pub fn key(&self, under_prefix: &str) -> Key {
@@ -376,7 +428,7 @@ impl Bucket {
             "probe" => "LIST probe",
             _ => "LIST",
         };
-        let listed: Vec<_> = self.block(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
+        let listed: Vec<_> = self.small(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
         let root = self.root.as_ref();
         let mut out = Vec::with_capacity(listed.len());
         for o in listed {
@@ -404,7 +456,7 @@ impl Bucket {
     }
 
     pub fn manifest(&self, n: u64) -> Res<Manifest> {
-        let body = self.block(async { self.s3.get(&self.manifest_key(n)).await?.bytes().await }).map_err(redact::on("GET manifest"))?;
+        let body = self.small(async { self.s3.get(&self.manifest_key(n)).await?.bytes().await }).map_err(redact::on("GET manifest"))?;
         let m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("{}: manifest {n} cannot be read: {e}", self.url))?;
         if m.format != MANIFEST_FORMAT {
             return Err(format!("{}: manifest {n} has format {:?}, this build reads {MANIFEST_FORMAT:?}", self.url, m.format).into());
@@ -419,16 +471,17 @@ impl Bucket {
         Ok(Some((self.manifest(n)?, at)))
     }
 
-    /// Makes manifest `m.n`, only if the bucket has no object with that number (`If-None-Match: *`). False:
-    /// it has one, so another writer made that number.
+    /// The number of the newest manifest. 0: the prefix has no manifest.
+    pub(crate) fn newest_number(&self) -> Res<u64> {
+        Ok(self.manifests()?.last().map_or(0, |m| m.0))
+    }
+
+    /// Makes manifest `m.n`, only if the bucket has no object with that number (`If-None-Match: *`). False: it has
+    /// one. It is another writer's, or one of this writer, `m` itself too (`create`): the caller reads it and
+    /// compares (`Manifest::same_publication`).
     #[doc(hidden)] // for the tests: a manifest of another build
     pub fn put_manifest(&self, m: &Manifest) -> Res<bool> {
-        let mode = if plant("no-if-none-match") { PutMode::Overwrite } else { PutMode::Create };
-        match self.block(self.s3.put_opts(&self.manifest_key(m.n), serde_json::to_vec(m)?.into(), PutOptions { mode, ..Default::default() })) {
-            Ok(_) => Ok(true),
-            Err(object_store::Error::AlreadyExists { .. }) => Ok(false),
-            Err(e) => Err(redact::s3("PUT manifest", &e).into()),
-        }
+        Ok(self.create("PUT manifest", &self.manifest_key(m.n), serde_json::to_vec(m)?.into())?)
     }
 
     /// The manifest with number `n`, or None when the bucket has no object with that number.
@@ -445,82 +498,59 @@ impl Bucket {
     ///
     /// An answer can be lost after the service did the request (S08): a timeout, a broken connection, a 500
     /// (AWS: "an InternalError may be returned although the request was done"). A lost answer is no reason not
-    /// to start, and it is no proof either. So after every create with no clear answer, the test object is READ:
-    /// its value says which create the service took.
+    /// to start, and it is no proof either. `create` sends again after one; after a create with no clear "made", the
+    /// test object is READ: its value says which create the service took.
     ///
-    /// - The first create writes `1`. No answer: the object holds `1` (the create was done), or it is not
-    ///   there (the create is made again).
+    /// - The first create writes `1`. The object holds `1`: it was made, now or by a try whose answer was lost.
     /// - The second create writes `2`. It counts as refused only when the service says "exists already" AND the
-    ///   object still holds `1`. An object that holds `2` was written over: not refused. No answer: again.
+    ///   object still holds `1`. An object that holds `2` was written over: not refused.
     ///
-    /// The test object is deleted on every way out. If that fails too, the cleanup of the writer deletes it
+    /// The test object is deleted on every way out, with one try: if that fails, the cleanup of the writer deletes it
     /// later (`probe/`, older than the grace time).
     pub(crate) fn refuses_a_second_create(&self, id: &str) -> Res<bool> {
         let k = self.key(&format!("probe/{id}"));
-        let res = self.block(self.probe(&k));
-        let _ = self.block(self.s3.delete(&k));
+        let res = self.probe(&k);
+        let _ = self.small(self.s3.delete(&k));
         res
     }
 
-    async fn probe(&self, k: &Key) -> Res<bool> {
-        let create = |value: &'static str| self.s3.put_opts(k, value.into(), PutOptions { mode: PutMode::Create, ..Default::default() });
+    fn probe(&self, k: &Key) -> Res<bool> {
+        let create = |value: &'static str| self.create("PUT probe", k, value.into());
         // The value of the test object now. None: it is not there.
-        let read = || async {
-            match self.s3.get(k).await {
-                Ok(r) => r.bytes().await.map(|b| Some(b.to_vec())),
-                Err(object_store::Error::NotFound { .. }) => Ok(None),
-                Err(e) => Err(e),
-            }
+        let read = || match self.small(async { self.s3.get(k).await?.bytes().await }) {
+            Ok(b) => Ok(Some(b.to_vec())),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(redact::s3("GET probe", &e)),
         };
-        let mut last = None;
-        let mut made = false;
-        for _ in 0..PROBE_TRIES {
-            let e = match create("1").await {
-                Ok(_) => {
-                    made = true;
-                    break;
-                }
-                Err(e) => e,
-            };
+        let why = |create: Result<bool, S3Failure>| create.err().map_or("no answer".into(), |f| f.to_string());
+        let first = create("1");
+        if !matches!(first, Ok(true)) {
             if plant("probe-no-read-back") {
-                return Err(redact::s3("PUT probe", &e).into()); // the bug of S08: a lost answer stops the start
+                return Err(why(first).into()); // the bug of S08: a lost answer stops the start
             }
-            match read().await {
-                Ok(Some(v)) if &v[..] == b"1" => {
-                    made = true; // the create was done: its answer was lost
-                    break;
-                }
-                Ok(Some(_)) => return Err(format!("{}: the test object of the start-up check holds a value that this start did not write", self.url).into()),
-                Ok(None) => last = Some(redact::s3("PUT probe", &e)),
-                Err(e) => last = Some(redact::s3("GET probe", &e)),
+            match read()? {
+                Some(v) if v == b"1" => {}
+                Some(_) => return Err(format!("{}: the test object of the start-up check holds a value that this start did not write", self.url).into()),
+                None => return Err(format!("{}: the start-up check could not make its test object: {}", self.url, why(first)).into()),
             }
         }
-        if !made {
-            return Err(format!("{}: the start-up check could not make its test object: {}", self.url, last.map_or("no answer".into(), |f| f.to_string())).into());
+        let second = create("2");
+        if let Ok(true) = second {
+            return Ok(false);
         }
-        for _ in 0..PROBE_TRIES {
-            let refused = match create("2").await {
-                Ok(_) => return Ok(false),
-                Err(e) => {
-                    let refused = matches!(e, object_store::Error::AlreadyExists { .. });
-                    last = Some(redact::s3("PUT probe", &e));
-                    refused
-                }
-            };
-            match read().await {
-                Ok(Some(v)) if &v[..] == b"2" => return Ok(false), // the service took the second create
-                Ok(Some(v)) if &v[..] == b"1" && refused => return Ok(true),
-                Ok(Some(v)) if &v[..] == b"1" => {} // no answer, and no change: it says nothing yet
-                Ok(_) => return Err(format!("{}: the test object of the start-up check changed under the check", self.url).into()),
-                Err(e) => last = Some(redact::s3("GET probe", &e)),
-            }
+        match read()? {
+            Some(v) if v == b"2" => Ok(false), // the service took the second create
+            Some(v) if v == b"1" && second.is_ok() => Ok(true),
+            Some(v) if v == b"1" => Err(format!("{}: the start-up check got no clear answer to its second create (is the service reachable?): {}", self.url, why(second)).into()),
+            _ => Err(format!("{}: the test object of the start-up check changed under the check", self.url).into()),
         }
-        Err(format!("{}: the start-up check got no clear answer to its second create (is the service reachable?): {}", self.url, last.map_or("no answer".into(), |f| f.to_string())).into())
     }
 
     pub(crate) fn delete(&self, keys: &[String]) -> Res<()> {
-        let locations = futures::stream::iter(keys.iter().map(|k| Ok(self.key(k))).collect::<Vec<_>>());
-        let _: Vec<Key> = self.block(self.s3.delete_stream(Box::pin(locations)).try_collect()).map_err(redact::on("DELETE"))?;
+        self.until_clear("DELETE", || {
+            let locations: Vec<_> = keys.iter().map(|k| Ok(self.key(k))).collect();
+            self.s3.delete_stream(Box::pin(futures::stream::iter(locations))).try_collect::<Vec<Key>>()
+        })?;
         Ok(())
     }
 
@@ -687,6 +717,39 @@ mod tests {
         ] {
             assert!(!a.same_publication(&other), "{other:?}");
         }
+    }
+
+    /// The door on a manifest: a reader takes this build's format only, a writer also an older one that this build
+    /// upgrades, and nobody a manifest whose two indexes have two formats. (Two formats that this build knows exist
+    /// only in a build with the test format.)
+    #[test]
+    fn the_door_on_a_manifest() {
+        let this = magpiedb::internals::SCHEMA_VERSION;
+        let of = |spans: u32, traces: u32| -> Manifest {
+            let meta = |v: u32| json_text(&serde_json::json!({"segments": [], "payload": json_text(&serde_json::json!({"format": "magpie", "schema_version": v, "wal_seq": 7}))}));
+            serde_json::from_value(serde_json::json!({"format": MANIFEST_FORMAT, "n": 3, "writer_epoch": 1, "writer_id": "w", "made_at_ms": 1, "lease_ms": 1, "wal_seq": 7,
+                "spans_meta": meta(spans), "traces_meta": meta(traces), "files": {}}))
+            .unwrap()
+        };
+        assert_eq!(of(this, this).number("s3://b").unwrap(), this);
+        of(this, this).check("s3://b").unwrap();
+        for (spans, traces) in [(this + 1, this + 1), (13, 13), (this, this + 1), (this, 13)] {
+            assert!(of(spans, traces).number("s3://b").is_err(), "{spans} and {traces}");
+            assert!(of(spans, traces).check("s3://b").is_err(), "{spans} and {traces}");
+        }
+        if magpiedb::testing::NEXT_FORMAT {
+            assert_eq!(of(14, 14).number("s3://b").unwrap(), 14);
+            let e = of(14, 14).check("s3://b").unwrap_err().to_string();
+            assert!(e.starts_with("s3://b: manifest 3 has format version 14") && e.contains("Upgrade the writer first"), "{e}");
+            for (spans, traces) in [(14, this), (this, 14)] {
+                let e = of(spans, traces).number("s3://b").unwrap_err().to_string();
+                assert!(e.contains("not a store of one build"), "{e}");
+            }
+        }
+    }
+
+    fn json_text(v: &serde_json::Value) -> String {
+        v.to_string()
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Which texts of a store with pieces are cut, and where (ANU-72, D-W-8 to D-W-11).
+//! Which texts of a store with pieces are cut, and where (ANU-72, D651 to D654).
 //!
 //! A text that is cut costs some bytes of its own (its run of numbers, the ends of its pieces) and the work of a plan.
 //! That pays only when a part of it is in another text too. So a text is cut only when that is SEEN: at least
@@ -37,7 +37,7 @@ pub(crate) const REPEATED_PART: usize = 16;
 pub(crate) const STEP: usize = 512;
 
 /// A new text is cut at once when this part of the new bytes of its sort came again in a later write. A cut that nobody
-/// needs costs about 1% of a text, and one that is missing costs the text (F-W-2), so at the limit the two are near to
+/// needs costs about 1% of a text, and one that is missing costs the text (F168), so at the limit the two are near to
 /// each other, and a little too much or too little costs little.
 const AGAIN_PART: u32 = 16;
 /// The counts of a sort are halved at so many bytes: what came last counts more.
