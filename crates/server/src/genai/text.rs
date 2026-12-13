@@ -296,6 +296,16 @@ fn joined(content: &Value) -> Option<String> {
     Some(content.as_array()?.iter().filter_map(|x| x.as_str().or(x["text"].as_str())).collect())
 }
 
+/// A content with more than one text, with them as one: a word can go over the end of a part (`In Mum`, `bai.`).
+fn one_text(content: &Value) -> Option<Value> {
+    let (texts, more): (Vec<&Value>, Vec<&Value>) = content.as_array()?.iter().partition(|x| x.is_string() || (x["type"] == "text" && x["text"].is_string()));
+    let text: String = texts.iter().filter_map(|x| x.as_str().or(x["text"].as_str())).collect();
+    if texts.len() < 2 || joined(content)? != text {
+        return None;
+    }
+    Some(if more.is_empty() { text.into() } else { std::iter::once(Value::from(text)).chain(more.into_iter().cloned()).collect() })
+}
+
 /// A list that is written on one line, as JSON: plain values, and texts that are short and have no escapes there.
 fn one_line(a: &[Value]) -> bool {
     a.iter().all(|v| match v {
@@ -467,7 +477,8 @@ impl Text {
     /// chain and `{"prompts": ["Hi"]}` of a completion model, and `{"prompt": "Hi", "system": ".."}` of the AI SDK.
     fn call(&mut self, v: &Value, at: At) {
         let around = |m: &Object, k: &str, x: &Value| match k {
-            "input" | "output" => m.len() == 1,
+            // `[]` and `{}` are what a step gave; null is nothing.
+            "input" | "output" => m.len() == 1 && (x.is_string() || x.is_null() || !blank(x)),
             "prompts" => m.len() == 1 && matches!(x, Value::Array(a) if matches!(a[..], [Value::String(_)])),
             "prompt" => x.is_string() && m.keys().all(|k| k == "prompt" || k == "system"),
             _ => false,
@@ -549,9 +560,19 @@ impl Text {
         let Value::Object(m) = v else { return v.as_array().into_iter().flatten().for_each(|x| self.generations(x, at)) };
         let content = m.get("message").and_then(Value::as_object).and_then(|m| message(m, true)?.1.get("content"));
         let in_message = |x: &Value| content.is_some_and(|c| c == x || joined(c).as_deref() == x.as_str());
-        match m.get("message") {
-            Some(x) => self.messages(x, at),
-            None => self.said(&m["text"], false, at),
+        let one = m.get("text").filter(|x| in_message(x)).and(content).and_then(one_text);
+        match (m.get("message"), one) {
+            (Some(Value::Object(x)), Some(one)) => {
+                let (role, said) = message(x, true).expect("its content");
+                if constructor(x).is_some() {
+                    self.leave_out("id", &x["id"]);
+                }
+                let mut said = said.clone();
+                said.insert("content".into(), one);
+                self.message(&said, Some(role), at);
+            }
+            (Some(x), _) => self.messages(x, at),
+            (None, _) => self.said(&m["text"], false, at),
         }
         for (k, x) in m {
             match k.as_str() {

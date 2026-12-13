@@ -1228,7 +1228,7 @@ mod tests {
             "system: Be brief.\nhuman: Is it warm?\nai: city: Mumbai\nname: weather\ntool: degrees: 31\nname: weather\nstatus: success\ntool_call_id: call_7",
             "ai: It is 31.\nfinish_reason: stop\nmodel_name: fake\ninput_tokens: 12\noutput_tokens: 5\ntotal_tokens: 17",
         ),
-        ("an answer of parts", "system: Be brief.\nhuman: Is it warm?", "ai: Yes, \nwarm."),
+        ("an answer of parts", "system: Be brief.\nhuman: Is it warm?", "ai: Yes, warm."),
         ("chain", "past:\nhuman: Hi\nai: Hello.\nquestion: Where?\nwhat: cities", "In Mumbai."),
         ("ChatPromptTemplate", "past:\nhuman: Hi\nai: Hello.\nquestion: Where?\nwhat: cities", "system: You know cities.\nhuman: Hi\nai: Hello.\nhuman: Where?"),
         ("StrOutputParser", "ai: In Mumbai.", "In Mumbai."),
@@ -1287,6 +1287,13 @@ mod tests {
                 "ai: args: {city: \nerror: not JSON\nid: c8\nname: weather\ntype: invalid_tool_call\ntotal_tokens: 17",
             ),
             (answer(json!({"text": "other", "message": {"role": "assistant", "tool_calls": [{"name": "t", "args": {}, "id": "c1", "type": "tool_call"}]}})), "assistant: {}\nname: t\ntext: other\ntotal_tokens: 17"),
+            // The texts of a content are one text, as LangChain says it: a word can go over the end of a part.
+            (answer(json!({"type": "ChatGeneration", "text": "In Mumbai.", "message": message(json!({"type": "ai", "content": [{"type": "text", "text": "In Mum"}, {"type": "text", "text": "bai."}]}))})), "ai: In Mumbai.\ntotal_tokens: 17"),
+            (answer(json!({"type": "ChatGeneration", "text": "In Mum\nbai.", "message": message(json!({"type": "ai", "content": "In Mum\nbai."}))})), "ai: In Mum\nbai.\ntotal_tokens: 17"),
+            (
+                answer(json!({"type": "ChatGeneration", "text": "In Mumbai.", "message": message(json!({"type": "ai", "content": ["In Mum", {"type": "tool_use", "id": "c1", "name": "t", "input": {"city": "Pune"}}, "bai."]}))})),
+                "ai: In Mumbai.\ncity: Pune\nname: t\ntotal_tokens: 17",
+            ),
             // An answer that is JSON text is data, in the message too.
             (answer(json!({"type": "ChatGeneration", "text": "{\"tool_calls\":[]}", "message": message(json!({"type": "ai", "content": "{\"tool_calls\":[]}"}))})), "ai: tool_calls: []\ntotal_tokens: 17"),
             // As OpenInference writes the history of a chain.
@@ -1317,6 +1324,8 @@ mod tests {
         };
         assert_eq!(run(json!({"input": "Where?"}), json!({"output": "In Mumbai."})), ("Where?".into(), "In Mumbai.".into(), json!(["input", "output"])));
         assert_eq!(run(json!({"input": "Where?", "lang": "en"}), json!({"output": null})), ("input: Where?\nlang: en".into(), "".into(), Value::Null));
+        // A step that gave an empty list, an empty object, or nothing: three outputs.
+        assert_eq!([json!([]), json!({}), json!(null)].map(|x| run(json!({"input": "Where?"}), json!({"output": x})).1), ["output: []", "output: {}", ""]);
         // JavaScript: a message with no random id. Its class is named.
         let hi = json!({"lc": 1, "type": "constructor", "id": ["langchain_core", "messages", "HumanMessage"], "kwargs": {"content": "hi", "additional_kwargs": {}}});
         assert_eq!(run(json!({"messages": [[hi]]}), Value::Null), ("human: hi".into(), "".into(), json!(["id"])));
