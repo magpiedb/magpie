@@ -1,0 +1,22 @@
+The machine: one m7gd.4xlarge in us-east-1 (run fair-20261212T2158-0c3c24), the type of F105. Nothing else ran on it.
+
+instanceType=m7gd.4xlarge
+rustc=rustc 1.99.1 (58cf8f9c3 2026-10-13)
+node=v24.11.0
+kernel=6.18.65-133.195.amzn2023.aarch64
+os=Amazon Linux 2023.12.20261211
+cpus=16
+memKiB=64646784
+nvme=885G
+
+The programs (sha256), magpie-server where no other name is given.
+
+a05ff4e4077ac6dd890974476f26853e22c64b02812391ced2701bf160771bf7  bench14         this branch at cc3d19f3, format 14: makes the old stores
+b95f401257bf59717f6f91b6c418a733bde413be5f77e28a4703b51ecd94e68c  bench15         cc3d19f3, format 15: asks the 8 checked queries
+f9946a07a7717685d5f3a19fb1092e5ffb03d1e44a22a4412ed6c8493152800a  bench15-merged  f306c6a6, format 15: the normal loads of `merged`
+9b1871f0c1fcc5adb7110821c8dff903d55c26d69a78fad81f07dd7a7864ee14  main            main 151a9203, format 15
+fe060480f58f5bafc6b2c7bc0db72c70de5e96780b9542814e137c8fac4cdc8b  merged          this branch at f306c6a6 (after the merge of main d9b3ac45), format 15
+e3229ec6f0a36db5d8444f8b3b1d665df94b22ebfbb84b5ba55408bd1e14197b  new             this branch at a6860583, format 15 (tune.jsonl: an earlier program at cc3d19f3; before-the-check-in-pieces.jsonl: one at 835a584a; their hashes were not kept)
+9c91f70acc3fc0450bf451afc2641020b46a684fde9d7d1877300d4942334263  scale14         the same, format 14: makes scale12m
+6ae5a3372e0e6e8ad7bf8e0cac1dc1df65ca3c781750cd302d35f8320a3ab451  scale15         cc3d19f3, format 15: checks the large store
+d369534e4c19ae8b182fa56bfee80d9adf96eed5a2360ef8460c60cbca99f513  server14        the same, format 14: the older server of writes.py and open-small.sh

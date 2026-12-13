@@ -10336,52 +10336,73 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 
 ## F-U-3. What an upgrade takes (ANU-118, gate M): the time with no writes, the memory, the disk
 
-**Status: MEASURED, 2026-12-13, on one AWS machine** (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk with xfs), nothing else on it, each store cold (the memory of the system emptied before each run). The old stores: made by the build of format 14. The upgrade: `magpie-server upgrade` with the test format 15, so every span and score is written again. "Before": main at `151a9203`, one thread (gate N). "Now": this branch. Files: `results/anu118-finish/` (`table.py` prints these tables).
+**Status: MEASURED, 2026-12-13, on one AWS machine** (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk with xfs), nothing else on it, each store cold (the memory of the system emptied before each run). The old stores: made by the build of format 14. The upgrade: `magpie-server upgrade` with the test format 15, so every span and score is written again. Files: `results/anu118-finish/` (`table.py` prints these tables).
 
-| The store | Its files | Before | **Now** | Memory now | New files, at most | Free disk asked for |
-|---|---|---|---|---|---|---|
-| `small`: 809,982 spans | 0.45 GB | 71.9 s (71.3 to 72.9) | **14.3 s** (14.1 to 14.7) | 1.87 GB | 0.48 GB | 1.98 GB |
-| `heavy`: 126,502 spans, long texts | 1.62 GB | 50.7 s (48.9 to 52.1) | **30.6 s** (27.5 to 32.0) | 2.05 GB | 1.62 GB | 4.32 GB |
-| `real-swe-smith`: 341,370 spans of real agent runs | 0.34 GB | 19.1 s (18.7 to 19.3) | **5.7 s** (5.6 to 5.8) | 1.53 GB | 0.35 GB | 1.74 GB |
-| `scale12m`: 12,000,000 spans of 5 KB | 20.97 GB | not run | **478 and 517 s** | 3.22 GB | 28.46 GB | 43.01 GB |
-| 501,000 spans of `small`, all in the write log | 0.97 GB | 9.4 s | 9.4 s (9.2 to 9.7) | 2.04 GB | 1.05 GB | 3.35 GB |
-| 24,000 spans of `heavy`, all in the write log | 1.12 GB | 6.3 s | 6.2 s (6.2 to 6.3) | 1.60 GB | 1.22 GB | 3.80 GB |
-| `small` in commits and 71,600 spans in the write log on top | 0.59 GB | not run | 19.7 s (19.6 to 19.8) | 1.94 GB | 0.73 GB | 2.09 GB |
+Three programs. "Before": main at `151a9203`, one thread (gate N). "Threads": this branch at `a6860583`, with the rebuild on several threads (D-U-4) and the bulk loads of F155. **"Now": the code after the merge of main `d9b3ac45`**, so with the loads of F160 (a text that repeats the chat is read once), at `f306c6a6`.
 
-Three rounds in turn (the large store two). Seconds: the median and the range. Memory: the most that the process held itself (without the mapped files), the median. After each upgrade of the first three sets the 8 checked queries of `bench/` gave the right answers; on the large store the 17 queries of `bench/scale` that this run asks were checked against the generator, all right. A store that is all write log is as fast as before, because its spans were always applied as a bulk load.
+| The store | Its files | Before | Threads | **Now** | Memory now | New files, at most | Free disk asked for |
+|---|---|---|---|---|---|---|---|
+| `small`: 809,982 spans | 0.45 GB | 71.9 s (71.3 to 72.9) | 14.3 s (14.1 to 14.7) | **14.5 s** (14.1 to 14.9) | 1.86 GB | 0.47 GB | 1.98 GB |
+| `heavy`: 126,502 spans, long texts that repeat | 1.62 GB | 50.7 s (48.9 to 52.1) | 30.6 s (27.5 to 32.0) | **16.8 s** (15.8 to 17.4) | 1.60 GB | 1.62 GB | 4.32 GB |
+| `real-swe-smith`: 341,370 spans of real agent runs | 0.34 GB | 19.1 s (18.7 to 19.3) | 5.7 s (5.6 to 5.8) | **5.8 s** (5.8 to 6.0) | 1.58 GB | 0.35 GB | 1.74 GB |
+| `scale12m`: 12,000,000 spans of 5 KB | 20.97 GB | 1,095 s | 478 and 517 s | **308 and 311 s** | 2.94 GB | 28.04 GB | 43.01 GB |
+| 501,000 spans of `small`, all in the write log | 0.97 GB | 9.4 s (9.2 to 9.8) | 9.4 s (9.2 to 9.7) | 9.2 s (8.8 to 12.1) | 1.85 GB | 1.05 GB | 3.35 GB |
+| 24,000 spans of `heavy`, all in the write log | 1.12 GB | 6.3 s (5.8 to 6.5) | 6.2 s (6.2 to 6.3) | 4.6 s (4.6 to 6.8) | 1.45 GB | 1.22 GB | 3.80 GB |
+| `small` in commits and 71,600 spans in the write log on top | 0.59 GB | not run | 19.7 s (19.6 to 19.8) | 19.9 s (19.3 to 21.6) | 1.84 GB | 0.72 GB | 2.09 GB |
 
-**The window with no writes** is the whole upgrade. With `magpie-server upgrade` the server is down. With `--upgrade auto` the port is open and says 503 (a client sent a write every 20 ms the whole time):
+Three rounds each (the large store two, and one with the program of before). Before and Threads ran in turn; Now ran hours later on the same machine, so a difference of a few percent between these two says nothing. Seconds: the median and the range. Memory: the most that the process held itself (without the mapped files), the median. After each upgrade of the first three sets the 8 checked queries of `bench/` gave the right answers; on the large store the 17 checks of `bench/scale` that this run makes agreed with the generator, with both programs. A store that is all write log is as fast as before, because its spans were always applied as a bulk load.
+
+**The window with no writes** is the whole upgrade. With `magpie-server upgrade` the server is down. With `--upgrade auto` the port is open and says 503 (a client sent a write every 20 ms the whole time; one run each):
 
 | The store | The first answer, before | The first answer, now | The first write that is taken, before | **now** |
 |---|---|---|---|---|
-| `small` | 71.6 s | 0.05 s (503) | 71.6 s | **13.9 s** |
-| `heavy` | 134.7 s | 0.05 s | 134.7 s | **31.3 s** |
-| `real-swe-smith` | 30.8 s | 0.05 s | 30.8 s | **5.8 s** |
-| `scale12m` | not run | 0.25 s | not run | **553 s** |
-| `small`, all write log | 26.5 s | 1.89 s | 26.5 s | 11.0 s |
-| `heavy`, all write log | 26.8 s | 1.08 s | 26.8 s | 6.5 s |
+| `small` | 71.6 s | 0.06 s (503) | 71.6 s | **14.1 s** |
+| `heavy` | 134.7 s | 0.05 s | 134.7 s | **16.7 s** |
+| `real-swe-smith` | 30.8 s | 0.05 s | 30.8 s | **5.5 s** |
+| `scale12m` | not run | 0.25 s | not run | **312 s** |
+| `small`, all write log | 26.5 s | 2.7 s | 26.5 s | 12.6 s |
+| `heavy`, all write log | 26.8 s | 2.1 s | 26.8 s | 7.3 s |
 
-Of the 553 s of the large store the check of the old files took 16 s, the copy 516 s, the comparison 20 s, the switch under 1 s. The port opens after the look at the write log, so 1 GB of log costs 1 to 2 s. An OpenTelemetry Collector gives a batch up after 5 minutes by default, so the large store needs the queue that the docs name.
+Of the 312 s of the large store the check of the old files took 15 s, the copy 277 s, the comparison 20 s, the switch under 1 s. The port opens after the look at the write log, so a store of 1 GB that is all write log costs 2 to 3 s (1 to 2 s with "Threads"). An OpenTelemetry Collector gives a batch up after 5 minutes by default, so the large store needs the queue that the docs name.
 
 **Few CPUs** (`taskset` on the same machine, one run each):
 
 | | 16 CPUs | 4 CPUs | 2 CPUs |
 |---|---|---|---|
-| `small`, before and now | 71.9 s, 14.3 s | 73.5 s, 41.1 s | 72.6 s, 72.5 s |
-| `heavy`, before and now | 50.7 s, 30.6 s | 72.2 s, 57.9 s | 140.1 s, 137.7 s |
+| `small`, before and now | 71.9 s, 14.5 s | 73.5 s, 40.2 s | 72.6 s, 74.2 s |
+| `heavy`, before and now | 50.7 s, 16.8 s | 72.2 s, 39.9 s | 140.1 s, 94.5 s |
 
-**The threads of the walk** (`tune.jsonl`, one run each, 16 CPUs): `small` took 73.5 s with 1, 42.4 s with 2, 24.7 s with 4, 17.7 s with 6, 15.5 s with 8, 13.3 s with 12, 12.7 s with 16; the memory went from 1.44 GB to 1.90 GB with 8 and 2.40 GB with 16. So half of the CPUs, 2 to 8 (D-U-4).
+With 2 CPUs the threads give nothing; the gain of `heavy` there is F160.
 
-**The way back and the end:** `--undo` and `--finalize` of the large store: UNDO_HERE.
+**The threads of the walk** (`tune.jsonl`, one run each, 16 CPUs, the program of `cc3d19f3`, before F160): `small` took 73.5 s with 1, 42.4 s with 2, 24.7 s with 4, 17.7 s with 6, 15.5 s with 8, 13.3 s with 12, 12.7 s with 16; the memory went from 1.44 GB to 1.90 GB with 8 and 2.40 GB with 16. So half of the CPUs, 2 to 8 (D-U-4).
 
-**A fault that only the large store showed, fixed (D-U-16).** The first runs of `scale12m` took 6.76 and 6.63 GB of memory (`before-the-check-in-pieces.jsonl`), more than three times a normal load. The check of the checksums read each file whole, and a packed index file (`.idx`, `.pos`) is unpacked whole for that: 16 threads held 16 unpacked files. Now each file is read in pieces of 1 MiB. `crates/core/tests/upgrade_memory.rs` counts every byte: 3.5 MB for a file of 53 MB, and 52.2 MB with the old way (planted bug 21).
+**The way back and the end:** `--undo` and `--finalize` of the large store took 0.06 and 0.05 s: both only move names and remove files.
 
-**The memory, against the stop rule of the design** ("not above a normal load of the same data"). The rule does not hold as it is written: a normal load held 1.64, 1.33 and 0.91 GB for the first three sets and 1.87 GB for the large store; the upgrade 1.87, 2.05, 1.53 and 3.22 GB. The walk reads while the groups are built, and both are there at once. What the rule was for is a machine that holds the store but not its upgrade. So the same upgrades ran in control groups with a memory limit and no swap, as a container has:
+**Two faults that only these runs showed, both fixed.**
 
-CONTAINERS_HERE
+1. *The memory of the check (D-U-16).* The first runs of `scale12m` took 6.76 and 6.63 GB of memory (`before-the-check-in-pieces.jsonl`), more than three times a normal load. The check of the checksums read each file whole, and a packed index file (`.idx`, `.pos`) is unpacked whole for that: 16 threads held 16 unpacked files. Now each file is read in pieces of 1 MiB. `crates/core/tests/upgrade_memory.rs` counts every byte: 3.5 MB for a file of 53 MB, and 52.2 MB with the old way (planted bug 21).
+2. *A room check that was not enough (D-U-17).* On a volume that had the room that the upgrade asks for, the upgrade of `small` stopped in the middle with `DISK_FULL`, and its message was the one of a server ("writes are taken again when there is room"). The new store asked for room as a store does for accepted writes: 3 times the text that waits for its commit, counted as it is in memory, while the files that the commit makes are many times smaller. Nothing was lost, but a person who made the room that the message asked for would have met it again. Now the new store asks only for the reserve, and the error for a volume that another program fills says that. The test `the_room_that_an_upgrade_asks_for_is_enough` fails without the fix (planted bug 34).
 
-**The disk.** The new files took 1.0 to 1.23 times the old ones on the small sets, 1.36 times on the large one (28.46 of 20.97 GB, before the last merges), 1.45 times with 2 CPUs (`heavy`). The room check asks for 2 times the files, so it stays as it is (D523, D-U-5). With the old copy kept, the store needs about its size twice until `--finalize`.
+**The memory, against the stop rule of the design** ("not above a normal load of the same data"). The rule does not hold as it is written: a normal load held 1.60, 1.13 and 0.97 GB for the first three sets (and 1.87 GB for the large store, with the program of before); the upgrade 1.86, 1.60, 1.58 and 2.94 GB. The walk reads while the groups are built, and both are there at once. What the rule was for is a machine that holds the store but not its upgrade. So the same upgrades ran in control groups with a memory limit and no swap, as a container has (one run each):
 
-DISK_HERE
+| The limit | `small` | `heavy` | `real-swe-smith` | `scale12m` | `small`, all write log | `heavy`, all write log |
+|---|---|---|---|---|---|---|
+| 1 GB | 73.7 s, 0.95 GB | 83.3 s, 0.72 GB | 28.3 s, 0.74 GB | not run | **killed for its memory** | not run |
+| 1.5 GB | | | | | 20.7 s, 1.42 GB | |
+| 2 GB | 71.6 s, 0.95 GB | 81.1 s, 0.73 GB | 28.3 s, 0.72 GB | 1,341 s, 1.43 GB | 19.9 s, 1.42 GB | 13.7 s, 1.42 GB |
+| 4 GB | 72.2 s, 0.96 GB | 80.1 s, 0.74 GB | not run | not run | 19.7 s, 1.42 GB | not run |
+| 6 GB | 14.1 s, 1.47 GB | | | | | |
+| 8 GB | 13.9 s, 1.79 GB | | | 334 s, 2.73 GB | | |
 
-**Limits.** One machine type, local NVMe, one night. The upgrade is to a test format: the next format will have work of its own for each span. `scale12m`, `small` and `heavy` are synthetic. A store with pieces and a folder of many small tenants were not timed (both work on one thread). The first upload of an upgraded store to a real S3 was not timed. The times of the 4 and 2 CPUs and of the threads are one run each.
+- Up to 4 GB the upgrade works on one thread and takes 4 to 5 times as long. From about 5 GB (a quarter of the memory must hold two groups of a bulk load) it uses its threads.
+- **The one that was killed is no larger than the store itself.** That store has 0.5 GB of write log and no commit. The OLDER server, that only opens it, is killed in 1 GB too, and is ready in 1.5 GB after about 24 s (`open-small.txt`). (A killed upgrade leaves the store as it was: the crash run, F-U-1.) Such a log comes from a load on a large machine: with so little memory a store commits after 256 MB at the latest (`Writer::full`; read in the code, not measured).
+- So the only upgrade that a limit killed is that of a store which the limit does not hold either. That is what the stop rule is for (D-U-16). `scale12m` was not tried in 1 GB.
+
+**The disk.** The new files took 1.0 to 1.22 times the old ones on the small sets, 1.34 times on the large one (28.04 of 20.97 GB, before the last merges; 1.36 with the program "Threads"), 1.47 times at the most (`heavy` on one thread with 4 GB of memory). The room check asks for 2 times the files, so it stays as it is (D523, D-U-5). With the old copy kept, the store needs about its size twice until `--finalize`.
+
+**A volume that is too small, for real** (`full-disk.txt`: an ext4 volume of 1.9 GB of its own, as root, with `small` on it; the hash of every file of the store before and after):
+- No room at the start: refused before the first byte, "needs 1467 MB on the volume of the store (2 times the 434 MB of its files, ...), and it has 1384 MB free". Every file as before.
+- Another program takes 1,250 MB while the upgrade copies: it stops with "the volume of the store ran out of room while the upgrade wrote the new files ... another program wrote to this volume at the same time". Every file as before, the new folder is gone.
+- That program is gone, the same command again: upgraded, 809,982 spans.
+
+**Limits.** One machine type, local NVMe, one night. The upgrade is to a test format: the next format will have work of its own for each span. `scale12m`, `small` and `heavy` are synthetic. A store with pieces and a folder of many small tenants were not timed (both work on one thread). The first upload of an upgraded store to a real S3 was not timed. The times with few CPUs, in control groups, with `--upgrade auto` and of the threads are one run each.
