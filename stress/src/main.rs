@@ -189,7 +189,8 @@ fn writer_bytes() -> Option<usize> {
 
 /// `STRESS_PUSH_OUT=N` (ANU-72 step C): the stores of this process and of its children push the tables of their cached
 /// traces out after every N batches, as a store with no room for them does, and load them again at the next text that
-/// repeats. `crash` counts both in its children.
+/// repeats. They cut every long text and pay for every load (`testing::CUT_ALL`): the few texts between two kills do not
+/// pay for one. `crash` counts both in its children.
 fn push_out() -> u64 {
     std::env::var("STRESS_PUSH_OUT").ok().map_or(0, |v| v.parse().expect("STRESS_PUSH_OUT: a number of batches"))
 }
@@ -1633,7 +1634,8 @@ fn crash(a: &[String]) -> R<()> {
         // One kill in four is between the two commits of a commit: the child stops itself there (an abort) at its
         // first commit after the delay. By chance a kill hardly ever falls there since D549 (ANU-136).
         let halfway = place.is_none() && i % 4 == 3;
-        let delay = r.range(120, 1000);
+        // Tables that go and come back need commits in between: those children live longer.
+        let delay = r.range(120, if push_out() > 0 { 4000 } else { 1000 });
         if halfway {
             cmd.env("STRESS_STOP_BETWEEN_COMMITS_MS", s(delay));
         }
@@ -1678,7 +1680,7 @@ fn crash(a: &[String]) -> R<()> {
             }
         });
         let itself = place.is_some() || halfway; // the child stops itself; killed as the others if it does not in time
-        let until = Instant::now() + Duration::from_millis(if itself { 4000 } else { delay });
+        let until = Instant::now() + Duration::from_millis(if itself { 4000.max(delay + 3000) } else { delay });
         let mut stopped_itself = None;
         while Instant::now() < until && stopped_itself.is_none() {
             thread::sleep(Duration::from_millis(if itself { 5 } else { delay }));
@@ -4101,6 +4103,7 @@ fn main() {
         testing::WRITER_BYTES.set(n);
     }
     testing::PUSH_OUT.set(push_out());
+    testing::CUT_ALL.set(push_out() > 0);
     watchdog();
     let r = match a.get(1).map(String::as_str) {
         Some("crash" | "upgrade-crash") => crash(&a),

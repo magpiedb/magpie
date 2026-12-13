@@ -779,6 +779,9 @@ mod tests {
                     assert_eq!((t.table(1).unwrap().find(&id(*n)), t.id(1, *n)), (lowest, Some(id(*n))));
                     assert_eq!(t.table(1).unwrap().glued(*n), n % 2 == 0);
                 }
+                let (found, ids) = (t.table(1).unwrap().pieces().filter(|p| p.4).count(), numbers.iter().map(|n| id(*n)).collect::<std::collections::HashSet<_>>());
+                assert_eq!(found, ids.len(), "one piece of each identity is found by it");
+                assert_eq!(t.table(1).unwrap().index.len(), if pieces + texts.len() > LINEAR { ids.len() } else { 0 }, "a long list has its index");
                 assert!(firsts.iter().all(|f| t.text(1, *f) == Some(*f as u128 + 7)));
                 assert_eq!((t.charged(), t.entries()), (bytes, pieces + hours - 1), "no buffer grew");
             }

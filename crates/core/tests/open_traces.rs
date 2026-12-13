@@ -106,6 +106,11 @@ fn same(when: &str, with: &Store, without: &Store) {
         lines
     };
     assert!(lines(with) == lines(without), "{when}: other spans");
+    // The summaries: the writer makes them from the facts that it remembers.
+    let traces = |st: &Store| st.find_traces(&TraceQuery { limit: 1_000_000, ..Default::default() }).unwrap().traces;
+    let (a, b) = (traces(with), traces(without));
+    let other = a.iter().zip(&b).find(|(a, b)| a != b);
+    assert!(a.len() == b.len() && other.is_none(), "{when}: {} and {} traces, other summaries: {other:?}", a.len(), b.len());
     for text in [Text::words("word7"), Text::words("word17 word4000"), Text::contains("7 word1"), Text::prefix("word12")] {
         let f = Filter { text: Some(text.clone()), ..Default::default() };
         assert_eq!(with.count(&f).unwrap(), without.count(&f).unwrap(), "{when}: {text:?}");

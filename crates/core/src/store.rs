@@ -171,11 +171,11 @@ pub struct Options {
     /// Store a repeated text once (ANU-72, docs/DESIGN-PIECES.md, F68): a long text that has at least 1 KB, and at least
     /// a sixteenth of its bytes, in common with other texts of the same trace and hour is cut into pieces of about 1 KB,
     /// and a piece that an earlier span of them holds is kept once, as a pointer. Every other text is written as without
-    /// this option (`seen.rs`, F168). The store remembers what it saw in about 13 MB of memory, which is empty at each open.
-    /// The rule is conservative: a trace shares only when the writer knew it from its first span; a replaced text
-    /// that others point to makes its hour be written whole again, and that hour then stays whole ("PLAIN"). Every
-    /// read gives the whole text back. Until the fast search (gate 4), a text query reads every span with a pointer,
-    /// so a search on a store with many pointers is slow. Not a part of the file format: a store opens with either
+    /// this option (`seen.rs`, F168). The memory for it (D-C-1 to D-C-5): the pieces of the traces that are open, at most
+    /// 128 MiB for a store, and what was seen, at most 64 MiB for all stores of the process and 64 KB for each. Both are
+    /// empty at each open and after 15 minutes without a write; then the first copy of a text is whole.
+    /// The rule is conservative: a replaced text that others point to makes its hour be written whole again, and that
+    /// hour then stays whole ("PLAIN"). Every read gives the whole text back. Not a part of the file format: a store opens with either
     /// value, and the pointers it already has are read either way. Default: false (true only in a build with the
     /// test feature `pieces-default`, which no release has).
     pub pieces: bool,

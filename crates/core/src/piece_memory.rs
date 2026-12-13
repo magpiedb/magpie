@@ -1040,6 +1040,26 @@ fn hooked(a: &Arc<Account>) {
 mod tests {
     use super::*;
 
+    /// Items that come and go: a table (and a map) that was made for a few stays small. What a removed item leaves behind
+    /// takes the room, and making it again with the same room clears it.
+    #[test]
+    fn a_table_of_things_that_come_and_go_stays_small() {
+        let account = Account::new("t", Phase::Test, usize::MAX);
+        let (mut t, mut m) = (BTable::<u32>::new(&account), BMap::<u32, u32>::new(&account));
+        let hash = |x: &u32| (*x as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut most = [0; 2];
+        for i in 0..100_000u32 {
+            t.room(1, Why::Test, hash).unwrap();
+            t.insert(hash(&i), i);
+            m.insert(i, i, Why::Test).unwrap();
+            if i >= 4 {
+                assert_eq!((t.remove(hash(&(i - 4)), |x| *x == i - 4), m.remove(&(i - 4))), (Some(i - 4), Some(i - 4)));
+            }
+            most = [most[0].max(t.made()), most[1].max(m.bytes())];
+        }
+        assert!(t.len() == 4 && most[0] <= 24 && most[1] <= 24 * 32, "4 of 100,000 items are there: {most:?}");
+    }
+
     #[test]
     fn a_refusal_above_leaves_nothing_below() {
         let w = Account::new("w", Phase::Test, 95);
