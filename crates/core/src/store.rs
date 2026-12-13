@@ -1163,7 +1163,11 @@ pub mod testing {
         /// A store with pieces that this thread opens cuts every text of 256 bytes or more, by its content alone, and not
         /// only those that repeat (`seen.rs`): for a test of what comes after the cut.
         pub static CUT_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// A store that this thread opens pushes the tables of its cached traces out after every so many batches, as one
+        /// with no room does (`Writer::evict_for_room`, D-C-2). 0: never. `PUSHED_OUT` counts the tables.
+        pub static PUSH_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
+    pub static PUSHED_OUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// The size of the blocks of a log record can be set: `RECORD_BLOCK` and MAGPIE_TESTING_RECORD_BLOCK work. Only in
     /// a build with the test feature `test-record-blocks` (and in the unit tests of this crate).
     pub const RECORD_BLOCK_SWITCH: bool = cfg!(any(test, feature = "test-record-blocks"));
@@ -2436,6 +2440,8 @@ struct Writer {
     seen: Option<Arc<Seen>>,
     /// What the loads may still cost, in bytes of text (`crate::load::Purse`).
     purse: crate::load::Purse,
+    /// `testing::PUSH_OUT`.
+    push_out: u64,
     /// `testing::piece_counts`.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
@@ -4059,6 +4065,10 @@ impl Writer {
                         self.evict_for_room();
                         self.batch_words.budget().pressed() && self.dirty
                     };
+                    if self.push_out > 0 && self.batch % self.push_out == 0 {
+                        let pending = &self.pending;
+                        testing::PUSHED_OUT.fetch_add(self.cache.forget_tables(|id, _| !pending.contains_key(id)), Relaxed);
+                    }
                     if room {
                         self.batch_words.budget().count(9, 1);
                     }
@@ -5712,6 +5722,7 @@ impl Store {
                 hasher: seen.as_ref().map(|s| s.hasher.clone()),
                 seen: seen.clone(),
                 purse: crate::load::Purse::new(testing::CUT_ALL.get()),
+                push_out: testing::PUSH_OUT.get(),
                 load_limits: {
                     let [recipe, bytes, text, fail_after] = testing::LOAD_LIMITS.get();
                     let or = |v: u64, d: u64| if v == 0 { d } else { v };

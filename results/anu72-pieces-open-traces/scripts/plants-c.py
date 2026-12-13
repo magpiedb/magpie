@@ -9,6 +9,8 @@ P = [
 # the compact table (D-C-1)
 ('a-lost-piece-is-found', C+'plan/table.rs', 'self.n() & (TARGET | GONE) == TARGET && self.len', 'self.n() & TARGET == TARGET && self.len', T),
 ('a-lost-piece-has-a-place', C+'plan/table.rs', 's.key() == key && !s.is(GONE));', 's.key() == key);', T),
+('a-lost-text-has-its-hash', C+'plan/table.rs', 's.key() == first << 1 && !s.is(GONE))', 's.key() == first << 1)', T),
+('an-identity-stays-at-the-old-piece', C+'plan/table.rs', 'self.slots.as_mut_slice()[i].set(n & !TARGET);', 'let _ = n;', T),
 ('a-piece-with-a-pointer-is-lost', C+'plan/table.rs', 'if pointed || found < stop', 'if found < stop', T),
 ('a-missing-piece-is-lost', C+'plan/table.rs', 'if pointed || found < stop.clamp(first, end) - first {', 'if pointed {', T),
 ('the-index-is-old-after-the-list-got-shorter', C+'plan/table.rs', '                self.index.clear();\n                self.fill();', '', T),

@@ -1,7 +1,8 @@
 //! Gate 6, step 2 (D-g6w-2 to D-g6w-6; the design of gate 6, 2.1 and 2.2): the byte budget of the writer's pieces,
 //! account W. What it pays for, each by a lease that moves with its buffer (`piece_memory`):
 //!
-//! - the tables of every trace that shares (`plan::Tables`): each map, by its buckets, made again before it grows;
+//! - the tables of every trace that shares (`plan::Tables`): each list and its index, made again before it grows;
+//! - the places of the own pieces of the batch in work (`Places`);
 //! - the word cache of a batch (`BatchWords`), a sublimit of `WORD_BYTES` inside W;
 //! - the plan of one text: its scratch while it is planned, and what its document gets (`plan::Planned`) until the
 //!   document is made;
@@ -13,8 +14,8 @@
 //! text with a pointer whose words do not fit, even in an empty cache, becomes own text (its pointers are own pieces,
 //! decided before anything of the table changes); a table with no room for what it would learn stops learning (its
 //! stop place, as at `TABLE_LIMIT`); a trial (3.6) with no room fails, and the text follows the rules of a changed
-//! text (row 1, or a dirty hour and its rebuild). Between two operations the store evicts committed tables, and asks
-//! for a commit when the pending tables alone hold W (`Budget::pressed`).
+//! text (row 1, or a dirty hour and its rebuild). Between two operations the store evicts the tables of committed traces
+//! (the facts stay in the cache, D-C-2), and asks for a commit when the pending tables alone hold W (`Budget::pressed`).
 //!
 //! What W does NOT hold (design 2.1, D-g6w-3 and D349): the facts of the cache (`trace_cache_spans` bounds them,
 //! the same with pieces on and off; the facts a load makes are in its lease only until they are published), the

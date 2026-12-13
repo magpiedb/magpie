@@ -15,7 +15,7 @@
 //!    for the words field (W: the words of the pointer pieces that the own pieces do not have), the stitches, and
 //!    the stored preview (`pv_in`, `pv_out`: when a pointer starts inside the first 200 characters).
 //!
-//! The table is in memory only (D92). What is in it is exact: an entry is made when its piece is made, a flag when
+//! The table (`table.rs`) is in memory only (D92). What is in it is exact: an entry is made when its piece is made, a flag when
 //! its fact happens. An entry is also kept for an own piece that can never be the target of a pointer (a copy, a
 //! piece whose hash hit other bytes: `alone`), so that row 1 of 3.7 can prove that nothing points to it (D158).
 //!

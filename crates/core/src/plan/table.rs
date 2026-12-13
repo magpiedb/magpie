@@ -4,8 +4,8 @@
 //! A company with many agents has very many small traces open at once, and each one that shares has a table: what a SMALL
 //! table costs decides how many traces the writer can know (D-C-1). So the pieces of a trace and hour are one list of 28
 //! bytes each, in the order of their numbers, and a table with few of them has no index: a look reads the list. (Three
-//! hash maps took about 2,500 bytes for a trace with 5 pieces, where this takes about 320: 90,000 open traces did not fit
-//! in the account.)
+//! hash maps took about 2,500 bytes for a trace of the data set `small`, where this takes about 610 (F-C-1): 90,000 open
+//! traces did not fit in the account.)
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -631,7 +631,8 @@ mod tests {
             by_id: HashMap<PieceId, u64>,
             texts: HashMap<u64, u128>,
         }
-        let mut seen = [0usize; 4]; // lost, not lost for a pointer, a list made shorter, an index in use
+        // Lost, not lost for a pointer, a list made shorter, an index in use, a copy, an identity that moved to a new piece.
+        let mut seen = [0usize; 6];
         for seed in 1..200u64 {
             let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
             let mut below = |n: u64| {
@@ -644,6 +645,8 @@ mod tests {
             let mut tables = Tables::new(usize::MAX, &account);
             let mut m = Maps::default();
             let mut texts: Vec<(u64, u32)> = Vec::new();
+            let (mut lost, mut ids) = (Vec::new(), std::collections::HashSet::new());
+            let pool = [8, 60, 1 << 40][seed as usize % 3]; // few identities: most pieces are copies
             let mut next = below(1 << 50);
             tables.make(7, Why::Test).unwrap();
             for step in 0..60 {
@@ -653,8 +656,8 @@ mod tests {
                         let first = next;
                         let pieces: Vec<(PieceId, bool)> = (0..n)
                             .map(|_| {
-                                let id = PieceId { hash: (below(4) as u128) << 100 | below(1 << 40) as u128, len: 1_500 };
-                                (id, below(5) > 0 && !m.by_id.contains_key(&id))
+                                let id = PieceId { hash: (below(4) as u128) << 100 | below(pool) as u128, len: 1_500 };
+                                (id, if m.by_id.contains_key(&id) { below(20) == 0 } else { below(5) > 0 })
                             })
                             .collect();
                         let t = tables.table_mut(7).unwrap();
@@ -662,6 +665,9 @@ mod tests {
                         t.add_text(first, (first as u128) << 64 | 5);
                         m.texts.insert(first, (first as u128) << 64 | 5);
                         for (id, target) in pieces {
+                            ids.insert(id);
+                            seen[4] += (!target && m.by_id.contains_key(&id)) as usize;
+                            seen[5] += (target && m.by_id.contains_key(&id)) as usize;
                             tables.add(7, &id, next, target);
                             m.entries.insert(next, (id, false, false));
                             if target {
@@ -700,6 +706,7 @@ mod tests {
                                 }
                             }
                             m.texts.remove(&first);
+                            lost.push((first, n));
                             seen[2] += (tables.table(7).unwrap().slots.len() < places) as usize;
                             assert!(!tables.lose(7, first, n), "a text is lost once");
                         }
@@ -709,11 +716,17 @@ mod tests {
                 let t = tables.table(7).unwrap();
                 seen[3] += (t.index.made() > 0) as usize;
                 assert_eq!(tables.entries(), m.entries.len());
+                assert!(t.index.made() == 0 || t.index.len() == m.by_id.len(), "a lost piece takes no place in the index");
                 assert!(t.slots.len() <= 2 * (m.entries.len() + m.texts.len()) + 1, "{} places for {} pieces", t.slots.len(), m.entries.len());
                 for (k, (id, pointed, glued)) in &m.entries {
                     assert_eq!((t.id(*k), t.glued(*k)), (Some(*id), *glued), "seed {seed}, step {step}, piece {k}");
                     assert_eq!(t.get(*k, POINTED), Some(*pointed));
-                    assert_eq!(t.find(id), m.by_id.get(id).copied(), "seed {seed}, step {step}, piece {k}");
+                }
+                for id in &ids {
+                    assert_eq!(t.find(id), m.by_id.get(id).copied(), "seed {seed}, step {step}, {id:?}");
+                }
+                for (first, n) in &lost {
+                    assert!(t.text(*first).is_none() && (*first..first + *n as u64).all(|k| t.id(k).is_none()), "seed {seed}, step {step}: the lost text {first}");
                 }
                 for (first, n) in &texts {
                     assert_eq!(t.text(*first), m.texts.get(first).copied());

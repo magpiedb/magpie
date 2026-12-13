@@ -187,6 +187,13 @@ fn writer_bytes() -> Option<usize> {
     }
 }
 
+/// `STRESS_PUSH_OUT=N` (ANU-72 step C): the stores of this process and of its children push the tables of their cached
+/// traces out after every N batches, as a store with no room for them does, and load them again at the next text that
+/// repeats. `crash` counts both in its children.
+fn push_out() -> u64 {
+    std::env::var("STRESS_PUSH_OUT").ok().map_or(0, |v| v.parse().expect("STRESS_PUSH_OUT: a number of batches"))
+}
+
 /// The texts a run generates, chosen apart from the engine option `--pieces` (gate 6: the same bytes with pieces off
 /// and on). `--workload <name>`; without it a run keeps its old texts: `long-texts` when `--pieces` is given to
 /// `crash`, `updates` or `soak` (and their children), `plain` otherwise, so an old command makes the same data.
@@ -1601,6 +1608,8 @@ fn crash(a: &[String]) -> R<()> {
     // Every second child, and every second store that the parent opens after a kill (the replay of the log), takes its
     // writes as a bulk load with groups. The groups of the children, and the kills while groups were in no commit.
     let mut bulk = [0u64; 2];
+    // `STRESS_PUSH_OUT`: the tables that the children pushed out, and the loads that brought them back.
+    let mut pushed = [0u64; 2];
     for i in 0..n {
         let mut cmd = Command::new(old_bin().unwrap_or_else(exe));
         cmd.args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped());
@@ -1632,6 +1641,8 @@ fn crash(a: &[String]) -> R<()> {
         let ack = std::sync::Arc::new(Mutex::new((pos, 0u64)));
         let in_groups = std::sync::Arc::new(Mutex::new([0u64; 2]));
         let in_groups2 = in_groups.clone();
+        let tables = std::sync::Arc::new(Mutex::new([0u64; 2]));
+        let tables2 = tables.clone();
         let (ack2, out) = (ack.clone(), ch.stdout.take().unwrap());
         let rd = thread::spawn(move || {
             let mut r = BufReader::new(out);
@@ -1648,6 +1659,11 @@ fn crash(a: &[String]) -> R<()> {
                 if let Some(n) = l.trim().strip_prefix("groups ") {
                     let mut n = n.split(' ').filter_map(|x| x.parse().ok());
                     *in_groups2.lock().unwrap() = [n.next().unwrap_or(0), n.next().unwrap_or(0)];
+                    continue;
+                }
+                if let Some(n) = l.trim().strip_prefix("tables ") {
+                    let mut n = n.split(' ').filter_map(|x| x.parse().ok());
+                    *tables2.lock().unwrap() = [n.next().unwrap_or(0), n.next().unwrap_or(0)];
                     continue;
                 }
                 let p: Vec<u64> = l.trim().strip_prefix("ack ").unwrap_or("").split(' ').filter_map(|x| x.parse().ok()).collect();
@@ -1696,6 +1712,8 @@ fn crash(a: &[String]) -> R<()> {
         let (ack_pos, acked_n) = *ack.lock().unwrap();
         let [made, waited] = *in_groups.lock().unwrap();
         bulk = [bulk[0] + made, bulk[1] + waited];
+        let [out, back] = *tables.lock().unwrap();
+        pushed = [pushed[0] + out, pushed[1] + back];
         acked_total += acked_n;
         // before the writer opens and replays the log: do the spans in the last commit agree with the summaries?
         // A kill between the two commits leaves the traces index a commit ahead. A read-only store does not open
@@ -1970,6 +1988,7 @@ fn crash(a: &[String]) -> R<()> {
         },
         "rebuilds_of_the_whole_store": if upgrade { json!({"on": true, "ended": upgrades[0], "killed": upgrades[1], "killed_after_the_record_named_the_new_generation": upgrades[2]}) } else { json!({"on": false}) },
         "pieces": pieces(),
+        "tables_of_the_children": {"pushed_out_after_so_many_batches": push_out(), "pushed_out": pushed[0], "loaded": pushed[1]},
         "cut_texts": if pieces() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
         "spans_written_with": {"attributes": with_values[0], "events": with_values[1], "a_reserved_key_of_serde_json": with_values[2], "build_reads_the_key_its_own_way": serde_json::from_str::<Value>("{\"$serde_json::private::RawValue\":\"1\"}").is_ok_and(|v| v == json!(1))},
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
@@ -2087,6 +2106,9 @@ fn child_crash(a: &[String]) -> R<()> {
                     (at_commit, committed) = (made, st.span_count());
                 }
                 writeln!(out, "groups {made} {}", made - at_commit)?;
+            }
+            if push_out() > 0 {
+                writeln!(out, "tables {} {}", testing::PUSHED_OUT.load(Relaxed), testing::piece_counts(&st)[24])?;
             }
             out.flush()?;
             if base_opts().durability == Durability::None {
@@ -4078,6 +4100,7 @@ fn main() {
     if let Some(n) = writer_bytes() {
         testing::WRITER_BYTES.set(n);
     }
+    testing::PUSH_OUT.set(push_out());
     watchdog();
     let r = match a.get(1).map(String::as_str) {
         Some("crash" | "upgrade-crash") => crash(&a),

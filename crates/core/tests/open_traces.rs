@@ -122,7 +122,7 @@ const ROOM_COMMITS: usize = 9;
 
 /// 4,000 agents at once in a writer's account of 4 MiB: 1,048 bytes for each. That is 125,000 agents in the account of
 /// the product. Their tables fit, so nothing is pushed out and nothing is read back. (With a table of three hash maps a
-/// trace took about 2,500 bytes, and this store pushed tables out from the second step on.)
+/// trace of `small` took about 2,500 bytes, and this store pushed tables out from the second step on.)
 #[test]
 fn the_tables_of_thousands_of_open_traces_fit() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());

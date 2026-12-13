@@ -4546,6 +4546,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     // A case of `model_cut` and `model_rebuild` cuts every long text, also one that nothing repeats. `model_seen`, and
     // every other test of this file in a build with `pieces-default`, cuts as the product does (`src/seen.rs`).
     testing::CUT_ALL.set(cfg.cut && !MODEL_SEEN.contains(&seed));
+    // Half of these stores have no room for the tables of their traces (D-C-2): they go after each batch, or after every
+    // third one, and the facts stay. The next text that repeats loads them again, in the middle of a commit or not.
+    testing::PUSH_OUT.set(if cfg.cut { [0, 1, 0, 3][seed as usize / 4 % 4] } else { 0 });
     PIECES_CHECK.set(cfg.cut || opts.pieces);
     CASE_KINDS.set([cfg.cut, cfg.big_traces, cfg.json, opts.trace_cache_spans <= 3]);
     let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} groups {:?} big traces from {} spans, commit {c} {what}", groups(seed, cfg, &opts), big_from(seed));
@@ -5564,6 +5567,9 @@ fn model_cut() {
     eprintln!("model_cut, text queries asked again from the key and from the word (gate 4c): {starts}");
     let back = print_read_back("model_cut");
     let (done, seen) = print_pieces("model_cut");
+    let pushed = testing::PUSHED_OUT.load(Ordering::Relaxed);
+    eprintln!("model_cut, tables pushed out of the memory: {pushed}");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || pushed >= PUSHED_FLOOR, "too few tables pushed out of the memory: {pushed}");
     print_cut_groups("model_cut", 20);
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
     eprintln!("model_cut, {}: {}", testing::REBUILD_NAMES[1], rebuilt[1]);
@@ -5617,6 +5623,9 @@ fn model_cut() {
         assert!(rebuilt[1] >= 15, "too few trace hours rebuilt in the stores of model_cut: {}", rebuilt[1]);
     }
 }
+
+/// `model_cut` alone (2026-12-13) pushed 199 tables out, and 197 loads brought a table back: the floor is half of it.
+const PUSHED_FLOOR: u64 = 100;
 
 /// `model_cut` with the rule of the product that says which texts are cut (D651, `src/seen.rs`): only a text that
 /// repeats. What was seen is lost at every reopen, so the same text is cut once and whole another time. No answer may

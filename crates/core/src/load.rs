@@ -1,7 +1,8 @@
 //! Gate 3d (ANU-72; docs/DESIGN-PIECES.md "Gate 3d", D246 to D249, D280, D281): a trace that was not in the writer's
-//! cache learns its tables again from its committed documents, at the first write of a commit to it. Four phases, and
-//! nothing is given to the writer before the last: a load that is refused leaves nothing behind, and the trace then
-//! does not share, as before gate 3d (whole texts, row 2).
+//! cache learns its tables again from its committed documents, at the first write of a commit to it that has a text that
+//! repeats, when the store can pay for it (`Purse`, D-C-3). Four phases, and nothing is given to the writer before the
+//! last: a load that is refused leaves nothing behind, and the trace then does not share, as before gate 3d (whole
+//! texts, row 2).
 //!
 //! A. Admission, from columns only, in two passes. The first keeps nothing but a count for each hour: it counts the
 //!    spans, the own pieces, the recipe numbers and the bytes the load will hold (D249: the strings and tags of each
@@ -21,7 +22,8 @@
 //! one span while the first pass counts them, and what the reader holds of its own (blocks, column handles).
 //!
 //! The load never makes an hour PLAIN (D280): `Hour::Plain` means "rebuilt, or dirty and to be rebuilt", and a whole
-//! text in an hour says nothing about the pieces next to it. Every hour with a live document gets a table.
+//! text in an hour says nothing about the pieces next to it. Every hour with an own piece gets a table (an hour with none
+//! has none: the plan makes an empty one, which is right, because the load saw every live document of the trace).
 
 use std::collections::HashMap;
 
