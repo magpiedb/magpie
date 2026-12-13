@@ -266,7 +266,17 @@ class Session:
                 "Name=client-token,Values=" + self.name)["Reservations"] for x in r["Instances"]
                 if x["State"]["Name"] != "terminated"]
 
+    def salvage(self):
+        """Keep the steps of a run that failed, unverified and private, before its bucket is deleted."""
+        key, dest = "out/unverified.tgz", self.folder / "unverified.tgz"
+        if dest.exists() or aws("s3api", "head-bucket", "--bucket", self.name, missing=("404",)) is None:
+            return
+        if aws("s3api", "list-objects-v2", "--bucket", self.name, "--prefix", key).get("Contents"):
+            aws("s3", "cp", "--only-show-errors", f"s3://{self.name}/{key}", dest, raw=True)
+            print("The run failed. Its results, NOT verified:", dest)
+
     def down(self):
+        self.salvage()
         n = self.name
         proof = self.folder / "cleanup-proof.json"
         proof.unlink(missing_ok=True)

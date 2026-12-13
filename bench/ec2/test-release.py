@@ -5,8 +5,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import release
 from release import HERE, Session
@@ -220,9 +221,25 @@ def rehearse(root):
     next(a for a in r["queries"]["trace_by_id"] if "cold" in a).pop("cold")
     expect("missing or unexpected cold", lambda: check_spur(r, plan, job))
     expect("claimed", lambda: worker.worker(w))
+    # The word that the generator plants is in the note of Q22 in every run. A real word or a real text is refused.
+    os.chdir(w / "src")
+    note = Path("note.json")
+    truth = read("data/dev/truth.json")["needles"]
+    account = "1" * 12
+    check = lambda text: (note.write_text(json.dumps({"note": text})), worker.no_private(Path("."), ["note.json"], ["dev"], account, w))
+    require(any(x in (out / f).read_text() for f in worker.fair_files("dev", False) for x in truth.values() if isinstance(x, str)),
+            "no planted word in the results: this test proves nothing")
+    check("a word of the generator: " + truth["RARE"])
+    expect("private value", lambda: check("account " + account))
+    real = next(json.loads(line)["input"] for line in open("data/dev/spans.ndjson") if len(json.loads(line).get("input") or "") > 80)
+    expect("a text of dev", lambda: check(real[:60]))
+    (Path("data/dev/truth.json")).rename("truth.keep")
+    Path("data/dev/truth.json").write_text(json.dumps({"needles": {"RARE": "notplanted"}}))
+    expect("private value", lambda: check("a notplanted word"))
+    Path("truth.keep").replace("data/dev/truth.json")
     os.chdir(root)
     for fault, error in [("build", "non-zero exit"), ("disk", "insufficient free disk"), ("deadline", "dead-man deadline"),
-                         ("answer", "fair failed")]:
+                         ("answer", "fair failed"), ("last check", "planted")]:
         attempt = root / fault
         attempt.mkdir()
         (attempt / "in").symlink_to(w / "in")
@@ -252,9 +269,15 @@ def rehearse(root):
                 stack.enter_context(patch.object(worker, "check_time", lambda dry: clock(False, 480 * 60)))
             if fault == "answer":
                 stack.enter_context(patch.object(worker, "prepare", corrupt))
+            if fault == "last check":
+                # Every step is good and only the last check fails, as on 2026-12-14.
+                stack.enter_context(patch.object(worker, "jobs", lambda *_: []))
+                stack.enter_context(patch.object(worker, "verify", Mock(side_effect=ValueError("planted"))))
             expect(error, lambda: worker.worker(attempt))
         os.chdir(root)
-        require(s.status()["state"] == "failed" and not (attempt / "out").exists(), "fault let run through")
+        require(s.status()["state"] == "failed" and (attempt / "out").exists() == (fault == "last check"),
+                "fault let run through")
+        require((root / "bucket/out/unverified.tgz").exists() == (fault == "last check"), "a failed run keeps its results")
         if fault == "answer":
             require("QUERY_Q1_FAIL" in read(attempt / "raw/default/manifest-dev-nodocker.json")["summary"]["codes"], "wrong failure")
         expect("already started", s.start)
@@ -267,6 +290,8 @@ def rehearse(root):
     (root / "denied").unlink()
     s.update(instance="i-test")
     s.down()
+    with tarfile.open(s.folder / "unverified.tgz") as tg:
+        require("fair/manifest-dev-nodocker.json" in tg.getnames(), "results lost with the bucket")
     require(not any((root / f).exists() for f in ("live", "bucket", "role", "profile", "sg")), "fake cloud not clean")
     print("PASS dev only, untimed, fake AWS, no release results")
 

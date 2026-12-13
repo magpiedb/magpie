@@ -100,6 +100,47 @@ def fair(w, plan, bins, p, on):
     check_fair(w / "out", plan, p, on)
 
 
+def strings(o):
+    if isinstance(o, str):
+        yield o
+    elif isinstance(o, (dict, list)):
+        for k, x in o.items() if isinstance(o, dict) else enumerate(o):
+            yield from strings(k)
+            yield from strings(x)
+
+
+def no_private(out, names, real, account, w):
+    """No result holds the account number, or a word or a text of a real data set.
+
+    The words that our own public generator plants in every data set (bench/gen.mjs) are not private: the note of a
+    question names one of them, in every run. A check that refused them threw away a whole run (2026-12-14).
+    """
+    planted = Path("bench/gen.mjs").read_text()
+    reject = [account.encode()]
+    for p in real:
+        reject.extend(x.encode() for x in read(Path("data") / p / "truth.json")["needles"].values()
+                      if isinstance(x, str) and len(x) >= 3 and x not in planted)
+    long = set()
+    for name in names:
+        data = (out / name).read_bytes()
+        require(not any(x in data for x in reject), "private value in " + name)
+        if name.endswith(".json"):
+            # As the data file writes them. Short texts are the names and the units of our own report.
+            long.update(json.dumps(x, ensure_ascii=False)[1:-1] for x in strings(json.loads(data)) if len(x) >= 40)
+    patterns = w / "long-texts"
+    patterns.write_text("".join(x + "\n" for x in sorted(long)))
+    for p in real if long else ():
+        found = subprocess.run(["grep", "-c", "-F", "-f", str(patterns), str(Path("data") / p / "spans.ndjson")],
+                               capture_output=True, env=dict(os.environ, LC_ALL="C"))
+        require(found.returncode == 1, "a text of " + p + " in the release output")
+
+
+def pack(out, archive, names):
+    with tarfile.open(archive, "w:gz") as tg:
+        for name in names:
+            tg.add(out / name, arcname=name, recursive=False)
+
+
 def redact(r):
     # SQL, HTTP bodies, server metrics and errors can contain real data. Never pack them.
     r.pop("server_metrics", None)
@@ -219,22 +260,23 @@ def worker(w):
         (out / "session.json").write_text(json.dumps(dict(plan=plan, binaries=bins, pools=hashes, files=files,
             rustc=capture("rustc", "-V"), node=capture("node", "-v")), indent=1))
         verify(out, plan)
-        if not dry:
-            account = capture("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text")
-            reject = [account.encode()]
-            for p in ("real-wildchat", "real-swe-smith"):
-                reject.extend(x.encode() for x in read(Path("data") / p / "truth.json")["needles"].values()
-                              if isinstance(x, str) and len(x) >= 3)
-            for name in ["session.json", *files]:
-                data = (out / name).read_bytes()
-                require(not any(x in data for x in reject), "private value in release output")
+        before("private text")
+        account = json.loads(capture("aws", "sts", "get-caller-identity", "--output", "json"))["Account"]
+        no_private(out, ["session.json", *files], ["dev"] if dry else ["real-wildchat", "real-swe-smith"], account, w)
         archive = w / "result.tgz"
-        with tarfile.open(archive, "w:gz") as tg:
-            for name in ["session.json", *sorted(files)]:
-                tg.add(out / name, arcname=name, recursive=False)
+        pack(out, archive, ["session.json", *sorted(files)])
         run("aws", "s3", "cp", "--only-show-errors", archive, uri + "/out/result.tgz")
         mark("complete", "verified", sha256=sha(archive))
     except Exception:
+        # Hours of good steps must not go with the machine: the laptop takes this copy before it deletes the bucket.
+        try:
+            out = w / "out"
+            names = sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
+            if names:
+                pack(out, w / "unverified.tgz", names)
+                run("aws", "s3", "cp", "--only-show-errors", w / "unverified.tgz", uri + "/out/unverified.tgz")
+        except Exception:
+            print("no copy of the results", traceback.format_exc()[-1000:], flush=True)
         mark("failed", phase)
         raise
 

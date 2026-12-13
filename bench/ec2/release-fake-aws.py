@@ -34,7 +34,7 @@ def touch(k):
 
 reply = {}
 if action == "get-caller-identity":
-    reply = {"Account": "0" * 12}
+    reply = {"Account": "918273645546"}  # not zeros: 0.30000000000000004 of a result holds 12 of them
 elif action == "get-products":
     assert "Type=TERM_MATCH,Field=instanceType,Value=m7gd.4xlarge" in rest
     reply = {"PriceList": [json.dumps({"terms": {"OnDemand": {"t": {"priceDimensions": {
