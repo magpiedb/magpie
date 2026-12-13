@@ -1873,7 +1873,7 @@
         "operationId": "health",
         "summary": "Health",
         "security": [],
-        "description": "Public: no key, no data. 200 `ok` while the server takes writes (or is read-only by its settings); 503 when the disk is nearly full or the store cannot write.",
+        "description": "Public: no key, no data. 200 `ok` while the server takes writes (or is read-only by its settings); 503 when the disk is nearly full, when the store cannot write, or while the server upgrades its store at its start (`--upgrade auto`).",
         "responses": {
           "200": {
             "description": "`ok`",
@@ -1896,7 +1896,7 @@
             }
           },
           "503": {
-            "description": "Writes are refused: the disk is nearly full, or the store cannot write.",
+            "description": "One line of text. Writes are refused: the disk is nearly full, or the store cannot write. Or the server upgrades its store at its start (`--upgrade auto`): the line says which step runs and how far it is, and every other route answers 503 with `Retry-After` and an `UPGRADE: ` text until it is done.",
             "content": {
               "text/plain": {
                 "schema": {

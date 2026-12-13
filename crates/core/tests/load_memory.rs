@@ -140,6 +140,10 @@ fn peak_of(f: impl FnOnce()) -> usize {
 
 #[test]
 fn a_load_stays_in_its_memory() {
+    // `copy` leaves the lock files out, and the decoy of the generation layout has some: the layout without a decoy.
+    if testing::GEN_LAYOUT.get() == 1 {
+        testing::GEN_LAYOUT.set(2);
+    }
     let memory = std::env::var("LOAD_MEMORY_MB").map_or(1536, |v| v.parse().unwrap()) * MB;
     let cores = std::thread::available_parallelism().unwrap().get();
     if cores < 4 {

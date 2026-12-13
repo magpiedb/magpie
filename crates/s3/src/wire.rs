@@ -109,6 +109,13 @@ pub(crate) fn process() -> &'static Wire {
     ALL.get_or_init(Wire::default)
 }
 
+/// Counts a try with no answer, after `unanswered` others. `object_store` tries again after `Timeout`, and not after
+/// `Unknown`.
+fn no_answer(unanswered: usize, e: impl std::error::Error + Send + Sync + 'static) -> HttpError {
+    UNANSWERED.with(|n| n.set(unanswered + 1));
+    HttpError::new(if unanswered + 1 < WAITS.len() { HttpErrorKind::Timeout } else { HttpErrorKind::Unknown }, e)
+}
+
 #[derive(Debug)]
 struct Counting {
     inner: HttpClient,
@@ -126,15 +133,12 @@ impl Counting {
     /// the first. AWS: "we recommend using a new connection to Amazon S3 and performing a fresh DNS lookup".
     async fn small(&self, req: HttpRequest, unanswered: usize) -> Result<HttpResponse, HttpError> {
         let wait = WAITS[unanswered.min(WAITS.len() - 1)];
-        let no_answer = |e| {
-            UNANSWERED.with(|n| n.set(unanswered + 1));
-            // `object_store` tries again after `Timeout`, and not after `Unknown`.
-            HttpError::new(if unanswered + 1 < WAITS.len() { HttpErrorKind::Timeout } else { HttpErrorKind::Unknown }, e)
-        };
         let client = if unanswered == 0 { &self.inner } else { &self.fresh };
-        let (head, body) = timeout(wait, client.execute(req)).await.map_err(no_answer)??.into_parts();
+        // The client has limits of its own (5 s to connect, 30 s in all). A try that they end got no answer either.
+        let of_client = |e: HttpError| if e.kind() == HttpErrorKind::Timeout { no_answer(unanswered, e) } else { e };
+        let (head, body) = timeout(wait, client.execute(req)).await.map_err(|e| no_answer(unanswered, e))?.map_err(of_client)?.into_parts();
         let (mut pieces, mut whole) = (body.bytes_stream(), Vec::new());
-        while let Some(piece) = timeout(wait, pieces.try_next()).await.map_err(no_answer)?? {
+        while let Some(piece) = timeout(wait, pieces.try_next()).await.map_err(|e| no_answer(unanswered, e))?.map_err(of_client)? {
             whole.extend_from_slice(&piece);
         }
         UNANSWERED.with(|n| n.set(0));
@@ -184,6 +188,8 @@ mod tests {
         client: &'static str,
         tries: Arc<std::sync::Mutex<Vec<(&'static str, tokio::time::Instant)>>>,
         answers: usize,
+        /// The limit of the client itself.
+        limit: Duration,
     }
 
     #[async_trait]
@@ -195,14 +201,19 @@ mod tests {
                 tries.len()
             };
             if n != self.answers {
-                std::future::pending::<()>().await;
+                tokio::time::sleep(self.limit).await;
+                return Err(HttpError::new(HttpErrorKind::Timeout, std::io::Error::from(std::io::ErrorKind::TimedOut)));
             }
             Ok(HttpResponse::new(Vec::new().into()))
         }
     }
 
     fn silent(answers: usize) -> (Counting, Silent) {
-        let s = Silent { client: "pool", tries: Arc::default(), answers };
+        limited(answers, Duration::from_secs(86_400))
+    }
+
+    fn limited(answers: usize, limit: Duration) -> (Counting, Silent) {
+        let s = Silent { client: "pool", tries: Arc::default(), answers, limit };
         (Counting { inner: HttpClient::new(s.clone()), fresh: HttpClient::new(Silent { client: "fresh", ..s.clone() }), wire: Arc::default() }, s)
     }
 
@@ -240,6 +251,25 @@ mod tests {
         .await;
         assert_eq!(t.elapsed().as_secs(), 4);
         assert_eq!(service.tries.lock().unwrap().iter().map(|x| x.0).collect::<Vec<_>>(), ["pool", "fresh", "pool"]);
+    }
+
+    /// A try that the client's own limit ends (5 s to connect, 30 s in all) counts too: the fifth one is the last.
+    #[tokio::test(start_paused = true)]
+    async fn a_try_that_the_client_ends_is_counted() {
+        for (limit, seconds) in [(30, 60), (5, 21)] {
+            let (counting, service) = limited(0, Duration::from_secs(limit));
+            let t = tokio::time::Instant::now();
+            let mut kinds = Vec::new();
+            small(0, async {
+                for _ in WAITS {
+                    kinds.push(counting.call(empty()).await.unwrap_err().kind());
+                }
+            })
+            .await;
+            use HttpErrorKind::{Timeout, Unknown};
+            assert_eq!(kinds, [Timeout, Timeout, Timeout, Timeout, Unknown], "the client's limit is {limit} s");
+            assert_eq!((t.elapsed().as_secs(), service.tries.lock().unwrap().len()), (seconds, 5));
+        }
     }
 
     /// A request for more than 512 KiB of a file has no wait of its own: the client's limit ends it, not this code.

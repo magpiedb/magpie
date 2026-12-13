@@ -100,8 +100,11 @@ When a writer starts, it compares its `--dir` with the bucket. The folder rememb
 | a store that made the newest manifest, with an older last commit | newer | **Refused.** The disk was put back to an older state, from the same run of the writer. |
 | a store that this bucket never saw | a store | **Refused.** |
 | a store of this bucket | another writer wrote since | **Refused.** The folder and the bucket hold different writes. |
-| a store of another format version | any | **Refused** before anything is written. |
-| any | a newest manifest of another format version | **Refused** before anything is written. A read-only server keeps the manifest it shows and says why in `GET /v1/storage` (`refused`). |
+| a store of an older format | the same store, or no store | From the next release: **refused** with the commands, or upgraded first with `--upgrade auto`. Then the new files are uploaded ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
+| empty, or not there | a store of an older format | From the next release: **refused** before the download, or downloaded and upgraded with `--upgrade auto`. |
+| any | a store of a newer format | **Refused** before anything is written. |
+
+A read-only server that meets a manifest of another format keeps the manifest it shows and says why in `GET /v1/storage` (`refused`).
 
 Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, gets `another writer (epoch N) wrote to ... after this folder's last upload`.
 

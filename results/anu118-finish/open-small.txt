@@ -1,0 +1,3 @@
+the older server, 1G: ended: oom-kill; the most memory of its group: 1024 MB
+the older server, 1500M: ready after about 24 s; the most memory of its group: 1500 MB
+the older server, 2G: ready after about 26 s; the most memory of its group: 2048 MB

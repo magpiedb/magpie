@@ -101,7 +101,7 @@ fn an_upgrade_with_no_old_copy_leaves_no_old_file() -> Result<()> {
     }
     for case in CASES {
         let copy = copy_of(case, "no-old");
-        let report = magpiedb::upgrade::run_no_old_copy(&copy, &opts(case))?;
+        let report = magpiedb::upgrade::run_with(&copy, &opts(case), false, &magpiedb::upgrade::UpgradeProgress::new())?;
         assert_eq!(report.old_copy_bytes, 0, "{case}: {report:?}");
         let left: Vec<String> = std::fs::read_dir(&copy)?.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| ![".magpie-writer.lock", "store.json", "gen-0000000002", "expected.jsonl", "expected-traces.jsonl", "seed.json"].contains(&n.as_str())).collect();
         assert!(left.is_empty(), "{case}: old files after an upgrade with no old copy, before any open: {left:?}");

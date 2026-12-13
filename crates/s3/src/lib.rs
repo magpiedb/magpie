@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 pub use reader::{Reader, ReaderOptions, CACHE_NOTE};
 pub use redact::S3Failure;
 pub use wire::Wire;
-pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NotInBucket, Prepared, Status, Uploader, WriterOptions};
+pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NeedsUpgrade, NotInBucket, Prepared, Status, Uploader, WriterOptions};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -156,13 +156,31 @@ impl Manifest {
         CommitPoint { wal_seq: self.wal_seq, spans_meta: self.spans_meta.clone().into_bytes(), traces_meta: self.traces_meta.clone().into_bytes() }
     }
 
-    /// The door on a manifest (docs/DESIGN-UPGRADE.md A3): both `meta.json` must hold this build's compatibility
-    /// number. Asked before a manifest is downloaded, claimed or shown to a reader.
+    /// The door on a manifest (docs/DESIGN-UPGRADE.md A3), for a reader: both `meta.json` must hold this build's
+    /// compatibility number. Asked before a manifest is shown.
     pub fn check(&self, url: &str) -> Res<()> {
-        for (meta, which) in [(&self.spans_meta, "the span index"), (&self.traces_meta, "the traces index")] {
-            magpiedb::internals::check_commit(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n))?;
+        let n = self.number(url)?;
+        if n != magpiedb::internals::SCHEMA_VERSION {
+            return Err(format!(
+                "{url}: manifest {} has format version {n}: the writer of this bucket is an older release of Magpie, or its store is not upgraded yet. This build reads format version {} only. Upgrade the writer first; when its new files are in the bucket, start this reader again. Until then a reader of the older release goes on.",
+                self.n,
+                magpiedb::internals::SCHEMA_VERSION
+            )
+            .into());
         }
         Ok(())
+    }
+
+    /// The door on a manifest for a writer and a download (docs/DESIGN-UPGRADE.md B9): the compatibility number of its
+    /// store, which is this build's, or an older one that this build upgrades in place. Every other number is refused,
+    /// and so are two `meta.json` of two numbers.
+    pub fn number(&self, url: &str) -> Res<u32> {
+        let of = |meta: &str, which: &str| magpiedb::internals::commit_number(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n));
+        let (spans, traces) = (of(&self.spans_meta, "the span index")?, of(&self.traces_meta, "the traces index")?);
+        if spans != traces {
+            return Err(format!("{url}: manifest {}: its span index has format version {spans} and its traces index {traces}: not a store of one build", self.n).into());
+        }
+        Ok(spans)
     }
 
     /// True: `other` is the same publication as this one, made again: the same writer and epoch, the same
@@ -699,6 +717,39 @@ mod tests {
         ] {
             assert!(!a.same_publication(&other), "{other:?}");
         }
+    }
+
+    /// The door on a manifest: a reader takes this build's format only, a writer also an older one that this build
+    /// upgrades, and nobody a manifest whose two indexes have two formats. (Two formats that this build knows exist
+    /// only in a build with the test format.)
+    #[test]
+    fn the_door_on_a_manifest() {
+        let this = magpiedb::internals::SCHEMA_VERSION;
+        let of = |spans: u32, traces: u32| -> Manifest {
+            let meta = |v: u32| json_text(&serde_json::json!({"segments": [], "payload": json_text(&serde_json::json!({"format": "magpie", "schema_version": v, "wal_seq": 7}))}));
+            serde_json::from_value(serde_json::json!({"format": MANIFEST_FORMAT, "n": 3, "writer_epoch": 1, "writer_id": "w", "made_at_ms": 1, "lease_ms": 1, "wal_seq": 7,
+                "spans_meta": meta(spans), "traces_meta": meta(traces), "files": {}}))
+            .unwrap()
+        };
+        assert_eq!(of(this, this).number("s3://b").unwrap(), this);
+        of(this, this).check("s3://b").unwrap();
+        for (spans, traces) in [(this + 1, this + 1), (13, 13), (this, this + 1), (this, 13)] {
+            assert!(of(spans, traces).number("s3://b").is_err(), "{spans} and {traces}");
+            assert!(of(spans, traces).check("s3://b").is_err(), "{spans} and {traces}");
+        }
+        if magpiedb::testing::NEXT_FORMAT {
+            assert_eq!(of(14, 14).number("s3://b").unwrap(), 14);
+            let e = of(14, 14).check("s3://b").unwrap_err().to_string();
+            assert!(e.starts_with("s3://b: manifest 3 has format version 14") && e.contains("Upgrade the writer first"), "{e}");
+            for (spans, traces) in [(14, this), (this, 14)] {
+                let e = of(spans, traces).number("s3://b").unwrap_err().to_string();
+                assert!(e.contains("not a store of one build"), "{e}");
+            }
+        }
+    }
+
+    fn json_text(v: &serde_json::Value) -> String {
+        v.to_string()
     }
 
     #[test]

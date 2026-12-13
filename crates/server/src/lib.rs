@@ -11,6 +11,7 @@ pub mod query_cli;
 pub mod auth;
 pub mod backup;
 pub mod upgrade;
+pub mod upgrading;
 mod mcp;
 pub mod mcp_configure;
 mod mcp_prompts;
@@ -959,6 +960,7 @@ pub(crate) struct RpcStatus {
 }
 
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
+    let upgrade = message.starts_with(upgrading::WORD);
     let code = match status {
         StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => 14, // UNAVAILABLE
         StatusCode::PAYLOAD_TOO_LARGE => 8,             // RESOURCE_EXHAUSTED
@@ -971,17 +973,19 @@ fn otlp_error(json: bool, (status, message): Failure) -> Response {
         RpcStatus { code, message }.encode_to_vec()
     };
     let mut resp = (status, [(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response();
-    retry_after(&mut resp);
+    retry_after(&mut resp, upgrade);
     resp
 }
 
-/// A 429 and a 503 say when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`). A 408 closes its
+/// A 429 and a 503 say when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`); in 5 s while the
+/// store is upgraded (`upgrade`), which takes longer than a moment. (An SDK of OpenTelemetry gives up after 10 s by
+/// default: with 5 s it tries twice.) A 408 closes its
 /// connection: the rest of the body may still come.
-pub(crate) fn retry_after(resp: &mut Response) {
+pub(crate) fn retry_after(resp: &mut Response, upgrade: bool) {
     match resp.status() {
         // A 503 too (ANU-88): the store cannot take the request now (the limit of open stores, of threads, a full
         // disk), and the same request passes later.
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"))),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static(if upgrade { "5" } else { "1" }))),
         StatusCode::REQUEST_TIMEOUT => drop(resp.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"))),
         _ => {}
     }

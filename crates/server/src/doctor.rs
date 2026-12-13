@@ -212,8 +212,14 @@ impl Doctor<'_> {
             }
             Ok(a) if a.status == 503 => {
                 let text = a.text();
-                self.fail("server", format!("it answers, but GET /healthz says: {text}"),"see the server's log; a full disk: free space (https://docs.magpiedb.com/operations/disk-full)");
-                true
+                // The two lines of `upgrading.rs`: no other check can pass meanwhile, and none says more.
+                let upgrade = match &text {
+                    t if t.starts_with("the store is being upgraded") => Some("wait: the server takes writes and queries by itself when the upgrade is done"),
+                    t if t.starts_with("the upgrade of the store failed") => Some("see the server's log: it says why, and what to do now"),
+                    _ => None,
+                };
+                self.fail("server", format!("it answers, but GET /healthz says: {text}"), upgrade.unwrap_or("see the server's log; a full disk: free space (https://docs.magpiedb.com/operations/disk-full)"));
+                upgrade.is_none()
             }
             Ok(a) if a.status == 403 && a.text().contains("HOST_NOT_ALLOWED") => {
                 self.fail("server", "it does not answer to this host name (HOST_NOT_ALLOWED)", "use the server's IP address in --url, or start the server with --allowed-host <name>");

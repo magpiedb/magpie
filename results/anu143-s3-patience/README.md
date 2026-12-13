@@ -1,6 +1,6 @@
 # One lost answer of a bucket (ANU-143)
 
-`docs/FINDINGS.md` F-P-1. A shared Linux machine, MinIO, the fault proxy of `crates/s3-fault`. Seconds are waits, not a benchmark.
+`docs/FINDINGS.md` F164. A shared Linux machine, MinIO, the fault proxy of `crates/s3-fault`. Seconds are waits, not a benchmark.
 
 - `before.txt`: the tests of this change on the S3 code of `d9b3ac45`.
 - `after.txt`: the same tests on the new code.

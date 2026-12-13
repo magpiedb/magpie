@@ -1,0 +1,6 @@
+the_files_of_an_upgrade_belong_to_the_owner_of_the_store: ran as root, with a server of the user 54321
+test the_files_of_an_upgrade_belong_to_the_owner_of_the_store ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.35s
+thread 'the_files_of_an_upgrade_belong_to_the_owner_of_the_store' (70068) panicked at crates/server/tests/upgrade.rs:1180:9:
+after the upgrade: these belong to another user or group than (54321, 54321): [("gen-0000000002", (0, 0)), ("gen-0000000002/.managed.json", (0, 0)), ("gen-0000000002/.tantivy-meta.lock", (0, 0)), ("gen-0000000002/.tantivy-writer.lock", (0, 0)), ("gen-0000000002/334e4d321fa2458b96727c78350a3f5d.fast", (0, 0)), ("gen-0000000002/33
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.21s

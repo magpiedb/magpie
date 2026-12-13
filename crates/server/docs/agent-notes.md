@@ -34,3 +34,9 @@ Read with `crates/server/AGENTS.md`.
 ## An answer before the body
 
 - An answer before the body (D424): hyper reads no more of a body that nobody reads and closes after the answer, and a client still sending gets a reset. `serve::http` wraps every body (`Watched`) and reads the rest of a dropped one within `--max-body-bytes` and `--body-timeout` from the head, so a new early answer needs nothing. Only the binary has it (`axum::serve` and `oneshot` do not): a test of an early answer to a client that sends its whole body first starts the binary (`tests/early_answer.rs`).
+
+## The upgrade at a start (ANU-118)
+
+- One store, and the writer of a bucket, with `--upgrade auto` (D619, `src/upgrading.rs`): the ports open BEFORE the upgrade and a small desk answers every request with 503 until the server takes the same sockets over. A new route, port or flag of the server needs nothing there. Its texts start with `UPGRADE: ` (`WORD`); `/healthz` leaves the word out. Change together: `dist/healthcheck.sh` and `doctor.rs` read the line "the store is being upgraded".
+- An error in a line for a person goes through `upgrading::why` (no "io:", one full stop), and a command through `magpiedb::upgrade::command` or `tenants::command` (quotes).
+- With `--s3`: `magpie_s3::prepare` gives `NeedsUpgrade`, `main.rs` upgrades the folder and calls `prepare` again (D629).

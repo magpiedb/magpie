@@ -603,7 +603,7 @@ fn a_store_that_is_never_calm_joins_a_load_too() {
 /// of a server), and its commits say nothing of a load. After a load the commits say so until the segments are joined.
 #[test]
 fn a_store_with_no_load_merges_as_before() {
-    let says_load = |dir: &Dir| ["meta.json", "traces/meta.json"].map(|f| std::fs::read_to_string(dir.0.join(f)).unwrap().contains("after_load"));
+    let says_load = |dir: &Dir| ["meta.json", "traces/meta.json"].map(|f| std::fs::read_to_string(testing::live(&dir.0).join(f)).unwrap().contains("after_load"));
     let batch = |part: usize| (0..12_000).map(|i| span(&format!("t{part}-{i}"), "s", (part * 12_000 + i) as i64 * 1000, "a b")).collect::<Vec<_>>();
     let parts = |st: &Store| ["spans", "traces"].map(|index| st.segments().unwrap().iter().filter(|s| s.index == index).count());
     let dir = Dir::new("no-load");

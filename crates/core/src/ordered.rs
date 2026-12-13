@@ -1,4 +1,5 @@
-//! Work side by side with the results in order, in a fixed amount of memory (ANU-131, D604).
+//! Work side by side with the results in order, in a fixed amount of memory (ANU-131, D604): the import of
+//! `magpie-server`, and the rebuild of an upgrade in place (`store/upgrade.rs`).
 //!
 //! One thread reads the items, some threads work on them, and the caller takes the results: item after item, and of
 //! one item in the order it gave them. So the report of an import, the winner of two copies of a span, and the order
@@ -61,7 +62,7 @@ impl Drop for Stop<'_> {
 }
 
 /// Where the work on one item puts its results.
-pub(super) struct Out<'a, O> {
+pub struct Out<'a, O> {
     gate: &'a Gate,
     limit: u64,
     item: u64,
@@ -95,7 +96,7 @@ enum Next<O, E> {
 
 /// Takes the items of `next` with their bytes until it gives None, does `work` on each on at most `workers` threads,
 /// and gives the results to `take` in the order of the items. The first error of `next` or of `take` ends it.
-pub(super) fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
+pub fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
     workers: usize,
     limit: u64,
     mut next: impl FnMut() -> Result<Option<(I, u64)>, E> + Send,
@@ -120,7 +121,7 @@ pub(super) fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
                     }
                 }
             };
-            if let Err(e) = std::thread::Builder::new().name(format!("magpie-import-{i}")).spawn_scoped(s, run) {
+            if let Err(e) = std::thread::Builder::new().name(format!("magpie-work-{i}")).spawn_scoped(s, run) {
                 // The system has no more threads: the ones that run do the work.
                 started = if i == 0 { Err(e) } else { Ok(()) };
                 break;
@@ -145,7 +146,7 @@ pub(super) fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
                 let _ = jobs.send((what, Out { gate, limit, item, results, waiting, more: Cell::new(0) }));
             }
         };
-        std::thread::Builder::new().name("magpie-import-read".into()).spawn_scoped(s, read)?;
+        std::thread::Builder::new().name("magpie-work-read".into()).spawn_scoped(s, read)?;
         let _stop = Stop(gate);
         let done = (|| {
             for next in items {
@@ -205,6 +206,34 @@ mod tests {
             let want: Vec<(u64, u64)> = (1..=400).flat_map(|i| (0..i % 4).map(move |p| (i, p))).collect();
             assert_eq!(got, want, "limit {limit}");
             assert!(peak.load(Relaxed) <= limit + most_of_one, "{} of {limit} and {most_of_one}", peak.load(Relaxed));
+        }
+    }
+
+    /// The items themselves count too: a caller that is slow (the writer of a rebuild) does not fill the memory with
+    /// the results of threads that are fast. An item that is larger than the limit still passes, alone.
+    #[test]
+    fn items_that_wait_for_a_slow_caller_stay_under_the_limit() {
+        for (bytes, limit, most) in [(10u64, 30u64, 30u64), (50, 30, 50)] {
+            let (now, peak) = (AtomicU64::new(0), AtomicU64::new(0));
+            let mut n = 0u64;
+            let next = || -> Result<Option<(u64, u64)>, io::Error> {
+                n += 1;
+                Ok((n <= 60).then_some((n, bytes)))
+            };
+            let work = |i: u64, out: &Out<'_, u64>| {
+                peak.fetch_max(now.fetch_add(bytes, Relaxed) + bytes, Relaxed);
+                out.put(i);
+            };
+            let mut got = Vec::new();
+            ordered(6, limit, next, work, |i| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                now.fetch_sub(bytes, Relaxed);
+                got.push(i);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(got, (1..=60).collect::<Vec<u64>>());
+            assert!(peak.load(Relaxed) <= most, "{} bytes at once, limit {limit}, {bytes} per item", peak.load(Relaxed));
         }
     }
 
