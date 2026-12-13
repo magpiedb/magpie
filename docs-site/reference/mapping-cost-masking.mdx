@@ -9,7 +9,7 @@ Three things happen to every span between the OTLP request and the store: the ma
 
 | item | value |
 |---|---|
-| code | `src/genai.rs`, `MAPPING_VERSION = 3` in 0.1.0, 4 in the next release (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost. 3: the text of four agent frameworks, see [Text of agent frameworks](#text-of-agent-frameworks); spans stored with mapping 2 keep that text only in their attributes or events, so it is not in their `input` or `output`. 4, from the next release: the names of the Langfuse SDK ([Coming from Langfuse](/guides/from-langfuse)), and the own cost of a span ([Cost of a tool](#cost-of-a-tool-or-another-service)); spans stored with mapping 3 keep them only in their attributes) |
+| code | `src/genai.rs`, `MAPPING_VERSION = 3` in 0.1.0, 4 in the next release (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost. 3: the text of four agent frameworks, see [Text of agent frameworks](#text-of-agent-frameworks); spans stored with mapping 2 keep that text only in their attributes or events, so it is not in their `input` or `output`. 4, from the next release: the names of the Langfuse SDK ([Coming from Langfuse](/guides/from-langfuse)), and the own cost of a span ([Cost of a tool](#cost-of-a-tool-or-another-service)); spans stored with mapping 3 keep them only in their attributes; and the arguments and the result of a tool keep every key, where 0.1.0 can lose one: the `id` of `{"id": "orchard", "value": "Mumbai"}`) |
 | conventions | The OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21), still marked "Development". So the mapping has its own version, and every stored span has `magpie.mapping` in its attributes (3 in 0.1.0). |
 | other names | Older GenAI names, a few clear names of the Vercel AI SDK and OpenInference, and the names where four agent frameworks keep their text ([the table](#text-of-agent-frameworks)). The first name found wins. |
 
@@ -39,6 +39,12 @@ Three things happen to every span between the OTLP request and the store: the ma
 | `events` | every span event: `{"name", "time" (ms), "attributes"}` |
 
 `input` and `output` are readable text, not JSON: a message becomes `role: text`, one line each, and other objects become `key: value` lines. An empty text part makes no line of its own, but a message with no text still gives its `role:` line (`system:`), and `block_type` (LlamaIndex), `providerOptions` and `providerMetadata` (AI SDK) of a message part are left out. Real line breaks keep every word a word. The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.
+
+From the next release (mapping 4):
+
+- The arguments and the result of a tool keep every key. A nested object is indented under its key, the objects of a list have a dash, and an empty value is shown (`note: null`).
+- A message is known by its whole shape (a role and a content), not by one key. Other JSON keeps every key too.
+- What a message has and the text does not (its random `id`, `providerOptions`, `providerMetadata`) is named on the span: `magpie.left_out: ["id"]`.
 
 ### Text of agent frameworks
 

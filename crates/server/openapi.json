@@ -4874,7 +4874,14 @@
         "description": "The numbers of a summary strip for the traces of a trace query (`limit`, `cursor`, `sort` and `previewChars` of the query are not used).",
         "properties": {
           "query": {
-            "$ref": "#/components/schemas/TraceQuery"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "bars": {
             "type": [
@@ -5753,7 +5760,7 @@
       },
       "FindSessionsRequest": {
         "type": "object",
-        "description": "Sessions that match, newest first. `userId`, `from` and `to` may also be at the top of the body.",
+        "description": "Sessions that match, newest first. `userId`, `from` and `to` may also be at the top of the body: they hold together with the ones in `filter`, as on the other routes.",
         "properties": {
           "filter": {
             "anyOf": [
@@ -6394,7 +6401,7 @@
       },
       "ReadableSpan": {
         "type": "object",
-        "description": "A stored span with `startedAtIso` and `endedAtIso`.",
+        "description": "A stored span with `startedAtIso` and `endedAtIso`, and with `costUsd`, `inputCostUsd` and `outputCostUsd` next to `cost`, `inputCost` and `outputCost`.",
         "required": [
           "traceId",
           "spanId",
@@ -6575,6 +6582,18 @@
           "endedAtIso": {
             "type": "string",
             "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          },
+          "costUsd": {
+            "type": "number",
+            "description": "The same number as `cost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "inputCostUsd": {
+            "type": "number",
+            "description": "The same number as `inputCost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "outputCostUsd": {
+            "type": "number",
+            "description": "The same number as `outputCost` (US dollars), under the name that the lists use. Left out when 0."
           }
         }
       },
@@ -6681,6 +6700,18 @@
           "endedAtIso": {
             "type": "string",
             "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          },
+          "costUsd": {
+            "type": "number",
+            "description": "The same number as `cost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "inputCostUsd": {
+            "type": "number",
+            "description": "The same number as `inputCost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "outputCostUsd": {
+            "type": "number",
+            "description": "The same number as `outputCost` (US dollars), under the name that the lists use. Left out when 0."
           }
         }
       },

@@ -9,7 +9,7 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 A store of 0.1.0 opens as it is: the same format (14), no step to run, the same answers (tested with stores made by the published 0.1.0, `crates/core/tests/release_0_1_0.rs`, `docs/FINDINGS.md` F146). Stop the old program first, and make a copy of the store. You can go back: 0.1.0 opens a store that this version wrote. What is new in the data and the answers of `magpie-server`:
 
 - **New spans can get a cost with no `--prices` file.** A price table of 65 models is in the server now. A model call with tokens, no cost and a known model gets a computed cost when it is written. Old spans do not change, so a sum of cost over the day of the upgrade has both kinds. `--no-builtin-prices` gives the behavior of 0.1.0. With `--prices`, your file wins for every model it names (ANU-101).
-- **New spans have the mapping number 4** in the attribute `magpie.mapping` (3 in 0.1.0): the attributes of the Langfuse SDK are read too (ANU-98).
+- **New spans have the mapping number 4** in the attribute `magpie.mapping` (3 in 0.1.0): the attributes of the Langfuse SDK are read too (ANU-98), and the `input` and `output` of a tool keep every key, with nested values indented under their key. 0.1.0 lost some keys; spans that 0.1.0 stored stay as they are.
 - **Answers of the HTTP API have more fields**, next to the old ones: `startedAtIso`, `endedAtIso`, `costUsd`, `inputCostUsd`, `outputCostUsd`. No old field changed (ANU-100).
 - **A wrong request gets a longer error text** (HTTP 400): it ends with an example that works. A filter with a plain text (`"text": "refund"`), which 0.1.0 refused, is taken now (ANU-100).
 - **Keep your `--dir`.** 0.1.0 needed it; now `magpie-server` with no `--dir` starts on a default folder of its own, which is a new, empty store (ANU-95).
@@ -54,6 +54,15 @@ A store of 0.1.0 opens as it is: the same format (14), no step to run, the same 
 
 ### `magpie-server`
 
+- Faults that a check of this release found, and that are right now (`docs/FINDINGS.md` F171). The first three are also in 0.1.0:
+  - **The arguments and the result of a tool could lose a key.** A tool call with `{"id": "orchard", "value": "Mumbai"}` was stored as `Mumbai`: the `id` was gone, a search did not find it, and a diff of two runs with different customers saw no difference. Now every key is in the `input` and the `output`, also in nested objects and in tool calls inside a message. What the text of a message leaves out (its random `id`, `providerOptions`, `providerMetadata`) is named on the span in `magpie.left_out`. An import of LangSmith runs had the same fault (its mapping is `langsmith-2` now).
+  - **A start that was refused could delete old traces.** With `--retention`, a server whose port was in use dropped the old spans and then ended. Now the server takes its ports and reads its files first, and the retention starts last. (`magpie-server demo --retention`, which is new in this release, did the same on a store with your own data.)
+  - **`POST /v1/traces/stats` took a wrong query when the store was empty**: `200` with zeros, and `400` when there was data. Now always the same `400`.
+  - `{"userId": "ana", "filter": {"userId": null}}` on `POST /v1/sessions/find` gave the sessions of every user. A `null` is a missing field everywhere now, and two different values find nothing.
+  - The spans of a trace have `costUsd`, `inputCostUsd` and `outputCostUsd`, as the lists have and as the docs say.
+  - The error for a wrong time ends with an example that works.
+  - `GET /v1/traces` names the route to use and no fixed address; it sent you to port 4318 also when your server has another port.
+  - `--http-addr`, `--grpc-addr` and `--metrics-addr` with the same port are refused with the names of the two flags.
 - The first hour (ANU-142). What a person sees in the terminal is for a person:
   - The start message is a short list: the folder of the data, the viewer, where to send traces. API keys, retention, tenants, prices and masking have a row only when they are set.
   - A JSON answer ends with a newline, so the prompt does not stand behind the answer of curl.

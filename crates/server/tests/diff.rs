@@ -108,6 +108,30 @@ async fn two_runs_sent_over_otlp_are_lined_up_and_the_failed_tool_is_the_first_d
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// F171: two runs whose tool got another customer are two different runs, and a search finds the customer. The key
+/// `value` beside the `id` once made the mapping drop the `id`.
+#[tokio::test]
+async fn a_tool_that_got_another_customer_is_a_difference_and_is_found() {
+    let dir = temp("customer");
+    let (app, store) = serve(&dir);
+    for (trace, customer) in [(GOOD, "orchard"), (BAD, "zephyr")] {
+        let args = json!({"id": customer, "value": "Mumbai"}).to_string();
+        let body = run(trace, true).to_string().replace(&json!(json!({"order_id": "A-17"}).to_string()).to_string(), &json!(args).to_string());
+        assert!(body.contains(customer), "the arguments are in the request");
+        let (s, v) = post(&app, "/v1/traces", &[], &body).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    store.commit().unwrap();
+    let (s, d) = post(&app, "/v1/traces/diff", &[], &json!({"a": GOOD, "b": BAD}).to_string()).await;
+    assert_eq!((s, &d["firstDifference"]["row"], &d["counts"]["same"]), (StatusCode::OK, &json!(2), &json!(3)), "{d:#}");
+    assert!(d["firstDifference"]["differs"].as_array().unwrap().contains(&json!("input")), "{d:#}");
+    let (s, hits) = post(&app, "/v1/search", &[], &json!({"q": "zephyr"}).to_string()).await;
+    assert_eq!((s, hits["spans"].as_array().map(Vec::len), &hits["spans"][0]["traceId"]), (StatusCode::OK, Some(1), &json!(BAD)), "{hits:#}");
+    drop(app);
+    Arc::try_unwrap(store).ok().expect("one handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test]
 async fn a_missing_trace_is_a_404_and_a_wrong_body_a_400_that_quotes_nothing() {
     let dir = temp("errors");

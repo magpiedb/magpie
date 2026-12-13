@@ -137,6 +137,26 @@ fn files(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     out
 }
 
+/// The exit code and the stderr of a server that must refuse to start. One that starts all the same is stopped after
+/// 20 s (code None). Its output is in `file`: a pipe would wait for a server that never ends.
+fn ended(file: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let err = std::fs::File::create(file).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_magpie-server")).args(args).stdout(std::process::Stdio::null()).stderr(err).spawn().unwrap();
+    let t = Instant::now();
+    let code = loop {
+        match child.try_wait().unwrap() {
+            Some(st) => break st.code(),
+            None if t.elapsed() > Duration::from_secs(20) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    (code, std::fs::read_to_string(file).unwrap())
+}
+
 /// A settings file that is wrong, or is not there, stops the start with the reason, and before any store opens: no
 /// span of a tenant goes (the server's `--retention 2h` would drop two of the three at the first open).
 #[test]
@@ -147,26 +167,7 @@ fn a_bad_settings_file_stops_the_start() {
     let before = files(&root);
     let file = dir.path().join("settings.json");
     let (root_s, file_s) = (root.display().to_string(), file.display().to_string());
-    // A server that starts all the same is stopped after 20 s (code None), and its output is in a file: a pipe
-    // would wait for a server that never ends.
-    let err_file = dir.path().join("stderr.txt");
-    let run = |args: &[&str]| {
-        let err = std::fs::File::create(&err_file).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_magpie-server")).args(args).args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]).stdout(std::process::Stdio::null()).stderr(err).spawn().unwrap();
-        let t = Instant::now();
-        let code = loop {
-            match child.try_wait().unwrap() {
-                Some(st) => break st.code(),
-                None if t.elapsed() > Duration::from_secs(20) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                None => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
-        (code, std::fs::read_to_string(&err_file).unwrap())
-    };
+    let run = |args: &[&str]| ended(&dir.path().join("stderr.txt"), &[args, &["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]].concat());
     let tenants = ["--tenants-dir", &root_s, "--auth", "trusted-header", "--retention", "2h", "--tenant-settings", &file_s];
     for (text, reason) in [
         (None, "No such file"),
@@ -302,4 +303,45 @@ fn the_log_says_what_the_retention_dropped() {
             assert!(cutoff % HOUR == 0 && before - 24 * HOUR - cutoff < HOUR + 60_000 && cutoff <= before - 24 * HOUR, "{time}");
         }
     }
+}
+
+/// A start that is refused changes nothing (F171). The retention drops old spans as soon as a store is open for
+/// writing, so everything that can refuse the start comes before that: each port that is in use, two flags with the same
+/// port, and a login file that cannot be made. Not one byte of the store changes: not of one store, not of a tenant.
+#[test]
+fn a_refused_start_drops_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    old_tenant(dir.path(), "store");
+    let root = dir.path().join("tenants");
+    old_tenant(&root, "acme");
+    let before = (files(&dir.path().join("store")), files(&root));
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().to_string();
+    let (store, root_s) = (dir.path().join("store").display().to_string(), root.display().to_string());
+    let keys = dir.path().join("keys.jsonl");
+    assert!(Command::new(env!("CARGO_BIN_EXE_magpie-server")).args(["keygen", "--rights", "read,write", "--keys-file"]).arg(&keys).output().unwrap().status.success());
+    let keys = keys.display().to_string();
+    let logins = dir.path().join("no-such-folder").join("logins.json").display().to_string();
+    let free = "127.0.0.1:0";
+    // A port for two flags: refused before anything is bound, so the port that this test names can be in use.
+    let (one, tenants) = (["--dir", &store, "--retention", "1h"], ["--tenants-dir", &root_s, "--auth", "trusted-header", "--retention", "1h"]);
+    for (what, args, want) in [
+        ("the HTTP port", [&one[..], &["--http-addr", &busy, "--grpc-addr", free]].concat(), "cannot listen on"),
+        ("the gRPC port", [&one[..], &["--http-addr", free, "--grpc-addr", &busy]].concat(), "cannot listen on"),
+        ("the metrics port", [&one[..], &["--http-addr", free, "--grpc-addr", free, "--metrics-addr", &busy]].concat(), "(--metrics-addr)"),
+        ("the same port twice", [&one[..], &["--http-addr", &busy, "--grpc-addr", free, "--metrics-addr", &busy]].concat(), "--http-addr and --metrics-addr"),
+        ("the login file", [&one[..], &["--http-addr", free, "--grpc-addr", free, "--auth", "keys", "--keys-file", &keys, "--public-url", "https://traces.example.com", "--logins-file", &logins]].concat(), "--logins-file"),
+        ("the HTTP port, tenants", [&tenants[..], &["--http-addr", &busy, "--grpc-addr", free]].concat(), "cannot listen on"),
+        ("the metrics port, tenants", [&tenants[..], &["--http-addr", free, "--grpc-addr", free, "--metrics-addr", &busy]].concat(), "(--metrics-addr)"),
+    ] {
+        let (code, err) = ended(&dir.path().join("stderr.txt"), &args);
+        assert!(matches!(code, Some(1 | 2)) && err.contains(want), "{what}: {code:?} {err}");
+        assert!(!err.contains("dropped"), "{what}: {err}");
+        assert!(files(&dir.path().join("store")) == before.0 && files(&root) == before.1, "{what}: a file of a store changed: {err}");
+    }
+    // The same flags with free ports: the server starts, and the retention does its work.
+    drop(taken);
+    let s = Server::start(&one);
+    wait_on_disk(dir.path(), &["store"], &[1], "the retention after a good start");
+    assert!(s.stop().0);
 }

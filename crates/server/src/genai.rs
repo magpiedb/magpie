@@ -20,7 +20,7 @@
 //! And the names of the Langfuse SDK v5 (`langfuse.observation.*`, `langfuse.trace.tags`, `langfuse.environment`;
 //! ANU-98), so its spans keep their input, output, model, usage, cost, kind and level: the rules are at `langfuse`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use magpiedb::{Span, Status};
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
@@ -29,16 +29,23 @@ use opentelemetry_proto::tonic::resource::v1::Resource;
 use opentelemetry_proto::tonic::trace::v1::Span as OtelSpan;
 use serde_json::{json, Map, Value};
 
+use text::{As, Text};
+
+mod text;
+
 /// Bump when the same OTLP input would give a different Magpie span. 2: usage and cost. 3: the text of Claude Code,
 /// Pydantic AI agent runs, LlamaIndex events and Mastra's own spans; an empty text or object in a message makes no
 /// line, and `block_type`, `providerOptions` and `providerMetadata` of a message part are left out of its text.
 /// 4: the names of the Langfuse SDK (ANU-98); the own cost of a span, `magpie.cost`, and a cost attribute on a tool or
-/// retrieval span (ANU-101, `pricing.rs`).
+/// retrieval span (ANU-101, `pricing.rs`); the arguments and the result of a tool keep every key, nested values are
+/// indented, and `magpie.left_out` names what a message has and its text does not (F171, `text.rs`).
 pub const MAPPING_VERSION: u32 = 4;
+/// The attribute of a span that names the keys of its messages that had a value and are not in its input or output.
+const LEFT_OUT: &str = "magpie.left_out";
 /// The GenAI semantic-convention release this mapping follows.
 pub const SEMCONV: &str = "semantic-conventions-genai v0.1.0";
 
-type Attrs = Map<String, Value>;
+pub(crate) type Attrs = Map<String, Value>;
 
 const INPUT_TOKENS: &[&str] = &[
     "gen_ai.usage.input_tokens",
@@ -326,8 +333,10 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
     let model = take_str(&mut a, MODEL);
     let user_id = take_str(&mut a, USER).or_else(|| origin.user_id.clone());
     let session_id = take_str(&mut a, SESSION).or_else(|| origin.session_id.clone());
-    let input = input_text(&mut a, &events, &name);
-    let output = output_text(&mut a, &events, &name);
+    let tool = kind == "tool_call";
+    let (input, left_out) = input_text(&mut a, &events, &name, tool);
+    let (output, more) = output_text(&mut a, &events, &name, tool);
+    say_left_out(&mut a, left_out, more);
 
     let (code, message) = status.map_or((0, String::new()), |s| (s.code, s.message));
     let exception = events.iter().find_map(exception_text);
@@ -587,87 +596,138 @@ fn span_kind(a: &Attrs, name: &str, otel_kind: i32) -> String {
     .into()
 }
 
-fn input_text(a: &mut Attrs, events: &[Value], name: &str) -> String {
-    let msgs = take_any(a, MESSAGES).or_else(|| mastra(a, "input"));
+/// A text, and the keys of its messages that are not in it (`Text::end`): none for the text of an event, which stays on
+/// the span whole.
+type Read = (String, BTreeSet<&'static str>);
+
+/// How the value of an attribute of `INPUT` or `OUTPUT` is read, on a tool span or another.
+fn read_as(key: &str, tool: bool) -> As {
+    match key {
+        "ai.prompt.messages" => As::Messages,
+        "gen_ai.tool.call.arguments" | "gen_ai.tool.call.result" | "ai.toolCall.args" | "ai.toolCall.input" | "ai.toolCall.result" | "ai.toolCall.output" => As::Data,
+        "tool_input" | "final_result" | "ai.response.object" => As::Data,
+        _ if tool => As::Data,
+        _ => As::Any,
+    }
+}
+
+fn read(v: &Value, how: As) -> Read {
+    let mut t = Text::default();
+    t.add(v, how);
+    t.end()
+}
+
+/// The input and the output of a run that another tool exported: of a tool (data), or another run (messages or data).
+/// What is not in them goes into `attributes`.
+pub(crate) fn run_texts(input: &Value, output: &Value, tool: bool, attributes: &mut Attrs) -> (String, String) {
+    let how = if tool { As::Data } else { As::Any };
+    let ((input, left_out), (output, more)) = (read(input, how), read(output, how));
+    say_left_out(attributes, left_out, more);
+    (input, output)
+}
+
+fn say_left_out(a: &mut Attrs, input: BTreeSet<&'static str>, output: BTreeSet<&'static str>) {
+    if !(input.is_empty() && output.is_empty()) {
+        a.insert(LEFT_OUT.into(), input.union(&output).copied().collect());
+    }
+}
+
+fn input_text(a: &mut Attrs, events: &[Value], name: &str, tool: bool) -> Read {
+    let msgs = take_any(a, MESSAGES).map(|v| (v, As::Messages)).or_else(|| mastra(a, "input"));
     let system = take_any(a, &["gen_ai.system_instructions"]);
     if msgs.is_some() || system.is_some() {
         return with_system(system, msgs);
     }
-    if let Some(v) = take_any(a, INPUT).or_else(|| take_numbered(a, "gen_ai.prompt.")) {
-        return to_text(v);
+    if let Some((k, v)) = take_first(a, INPUT) {
+        return read(&v, read_as(k, tool));
     }
-    let mut out = String::new();
+    if let Some(v) = take_numbered(a, "gen_ai.prompt.") {
+        return read(&v, As::Messages);
+    }
+    let mut out = Text::default();
     for e in events {
         let at = &e["attributes"];
         match e["name"].as_str().unwrap_or_default() {
             "gen_ai.client.inference.operation.details" => {
-                return with_system(at.get("gen_ai.system_instructions").cloned(), at.get("gen_ai.input.messages").cloned())
+                let msgs = at.get("gen_ai.input.messages").cloned().map(|v| (v, As::Messages));
+                return (with_system(at.get("gen_ai.system_instructions").cloned(), msgs).0, BTreeSet::new());
             }
-            "gen_ai.content.prompt" => return to_text(at["gen_ai.prompt"].clone()),
+            "gen_ai.content.prompt" => return (read(&at["gen_ai.prompt"], As::Any).0, BTreeSet::new()),
             // semconv 1.27 to 1.36: one event per message
             n @ ("gen_ai.system.message" | "gen_ai.user.message" | "gen_ai.assistant.message" | "gen_ai.tool.message") => {
-                let role = &n["gen_ai.".len()..n.len() - ".message".len()];
-                out.push_str(&format!("{role}: {}\n", to_text(at.clone())));
+                out.add_message(at, Some(&n["gen_ai.".len()..n.len() - ".message".len()]));
             }
             n => {
-                if let Some(v) = event_text(n, at, false) {
-                    return to_text(v);
+                if let Some((v, how)) = event_text(n, at, false) {
+                    return (read(&v, how).0, BTreeSet::new());
                 }
             }
         }
     }
-    out.truncate(out.trim_end().len());
+    let out = out.end().0;
     if out.is_empty() {
         if let Some(v) = claude_code_context(a, name, false) {
-            return to_text(v);
+            return read(&v, As::Any);
         }
     }
-    out
+    (out, BTreeSet::new())
 }
 
-fn output_text(a: &mut Attrs, events: &[Value], name: &str) -> String {
+fn output_text(a: &mut Attrs, events: &[Value], name: &str, tool: bool) -> Read {
     let found = take_any(a, &["gen_ai.output.messages"])
-        .or_else(|| take_any(a, OUTPUT))
+        .map(|v| (v, As::Messages))
+        .or_else(|| take_first(a, OUTPUT).map(|(k, v)| (v, read_as(k, tool))))
         .or_else(|| mastra(a, "output"))
-        .or_else(|| take_numbered(a, "gen_ai.completion."));
-    if let Some(v) = found {
-        return to_text(v);
+        .or_else(|| Some((take_numbered(a, "gen_ai.completion.")?, As::Messages)));
+    if let Some((v, how)) = found {
+        return read(&v, how);
     }
     for e in events {
         let at = &e["attributes"];
-        match e["name"].as_str().unwrap_or_default() {
-            "gen_ai.client.inference.operation.details" => return to_text(at["gen_ai.output.messages"].clone()),
-            "gen_ai.content.completion" => return to_text(at["gen_ai.completion"].clone()),
-            "gen_ai.choice" => return to_text(at.clone()),
-            n => {
-                if let Some(v) = event_text(n, at, true) {
-                    return to_text(v);
-                }
+        let text = match e["name"].as_str().unwrap_or_default() {
+            "gen_ai.client.inference.operation.details" => read(&at["gen_ai.output.messages"], As::Messages).0,
+            "gen_ai.content.completion" => read(&at["gen_ai.completion"], As::Any).0,
+            "gen_ai.choice" => {
+                let mut t = Text::default();
+                t.add_message(at, None);
+                t.end().0
             }
-        }
+            n => match event_text(n, at, true) {
+                Some((v, how)) => read(&v, how).0,
+                None => continue,
+            },
+        };
+        return (text, BTreeSet::new());
     }
-    claude_code_context(a, name, true).map(to_text).unwrap_or_default()
+    claude_code_context(a, name, true).map(|v| read(&v, As::Data)).unwrap_or_default()
 }
 
 /// Mastra's exporter (`@mastra/otel-exporter`) keeps the input and output of its own span types (an agent run, a
 /// step, a processor, ...) in `mastra.<mastra.span.type>.input` and `.output`, as text or as JSON text. Its model
-/// call and tool spans have the GenAI names instead.
-fn mastra(a: &mut Attrs, part: &str) -> Option<Value> {
-    let key = format!("mastra.{}.{part}", a.get("mastra.span.type")?.as_str()?.to_ascii_lowercase());
-    take_any(a, &[key.as_str()])
+/// call and tool spans have the GenAI names instead. The spans of an agent and a model have messages, or an answer with
+/// no role (`{"text": "Hi", "files": []}`); a tool has data; a workflow step or a processor can have both.
+fn mastra(a: &mut Attrs, part: &str) -> Option<(Value, As)> {
+    let of = a.get("mastra.span.type")?.as_str()?.to_ascii_lowercase();
+    let how = match of.as_str() {
+        "agent_run" | "model_generation" | "model_step" | "model_chunk" => As::Messages,
+        "tool_call" | "mcp_tool_call" => As::Data,
+        _ => As::Any,
+    };
+    Some((take_any(a, &[format!("mastra.{of}.{part}").as_str()])?, how))
 }
 
 /// The text of an event of LlamaIndex's own OpenTelemetry package (`llama-index-observability-otel`): one span
 /// event per LlamaIndex event, named after its class, with its fields flattened with dots (`response.message.role`)
 /// and a field that is not a plain value as JSON text (`null` for none). Also Claude Code's `tool.output` event
 /// (the output of a tool). The input of a step (`output` false) or its output. The events stay on the span.
-fn event_text(event: &str, at: &Value, output: bool) -> Option<Value> {
+fn event_text(event: &str, at: &Value, output: bool) -> Option<(Value, As)> {
     let field = |keys: &[&str]| keys.iter().find_map(|k| at.get(*k).filter(|v| !matches!(v.as_str(), Some("" | "null")) && !v.is_null()).cloned());
+    let any = |v| (v, As::Any);
     match (event, output) {
-        ("LLMChatStartEvent", false) => field(&["messages"]),
-        ("LLMCompletionStartEvent", false) => field(&["prompt"]),
-        ("QueryStartEvent" | "SynthesizeStartEvent", false) => field(&["query", "query.query_str"]),
-        ("RetrievalStartEvent", false) => field(&["str_or_query_bundle", "str_or_query_bundle.query_str"]),
+        ("LLMChatStartEvent", false) => field(&["messages"]).map(|v| (v, As::Messages)),
+        ("LLMCompletionStartEvent", false) => field(&["prompt"]).map(any),
+        ("QueryStartEvent" | "SynthesizeStartEvent", false) => field(&["query", "query.query_str"]).map(any),
+        ("RetrievalStartEvent", false) => field(&["str_or_query_bundle", "str_or_query_bundle.query_str"]).map(any),
         // the answer's message, flattened: `response.message.role`, `response.message.blocks`, ...
         ("LLMChatEndEvent", true) => {
             let m: Attrs = at
@@ -676,13 +736,13 @@ fn event_text(event: &str, at: &Value, output: bool) -> Option<Value> {
                 .filter_map(|(k, v)| Some((k.strip_prefix("response.message.")?.to_owned(), v.clone())))
                 .filter(|(_, v)| !matches!(v.as_str(), Some("" | "null")))
                 .collect();
-            (!m.is_empty()).then_some(Value::Object(m))
+            (!m.is_empty()).then_some((Value::Object(m), As::Messages))
         }
-        ("LLMCompletionEndEvent", true) => field(&["response.text"]),
-        ("LLMPredictEndEvent", true) => field(&["output"]),
-        ("QueryEndEvent" | "SynthesizeEndEvent", true) => field(&["response.response"]),
+        ("LLMCompletionEndEvent", true) => field(&["response.text"]).map(any),
+        ("LLMPredictEndEvent", true) => field(&["output"]).map(any),
+        ("QueryEndEvent" | "SynthesizeEndEvent", true) => field(&["response.response"]).map(any),
         // Claude Code, with OTEL_LOG_TOOL_CONTENT: a Bash or MCP output, a file that was read or written, a diff
-        ("tool.output", true) => field(&["output", "content", "diff"]),
+        ("tool.output", true) => field(&["output", "content", "diff"]).map(|v| (v, As::Data)),
         _ => None,
     }
 }
@@ -694,9 +754,12 @@ fn claude_code_context(a: &mut Attrs, name: &str, output: bool) -> Option<Value>
     (name.starts_with("claude_code.") && (name == "claude_code.tool") == output).then(|| take_any(a, &["new_context"]))?
 }
 
-fn with_system(system: Option<Value>, msgs: Option<Value>) -> String {
-    let system = system.map(to_text).filter(|s| !s.is_empty()).map(|s| format!("system: {s}"));
-    [system, msgs.map(to_text)].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+fn with_system(system: Option<Value>, msgs: Option<(Value, As)>) -> Read {
+    let (system, mut left_out) = system.map(|v| read(&v, As::Content)).unwrap_or_default();
+    let (msgs, more) = msgs.map(|(v, how)| read(&v, how)).unwrap_or_default();
+    left_out.extend(more);
+    let system = Some(system).filter(|s| !s.is_empty()).map(|s| format!("system: {s}"));
+    ([system, Some(msgs).filter(|s| !s.is_empty())].into_iter().flatten().collect::<Vec<_>>().join("\n"), left_out)
 }
 
 /// `exception.type: exception.message` of an exception event.
@@ -707,70 +770,6 @@ fn exception_text(e: &Value) -> Option<String> {
         (Some(t), Some(m)) => Some(format!("{t}: {m}")),
         (Some(x), None) | (None, Some(x)) => Some(x.to_owned()),
         (None, None) => (e["name"] == "exception").then(|| "exception".to_owned()),
-    }
-}
-
-/// Keys of message structure, not content: left out of the text of a message or a message part.
-/// (`block_type`: LlamaIndex's `type`; `providerOptions`, `providerMetadata`: the AI SDK's settings of a provider.)
-const SKIP: &[&str] = &["type", "id", "index", "finish_reason", "gen_ai.system", "gen_ai.provider.name", "block_type", "providerOptions", "providerMetadata"];
-/// Keys whose value is the content itself: written without the key in front.
-const BODY: &[&str] = &["content", "parts", "text", "response", "result", "arguments", "value", "message", "messages", "prompt", "output", "input"];
-
-/// Readable text from a prompt, a response or tool arguments, for `Span.input` / `Span.output`. GenAI messages
-/// (`[{"role":"user","parts":[{"type":"text","content":"Hi"}]}]`, also as a JSON string) become `user: Hi`.
-///
-/// Not JSON on purpose: readable text with real line breaks. (The core finds words after JSON escapes too.)
-pub fn to_text(v: Value) -> String {
-    let mut out = String::new();
-    write_text(&v, &mut out);
-    out.truncate(out.trim_end().len());
-    out
-}
-
-fn write_text(v: &Value, out: &mut String) {
-    let line = |out: &mut String, s: &str| {
-        out.push_str(s);
-        out.push('\n');
-    };
-    match v {
-        Value::Null => {}
-        Value::String(s) if s.is_empty() => {}
-        Value::String(s) => match parse_json(s) {
-            Some(j) => write_text(&j, out),
-            None => line(out, s),
-        },
-        Value::Bool(_) | Value::Number(_) => line(out, &v.to_string()),
-        Value::Array(a) => a.iter().for_each(|x| write_text(x, out)),
-        Value::Object(m) => {
-            let start = out.len();
-            if let Some(role) = m.get("role").and_then(Value::as_str) {
-                out.push_str(role);
-                out.push_str(": ");
-            }
-            // A message or a message part. Other objects (tool arguments) keep every key.
-            let wrapper = m.contains_key("role") || BODY.iter().any(|k| m.contains_key(*k));
-            for (k, x) in m {
-                if k == "role" || (wrapper && SKIP.contains(&k.as_str())) {
-                    continue;
-                }
-                let scalar = !(x.is_array() || x.is_object() || x.is_null() || x.as_str().is_some_and(|s| parse_json(s).is_some()));
-                if scalar && !BODY.contains(&k.as_str()) {
-                    out.push_str(k);
-                    out.push_str(": ");
-                    write_text(x, out);
-                    // An empty value (`"new_string": ""`) writes nothing, but its key still ends its own line.
-                    if !out.ends_with('\n') {
-                        out.push('\n');
-                    }
-                    continue;
-                }
-                write_text(x, out);
-            }
-            // An object that wrote nothing (`"additional_kwargs": {}`) ends no line.
-            if out.len() > start && !out.ends_with('\n') {
-                out.push('\n');
-            }
-        }
     }
 }
 
@@ -857,16 +856,21 @@ fn take_dollars(a: &mut Attrs, keys: &[&str]) -> Option<f64> {
     take_number(a, keys, |c| (0.0..=1.8e10).contains(&c).then_some(c))
 }
 
-/// Removes and returns the first of `keys` that is set (not null, not ""). A `<REDACTED>` is left where it is.
+/// `take_first`, only the value.
 fn take_any(a: &mut Attrs, keys: &[&str]) -> Option<Value> {
-    keys.iter().find_map(|k| match a.remove(*k) {
-        Some(Value::Null) | None => None,
-        Some(Value::String(s)) if s.is_empty() => None,
-        Some(Value::String(s)) if s == REDACTED => {
+    take_first(a, keys).map(|(_, v)| v)
+}
+
+/// Removes and returns the first of `keys` that is set (not null, not ""). A `<REDACTED>` is left where it is.
+fn take_first<'k>(a: &mut Attrs, keys: &[&'k str]) -> Option<(&'k str, Value)> {
+    keys.iter().find_map(|k| match a.remove(*k)? {
+        Value::Null => None,
+        Value::String(s) if s.is_empty() => None,
+        Value::String(s) if s == REDACTED => {
             a.insert(k.to_string(), Value::String(s));
             None
         }
-        v => v,
+        v => Some((*k, v)),
     })
 }
 
@@ -903,6 +907,14 @@ mod tests {
     use super::*;
     use opentelemetry_proto::tonic::trace::v1::{span::Event, Status as OtelStatus};
 
+    fn to_text(v: Value) -> String {
+        read(&v, As::Any).0
+    }
+
+    fn data_text(v: Value) -> String {
+        read(&v, As::Data).0
+    }
+
     /// A JSON string of a client with a key that `serde_json` reads in its own way in this build (axum turns the
     /// feature `raw_value` on): the value is the value of the text.
     #[test]
@@ -920,7 +932,249 @@ mod tests {
         assert_eq!(to_text(args), "file_path: a.txt\nnew_string: \nold_string: foo");
         assert_eq!(to_text(json!({"cursor": "", "query": "refund"})), "cursor: \nquery: refund");
         // An empty text part (a body key) still writes no line of its own.
-        assert_eq!(to_text(json!([{"text": ""}, {"text": "hi"}])), "hi");
+        assert_eq!(to_text(json!([{"role": "user", "content": [{"text": ""}, {"text": "hi"}]}])), "user: hi");
+    }
+
+    /// The input and output of a tool call with these arguments and this result.
+    fn tool(args: Value, result: Value) -> (String, String) {
+        let s = map(span("execute_tool update", &[("gen_ai.tool.call.arguments", json!(args.to_string())), ("gen_ai.tool.call.result", json!(result.to_string()))]), &origin()).unwrap();
+        (s.input, s.output)
+    }
+
+    /// F171: the arguments and the result of a tool are data, never a message. An object with a key `value` was taken
+    /// for a message, so `id` went and two updates of different customers had the same input.
+    #[test]
+    fn a_tool_keeps_every_key_of_its_arguments_and_its_result() {
+        let args = json!({"id": "orchard", "value": "Mumbai"});
+        assert_eq!(tool(args.clone(), args.clone()), ("id: orchard\nvalue: Mumbai".into(), "id: orchard\nvalue: Mumbai".into()));
+        // The keys of a message, which the old list left out or wrote without their name.
+        let keys = "content parts text response result arguments value message messages prompt output input type id index finish_reason gen_ai.system gen_ai.provider.name block_type providerOptions providerMetadata role name tool_calls";
+        for key in keys.split(' ') {
+            let args = json!({(key): "Mumbai", "id": "orchard"});
+            let want = if key == "id" { "id: orchard".to_owned() } else { args.as_object().unwrap().iter().map(|(k, v)| format!("{k}: {}", v.as_str().unwrap())).collect::<Vec<_>>().join("\n") };
+            assert_eq!(tool(args.clone(), args), (want.clone(), want), "{key}");
+        }
+        // Nested objects and lists keep their keys and their order; nothing is dropped for being empty.
+        let args = json!({
+            "customer": {"id": "orchard", "address": {"city": "Mumbai", "zip": 400001}},
+            "edits": [{"old_string": "a\nb", "new_string": ""}, {"old_string": "c", "new_string": "d"}],
+            "dry_run": false, "note": null, "tags": ["vip", "eu"], "extra": {}, "steps": []
+        });
+        let want = "customer:\n  address:\n    city: Mumbai\n    zip: 400001\n  id: orchard\ndry_run: false\nedits:\n  - new_string: \n    old_string: a\nb\n  - new_string: d\n    old_string: c\nextra: {}\nnote: null\nsteps: []\ntags: [\"vip\",\"eu\"]";
+        assert_eq!(tool(args.clone(), args.clone()), (want.into(), want.into()));
+        // The same when the SDK sends the arguments as a map and not as JSON text, and in the other names of a tool.
+        for (name, attrs) in [
+            ("execute_tool x", vec![("gen_ai.tool.call.arguments", json!(r#"{"id":"orchard","value":"Mumbai"}"#)), ("gen_ai.tool.call.result", json!(r#"{"id":"orchard","value":"Mumbai"}"#))]),
+            ("ai.toolCall", vec![("ai.operationId", json!("ai.toolCall")), ("ai.toolCall.args", json!(r#"{"id":"orchard","value":"Mumbai"}"#)), ("ai.toolCall.result", json!(r#"{"id":"orchard","value":"Mumbai"}"#))]),
+            ("x", vec![("openinference.span.kind", json!("TOOL")), ("input.value", json!(r#"{"id":"orchard","value":"Mumbai"}"#)), ("output.value", json!(r#"{"id":"orchard","value":"Mumbai"}"#))]),
+            ("x", vec![("langfuse.observation.type", json!("tool")), ("langfuse.observation.input", json!(r#"{"id":"orchard","value":"Mumbai"}"#)), ("langfuse.observation.output", json!(r#"{"id":"orchard","value":"Mumbai"}"#))]),
+            ("claude_code.tool", vec![("gen_ai.operation.name", json!("execute_tool")), ("tool_input", json!(r#"{"id":"orchard","value":"Mumbai"}"#)), ("new_context", json!(r#"{"id":"orchard","value":"Mumbai"}"#))]),
+        ] {
+            let s = map(span(name, &attrs), &origin()).unwrap();
+            assert_eq!((s.input.as_str(), s.output.as_str()), ("id: orchard\nvalue: Mumbai", "id: orchard\nvalue: Mumbai"), "{attrs:?}");
+        }
+    }
+
+    /// What an MCP server gives a tool: a list of text parts. The text is the result; the rest of the answer stays.
+    #[test]
+    fn the_result_of_an_mcp_tool_reads_as_its_text() {
+        let text = json!([{"type": "text", "text": "72 degrees"}]);
+        assert_eq!(tool(json!({}), text.clone()), ("{}".into(), "72 degrees".into()));
+        assert_eq!(tool(json!({"text": "hi"}), json!({"content": text, "isError": false})), ("text: hi".into(), "content: 72 degrees\nisError: false".into()));
+        // One more key, and it is data.
+        assert_eq!(tool(json!([1, 2]), json!([{"type": "text", "text": "x", "id": "orchard"}])).1, "- id: orchard\n  text: x\n  type: text");
+    }
+
+    /// The same data inside messages: the arguments and the result of a tool call, and a content that is JSON.
+    #[test]
+    fn data_inside_a_message_keeps_its_keys() {
+        let data = json!({"id": "orchard", "value": "Mumbai"});
+        let text = |messages: Value| map(span("chat m", &[("gen_ai.input.messages", json!(messages.to_string()))]), &origin()).unwrap();
+        let s = text(json!([
+            {"role": "user", "parts": [{"type": "text", "content": "move them"}]},
+            {"role": "assistant", "parts": [{"type": "tool_call", "id": "call_1", "name": "update", "arguments": data}], "finish_reason": "tool_call"},
+            {"role": "tool", "parts": [{"type": "tool_call_response", "id": "call_1", "response": data}]},
+            {"role": "assistant", "parts": [{"type": "text", "content": data.to_string()}], "finish_reason": "length"},
+        ]));
+        assert_eq!(
+            s.input,
+            "user: move them\nassistant: id: orchard\nvalue: Mumbai\nname: update\ntool: id: orchard\nvalue: Mumbai\nassistant: id: orchard\nvalue: Mumbai\nfinish_reason: length"
+        );
+        // The random ids of the calls are not in the text. The span says so.
+        assert_eq!(attr(&s, "magpie.left_out"), Some(&json!(["id"])));
+        // OpenAI's chat format (Langfuse and OpenInference send it), Anthropic's and the AI SDK's.
+        let s = text(json!([
+            {"role": "assistant", "content": null, "refusal": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "update", "arguments": data.to_string()}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": data.to_string()},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "update", "input": data}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "done"}]}]},
+            {"role": "tool", "content": [{"type": "tool-result", "toolCallId": "c1", "toolName": "update", "output": {"type": "json", "value": data}}]},
+        ]));
+        assert_eq!(
+            s.input,
+            "assistant: id: orchard\nvalue: Mumbai\nname: update\ntool: id: orchard\nvalue: Mumbai\ntool_call_id: call_1\nassistant: id: orchard\nvalue: Mumbai\nname: update\nuser: done\ntool_use_id: toolu_1\ntool: id: orchard\nvalue: Mumbai\ntoolCallId: c1\ntoolName: update"
+        );
+    }
+
+    /// An attribute that can hold messages or data of any kind (`input.value`, `langfuse.observation.input`, ...): a
+    /// message is known by its whole shape, not by one key.
+    #[test]
+    fn data_with_the_keys_of_a_message_is_data() {
+        let text = |v: Value| map(span("step", &[("openinference.span.kind", json!("CHAIN")), ("input.value", json!(v.to_string()))]), &origin()).unwrap().input;
+        for (v, want) in [
+            (json!({"id": "orchard", "value": "Mumbai"}), "id: orchard\nvalue: Mumbai"),
+            (json!({"type": "refund", "index": 3, "output": {"id": "orchard"}}), "index: 3\noutput:\n  id: orchard\ntype: refund"),
+            (json!({"type": "text", "id": "orchard", "value": "Mumbai"}), "id: orchard\ntype: text\nvalue: Mumbai"),
+            (json!({"role": "admin", "name": "Ana"}), "name: Ana\nrole: admin"),
+            (json!({"finish_reason": "stop", "text": "Mumbai"}), "finish_reason: stop\ntext: Mumbai"),
+            (json!([{"id": 1, "text": "a"}, {"id": 2, "text": "b"}]), "- id: 1\n  text: a\n- id: 2\n  text: b"),
+            // Messages in an envelope (the state of a LangGraph run), and a raw answer of a model.
+            (json!({"messages": [{"role": "user", "content": "hi"}, {"type": "ai", "content": "hello", "id": "run-1"}], "thread_id": "t-9"}), "user: hi\nai: hello\nthread_id: t-9"),
+            (
+                json!({"id": "chatcmpl-1", "model": "m", "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}], "usage": {"total_tokens": 3}}),
+                "assistant: hi\nid: chatcmpl-1\nmodel: m\nusage:\n  total_tokens: 3",
+            ),
+            (json!({"input": [{"role": "user", "content": "a"}], "output": [{"role": "assistant", "content": "b"}]}), "input:\n  user: a\noutput:\n  assistant: b"),
+        ] {
+            assert_eq!(text(v.clone()), want, "{v}");
+        }
+    }
+
+    /// A part that is no plain text says what it is, and a part of a kind that we do not know keeps every key.
+    #[test]
+    fn a_part_of_a_message_says_its_kind() {
+        let text = |part: Value| to_text(json!([{"role": "assistant", "parts": [part, {"type": "text", "content": "end"}]}]));
+        for (part, want) in [
+            (json!({"type": "reasoning", "content": "think first"}), "assistant: reasoning: think first\nend"),
+            (json!({"type": "thinking", "thinking": "think first"}), "assistant: thinking: think first\nend"),
+            (json!({"type": "refusal", "content": "no"}), "assistant: refusal: no\nend"),
+            (json!({"type": "uri", "modality": "image", "uri": "https://a.example/b.png"}), "assistant: modality: image\nuri: https://a.example/b.png\nend"),
+            (json!({"type": "widget", "id": "w-1", "content": "hello"}), "assistant: content: hello\nid: w-1\ntype: widget\nend"),
+            (json!({"type": "tool-result", "toolName": "t", "output": {"type": "error-text", "value": "no such id"}}), "assistant: type: error-text\nno such id\ntoolName: t\nend"),
+        ] {
+            assert_eq!(text(part.clone()), want, "{part}");
+        }
+    }
+
+    /// Any JSON, as the arguments of a tool and in a chain: every key and every value is in the text. xorshift64*.
+    #[test]
+    fn no_key_of_data_is_lost() {
+        struct R(u64);
+        impl R {
+            fn below(&mut self, n: usize) -> usize {
+                self.0 ^= self.0 >> 12;
+                self.0 ^= self.0 << 25;
+                self.0 ^= self.0 >> 27;
+                (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) % n as u64) as usize
+            }
+        }
+        fn value(r: &mut R, n: &mut u32, depth: usize, keys: &[&str]) -> Value {
+            *n += 1;
+            match r.below(if depth > 5 { 5 } else { 9 }) {
+                0 => json!(*n),
+                1 => json!(r.below(2) == 0),
+                2 => Value::Null,
+                3 => json!(format!("w{n} text")),
+                4 => json!(format!("w{n}\nline {n}")),
+                5 => Value::Array((0..r.below(4)).map(|_| value(r, n, depth + 1, keys)).collect()),
+                6 => json!(value(r, n, depth + 1, keys).to_string()), // JSON in a text
+                _ => Value::Object((0..r.below(5)).map(|_| (keys[r.below(keys.len())].to_string(), value(r, n, depth + 1, keys))).collect()),
+            }
+        }
+        /// Every key and every value of `v`, in the order of the text.
+        fn all(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::Array(a) => a.iter().for_each(|x| all(x, out)),
+                Value::Object(m) => m.iter().for_each(|(k, x)| {
+                    out.push(k.clone());
+                    all(x, out);
+                }),
+                Value::String(s) => match parse_json(s) {
+                    Some(j) => all(&j, out),
+                    None => out.extend(s.split(['\n', ' ']).map(str::to_owned)),
+                },
+                x => out.push(x.to_string()),
+            }
+        }
+        // `role`, `content` and `text` are not among the keys of a chain: with them a part of the data can be a message.
+        let data: Vec<&str> = ["id", "value", "type", "index", "message", "output", "input", "finish_reason", "arguments", "result", "response", "city"].to_vec();
+        let tool_keys: Vec<&str> = data.iter().copied().chain(["role", "content", "text", "parts", "messages", "prompt", "block_type"]).collect();
+        let mut r = R(0x9E37_79B9_7F4A_7C15);
+        for round in 0..4_000 {
+            let (chain, mut n) = (round % 2 == 0, 0);
+            let v = Value::Object((0..1 + r.below(4)).map(|_| (if chain { data[r.below(data.len())] } else { tool_keys[r.below(tool_keys.len())] }.to_string(), value(&mut r, &mut n, 0, if chain { &data } else { &tool_keys }))).collect());
+            let text = if chain { to_text(v.clone()) } else { data_text(v.clone()) };
+            let (mut want, mut at) = (Vec::new(), 0);
+            all(&v, &mut want);
+            for w in &want {
+                match text[at..].find(w.as_str()) {
+                    Some(i) => at += i + w.len(),
+                    None => panic!("{w:?} is not in the text, in its order:\n{text}\nof {v}"),
+                }
+            }
+        }
+    }
+
+    /// JSON in a text in JSON, many times: the text is written as it is after some levels, so the threads of the server
+    /// (2 MiB of stack) are enough for what the body limit lets in.
+    #[test]
+    fn json_in_json_in_json_does_not_need_a_deep_stack() {
+        let mut json = "1".to_owned();
+        for level in 0..16 {
+            json = format!("{}{}{}", "[".repeat(120), if level == 0 { json } else { serde_json::to_string(&json).unwrap() }, "]".repeat(120));
+        }
+        for how in [As::Data, As::Any, As::Messages] {
+            let json = json!(json);
+            let (text, _) = std::thread::Builder::new().stack_size(2 << 20).spawn(move || read(&json, how)).unwrap().join().unwrap();
+            assert!(text.contains("[[["), "{}", &text[..200]);
+        }
+    }
+
+    /// The shapes of the messages that the SDKs send beside the conventions: LangChain, OpenAI's two APIs, Gemini.
+    #[test]
+    fn the_messages_of_the_sdks_read_well() {
+        let text = |v: Value| to_text(json!(v.to_string()));
+        for (v, want) in [
+            // LangChain: `message_to_dict`, a list of lists, a tool call and its result.
+            (json!({"messages": [[{"type": "system", "data": {"content": "Be brief.", "type": "system"}}, {"type": "human", "data": {"content": "hi", "additional_kwargs": {}, "type": "human"}}]]}), "system: Be brief.\nhuman: hi"),
+            (
+                json!({"messages": [{"type": "ai", "content": "", "tool_calls": [{"name": "update", "args": {"id": "orchard"}, "id": "c1", "type": "tool_call"}]}, {"type": "tool", "content": "{\"id\":\"orchard\"}", "name": "update", "tool_call_id": "c1", "status": "success"}]}),
+                "ai: id: orchard\nname: update\ntool: id: orchard\nname: update\nstatus: success\ntool_call_id: c1",
+            ),
+            // OpenAI: the Responses API, and a function call of the first API.
+            (
+                json!([{"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "look it up"}]}, {"type": "function_call", "call_id": "c1", "name": "update", "arguments": "{\"id\":\"orchard\"}"}, {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "done", "annotations": []}]}]),
+                "reasoning:\n  look it up\nid: orchard\ncall_id: c1\nname: update\nassistant: done\nstatus: completed",
+            ),
+            (json!([{"role": "assistant", "content": null, "function_call": {"name": "update", "arguments": "{\"id\":\"orchard\"}"}}]), "assistant: id: orchard\nname: update"),
+            // Gemini and Bedrock: parts with no type.
+            (json!([{"role": "user", "parts": [{"text": "hi"}]}, {"role": "model", "parts": [{"functionCall": {"name": "update", "args": {"id": "orchard"}}}]}]), "user: hi\nmodel: functionCall:\n  args:\n    id: orchard\n  name: update"),
+            (json!([{"role": "user", "content": [{"text": "hi"}, {"toolResult": {"toolUseId": "t1", "content": [{"json": {"id": "orchard"}}]}}]}]), "user: hi\ntoolResult:\n  content:\n    - json:\n        id: orchard\n  toolUseId: t1"),
+            // An answer that is JSON text (a structured output) is data, also with one key.
+            (json!([{"role": "assistant", "content": "{\"text\":\"hi\",\"id\":\"orchard\"}"}]), "assistant: id: orchard\ntext: hi"),
+            (json!([{"role": "assistant", "content": "{\"text\":\"hi\"}"}]), "assistant: text: hi"),
+        ] {
+            assert_eq!(text(v.clone()), want, "{v}");
+        }
+    }
+
+    /// The text of JSON is not much longer than the JSON: a small request must not become a large span (D261). The
+    /// indent of a deep value is what could do it.
+    #[test]
+    fn the_text_of_deep_data_stays_small() {
+        let deep = |inner: &str, n: usize| format!("{}{inner}{}", "[".repeat(n), "]".repeat(n));
+        let items = |one: &str, n: usize| vec![one; n].join(",");
+        for json in [
+            deep(&items("{}", 50_000), 60),
+            deep(&items("1", 50_000), 60),
+            deep(&items(r#""""#, 50_000), 60),
+            deep(&items(r#"{"a":1}"#, 50_000), 60),
+            deep(&format!("\"a\\nb\",{}", items(r#""""#, 50_000)), 60),
+            format!("{}1{}", r#"{"a":"#.repeat(100), "}".repeat(100)),
+        ] {
+            let text = data_text(json!(json));
+            assert!(text.len() <= 4 * json.len() + 1024, "{} bytes of text from {} of JSON: {}", text.len(), json.len(), &json[..80]);
+        }
     }
 
     fn kv(k: &str, v: Value) -> KeyValue {

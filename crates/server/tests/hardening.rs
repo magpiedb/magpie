@@ -565,6 +565,59 @@ fn a_port_taken_before_the_bind_does_not_stop_the_start() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The ports during a start (F171): the server takes them before it opens its store, so no other program can take one
+/// meanwhile, and no client can connect until the store is ready: a probe that only connects (the Helm chart) must not
+/// see a server that cannot answer yet. Linux refuses the connection; macOS does not answer it, so the client waits. The
+/// start of this test hangs at a bucket that never answers.
+#[test]
+fn a_port_is_taken_but_closed_until_the_store_is_ready() {
+    use std::io::ErrorKind;
+    let dir = tempfile::tempdir().unwrap();
+    let bucket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    bucket.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}", bucket.local_addr().unwrap());
+    // With no SO_REUSEADDR: this bind fails while any other socket has the address, also one that does not listen.
+    let bind = |port: u16| {
+        let s = tokio::net::TcpSocket::new_v4().unwrap();
+        s.bind(std::net::SocketAddr::from(([127, 0, 0, 1], port))).map(|()| s.local_addr().unwrap().port()).map_err(|e| e.kind())
+    };
+    // A port that another process takes before the server has it: once more (its stderr says it).
+    for round in 0.. {
+        let port = bind(0).unwrap();
+        let log = dir.path().join("stderr.txt");
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+            .args(["--dir", dir.path().join("store").to_str().unwrap(), "--s3", "s3://magpie-test/start", "--s3-endpoint", &endpoint])
+            .args(["--http-addr", &format!("127.0.0.1:{port}"), "--grpc-addr", "127.0.0.1:0"])
+            .envs([("AWS_ACCESS_KEY_ID", "test"), ("AWS_SECRET_ACCESS_KEY", "test"), ("AWS_REGION", "us-east-1")])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
+            .spawn()
+            .unwrap();
+        let t = std::time::Instant::now();
+        // The first request of the start to the bucket, or the end of the server.
+        let held = loop {
+            if let Ok((conn, _)) = bucket.accept() {
+                break Some(conn);
+            }
+            if child.try_wait().unwrap().is_some() || t.elapsed() > std::time::Duration::from_secs(60) {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let client = || std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_secs(3)).map(drop).map_err(|e| e.kind());
+        let seen = held.is_some().then(|| (bind(port), client()));
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Some((taken, client)) = seen {
+            assert_eq!(taken, Err(ErrorKind::AddrInUse), "the server starts and has not taken its port");
+            assert_eq!(client, Err(if cfg!(target_os = "macos") { ErrorKind::TimedOut } else { ErrorKind::ConnectionRefused }), "the port is open before the store is");
+            return;
+        }
+        let err = std::fs::read_to_string(&log).unwrap();
+        assert!(round < 5 && err.contains("cannot listen"), "{err}");
+    }
+}
+
 /// Sends `head` on a new connection and reads until the server closes it, for at most `wait`. Returns what came back
 /// and whether the server closed the connection in that time.
 fn send_and_wait(port: u16, head: &str, wait: std::time::Duration) -> (String, bool) {

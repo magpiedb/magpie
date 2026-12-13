@@ -172,12 +172,14 @@ fn readable<T: Serialize>(answer: T) -> Reply<Value> {
 
 /// `GET /v1/traces` (D405). `POST /v1/traces` is where OTLP exporters send spans; a list of traces is
 /// `POST /v1/traces/find`, with filters and pages. A GET that listed traces here would be a read on the path of a
-/// write (one right per path in `auth.rs`) and a second way to the same list: a 405 that says what to send.
+/// write (one right per path in `auth.rs`) and a second way to the same list: a 405 that says what to send. It names
+/// the route and no address: the server does not know the one that the client asked (a port of its own, a proxy, TLS),
+/// and an error never quotes the `Host` header (D262).
 pub(crate) async fn traces_get() -> Response {
     let mut resp = ApiError(
         StatusCode::METHOD_NOT_ALLOWED,
         format!(
-            "GET /v1/traces does not list traces: POST /v1/traces is where OTLP exporters send spans. List traces with POST /v1/traces/find, for example: curl -X POST http://127.0.0.1:4318/v1/traces/find -H 'content-type: application/json' -d '{EX_FIND}'. One trace: GET /v1/traces/<traceId>"
+            "GET /v1/traces does not list traces: POST /v1/traces is where OTLP exporters send spans. List traces with POST /v1/traces/find on the same address, with the header content-type: application/json and, for example, the body {EX_FIND}. One trace: GET /v1/traces/<traceId>"
         ),
     )
     .into_response();
