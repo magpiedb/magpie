@@ -27,9 +27,11 @@
 //!   `providerOptions` and `providerMetadata` (the settings and the signatures of a provider);
 //! - the name of a group of values around a message: of `"usage": {"input_tokens": 12}` the text has `input_tokens: 12`.
 //!   With the name, a search for `usage` or `cache` would find every answer;
+//! - the object that an SDK puts around what was said: the key of a `Call`, and the class (`id`) of a message of
+//!   LangChain. `{"generations": [[{"message": {"lc": 1, "kwargs": {"content": "Hi", "tool_calls": []}}}]]}` is `ai: Hi`;
 //! - the `type` of the text parts that an MCP server gives as the result of a tool.
 //!
-//! The names of the last three go into `left_out`, and the span says them in `magpie.left_out`.
+//! The names of the last four go into `left_out`, and the span says them in `magpie.left_out`.
 //!
 //! Size: the text is at most a few times the JSON, however deep that is, so a small request does not become a large span
 //! (D261). A value with more than `LEVELS` levels goes on as JSON on one line; when the indent is still too much,
@@ -52,6 +54,8 @@ pub enum As {
     Content,
     /// Messages or data: messages only when the value as a whole is messages.
     Any,
+    /// The input or the output of a call whose SDK puts an object around it; else as `Any`.
+    Call,
     /// The arguments of a tool, a text, or the JSON answer of a model.
     Data,
     /// The result of a tool: data, or the texts of an MCP server.
@@ -105,7 +109,7 @@ const ROLES: &[&str] = &["system", "developer", "user", "human", "assistant", "a
 /// LangChain names the role of a message in `type` (`{"type": "human", "content": "Hi"}`).
 const LANGCHAIN: &[&str] = &["human", "ai", "system", "tool", "function", "developer", "HumanMessageChunk", "AIMessageChunk"];
 /// Keys around messages: `{"messages": [..], "thread_id": "t"}`. Not written when their value is messages.
-const ENVELOPE: &[&str] = &["messages", "message", "input", "output", "prompt", "response", "choices", "candidates"];
+const ENVELOPE: &[&str] = &["messages", "message", "input", "output", "prompt", "response", "choices", "candidates", "generations"];
 /// An answer that ended as it should. Any other reason (`length`, `content_filter`, ...) is written.
 const USUAL_END: &[&str] = &["", "stop", "stop_sequence", "end_turn", "tool_call", "tool_calls", "tool-calls", "tool_use", "function_call"];
 
@@ -158,8 +162,19 @@ impl Part {
 }
 
 /// A list of parts, and nothing else.
-pub fn all_parts(v: &Value) -> bool {
+fn all_parts(v: &Value) -> bool {
     matches!(v, Value::Array(a) if !a.is_empty() && a.iter().all(|v| matches!(v, Value::Object(m) if Part::of(m, true).is_some())))
+}
+
+/// The parts that OpenLLMetry writes as the JSON text of the content of a user or an assistant, and nothing else. (It
+/// has the tool calls in attributes of their own.)
+pub fn content_parts(v: &Value) -> bool {
+    let part = |v: &Value| match v["type"].as_str() {
+        Some("text" | "input_text" | "output_text") => v["text"].is_string(),
+        Some("image" | "image_url" | "input_image" | "audio" | "input_audio" | "file" | "input_file") => true,
+        _ => false,
+    };
+    v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(part))
 }
 
 /// A text that is a JSON object or list is that object or list: SDKs send messages and arguments so.
@@ -188,9 +203,22 @@ fn plain(v: &Value) -> bool {
     !(v.is_array() || v.is_object())
 }
 
+/// An object as LangChain writes it, `{"lc": 1, "type": "constructor", "id": ["langchain", "schema", "messages",
+/// "HumanMessage"], "kwargs": {"content": "Hi"}}`: its class and its fields.
+fn constructor(m: &Object) -> Option<(&str, &Object)> {
+    let is = m.len() == 4 && m.get("lc")? == 1 && m.get("type")? == "constructor";
+    let (class, kwargs) = (m.get("id")?.as_array()?.last()?.as_str()?, m.get("kwargs")?.as_object()?);
+    is.then_some((class, kwargs))
+}
+
 /// The role of an object that is a message by its shape, and the object that holds its content. `known`: only a role
 /// of `ROLES`.
 fn message(m: &Object, known: bool) -> Option<(&str, &Object)> {
+    if let Some((class, kwargs)) = constructor(m) {
+        // In JavaScript only the class says the role.
+        let of = |class: &str| LANGCHAIN.iter().find(|role| class.strip_suffix("Message").is_some_and(|c| c.eq_ignore_ascii_case(role)));
+        return message(kwargs, known).or_else(|| Some((*of(class.trim_end_matches("Chunk")).filter(|_| kwargs.contains_key("content"))?, kwargs)));
+    }
     if let Some(role) = m.get("role").and_then(Value::as_str) {
         let is = !role.is_empty() && (!known || ROLES.contains(&role)) && SAID.iter().any(|k| m.contains_key(*k));
         return is.then_some((role, m));
@@ -216,14 +244,41 @@ fn within(m: &Object, k: &str) -> bool {
     m.get(k).and_then(Value::as_object).is_some_and(|m| message(m, true).is_some())
 }
 
-/// Messages, and nothing else? An answer of the Responses API has reasoning between them, and LangChain sends a list of
-/// lists.
+/// Messages, and nothing else? An answer of the Responses API has reasoning between them.
 fn all_messages(v: &Value) -> bool {
-    let list = |a: &[Value]| a.iter().any(is_message) && a.iter().all(|v| is_message(v) || matches!(v, Value::Object(m) if Part::of(m, false).is_some()));
+    one_or_lists(v, is_message, |v| is_message(v) || matches!(v, Value::Object(m) if Part::of(m, false).is_some()))
+}
+
+/// One value that `is`, or a list of `all` with one that `is`, or a list of such lists: LangChain sends those.
+fn one_or_lists(v: &Value, is: impl Fn(&Value) -> bool, all: impl Fn(&Value) -> bool) -> bool {
+    let list = |a: &[Value]| a.iter().any(&is) && a.iter().all(&all);
     match v {
         Value::Array(a) => list(a) || (!a.is_empty() && a.iter().all(|v| matches!(v, Value::Array(a) if list(a)))),
-        v => is_message(v),
+        v => is(v),
     }
+}
+
+/// Messages of LangChain, and nothing else: known by what only they have, so under any key of a chain.
+fn from_langchain(v: &Value) -> bool {
+    let is = |v: &Value| {
+        let found = v.as_object().and_then(|m| Some((m, message(m, true)?.1)));
+        found.is_some_and(|(m, body)| constructor(m).is_some() || (body.contains_key("additional_kwargs") && body.contains_key("response_metadata")))
+    };
+    one_or_lists(v, is, is)
+}
+
+/// What LangGraph takes as a message: `["user", "Hi"]`. Only in `messages`; somewhere else it is a list of two texts.
+fn pair(v: &Value) -> Option<(&str, &Value)> {
+    match v.as_array()?.as_slice() {
+        [Value::String(role), said @ (Value::String(_) | Value::Array(_))] if ROLES.contains(&role.as_str()) => Some((role, said)),
+        _ => None,
+    }
+}
+
+/// An answer of a model in `generations` of LangChain, `{"type": "ChatGeneration", "text": "Hi", "message": {..}}`. The
+/// one of a completion model has no message.
+fn is_generation(v: &Value) -> bool {
+    v.as_object().is_some_and(|m| m.get("text").is_some_and(Value::is_string) && (!m.contains_key("message") || within(m, "message")))
 }
 
 /// What an MCP server gives: the texts of `[{"type": "text", "text": "72 degrees"}]`, a list of parts that have nothing
@@ -234,6 +289,11 @@ fn mcp_texts(v: &Value) -> Option<Vec<&Value>> {
         m.get("text").filter(|t| t.is_string())
     };
     v.as_array().filter(|a| !a.is_empty())?.iter().map(text).collect()
+}
+
+/// The texts of the parts of a content, as LangChain makes one text of them.
+fn joined(content: &Value) -> Option<String> {
+    Some(content.as_array()?.iter().filter_map(|x| x.as_str().or(x["text"].as_str())).collect())
 }
 
 /// A list that is written on one line, as JSON: plain values, and texts that are short and have no escapes there.
@@ -281,6 +341,7 @@ impl Text {
             As::Messages => self.messages(&v, at),
             As::Content => self.content(&v, at),
             As::Any => self.any(&v, at),
+            As::Call => self.call(&v, at),
             As::Data => self.data(&v, at),
             As::Result => self.result(&v, at),
         }
@@ -342,6 +403,10 @@ impl Text {
 
     /// A text with its line breaks. Its further lines are indented under its key; an empty one stays empty.
     fn text(&mut self, s: &str, at: At) {
+        if at.depth == 0 {
+            self.out.push_str(s);
+            return self.out.push('\n');
+        }
         for (i, line) in s.split('\n').enumerate() {
             if i > 0 && !line.is_empty() {
                 self.indent(at);
@@ -398,31 +463,79 @@ impl Text {
 
     // Messages. They have no indent.
 
+    /// The input or the output of a call in the object that its SDK puts around it: LangSmith's `{"output": "Hi"}` of a
+    /// chain and `{"prompts": ["Hi"]}` of a completion model, and `{"prompt": "Hi", "system": ".."}` of the AI SDK.
+    fn call(&mut self, v: &Value, at: At) {
+        let around = |m: &Object, k: &str, x: &Value| match k {
+            "input" | "output" => m.len() == 1,
+            "prompts" => m.len() == 1 && matches!(x, Value::Array(a) if matches!(a[..], [Value::String(_)])),
+            "prompt" => x.is_string() && m.keys().all(|k| k == "prompt" || k == "system"),
+            _ => false,
+        };
+        let Some((m, (k, x))) = v.as_object().and_then(|m| Some((m, m.iter().find(|(k, x)| around(m, k, x))?))) else { return self.any(v, at) };
+        self.leave_out(k, x);
+        match x {
+            x if blank(x) => {}
+            Value::Array(a) if k == "prompts" => self.said(&a[0], false, at),
+            // What is in a text is data.
+            x if plain(x) => self.said(x, false, at),
+            x => self.any(x, at),
+        }
+        m.iter().filter(|(other, _)| *other != k).for_each(|(k, x)| self.entry(k, x, at));
+    }
+
     /// An attribute that can hold messages or data.
     fn any(&mut self, v: &Value, at: At) {
         if all_messages(v) {
             return self.messages(v, at);
         }
-        let Value::Object(m) = v else { return self.data(v, at) };
+        match v {
+            Value::Object(m) => self.envelope(m, at),
+            v => self.data(v, at),
+        }
+    }
+
+    /// An object that is no message: messages in an envelope, or data.
+    fn envelope(&mut self, m: &Object, at: At) {
+        if let Some((_, kwargs)) = constructor(m) {
+            self.leave_out("id", &m["id"]);
+            return self.envelope(kwargs, at);
+        }
+        // The prompt of a template of LangChain.
+        if let (2, Some(text @ Value::String(_)), Some("StringPromptValue")) = (m.len(), m.get("text"), m.get("type").and_then(Value::as_str)) {
+            self.leave_out("type", &m["type"]);
+            return self.said(text, false, at);
+        }
         // The answer of a model as its API gives it: OpenAI's two, and Gemini's. (Anthropic's is a message.)
         let response = m.get("object").is_some_and(|o| o == "response") && m.get("output").is_some_and(Value::is_array);
-        let said = |k: &str, x: &Value| (ENVELOPE.contains(&k) && all_messages(x)) || (response && k == "output");
-        let answer = response || ["choices", "candidates"].iter().any(|k| m.get(*k).is_some_and(all_messages));
+        let generations = m.get("generations").is_some_and(|x| one_or_lists(x, is_generation, is_generation));
+        let said = |k: &str, x: &Value| match k {
+            "output" if response => true,
+            "generations" if generations => true,
+            "messages" if one_or_lists(x, |v| pair(v).is_some(), |v| pair(v).is_some() || is_message(v)) => true,
+            k => (ENVELOPE.contains(&k) && all_messages(x)) || from_langchain(x),
+        };
+        let answer = response || generations || ["choices", "candidates"].iter().any(|k| m.get(*k).is_some_and(all_messages));
         match m.iter().filter(|(k, x)| said(k, x)).count() {
-            0 => self.data(v, at),
+            0 => m.iter().for_each(|(k, x)| self.entry(k, x, at)),
             n => {
                 for (k, x) in m {
                     match k.as_str() {
                         k if said(k, x) => {
                             // Two keys with messages (`input` and `output`) are both written: their text does not say
-                            // which is which.
-                            if n > 1 {
+                            // which is which. And a key of a chain (`history`) is.
+                            if n > 1 || !ENVELOPE.contains(&k) {
                                 self.out.push_str(k);
                                 self.out.push_str(":\n");
                             }
-                            self.messages(x, at);
+                            if generations && k == "generations" {
+                                self.generations(x, at);
+                            } else {
+                                self.messages(x, at);
+                            }
                         }
                         "id" if response => self.leave_out("id", x),
+                        "type" if generations && x == "LLMResult" => {}
                         k if answer => self.other(k, x, at),
                         k => self.entry(k, x, at),
                     }
@@ -431,8 +544,31 @@ impl Text {
         }
     }
 
+    /// The answers of a model as LangChain gives them. The text of one is the content of its message.
+    fn generations(&mut self, v: &Value, at: At) {
+        let Value::Object(m) = v else { return v.as_array().into_iter().flatten().for_each(|x| self.generations(x, at)) };
+        let content = m.get("message").and_then(Value::as_object).and_then(|m| message(m, true)?.1.get("content"));
+        let in_message = |x: &Value| content.is_some_and(|c| c == x || joined(c).as_deref() == x.as_str());
+        match m.get("message") {
+            Some(x) => self.messages(x, at),
+            None => self.said(&m["text"], false, at),
+        }
+        for (k, x) in m {
+            match k.as_str() {
+                "message" => {}
+                "type" if x.as_str().is_some_and(|t| matches!(t, "Generation" | "ChatGeneration" | "GenerationChunk" | "ChatGenerationChunk")) => {}
+                "text" if blank(x) || !m.contains_key("message") || in_message(x) => {}
+                _ => self.other(k, x, at),
+            }
+        }
+    }
+
     fn messages(&mut self, v: &Value, at: At) {
         match v {
+            Value::Array(_) if pair(v).is_some() => {
+                let (role, said) = pair(v).expect("a pair");
+                self.message(&Map::from_iter([("content".to_owned(), said.clone())]), Some(role), at);
+            }
             Value::Array(a) => {
                 for x in a.iter().filter(|x| !blank(x)) {
                     let (x, at) = open(x, at);
@@ -440,8 +576,11 @@ impl Text {
                 }
             }
             Value::Object(m) => {
-                if let Some((role, m)) = message(m, false) {
-                    self.message(m, Some(role), at);
+                if let Some((role, body)) = message(m, false) {
+                    if constructor(m).is_some() {
+                        self.leave_out("id", &m["id"]);
+                    }
+                    self.message(body, Some(role), at);
                 } else if let Some((part, kind)) = Part::of(m, true) {
                     self.part(m, part, kind, at);
                 } else if !m.contains_key("type") && SAID.iter().chain(&["message", "messages"]).any(|k| m.contains_key(*k)) {
@@ -461,7 +600,8 @@ impl Text {
         }
         let from = self.out.len();
         let mut end = None;
-        for (k, x) in m {
+        // What it says first.
+        for (k, x) in m.get_key_value("content").into_iter().chain(m.iter().filter(|(k, _)| *k != "content")) {
             match k.as_str() {
                 "role" if x.is_string() => {}
                 "type" if x.as_str().is_some_and(|t| t == "message" || Some(t) == role) => {}
@@ -596,6 +736,9 @@ impl Text {
                 self.leave_out("type", &m["type"]);
                 self.leave_out("providerOptions", m.get("providerOptions").unwrap_or(&Value::Null));
                 if kind.starts_with("error") {
+                    // `* error: ..`: the tool failed. No key of data is written so (`odd_key`).
+                    self.start(at);
+                    self.out.push_str("* ");
                     self.entry("error", &m["value"], at);
                 } else {
                     self.said(&m["value"], true, at);

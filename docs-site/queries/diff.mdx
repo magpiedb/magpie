@@ -145,6 +145,8 @@ A run is its spans as steps in tree order: a parent before its children, and sib
 | `duration`, `tokens`, `cost` | The larger is at least the ratio times the smaller, and larger by at least the floor (table below). Tokens are input plus output. Cost counts only when both steps have one. |
 
 <Warning>
+  Compare two runs that the same version of Magpie stored. Another version can write the same text in another way.
+
   A text in `sameExceptIds` is not a difference, but it can still hide the cause. The rule for ids and times also takes out a changed date (`"delivery": "2026-12-11"` and `"2027-03-01"`), a long number (`1000000000` and `9999999999`) and another hash of 16 characters or more. When you find no other cause, look at the pairs with `sameExceptIds`.
 </Warning>
 
