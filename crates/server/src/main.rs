@@ -118,6 +118,9 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
   [--read-only --cache-dir <directory>]  with --s3 and no --dir: answer queries from the bucket; refuse writes
   [--cache-mb 1024]              read-only: the most megabytes in --cache-dir; the block used longest ago goes
   [--cache-block-kb 256]         read-only: the bucket is read in blocks of this size
+  [--copy-dir <directory>]       read-only: also keep a full copy of the store in this folder. The server answers
+                                 from the bucket at once and fills the copy meanwhile; then every question runs
+                                 on the local disk. Needs room for the whole store, and more during a merge
   [--s3-refresh 5s]              read-only: how often the newest manifest is looked for. At most half of the
                                  writer's --s3-gc-grace: with more, the server does not start
    or: magpie-server demo [--dir <store directory>] [the flags of the server]
@@ -280,6 +283,8 @@ struct Args {
     writer: magpie_s3::WriterOptions,
     read_only: bool,
     cache_dir: Option<PathBuf>,
+    /// `--copy-dir`: a read-only server keeps a full copy here. None: no copy.
+    copy_dir: Option<PathBuf>,
     cache: magpie_s3::ReaderOptions,
     refresh: Duration,
     /// Serve the web viewer at `/` (`--no-ui`: no).
@@ -731,6 +736,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         writer: magpie_s3::WriterOptions::default(),
         read_only: false,
         cache_dir: None,
+        copy_dir: None,
         cache: magpie_s3::ReaderOptions::default(),
         refresh: Duration::from_secs(5),
         ui: true,
@@ -800,6 +806,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--s3-gc-interval" => a.writer.gc_interval = span(&value).map_err(|e| bad(&e))?,
             "--read-only" => a.read_only = value == "true",
             "--cache-dir" => a.cache_dir = Some(PathBuf::from(&value)),
+            "--copy-dir" => a.copy_dir = Some(PathBuf::from(&value)),
             "--cache-mb" => a.cache.cache_bytes = value.parse::<u64>().ok().filter(|m| *m > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 20,
             "--cache-block-kb" => a.cache.block_bytes = value.parse::<u64>().ok().filter(|k| *k > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 10,
             "--s3-refresh" => a.refresh = span(&value).map_err(|e| bad(&e))?,
@@ -817,6 +824,12 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     }
     if a.upgrade == magpiedb::Upgrade::Auto && a.read_only {
         return Err("--upgrade auto is for the writer: a read-only server changes no store. Upgrade the writer of the bucket, then start this server".into());
+    }
+    if a.copy_dir.is_some() && !a.read_only {
+        return Err("--copy-dir is for --s3 with --read-only: the --dir of a writer is a full copy already".into());
+    }
+    if a.copy_dir.is_some() && a.copy_dir == a.cache_dir {
+        return Err("--copy-dir and --cache-dir must be two folders".into());
     }
     match (&a.s3, a.read_only) {
         (None, true) => return Err("--read-only needs --s3 <s3://bucket/prefix>: a read-only server reads its store from a bucket".into()),
@@ -959,20 +972,23 @@ impl From<String> for NotOpen {
     }
 }
 
-type S3Args = (String, Option<String>, bool, magpie_s3::WriterOptions, magpie_s3::ReaderOptions);
+type S3Args = (String, Option<String>, bool, magpie_s3::WriterOptions, magpie_s3::ReaderOptions, Option<(PathBuf, magpie_s3::CopyOptions)>);
 
 /// Opens the one store of the server. With `--s3`: a writer first checks its folder against the bucket, downloads
 /// the store if the folder is empty and takes the store (`magpie_s3::prepare`); a read-only server opens the store
-/// in the bucket, with `dir` as its cache. Blocks on requests to the bucket.
+/// in the bucket, with `dir` as its cache, and starts to fill its full copy if it keeps one. Blocks on requests to the bucket.
 fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Result<(Store, S3), NotOpen> {
     let local = |opts| Store::open(dir, opts).map_err(|e| format!("cannot open store {}: {e}", dir.display()));
-    let Some((url, endpoint, read_only, writer, cache)) = s3 else { return Ok((local(opts)?, S3::No)) };
+    let Some((url, endpoint, read_only, writer, cache, copy)) = s3 else { return Ok((local(opts)?, S3::No)) };
     let bucket = magpie_s3::Bucket::open(&url, endpoint.as_deref()).map_err(|e| format!("--s3 {url}: {e}"))?;
     if read_only {
         // With the time between two refreshes, the reader holds the rule of the help text: at most half of the
         // writer's --s3-gc-grace (the manifest names it). A reader that breaks it does not start.
         let reader = magpie_s3::Reader::open(&bucket, dir, cache).map_err(|e| format!("cannot open the store in the bucket: {e}"))?;
         let store = reader.store().map_err(|e| format!("cannot open the store in {url}: {e}"))?;
+        if let Some((dir, opts)) = copy {
+            reader.keep_copy(&dir, opts).map_err(|e| format!("cannot keep a copy of {url}: {e}"))?;
+        }
         return Ok((store, S3::Reader(reader)));
     }
     // The decision of the start, asked again right before the claim (ANU-130): a start that sees another writer
@@ -988,6 +1004,16 @@ fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Resul
     })?;
     if let Some(n) = prepared.restored {
         downloaded(n);
+    }
+    if let Some(c) = &prepared.caught_up {
+        eprintln!(
+            "magpie-server: {} was behind {url} and held no write that the bucket does not have: it caught up to manifest {} ({} of {} files were downloaded, {})",
+            dir.display(),
+            c.manifest,
+            c.fetched_files,
+            c.fetched_files + c.kept_files,
+            size(c.fetched_bytes)
+        );
     }
     eprintln!("magpie-server: this server is the writer of {url} (writer epoch {})", prepared.writer_epoch());
     let (store, older, grace) = (local(opts)?, prepared.older, prepared.gc_grace());
@@ -1423,8 +1449,9 @@ async fn main() -> ExitCode {
     } else {
         let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
-        let writer = magpie_s3::WriterOptions { upgrade: a.upgrade, ..a.writer.clone() };
-        let s3 = a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, writer, cache));
+        let writer = magpie_s3::WriterOptions { upgrade: a.upgrade, min_free_bytes: a.min_free, ..a.writer.clone() };
+        let copy = a.copy_dir.clone().map(|dir| (dir, magpie_s3::CopyOptions { min_free_bytes: a.min_free, ..Default::default() }));
+        let s3 = a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, writer, cache, copy));
         let mut upgraded = false;
         let opened = loop {
             let (dir, opts, s3) = (a.dir.clone(), opts.clone(), s3.clone());
@@ -1667,6 +1694,7 @@ async fn main() -> ExitCode {
         });
     }
     // Read-only on a bucket: look for a newer manifest now and then. (A query that meets a deleted file also does.)
+    let copier = reader.as_ref().map(|(r, _)| r.clone()).filter(|_| a.copy_dir.is_some());
     let refresher = reader.take().map(|(r, store)| {
         let every = a.refresh;
         tokio::spawn(async move {
@@ -1710,7 +1738,7 @@ async fn main() -> ExitCode {
     // `GET /v1/version`, `GET /v1/mask` and the README. Who reads it: `AGENTS.md` of this crate, "Tests".
     let spans = |n: u64| count(n, "span");
     let mut rows = vec![("Data", match (&store, &a.s3) {
-        (Some(s), Some(url)) if a.read_only => format!("{url} ({}; read-only, cache in {})", spans(s.span_count()), a.dir.display()),
+        (Some(s), Some(url)) if a.read_only => format!("{url} ({}; read-only, cache in {}{})", spans(s.span_count()), a.dir.display(), a.copy_dir.as_ref().map_or(String::new(), |d| format!(", full copy in {}", d.display()))),
         (Some(s), Some(url)) => format!("{} ({}), uploaded to {url}", a.dir.display(), spans(s.span_count())),
         (Some(s), None) => format!("{} ({})", a.dir.display(), spans(s.span_count())),
         (None, _) if local.is_some() => format!("{} ({})", a.dir.display(), spans(local.as_ref().and_then(|l| l.spans()).unwrap_or(0))),
@@ -1830,6 +1858,10 @@ async fn main() -> ExitCode {
     if let Some(r) = refresher {
         r.abort();
         let _ = r.await; // it holds the store
+    }
+    if let Some(r) = copier {
+        // Not in the middle of a file: what it fetched stays for the next start.
+        let _ = tokio::task::spawn_blocking(move || r.stop_copy()).await;
     }
 
     let mut ok = true;

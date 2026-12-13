@@ -147,8 +147,18 @@ enum Storage {
     Local,
     /// On local disk, and uploaded to a bucket. Fenced: another writer took the store, so writes are refused.
     S3Writer(Arc<magpie_s3::Status>),
-    /// In a bucket, read-only, through a block cache.
+    /// In a bucket, read-only, through a block cache, or through a full copy on local disk (`--copy-dir`).
     S3Reader(Arc<magpie_s3::Reader>),
+}
+
+impl Storage {
+    /// The store that answers: `store`, or the full local copy of a reader while it can.
+    fn serving(&self, store: &Arc<Store>) -> Arc<Store> {
+        match self {
+            Storage::S3Reader(r) => r.serving(store),
+            _ => store.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -668,12 +678,13 @@ impl Server {
     /// Runs a query on the request's store (`blocking`). On a store in a bucket, a query that meets a file that the
     /// writer's cleanup deleted runs once more on the newest manifest (`magpie_s3::Reader::query`).
     async fn query<T: Send + 'static>(&self, tenant: Option<String>, f: impl Fn(&Store) -> Result<T, Error> + Send + 'static) -> Result<Result<T, Error>, Failure> {
-        let reader = match &self.storage {
-            Storage::S3Reader(r) => Some(r.clone()),
+        let bucket = match (&self.storage, &self.stores) {
+            (Storage::S3Reader(r), Stores::One(s)) => Some((r.clone(), s.clone())),
             _ => None,
         };
-        self.blocking(tenant, false, move |store| match &reader {
-            Some(r) => r.query(store, f),
+        // (The reader chooses between its full copy and the bucket by itself.)
+        self.blocking(tenant, false, move |store| match &bucket {
+            Some((r, s)) => r.query(s, f),
             None => f(store),
         })
         .await
@@ -693,10 +704,10 @@ impl Server {
     /// Runs `f` on the request's store, on a thread that may block (store calls wait for the disk and for the
     /// writer thread; a tenant's store may have to open). `create`: a write, which makes a new tenant's store.
     async fn blocking<T: Send + 'static>(&self, tenant: Option<String>, create: bool, f: impl FnOnce(&Store) -> T + Send + 'static) -> Result<T, Failure> {
-        let stores = self.stores.clone();
+        let (stores, storage) = (self.stores.clone(), self.storage.clone());
         let run = move || {
             let store = match (&stores, tenant) {
-                (Stores::One(s), None) => s.clone(),
+                (Stores::One(s), None) => storage.serving(s),
                 (Stores::Local(l), None) => l.get()?,
                 (Stores::One(_) | Stores::Local(_), Some(_)) => return Err(no_tenants()),
                 (Stores::Tenants(_), None) => return Err(tenant_required()),

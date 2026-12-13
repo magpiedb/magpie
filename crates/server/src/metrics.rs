@@ -28,7 +28,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 
-use crate::{api::ApiError, local, threads, Server, Stores, TENANT_HEADER};
+use crate::{api::ApiError, local, threads, Server, Storage, Stores, TENANT_HEADER};
 
 /// The content type of the text format 0.0.4, which every Prometheus reads.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
@@ -255,6 +255,8 @@ struct Facts {
     tenant_settings: Option<(usize, bool)>,
     /// (free, size) of the volume of the data folder.
     volume: Option<(u64, u64)>,
+    /// `--copy-dir`.
+    copy: Option<magpie_s3::CopyStatus>,
 }
 
 impl Facts {
@@ -265,7 +267,7 @@ impl Facts {
             _ => "cannot_write",
         };
         let store = match &srv.stores {
-            Stores::One(s) => Some(s.clone()),
+            Stores::One(s) => Some(srv.storage.serving(s)),
             Stores::Local(l) => l.get().ok(),
             Stores::Tenants(_) => None,
         };
@@ -278,7 +280,11 @@ impl Facts {
             Stores::Tenants(t) => t.settings().map(|s| (s.own(), s.good())),
             _ => None,
         };
-        Facts { health, store, tenants_open, tenant_settings, volume: SETUP.get().and_then(|s| volume(&s.dir)) }
+        let copy = match &srv.storage {
+            Storage::S3Reader(r) => r.copy(),
+            _ => None,
+        };
+        Facts { health, store, tenants_open, tenant_settings, copy, volume: SETUP.get().and_then(|s| volume(&s.dir)) }
     }
 }
 
@@ -386,6 +392,20 @@ pub(crate) async fn render(srv: &Server) -> String {
                 o.one("magpie_tenant_stores_open_limit", "gauge", "The most tenant stores open at once (--max-open-tenants).", max);
             }
         }
+    }
+
+    if let Some(c) = facts.as_ref().and_then(|f| f.copy.as_ref()) {
+        o.one("magpie_s3_copy_answers", "gauge", "--copy-dir: 1: questions run on the full copy on local disk. 0: on the bucket (the copy is not whole yet, or it cannot follow).", u8::from(c.answers));
+        o.one("magpie_s3_copy_bytes", "gauge", "Bytes of the files of the copy's manifest that are on local disk.", c.bytes);
+        o.one("magpie_s3_copy_target_bytes", "gauge", "Bytes of all files of the manifest that the copy goes to, or holds.", c.target_bytes);
+        if let Some(n) = c.manifest {
+            o.one("magpie_s3_copy_manifest", "gauge", "The number of the manifest that the copy holds whole.", n);
+        }
+        if let Some(ms) = c.age_ms {
+            o.one("magpie_s3_copy_age_seconds", "gauge", "Seconds since a look at the bucket last found that the copy holds the newest state. It stays under --s3-refresh while the copy follows.", ms as f64 / 1000.0);
+        }
+        o.one("magpie_s3_copy_fetched_bytes_total", "counter", "Bytes that the copy downloaded since the start.", c.fetched_bytes);
+        o.one("magpie_s3_copy_errors_total", "counter", "Tries to follow the bucket that failed, and questions that met an error in the copy (GET /v1/storage has the last one).", c.errors);
     }
 
     if let Some((own, good)) = facts.as_ref().and_then(|f| f.tenant_settings) {

@@ -8493,6 +8493,90 @@
               }
             },
             "additionalProperties": false
+          },
+          "copy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Only on a read-only server of a bucket: the full local copy of `--copy-dir`. `null`: no such flag. Not in 0.1.0, it comes with the next release.",
+            "required": [
+              "answers",
+              "manifest",
+              "ageMs",
+              "targetManifest",
+              "targetBytes",
+              "bytes",
+              "syncs",
+              "errors",
+              "fetchedFiles",
+              "fetchedBytes",
+              "lastError"
+            ],
+            "properties": {
+              "answers": {
+                "type": "boolean",
+                "description": "Questions run on the copy. `false`: on the bucket."
+              },
+              "manifest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "The manifest that the folder holds whole. `null`: none yet."
+              },
+              "ageMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "How long ago a look at the bucket found that the copy holds the newest state. `null`: never yet."
+              },
+              "targetManifest": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The manifest that the copy goes to, or holds."
+              },
+              "targetBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes of all files of that manifest."
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many of them are in the folder."
+              },
+              "syncs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Downloads that ended, since the start."
+              },
+              "errors": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tries that failed, and questions that met an error in the copy, since the start."
+              },
+              "fetchedFiles": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Files downloaded since the start."
+              },
+              "fetchedBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes downloaded since the start."
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why the last try failed. `null`: it worked."
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": true,
