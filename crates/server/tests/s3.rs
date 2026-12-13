@@ -1818,9 +1818,11 @@ fn a_refused_check_before_the_claim_keeps_the_download(env: &Env) -> Res<Value> 
     ensure!(fetch > 0 && fetch < m2.files.len() as u64, "the test needs old and new files: {fetch} of {} to fetch", m2.files.len());
     let b2 = env.bucket(p)?; // a count of its own
     let prepared = prepare(&b2, &d, quick()).map_err(s)?;
-    let gets = b2.wire().get.load(Relaxed);
-    // The newest manifest, the read-back of the start-up check (S08), and the files to fetch.
-    ensure!(gets == 2 + fetch, "the second start sent {gets} GETs; the newest manifest, the start-up check and {fetch} files are {}", 2 + fetch);
+    // The newest manifest, the read-back of the start-up check (S08), and the files to fetch. Each once, and once more
+    // for a try that failed: a busy MinIO resets a connection now and then. (The create that the check wants refused is
+    // one that failed too.)
+    let (gets, again) = (b2.wire().get.load(Relaxed), b2.wire().failed.load(Relaxed) - 1);
+    ensure!((2 + fetch..=2 + fetch + again).contains(&gets), "the second start sent {gets} GETs; the newest manifest, the start-up check and {fetch} files are {}, and {again} tries failed", 2 + fetch);
     ensure!(prepared.restored == Some(m2.n) && !d.join("s3-restoring").exists(), "the second start did not finish the download: {:?}", prepared.restored);
     let st = magpiedb::Store::open(&d, store_opts()).map_err(s)?;
     let up = prepared.attach(&st).map_err(s)?;
