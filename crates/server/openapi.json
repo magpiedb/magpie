@@ -8530,7 +8530,7 @@
               "object",
               "null"
             ],
-            "description": "Only on a read-only server of a bucket: the full local copy of `--copy-dir`. `null`: no such flag. Not in 0.1.0, it comes with the next release.",
+            "description": "Only on a read-only server of a bucket: the full local copy of `--copy-dir`. `null`: no such flag.",
             "required": [
               "answers",
               "manifest",
