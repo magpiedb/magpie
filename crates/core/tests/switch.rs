@@ -6,6 +6,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use magpiedb::{internals, testing, Durability, Filter, Options, Sort, Span, Store, TraceQuery};
 
@@ -13,6 +15,12 @@ mod folder;
 use folder::copy_dir;
 
 const TRACES: usize = 40;
+
+/// Held by a test that sets one of the waits of `testing`: they are of the whole process.
+fn waits() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("magpie-switch-{name}-{}", std::process::id()));
@@ -66,16 +74,21 @@ fn two_states(name: &str) -> (PathBuf, [Vec<(String, Vec<u8>)>; 2]) {
     (base, states)
 }
 
-/// Puts `state` into the store folder `d`, as `magpie_s3::sync` does, with a pause between two files.
-fn switch(d: &Path, state: &[(String, Vec<u8>)], pause: std::time::Duration) {
+/// Puts `state` into the store folder `d`, as `magpie_s3::sync` does, with a pause before each file.
+fn switch(d: &Path, state: &[(String, Vec<u8>)], pause: Duration) {
+    switch_with(d, state, |_| pause);
+}
+
+/// The same, with the pause that `before` says before each file.
+fn switch_with(d: &Path, state: &[(String, Vec<u8>)], mut before: impl FnMut(&str) -> Duration) {
     let _lock = internals::writer_lock(d).unwrap();
     let live = testing::live(d);
     internals::begin_switch(d).unwrap();
     for (name, bytes) in state {
+        std::thread::sleep(before(name));
         let tmp = live.join(format!("{name}.new"));
         std::fs::write(&tmp, bytes).unwrap();
         std::fs::rename(&tmp, live.join(name)).unwrap();
-        std::thread::sleep(pause);
     }
     internals::end_switch(d).unwrap();
 }
@@ -101,6 +114,7 @@ fn without(gone: &str) -> BTreeSet<String> {
 /// file maps that Tantivy keeps by name, the reader joined the old delete file with the new traces index.)
 #[test]
 fn a_reader_takes_the_new_state_whole() {
+    let _waits = waits();
     let (d, states) = two_states("whole");
     switch(&d, &states[0], Default::default());
     let st = Store::open(&d, Options { read_only: true, ..opts() }).unwrap();
@@ -143,6 +157,7 @@ fn a_reader_takes_the_new_state_whole() {
 /// and the files, so many of them meet a whole switch there.
 #[test]
 fn no_reader_mixes_two_states() {
+    let _waits = waits();
     let (d, states) = two_states("mix");
     switch(&d, &states[0], Default::default());
     let st = Store::open(&d, Options { read_only: true, ..opts() }).unwrap();
@@ -151,9 +166,9 @@ fn no_reader_mixes_two_states() {
     std::thread::scope(|scope| {
         scope.spawn(|| {
             for i in 1..=60 {
-                switch(&d, &states[i % 2], std::time::Duration::from_micros(200 * (i as u64 % 7)));
+                switch(&d, &states[i % 2], Duration::from_micros(200 * (i as u64 % 7)));
                 // A state that stays for a moment: a reader can open it.
-                std::thread::sleep(std::time::Duration::from_millis(20 + 5 * (i as u64 % 11)));
+                std::thread::sleep(Duration::from_millis(20 + 5 * (i as u64 % 11)));
             }
             done.store(true, Relaxed);
         });
@@ -180,6 +195,46 @@ fn no_reader_mixes_two_states() {
 
 fn diff(shown: &BTreeSet<String>) -> Vec<String> {
     (0..TRACES).map(|i| format!("t{i}")).filter(|t| !shown.contains(t)).collect()
+}
+
+/// A switch starts after a reader looked at both `meta.json`, and it stands between the two indexes when the reader opens
+/// the files: the reader must look again. For a new open, and for the refresh of an open store. (The test above meets
+/// that moment by chance, and not every time.)
+#[test]
+fn a_switch_in_the_middle_of_an_open_is_seen() {
+    let _waits = waits();
+    let (d, states) = two_states("middle");
+    let mut now = 1;
+    let mut other = |in_the_middle: u64| {
+        now = 1 - now;
+        let mut pause = Duration::from_millis(in_the_middle);
+        // The files of the traces index come first.
+        switch_with(&d, &states[now], |name| if name.starts_with("traces/") { Duration::ZERO } else { std::mem::take(&mut pause) });
+        without(["t1", "t2"][now])
+    };
+    other(0);
+    let st = Store::open(&d, Options { read_only: true, ..opts() }).unwrap();
+    testing::FOLLOW_PAUSE_MS.store(400, Relaxed);
+    let mut met = 0;
+    for round in 0..6 {
+        std::thread::scope(|scope| {
+            let reader = if round < 3 {
+                scope.spawn(|| Store::open(&d, Options { read_only: true, ..opts() }).map(|st| shown(&st)))
+            } else {
+                other(0); // a refresh with no news opens nothing
+                scope.spawn(|| st.refresh().map(|()| shown(&st)))
+            };
+            std::thread::sleep(Duration::from_millis(100));
+            let last = other(700);
+            let [spans, traces] = reader.join().unwrap().unwrap();
+            assert!(spans == traces && (spans == without("t1") || spans == without("t2")), "round {round}: the spans lack {:?}, the traces {:?}", diff(&spans), diff(&traces));
+            met += usize::from(spans == last);
+        });
+    }
+    assert!(met >= 2, "only {met} readers of 6 ended after the switch: the test looked at too little");
+    testing::FOLLOW_PAUSE_MS.store(0, Relaxed);
+    drop(st);
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 /// The parts that say if a store may be replaced: a write after a number, in a commit or only in the log.
