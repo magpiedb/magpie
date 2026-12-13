@@ -63,6 +63,7 @@ BUGS = [
     ("gate S", "the two parts of a manifest may have two formats", [(S3L, "        if spans != traces {", "        if spans != traces && false {")], ["s3_unit"]),
     ("gate S", "the log does not say when the new files are in the bucket", [(MAIN, "    if let Some(from) = older {", "    if let Some(from) = older.filter(|_| false) {")], ["s3"]),
     ("gate S", "the server upgrades the store in its folder with no flag", [(MAIN, "                Err(NotOpen::Older(e)) if a.upgrade == magpiedb::Upgrade::Never || upgraded =>", "                Err(NotOpen::Older(e)) if upgraded =>")], ["s3", "server"]),
+    ("gate M", "the build store asks for the room of accepted writes (3 times the text that waits for its commit)", [(STORE, "            Some(f) if f.build => f.space.room(0, 0),\n", "")], ["core"]),
 ]
 
 
