@@ -10322,3 +10322,20 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 **Tests.** Nine in `crates/server/tests/s3.rs`, two in `crates/s3/src/wire.rs`. Six of the nine fail on the old code (`before.txt`); the other three hold what must not change. Ten planted bugs, each caught by at least one test (`planted.txt`, `plant.py`): three were not caught at first, so the bug or the test was made sharper. Twenty rounds of the nine tests: all pass (`rounds-20.txt`).
 
 **Limits.** MinIO and a proxy on one machine: no real DNS change and no real dead machine of S3. The `409` was made by the proxy; MinIO does not send one by itself here.
+
+---
+
+## F-P-2. A program that embeds the server can run more writes at once (ANU-144)
+
+**Status: TESTED, 2026-12-13.** One run on a shared Linux machine; the time is the wait of the sink, so it is no benchmark. Files: `results/anu144-ingest-places/`. Decisions: D-P-6, D-P-7.
+
+64 clients send 192 writes to a server whose log sink takes 200 ms per call (`crates/server/tests/ingest_places.rs`):
+
+| places (`with_ingest_places`) | seconds | most records in one call of the sink |
+|---|---|---|
+| 16, as before | 4.8 | at most 16 |
+| 64 | 1.2 | 63 |
+
+The sink is called once for all writes that wait at that moment. So with a slow sink the number of places is the number of writes per call, and the CPU had nothing to do with it. With no slow sink more places only take more memory: the default stays 16 and 64.
+
+The other tests: the text of the `429` and the four gauges say the numbers in use; the memory limit of the decodes holds in both orders of the two calls; 32 places on a runtime with 2 threads for blocking work lock nothing up. Three planted bugs, all caught. Twenty rounds: all pass.

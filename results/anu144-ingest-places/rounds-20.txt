@@ -1,0 +1,6 @@
+# 20 runs of each test; the count of each line
+     20 test more_places_share_a_call_of_a_slow_sink ... ok
+     20 test more_places_than_threads_lock_nothing_up ... ok
+     20 test no_place_to_run_is_refused - should panic ... ok
+     20 test the_busy_answer_and_the_gauges_say_the_numbers_in_use ... ok
+     20 test the_places_and_the_memory_of_the_decodes_keep_each_other ... ok

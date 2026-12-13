@@ -28,7 +28,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 
-use crate::{api::ApiError, local, threads, Server, Stores, INGEST_QUEUE, INGEST_SLOTS, TENANT_HEADER};
+use crate::{api::ApiError, local, threads, Server, Stores, TENANT_HEADER};
 
 /// The content type of the text format 0.0.4, which every Prometheus reads.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
@@ -404,12 +404,12 @@ pub(crate) async fn render(srv: &Server) -> String {
     }
 
     let a = &srv.admission;
-    let running = INGEST_SLOTS.saturating_sub(a.slots.available_permits());
-    let admitted = (INGEST_SLOTS + INGEST_QUEUE).saturating_sub(a.places.available_permits());
+    let running = a.running.saturating_sub(a.slots.available_permits());
+    let admitted = (a.running + a.waiting).saturating_sub(a.places.available_permits());
     o.one("magpie_ingest_writes_running", "gauge", "Writes (OTLP exports, scores) that read, decode and write now.", running);
-    o.one("magpie_ingest_writes_running_limit", "gauge", "The most writes that run at once.", INGEST_SLOTS);
+    o.one("magpie_ingest_writes_running_limit", "gauge", "The most writes that run at once.", a.running);
     o.one("magpie_ingest_writes_waiting", "gauge", "Writes that wait for a place to run. When the waiting places are full, a write gets 429 BUSY.", admitted.saturating_sub(running));
-    o.one("magpie_ingest_writes_waiting_limit", "gauge", "The most writes that wait.", INGEST_QUEUE);
+    o.one("magpie_ingest_writes_waiting_limit", "gauge", "The most writes that wait.", a.waiting);
     let kib = u64::from(a.memory_kib);
     o.one("magpie_ingest_memory_bytes", "gauge", "Memory that the decodes of the writes in flight hold now (--ingest-memory-mb).", kib.saturating_sub(a.memory.available_permits() as u64) * 1024);
     o.one("magpie_ingest_memory_limit_bytes", "gauge", "The memory that the decodes of the writes in flight may hold at once (--ingest-memory-mb).", kib * 1024);

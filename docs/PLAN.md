@@ -934,3 +934,10 @@ One answer of S3 that never came stopped a start, an upload or a query for 30 s:
 | D-P-5 | BUILT. The tries do not multiply. `object_store` stops after an answer that Magpie calls final (an error kind that it never tries again), so a request has five waits, not five times ten. A `503` is an answer: it gets the 11 tries of `object_store` as before, and none of ours. |
 
 Open items: not run on Amazon S3. A service that needs more than 2 s for every request works, and each of its requests costs 2 s more than before (F-P-1). A first try that lands after the last wait (one minute) of a start that gave up is a claim nobody holds, as before: the folder's note knows its id, so the next start on that folder goes on.
+
+## Write places for a program that embeds the server (ANU-144, 2026-12-13)
+
+| id | decision |
+|---|---|
+| D-P-6 | BUILT. `Server::with_ingest_places(running, waiting)`, left out: 16 and 64 (D263). Only for a Rust program that runs the server inside itself: what makes more places useful is a write that waits for something slow, and only such a program has that (a log sink). So no flag of `magpie-server`. The `429` and the four gauges of `/metrics` say the numbers in use. The memory of the decodes stays a limit of its own, in any order of the two calls. `running` 0 panics. Proof: `crates/server/tests/ingest_places.rs`. |
+| D-P-7 | BUILT, as a text and a test, not as a check: more running writes than the runtime has threads for blocking work (tokio: 512) lock nothing up, they take turns, and a query waits behind them. No running write waits for a second thread, so a smaller pool only makes it slower (`more_places_than_threads_lock_nothing_up`: 32 places, 2 threads). tokio has no stable way to ask a runtime for that limit, so the server cannot check it. |
