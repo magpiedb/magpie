@@ -58,6 +58,23 @@ impl CompactDoc {
         CompactDoc::with_capacity(1024)
     }
 
+    /// A change of Magpie: a new, empty document with room for this many bytes of serialized data
+    /// and for this many values. A caller that knows both makes a document that never grows.
+    pub fn with_room(bytes: usize, values: usize) -> CompactDoc {
+        CompactDoc {
+            node_data: Vec::with_capacity(bytes),
+            field_values: Vec::with_capacity(values),
+        }
+    }
+
+    /// A change of Magpie: the memory of the document, the room of its buffers that it does not use
+    /// too. No value is read for it.
+    pub fn held_bytes(&self) -> usize {
+        std::mem::size_of::<CompactDoc>()
+            + self.node_data.capacity()
+            + self.field_values.capacity() * std::mem::size_of::<FieldValueAddr>()
+    }
+
     /// Skrinks the capacity of the document to fit the data
     pub fn shrink_to_fit(&mut self) {
         self.node_data.shrink_to_fit();
@@ -268,7 +285,11 @@ impl CompactDoc {
                 write_into(&mut self.node_data, date.into_timestamp_nanos())
             }
             ReferenceValueLeaf::IpAddr(num) => write_into(&mut self.node_data, num.to_u128()),
-            ReferenceValueLeaf::PreTokStr(pre_tok) => write_into(&mut self.node_data, *pre_tok),
+            ReferenceValueLeaf::PreTokStr(pre_tok) => {
+                let pos = self.node_data.len() as u32;
+                pre_tok.write_packed(&mut self.node_data);
+                pos
+            }
         };
         ValueAddr { type_id, val_addr }
     }
@@ -479,9 +500,7 @@ impl<'a> CompactDocValue<'a> {
                 .read_from::<u128>(addr)
                 .map(|num| ReferenceValueLeaf::IpAddr(Ipv6Addr::from_u128(num)))
                 .map(Into::into),
-            ValueType::PreTokStr => self
-                .container
-                .read_from::<PreTokenizedString>(addr)
+            ValueType::PreTokStr => PreTokenizedString::read_packed(self.container.get_slice(addr))
                 .map(Into::into)
                 .map(ReferenceValueLeaf::PreTokStr)
                 .map(Into::into),
@@ -758,6 +777,48 @@ mod tests {
         let schema = schema_builder.build();
         let _val = doc.get_first(text_field).unwrap();
         let _json = doc.to_named_doc(&schema);
+    }
+
+    /// A change of Magpie: a document made with room enough never grows, and it says what it holds. Tokens come back as
+    /// they went in, also after other values.
+    #[test]
+    fn test_doc_with_room_and_tokens() {
+        use crate::tokenizer::{PreTokenizedString, Token};
+        let tokens: Vec<Token> = (0..40)
+            .map(|i| Token {
+                offset_from: 0,
+                offset_to: i * 1000,
+                position: i * 32,
+                text: ["a", "wörd", ""][i % 3].repeat(i),
+                position_length: 1,
+            })
+            .collect();
+        let tokens = PreTokenizedString {
+            text: "a text".to_string(),
+            tokens,
+        };
+        let field = Field::from_field_id;
+        let fill = |doc: &mut TantivyDocument| {
+            doc.add_text(field(0), "x".repeat(5000));
+            doc.add_pre_tokenized_text(field(1), tokens.clone());
+            doc.add_u64(field(2), 7);
+            doc.add_pre_tokenized_text(field(1), tokens.clone());
+        };
+        let mut doc = TantivyDocument::with_room(5002 + 2 * tokens.packed_bytes() + 8, 4);
+        let held = doc.held_bytes();
+        assert!(held >= 5002 + 2 * tokens.packed_bytes() + 8);
+        fill(&mut doc);
+        assert_eq!(doc.held_bytes(), held, "it grew");
+        doc.add_u64(field(2), 8);
+        assert!(doc.held_bytes() > held, "a value more than it has room for");
+
+        let mut grown = TantivyDocument::new();
+        fill(&mut grown);
+        grown.add_u64(field(2), 8);
+        assert_eq!(doc, grown);
+        let got: Vec<_> = doc.get_all(field(1)).map(|v| *v.as_value().into_pre_tokenized_text().unwrap()).collect();
+        assert_eq!(got, [tokens.clone(), tokens]);
+        assert_eq!(doc.get_all(field(2)).filter_map(|v| v.as_u64()).collect::<Vec<_>>(), [7, 8]);
     }
 
     #[test]
