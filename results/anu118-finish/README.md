@@ -19,6 +19,7 @@ The findings: F-U-1 (the 12 points of the last review, the crash run), F-U-2 (a 
 | `s3-kills.json` | 300 kills of a writer that upgrades a store in a bucket (MinIO) | `crates/server/tests/s3/upgrade.rs` |
 | `plant.py` | the 33 planted bugs; the result is `../planted-bugs-anu118-finish.jsonl` | itself |
 | `planted-bugs-of-the-gates-before.jsonl` | the bugs of the gates C, R, L and N planted again in the code of this branch | `../anu118/plant.py` |
+| `s3-planted-again.jsonl` | the 15 older planted bugs of the S3 code, in this branch | `crates/server/tests/s3-planted.sh` |
 | `machine.txt`, `cleanup-proof.txt` | the machine, and that nothing of it is left | `bench/ec2/fair.sh` |
 
 The crash run of two builds: `../stress-upgrade-crash-anu118-finish-two-builds-{os,disk,pieces-os}.json`.

@@ -966,6 +966,41 @@ fn no_room_refuses_before_a_byte() -> Result<()> {
     Ok(())
 }
 
+/// The room that an upgrade asks for at its start is enough for all of it, also for texts that take 20 times less on the disk
+/// than in memory. (The build store once asked for the room of accepted writes, 3 times the text that waits for its
+/// commit: a volume with more than the asked room stopped the upgrade in the middle, after most of its work. Seen on a
+/// real volume, `results/anu118-finish`.) And a volume that another program fills meanwhile: the error says so.
+#[test]
+fn the_room_that_an_upgrade_asks_for_is_enough() -> Result<()> {
+    let dir = fresh("enough");
+    let opts = Options { min_free_bytes: Some(1 << 20), ..opts() };
+    let st = Store::open(&dir, opts.clone())?;
+    for i in 0..60 {
+        st.write(vec![Span { input: format!("number{i} {}", "the same words again and again ".repeat(33_000)), ..Span::new(&format!("t{i}"), "s", "llm_call", T0 + i) }])?;
+    }
+    st.close()?;
+    let before = files(&dir);
+    // "DISK_FULL: the upgrade of .. needs 4 MB on the volume": so many are there then.
+    testing::FREE_BYTES.set(Some(0));
+    let refused = rebuild_same(&dir, &opts).unwrap_err().to_string();
+    let need = refused.split_once(" needs ").and_then(|(_, t)| t.split(' ').next()?.parse::<u64>().ok()).unwrap_or_else(|| panic!("{refused}")) << 20;
+    assert!(need < 20 << 20, "the store needs {need} bytes: its texts do not compress, the test proves nothing");
+    // Another program: the volume has the room at the check, and a half of it when the build begins.
+    testing::FREE_BYTES.set(Some(need));
+    testing::UPGRADE_HOOK.with_borrow_mut(|h| *h = Some(std::rc::Rc::new(|step: &str| if step == "build" { testing::FREE_BYTES.set(Some(1 << 19)) })));
+    let e = rebuild_same(&dir, &opts).unwrap_err().to_string();
+    testing::UPGRADE_HOOK.with_borrow_mut(|h| *h = None);
+    assert!(e.contains("DISK_FULL: the volume of the store ran out of room while the upgrade wrote the new files") && !e.contains("writes are taken again"), "{e}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new());
+    // With the room that it asks for.
+    testing::FREE_BYTES.set(Some(need));
+    let done = rebuild_same(&dir, &opts);
+    testing::FREE_BYTES.set(None);
+    assert_eq!(done?.spans, 60);
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
 /// A damaged file of the source (one byte of a stored-documents file) stops the upgrade at its first step: the
 /// checksum of Tantivy. Nothing is changed.
 #[test]
