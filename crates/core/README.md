@@ -55,8 +55,6 @@ Use `cargo run --release`: the default debug build is not optimized. The first b
 
 ## Load a lot
 
-Not in 0.1.0, it comes with the next release.
-
 ```rust
 use magpiedb::{Durability, Options, Span, Store};
 
@@ -80,7 +78,7 @@ A store that takes 32 MB of spans with no commit in between builds its files on 
 
 ## Status
 
-Version 0.1: the first release. The file format of a store has a compatibility number; a build refuses a store of another number before it changes a byte. Limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits). Measurements: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md).
+The file format of a store has a compatibility number; a build refuses a store of another number before it changes a byte. Limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits). Measurements: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md).
 
 ## License
 

@@ -1136,7 +1136,7 @@ class Options(TypedDict, total=False):
     #: stored once. Every other text is written as without this option. Not a part of the file
     #: format: a store opens with either value. Default False.
     pieces: bool
-    #: Not in 0.1.0, it comes with the next release. A store that an older release wrote (an older file format):
+    #: A store that an older release wrote (an older file format):
     #: "never" (default): the open raises an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
     #: changes nothing. "auto": an open for writing upgrades the store in place first. With "auto" no old copy is
     #: kept: there is no `upgrade.undo`, and the older release refuses the store from then on. A read-only open
@@ -1258,8 +1258,7 @@ class PurgeReport(TypedDict):
     #: Bytes of all files of the store before and after.
     bytesBefore: int
     bytesAfter: int
-    #: Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in
-    #: 0.1.0, it comes with the next release.
+    #: Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none.
     oldCopyBytesRemoved: int
 
 class UpgradeCheck(TypedDict):

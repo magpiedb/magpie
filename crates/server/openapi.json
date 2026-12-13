@@ -2,7 +2,7 @@
   "openapi": "3.1.2",
   "info": {
     "title": "magpie-server HTTP API",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "summary": "Store and query the traces of AI agents: OTLP in, a JSON query API out.",
     "description": "The HTTP API of `magpie-server`, for a program or a dashboard of your own. Times are Unix milliseconds (`startedAt`), with an ISO text next to them (`startedAtIso`). Cost is in nano-dollars (`costNanos`, 1e-9 US dollars), with US dollars next to it (`costUsd`, left out when 0). Lists come in pages: give `nextCursor` back as `cursor`. Errors are `{\"error\": \"...\"}`. Request bodies refuse unknown fields; answers may get new fields in a later version.\n\nAuth: a server started with `--auth keys` needs `Authorization: Bearer <key>` on every route but `/healthz`, the viewer and the MCP browser login (the tag MCP login: public, as OAuth needs). A key has the right `read`, `write` or both, and one tenant. A server with no keys needs none.\n\nThis file is checked against the code by tests (`crates/server/src/openapi.rs`, `crates/server/tests/openapi.rs`).",
     "license": {
@@ -7176,17 +7176,17 @@
           "inputTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "The input tokens of these traces (not in 0.1.0)."
+            "description": "The input tokens of these traces."
           },
           "outputTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "The output tokens of these traces (not in 0.1.0)."
+            "description": "The output tokens of these traces."
           },
           "costNanos": {
             "type": "integer",
             "minimum": 0,
-            "description": "The cost of these traces, in billionths of a dollar (not in 0.1.0)."
+            "description": "The cost of these traces, in billionths of a dollar."
           }
         }
       },
@@ -8459,7 +8459,7 @@
           "oldCopyBytesRemoved": {
             "type": "integer",
             "minimum": 0,
-            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in 0.1.0, it comes with the next release."
+            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none."
           }
         }
       },

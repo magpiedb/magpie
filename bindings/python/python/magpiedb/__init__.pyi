@@ -114,8 +114,8 @@ class Store:
     def __exit__(self, *exc: object) -> None: ...
 
 class upgrade:
-    """The upgrade in place of a store that an older release wrote (an older file format). Not in 0.1.0, it comes
-    with the next release. No store may be open for writing on the folder (the calls but `check` take its writer
+    """The upgrade in place of a store that an older release wrote (an older file format).
+    No store may be open for writing on the folder (the calls but `check` take its writer
     lock)."""
 
     @staticmethod

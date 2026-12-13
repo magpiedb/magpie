@@ -1089,7 +1089,7 @@ export interface Options {
    */
   pieces?: boolean
   /**
-   * Not in 0.1.0, it comes with the next release. A store that an older release wrote (an older file format):
+   * A store that an older release wrote (an older file format):
    * `'never'` (default): `open` fails with an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
    * changes nothing. `'auto'`: an open for writing upgrades the store in place first. With `'auto'` no old copy is
    * kept: there is no `upgrade.undo`, and the older release refuses the store from then on. A read-only open never
@@ -1151,7 +1151,7 @@ export interface UpgradeReport {
 }
 
 /**
- * Not in 0.1.0, it comes with the next release. The upgrade in place of a store that an older release wrote. No
+ * The upgrade in place of a store that an older release wrote. No
  * store may be open for writing on the folder (the calls but `check` take its writer lock).
  */
 export declare const upgrade: {
@@ -1278,7 +1278,7 @@ export interface PurgeReport {
   /** Bytes of all files of the store before and after. */
   bytesBefore: number
   bytesAfter: number
-  /** Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in 0.1.0, it comes with the next release. */
+  /** Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none.  */
   oldCopyBytesRemoved: number
 }
 
