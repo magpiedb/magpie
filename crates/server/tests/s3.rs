@@ -3378,7 +3378,8 @@ fn two_starts_at_once_with_lost_answers_have_one_writer(env: &Env) -> Res<Value>
 
 /// A service that takes 3 s for EVERY request: more than the first wait of a small one. A start on an empty prefix, a
 /// start from the bucket with an upload and a stop, and a reader that opens and refreshes: slower than with one long
-/// wait, and nothing fails. The three run at the same time.
+/// wait, and nothing fails. The three run at the same time. Only the first request is given up and sent again: the reader
+/// knows by its refresh how long this service takes.
 fn a_slow_service_still_works(env: &Env) -> Res<Value> {
     let (p, empty) = ("patience-slow", "patience-slow-empty");
     let before = bucket_store(env, p, &env.dir("patience-slow-0"))?;
@@ -3420,9 +3421,11 @@ fn a_slow_service_still_works(env: &Env) -> Res<Value> {
         let gone = |_| "a part of the test panicked".to_string();
         Res::Ok((first.join().map_err(gone)??, writer.join().map_err(gone)??, reader.join().map_err(gone)??))
     })?;
-    let t = Instant::now();
+    let (t, given_up) = (Instant::now(), b.wire().failed.load(Relaxed));
     ensure!(r.refresh(&store).map_err(s)? && store.span_count() == 4, "the refresh: {} spans of 4", store.span_count());
     let refresh = t.elapsed().as_secs_f64();
+    let again = b.wire().failed.load(Relaxed) - given_up;
+    ensure!(again == 0, "the refresh gave up {again} requests to a service that answered all the ones before in 3 s");
     proxy.clear();
     for p in [p, empty] {
         bucket_is_whole(&*env.bucket(p)?, true)?;

@@ -8,9 +8,10 @@
 //! go through the same client and are counted too: with keys in the environment there are none.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -23,7 +24,8 @@ use tokio::time::timeout;
 /// to wait for it longer only stops a start, a refresh or an upload. AWS: "retry a GET or PUT operation after 2
 /// seconds", then "after an additional 4 seconds"
 /// (<https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance-design-patterns.html#optimizing-performance-timeouts-retries>).
-/// A service that is only slow gets more time at each try, at the end the 30 s of `object_store`.
+/// A service that is only slow gets more time at each try, at the end the 30 s of `object_store`; and its next
+/// requests get more time at once (`Answers`).
 pub(crate) const WAITS: [Duration; 5] = [Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16), Duration::from_secs(30)];
 
 /// The most bytes of a file that a small request carries (AWS, the same page: "smaller requests (for example, less
@@ -51,6 +53,34 @@ pub(crate) async fn sized<T>(bytes: u64, request: impl Future<Output = T>) -> T 
         small(0, request).await
     } else {
         request.await
+    }
+}
+
+/// How long the last eight answers to small requests took. The first wait of a request is twice the slowest of them, at
+/// least 2 s and at most 30 s: a service that needs 3 s for every answer is asked twice for the first request only.
+/// (With a first wait that is always 2 s it was asked twice for each one.) No later wait is shorter than the first.
+#[derive(Debug, Default)]
+struct Answers(Mutex<VecDeque<Duration>>);
+
+impl Answers {
+    const KEPT: usize = 8;
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Duration>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn took(&self, time: Duration) {
+        let mut last = self.lock();
+        if last.len() == Answers::KEPT {
+            last.pop_front();
+        }
+        last.push_back(time);
+    }
+
+    /// The wait of a try after `unanswered` tries with no answer.
+    fn wait(&self, unanswered: usize) -> Duration {
+        let slowest = self.lock().iter().max().copied().unwrap_or_default();
+        (slowest * 2).clamp(WAITS[0], WAITS[WAITS.len() - 1]).max(WAITS[unanswered.min(WAITS.len() - 1)])
     }
 }
 
@@ -122,26 +152,40 @@ struct Counting {
     /// The same client with no pool: each request makes a connection of its own, with a DNS lookup of its own.
     fresh: HttpClient,
     wire: Arc<Wire>,
+    answers: Answers,
 }
 
 impl Counting {
+    fn new(inner: HttpClient, fresh: HttpClient, wire: Arc<Wire>) -> Counting {
+        Counting { inner, fresh, wire, answers: Answers::default() }
+    }
+
     /// One try of a small request, after `unanswered` tries with no answer. An error when no byte of the answer comes
-    /// for the time of `WAITS`: an answer that comes slowly, on a thin line, is not cut.
+    /// for the time of `Answers::wait`: an answer that comes slowly, on a thin line, is not cut.
     ///
     /// The drop of the request closes its connection (hyper 1.13: an HTTP/1 connection whose caller is gone ends and
     /// does not go back to the pool). The next try does not take another one of the pool either: it can be as dead as
     /// the first. AWS: "we recommend using a new connection to Amazon S3 and performing a fresh DNS lookup".
     async fn small(&self, req: HttpRequest, unanswered: usize) -> Result<HttpResponse, HttpError> {
-        let wait = WAITS[unanswered.min(WAITS.len() - 1)];
+        let (wait, sent) = (self.answers.wait(unanswered), tokio::time::Instant::now());
         let client = if unanswered == 0 { &self.inner } else { &self.fresh };
         // The client has limits of its own (5 s to connect, 30 s in all). A try that they end got no answer either.
         let of_client = |e: HttpError| if e.kind() == HttpErrorKind::Timeout { no_answer(unanswered, e) } else { e };
         let (head, body) = timeout(wait, client.execute(req)).await.map_err(|e| no_answer(unanswered, e))?.map_err(of_client)?.into_parts();
+        let mut slowest = sent.elapsed(); // the longest time with no byte
         let (mut pieces, mut whole) = (body.bytes_stream(), Vec::new());
-        while let Some(piece) = timeout(wait, pieces.try_next()).await.map_err(|e| no_answer(unanswered, e))?.map_err(of_client)? {
+        loop {
+            let from = tokio::time::Instant::now();
+            let piece = timeout(wait, pieces.try_next()).await.map_err(|e| no_answer(unanswered, e))?.map_err(of_client)?;
+            slowest = slowest.max(from.elapsed());
+            let Some(piece) = piece else { break };
             whole.extend_from_slice(&piece);
         }
         UNANSWERED.with(|n| n.set(0));
+        // "Slow down" comes at once and says nothing about how long an answer takes.
+        if !head.status.is_server_error() {
+            self.answers.took(slowest);
+        }
         Ok(HttpResponse::from_parts(head, whole.into()))
     }
 }
@@ -173,7 +217,7 @@ pub(crate) struct Connector(pub Arc<Wire>);
 impl HttpConnector for Connector {
     fn connect(&self, options: &ClientOptions) -> object_store::Result<HttpClient> {
         let connect = |options: &ClientOptions| ReqwestConnector::default().connect(options);
-        Ok(HttpClient::new(Counting { inner: connect(options)?, fresh: connect(&options.clone().with_pool_max_idle_per_host(0))?, wire: self.0.clone() }))
+        Ok(HttpClient::new(Counting::new(connect(options)?, connect(&options.clone().with_pool_max_idle_per_host(0))?, self.0.clone())))
     }
 }
 
@@ -214,7 +258,7 @@ mod tests {
 
     fn limited(answers: usize, limit: Duration) -> (Counting, Silent) {
         let s = Silent { client: "pool", tries: Arc::default(), answers, limit };
-        (Counting { inner: HttpClient::new(s.clone()), fresh: HttpClient::new(Silent { client: "fresh", ..s.clone() }), wire: Arc::default() }, s)
+        (Counting::new(HttpClient::new(s.clone()), HttpClient::new(Silent { client: "fresh", ..s.clone() }), Arc::default()), s)
     }
 
     fn empty() -> HttpRequest {
@@ -270,6 +314,60 @@ mod tests {
             assert_eq!(kinds, [Timeout, Timeout, Timeout, Timeout, Unknown], "the client's limit is {limit} s");
             assert_eq!((t.elapsed().as_secs(), service.tries.lock().unwrap().len()), (seconds, 5));
         }
+    }
+
+    /// A service that needs the given time for each answer, one after the other.
+    #[derive(Debug)]
+    struct Slow(std::sync::Mutex<std::vec::IntoIter<u64>>, Arc<AtomicU64>);
+
+    #[async_trait]
+    impl HttpService for Slow {
+        async fn call(&self, _: HttpRequest) -> Result<HttpResponse, HttpError> {
+            self.1.fetch_add(1, Relaxed);
+            let ms = self.0.lock().unwrap().next().expect("more tries than the test planned");
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            Ok(HttpResponse::new(Vec::new().into()))
+        }
+    }
+
+    fn slow(answers: Vec<u64>) -> (Counting, Arc<AtomicU64>) {
+        let tries = Arc::new(AtomicU64::new(0));
+        let client = HttpClient::new(Slow(std::sync::Mutex::new(answers.into_iter()), tries.clone()));
+        (Counting::new(client.clone(), client, Arc::default()), tries)
+    }
+
+    /// One small request, tried again until it has its answer. The seconds it took, and the number of its tries.
+    async fn answered(c: &Counting, tries: &AtomicU64) -> (f64, u64) {
+        let (t, before) = (tokio::time::Instant::now(), tries.load(Relaxed));
+        small(0, async { while c.call(empty()).await.is_err() {} }).await;
+        (t.elapsed().as_secs_f64(), tries.load(Relaxed) - before)
+    }
+
+    /// A service that needs 3 s for every answer is asked twice for the first request only: the first wait is then
+    /// twice the slowest of the last eight answers. It is back at 2 s after eight quick answers, and never above 30 s.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_service_is_asked_once_for_each_request() {
+        let (c, tries) = slow(vec![3000; 12]);
+        assert_eq!(answered(&c, &tries).await, (5.0, 2), "the first request: given up after 2 s, answered 3 s later");
+        for n in 0..10 {
+            assert_eq!(answered(&c, &tries).await, (3.0, 1), "request {n} after the first");
+        }
+        // Eight quick answers: 2 s again. Seven are not enough.
+        for (quick, want) in [(7, (3.0, 1)), (8, (5.0, 2))] {
+            let mut plan = vec![3000, 3000];
+            plan.extend(vec![10; quick]);
+            plan.extend([3000, 3000]);
+            let (c, tries) = slow(plan);
+            for _ in 0..=quick {
+                answered(&c, &tries).await;
+            }
+            assert_eq!(answered(&c, &tries).await, want, "after {quick} quick answers");
+        }
+        // An answer of 29 s (the fifth try): the next first wait is 30 s, not 58 s, and no later wait is shorter.
+        let (c, tries) = slow(vec![29_000, 29_000, 29_000, 29_000, 29_000, 86_400_000, 1]);
+        assert_eq!(answered(&c, &tries).await, (59.0, 5));
+        let (seconds, n) = answered(&c, &tries).await;
+        assert!((30.0..30.1).contains(&seconds) && n == 2, "{seconds} s, {n} tries");
     }
 
     /// A request for more than 512 KiB of a file has no wait of its own: the client's limit ends it, not this code.
