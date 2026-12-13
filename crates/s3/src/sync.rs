@@ -389,6 +389,13 @@ struct Folder<'a> {
     read_all: bool,
 }
 
+/// A file that was being written when a process stopped: by this crate, or by a store that wrote one of the two lists of
+/// an index (the core, `IndexDir::atomic_write`). Nobody writes now: the caller holds the writer lock.
+fn half_written(name: &str) -> bool {
+    let of_a_list = name.ends_with(".tmp") && (name.starts_with(".meta.json.") || name.starts_with("..managed.json."));
+    of_a_list || name.ends_with(PART) || name.ends_with(WAITS)
+}
+
 /// Every file of the two index folders that this crate or Tantivy made: segment files (32 hex digits and a dot), and
 /// files that were being written. Names as in a manifest. Never a file that nobody here knows.
 fn ours(live: &Path) -> Res<Vec<String>> {
@@ -403,7 +410,7 @@ fn ours(live: &Path) -> Res<Vec<String>> {
             let e = e?;
             let name = e.file_name().to_string_lossy().into_owned();
             let segment = name.len() > 33 && name.as_bytes()[32] == b'.' && name.as_bytes()[..32].iter().all(u8::is_ascii_hexdigit);
-            if e.file_type()?.is_file() && (segment || name.ends_with(PART) || name.ends_with(WAITS)) {
+            if e.file_type()?.is_file() && (segment || half_written(&name)) {
                 out.push(format!("{sub}{name}"));
             }
         }
@@ -427,7 +434,7 @@ impl Folder<'_> {
             if !keep(&name) {
                 match std::fs::remove_file(self.live.join(&name)) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                    _ => n += u64::from(!name.ends_with(PART) && !name.ends_with(WAITS)),
+                    _ => n += u64::from(!half_written(name.strip_prefix("traces/").unwrap_or(&name))),
                 }
             }
         }

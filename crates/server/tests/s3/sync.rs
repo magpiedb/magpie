@@ -293,6 +293,12 @@ pub fn never_drops_local_writes(env: &Env) -> Res<Value> {
             st.write(span("own")).map_err(s)?;
             copy_dir(&from, d)?;
             drop(st);
+            // And it stopped while it wrote the two lists of each index: their names while they are written (dir.rs).
+            for sub in ["", "traces"] {
+                for tmp in ["..managed.json.4711.8.tmp", ".meta.json.4711.9.tmp"] {
+                    std::fs::write(testing::live(d).join(sub).join(tmp), "[").map_err(s)?;
+                }
+            }
             std::fs::remove_dir_all(&from).map_err(s)
         }, "holds writes after write"),
         ("another store", |d, span| {
