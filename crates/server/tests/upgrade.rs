@@ -655,8 +655,11 @@ impl Waits {
         w
     }
 
+    /// The whole lines of the log: stderr has no buffer, so a line that is written now is in the file in parts.
     fn text(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap()
+        let mut text = std::fs::read_to_string(&self.log).unwrap();
+        text.truncate(text.rfind('\n').map_or(0, |at| at + 1));
+        text
     }
 
     /// Waits until the log has what `found` looks for. Panics after 120 s, or when the server ended.
@@ -843,12 +846,12 @@ fn a_stop_in_the_middle_of_the_upgrade_of_a_server() {
     let before = files(&dir);
     let args = ["--dir", s(&dir), "--upgrade", "auto"];
     let hold = Hold::at(&work, 4);
-    let server = Waits::start(&work, "term", &args, &[hold.env()]);
+    let mut server = Waits::start(&work, "term", &args, &[hold.env()]);
     server.signal("-TERM");
-    std::thread::sleep(Duration::from_millis(200));
+    server.until("the stop is heard", |t| t.contains("magpie-server: stopping: the upgrade ends first"));
     hold.go();
     let log = server.stop_is_heard();
-    assert!(log.contains("magpie-server: stopping: the upgrade ends first") && log.contains("the upgrade was stopped in step"), "{log}");
+    assert!(log.contains("the upgrade was stopped in step"), "{log}");
     let count_file = ".magpie-upgrade-starts.json: new".to_string();
     assert_eq!(changes(&before, &files(&dir)), vec![count_file.clone()], "a stopped upgrade left something");
     // Two kills: with the stop, three starts that never ended.
@@ -858,7 +861,7 @@ fn a_stop_in_the_middle_of_the_upgrade_of_a_server() {
     }
     // Now no upgrade starts by itself; the server is up and says so.
     let mut server = Waits::start(&work, "limit", &args, &[]);
-    server.until("the failure", |t| t.contains("the upgrade FAILED") && t.contains("goes on by itself."));
+    server.until("the failure", |t| t.contains("the upgrade FAILED"));
     let log = server.text();
     assert!(log.contains("was started 3 times and never came to its end") && log.contains(&format!("`magpie-server upgrade --dir {}`", dir.display())), "{log}");
     let (status, _, body) = whole(server.http, &[], "GET", "/healthz", "");

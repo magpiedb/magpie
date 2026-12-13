@@ -160,8 +160,8 @@ pub async fn upgrade(dir: &Path, opts: Options, ports: Ports, how: &How, stop: i
     let done = tokio::select! {
         done = &mut work => done,
         () = &mut stop => {
-            eprintln!("magpie-server: stopping: the upgrade ends first");
             waiting.progress.stop();
+            eprintln!("magpie-server: stopping: the upgrade ends first");
             let done = work.await;
             // The stop came too late when the upgrade is done: the next start opens the new store.
             match done {
