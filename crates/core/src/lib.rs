@@ -126,7 +126,7 @@ pub mod internals {
     pub use crate::tokenizer::{analyzer, WordTokenizer, MAX_WORD_BYTES, NAME as TOKENIZER};
     /// The analyzer of the store's text fields, and its marks (since schema 10; before: only in the bench, as
     /// `stay_analyzer`). `GAP` is 64 since schema 11.
-    pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
+    pub use crate::tokenizer::{field_analyzer, register as register_tokenizer, END_MARK, GAP, GAP_MARK};
     /// The bounds of a step search, and a run with other bounds on this thread (tests, steps.rs).
     pub use crate::steps::{with_limits as with_step_limits, StepLimits};
     /// A run of a trace diff with another bound of the text read per run on this thread (tests, diff.rs).
@@ -325,7 +325,7 @@ pub mod internals {
         let dir = &if dir == root { live } else { live.join(crate::store::TRACES_DIR) };
         let folder = tantivy::directory::MmapDirectory::open(dir).map_err(tantivy::TantivyError::from)?;
         let index = tantivy::Index::open(crate::packed::Packed::new(folder, &crate::packed::Cache::new(crate::packed::CACHE_BYTES)))?;
-        index.tokenizers().register(crate::tokenizer::NAME, crate::tokenizer::field_analyzer());
+        crate::tokenizer::register(&index);
         Ok(index)
     }
 

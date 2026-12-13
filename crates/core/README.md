@@ -82,4 +82,4 @@ Version 0.1: the first release. The file format of a store has a compatibility n
 
 ## License
 
-Apache-2.0.
+Apache-2.0. The search library under it, `magpiedb-tantivy`, is our copy of [Tantivy](https://github.com/quickwit-oss/tantivy) with a few changes, under its MIT license.

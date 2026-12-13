@@ -1,8 +1,9 @@
 #!/bin/sh
 # The published crate `magpiedb` must refuse its test features (`pieces-default`, `test-record-blocks`,
 # `test-pieces-by-hand`, `test-gen-layout`, `test-next-format`; docs/PLAN.md D309). This script builds against the package that
-# `cargo publish` would upload, as a user of crates.io would: it makes the package (`cargo package -p magpiedb`),
-# unpacks it in a new folder, and builds a small program that depends on it.
+# `cargo publish` would upload, as a user of crates.io would: it makes the package and the one of our copy of Tantivy
+# (`cargo package -p magpiedb-tantivy -p magpiedb`), unpacks them in a new folder, and builds a small program that
+# depends on `magpiedb`. (The copy comes from the package next to it, not from crates.io: this version may not be there.)
 #   - With no feature, the program must build, run, and see no test switch (`testing::PIECES_DEFAULT`,
 #     `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`, `testing::GEN_LAYOUT_SWITCH`, `testing::NEXT_FORMAT`, `Options::default().pieces`).
 #   - With each test feature in the dependency line (`magpiedb = { version = "...", features = ["<feature>"] }`),
@@ -21,20 +22,29 @@ trap 'rm -rf "$work"' EXIT INT TERM HUP
 target="${PACKAGE_CHECK_TARGET:-$root/target/package-check}"
 
 cd "$root"
-if ! cargo package -p magpiedb --no-verify --allow-dirty --target-dir "$work/package" >"$work/package.log" 2>&1; then
+if ! cargo package -p magpiedb-tantivy -p magpiedb --no-verify --allow-dirty --target-dir "$work/package" >"$work/package.log" 2>&1; then
   cat "$work/package.log"
-  echo "package-check: cargo package -p magpiedb failed"
+  echo "package-check: cargo package -p magpiedb-tantivy -p magpiedb failed"
   exit 2
 fi
-crate="$(ls "$work"/package/package/magpiedb-*.crate)"
+crate="$(ls "$work"/package/package/magpiedb-[0-9]*.crate)"
+copy="$(ls "$work"/package/package/magpiedb-tantivy-*.crate)"
 tar xzf "$crate" -C "$work"
+tar xzf "$copy" -C "$work"
 pkg="${crate##*/}"
 pkg="$work/${pkg%.crate}"
+tantivy="${copy##*/}"
+tantivy="$work/${tantivy%.crate}"
 bad=0
 if tar tzf "$crate" | grep -q '^[^/]*/build\.rs$'; then
   echo "package-check: FAILED: the package has build.rs: it must stay out of the package (exclude in crates/core/Cargo.toml)"
   bad=1
 fi
+
+# The license of Tantivy asks for its text in every copy.
+for f in LICENSE AUTHORS CHANGES-FROM-TANTIVY.md; do
+  [ -s "$tantivy/$f" ] || { echo "package-check: FAILED: the package of our copy of Tantivy has no $f"; bad=1; }
+done
 
 user="$work/user"
 mkdir -p "$user/src"
@@ -69,6 +79,9 @@ publish = false
 
 [dependencies]
 magpiedb = { path = "$pkg"$1 }
+
+[patch.crates-io]
+magpiedb-tantivy = { path = "$tantivy" }
 
 [workspace]
 EOF

@@ -8,6 +8,7 @@ Every command exactly as it was in the root `AGENTS.md`, grouped by area. S3 tes
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with stores that make pointers (Options::pieces, ANU-72 change 3b-2): prints the long texts and shapes it made, the counts of the pointer writer and what the invariant checks saw; fails under a floor
+cargo test --release -p magpiedb --test trace_memory   # the bytes that get_trace allocates with pieces on against off, on seven traces (D611); TRACE_SPANS=100000 and `-- --nocapture` print the table of F159
 cargo test --release -p magpiedb --test pointers -- --test-threads=4   # the pointer writer against a control store with pieces off (design 12.2): I1 to I3 after every commit, every read, every search kind
 cargo test --release -p magpiedb --features pieces-default -- --test-threads=4   # a build with the test feature: `Options::default().pieces` is true, so every store of every test makes pointers (for a package: `--features magpiedb/pieces-default`). NEVER in a release. (The test switch `MAGPIE_TESTING_CUT_TEXTS` and the variable `MAGPIE_TESTING_SCAN_SEARCH` are gone since change 3b-2: the option cuts; the scan switch is set by a test only)
 .github/release-check.sh --manifests <built .node, .so, .dylib or .whl> ...   # refuses a library built with the test feature; `--self-test` proves it with two release builds of the Node binding
@@ -18,6 +19,10 @@ python3 results/stage2/bytes.py <label>=<store folder> ... > out.json   # file l
 MAGPIE_FIXTURES_OUT=/tmp/stores cargo test --release -p magpiedb --test fixtures make_the_fixtures -- --ignored --exact   # the release fixtures (D255) into a NEW folder; then replace testdata/stores with it. A RELEASE STEP: at the release tag, make them, commit them, never change them after; before release 1 only when SCHEMA_VERSION changes, with a decision in docs/PLAN.md
 cargo test --release -p magpiedb --test release_0_1_0   # a store of the published 0.1.0, killed in a write, opens here with the 361 answers that 0.1.0 gave (D567). Keep `testdata/stores/v0.1.0-*` when the fixtures above are made again
 .github/package-check.sh   # the published crate refuses its test features (D340): makes the package as `cargo publish` would, builds a program against it with no feature (must run, no test switch) and with each test feature (must stop at the `compile_error!` of src/lib.rs). The test features work in the repository only (`crates/core/build.rs`, which is not in the package); every command here is the same. Builds in target/package-check (PACKAGE_CHECK_TARGET=<folder> for another)
+crates/tantivy/upstream.sh test   # the tests of Tantivy on our copy (debug: two of them look for a debug check), the fail points, and our own tests of the changes
+crates/tantivy/upstream.sh diff   # every line of ours against tantivy 0.27.0 of crates.io
+cargo test --release -p magpiedb --test repeats   # texts that start with an earlier text: the same index bytes as without, with the tokenizer of the store (ANU-140)
+python3 results/anu140-less-work/plant/plant.py <a COPY of the repository>   # the planted bugs of ANU-140: each must say "found": true
 ```
 
 ## Server
@@ -56,7 +61,7 @@ cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/s
 ## Release (docs/RELEASE.md; never publish: only Anurag does)
 
 ```sh
-cargo publish --dry-run -p magpiedb   # the crate as crates.io gets it: builds from its own package, stops before the upload
+cargo publish --dry-run -p magpiedb-tantivy -p magpiedb   # the two crates as crates.io gets them, our copy of Tantivy first: builds from the packages, stops before the upload
 node bindings/node/scripts/pack.mjs <folder with the 4 built .node files and binding.js> <out>   # the 5 npm tarballs; exit 1 when a binary is missing or has a test feature
 (cd <new folder> && npm init -y && npm install <out>/magpiedb-0.1.0.tgz <out>/magpiedb-<platform>-0.1.0.tgz && node <repo>/bindings/node/scripts/smoke.mjs)   # a packed or published package, installed as a user does
 (cd bindings/python && maturin sdist -o <out> && maturin build --release -o <out>) && twine check --strict <out>/*   # the PyPI files (maturin and twine in a temp venv)

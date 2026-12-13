@@ -1,0 +1,40 @@
+# final-perf, heavy: percent of the CPU time, kind of thread, function
+ 34.13  docstore-compre
+ 27.60  docstore-compre|[.] ZSTD_RowFindBestMatch_noDict_5_4.constprop.0
+  2.25  docstore-compre|[.] ZSTD_compressBlock_lazy2_row
+  0.88  docstore-compre|[.] ZSTD_encodeSequences
+  0.68  docstore-compre|[.] __GI___memset_generic
+  0.67  docstore-compre|[.] ZSTD_count
+  0.47  docstore-compre|[.] ZSTD_recordFingerprint_5
+  4.78  final-perf
+  1.28  final-perf|[.] _int_malloc
+  0.69  final-perf|[.] <serde_json::read::SliceRead>::skip_to_escape
+  0.60  final-perf|[.] __GI___memcpy_sve
+  0.44  final-perf|[.] core::slice::memchr::memchr_aligned
+ 58.22  load
+  9.80  load|[.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionR
+  7.82  load|[.] __GI___memcpy_sve
+  4.58  load|[.] <magpiedb::tokenizer::WordTokenStream as tantivy_tokenizer_api::TokenStream>::advance
+  4.24  load|[.] <tantivy::postings::repeats::TreeWriter>::write_term::<alloc::io::buffered::bufwriter::BufWriter<alloc::bo
+  3.54  load|[.] <tantivy::postings::term_table::TermTable>::look_ahead::<core::iter::adapters::map::Map<core::slice::iter:
+  3.44  load|[.] <tantivy_fst::raw::registry::Registry>::entry
+  2.90  load|[.] ZSTD_compressBlock_fast_noDict_5_1
+  2.30  load|[.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Bo
+  2.19  load|[.] memcmp
+  1.21  load|[.] <tantivy::postings::term_table::Batch>::push
+  1.11  load|[.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterS
+  0.98  load|[.] core::slice::sort::unstable::quicksort::quicksort::<(tantivy::schema::field::Field, tantivy::indexer::path
+  0.87  load|[.] tantivy_common::vint::read_u32_vint
+  0.71  load|[.] <magpiedb::tokenizer::GlueStream<magpiedb::tokenizer::WordTokenStream> as tantivy_tokenizer_api::TokenStre
+  0.69  load|[.] magpiedb::tokenizer::push_folded
+  0.65  load|[.] <tantivy::positions::serializer::PositionSerializer<&mut tantivy_common::writer::CountingWriter<alloc::io:
+  0.59  load|[.] <tantivy::postings::serializer::PostingsSerializer>::write_doc
+  0.57  load|[.] ZSTD_encodeSequences
+  0.55  load|[.] malloc
+  0.50  load|[.] <alloc::vec::Vec<(tantivy::schema::field::Field, tantivy::indexer::path_to_unordered_id::OrderedPathId, &[
+  0.39  load|[.] HUF_compress1X_usingCTable_internal.constprop.0
+  0.39  load|[.] _int_free
+  0.37  load|[.] HIST_count_parallel_wksp
+  0.52  magpie-writer
+  0.07  segment_updater
+  0.17  thrd-tantivy-in

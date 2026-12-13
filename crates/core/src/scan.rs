@@ -704,7 +704,7 @@ mod tests {
         let schema = crate::span::schema();
         let fs = Fields::new(&schema).unwrap();
         let index = Index::create_in_ram(schema);
-        index.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
+        tokenizer::register(&index);
         let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
         let span = |id: &str, at: i64| {
             let mut d = TantivyDocument::default();

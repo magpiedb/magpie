@@ -45,7 +45,7 @@ pub fn analyzer() -> TextAnalyzer {
 /// The positions that an empty value of a text field takes (`GAP_MARK`): 64 since schema 11 (4,096 in schema 10,
 /// where it cost 0.56 points of raw on `real-swe-smith`; docs/DESIGN-PIECES.md 2.3). A phrase can match over a
 /// gap only when it leaves out this many positions or more between two of its words: such a query is refused
-/// (the guard in `Store::build`). No store writes an empty value yet.
+/// (the guard in `Store::build`). Only a store with pieces on writes an empty value (`Fields::put_texts`, where a pointer stands).
 pub const GAP: usize = 64;
 /// The word at the last position of a value that ends with a word too long to index.
 pub const END_MARK: &str = "\u{2}";
@@ -61,13 +61,25 @@ pub const GAP_MARK: &str = "\u{3}";
 /// - a value that ends with a word too long to index (the word has a position and no entry) gets `END_MARK` at
 ///   that position, or the next value would start one position too early;
 /// - an empty value is one `GAP_MARK` that is `GAP - 1` positions long: the next value starts `GAP` positions
-///   later. The store writes no empty value today (a text that is empty has no value, `Fields::to_doc`).
+///   later. A text that is empty has no value (`Fields::to_doc`); a text with a pointer has an empty one in its place.
 ///
 /// The marks cannot come from text: the tokenizer makes words from letters, digits and the marks of scripts.
 /// For a field with one value, the words and positions in the index are those of `analyzer()`, plus the end mark
 /// (test `one_value_has_the_positions_of_the_plain_analyzer`).
 pub fn field_analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(Glue { inner: WordTokenizer::default(), out: Token::default() }).filter(RemoveLongFilter::limit(MAX_WORD_BYTES)).filter(LowerCaser).build()
+}
+
+/// Gives an index the analyzer of its text fields.
+///
+/// RESTARTABLE (D614): a text that starts with the text of an earlier document of its segment (the next step of a
+/// chat) is read from there on only. That is right for this tokenizer, because it carries nothing over the end of a
+/// word that an ASCII separator follows: the count of backslashes starts again after each word, a run of pairs ends
+/// there, and the word without its escape letters (`variant`) comes before the cut. The words that are not in the text
+/// (`END_MARK`, `GAP_MARK`) have the place 0 and are never a cut, and only the end of a text makes them.
+/// A change of the tokenizer that looks further back or ahead must end this (`tests/repeats.rs`).
+pub fn register(index: &tantivy::Index) {
+    index.tokenizers().register_restartable(NAME, field_analyzer());
 }
 
 /// The tokenizer of `field_analyzer`: the words of the tokenizer inside, glued to the next value.

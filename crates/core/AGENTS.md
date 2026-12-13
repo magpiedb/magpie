@@ -35,7 +35,7 @@ crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs,
 - Zstd for column dictionaries is on already (Tantivy default feature `columnar-zstd-compression`).
 - The doc store's compressor and a `SegmentPlugin` of our own (F73): `docs/agent-storage.md`, "Doc store".
 - The test features (`pieces-default`, `test-record-blocks`, `test-pieces-by-hand`) build only in the repository (D340): `build.rs` sets the cfg `magpiedb_repo` is kept out of the package (`exclude`); `src/lib.rs` has a `compile_error!` for each feature without it, so a crates.io user who turns one on gets a compile error. A new test feature needs its mark, its name in `.github/release-check.sh`, its `compile_error!` line and its name in `.github/package-check.sh`. Never package `build.rs`; never set `all-features` for docs.rs (it would fail).
-- Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves. (also in the root file)
+- Tantivy is our own copy of 0.27.0 (`crates/tantivy/`, `CHANGES-FROM-TANTIVY.md`). Read it, never assume what an API does. (also in the root file)
 
 ## Tests
 

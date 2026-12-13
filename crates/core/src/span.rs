@@ -1213,11 +1213,18 @@ impl Fields {
 /// value for each own piece, and its end bytes apart. Build step 3 adds here what a document alone does not
 /// give: the pieces that another span holds.
 fn stored_text(d: &TantivyDocument, field: Field, end: Field) -> std::borrow::Cow<'_, str> {
-    let mut values = d.get_all(field).chain(d.get_all(end)).filter_map(|v| v.as_str());
-    match (values.next(), values.next()) {
+    let values = || d.get_all(field).chain(d.get_all(end)).filter_map(|v| v.as_str());
+    let mut first = values();
+    match (first.next(), first.next()) {
         (None, _) => "".into(),
         (Some(one), None) => one.into(),
-        (Some(a), Some(b)) => [a, b].into_iter().chain(values).collect::<String>().into(),
+        _ => {
+            // Exactly its bytes: the string of a text goes into the answer, and one that grew keeps up to as much room
+            // again (D611).
+            let mut text = String::with_capacity(values().map(str::len).sum());
+            text.extend(values());
+            text.into()
+        }
     }
 }
 

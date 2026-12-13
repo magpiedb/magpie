@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use magpiedb::testing::{self, bulk_counts};
 use magpiedb::*;
+use tantivy::postings::COUNTS;
 
 struct Counting;
 
@@ -50,14 +51,14 @@ static A: Counting = Counting;
 
 const MB: usize = 1 << 20;
 
-/// `bytes` of words: of a vocabulary of 50,000, or each of them new.
-fn text(bytes: usize, next: &mut u64, new_words: bool) -> String {
+/// `bytes` of words: of a vocabulary of this many, or (0) each of them new.
+fn text(bytes: usize, next: &mut u64, vocabulary: u64) -> String {
     use std::fmt::Write;
     let mut s = String::with_capacity(bytes + 16);
     while s.len() < bytes {
         *next = next.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let n = *next >> 33;
-        let _ = if new_words { write!(s, "{n:x} ") } else { write!(s, "word{} ", n % 50_000) };
+        let _ = if vocabulary == 0 { write!(s, "{n:x} ") } else { write!(s, "word{} ", n % vocabulary) };
     }
     s
 }
@@ -66,7 +67,9 @@ fn text(bytes: usize, next: &mut u64, new_words: bool) -> String {
 struct Kind {
     name: &'static str,
     input: usize,
-    new_words: bool,
+    vocabulary: u64,
+    /// A trace is a chat of 10 steps: the input of each holds the one before it, and the last one is this long.
+    chat: bool,
     attributes: usize,
     /// The spans of a write, and all of them.
     batch: usize,
@@ -81,7 +84,14 @@ fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
     (from..from + k.batch)
         .map(|i| {
             let mut s = Span::new(format!("trace-{:08}", i / 10), format!("span-{i:09}"), "tool_call", 1_760_000_000_000 + i as i64 * 10);
-            s.input = text(k.input, next, k.new_words);
+            s.input = match k.chat {
+                false => text(k.input, next, k.vocabulary),
+                true => {
+                    let mut all = text(k.input, &mut (i as u64 / 10 + 1), k.vocabulary);
+                    all.truncate(k.input * (i % 10 + 1) / 10);
+                    all
+                }
+            };
             (s.name, s.ended_at) = (format!("step {}", i % 10), Some(s.started_at + 5));
             if k.attributes > 0 {
                 s.attributes = Some((0..k.attributes).map(|a| (format!("key{a}"), serde_json::json!({"n": i + a, "s": format!("value {}", i % 97)}))).collect::<serde_json::Map<_, _>>().into());
@@ -142,12 +152,14 @@ fn a_load_stays_in_its_memory() {
     let dir = std::env::temp_dir().join(format!("magpie-load-memory-{}", std::process::id()));
     let opts = || Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(memory), ..Default::default() };
     let kinds = [
-        Kind { name: "long texts", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 48_000, callers: 6, stands_still_ms: 0 },
-        Kind { name: "long texts, and a worker that stands still", input: 60_000, new_words: false, attributes: 2, batch: 60, spans: 24_000, callers: 6, stands_still_ms: 4_000 },
-        Kind { name: "texts larger than a group", input: 120_000_000, new_words: false, attributes: 0, batch: 1, spans: 16, callers: 2, stands_still_ms: 0 },
-        Kind { name: "every word is new", input: 2_000, new_words: true, attributes: 0, batch: 1000, spans: 60_000, callers: 4, stands_still_ms: 0 },
-        Kind { name: "small spans with many attributes", input: 60, new_words: false, attributes: 12, batch: 1000, spans: 900_000, callers: 4, stands_still_ms: 0 },
-        Kind { name: "one write larger than a group", input: 30_000, new_words: false, attributes: 0, batch: 5_000, spans: 20_000, callers: 1, stands_still_ms: 0 },
+        Kind { name: "long texts", input: 60_000, vocabulary: 50_000, chat: false, attributes: 2, batch: 60, spans: 48_000, callers: 6, stands_still_ms: 0 },
+        Kind { name: "long texts, and a worker that stands still", input: 60_000, vocabulary: 50_000, chat: false, attributes: 2, batch: 60, spans: 24_000, callers: 6, stands_still_ms: 4_000 },
+        Kind { name: "texts larger than a group", input: 120_000_000, vocabulary: 50_000, chat: false, attributes: 0, batch: 1, spans: 16, callers: 2, stands_still_ms: 0 },
+        Kind { name: "every word is new", input: 2_000, vocabulary: 0, chat: false, attributes: 0, batch: 1000, spans: 60_000, callers: 4, stands_still_ms: 0 },
+        Kind { name: "small spans with many attributes", input: 60, vocabulary: 50_000, chat: false, attributes: 12, batch: 1000, spans: 900_000, callers: 4, stands_still_ms: 0 },
+        Kind { name: "every step of a chat holds the one before", input: 100_000, vocabulary: 50_000, chat: true, attributes: 2, batch: 60, spans: 48_000, callers: 6, stands_still_ms: 0 },
+        Kind { name: "chats of one word", input: 100_000, vocabulary: 1, chat: true, attributes: 0, batch: 60, spans: 48_000, callers: 6, stands_still_ms: 0 },
+        Kind { name: "one write larger than a group", input: 30_000, vocabulary: 50_000, chat: false, attributes: 0, batch: 5_000, spans: 20_000, callers: 1, stands_still_ms: 0 },
     ];
     let mut over = Vec::new();
     for k in kinds {
@@ -168,6 +180,8 @@ fn a_load_stays_in_its_memory() {
         let mine = k.callers * k.batch * (k.input + k.attributes * 250 + 1000);
         println!("{}: peak {} MB of {} MB, {} MB of them can be of the callers; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
         assert!(counts[0] >= 2 && counts[4] >= 1, "{}: no bulk load: {counts:?}", k.name);
+        let links = COUNTS.linked_docs.swap(0, Relaxed) as usize;
+        assert!(if k.chat { links > k.spans / 2 } else { links == 0 }, "{}: {links} texts that start with an earlier one", k.name);
         if peak > memory + mine {
             over.push((k.name, peak / MB));
         }
@@ -176,7 +190,7 @@ fn a_load_stays_in_its_memory() {
     // The open after a hard stop applies the write log again: the same limit, with every record of the log in memory.
     let _ = std::fs::remove_dir_all(&dir);
     let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
-    let k = Kind { name: "the replay of a log", input: 4_000, new_words: false, attributes: 4, batch: 500, spans: memory * 2 / 7 / 5_000, callers: 1, stands_still_ms: 0 };
+    let k = Kind { name: "the replay of a log", input: 4_000, vocabulary: 50_000, chat: false, attributes: 4, batch: 500, spans: memory * 2 / 7 / 5_000, callers: 1, stands_still_ms: 0 };
     write_all(&st, &k, false);
     let stopped = dir.with_extension("stopped");
     let _ = std::fs::remove_dir_all(&stopped);
@@ -206,7 +220,7 @@ fn a_load_stays_in_its_memory() {
             continue; // the machine itself
         }
         testing::BULK_CORES.set(if few { 4 } else { 0 });
-        let k = Kind { name: if few { "the replay of the longest log, 4 CPUs" } else { "the replay of the longest log" }, input: 1_100, new_words: false, attributes: 2, batch: 1000, spans: 2_000_000, callers: 1, stands_still_ms: 0 };
+        let k = Kind { name: if few { "the replay of the longest log, 4 CPUs" } else { "the replay of the longest log" }, input: 1_100, vocabulary: 50_000, chat: false, attributes: 2, batch: 1000, spans: 2_000_000, callers: 1, stands_still_ms: 0 };
         let until_its_commit = |stop: usize| -> usize {
             for d in [&dir, &stopped] {
                 let _ = std::fs::remove_dir_all(d);
@@ -244,7 +258,7 @@ fn a_load_stays_in_its_memory() {
     // A second load of the same spans into the full store: every span replaces a stored one. Each of these deletes waits
     // in the index until the next commit (one_span.rs).
     let _ = std::fs::remove_dir_all(&dir);
-    let k = Kind { name: "every span replaces a stored one", input: 300, new_words: false, attributes: 2, batch: 1000, spans: 800_000, callers: 4, stands_still_ms: 0 };
+    let k = Kind { name: "every span replaces a stored one", input: 300, vocabulary: 50_000, chat: false, attributes: 2, batch: 1000, spans: 800_000, callers: 4, stands_still_ms: 0 };
     let st = Store::open(&dir, opts()).unwrap();
     write_all(&st, &k, false);
     st.close().unwrap();

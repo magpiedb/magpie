@@ -75,6 +75,8 @@ ALLOW = {
         '`keygen --keys-file` writes the file itself since ANU-142 (D590)',
     '- A new `GroupBy` or `StrField` variant also goes into `rollup_plan`, `group_keys` in `tests/model.rs`, the `.d.ts`, the `.pyi` and the three READMEs. A sum that does not fit 64 bits is an error also in a row that `limit` cuts.':
         'the Python types are in `_types.py` since ANU-142 (D596), not in the `.pyi`',
+    "- Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.":
+        "since ANU-140 (D612) the workspace has its own copy of Tantivy in crates/tantivy: the line says where to read it",
     '- A new `Score` field goes into `normalized`, `score_to_doc`, `score_from_doc`, the key (if it tells two scores apart), `score_key` in `tests/model.rs`, `Op::Scores` in `stress/src/main.rs`, the `.d.ts`, the `.pyi`.':
         'the Python types are in `_types.py` since ANU-142 (D596), not in the `.pyi`',
 }
@@ -131,5 +133,5 @@ for a in AREAS:
     if chain > CHAIN_MAX:
         print(f"FAIL: over {CHAIN_MAX}")
         fail = True
-print(f"\n{len(need)} old lines checked, {len(missing)} missing, {len(core_facts)} core facts")
+print(f"\n{'FAIL' if fail else 'OK'}: {len(need)} old lines checked, {len(missing)} missing, {len(core_facts)} core facts")
 sys.exit(1 if fail else 0)

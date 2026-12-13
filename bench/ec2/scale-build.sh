@@ -13,7 +13,8 @@ I=/mnt/nvme/in/$C S=/mnt/nvme/src-$C O=/mnt/nvme/out
 date -u
 rm -rf "$S" && mkdir -p "$S"
 tar -xzf "$I/code-$C.tar.gz" -C "$S"
-engine=$(cd "$S" && find crates/core -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
+# The engine: the crate and, since ANU-140, our copy of Tantivy.
+engine=$(cd "$S" && find crates/core $([ ! -d crates/tantivy ] || echo crates/tantivy) -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
 tar -xzf "$I/tools-$C.tar.gz" -C "$S"
 harness=$(cd "$S" && find bench/scale -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
 cd "$S"

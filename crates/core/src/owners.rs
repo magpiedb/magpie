@@ -16,7 +16,7 @@
 //! ERROR, never a shorter text (the store is damaged).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -169,18 +169,21 @@ pub(crate) struct Texts<'a> {
     used: BTreeMap<u64, u64>,
     cache_bytes: usize,
     tick: u64,
-    /// `get_trace`: the own pieces of the documents it read, by (hour, number). The owners are looked up here,
-    /// never in the doc store.
+    /// `get_trace`: the numbers of the pieces that a document of the trace needs and does not own (`need`), and how many
+    /// places of the texts not put together yet ask for each.
+    needed: HashMap<u64, usize>,
+    /// `get_trace`: those pieces, from the documents it read, by (hour, number), each until the last text that needs it
+    /// is put together. The owners are looked up here, never in the doc store.
     known: Option<HashMap<(i64, u64), Arc<str>>>,
 }
 
 impl<'a> Texts<'a> {
     pub(crate) fn new(fs: Fields, segs: Cow<'a, [SegmentReader]>, limit: usize, counts: Counts) -> Texts<'a> {
         let limit = testing::OWNER_CACHE.get().unwrap_or(limit);
-        Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, known: None }
+        Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, needed: HashMap::new(), known: None }
     }
 
-    /// For `get_trace`: owners only among the documents given to `keep_own`.
+    /// For `get_trace`: owners only among the documents given to `keep_own`, after `need` saw every document.
     pub(crate) fn of_trace(fs: Fields, counts: Counts) -> Texts<'static> {
         let mut t = Texts::new(fs, Cow::Owned(Vec::new()), 0, counts);
         t.known = Some(HashMap::new());
@@ -211,7 +214,24 @@ impl<'a> Texts<'a> {
         })
     }
 
-    /// `get_trace`: keeps the own pieces of a document that it read, for the texts of the others.
+    /// `get_trace`, for each document of the trace before it reads the first one: notes the pieces that its texts with
+    /// a pointer need and that it does not own itself, in either text (D611; `build` finds the others in the document).
+    /// True: a text of it has a pointer.
+    pub(crate) fn need(&mut self, seg: &SegmentReader, doc: DocId) -> Result<bool> {
+        let pointed = self.pointed(seg, doc)?;
+        if pointed == [false; 2] {
+            return Ok(false);
+        }
+        let r = self.recipes(seg)?.expect("a text with a pointer has a recipe");
+        let own: Vec<std::ops::Range<u64>> = r.p.iter().flat_map(|p| p.values_for_doc(doc)).map(cut::run_of).collect();
+        for w in (0..2).filter(|w| pointed[*w]) {
+            let numbers = r.r[w].values_for_doc(doc).flat_map(cut::run_of);
+            numbers.filter(|n| !own.iter().any(|run| run.contains(n))).for_each(|n| *self.needed.entry(n).or_default() += 1);
+        }
+        Ok(true)
+    }
+
+    /// `get_trace`: keeps the own pieces of a document that it read that other documents need.
     pub(crate) fn keep_own(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument) -> Result<()> {
         let Some(r) = self.recipes(seg)? else { return Ok(()) };
         let own = r.own(doc);
@@ -229,8 +249,9 @@ impl<'a> Texts<'a> {
             if own[w].len() != vals[w].len() {
                 return Err(damaged(format!("span {:?} of trace {:?} owns {} pieces of its {} and has {} values", id_of(d, self.fs.span_id), id_of(d, self.fs.trace_id), own[w].len(), ["input", "output"][w], vals[w].len())));
             }
-            for (n, v) in own[w].iter().zip(&vals[w]) {
+            for (n, v) in own[w].iter().zip(&vals[w]).filter(|(n, _)| self.needed.contains_key(n)) {
                 known.insert((hour, *n), Arc::from(*v));
+                testing::TRACE_KEPT.set(testing::TRACE_KEPT.get() + 1);
             }
         }
         Ok(())
@@ -250,7 +271,7 @@ impl<'a> Texts<'a> {
             true => built.next().expect("one text for each"),
             false => self.fs.text(&d, w).into_owned(),
         });
-        Ok(with_texts(&self.fs, &d, &texts))
+        Ok(with_texts(&self.fs, &d, texts.each_ref().map(String::as_str)))
     }
 
     /// The whole text `which` of the stored document `doc` of `seg`, as one `String`: for the reference scan of the
@@ -358,14 +379,20 @@ impl<'a> Texts<'a> {
         }
         let mut out = Vec::with_capacity(plans.len());
         for k in 0..plans.len() {
-            let (mut text, mut have) = (String::new(), 0usize); // characters, when they are counted
+            let end = d.get_first(fs.r_end[plans[k].which]).and_then(|v| v.as_str());
+            // A whole text has every piece now: its string gets exactly its bytes (D611).
+            let room = match chars {
+                None => plans[k].recipe.iter().zip(&plans[k].slots).map(|(n, slot)| mine.get(n).copied().or(slot.as_deref()).map_or(0, str::len)).sum::<usize>() + end.map_or(0, str::len),
+                Some(_) => 0,
+            };
+            let (mut text, mut have) = (String::with_capacity(room), 0usize); // characters, when they are counted
             for i in 0..plans[k].recipe.len() {
                 if chars.is_some_and(|c| have >= c) {
                     break;
                 }
                 let n = plans[k].recipe[i];
-                let piece: Arc<str> = match mine.get(&n) {
-                    Some(v) => Arc::from(*v),
+                let piece: &str = match mine.get(&n) {
+                    Some(v) => v,
                     None => {
                         if plans[k].slots[i].is_none() {
                             let run = plans[k].owner_of[i].expect("looked up above");
@@ -375,18 +402,16 @@ impl<'a> Texts<'a> {
                                 self.read_owner((run.seg, run.doc), &mut plans[k..k + 1])?;
                             }
                         }
-                        plans[k].slots[i].clone().expect("read above")
+                        plans[k].slots[i].as_deref().expect("read above")
                     }
                 };
-                text.push_str(&piece);
+                text.push_str(piece);
                 if chars.is_some() {
                     have += piece.chars().count();
                 }
             }
             if chars.is_none_or(|c| have < c) {
-                if let Some(end) = d.get_first(fs.r_end[plans[k].which]).and_then(|v| v.as_str()) {
-                    text.push_str(end);
-                }
+                text.push_str(end.unwrap_or_default());
             }
             if let Some((cut, _)) = chars.and_then(|c| text.char_indices().nth(c)) {
                 text.truncate(cut);
@@ -395,6 +420,19 @@ impl<'a> Texts<'a> {
             count(&self.counts, 4, text.len());
             count(&self.counts, 5, 1);
             out.push(text);
+        }
+        if let Some(known) = &mut self.known {
+            // Every place that asked for a piece has it now. The last one lets it go: so the pieces that are kept and
+            // the texts of the answer are together never more than the whole answer (D611).
+            for n in plans.iter().flat_map(|p| p.pointers.iter().map(|i| p.recipe[*i])) {
+                if let Entry::Occupied(mut left) = self.needed.entry(n) {
+                    *left.get_mut() -= 1;
+                    if *left.get() == 0 {
+                        left.remove();
+                        known.remove(&(hour, n));
+                    }
+                }
+            }
         }
         Ok(out)
     }
@@ -522,12 +560,12 @@ fn own_values<'d>(fs: &Fields, d: &'d TantivyDocument) -> [Vec<&'d str>; 2] {
 /// values of the texts, the end bytes, the stored previews); each text as one value in the place of the first
 /// value of it, or where `Fields::to_doc` puts it (the input before the output, both before the attributes and the
 /// events); an empty text has no value.
-fn with_texts(fs: &Fields, d: &TantivyDocument, texts: &[String; 2]) -> TantivyDocument {
+pub(crate) fn with_texts(fs: &Fields, d: &TantivyDocument, texts: [&str; 2]) -> TantivyDocument {
     let mut out = TantivyDocument::default();
     let mut done = [false; 2];
     let mut put = |out: &mut TantivyDocument, w: usize| {
         if !std::mem::replace(&mut done[w], true) && !texts[w].is_empty() {
-            out.add_text([fs.input, fs.output][w], &texts[w]);
+            out.add_text([fs.input, fs.output][w], texts[w]);
         }
     };
     for (field, value) in d.field_values() {

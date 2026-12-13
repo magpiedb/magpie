@@ -1,0 +1,47 @@
+# main-perf, real-wildchat: percent of the CPU time, kind of thread, function
+ 22.13  docstore-compre
+ 17.42  docstore-compre|[.] ZSTD_RowFindBestMatch_noDict_5_4.constprop.0
+  1.18  docstore-compre|[.] ZSTD_compressBlock_lazy2_row
+  0.81  docstore-compre|[.] ZSTD_encodeSequences
+  0.50  docstore-compre|[.] ZSTD_compressBlock_doubleFast
+ 61.65  load
+ 17.05  load|[.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionR
+  4.59  load|[.] <magpiedb::tokenizer::WordTokenStream as tantivy_tokenizer_api::TokenStream>::advance
+  4.12  load|[.] core::unicode::unicode_data::alphabetic::lookup_slow
+  3.94  load|[.] core::unicode::unicode_data::conversions::lookup
+  3.88  load|[.] __GI___memcpy_sve
+  3.26  load|[.] <tantivy_fst::raw::registry::Registry>::entry
+  2.15  load|[.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterS
+  1.48  load|[.] tantivy_common::vint::read_u32_vint
+  1.34  load|[.] tantivy::tokenizer::lower_caser::to_lowercase_unicode
+  1.18  load|[.] __malloc_trim
+  1.10  load|[.] magpiedb::tokenizer::push_folded
+  1.04  load|[.] memcmp
+  0.82  load|[.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Bo
+  0.78  load|[.] _int_free
+  0.74  load|[.] tantivy_stacker::fastcmp::fast_short_slice_compare
+  0.72  load|[.] ZSTD_compressBlock_fast_noDict_5_1
+  0.69  load|[.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::DocIdRecorder>
+  0.69  load|[.] core::slice::sort::unstable::quicksort::quicksort::<(tantivy::schema::field::Field, tantivy::indexer::path
+  0.55  load|[.] <tantivy::postings::recorder::TfAndPositionRecorder as tantivy::postings::recorder::Recorder>::serialize
+  0.52  load|[.] malloc
+  0.51  load|[.] <tantivy::index::inverted_index_plugin::InvertedIndexPluginWriter>::index_document::<tantivy::schema::docu
+  0.40  load|[.] <tantivy_stacker::shared_arena_hashmap::Iter as core::iter::traits::iterator::Iterator>::next
+  0.37  load|[.] <tantivy::postings::serializer::PostingsSerializer>::write_doc
+  6.09  magpie-writer
+  0.57  magpie-writer|[.] cfree@GLIBC_2.17
+  0.53  magpie-writer|[.] __GI___memcpy_sve
+  0.53  magpie-writer|[.] unlink_chunk.constprop.0
+  0.52  magpie-writer|[.] _int_free
+  0.44  magpie-writer|[.] <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+  0.43  magpie-writer|[.] _int_malloc
+  5.73  main-perf
+  0.75  main-perf|[.] core::str::converts::from_utf8
+  0.55  main-perf|[.] magpiedb::trace::preview
+  0.50  main-perf|[.] _int_malloc
+  0.46  main-perf|[.] <serde_json::read::SliceRead>::skip_to_escape
+  0.36  main-perf|[.] malloc
+  0.11  segment_updater
+  5.39  thrd-tantivy-in
+  1.24  thrd-tantivy-in|[.] <tantivy_fst::raw::registry::Registry>::entry
+  0.62  thrd-tantivy-in|[.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionR

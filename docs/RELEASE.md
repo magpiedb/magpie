@@ -6,7 +6,7 @@ What is published, and where:
 
 | package | registry | from | how |
 |---|---|---|---|
-| `magpiedb` (Rust crate, `crates/core`) | crates.io | your machine | `cargo publish` |
+| `magpiedb-tantivy` (Rust crate, `crates/tantivy`: our copy of Tantivy, MIT), then `magpiedb` (Rust crate, `crates/core`) | crates.io | your machine | `cargo publish`, both in one command |
 | `magpiedb` (PyPI, `bindings/python`): 4 wheels and the sdist | PyPI | workflow `python-release`, from the tag only | trusted publishing (no token), only after the approval gate of step 0 |
 | `magpiedb-darwin-arm64`, `magpiedb-darwin-x64`, `magpiedb-linux-x64-gnu`, `magpiedb-linux-arm64-gnu`, then `magpiedb` (npm, `bindings/node`) | npm | the tarballs of workflow `node-release`, from your machine | `npm publish <tarball>` |
 | `magpie-server`: 4 archives `magpie-server-<version>-<platform>.tar.gz` (`macos-arm64`, `macos-x64`, `linux-x64`, `linux-arm64`) and `SHA256SUMS` | GitHub Releases | workflow `server-release`, from the tag only | uploaded to the draft release of the tag; public when you publish the draft |
@@ -53,7 +53,7 @@ gh run list --branch main --limit 5                 # the last run of `ci` on th
 cargo test --release -p magpiedb --test fixtures --test release_0_1_0   # the release fixtures fit this build (D255), and a store of the published 0.1.0 gives its answers (D567)
 ```
 
-- Version: one line for every package. For 0.1.0 nothing changes. For a later version: `version` in `[workspace.package]` of the root `Cargo.toml` (the crate, the server and the Python package take it from there), `version` in `bindings/node/package.json`, then `(cd bindings/node && npx napi version)` (the four `npm/*/package.json`), then `info.version` in `crates/server/openapi.json` (`cargo test -p magpie-server` checks it: `openapi::tests::the_document_names_this_build`), then `cargo check --workspace` (`Cargo.lock`). Check: `grep -rn '"version"' bindings/node/package.json bindings/node/npm/*/package.json` shows one number.
+- Version: one line for every package. For 0.1.0 nothing changes. For a later version: `version` in `[workspace.package]` of the root `Cargo.toml` (the crate, the server and the Python package take it from there), `version` in `bindings/node/package.json`, then `(cd bindings/node && npx napi version)` (the four `npm/*/package.json`), then `info.version` in `crates/server/openapi.json` (`cargo test -p magpie-server` checks it: `openapi::tests::the_document_names_this_build`), then the version of `tantivy` in `[workspace.dependencies]` of the root `Cargo.toml` (`=<version>`: our copy has the version of Magpie), then `cargo check --workspace` (`Cargo.lock`; it stops when the two differ). Check: `grep -rn '"version"' bindings/node/package.json bindings/node/npm/*/package.json` shows one number.
 - `CHANGELOG.md`: the date, and what merged since it was written.
 - What ships INSIDE a package must be right before the tag: the marks "Not in 0.1.0, it comes with the next release" in `bindings/node/README.md`, `bindings/node/index.d.ts`, `bindings/python/README.md`, `bindings/python/python/magpiedb/__init__.pyi`, `bindings/python/python/magpiedb/_types.py`, `bindings/python/python/magpiedb/__init__.py`, and the line "Version 0.1: the first release." of `crates/core/README.md`, go in the commit of the new version (the search line of step 7, on these files). npm, PyPI and crates.io show these files, and a published version never changes.
 - `node bench/readme-check.mjs` says `0 wrong`: the benchmark numbers of `README.md` and `docs-site/benchmarks.mdx` are the ones of the raw result files. What must be measured again first: `docs/RELEASE-BAR.md`, part C.
@@ -67,13 +67,17 @@ git rev-parse 'v0.1.0^{commit}' origin/main     # the same id twice: the tag is 
 git push origin v0.1.0
 ```
 
-## 2. The crate `magpiedb`
+## 2. The crates `magpiedb-tantivy` and `magpiedb`
+
+`magpiedb` needs `magpiedb-tantivy` of the same version: our copy of Tantivy with small changes (`crates/tantivy/CHANGES-FROM-TANTIVY.md`). So the copy goes to crates.io FIRST. Cargo 1.90 and newer does it by itself when both are named: it uploads the copy, waits until crates.io shows it, then uploads `magpiedb`. The name `magpiedb-tantivy` is new: its first publish takes it.
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only (AGENTS.md)
-cargo publish --dry-run -p magpiedb     # ends with "warning: aborting upload due to dry run"
-cargo publish -p magpiedb
+cargo publish --dry-run -p magpiedb-tantivy -p magpiedb     # ends with "warning: aborting upload due to dry run"
+cargo publish -p magpiedb-tantivy -p magpiedb
 ```
+
+If the second upload fails, the copy alone on crates.io does no harm: fix the cause and run `cargo publish -p magpiedb`.
 
 The lines "ignoring test ... is not included in the published package" (one for each file of `crates/core/tests/`: 40 on 2026-12-05) are expected: the tests are not in the package (they need `testdata/` of the repo). So is the line "ignoring `package.build` entry `build.rs`": out of the package on purpose, the published crate refuses its test features `pieces-default`, `test-record-blocks` and `test-pieces-by-hand` (D340). Before the publish, `.github/package-check.sh` must end with `package-check: passed` (it builds against the package as a user of crates.io would; CI job `packages_pack` runs it too).
 

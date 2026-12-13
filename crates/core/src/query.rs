@@ -22,7 +22,7 @@ use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::store::{column_text, testing};
 use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies, stored_fact};
-use crate::owners::{Counts, Texts, CALL_CACHE};
+use crate::owners::{with_texts, Counts, Texts, CALL_CACHE};
 use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
@@ -886,13 +886,14 @@ impl Store {
         let q = term(self.fields.trace_id, trace_id);
         let mut addrs: Vec<DocAddress> = s.search(&*q, &DocSetCollector)?.into_iter().collect();
         addrs.sort(); // doc store order: neighbours share a compressed block
-        // In two steps when a text of the trace has a pointer (5.2): every document is read as before, and the own
-        // pieces of each are kept; then the texts with a pointer are put together from them. Every owner is a
-        // document of the trace (1.4): no other document is read.
+        // In two steps when a text of the trace has a pointer (5.2): every document is read as before, and of the own
+        // pieces of each those are kept that another document needs (the columns say it before the first read,
+        // D611); then the texts with a pointer are put together from them. Every owner is a document of the trace
+        // (1.4): no other document is read.
         let mut texts = Texts::of_trace(self.fields, self.owner_counts.clone());
         let mut pointed = false;
         for a in &addrs {
-            pointed |= texts.pointed(s.segment_reader(a.segment_ord), a.doc_id)?.contains(&true);
+            pointed |= texts.need(s.segment_reader(a.segment_ord), a.doc_id)?;
         }
         let mut later: Vec<(usize, TantivyDocument)> = Vec::new();
         let mut spans: Vec<(Span, DocAddress)> = Vec::with_capacity(addrs.len());
@@ -926,7 +927,13 @@ impl Store {
             for run in spans.chunk_by_mut(|a, b| key(a) == key(b)).filter(|r| r.len() > 1) {
                 let docs = run
                     .iter()
-                    .map(|x| texts.whole(s.segment_reader(x.1.segment_ord), x.1.doc_id, s.doc::<TantivyDocument>(x.1)?))
+                    .map(|(span, a)| {
+                        let d: TantivyDocument = s.doc(*a)?;
+                        Ok(match texts.pointed(s.segment_reader(a.segment_ord), a.doc_id)? {
+                            [false, false] => d,
+                            _ => with_texts(&self.fields, &d, [&span.input, &span.output]), // put together above
+                        })
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 let mut by: Vec<usize> = (0..run.len()).collect();
                 let mut ordered = Vec::with_capacity(run.len());

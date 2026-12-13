@@ -1,0 +1,25 @@
+# main-perf, heavy: percent of the CPU time, kind of thread, function
+ 17.72  docstore-compre
+ 13.81  docstore-compre|[.] ZSTD_RowFindBestMatch_noDict_5_4.constprop.0
+  1.27  docstore-compre|[.] ZSTD_compressBlock_lazy2_row
+  0.61  docstore-compre|[.] ZSTD_encodeSequences
+  0.36  docstore-compre|[.] __GI___memset_generic
+ 77.11  load
+ 45.76  load|[.] <tantivy::postings::postings_writer::SpecializedPostingsWriter<tantivy::postings::recorder::TfAndPositionR
+  5.92  load|[.] <magpiedb::tokenizer::WordTokenStream as tantivy_tokenizer_api::TokenStream>::advance
+  5.89  load|[.] __GI___memcpy_sve
+  2.66  load|[.] <tantivy::tokenizer::lower_caser::LowerCaserTokenStream<tantivy::tokenizer::remove_long::RemoveLongFilterS
+  1.84  load|[.] tantivy_stacker::fastcmp::fast_short_slice_compare
+  1.65  load|[.] <tantivy_fst::raw::registry::Registry>::entry
+  1.64  load|[.] ZSTD_compressBlock_fast_noDict_5_1
+  1.43  load|[.] tantivy_common::vint::read_u32_vint
+  1.13  load|[.] <tantivy::postings::serializer::FieldSerializer<alloc::io::buffered::bufwriter::BufWriter<alloc::boxed::Bo
+  1.05  load|[.] magpiedb::tokenizer::push_folded
+  0.85  load|[.] memcmp
+  0.62  load|[.] core::slice::sort::unstable::quicksort::quicksort::<(tantivy::schema::field::Field, tantivy::indexer::path
+  0.53  load|[.] <tantivy::postings::recorder::TfAndPositionRecorder as tantivy::postings::recorder::Recorder>::serialize
+  0.25  magpie-writer
+  2.78  main-perf
+  0.69  main-perf|[.] _int_malloc
+  0.40  main-perf|[.] <serde_json::read::SliceRead>::skip_to_escape
+  0.08  thrd-tantivy-in
