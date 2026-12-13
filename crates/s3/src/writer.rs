@@ -23,7 +23,7 @@ use object_store::ObjectStoreExt;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
-use crate::{now_ms, plant, redact, Bucket, FileAt, Manifest, Moment, Res, Wire, MANIFEST_FORMAT};
+use crate::{now_ms, plant, redact, wire, Bucket, FileAt, Manifest, Moment, Res, Wire, MANIFEST_FORMAT};
 
 /// A check that `prepare` asks right before each claim (`WriterOptions::before_claim`), with the manifest that the
 /// claim would follow. `Err(reason)`: no claim; `prepare` returns an error that holds `reason`.
@@ -222,7 +222,7 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
     let have = |name: &str, size: u64| !name.ends_with(".del") && std::fs::metadata(dir.join(name)).is_ok_and(|md| md.len() == size);
     let todo: Vec<(&String, &FileAt)> = m.files.iter().filter(|(name, at)| !have(name, at.size)).collect();
     bucket.block(
-        futures::stream::iter(todo.into_iter().map(|(name, at)| async move {
+        futures::stream::iter(todo.into_iter().map(|(name, at)| wire::sized(at.size, async move {
             let to = dir.join(name);
             let tmp = dir.join(format!("{name}.restoring"));
             let mut body = bucket.s3().get(&bucket.key(&at.key)).await.map_err(|e| format!("{}: {}: {}", bucket.url, at.key, redact::s3("GET seg", &e)))?.into_stream();
@@ -240,7 +240,7 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
             drop(f);
             tokio::fs::rename(&tmp, &to).await?;
             Res::Ok(())
-        }))
+        })))
         .buffer_unordered(PARALLEL * 2)
         .try_collect::<Vec<()>>(),
     )?;
@@ -437,10 +437,11 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
 
 /// Makes the manifest that takes the store. True: it is in the bucket. False: another writer made that number.
 ///
-/// The answer can be lost after the service made the manifest (S08): a reset, a timeout, or a 500 after which the
-/// client's own second try is told "taken". A lost answer must not stop a start, and "taken" must not send a
-/// writer into a second round against its own manifest. So without a clear "made", the manifest under the number
-/// is read: it is this claim (the writer id of a start is in no other manifest), or it is another writer's.
+/// The answer can be lost after the service made the manifest (S08): a reset, a timeout, or a 500. The same bytes are
+/// then sent again to the same number (`Bucket::until_clear`), and that try is told "taken" when the first one was
+/// made, or lands between the two. A lost answer must not stop a start, and "taken" must not send a writer into a
+/// second round against its own manifest. So without a clear "made", the manifest under the number is read: it is this
+/// claim (the writer id of a start is in no other manifest), or it is another writer's.
 fn claimed(bucket: &Bucket, claim: &Manifest) -> Res<bool> {
     let lost = match bucket.put_manifest(claim) {
         Ok(true) => return Ok(true),
@@ -454,8 +455,8 @@ fn claimed(bucket: &Bucket, claim: &Manifest) -> Res<bool> {
         (Ok(Some(stored)), _) => Ok(stored.same_publication(claim)),
         // Not made, or the read failed too: the error of the claim itself.
         (_, Some(e)) => Err(e),
-        // "Taken", and nothing is there: look again.
-        (Ok(None), None) => Ok(false),
+        // Never "look again": a try of this claim can still land, and the next round would take it for another writer's.
+        (Ok(None), None) => Err(format!("manifest {} was refused as taken, and the bucket has no manifest {}. Start again.", claim.n, claim.n).into()),
         (Err(e), None) => Err(e),
     }
 }
@@ -978,7 +979,7 @@ impl Up {
     fn put_files(&self, todo: Vec<(File, FileAt)>) -> Res<()> {
         let bucket = &self.bucket;
         bucket.block(
-            futures::stream::iter(todo.into_iter().map(|(f, at)| async move {
+            futures::stream::iter(todo.into_iter().map(|(f, at)| wire::sized(at.size, async move {
                 let mut f = tokio::fs::File::from_std(f);
                 f.seek(std::io::SeekFrom::Start(0)).await?; // a second try of the same point
                 let mut w = BufWriter::new(bucket.s3().clone(), bucket.key(&at.key)); // one PUT, or multipart for a big file
@@ -988,7 +989,7 @@ impl Up {
                     return Err(format!("{}: {n} bytes uploaded, the file has {}", at.key, at.size).into());
                 }
                 Res::Ok(())
-            }))
+            })))
             .buffer_unordered(PARALLEL)
             .try_collect::<Vec<()>>(),
         )?;

@@ -27,6 +27,11 @@ pub struct S3Failure {
     pub retries: Option<u32>,
     /// True: the service has no such object.
     pub not_found: bool,
+    /// True: the service may have done the request, or may still do it. No whole answer came back (not for a request
+    /// that could not be sent: `object_store` tries that again by itself). Or the answer is a 409
+    /// (`ConditionalRequestConflict`): another request for the key is on its way, which can be an earlier try of this
+    /// one.
+    pub(crate) unclear: bool,
 }
 
 impl fmt::Display for S3Failure {
@@ -70,10 +75,11 @@ pub fn s3(what: &'static str, e: &object_store::Error) -> S3Failure {
     let text = e.to_string();
     let status = digits_after(&text, "status code: ", 3).filter(|s| (100..600).contains(s)).map(|s| s as u16);
     // How the request ended when the service gave no answer.
-    let mut transport = None;
+    let (mut transport, mut unclear) = (None, status == Some(409));
     let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(e);
     while let Some(s) = source {
         if let Some(h) = s.downcast_ref::<object_store::client::HttpError>() {
+            unclear = !matches!(h.kind(), K::Connect | K::Request);
             transport = Some(match h.kind() {
                 K::Connect => "could not connect",
                 K::Request => "the request could not be sent",
@@ -104,7 +110,7 @@ pub fn s3(what: &'static str, e: &object_store::Error) -> S3Failure {
             (None, None) => "failed",
         },
     };
-    S3Failure { what, kind, status, code: code_in(&text), retries: digits_after(&text, ", after ", 6).filter(|_| text.contains(" retries")), not_found: matches!(e, E::NotFound { .. }) }
+    S3Failure { what, kind, status, code: code_in(&text), retries: digits_after(&text, ", after ", 6).filter(|_| text.contains(" retries")), not_found: matches!(e, E::NotFound { .. }), unclear }
 }
 
 /// An error of a copy between a local file and the bucket (`object_store` hands its own errors on inside an

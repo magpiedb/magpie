@@ -18,7 +18,7 @@ use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWrite
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::HasLen;
 
-use crate::{plant, redact, show, Bucket, FileAt, Manifest, Moment, Res};
+use crate::{plant, redact, show, wire, Bucket, FileAt, Manifest, Moment, Res};
 
 #[derive(Clone, Debug)]
 pub struct ReaderOptions {
@@ -381,7 +381,7 @@ impl Reader {
 
     fn get(&self, key: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
         self.requests.fetch_add(1, Relaxed);
-        match self.bucket.block(self.bucket.s3().get_range(&self.bucket.key(key), range)) {
+        match self.bucket.block(wire::sized(range.end - range.start, self.bucket.s3().get_range(&self.bucket.key(key), range))) {
             Ok(b) => {
                 self.fetched.fetch_add(b.len() as u64, Relaxed);
                 Ok(b.to_vec())

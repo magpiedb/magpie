@@ -1872,7 +1872,7 @@ fn two_takeovers_at_once(env: &Env, p: &str, check: bool) -> Res<(Vec<Result<u64
                 })
             })
             .collect();
-        let held = wait_for("both claims at the proxy", 60, || Ok(proxy.fired(hold) >= 2));
+        let held = wait_for("both claims at the proxy", 60, || Ok(proxy.fired_for(hold) >= 2));
         proxy.remove(hold);
         (starts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("the start panicked".into()))).collect::<Vec<_>>(), held)
     });
@@ -2060,7 +2060,7 @@ fn two_servers_take_over_at_once_with_the_check_before_the_claim(env: &Env) -> R
                 scope.spawn(move || Srv::writer_at(env, Some(&endpoint), &format!("{p}-{i}"), p, &env.dir(&format!("{p}-{i}")), &["--s3-take-over"]))
             })
             .collect();
-        let held = wait_for("both claims at the proxy", 60, || Ok(proxy.fired(hold) >= 2));
+        let held = wait_for("both claims at the proxy", 60, || Ok(proxy.fired_for(hold) >= 2));
         proxy.remove(hold);
         (starts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("the start panicked".into()))).collect::<Vec<Res<Srv>>>(), held)
     });
@@ -2721,7 +2721,11 @@ fn every_request_is_counted(env: &Env) -> Res<Value> {
     store.close().map_err(s)?;
     up.finish().map_err(s)?;
     ensure!(proxy.fired(slow_down) == 2, "the two 503 answers were not made");
-    let wire = status.json()["wire"].clone();
+    let mut wire = status.json()["wire"].clone();
+    // On a busy machine the writer gives up a try after 2 s and sends it again. The proxy notes the first one when its
+    // answer comes: wait for it. That try failed for the writer, and not for the proxy.
+    let sent = wire.as_object().into_iter().flatten().filter(|(kind, _)| *kind != "failed").filter_map(|(_, n)| n.as_u64()).sum::<u64>();
+    let _ = wait_for("the proxy to note each request", 30, || Ok(proxy.seen().len() as u64 >= sent));
     let seen = proxy.seen();
     let n = |f: &dyn Fn(&magpie_s3_fault::Seen) -> bool| seen.iter().filter(|x| f(x)).count() as u64;
     let list = |x: &magpie_s3_fault::Seen| x.target.contains("list-type=");
@@ -2731,6 +2735,8 @@ fn every_request_is_counted(env: &Env) -> Res<Value> {
         "multipartCalls": n(&|x| x.method == "POST" && !x.target.contains("delete")), "deleteBatches": n(&|x| x.method == "POST" && x.target.contains("delete")),
         "delete": n(&|x| x.method == "DELETE"), "other": 0, "failed": n(&|x| x.status.is_none_or(|c| c >= 400)),
     });
+    ensure!(wire["failed"].as_u64() >= want["failed"].as_u64(), "the writer counted {wire}; the proxy saw {want}");
+    wire["failed"] = want["failed"].clone();
     ensure!(wire == want, "the writer counted {wire}; the proxy saw {want}");
     ensure!(want["failed"].as_u64() >= Some(2) && want["list"].as_u64() > Some(0) && want["deleteBatches"].as_u64() > Some(0) && want["put"].as_u64() > Some(10), "the test saw too little: {want}");
     Ok(want)
@@ -2945,8 +2951,8 @@ fn a_lost_answer_is_not_in_the_bucket_for_a_wait(env: &Env) -> Res<Value> {
     fired(&proxy, lost, "the manifest with commit A, whose answer is lost")?;
     let (stored, n) = in_bucket(&direct)?;
     ensure!(stored == a, "the manifest with commit A is not in the bucket");
-    let most = Duration::from_millis(1500 * scale());
-    let r = w.up.wait_uploaded(most);
+    wait_for("the writer to say that the manifest got no answer", 60, || Ok(!w.status.json()["lastError"].is_null()))?;
+    let r = w.up.wait_uploaded(Duration::from_millis(500 * scale()));
     ensure!(matches!(&r, Err(NotInBucket::TimedOut(Some(_)))), "a wait after commit A, whose manifest {n} is in the bucket with no answer: {r:?}");
     ensure!(w.commit()? == b, "the test counts its writes wrong");
     let h = waiter(&w.status, 120);
@@ -3068,6 +3074,397 @@ fn many_waits_and_waits_during_a_stop(env: &Env) -> Res<Value> {
     Ok(json!({"waits": 32, "manifestsThatAnswered": answers.len(), "stopped": 1}))
 }
 
+// ---------- how long a lost answer costs (ANU-143, docs/S3.md "A small request waits 2 s") ----------
+
+/// Longer than any test waits: an answer that does not come.
+const NEVER: Duration = Duration::from_secs(120);
+
+/// `f` in at most 10 s: one lost answer costs 2 s and the next try, never the 30 s of the S3 client.
+fn soon<T>(what: &str, f: impl FnOnce() -> Res<T>) -> Res<(T, f64)> {
+    let t = Instant::now();
+    let got = f().map_err(|e| format!("{what}: {e}"))?;
+    let took = t.elapsed();
+    ensure!(took < Duration::from_secs(10 * scale()), "{what}: took {took:?} after ONE answer that did not come");
+    Ok((got, took.as_secs_f64()))
+}
+
+/// Takes the rules away, and waits until the service has done every request that a `Delay` held: the try that the
+/// writer had given up lands now, after the later ones.
+fn land_late(proxy: &Proxy, held: u64) -> Res<()> {
+    proxy.clear();
+    wait_for("the held request to reach the service", 30, || Ok(proxy.count(|x| x.fault == Some("delay") && x.passed_on) as u64 >= held))
+}
+
+/// The store was at manifest `before`, and one start took it since, with one claim: the next number holds the next
+/// epoch, and the newest manifest is by the same writer.
+fn one_claim(direct: &Bucket, before: &magpie_s3::Manifest) -> Res<()> {
+    let claim = direct.manifest(before.n + 1).map_err(s)?;
+    let (newest, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    ensure!(
+        claim.writer_epoch == before.writer_epoch + 1 && newest.writer_epoch == claim.writer_epoch && newest.writer_id == claim.writer_id,
+        "the store was at manifest {} of epoch {}; the next one has epoch {}, and the newest ({}) has epoch {}",
+        before.n,
+        before.writer_epoch,
+        claim.writer_epoch,
+        newest.n,
+        newest.writer_epoch
+    );
+    Ok(())
+}
+
+/// Every manifest in the bucket, read whole: the numbers have no gap.
+fn all_manifests(direct: &Bucket) -> Res<Vec<magpie_s3::Manifest>> {
+    let all: Vec<_> = direct.manifests().map_err(s)?.into_iter().map(|(n, _)| direct.manifest(n)).collect::<Result<_, _>>().map_err(s)?;
+    ensure!(all.iter().enumerate().all(|(i, m)| m.n == i as u64 + 1), "the manifests have the numbers {:?}", all.iter().map(|m| m.n).collect::<Vec<_>>());
+    Ok(all)
+}
+
+/// The requests with the same method, target and body as the one that got a fault: how many, on how many
+/// connections.
+fn tries_of_the_faulty(proxy: &Proxy) -> Res<(usize, usize)> {
+    let seen = proxy.seen();
+    let first = seen.iter().find(|x| x.fault.is_some()).ok_or("no request got the fault: the test tested nothing")?;
+    let same: Vec<_> = seen.iter().filter(|x| (&x.method, &x.target, &x.body) == (&first.method, &first.target, &first.body)).collect();
+    Ok((same.len(), same.iter().map(|x| x.connection).collect::<BTreeSet<_>>().len()))
+}
+
+/// One answer does not come, once for each small request of a start: the list, the manifest, the test object, a
+/// file of the download, the claim. The start is done in 10 s, with ONE claim. Then the try that was given up
+/// reaches the service, after the later one: nothing changes, and the writer goes on with its store.
+fn a_start_waits_seconds_for_a_lost_answer(env: &Env) -> Res<Value> {
+    let p = "patience-start";
+    bucket_store(env, p, &env.dir("patience-start-0"))?;
+    let direct = env.bucket(p)?;
+    let mut out = serde_json::Map::new();
+    for (i, (name, method, part)) in [("list", "GET", "list-type=2"), ("manifest", "GET", MANIFEST), ("testObject", "PUT", "/probe/"), ("file", "GET", "/seg/"), ("claim", "PUT", MANIFEST)].into_iter().enumerate() {
+        let proxy = env.proxy()?;
+        let (before, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+        let rule = proxy.add(Rule::on(method, part, Fault::Delay(NEVER)).times(1));
+        let (mut w, took) = soon(&format!("a start whose {name} gets no answer"), || Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(&format!("patience-start-{}", i + 1)), quick()))?;
+        ensure!(proxy.fired(rule) == 1, "{name}: the fault was not made");
+        one_claim(&direct, &before).map_err(|e| format!("{name}, after the start: {e}"))?;
+        land_late(&proxy, 1)?;
+        one_claim(&direct, &before).map_err(|e| format!("{name}, after the late try: {e}"))?;
+        w.writes = before.wal_seq;
+        let n = w.commit()?;
+        w.uploaded(n)?;
+        ensure!(w.status.fenced().is_none(), "{name}: the writer took its own late claim for another writer's: {:?}", w.status.fenced());
+        let (tries, connections) = tries_of_the_faulty(&proxy)?;
+        ensure!(tries == connections && tries >= 2, "{name}: {tries} tries came on {connections} connections");
+        w.store.close().map_err(s)?;
+        w.up.finish().map_err(s)?;
+        out.insert(name.into(), json!(took));
+    }
+    Ok(json!({"seconds": out}))
+}
+
+/// The same for an upload: a file of the commit, then its manifest. The manifest that lands late changes nothing, also
+/// when the writer has made the next ones meanwhile. And for the cleanup: a delete.
+fn an_upload_waits_seconds_for_a_lost_answer(env: &Env) -> Res<Value> {
+    let p = "patience-upload";
+    let direct = env.bucket(p)?;
+    let mut out = serde_json::Map::new();
+    let proxy = env.proxy()?;
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    for (name, part) in [("file", "/seg/"), ("manifest", MANIFEST)] {
+        let rule = proxy.add(Rule::on("PUT", part, Fault::Delay(NEVER)).times(1));
+        let n = w.commit()?;
+        let ((), took) = soon(&format!("an upload whose {name} gets no answer"), || w.uploaded(n))?;
+        ensure!(proxy.fired(rule) == 1, "{name}: the fault was not made");
+        out.insert(name.into(), json!(took));
+        // Two more commits, then the late one.
+        for _ in 0..2 {
+            let n = w.commit()?;
+            w.uploaded(n)?;
+        }
+        let before = all_manifests(&direct)?;
+        land_late(&proxy, out.len() as u64)?;
+        ensure!(all_manifests(&direct)?.starts_with(&before), "{name}: the late try changed a manifest");
+        ensure!(w.status.fenced().is_none(), "{name}: the writer was fenced: {:?}", w.status.fenced());
+        bucket_is_whole(&direct, true)?;
+    }
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    // The cleanup: the delete of the old manifests.
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), magpie_s3::WriterOptions { gc_interval: Duration::from_millis(50), gc_grace: Duration::ZERO, ..quick() })?;
+    w.writes = in_bucket(&direct)?.0;
+    let rule = proxy.add(Rule::on("POST", "?delete", Fault::Delay(NEVER)).body_has(MANIFEST).times(1));
+    // The uploads and the cleanup have one thread: an upload after the delete was sent waits for it.
+    let ((), took) = soon("a cleanup whose delete gets no answer", || loop {
+        let sent = proxy.fired(rule) == 1;
+        let n = w.commit()?;
+        w.uploaded(n)?;
+        if sent {
+            return Ok(());
+        }
+    })?;
+    out.insert("delete".into(), json!(took));
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    bucket_is_whole(&direct, true)?;
+    Ok(json!({"seconds": out}))
+}
+
+/// The same for a reader: the list and the manifest of a refresh, and a block of a query.
+fn a_reader_waits_seconds_for_a_lost_answer(env: &Env) -> Res<Value> {
+    let p = "patience-reader";
+    let mut w = Lib::start(env, env.endpoint.as_deref(), p, &env.dir(p), quick())?;
+    let n = w.commit()?;
+    w.uploaded(n)?;
+    let proxy = env.proxy()?;
+    let mut out = serde_json::Map::new();
+    let lose = |part: &str| proxy.add(Rule::on("GET", part, Fault::Delay(NEVER)).times(1));
+    let b = env.bucket_at(p, Some(&proxy.endpoint()))?;
+    let r = magpie_s3::Reader::open(&b, &env.dir("patience-reader-cache"), magpie_s3::ReaderOptions::default()).map_err(s)?;
+    let rule = lose("/seg/");
+    let (store, took) = soon("a read whose block gets no answer", || r.store().map_err(s))?;
+    ensure!(proxy.fired(rule) == 1 && store.span_count() == 1, "the open of the reader");
+    out.insert("block".into(), json!(took));
+    for (name, part) in [("list", "list-type=2"), ("manifest", MANIFEST)] {
+        let n = w.commit()?;
+        w.uploaded(n)?;
+        let rule = lose(part);
+        let (moved, took) = soon(&format!("a refresh whose {name} gets no answer"), || r.refresh(&store).map_err(s))?;
+        ensure!(proxy.fired(rule) == 1 && moved && store.span_count() == n, "the refresh moved: {moved}, {} spans of {n}", store.span_count());
+        out.insert(name.into(), json!(took));
+    }
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"seconds": out}))
+}
+
+/// The service makes the claim at once, and its answer comes when nobody waits for it any more. The writer finds its
+/// own claim: one manifest, one writer, and it goes on.
+fn a_claim_whose_answer_comes_late_is_one_claim(env: &Env) -> Res<Value> {
+    let p = "patience-hold";
+    let before = bucket_store(env, p, &env.dir("patience-hold-0"))?;
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let hold = proxy.add(Rule::on("PUT", MANIFEST, Fault::Hold(NEVER)).times(1));
+    let (mut w, took) = soon("a start whose claim is made and not answered", || Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick()))?;
+    ensure!(proxy.fired(hold) == 1, "the fault was not made");
+    one_claim(&direct, &before)?;
+    proxy.clear(); // the answer goes out now
+    pause(200);
+    one_claim(&direct, &before).map_err(|e| format!("after the late answer: {e}"))?;
+    w.writes = before.wal_seq;
+    let n = w.commit()?;
+    w.uploaded(n)?;
+    ensure!(w.status.fenced().is_none(), "the writer was fenced: {:?}", w.status.fenced());
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"seconds": took}))
+}
+
+/// Runs `f` while the first try of its next manifest is slow on its way, and the service answers the later ones `409`
+/// as long as it is (S3 does: `ConditionalRequestConflict`). Nothing is under the number meanwhile. Then it lands.
+fn meets_its_first_try<T>(proxy: &Proxy, what: &str, f: impl FnOnce() -> Res<T>) -> Res<(T, f64)> {
+    let landed = || proxy.count(|x| x.fault == Some("delay") && x.passed_on);
+    let before = landed();
+    let late = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(NEVER)).times(1));
+    let conflict = proxy.add(Rule::on("PUT", MANIFEST, Fault::conflict()));
+    std::thread::scope(|scope| {
+        let service = scope.spawn(|| {
+            wait_for("a try that meets the first one", 30, || Ok(proxy.fired(conflict) >= 1))?;
+            proxy.remove(late);
+            wait_for("the first try to land", 30, || Ok(landed() > before))?;
+            proxy.remove(conflict);
+            Res::Ok(())
+        });
+        let got = soon(what, f);
+        service.join().map_err(|_| "the service panicked")??;
+        got
+    })
+}
+
+/// A writer whose try is refused by a `409` sends it again until its own first try is there, and knows it: one claim,
+/// and one manifest for an upload. Before, a start took a `409` for another writer's claim and looked again: then its
+/// own first try landed, and it claimed the store a second time.
+fn a_conflict_with_its_own_first_try_is_one_claim(env: &Env) -> Res<Value> {
+    let p = "patience-409";
+    let before = bucket_store(env, p, &env.dir("patience-409-0"))?;
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let (mut w, start) = meets_its_first_try(&proxy, "a start whose claim meets its own first try", || Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick()))?;
+    one_claim(&direct, &before)?;
+    w.writes = before.wal_seq;
+    let n = w.commit()?;
+    w.uploaded(n)?;
+    let numbers = all_manifests(&direct)?.len();
+    let n = w.commit()?;
+    let ((), upload) = meets_its_first_try(&proxy, "an upload whose manifest meets its own first try", || w.uploaded(n))?;
+    let after = all_manifests(&direct)?.len();
+    ensure!(after == numbers + 1, "{after} manifests after one more commit, {numbers} before");
+    ensure!(w.status.fenced().is_none(), "the writer was fenced: {:?}", w.status.fenced());
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"seconds": {"start": start, "upload": upload}}))
+}
+
+/// Two starts at once, each as `magpie-server` makes it, and the first try of each claim gets no answer: both were
+/// made or refused by the service (`Lose`), or both wait on their way and land when the starts are over (`Delay`).
+/// Exactly one is the writer, and its claim is the only one. The late tries change nothing.
+fn two_starts_at_once_with_lost_answers_have_one_writer(env: &Env) -> Res<Value> {
+    let mut won = Vec::new();
+    for (case, fault) in [("lose", Fault::Lose), ("delay", Fault::Delay(NEVER))] {
+        let p = format!("patience-two-{case}");
+        let m = bucket_store(env, &p, &env.dir(&format!("{p}-0")))?;
+        let direct = env.bucket(&p)?;
+        let proxy = env.proxy()?;
+        let rule = proxy.add(Rule::on("PUT", MANIFEST, fault).times(2));
+        let endpoint = proxy.endpoint();
+        let there = Arc::new(AtomicU64::new(0));
+        let results: Vec<Result<u64, String>> = std::thread::scope(|scope| {
+            let starts: Vec<_> = (1..=2)
+                .map(|i| {
+                    let (endpoint, d, p, there) = (&endpoint, env.dir(&format!("{p}-{i}")), &p, there.clone());
+                    scope.spawn(move || -> Result<u64, String> {
+                        let refuse = magpie_s3::refuse_a_newer_epoch();
+                        // No claim before both starts have passed their check.
+                        let before_claim: magpie_s3::BeforeClaim = Arc::new(move |m: &magpie_s3::Manifest| {
+                            refuse(m)?;
+                            there.fetch_add(1, Relaxed);
+                            wait_for("the other start", 60, || Ok(there.load(Relaxed) >= 2))
+                        });
+                        let b = env.bucket_at(p, Some(endpoint))?;
+                        Ok(prepare(&b, &d, magpie_s3::WriterOptions { before_claim: Some(before_claim), ..quick() }).map_err(s)?.writer_epoch())
+                    })
+                })
+                .collect();
+            starts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("the start panicked".into()))).collect()
+        });
+        ensure!(proxy.fired(rule) == 2, "{case}: the two faults were not made: {results:?}");
+        if case == "delay" {
+            land_late(&proxy, 2)?;
+        }
+        ensure!(results.iter().filter(|r| r.is_ok()).count() == 1, "{case}: exactly one start must be the writer: {results:?}");
+        let (newest, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+        ensure!((newest.n, newest.writer_epoch) == (m.n + 1, m.writer_epoch + 1), "{case}: the newest manifest is {} of epoch {}; the store was at {} of epoch {}", newest.n, newest.writer_epoch, m.n, m.writer_epoch);
+        won.push(json!({"case": case, "refused": results.iter().find_map(|r| r.as_ref().err())}));
+    }
+    Ok(json!(won))
+}
+
+/// A service that takes 3 s for EVERY request: more than the first wait of a small one. A start on an empty prefix, a
+/// start from the bucket with an upload and a stop, and a reader that opens and refreshes: slower than with one long
+/// wait, and nothing fails. The three run at the same time.
+fn a_slow_service_still_works(env: &Env) -> Res<Value> {
+    let (p, empty) = ("patience-slow", "patience-slow-empty");
+    let before = bucket_store(env, p, &env.dir("patience-slow-0"))?;
+    let proxy = env.proxy()?;
+    proxy.add(Rule::on("", "", Fault::Delay(Duration::from_secs(3))));
+    let at = proxy.endpoint();
+    let step = |t: &mut Instant| std::mem::replace(t, Instant::now()).elapsed().as_secs_f64();
+    let first = || -> Res<Value> {
+        let mut t = Instant::now();
+        let w = Lib::start(env, Some(&at), empty, &env.dir(empty), quick())?;
+        let start = step(&mut t);
+        w.store.close().map_err(s)?;
+        w.up.finish().map_err(|e| format!("the stop of the first writer: {e}"))?;
+        Ok(json!({"startOnAnEmptyPrefix": start}))
+    };
+    let writer = || -> Res<Value> {
+        let mut t = Instant::now();
+        let mut w = Lib::start(env, Some(&at), p, &env.dir("patience-slow-1"), quick())?;
+        let start = step(&mut t);
+        w.writes = before.wal_seq;
+        let n = w.commit()?;
+        w.uploaded(n)?;
+        let upload = step(&mut t);
+        w.store.close().map_err(s)?;
+        w.up.finish().map_err(|e| format!("the stop: {e}"))?;
+        ensure!(w.status.fenced().is_none(), "the writer was fenced: {:?}", w.status.fenced());
+        Ok(json!({"startFromTheBucket": start, "upload": upload, "stop": step(&mut t)}))
+    };
+    let b = env.bucket_at(p, Some(&at))?;
+    let reader = || -> Res<_> {
+        let t = Instant::now();
+        let r = magpie_s3::Reader::open(&b, &env.dir("patience-slow-cache"), magpie_s3::ReaderOptions::default()).map_err(s)?;
+        let store = r.store().map_err(s)?;
+        ensure!(store.span_count() == 3, "the reader has {} spans of 3", store.span_count());
+        Ok((r, store, t.elapsed().as_secs_f64()))
+    };
+    let (first, writer, (r, store, open)) = std::thread::scope(|scope| {
+        let (first, writer, reader) = (scope.spawn(first), scope.spawn(writer), scope.spawn(reader));
+        let gone = |_| "a part of the test panicked".to_string();
+        Res::Ok((first.join().map_err(gone)??, writer.join().map_err(gone)??, reader.join().map_err(gone)??))
+    })?;
+    let t = Instant::now();
+    ensure!(r.refresh(&store).map_err(s)? && store.span_count() == 4, "the refresh: {} spans of 4", store.span_count());
+    let refresh = t.elapsed().as_secs_f64();
+    proxy.clear();
+    for p in [p, empty] {
+        bucket_is_whole(&*env.bucket(p)?, true)?;
+    }
+    Ok(json!({"seconds": {"first": first, "writer": writer, "reader": {"open": open, "refresh": refresh}}}))
+}
+
+/// A whole file keeps the 30 s of the client: every part of an upload, and the download of the big file, take 5 s, and
+/// each is sent once. A small answer that comes slowly, a piece at a time, is not cut either: a block that takes 4 s
+/// is one request.
+fn a_thin_line_is_not_cut(env: &Env) -> Res<Value> {
+    let p = "patience-thin";
+    let proxy = env.proxy()?;
+    let slow = proxy.add(Rule::on("PUT", "partNumber=", Fault::Delay(Duration::from_secs(5))));
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    let mut rng = Rng(0x7418_A113);
+    let spans = 24 * 16; // 24 MiB of random words in one commit: one file above 10 MiB, in two parts
+    for i in 0..spans {
+        let mut span = magpiedb::Span::new(format!("thin-{i}"), "r", "agent_run", 1 + i as i64);
+        span.input = rng.text(64 << 10);
+        w.store.write(vec![span]).map_err(s)?;
+    }
+    w.writes = spans;
+    w.store.commit().map_err(s)?;
+    wait_for("the upload of the big commit", 120, || Ok(w.seq() >= spans))?;
+    let parts = proxy.fired(slow);
+    let sent: BTreeSet<String> = proxy.seen().into_iter().filter(|x| x.target.contains("partNumber=")).map(|x| x.target).collect();
+    // A busy MinIO resets a connection now and then, and the client sends that request again. So here and below: fewer
+    // than two requests for each part or block, not exactly one. A request that its wait cuts is sent three times.
+    ensure!(sent.len() >= 2 && parts < 2 * sent.len() as u64, "{parts} requests for {} parts of an upload: a part was cut and sent again", sent.len());
+    let (m, _) = env.bucket(p)?.newest().map_err(s)?.ok_or("no manifest")?;
+    let big = m.files.values().max_by_key(|at| at.size).ok_or("no file")?;
+    let down = proxy.add(Rule::on("GET", &big.key, Fault::Trickle(Duration::from_secs(5))));
+    let b = env.bucket_at(p, Some(&proxy.endpoint()))?;
+    magpie_s3::restore(&b, &env.dir("patience-thin-copy"), &m).map_err(s)?;
+    ensure!(proxy.fired(down) < 3, "the download of the big file was sent {} times", proxy.fired(down));
+    proxy.clear();
+    let before = proxy.seen().len();
+    proxy.add(Rule::on("GET", "/seg/", Fault::Trickle(Duration::from_secs(4))));
+    let r = magpie_s3::Reader::open(&b, &env.dir("patience-thin-cache"), magpie_s3::ReaderOptions::default()).map_err(s)?;
+    let t = Instant::now();
+    let store = r.store().map_err(s)?;
+    let took = t.elapsed();
+    let gets = proxy.seen()[before..].iter().filter(|x| x.method == "GET" && x.target.contains("/seg/")).count() as u64;
+    proxy.clear();
+    ensure!(store.span_count() == spans && took >= Duration::from_secs(3), "the reader: {} spans after {took:?}", store.span_count());
+    // `requests`: one for each block, however often it was sent. The LIST and the manifest are two of them.
+    ensure!(gets < 2 * (r.counters().0 - 2), "{gets} GETs for {} reads of the reader: an answer on its way was cut", r.counters().0 - 2);
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"parts": parts, "bigFileBytes": big.size, "blocks": gets, "openSeconds": took.as_secs_f64()}))
+}
+
+/// A bucket that answers 503 gets the tries of the S3 client and no more: 11 for a request (its 10 second tries),
+/// with a longer pause before each, as before ANU-143. The waits of a small request count only tries with NO answer.
+fn a_bucket_that_says_slow_down_gets_no_storm(env: &Env) -> Res<Value> {
+    let p = "patience-503";
+    bucket_store(env, p, &env.dir("patience-503-0"))?;
+    let proxy = env.proxy()?;
+    let b = env.bucket_at(p, Some(&proxy.endpoint()))?;
+    let mut out = serde_json::Map::new();
+    for (name, method, part) in [("list", "GET", "list-type=2"), ("claim", "PUT", MANIFEST)] {
+        let rule = proxy.add(Rule::on(method, part, Fault::slow_down()));
+        let t = Instant::now();
+        let e = prepare(&b, &env.dir("patience-503-1"), quick()).err().ok_or("a start whose every request is answered 503 started")?.to_string();
+        ensure!(e.contains("HTTP 503 SlowDown"), "{name}: the error: {e}");
+        ensure!(proxy.fired(rule) == 11, "{name}: {} requests to a bucket that says SlowDown", proxy.fired(rule));
+        out.insert(name.into(), json!(t.elapsed().as_secs_f64()));
+        proxy.clear();
+    }
+    Ok(json!({"secondsUntilTheError": out}))
+}
+
 /// Where a test can run.
 #[derive(Clone, Copy, PartialEq)]
 enum Needs {
@@ -3119,6 +3516,15 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_lost_answer_is_not_in_the_bucket_for_a_wait", a_lost_answer_is_not_in_the_bucket_for_a_wait, Needs::Proxy),
     ("a_wait_after_a_skipped_point_is_answered_by_the_next_one", a_wait_after_a_skipped_point_is_answered_by_the_next_one, Needs::Proxy),
     ("many_waits_and_waits_during_a_stop", many_waits_and_waits_during_a_stop, Needs::Proxy),
+    ("a_start_waits_seconds_for_a_lost_answer", a_start_waits_seconds_for_a_lost_answer, Needs::Proxy),
+    ("an_upload_waits_seconds_for_a_lost_answer", an_upload_waits_seconds_for_a_lost_answer, Needs::Proxy),
+    ("a_reader_waits_seconds_for_a_lost_answer", a_reader_waits_seconds_for_a_lost_answer, Needs::Proxy),
+    ("a_claim_whose_answer_comes_late_is_one_claim", a_claim_whose_answer_comes_late_is_one_claim, Needs::Proxy),
+    ("a_conflict_with_its_own_first_try_is_one_claim", a_conflict_with_its_own_first_try_is_one_claim, Needs::Proxy),
+    ("two_starts_at_once_with_lost_answers_have_one_writer", two_starts_at_once_with_lost_answers_have_one_writer, Needs::Proxy),
+    ("a_slow_service_still_works", a_slow_service_still_works, Needs::Proxy),
+    ("a_thin_line_is_not_cut", a_thin_line_is_not_cut, Needs::Proxy),
+    ("a_bucket_that_says_slow_down_gets_no_storm", a_bucket_that_says_slow_down_gets_no_storm, Needs::Proxy),
 ];
 
 fn main() {

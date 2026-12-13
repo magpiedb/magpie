@@ -11,6 +11,7 @@
 //! - `Lose`: the request REACHES the service, and the connection is reset with no answer.
 //! - `Hold`: the request reaches the service, and its answer comes this much later (after the client gave up).
 //! - `Delay`: the request waits before it is passed on (a slow service).
+//! - `Trickle`: the answer comes in small pieces (a thin line).
 //!
 //! Real S3 does all of these (AWS: "an InternalError may be returned although the request was done"); MinIO on
 //! localhost does none of them by itself. The proxy keeps a list of every request it saw (`Proxy::seen`).
@@ -18,6 +19,7 @@
 //! Plain threads and blocking sockets: one thread per connection. A thread ends when its client closes, or after
 //! `IDLE` with no byte: no thread of a test that was stopped runs on.
 
+use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -48,12 +50,20 @@ pub enum Fault {
     Hold(Duration),
     /// Passed on after this long, or when the rule is taken away.
     Delay(Duration),
+    /// Passed on at once; the body of the answer comes in 16 pieces over this time.
+    Trickle(Duration),
 }
 
 impl Fault {
     /// 503 SlowDown, as S3 answers when it wants fewer requests. Not passed on.
     pub fn slow_down() -> Fault {
         Fault::Refuse { status: 503, body: aws_error("SlowDown", "Please reduce your request rate.") }
+    }
+
+    /// 409 ConditionalRequestConflict, as S3 answers a create while another one of the same key is on its way. Not
+    /// passed on.
+    pub fn conflict() -> Fault {
+        Fault::Refuse { status: 409, body: aws_error("ConditionalRequestConflict", "The conditional request cannot succeed due to a conflicting operation against this resource.") }
     }
 
     /// 500 InternalError. Not passed on.
@@ -74,6 +84,7 @@ impl Fault {
             Fault::Lose => "lose",
             Fault::Hold(_) => "hold",
             Fault::Delay(_) => "delay",
+            Fault::Trickle(_) => "trickle",
         }
     }
 }
@@ -137,6 +148,8 @@ impl Rule {
 /// A request the proxy saw.
 #[derive(Clone, Debug)]
 pub struct Seen {
+    /// The connection it came on: 1 is the first one that the proxy took.
+    pub connection: u64,
     pub method: String,
     /// Path and query, as sent.
     pub target: String,
@@ -165,6 +178,8 @@ struct Slot {
     fired: u64,
     /// Of those: the fault is made. For a fault that passes the request on: the service has done the request.
     done: u64,
+    /// The bodies of the requests that got the fault, each once.
+    bodies: HashSet<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -172,6 +187,7 @@ struct State {
     rules: Vec<Slot>,
     next_id: u64,
     seen: Vec<Seen>,
+    connections: u64,
 }
 
 struct Shared {
@@ -226,7 +242,7 @@ impl Proxy {
         let mut st = self.shared.state.lock().unwrap();
         st.next_id += 1;
         let id = st.next_id;
-        st.rules.push(Slot { id, rule, named: 0, fired: 0, done: 0 });
+        st.rules.push(Slot { id, rule, named: 0, fired: 0, done: 0, bodies: HashSet::new() });
         RuleId(id)
     }
 
@@ -243,6 +259,12 @@ impl Proxy {
     /// gone.
     pub fn fired(&self, id: RuleId) -> u64 {
         self.shared.state.lock().unwrap().rules.iter().find(|s| s.id == id.0).map_or(0, |s| s.fired)
+    }
+
+    /// How many requests with a body of their own got the fault of this rule: a request that a client sends again,
+    /// because no answer came, has the same body and counts once.
+    pub fn fired_for(&self, id: RuleId) -> usize {
+        self.shared.state.lock().unwrap().rules.iter().find(|s| s.id == id.0).map_or(0, |s| s.bodies.len())
     }
 
     /// How many faults of this rule are made. For a fault that passes its request on (`AnswerLost`, `Lose`,
@@ -428,6 +450,11 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
     let mut out = client.try_clone()?;
     let mut r = BufReader::new(client);
     let mut up: Option<BufReader<TcpStream>> = None;
+    let connection = {
+        let mut st = shared.state.lock().unwrap();
+        st.connections += 1;
+        st.connections
+    };
     while let Some(head) = read_head(&mut r)? {
         let mut parts = head.first.split(' ');
         let (method, target) = (parts.next().unwrap_or_default().to_string(), parts.next().unwrap_or_default().to_string());
@@ -443,6 +470,7 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
                 slot.named += 1;
                 if slot.named > slot.rule.skip && slot.fired < slot.rule.times {
                     slot.fired += 1;
+                    slot.bodies.insert(body.clone());
                     fault = Some((slot.id, slot.rule.fault.clone()));
                     break;
                 }
@@ -451,7 +479,7 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
         };
         let (rule, fault) = fault.map_or((0, None), |(id, f)| (id, Some(f)));
         let head_only = method == "HEAD";
-        let mut seen = Seen { method, target, body_bytes: body.len(), body: if body.len() <= KEEP_BODY { body.clone() } else { Vec::new() }, fault: fault.as_ref().map(Fault::name), passed_on: false, status: None, at: Instant::now() };
+        let mut seen = Seen { connection, method, target, body_bytes: body.len(), body: if body.len() <= KEEP_BODY { body.clone() } else { Vec::new() }, fault: fault.as_ref().map(Fault::name), passed_on: false, status: None, at: Instant::now() };
         let note = |seen: Seen| shared.state.lock().unwrap().seen.push(seen);
         match &fault {
             Some(Fault::Refuse { status, body }) => {
@@ -501,6 +529,15 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
                 let _ = out.write_all(&answer_head.raw).and_then(|()| out.write_all(&answer_body));
                 let _ = out.shutdown(Shutdown::Both);
                 return Ok(());
+            }
+            Some(Fault::Trickle(d)) => {
+                note(seen);
+                out.write_all(&answer_head.raw)?;
+                for piece in answer_body.chunks(answer_body.len().div_ceil(16).max(1)) {
+                    wait(shared, rule, *d / 16);
+                    out.write_all(piece)?;
+                }
+                continue;
             }
             _ => {}
         }

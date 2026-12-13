@@ -10284,3 +10284,41 @@ A sixteenth of the memory of a segment (3.6 MB of 58). One load per cell (`tries
 - The tests of Tantivy on our copy: 1,408 pass, 0 fail (1,346 unit tests, 5 of them ours; our 4 of `magpie_changes.rs`; 53 examples in the docs; 5 with the fail points). Not run: 8 unit tests and 2 examples that Tantivy itself marks as ignored, and the tests of the features `quickwit` and `jitexpr`, which we do not build. Two of the unit tests look for a panic of a debug check, so they need a build without `--release` (`crates/tantivy/upstream.sh test` does that).
 
 **Limits.** Two machines (Graviton3 and a laptop, both arm64); no timed run on x64. The tables without a write log, the steps, the live writes, the imports and the profiles are of this code on `151a9203`, before the rebase on `ee5f987e`, which changes only when a load with a write log commits; the suites ran again after the rebase. `Durability::Os` was not timed. The gain depends on how much the texts have in common from their START: everything after the first difference is read in full, and a text whose first 256 bytes are new is read in full. An earlier text is found only in the same segment, and only while it has a place in the kept texts. Only the tokenizer of the store gives the promise of D615.
+
+---
+
+## F-P-1. One lost answer of a bucket costs 2 s now, not 30 s (ANU-143)
+
+**Status: TESTED against MinIO with a fault proxy, 2026-12-13. Not run on Amazon S3.** The seconds are of one run on a shared Linux machine. They are waits, not work, so they show the size of the gain and are no benchmark. Files: `results/anu143-s3-patience/`. The rule, and the class of every request: `docs/S3.md`, "A small request waits 2 s, not 30 s". Decisions: D-P-1 to D-P-5.
+
+**One answer never comes**, everything else is healthy. Seconds until the work is done. "Before" is the code of `d9b3ac45` with the same tests.
+
+| what was waiting | the answer that did not come | before | now |
+|---|---|---|---|
+| a start | the list | 30.1 | 2.1 |
+| a start | the claim (a manifest PUT) | **the start failed** after 30 s | 2.2 |
+| a start | the claim, which the bucket did make | 30.0 | 2.1 |
+| a start | the claim; the first try lands while the second is on its way (a `409`) | no second try | 2.4 |
+| two starts at the same time | both claims | **neither became the writer** | one writer |
+| an upload | a small file | 30.1 | 2.1 |
+| an upload | its manifest | 30.0 | 2.1 |
+| the cleanup | the delete | 30.1 | 2.2 |
+| a query on a read-only server | one block | 30.1 | 2.1 |
+| a refresh of a read-only server | the list, or the manifest | 30.1 | 2.1 |
+
+**The price: a service that needs 3 s for every request.** It still works, and each small request costs about 2 s more, because the first try is given up. A service that slow is not normal: S3 answers a small request in tens of milliseconds.
+
+| | before, s | now, s |
+|---|---|---|
+| start on an empty prefix | 21.0 | 42.9 |
+| start from the bucket | 24.1 | 48.0 |
+| upload | 12.0 | 30.6 |
+| reader: open, refresh | 9.0, 9.0 | 15.3, 15.3 |
+
+**What did not change, and has a test:** the parts of a large file on a thin line are not cut (12 blocks, 5 parts); a bucket that answers `503 SlowDown` gets the tries of `object_store` and no more.
+
+**A bug found on the way.** AWS may answer a create with `409` while an earlier create of the same key is on its way. With a second try after 2 s, that earlier one can be our own. The old code took a `409` with no manifest behind it for another writer's claim and looked again: then its own late try landed, and it met itself. Now the same create is sent again until the answer is clear (D-P-4).
+
+**Tests.** Nine in `crates/server/tests/s3.rs`, two in `crates/s3/src/wire.rs`. Six of the nine fail on the old code (`before.txt`); the other three hold what must not change. Ten planted bugs, each caught by at least one test (`planted.txt`, `plant.py`): three were not caught at first, so the bug or the test was made sharper. Twenty rounds of the nine tests: all pass (`rounds-20.txt`).
+
+**Limits.** MinIO and a proxy on one machine: no real DNS change and no real dead machine of S3. The `409` was made by the proxy; MinIO does not send one by itself here.

@@ -54,9 +54,6 @@ pub const MANIFEST_FORMAT: &str = "magpie-s3-1";
 /// room for file names of a later version.
 pub const MAX_PREFIX_BYTES: usize = 800;
 
-/// How often a request of the start-up check is made again when its answer is lost.
-const PROBE_TRIES: usize = 3;
-
 /// A bug planted for the tests (`crates/server/tests/s3-planted.sh`): on only in a build with the feature
 /// `planted-bugs` and the variable `MAGPIE_S3_PLANT=<bug>`. In a normal build this is `false` at compile time.
 #[cfg(feature = "planted-bugs")]
@@ -348,6 +345,43 @@ impl Bucket {
         self.rt.as_ref().expect("runtime").block_on(f)
     }
 
+    /// Runs a small request that `object_store` tries again by itself (`wire::small`).
+    fn small<T>(&self, request: impl Future<Output = T>) -> T {
+        self.block(wire::small(0, request))
+    }
+
+    /// Runs a small request that `object_store` does NOT send again after a lost answer (a PUT with a condition, a
+    /// delete): sent again here while the answer is not clear (`S3Failure::unclear`), at most once for each wait of
+    /// `wire::WAITS`. Only for a request that may be done twice, and of which a first try may still land after a later
+    /// one.
+    fn until_clear<T, F: Future<Output = object_store::Result<T>>>(&self, what: &'static str, send: impl Fn() -> F) -> Result<T, S3Failure> {
+        let mut tries = 0;
+        loop {
+            match self.block(wire::small(tries, send())).map_err(|e| redact::s3(what, &e)) {
+                Err(f) if f.unclear && tries + 1 < wire::WAITS.len() => tries += 1,
+                res => return res,
+            }
+        }
+    }
+
+    /// Makes an object, only if the bucket has none with that key (`If-None-Match: *`). False: it has one. That can be
+    /// the object of THIS call: the answer to a try was lost, and the next try met what it had made. So after a
+    /// `false` the object is read. A try that lands later still never replaces an object.
+    fn create(&self, what: &'static str, key: &Key, body: object_store::PutPayload) -> Result<bool, S3Failure> {
+        let mode = || if plant("no-if-none-match") && what == "PUT manifest" { PutMode::Overwrite } else { PutMode::Create };
+        let made = self.until_clear(what, || async {
+            match self.s3.put_opts(key, body.clone(), PutOptions { mode: mode(), ..Default::default() }).await {
+                Ok(_) => Ok(true),
+                Err(e) if matches!(e, object_store::Error::AlreadyExists { .. }) && !redact::s3(what, &e).unclear => Ok(false),
+                Err(e) => Err(e),
+            }
+        });
+        match made {
+            Err(f) if f.status == Some(409) => Ok(false), // to the end: a service that says so for an object it has
+            made => made,
+        }
+    }
+
     /// The full object key of a key under the prefix. The prefix is taken as it is; the parts under it are the
     /// names that Magpie makes (digits, letters, dots), which no key writes in another way.
     pub fn key(&self, under_prefix: &str) -> Key {
@@ -376,7 +410,7 @@ impl Bucket {
             "probe" => "LIST probe",
             _ => "LIST",
         };
-        let listed: Vec<_> = self.block(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
+        let listed: Vec<_> = self.small(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
         let root = self.root.as_ref();
         let mut out = Vec::with_capacity(listed.len());
         for o in listed {
@@ -404,7 +438,7 @@ impl Bucket {
     }
 
     pub fn manifest(&self, n: u64) -> Res<Manifest> {
-        let body = self.block(async { self.s3.get(&self.manifest_key(n)).await?.bytes().await }).map_err(redact::on("GET manifest"))?;
+        let body = self.small(async { self.s3.get(&self.manifest_key(n)).await?.bytes().await }).map_err(redact::on("GET manifest"))?;
         let m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("{}: manifest {n} cannot be read: {e}", self.url))?;
         if m.format != MANIFEST_FORMAT {
             return Err(format!("{}: manifest {n} has format {:?}, this build reads {MANIFEST_FORMAT:?}", self.url, m.format).into());
@@ -419,16 +453,12 @@ impl Bucket {
         Ok(Some((self.manifest(n)?, at)))
     }
 
-    /// Makes manifest `m.n`, only if the bucket has no object with that number (`If-None-Match: *`). False:
-    /// it has one, so another writer made that number.
+    /// Makes manifest `m.n`, only if the bucket has no object with that number (`If-None-Match: *`). False: it has
+    /// one. It is another writer's, or one of this writer, `m` itself too (`create`): the caller reads it and
+    /// compares (`Manifest::same_publication`).
     #[doc(hidden)] // for the tests: a manifest of another build
     pub fn put_manifest(&self, m: &Manifest) -> Res<bool> {
-        let mode = if plant("no-if-none-match") { PutMode::Overwrite } else { PutMode::Create };
-        match self.block(self.s3.put_opts(&self.manifest_key(m.n), serde_json::to_vec(m)?.into(), PutOptions { mode, ..Default::default() })) {
-            Ok(_) => Ok(true),
-            Err(object_store::Error::AlreadyExists { .. }) => Ok(false),
-            Err(e) => Err(redact::s3("PUT manifest", &e).into()),
-        }
+        Ok(self.create("PUT manifest", &self.manifest_key(m.n), serde_json::to_vec(m)?.into())?)
     }
 
     /// The manifest with number `n`, or None when the bucket has no object with that number.
@@ -445,82 +475,59 @@ impl Bucket {
     ///
     /// An answer can be lost after the service did the request (S08): a timeout, a broken connection, a 500
     /// (AWS: "an InternalError may be returned although the request was done"). A lost answer is no reason not
-    /// to start, and it is no proof either. So after every create with no clear answer, the test object is READ:
-    /// its value says which create the service took.
+    /// to start, and it is no proof either. `create` sends again after one; after a create with no clear "made", the
+    /// test object is READ: its value says which create the service took.
     ///
-    /// - The first create writes `1`. No answer: the object holds `1` (the create was done), or it is not
-    ///   there (the create is made again).
+    /// - The first create writes `1`. The object holds `1`: it was made, now or by a try whose answer was lost.
     /// - The second create writes `2`. It counts as refused only when the service says "exists already" AND the
-    ///   object still holds `1`. An object that holds `2` was written over: not refused. No answer: again.
+    ///   object still holds `1`. An object that holds `2` was written over: not refused.
     ///
-    /// The test object is deleted on every way out. If that fails too, the cleanup of the writer deletes it
+    /// The test object is deleted on every way out, with one try: if that fails, the cleanup of the writer deletes it
     /// later (`probe/`, older than the grace time).
     pub(crate) fn refuses_a_second_create(&self, id: &str) -> Res<bool> {
         let k = self.key(&format!("probe/{id}"));
-        let res = self.block(self.probe(&k));
-        let _ = self.block(self.s3.delete(&k));
+        let res = self.probe(&k);
+        let _ = self.small(self.s3.delete(&k));
         res
     }
 
-    async fn probe(&self, k: &Key) -> Res<bool> {
-        let create = |value: &'static str| self.s3.put_opts(k, value.into(), PutOptions { mode: PutMode::Create, ..Default::default() });
+    fn probe(&self, k: &Key) -> Res<bool> {
+        let create = |value: &'static str| self.create("PUT probe", k, value.into());
         // The value of the test object now. None: it is not there.
-        let read = || async {
-            match self.s3.get(k).await {
-                Ok(r) => r.bytes().await.map(|b| Some(b.to_vec())),
-                Err(object_store::Error::NotFound { .. }) => Ok(None),
-                Err(e) => Err(e),
-            }
+        let read = || match self.small(async { self.s3.get(k).await?.bytes().await }) {
+            Ok(b) => Ok(Some(b.to_vec())),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(redact::s3("GET probe", &e)),
         };
-        let mut last = None;
-        let mut made = false;
-        for _ in 0..PROBE_TRIES {
-            let e = match create("1").await {
-                Ok(_) => {
-                    made = true;
-                    break;
-                }
-                Err(e) => e,
-            };
+        let why = |create: Result<bool, S3Failure>| create.err().map_or("no answer".into(), |f| f.to_string());
+        let first = create("1");
+        if !matches!(first, Ok(true)) {
             if plant("probe-no-read-back") {
-                return Err(redact::s3("PUT probe", &e).into()); // the bug of S08: a lost answer stops the start
+                return Err(why(first).into()); // the bug of S08: a lost answer stops the start
             }
-            match read().await {
-                Ok(Some(v)) if &v[..] == b"1" => {
-                    made = true; // the create was done: its answer was lost
-                    break;
-                }
-                Ok(Some(_)) => return Err(format!("{}: the test object of the start-up check holds a value that this start did not write", self.url).into()),
-                Ok(None) => last = Some(redact::s3("PUT probe", &e)),
-                Err(e) => last = Some(redact::s3("GET probe", &e)),
+            match read()? {
+                Some(v) if v == b"1" => {}
+                Some(_) => return Err(format!("{}: the test object of the start-up check holds a value that this start did not write", self.url).into()),
+                None => return Err(format!("{}: the start-up check could not make its test object: {}", self.url, why(first)).into()),
             }
         }
-        if !made {
-            return Err(format!("{}: the start-up check could not make its test object: {}", self.url, last.map_or("no answer".into(), |f| f.to_string())).into());
+        let second = create("2");
+        if let Ok(true) = second {
+            return Ok(false);
         }
-        for _ in 0..PROBE_TRIES {
-            let refused = match create("2").await {
-                Ok(_) => return Ok(false),
-                Err(e) => {
-                    let refused = matches!(e, object_store::Error::AlreadyExists { .. });
-                    last = Some(redact::s3("PUT probe", &e));
-                    refused
-                }
-            };
-            match read().await {
-                Ok(Some(v)) if &v[..] == b"2" => return Ok(false), // the service took the second create
-                Ok(Some(v)) if &v[..] == b"1" && refused => return Ok(true),
-                Ok(Some(v)) if &v[..] == b"1" => {} // no answer, and no change: it says nothing yet
-                Ok(_) => return Err(format!("{}: the test object of the start-up check changed under the check", self.url).into()),
-                Err(e) => last = Some(redact::s3("GET probe", &e)),
-            }
+        match read()? {
+            Some(v) if v == b"2" => Ok(false), // the service took the second create
+            Some(v) if v == b"1" && second.is_ok() => Ok(true),
+            Some(v) if v == b"1" => Err(format!("{}: the start-up check got no clear answer to its second create (is the service reachable?): {}", self.url, why(second)).into()),
+            _ => Err(format!("{}: the test object of the start-up check changed under the check", self.url).into()),
         }
-        Err(format!("{}: the start-up check got no clear answer to its second create (is the service reachable?): {}", self.url, last.map_or("no answer".into(), |f| f.to_string())).into())
     }
 
     pub(crate) fn delete(&self, keys: &[String]) -> Res<()> {
-        let locations = futures::stream::iter(keys.iter().map(|k| Ok(self.key(k))).collect::<Vec<_>>());
-        let _: Vec<Key> = self.block(self.s3.delete_stream(Box::pin(locations)).try_collect()).map_err(redact::on("DELETE"))?;
+        self.until_clear("DELETE", || {
+            let locations: Vec<_> = keys.iter().map(|k| Ok(self.key(k))).collect();
+            self.s3.delete_stream(Box::pin(futures::stream::iter(locations))).try_collect::<Vec<Key>>()
+        })?;
         Ok(())
     }
 

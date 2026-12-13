@@ -80,7 +80,8 @@ The store is on the local disk, as without `--s3`: writes, the write log and que
 | commits between two uploads | Uploaded as one. Files made and merged away in between are never uploaded. Only the newest waiting commit waits (F88). |
 | no writes | A manifest every half of `--s3-lease` (30 s), so the lease stays fresh. |
 | an upload fails | Tried again about every second. Writes are still accepted, on the local disk. `GET /v1/storage` shows `lastError` and how far the bucket is behind. Nothing limits how far. |
-| an answer is lost (timeout, broken connection, `500`) | The writer reads what the bucket holds under that number. The status never says more than the bucket holds (F88). |
+| an answer is lost (timeout, broken connection, `500`) | The writer sends the manifest again and reads what the bucket holds under that number. The status never says more than the bucket holds (F88). |
+| an answer does not come | Sent again on a new connection after 2 s, then after 4, 8 and 16 s more (from the next release; 30 s each time before). A file over 512 KiB waits 30 s. A read-only server does the same. |
 | SIGINT or SIGTERM | The server closes the store, uploads the last commit and says `the last commit is in the bucket (manifest N)`. If that upload fails, it ends with an error; the next start on the same folder uploads it. |
 | an error of the service | Shown as the action, the kind, the HTTP status and the error code: `S3 request failed (PUT manifest): an error answer, HTTP 503 SlowDown, after 10 retries`. Never the URL, the body of the answer or a key id. |
 
