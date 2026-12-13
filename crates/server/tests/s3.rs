@@ -2674,8 +2674,11 @@ fn a_writer_cut_off_from_the_bucket(env: &Env) -> Res<Value> {
     }
     pause(4000); // longer than the lease
     // The writer sends a request again for about 3 s before it calls it failed (`Bucket::until_clear`): more on a busy
-    // machine.
-    wait_for("the status to say why", 10, || Ok(w1.storage()?["lastError"].is_string()))?;
+    // machine. And the commit of the ten writes, from which the status counts, comes after up to a second and a disk flush.
+    wait_for("the status to say why, and for how long", 10, || {
+        let s = w1.storage()?;
+        Ok(s["lastError"].is_string() && s["notUploadedForMs"].as_u64().is_some_and(|ms| ms >= 2000 * scale()))
+    })?;
     let s = w1.storage()?;
     ensure!(proxy.fired(cut) > 0, "no request was cut: the test tested nothing");
     ensure!(s["walSeq"] == json!(20) && s["localWalSeq"] == json!(30), "the status must say what is in the bucket (write 20) and what is on the disk (write 30): {s}");
