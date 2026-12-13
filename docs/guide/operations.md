@@ -112,7 +112,7 @@ Run the app of `acme` once with its key, or send a sample run in its place:
 
 ```sh
 export MAGPIE_KEY=mgp_...
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
+curl -fsSL https://magpiedb.com/sample.sh | bash
 ```
 
 Then open `http://127.0.0.1:4318`. The viewer asks for a key:
@@ -165,8 +165,7 @@ A person asks you to delete their data (a GDPR request). You look what there is,
 The commands use the user id `user-42`. With [API keys](#api-keys), add `-H "authorization: Bearer $MAGPIE_KEY"` to each one. To try it on made-up data first, send a sample run of that user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
-  bash -s -- --user user-42
+curl -fsSL https://magpiedb.com/sample.sh | bash -s -- --user user-42
 ```
 
 See what will go. `count` is the number of traces that have a span of this user, and the delete takes the same ones:
@@ -268,8 +267,7 @@ magpie-server --dir traces --mask mask.json
 Run your app once, or send a sample run with an address in its prompt:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
-  bash -s -- --text "My mail is bob@example.com"
+curl -fsSL https://magpiedb.com/sample.sh | bash -s -- --text "My mail is bob@example.com"
 ```
 
 Open the run in the viewer (`http://127.0.0.1:4318`): the prompt is `My mail is [EMAIL]`. `GET /v1/mask` counts the matches of each rule:

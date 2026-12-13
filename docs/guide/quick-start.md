@@ -12,7 +12,7 @@ Both are the same engine, and both keep the data in one folder. This page is als
 On macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+curl -fsSL https://magpiedb.com/install.sh | sh
 ```
 
 [The script](../../scripts/install.sh) downloads the newest release, checks its checksum, and puts `magpie-server` in `~/.local/bin`. On a Mac, that folder is often not on your `PATH`: the script then prints one `export` line. Run that line too.
@@ -30,7 +30,7 @@ Your data stays in the folder `traces`. The server listens on this machine only 
 ## 3. Send a sample run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
+curl -fsSL https://magpiedb.com/sample.sh | bash
 ```
 
 This is one made-up run of a support bot: a customer asks for a refund, a model answers, and a tool looks up the order. No model is called.

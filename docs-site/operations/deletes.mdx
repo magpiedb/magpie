@@ -9,8 +9,7 @@ A person asks you to delete their data (a GDPR request). You look what there is,
 The commands use the user id `user-42`. With [API keys](/operations/keys-tls), add `-H "authorization: Bearer $MAGPIE_KEY"` to each one, with a key that may read and write. To try it on made-up data first, send a sample run of that user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh |
-  bash -s -- --user user-42
+curl -fsSL https://magpiedb.com/sample.sh | bash -s -- --user user-42
 ```
 
 <Steps>
