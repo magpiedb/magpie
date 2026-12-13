@@ -598,8 +598,10 @@ fn span_kind(a: &Attrs, name: &str, otel_kind: i32) -> String {
 
 /// How the value of an attribute of `INPUT` or `OUTPUT` is read, on a tool span or another. The name says it where it
 /// can: what is in a text (`ai.response.text`) is data, also when it looks like a message.
-fn read_as(key: &str, tool: bool) -> As {
+fn read_as(a: &Attrs, key: &str, tool: bool) -> As {
     match key {
+        "gen_ai.prompt" | "gen_ai.completion" if !tool && a.contains_key("langsmith.span.kind") => As::Call,
+        "ai.prompt" if !tool => As::Call,
         "ai.prompt.messages" => As::Messages,
         "ai.response.toolCalls" => As::Content,
         "gen_ai.tool.call.result" | "ai.toolCall.result" | "ai.toolCall.output" => As::Result,
@@ -615,10 +617,10 @@ fn read(v: &Value, how: As) -> Read {
     Text::of(|t| t.add(v, how))
 }
 
-/// The input and the output of a run that another tool exported: of a tool (data), or another run (messages or data).
+/// The input and the output of a run of LangSmith: of a tool (data), or another run (messages or data).
 /// What is not in them goes into `attributes`.
 pub(crate) fn run_texts(input: &Value, output: &Value, tool: bool, attributes: &mut Attrs) -> (String, String) {
-    let (arguments, result) = if tool { (As::Data, As::Result) } else { (As::Any, As::Any) };
+    let (arguments, result) = if tool { (As::Data, As::Result) } else { (As::Call, As::Call) };
     let ((input, left_out), (output, more)) = (read(input, arguments), read(output, result));
     say_left_out(attributes, left_out, more);
     (input, output)
@@ -638,12 +640,14 @@ fn input_text(a: &mut Attrs, events: &[Value], name: &str, tool: bool) -> Read {
         return with_system(system, msgs);
     }
     if let Some((k, v)) = take_first(a, INPUT) {
-        return read(&v, read_as(k, tool));
+        return read(&v, read_as(a, k, tool));
     }
     if let Some(mut v) = take_numbered(a, "gen_ai.prompt.") {
-        // An attribute holds no list, so OpenLLMetry sends a content that is a list of parts as JSON text.
-        for content in v.as_array_mut().into_iter().flatten().filter_map(|m| m.get_mut("content")) {
-            if let Some(parts) = content.as_str().and_then(parse_json).filter(text::all_parts) {
+        // An attribute holds no list, so OpenLLMetry sends a content that is a list of parts as JSON text. The content of
+        // a tool is its result: data.
+        let said = v.as_array_mut().into_iter().flatten().filter(|m| !matches!(m["role"].as_str(), Some("tool" | "function")));
+        for content in said.filter_map(|m| m.get_mut("content")) {
+            if let Some(parts) = content.as_str().and_then(parse_json).filter(text::content_parts) {
                 *content = parts;
             }
         }
@@ -686,7 +690,7 @@ fn input_text(a: &mut Attrs, events: &[Value], name: &str, tool: bool) -> Read {
 fn output_text(a: &mut Attrs, events: &[Value], name: &str, tool: bool) -> Read {
     let found = take_any(a, &["gen_ai.output.messages"])
         .map(|v| (v, As::Messages))
-        .or_else(|| take_first(a, OUTPUT).map(|(k, v)| (v, read_as(k, tool))))
+        .or_else(|| take_first(a, OUTPUT).map(|(k, v)| (v, read_as(a, k, tool))))
         .or_else(|| mastra(a, "output"))
         .or_else(|| Some((take_numbered(a, "gen_ai.completion.")?, As::Messages)));
     if let Some((v, how)) = found {
@@ -1074,7 +1078,7 @@ mod tests {
             (json!({"type": "refusal", "content": "no"}), "assistant: refusal: no\nend"),
             (json!({"type": "uri", "modality": "image", "uri": "https://a.example/b.png"}), "assistant: modality: image\nuri: https://a.example/b.png\nend"),
             (json!({"type": "widget", "id": "w-1", "content": "hello"}), "assistant: content: hello\nid: w-1\ntype: widget\nend"),
-            (json!({"type": "tool-result", "toolName": "t", "output": {"type": "error-text", "value": "no such id"}}), "assistant: error: no such id\ntoolName: t\nend"),
+            (json!({"type": "tool-result", "toolName": "t", "output": {"type": "error-text", "value": "no such id"}}), "assistant: * error: no such id\ntoolName: t\nend"),
         ] {
             assert_eq!(text(part.clone()), want, "{part}");
         }
@@ -1211,6 +1215,174 @@ mod tests {
         ] {
             assert_eq!(text(v.clone()), want, "{v}");
         }
+    }
+
+    /// What LangChain (1.9.1 of Python, 1.5.4 of JavaScript) and LangGraph write of one run, by its name: the input and
+    /// the output.
+    const LANGCHAIN_TEXTS: &[(&str, &str, &str)] = &[
+        ("plain chat", "human: Where?", "ai: In Mumbai."),
+        ("streamed chat", "human: Where?", "AIMessageChunk: In Mumbai.\nchunk_position: last"),
+        ("tool call", "system: Be brief.\nhuman: Is it warm?", "ai: city: Mumbai\nname: weather"),
+        (
+            "after the tool",
+            "system: Be brief.\nhuman: Is it warm?\nai: city: Mumbai\nname: weather\ntool: degrees: 31\nname: weather\nstatus: success\ntool_call_id: call_7",
+            "ai: It is 31.\nfinish_reason: stop\nmodel_name: fake\ninput_tokens: 12\noutput_tokens: 5\ntotal_tokens: 17",
+        ),
+        ("an answer of parts", "system: Be brief.\nhuman: Is it warm?", "ai: Yes, \nwarm."),
+        ("chain", "past:\nhuman: Hi\nai: Hello.\nquestion: Where?\nwhat: cities", "In Mumbai."),
+        ("ChatPromptTemplate", "past:\nhuman: Hi\nai: Hello.\nquestion: Where?\nwhat: cities", "system: You know cities.\nhuman: Hi\nai: Hello.\nhuman: Where?"),
+        ("StrOutputParser", "ai: In Mumbai.", "In Mumbai."),
+        ("PromptTemplate", "what: it", "Where is it?"),
+        ("FakeListLLM", "Where is it?", "In Mumbai."),
+        ("text in, text out", "Where?", "In Mumbai."),
+        ("graph", "user: Where?", "human: Where?\nai: In Mumbai."),
+        ("graph 2", "user: Where?", "human: Where?\nai: In Mumbai."),
+        ("answer", "human: Where?", "ai: In Mumbai."),
+    ];
+
+    /// The third review of F171, point 1: the runs of LangChain and LangGraph with fake models, as LangSmith's exporter
+    /// for OpenTelemetry sends them (`otlp-langchain.json`) and as LangSmith keeps them (`langsmith-langchain.jsonl`,
+    /// captured 2026-12-13 with no key; only the metadata is taken out). Their envelopes are messages: a plain chat has
+    /// no word of them (`tool`, `kwargs`, `null`).
+    #[test]
+    fn langchain_runs_are_messages() {
+        let mut runs: Vec<(String, String, String, String)> = Vec::new();
+        for s in sample(include_str!("../tests/samples/otlp-langchain.json")).into_iter().flatten().filter(|s| s.kind != "tool_call") {
+            runs.push(("OTLP".into(), s.name, s.input, s.output));
+        }
+        for line in include_str!("../tests/samples/langsmith-langchain.jsonl").lines() {
+            let run: Value = serde_json::from_str(line).unwrap();
+            if run["run_type"] != "tool" {
+                let (input, output) = run_texts(&run["inputs"], &run["outputs"], false, &mut Attrs::new());
+                runs.push((run["tags"][0].as_str().unwrap().into(), run["name"].as_str().unwrap().into(), input, output));
+            }
+        }
+        let mut seen = BTreeMap::new();
+        for (from, name, input, output) in &runs {
+            *seen.entry(from.as_str()).or_insert(0) += 1;
+            match LANGCHAIN_TEXTS.iter().find(|(n, ..)| n == name) {
+                // The chain of JavaScript has no history, and the result of its tool has its version.
+                Some((_, i, o)) if from != "javascript" || !matches!(name.as_str(), "chain" | "ChatPromptTemplate" | "after the tool") => assert_eq!((input.as_str(), output.as_str()), (*i, *o), "{from}: {name}"),
+                _ => assert!(!input.is_empty() && !output.is_empty(), "{from}: {name}"),
+            }
+            for word in ["kwargs", "constructor", "null", "invalid", "LLMResult", "[]", "{}"] {
+                assert!(!input.contains(word) && !output.contains(word), "{from}: {name}: {word}\n{input}\n{output}");
+            }
+            assert!(!output.contains("tool") && (!input.contains("tool") || name == "after the tool"), "{from}: {name}\n{input}\n{output}");
+        }
+        assert_eq!(seen, BTreeMap::from([("OTLP", 21), ("python", 21), ("javascript", 11)]));
+    }
+
+    /// An envelope of LangChain loses nothing: a text that is not the content of its message, a call that LangChain could
+    /// not read, why the answer ended. And what only looks like one, or is the result of a tool, is data.
+    #[test]
+    fn a_langchain_envelope_loses_nothing() {
+        let message = |kwargs: Value| json!({"lc": 1, "type": "constructor", "id": ["langchain", "schema", "messages", "AIMessage"], "kwargs": kwargs});
+        let answer = |g: Value| json!({"generations": [[g]], "llm_output": {"token_usage": {"total_tokens": 17}}, "run": null, "type": "LLMResult"});
+        let hi = || message(json!({"type": "ai", "content": "hi", "tool_calls": []}));
+        for (v, want) in [
+            (answer(json!({"type": "ChatGeneration", "text": "other", "generation_info": {"finish_reason": "length"}, "message": hi()})), "ai: hi\nfinish_reason: length\ntext: other\ntotal_tokens: 17"),
+            (
+                answer(json!({"type": "ChatGeneration", "text": "", "generation_info": null, "message": message(json!({"type": "ai", "content": "", "invalid_tool_calls": [{"type": "invalid_tool_call", "id": "c8", "name": "weather", "args": "{city: ", "error": "not JSON"}]}))})),
+                "ai: args: {city: \nerror: not JSON\nid: c8\nname: weather\ntype: invalid_tool_call\ntotal_tokens: 17",
+            ),
+            (answer(json!({"text": "other", "message": {"role": "assistant", "tool_calls": [{"name": "t", "args": {}, "id": "c1", "type": "tool_call"}]}})), "assistant: {}\nname: t\ntext: other\ntotal_tokens: 17"),
+            // An answer that is JSON text is data, in the message too.
+            (answer(json!({"type": "ChatGeneration", "text": "{\"tool_calls\":[]}", "message": message(json!({"type": "ai", "content": "{\"tool_calls\":[]}"}))})), "ai: tool_calls: []\ntotal_tokens: 17"),
+            // As OpenInference writes the history of a chain.
+            (
+                json!({"question": "Where?", "past": [{"type": "ai", "data": {"content": "hi", "additional_kwargs": {}, "response_metadata": {}, "type": "ai", "id": "lc_1", "name": null, "tool_calls": [], "usage_metadata": null}}]}),
+                "past:\nai: hi\nquestion: Where?",
+            ),
+            // Two lists of messages: their keys say which is which.
+            (json!({"input": [hi()], "history": [hi()]}), "history:\nai: hi\ninput:\nai: hi"),
+        ] {
+            assert_eq!(to_text(json!(v.to_string())), want, "{v}");
+        }
+        // The answer of a model in the result of a tool, and a list of two texts in data.
+        let (_, result) = tool(json!({}), json!({"output": hi()}));
+        assert!(result.contains("kwargs:") && result.contains("tool_calls: []"), "{result}");
+        assert_eq!(data_text(json!({"messages": [["user", "bob"]]})), "messages:\n  - [\"user\",\"bob\"]");
+        assert_eq!(to_text(json!({"members": [["user", "bob"]]})), "members:\n  - [\"user\",\"bob\"]");
+    }
+
+    /// The object that an SDK puts around what was said is not in the text, and the span says so. What was said is a text:
+    /// JSON in it is data, also when it looks like a message.
+    #[test]
+    fn what_an_sdk_puts_around_a_call_is_named() {
+        let run = |input: Value, output: Value| {
+            let mut a = Attrs::new();
+            let (input, output) = run_texts(&input, &output, false, &mut a);
+            (input, output, a.remove("magpie.left_out").unwrap_or_default())
+        };
+        assert_eq!(run(json!({"input": "Where?"}), json!({"output": "In Mumbai."})), ("Where?".into(), "In Mumbai.".into(), json!(["input", "output"])));
+        assert_eq!(run(json!({"input": "Where?", "lang": "en"}), json!({"output": null})), ("input: Where?\nlang: en".into(), "".into(), Value::Null));
+        // JavaScript: a message with no random id. Its class is named.
+        let hi = json!({"lc": 1, "type": "constructor", "id": ["langchain_core", "messages", "HumanMessage"], "kwargs": {"content": "hi", "additional_kwargs": {}}});
+        assert_eq!(run(json!({"messages": [[hi]]}), Value::Null), ("human: hi".into(), "".into(), json!(["id"])));
+        let answer = json!([{"role": "assistant", "id": "orchard", "content": "hi"}]).to_string();
+        assert_eq!(run(Value::Null, json!({"output": answer})).1, "- content: hi\n  id: orchard\n  role: assistant");
+
+        let sdk = |prompt: Value| {
+            let s = map(span("ai.generateText", &[("ai.operationId", json!("ai.generateText")), ("ai.prompt", json!(prompt.to_string()))]), &origin()).unwrap();
+            (s.input.clone(), attr(&s, "magpie.left_out").cloned())
+        };
+        assert_eq!(sdk(json!({"prompt": "Where?"})), ("Where?".into(), Some(json!(["prompt"]))));
+        assert_eq!(sdk(json!({"system": "Be brief.", "prompt": "Where?"})), ("Where?\nsystem: Be brief.".into(), Some(json!(["prompt"]))));
+        assert_eq!(sdk(json!({"system": "Be brief.", "messages": [{"role": "user", "content": "Where?"}]})), ("user: Where?\nsystem: Be brief.".into(), None));
+    }
+
+    /// Point 2: OpenLLMetry sends every content as text. The content of a tool is its result: data, also when it looks
+    /// like a part of a message; and the content of the others is a list of parts only when every one is of a kind that
+    /// it writes there.
+    #[test]
+    fn a_numbered_content_is_parts_only_when_the_sdk_wrote_them() {
+        let input = |role: &str, content: Value| {
+            let s = span("chat m", &[("gen_ai.prompt.0.role", json!("user")), ("gen_ai.prompt.0.content", json!("hi")), ("gen_ai.prompt.2.role", json!(role)), ("gen_ai.prompt.2.content", json!(content.to_string()))]);
+            map(s, &origin()).unwrap().input
+        };
+        let call = |id: &str| json!([{"type": "tool_call", "name": "edit", "id": id, "args": {"column": "city"}}]);
+        for role in ["tool", "user", "assistant"] {
+            let (a, b) = (input(role, call("orchard")), input(role, call("harbour")));
+            assert_eq!(a, format!("user: hi\n{role}: - args:\n    column: city\n  id: orchard\n  name: edit\n  type: tool_call"));
+            assert_eq!(a.replace("orchard", "harbour"), b);
+        }
+        let image = json!({"type": "image_url", "image_url": {"url": "https://a.example/b.png"}});
+        assert_eq!(input("user", json!([{"type": "text", "text": "Is it warm?"}, image])), "user: hi\nuser: Is it warm?\nimage_url:\n  url: https://a.example/b.png");
+        // One other item, and all of it is data.
+        assert!(input("user", json!([{"type": "text", "text": "Is it warm?"}, {"type": "row", "id": "orchard"}])).contains("- text: Is it warm?\n  type: text\n- id: orchard"));
+        // The result of a tool: the texts of an MCP server, and no other part.
+        assert_eq!(input("tool", json!([{"type": "text", "text": "72 degrees"}])), "user: hi\ntool: 72 degrees");
+        assert!(input("tool", json!([image])).contains("type: image_url"));
+    }
+
+    /// Point 3: a tool of the AI SDK that threw `not found` and one that gave `{"error": "not found"}` are two results.
+    #[test]
+    fn an_error_of_the_ai_sdk_is_not_a_key_of_data() {
+        let next = |kind: &str, value: Value| {
+            let result = json!({"type": "tool-result", "toolCallId": "c1", "toolName": "t", "output": {"type": kind, "value": value}});
+            map(span("ai.generateText.doGenerate", &[("ai.operationId", json!("ai.generateText.doGenerate")), ("ai.prompt.messages", json!(json!([{"role": "tool", "content": [result]}]).to_string()))]), &origin()).unwrap().input
+        };
+        let end = "toolCallId: c1\ntoolName: t";
+        assert_eq!(next("error-text", json!("not found")), format!("tool: * error: not found\n{end}"));
+        assert_eq!(next("json", json!({"error": "not found"})), format!("tool: error: not found\n{end}"));
+        assert_eq!(next("error-json", json!({"code": 7})), format!("tool: * error:\n  code: 7\n{end}"));
+        assert_eq!(next("json", json!({"error": {"code": 7}})), format!("tool: error:\n  code: 7\n{end}"));
+        assert_eq!(next("json", json!({"* error": "not found"})), format!("tool: \"* error\": not found\n{end}"));
+    }
+
+    /// Point 4: a text goes through as it is, and not line by line: many short lines cost what one long line costs. (The
+    /// best of ten, and a wide limit: it was more than 8 times.)
+    #[test]
+    fn a_text_of_many_lines_goes_through_as_it_is() {
+        let lines = "a line\r\n\n  of text\n".repeat(250_000);
+        assert!(data_text(json!(lines)) == lines);
+        let one = "a".repeat(lines.len());
+        let (lines, one) = (json!(lines), json!(one));
+        let best = |v: &Value| (0..10).map(|_| { let t = std::time::Instant::now(); assert!(read(v, As::Data).0.len() > 1_000_000); t.elapsed() }).min().unwrap();
+        let (many, one) = (best(&lines), best(&one));
+        println!("{many:?} and {one:?}");
+        assert!(many < one * 8, "{many:?} for many lines, {one:?} for one");
     }
 
     /// The text of JSON is not much longer than the JSON: a small request must not become a large span (D261). The

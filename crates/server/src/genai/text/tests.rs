@@ -5,10 +5,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use opentelemetry_proto::tonic::trace::v1::Span as OtelSpan;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::{As, Read, Text};
-use crate::genai::{input_text, obj, output_text, parse_json, span_kind};
+use crate::genai::{input_text, obj, output_text, parse_json, run_texts, span_kind};
 
 fn read(v: &Value, how: As) -> Read {
     Text::of(|t| t.add(v, how))
@@ -368,6 +368,65 @@ fn shapes() -> Vec<(&'static str, As, Value)> {
     ]
 }
 
+/// A plain chat of each SDK, with no tool: what it sends around `Where?` and `In Mumbai.`
+fn plain_chats() -> Vec<(&'static str, As, Value)> {
+    vec![
+        ("OpenAI", As::Any, json!([{"role": "user", "content": "Where?"}])),
+        (
+            "OpenAI",
+            As::Any,
+            json!({
+                "id": "chatcmpl-9", "object": "chat.completion", "created": 1_700_000_000, "model": "gpt-x", "moderation": null, "service_tier": "default", "system_fingerprint": null,
+                "choices": [{"index": 0, "finish_reason": "stop", "logprobs": null, "message": {"role": "assistant", "content": "In Mumbai.", "refusal": null, "annotations": [], "audio": null, "function_call": null, "tool_calls": null}}],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17, "prompt_tokens_details": {"cached_tokens": 0, "audio_tokens": null}}
+            }),
+        ),
+        (
+            "OpenAI, Responses",
+            As::Any,
+            json!({
+                "id": "resp_9", "object": "response", "created_at": 1_700_000_000, "status": "completed", "error": null, "incomplete_details": null, "model": "gpt-x", "tools": [], "parallel_tool_calls": true, "tool_choice": "auto", "max_tool_calls": null, "prompt_cache_key": null,
+                "output": [{"type": "message", "id": "msg_9", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "In Mumbai.", "annotations": [], "logprobs": []}]}],
+                "usage": {"input_tokens": 12, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5}
+            }),
+        ),
+        (
+            "Anthropic",
+            As::Any,
+            json!({
+                "id": "msg_9", "type": "message", "role": "assistant", "model": "claude-x", "container": null, "stop_reason": "end_turn", "stop_sequence": null, "content": [{"type": "text", "text": "In Mumbai.", "citations": null}],
+                "usage": {"cache_creation": null, "cache_read_input_tokens": null, "input_tokens": 12, "output_tokens": 5, "server_tool_use": null}
+            }),
+        ),
+        ("the AI SDK", As::Messages, json!([{"role": "system", "content": "Be brief.", "providerOptions": {"anthropic": {"cacheControl": {"type": "ephemeral"}}}}, {"role": "user", "content": [{"type": "text", "text": "Where?"}]}])),
+        ("the AI SDK, its arguments", As::Call, json!({"system": "Be brief.", "prompt": "Where?"})),
+        ("the AI SDK, its arguments", As::Call, json!({"system": "Be brief.", "messages": [{"role": "user", "content": "Where?"}]})),
+        ("Gemini", As::Any, json!([{"role": "user", "parts": [{"text": "Where?"}]}])),
+        (
+            "Gemini",
+            As::Any,
+            json!({"candidates": [{"content": {"parts": [{"text": "In Mumbai.", "functionCall": null, "thought": null}], "role": "model"}, "finishReason": "STOP", "index": 0}], "usageMetadata": {"promptTokenCount": 12, "toolUsePromptTokenCount": null}, "modelVersion": "gemini-x", "automaticFunctionCallingHistory": []}),
+        ),
+        ("Bedrock", As::Any, json!([{"role": "user", "content": [{"text": "Where?"}]}, {"role": "assistant", "content": [{"text": "In Mumbai."}]}])),
+        ("Mastra", As::Messages, json!({"text": "In Mumbai.", "files": [], "reasoning": [], "sources": [], "warnings": [], "toolCalls": [], "toolResults": []})),
+        ("Mastra", As::Messages, json!({"messages": [{"role": "user", "content": "Where?"}], "schema": null, "tools": null})),
+        ("Langfuse", As::Any, json!({"role": "assistant", "content": "In Mumbai.", "tool_calls": null, "function_call": null, "refusal": null, "audio": null})),
+    ]
+}
+
+/// A plain chat has no word that its SDK puts around it and that 0.1.0 did not show.
+#[test]
+fn a_plain_chat_has_no_word_of_its_envelope() {
+    let mut new = BTreeSet::new();
+    for (name, how, v) in plain_chats() {
+        let mut before = String::new();
+        old(&v, &mut before);
+        let (before, text) = (words(&before), read(&json!(v.to_string()), how).0);
+        new.extend(words(&text).into_iter().filter(|w| !before.contains(w)).map(|w| (name, w)));
+    }
+    assert_eq!(new, BTreeSet::new());
+}
+
 /// One value of a whole message at a time, changed or taken out: the text says it, or `left_out` has the name of a key
 /// on the way to it. Every name of a key too.
 #[test]
@@ -481,11 +540,36 @@ fn words(text: &str) -> BTreeSet<String> {
     out
 }
 
+/// The runs of LangChain have every word that 0.1.0 showed, but the names of the envelope: the class of a message, and
+/// the type and the random id of a call.
+#[test]
+fn langchain_runs_keep_their_words() {
+    let mut lost = BTreeSet::new();
+    for line in include_str!("../../../tests/samples/langsmith-langchain.jsonl").lines() {
+        let run: Value = serde_json::from_str(line).unwrap();
+        let mut before = String::new();
+        old(&run["inputs"], &mut before);
+        old(&run["outputs"], &mut before);
+        let (input, output) = run_texts(&run["inputs"], &run["outputs"], run["run_type"] == "tool", &mut Map::new());
+        let now = words(&[input, output].join("\n"));
+        lost.extend(words(&before).into_iter().filter(|w| !now.contains(w)));
+    }
+    let envelope = [
+        "lc", "1", "constructor", "type", "id", "langchain", "core", "schema", "messages", "prompt", "values", "humanmessage", "aimessage", "systemmessage", "toolmessage", "chatpromptvalue", "llmresult", "tool", "call", "7",
+    ];
+    assert_eq!(lost, envelope.iter().map(|w| w.to_string()).collect());
+}
+
 /// The words of the messages of the SDKs that 0.1.0 did not show, each kept on purpose (the list is in F171).
 const KEPT: &[(&str, &str)] = &[
     // The role of a message, which LangChain names in `type`.
     ("LangChain, the state of a graph", "ai"),
     ("LangChain, the state of a graph", "human"),
+    ("LangChain", "ai"),
+    ("LangChain", "human"),
+    ("LangChain", "system"),
+    // The key of a chain that its caller chose (`history`).
+    ("LangChain", "past"),
     // A part that is not the answer says so, and an end that is not the usual one.
     ("the AI SDK, the messages", "reasoning"),
     ("the GenAI conventions", "reasoning"),
@@ -517,6 +601,7 @@ fn the_messages_of_the_sdks_have_no_new_word() {
         ("LlamaIndex", include_str!("../../../tests/samples/otlp-llamaindex.json")),
         ("Mastra", include_str!("../../../tests/samples/otlp-mastra.json")),
         ("Pydantic AI", include_str!("../../../tests/samples/otlp-pydantic-ai.json")),
+        ("LangChain", include_str!("../../../tests/samples/otlp-langchain.json")),
         ("OpenTelemetry", include_str!("../../../tests/samples/otlp-trace.json")),
     ] {
         let sent = if name == "OpenTelemetry" { vec![sample] } else { sample.lines().collect() };
@@ -526,6 +611,9 @@ fn the_messages_of_the_sdks_have_no_new_word() {
             let events: Vec<Value> = events.into_iter().map(|e| json!({"name": e.name, "attributes": obj(e.attributes)})).collect();
             let all = obj(attributes);
             let tool = span_kind(&all, &span, kind) == "tool_call";
+            if tool && name == "LangChain" {
+                continue; // the result of a tool is data, with every key
+            }
             let mut rest = all.clone();
             let text = [input_text(&mut rest, &events, &span, tool).0, output_text(&mut rest, &events, &span, tool).0].join("\n");
             // What the two took: from the attributes, or from the events.
