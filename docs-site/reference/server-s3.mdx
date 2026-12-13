@@ -177,7 +177,7 @@ From the next release. `--copy-dir <folder>` makes a read-only server keep the w
 | disk | The size of the store, plus the new files before the old ones go (a large merge: nearly twice). `--min-free-mb` stays free. |
 | no room | The bucket goes on answering. `lastError` says how many bytes it needs and how many are free. It is tried again, at the latest after 60 s. |
 | the bucket cannot be reached | Every question still works. Its answers get older: `ageMs`. |
-| the copy cannot follow | After a quarter of the writer's `--s3-gc-grace` (at most 5 minutes) the questions go back to the bucket, until the copy is whole again. |
+| the copy cannot follow | When its state is older than a quarter of the writer's `--s3-gc-grace` (at most 5 minutes), the questions go back to the bucket, until the copy is there again. |
 | a damaged file | A question that cannot read a file of the copy runs on the bucket. Then every file is checked against its checksums, at most once an hour, and a bad one is downloaded again. |
 | the folder | Empty, or the copy of an earlier run. One server per folder. A folder with anything else is refused at the start. |
 
@@ -185,7 +185,7 @@ From the next release. `--copy-dir <folder>` makes a read-only server keep the w
 |---|---|
 | `answers` | `true`: questions run on the copy. `false`: on the bucket. |
 | `manifest` | the manifest that the folder holds whole; `null`: none yet |
-| `ageMs` | how long ago the server last saw that the copy holds the newest state |
+| `ageMs` | how old the state of the copy is: how long ago it was the newest state of the bucket |
 | `targetManifest`, `targetBytes`, `bytes` | the manifest that it goes to or holds, the bytes of its files, and how many are here |
 | `syncs`, `errors`, `fetchedFiles`, `fetchedBytes` | counts since the start |
 | `lastError` | why the last try failed; `null`: it worked |

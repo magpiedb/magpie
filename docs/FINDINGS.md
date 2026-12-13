@@ -10686,6 +10686,12 @@ So a user who never turns the option on pays nothing for it in a load.
 
 A copy that answers finds a wrong byte only when a question cannot read it. The bucket then answers, and every file is checked. A wrong byte that still reads as a value gives a wrong answer, as on every local store.
 
+**What a review by another model found after that** (each fault first seen in a test that fails):
+
+- **A manifest could name a file outside the folder.** The names in a manifest become paths on the disk of the server that downloads it, and nobody checked them. A person who can write into the bucket could put `../x` or `/etc/x` there, and the server wrote that file. It is so in 0.1.0 too, for a writer that starts from the bucket. Now a manifest with a name that no store has is refused as a whole, before the first byte, at the one place where manifests are read (D671). Test: `a_name_never_leaves_the_folder` (7 names, 21 refusals; nothing outside the folder changed).
+- **A copy that followed a busy writer was left for the bucket, again and again.** The server counted since when the copy was not EQUAL to the newest state. A writer that uploads all the time is always one step ahead, so a healthy copy was "behind for 5 minutes" after 5 minutes. Now it counts how old the state of the copy is (D666). Test: `a_copy_that_is_one_step_behind_keeps_the_questions`: 5 of 5 runs pass, 0 of 3 with the old code.
+- One slow answer made the next waits long: F170.
+
 **Planted bugs.** 27 in the source, one at a time, each with the one test that must see it (`planted.jsonl`, made by `plant.py`), and 5 in the server processes (`planted-servers.jsonl`, with a control run that passes): all 32 were caught. Two needed a second try:
 
 - "A reader does not read the token again after it opened its files" was seen in one run and not in the next: the test met that moment by chance. A test of its own makes the moment now (`a_switch_in_the_middle_of_an_open_is_seen`): caught in 7 runs of 7.
@@ -10703,14 +10709,15 @@ A copy that answers finds a wrong byte only when a question cannot read it. The 
 
 ## F170. A service that needs 3 s for each answer is asked once for each small request (ANU-145)
 
-**Status: TESTED with a service made for the test and with the fault proxy, 2026-12-13.** Since F164 a small request waits 2 s for its answer, then it is sent again. A service that needs 3 s for EVERY answer got each request twice, and each took 5 s. Now the first wait is twice the slowest of the last eight answers, at least 2 s and at most 30 s (D670).
+**Status: TESTED with a service made for the test and with the fault proxy, 2026-12-13.** Since F164 a small request waits 2 s for its answer, then it is sent again. A service that needs 3 s for EVERY answer got each request twice, and each took 5 s. Now the first wait is twice the second slowest of the last eight answers, at least 2 s and at most 30 s (D670).
 
 | a service that needs 3 s for each answer | before | now |
 |---|---|---|
-| the first request | 2 tries, 5 s | 2 tries, 5 s |
-| each request after it | 2 tries, 5 s | 1 try, 3 s |
-| after eight quick answers | | the first wait is 2 s again |
+| the first two requests | 2 tries, 5 s each | 2 tries, 5 s each |
+| each request after them | 2 tries, 5 s | 1 try, 3 s |
+| after seven quick answers | | the first wait is 2 s again |
+| one slow answer (7 s) between quick ones, then an answer that never comes | 2 s lost | 2 s lost |
 
-The seconds are waits on a clock that the test moves, so they are exact (`a_slow_service_is_asked_once_for_each_request` in `crates/s3/src/wire.rs`; it failed on the code before). With the proxy and real servers: a refresh of a reader gives up no request (`a_slow_service_still_works`).
+The seconds are waits on a clock that the test moves, so they are exact (`a_slow_service_is_asked_once_for_each_request` in `crates/s3/src/wire.rs`; it failed on the code before). The first version took the SLOWEST answer. The review found the fault: after one answer of 10 s, each of the next eight lost answers would cost 20 s, and the lease of a writer waits for such an answer. One slow answer changes nothing now (`one_slow_answer_does_not_change_the_first_wait`). With the proxy and real servers: a refresh of a reader gives up no request (`a_slow_service_still_works`).
 
 **Limits.** The rule looks at the last eight answers of one client. A service that is slow only now and then (one answer in ten) still gets a second request for that one, which is what the rule of F164 is for.

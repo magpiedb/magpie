@@ -48,6 +48,7 @@ run own-id-is-enough      "S01: a manifest number taken by this writer's own id 
 run escaped-prefix        "S02: the prefix is written in another way as a key (% as %25), and a listing cuts it off by its length"
 run probe-no-read-back    "S08: a lost answer of the start-up check stops the start (the test object is not read back)"
 run sync-drops-local-writes "ANU-145: a folder that is behind catches up although it holds writes of its own"
+run manifest-any-name     "ANU-145: a manifest may name a file outside the folder of the store"
 run copy-not-used         "ANU-145: the questions go to the bucket although the full copy is whole"
 run ""                    "control: the same build with no bug planted (must pass: exit 0)"
 rm -f "$log"

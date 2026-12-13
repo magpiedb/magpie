@@ -241,6 +241,18 @@ impl Manifest {
     }
 }
 
+/// Is this the name of a segment file of a store, as a manifest has it: 32 hex digits, a dot and an ending, for the traces
+/// index with `traces/` before it? No other name can be in a manifest of Magpie. A name is a path in the folder of a
+/// download, so `../x` or `/etc/x` would write outside it for everybody who can write into the bucket.
+pub(crate) fn file_of_a_store(name: &str) -> bool {
+    let name = name.strip_prefix("traces/").unwrap_or(name).as_bytes();
+    name.len() > 33
+        && name[32] == b'.'
+        && name[..32].iter().all(u8::is_ascii_hexdigit)
+        && name[33..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'.')
+        && !plant("manifest-any-name")
+}
+
 /// An object in a listing: its key under the prefix, when the bucket got it (ms, the bucket's clock), its size.
 #[derive(Clone, Debug)]
 pub struct Listed {
@@ -496,6 +508,10 @@ impl Bucket {
         if m.format != MANIFEST_FORMAT {
             return Err(format!("{}: manifest {n} has format {:?}, this build reads {MANIFEST_FORMAT:?}", self.url, m.format).into());
         }
+        // The one door for names: each of them becomes a path in a folder of this machine (a download, a copy).
+        if let Some(name) = m.files.keys().find(|name| !file_of_a_store(name)) {
+            return Err(format!("{}: manifest {n} names a file {name:?} that no store has: this manifest is not from Magpie, or it was changed. Nothing was downloaded", self.url).into());
+        }
         Ok(m)
     }
 
@@ -602,6 +618,11 @@ pub(crate) struct Moment(AtomicI64);
 impl Moment {
     pub(crate) fn set_now(&self) {
         self.0.store(now_ms(), Relaxed);
+    }
+
+    /// It was so long ago. A later time that is known already stays.
+    pub(crate) fn set_ago(&self, ago: Duration) {
+        self.0.fetch_max(now_ms() - ago.as_millis() as i64, Relaxed);
     }
 
     /// How long ago it was (ms). None: not set.

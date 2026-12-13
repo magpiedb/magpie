@@ -1273,7 +1273,7 @@ From the next release (ANU-145; `docs/S3.md`, "A read-only server with a full lo
 - A restart goes on from what the folder has. The start itself needs the bucket.
 - The disk needs room for the whole store, and for the old and the new files until the new state is complete (a merge of the whole store: nearly twice). `--min-free-mb` stays free. With too little room the bucket goes on answering; `lastError` of the status says how many bytes the copy needs and how many are free, and the server tries again, at the latest after 60 s.
 - While the bucket cannot be reached every question still works; the answers get older (`ageMs`).
-- A copy that cannot follow for a quarter of the writer's `--s3-gc-grace` (at most 5 minutes) gives the questions back to the bucket, until it is whole again.
+- A copy whose state is older than a quarter of the writer's `--s3-gc-grace` (at most 5 minutes) gives the questions back to the bucket, until it is there again. A copy that is one step behind a writer that uploads all the time goes on answering.
 - A question that cannot read a file of the copy runs on the bucket. The server then reads every file of the copy against its checksums (at most once an hour) and downloads the bad ones again. Wrong bytes that no question fails on are not found.
 - The folder: empty, or the copy of an earlier run of this bucket. One server per folder. A folder with anything else is refused at the start. A copy of a store of another format version is emptied and filled again: the bucket has all of it.
 - Tested on MinIO, not on Amazon S3. Not timed. The requests and the bytes of the first question of 8 kinds, with and without the copy: `docs/FINDINGS.md` F169.

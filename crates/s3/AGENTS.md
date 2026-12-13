@@ -11,6 +11,7 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 - `magpie_s3::Bucket` has its own tokio runtime: never call it from async code (use `spawn_blocking`).
 - Segment delete files (`<segment>.<opstamp>.del`) can repeat across two writers that start from one commit. Never key an object or a cache block by file name alone (D62).
+- A file name in a manifest becomes a path on this machine: `Bucket::manifest` refuses a name that no store has (D671). Read a manifest only through it.
 - A store folder filled from outside needs Tantivy's `.managed.json`, or files of merged-away segments stay until the next open.
 - A `meta.json` holds the schema (about 24 KB), so each manifest is large for what it does.
 - A status route must report what the store has loaded, not what was just read from the bucket (the reader said "manifest N" a few ms before its store showed it).
@@ -31,7 +32,7 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 - Files first, `begin_switch`, metas (traces first), note, `end_switch`, old files last. A new step calls `testing::step`: the child of `sync_killed_at_each_step` stops after each one.
 - Only `Reader::refresh` looks at the bucket; the copy's thread only downloads and switches, under `refreshing`, never to an older state than `shown`. Lock order: `refreshing`, `work`, `answers` or `error`.
 - A question reads through `Reader::serving` or `Reader::query`, never the store of `Reader::store` alone.
-- The first wait of a small request is twice the slowest of the last eight answers, 2 s to 30 s (`wire.rs` `Answers`).
+- The first wait of a small request is twice the second slowest of the last eight answers, 2 s to 30 s (`wire.rs` `Answers`).
 
 ## Packed index files (schema 14, D-s2-5)
 

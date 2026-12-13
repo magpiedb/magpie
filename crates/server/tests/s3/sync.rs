@@ -153,6 +153,47 @@ pub fn read_only(dir: &Path) -> magpiedb::Result<Store> {
     Store::open(dir, Options { read_only: true, ..Default::default() })
 }
 
+/// A manifest whose file names lead out of the folder (somebody else can write into the bucket): a copy, a download and
+/// the start of a writer refuse it, and no byte is written outside the folder.
+pub fn a_name_never_leaves_the_folder(env: &Env) -> Res<Value> {
+    let outside = env.dir("sync-name-outside");
+    std::fs::create_dir_all(&outside).map_err(s)?;
+    let segment = format!("{}.store", "ab".repeat(16));
+    let names = [
+        "../sync-name-outside/up.bin".to_string(),
+        outside.join("full.bin").display().to_string(),
+        format!("traces/../../sync-name-outside/{segment}"),
+        format!("{}./../../sync-name-outside/x", "ab".repeat(16)),
+        "meta.json".into(),
+        ".magpie-writer.lock".into(),
+        "wal/0.log".into(),
+    ];
+    let mut said = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let p = format!("sync-name-{i}");
+        let before = bucket_store(env, &p, &env.dir(&format!("{p}-w")))?;
+        let b = env.bucket(&p)?;
+        // The bytes are in the bucket, so a program that takes the name can write them.
+        let mut m = Manifest { n: before.n + 1, ..before.clone() };
+        let at = before.files.values().next().cloned().ok_or("a manifest with no file")?;
+        m.files.insert(name.clone(), at);
+        ensure!(b.put_manifest(&m).map_err(s)?, "the manifest is not in the bucket");
+        let dir = env.dir(&format!("{p}-d"));
+        let copy = magpie_s3::Reader::open(&b, &env.dir(&format!("{p}-cache")), magpie_s3::ReaderOptions::default()).map(|_| ());
+        let start = prepare(&b, &dir, magpie_s3::WriterOptions { take_over: true, ..quick() }).map(|_| ());
+        let newest = b.newest().map(|_| ());
+        for (what, res) in [("a reader", copy), ("a writer", start), ("a look", newest)] {
+            let e = res.err().ok_or_else(|| format!("{what} took a manifest that names {name:?}"))?.to_string();
+            ensure!(e.contains("that no store has") && e.contains(&format!("manifest {}", m.n)), "{what}: {e}");
+            said.push(e);
+        }
+        ensure!(tree(&dir).keys().all(|f| f.extension().is_some_and(|e| e == "lock")), "the refused start left {:?}", tree(&dir).keys());
+    }
+    let left: Vec<_> = tree(&outside).into_keys().collect();
+    ensure!(left.is_empty(), "files outside the folder: {left:?}");
+    Ok(json!({"names": names.len(), "refused": said.len()}))
+}
+
 /// Every file of a store folder with its bytes, but for lock files (they are empty) and the token of a switch.
 fn files(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut t = tree(dir);

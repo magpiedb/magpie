@@ -10,9 +10,22 @@ use magpiedb::{internals, Filter, Sort, Span, Store, Text};
 use super::sync::{shown, Grower, Seen};
 use super::*;
 
-/// The counts of GETs that a server sent so far.
-fn gets(srv: &Srv) -> Res<u64> {
-    srv.storage()?["wire"]["get"].as_u64().ok_or_else(|| "no wire.get".into())
+/// Asks `questions` of a server that answers from its copy, and fails when they send a GET. The writer renews its lease
+/// with a new manifest, and the server's timer fetches it, also while the questions run: such a round says nothing, and
+/// the questions are asked again.
+fn quiet_questions(srv: &Srv, proxy: &Proxy, questions: impl Fn() -> Res<Value>) -> Res<()> {
+    for _ in 0..40 {
+        let (whole, from) = (srv.storage()?["copy"].clone(), proxy.count(|_| true));
+        questions()?;
+        let sent: Vec<String> = proxy.seen().into_iter().skip(from).filter(|s| s.method == "GET" && !s.target.contains("list-type")).map(|s| s.target).collect();
+        if whole["bytes"] != whole["targetBytes"] || sent.iter().any(|t| t.contains("/manifest/")) {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        ensure!(sent.is_empty(), "questions on the copy sent {} GETs: {sent:?}", sent.len());
+        return Ok(());
+    }
+    Err("the writer made a manifest in each of 40 rounds".into())
 }
 
 fn metric(srv: &Srv, name: &str) -> Res<f64> {
@@ -65,9 +78,7 @@ pub fn a_server_answers_from_its_copy(env: &Env) -> Res<Value> {
     let c = &now["copy"];
     ensure!(c["bytes"] == c["targetBytes"] && c["bytes"].as_u64() > Some(100_000) && c["manifest"].is_u64() && c["ageMs"].is_i64() && c["lastError"].is_null() && c["syncs"].as_u64() >= Some(1), "{c}");
     // No question sends a request.
-    let before = gets(&r)?;
-    check(&r, &state(&ops), usize::MAX, "the copy again")?;
-    ensure!(gets(&r)? == before, "questions on the copy sent {} GETs", gets(&r)? - before);
+    quiet_questions(&r, &proxy, || check(&r, &state(&ops), usize::MAX, "the copy again"))?;
     // `/metrics` says the same.
     for (name, want) in [("magpie_s3_copy_answers", 1.0), ("magpie_s3_copy_bytes", c["bytes"].as_f64().unwrap_or(-1.0)), ("magpie_s3_copy_target_bytes", c["targetBytes"].as_f64().unwrap_or(-1.0)), ("magpie_s3_copy_manifest", c["manifest"].as_f64().unwrap_or(-1.0)), ("magpie_s3_copy_errors_total", 0.0)] {
         ensure!(metric(&r, name)? == want, "{name} is {}, not {want}", metric(&r, name)?);
@@ -364,6 +375,60 @@ pub fn answers_never_go_back(env: &Env) -> Res<Value> {
     c.r.stop_copy();
     g.stop()?;
     Ok(json!({"answers": looks, "onTheBucket": from_copy[0], "onTheCopy": from_copy[1], "syncs": c.copy().syncs}))
+}
+
+/// A writer that uploads all the time, and a download of each step that takes longer than the time to the next one: the
+/// copy is never equal to the newest manifest, and it keeps the questions, because its state is young. (It once gave
+/// them back for ever, when only the time since it was last EQUAL was counted.)
+pub fn a_copy_that_is_one_step_behind_keeps_the_questions(env: &Env) -> Res<Value> {
+    let p = "copy-busy";
+    // The patience: 8 s. A step of the copy takes about 1 s, so its state gets to about 2 s.
+    let patience = Duration::from_secs(8) * scale() as u32;
+    let mut g = Grower::start(env, p, &env.dir("copy-busy-w"), magpie_s3::WriterOptions { gc_grace: patience * 4, gc_interval: Duration::from_secs(3600), ..quick() })?;
+    g.put(40)?;
+    g.upload()?;
+    let proxy = env.proxy()?;
+    let b = env.bucket_at(p, Some(&proxy.endpoint()))?;
+    let c = Copied::start(&b, &env.dir("copy-busy-cache"), &env.dir("copy-busy-d"))?;
+    c.answers("the copy to answer")?;
+    proxy.add(Rule::on("GET", "/seg/", Fault::Delay(Duration::from_millis(50))));
+    let (done, newest) = (AtomicBool::new(false), AtomicU64::new(0));
+    let seen = std::thread::scope(|scope| -> Res<[u64; 4]> {
+        let looks = scope.spawn(|| {
+            let mut n = [0u64; 4]; // the looks, the ones that found the copy equal, the ones on the bucket, the oldest state
+            while !done.load(Relaxed) {
+                let _ = c.r.refresh(&c.st);
+                let now = c.copy();
+                n[0] += 1;
+                n[1] += u64::from(now.manifest == Some(newest.load(Relaxed)));
+                n[2] += u64::from(!now.answers);
+                n[3] = n[3].max(now.age_ms.unwrap_or(0) as u64);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            n
+        });
+        let t = Instant::now();
+        let mut run = || -> Res<()> {
+            while t.elapsed() < patience * 5 / 2 {
+                newest.store(g.step()?.n, Relaxed);
+            }
+            Ok(())
+        };
+        let ran = run();
+        done.store(true, Relaxed);
+        let n = looks.join().map_err(|_| "the looking thread panicked")?;
+        ran.and(Ok(n))
+    })?;
+    let syncs = c.copy().syncs;
+    ensure!(seen[0] > 20 && syncs > 5 && seen[1] * 2 < seen[0], "the copy was equal to the bucket too often for this test: {seen:?}, {syncs} syncs");
+    ensure!(seen[2] == 0, "the copy gave the questions back {} times in {} looks, with a state of at most {} ms", seen[2], seen[0], seen[3]);
+    ensure!(u128::from(seen[3]) < patience.as_millis(), "the age of the copy went to {} ms", seen[3]);
+    proxy.clear();
+    c.answers("the copy to answer at the end")?;
+    ensure!(c.shown()? == g.at[&g.w.writes], "the copy at the end");
+    c.r.stop_copy();
+    g.stop()?;
+    Ok(json!({"looks": seen[0], "equalToTheBucket": seen[1], "onTheBucket": seen[2], "oldestMs": seen[3], "syncs": syncs}))
 }
 
 /// What the first question of each of the 8 kinds of F145 costs a read-only server in requests and bytes: with blocks

@@ -56,9 +56,11 @@ pub(crate) async fn sized<T>(bytes: u64, request: impl Future<Output = T>) -> T 
     }
 }
 
-/// How long the last eight answers to small requests took. The first wait of a request is twice the slowest of them, at
-/// least 2 s and at most 30 s: a service that needs 3 s for every answer is asked twice for the first request only.
-/// (With a first wait that is always 2 s it was asked twice for each one.) No later wait is shorter than the first.
+/// How long the last eight answers to small requests took. The first wait of a request is twice the SECOND slowest of
+/// them, at least 2 s and at most 30 s: a service that needs 3 s for every answer is asked twice for the first two
+/// requests only. (With a first wait that is always 2 s it was asked twice for each one.) One slow answer alone changes
+/// nothing: it says that one connection was bad, and the next answer that is lost must cost 2 s, not 20 (the lease of a
+/// writer waits for such an answer). No later wait is shorter than the first.
 #[derive(Debug, Default)]
 struct Answers(Mutex<VecDeque<Duration>>);
 
@@ -79,8 +81,10 @@ impl Answers {
 
     /// The wait of a try after `unanswered` tries with no answer.
     fn wait(&self, unanswered: usize) -> Duration {
-        let slowest = self.lock().iter().max().copied().unwrap_or_default();
-        (slowest * 2).clamp(WAITS[0], WAITS[WAITS.len() - 1]).max(WAITS[unanswered.min(WAITS.len() - 1)])
+        let mut last: Vec<Duration> = self.lock().iter().copied().collect();
+        last.sort_unstable_by(|a, b| b.cmp(a));
+        let usual = last.get(1).copied().unwrap_or_default();
+        (usual * 2).clamp(WAITS[0], WAITS[WAITS.len() - 1]).max(WAITS[unanswered.min(WAITS.len() - 1)])
     }
 }
 
@@ -343,31 +347,51 @@ mod tests {
         (t.elapsed().as_secs_f64(), tries.load(Relaxed) - before)
     }
 
-    /// A service that needs 3 s for every answer is asked twice for the first request only: the first wait is then
-    /// twice the slowest of the last eight answers. It is back at 2 s after eight quick answers, and never above 30 s.
+    /// A service that needs 3 s for every answer is asked twice for the first two requests only: the first wait is then
+    /// twice the second slowest of the last eight answers. It is back at 2 s after seven quick answers, and never above
+    /// 30 s.
     #[tokio::test(start_paused = true)]
     async fn a_slow_service_is_asked_once_for_each_request() {
-        let (c, tries) = slow(vec![3000; 12]);
-        assert_eq!(answered(&c, &tries).await, (5.0, 2), "the first request: given up after 2 s, answered 3 s later");
-        for n in 0..10 {
-            assert_eq!(answered(&c, &tries).await, (3.0, 1), "request {n} after the first");
+        let (c, tries) = slow(vec![3000; 14]);
+        for n in 0..2 {
+            assert_eq!(answered(&c, &tries).await, (5.0, 2), "request {n}: given up after 2 s, answered 3 s later");
         }
-        // Eight quick answers: 2 s again. Seven are not enough.
-        for (quick, want) in [(7, (3.0, 1)), (8, (5.0, 2))] {
-            let mut plan = vec![3000, 3000];
+        for n in 2..12 {
+            assert_eq!(answered(&c, &tries).await, (3.0, 1), "request {n}");
+        }
+        // Seven quick answers: 2 s again. Six are not enough.
+        for (quick, want) in [(6, (3.0, 1)), (7, (5.0, 2))] {
+            let mut plan = vec![3000; 4];
             plan.extend(vec![10; quick]);
             plan.extend([3000, 3000]);
             let (c, tries) = slow(plan);
-            for _ in 0..=quick {
+            for _ in 0..quick + 2 {
                 answered(&c, &tries).await;
             }
             assert_eq!(answered(&c, &tries).await, want, "after {quick} quick answers");
         }
         // An answer of 29 s (the fifth try): the next first wait is 30 s, not 58 s, and no later wait is shorter.
-        let (c, tries) = slow(vec![29_000, 29_000, 29_000, 29_000, 29_000, 86_400_000, 1]);
-        assert_eq!(answered(&c, &tries).await, (59.0, 5));
+        let mut plan = vec![29_000; 10];
+        plan.extend([86_400_000, 1]);
+        let (c, tries) = slow(plan);
+        for _ in 0..2 {
+            assert_eq!(answered(&c, &tries).await, (59.0, 5));
+        }
         let (seconds, n) = answered(&c, &tries).await;
         assert!((30.0..30.1).contains(&seconds) && n == 2, "{seconds} s, {n} tries");
+    }
+
+    /// One slow answer between quick ones (a bad moment of the network) does not make the next lost answer dear: it
+    /// costs 2 s, as after quick answers only.
+    #[tokio::test(start_paused = true)]
+    async fn one_slow_answer_does_not_change_the_first_wait() {
+        // The slow one: given up after 2 and 4 s, then its answer comes in 7 s. Then three quick ones, and a lost one.
+        let (c, tries) = slow(vec![10, 10, 7000, 7000, 7000, 10, 10, 10, 86_400_000, 10]);
+        for want in [(0.01, 1), (0.01, 1), (13.0, 3), (0.01, 1), (0.01, 1), (0.01, 1)] {
+            assert_eq!(answered(&c, &tries).await, want);
+        }
+        let (seconds, n) = answered(&c, &tries).await;
+        assert!((2.0..2.1).contains(&seconds) && n == 2, "{seconds} s, {n} tries");
     }
 
     /// A request for more than 512 KiB of a file has no wait of its own: the client's limit ends it, not this code.

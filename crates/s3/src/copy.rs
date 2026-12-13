@@ -14,6 +14,7 @@
 //! - The questions go back to the bucket when the copy cannot follow for `Copy::patience`, or when a question met an
 //!   error in the files of the folder (`Copy::leave`). The thread goes on, and the copy answers again when it is whole.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
@@ -54,7 +55,7 @@ pub(crate) struct Copy {
     answers: RwLock<Option<Arc<Store>>>,
     work: Mutex<Work>,
     news: Condvar,
-    /// When a look at the bucket last found that the folder holds the newest manifest.
+    /// The last time when the state of the folder was the newest one of the bucket, as far as the looks of the reader say.
     fresh: Moment,
     syncs: AtomicU64,
     errors: AtomicU64,
@@ -71,8 +72,9 @@ struct Work {
     newest: Arc<Manifest>,
     /// The manifest that the folder holds whole. None: not known yet.
     held: Option<Arc<Manifest>>,
-    /// Since when `newest` has other files than `held`.
-    behind: Option<Instant>,
+    /// The states of the bucket after `held`, each with the number of its manifest and when a look first saw it. The time
+    /// of the first one is since when the folder is behind (`Work::behind`). Empty: the folder has the files of `newest`.
+    later: VecDeque<(u64, Instant)>,
     /// Since when the store of the bucket is held at the manifest it shows, so that a copy that is nearly whole can
     /// take over (`Copy::instead`).
     held_back: Option<Instant>,
@@ -82,6 +84,46 @@ struct Work {
     check: Option<Instant>,
     checked: Option<Instant>,
     stop: bool,
+}
+
+impl Work {
+    /// A look at the bucket found this manifest.
+    fn learn(&mut self, m: &Arc<Manifest>) {
+        if m.n <= self.newest.n {
+            return;
+        }
+        if !same(m, &self.newest) {
+            let (now, patience) = (Instant::now(), Copy::patience(m));
+            // Of the states that are older than the patience the last one is enough: too old is too old.
+            while self.later.get(1).is_some_and(|(_, t)| now - *t >= patience) {
+                self.later.pop_front();
+            }
+            // Two states close together are one, with the time of the first: the list stays under 100 entries.
+            match self.later.back_mut() {
+                Some((n, t)) if now - *t < patience / 64 => *n = m.n,
+                _ => self.later.push_back((m.n, now)),
+            }
+        }
+        self.newest = m.clone();
+    }
+
+    /// The folder holds this manifest whole now.
+    fn hold(&mut self, m: Arc<Manifest>) {
+        self.later.retain(|(n, _)| *n > m.n);
+        if same(&m, &self.newest) {
+            self.later.clear();
+        } else if self.later.is_empty() {
+            self.later.push_back((self.newest.n, Instant::now()));
+        }
+        self.held = Some(m);
+    }
+
+    /// For how long the state of the folder is not the newest one of the bucket any more. NOT for how long the folder
+    /// was never equal to the newest one: a copy that follows a writer that uploads all the time is always one step
+    /// behind, and its state is young.
+    fn behind(&self) -> Option<Duration> {
+        self.later.front().filter(|_| self.held.is_some()).map(|(_, t)| t.elapsed())
+    }
 }
 
 /// The same store content: the manifests of an idle writer, which only keep its lease.
@@ -114,7 +156,7 @@ impl Copy {
             opts,
             progress: Arc::default(),
             answers: RwLock::new(None),
-            work: Mutex::new(Work { newest, held: None, behind: None, held_back: None, wait: None, check: None, checked: None, stop: false }),
+            work: Mutex::new(Work { newest, held: None, later: VecDeque::new(), held_back: None, wait: None, check: None, checked: None, stop: false }),
             news: Condvar::new(),
             fresh: Moment::default(),
             syncs: AtomicU64::new(0),
@@ -188,26 +230,22 @@ impl Copy {
         // No refresh between the look at what is shown and the switch: an answer never goes back in time.
         let _one = r.refreshing.lock().unwrap();
         let mut w = self.work.lock().unwrap();
-        if now.n > w.newest.n {
-            w.newest = now.clone(); // the sync met a deleted file, and looked by itself
-        }
+        w.learn(&now); // the sync met a deleted file, and looked by itself
         (w.wait, w.check) = (None, None);
         if check {
             w.checked = Some(Instant::now());
         }
-        w.behind = (!same(&now, &w.newest)).then(|| w.behind.unwrap_or_else(Instant::now));
-        if w.behind.is_none() {
-            self.fresh.set_now();
-        }
-        w.held = Some(now.clone());
+        w.hold(now.clone());
+        let behind = w.behind();
+        self.fresh.set_ago(behind.unwrap_or_default());
         *self.error.lock().unwrap() = None;
         // (The same files as the newest one: what is shown is not newer, whatever its number.)
-        if w.behind.is_none() || now.n >= r.shown() {
+        if behind.is_none() || now.n >= r.shown() {
             w.held_back = None;
             if self.answers.write().unwrap().replace(st).is_none() {
                 eprintln!("magpie-server: the copy in {} is whole (manifest {}, {} bytes): questions run on the local disk now", self.dir.display(), now.n, now.bytes());
             }
-            r.shown_is(if w.behind.is_none() { &w.newest } else { &now });
+            r.shown_is(if behind.is_none() { &w.newest } else { &now });
         }
         Ok(())
     }
@@ -239,20 +277,14 @@ impl Copy {
     pub fn saw(&self, newest: &Arc<Manifest>) -> bool {
         let answers = self.answers.read().unwrap().is_some();
         let mut w = self.work.lock().unwrap();
-        if newest.n > w.newest.n {
-            w.newest = newest.clone();
+        w.learn(newest);
+        if let Some(h) = w.held.clone() {
+            w.hold(h); // (a manifest with the files that the folder has: not behind)
         }
-        let newest = w.newest.clone();
-        let patience = Copy::patience(&newest);
-        let behind = match &w.held {
-            Some(h) if same(h, &newest) => {
-                w.behind = None;
-                self.fresh.set_now();
-                None
-            }
-            Some(_) => Some(w.behind.get_or_insert_with(Instant::now).elapsed()),
-            None => None,
-        };
+        let (patience, behind) = (Copy::patience(&w.newest), w.behind());
+        if w.held.is_some() && behind.is_none() {
+            self.fresh.set_ago(Duration::ZERO);
+        }
         self.news.notify_all();
         if answers {
             return behind.is_none_or(|t| t < patience);
@@ -291,7 +323,7 @@ impl Copy {
                 *self.error.lock().unwrap() = Some(why.clone());
                 why
             }
-            None => format!("it is behind the bucket for more than {}", show(Copy::patience(&w.newest))),
+            None => format!("its state is older than {}", show(Copy::patience(&w.newest))),
         };
         eprintln!("magpie-server: the local copy does not answer now, questions go to the bucket: {why}");
         self.news.notify_all();
@@ -319,7 +351,7 @@ impl Copy {
         let w = self.work.lock().unwrap();
         // While nothing is fetched: the state that the folder holds.
         let (target, target_bytes, bytes) = match &w.held {
-            Some(h) if w.behind.is_none() && w.check.is_none() => {
+            Some(h) if w.behind().is_none() && w.check.is_none() => {
                 let all = h.files.values().map(|f| f.size).sum();
                 (h.n, all, all)
             }
@@ -348,7 +380,7 @@ pub struct CopyStatus {
     pub answers: bool,
     /// The manifest that the folder holds whole. None: no one yet since the start.
     pub manifest: Option<u64>,
-    /// How long ago a look at the bucket found that the folder holds its newest state (ms). None: never yet.
+    /// How old the state of the folder is: how long ago it was the newest one of the bucket (ms). None: no state yet.
     pub age_ms: Option<i64>,
     /// The manifest that the copy goes to (or holds), the bytes of its files, and how many of them are in the folder.
     pub target_manifest: u64,

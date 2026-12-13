@@ -3428,7 +3428,7 @@ fn two_starts_at_once_with_lost_answers_have_one_writer(env: &Env) -> Res<Value>
 
 /// A service that takes 3 s for EVERY request: more than the first wait of a small one. A start on an empty prefix, a
 /// start from the bucket with an upload and a stop, and a reader that opens and refreshes: slower than with one long
-/// wait, and nothing fails. The three run at the same time. Only the first request is given up and sent again: the reader
+/// wait, and nothing fails. The three run at the same time. Only the first requests are given up and sent again: the reader
 /// knows by its refresh how long this service takes.
 fn a_slow_service_still_works(env: &Env) -> Res<Value> {
     let (p, empty) = ("patience-slow", "patience-slow-empty");
@@ -3713,6 +3713,8 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("copy_that_is_damaged_is_repaired", copy::a_damaged_copy_is_repaired, Needs::Bucket),
     ("copy_goes_to_the_store_that_is_there", copy::a_copy_goes_to_the_store_that_is_there, Needs::Bucket),
     ("copy_answers_never_go_back", copy::answers_never_go_back, Needs::Proxy),
+    ("copy_that_is_one_step_behind_keeps_the_questions", copy::a_copy_that_is_one_step_behind_keeps_the_questions, Needs::Proxy),
+    ("sync_a_name_never_leaves_the_folder", sync::a_name_never_leaves_the_folder, Needs::Bucket),
     ("copy_first_questions_with_and_without_a_copy", copy::first_questions_with_and_without_a_copy, Needs::Bucket),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
     ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
