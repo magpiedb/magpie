@@ -52,6 +52,10 @@ const MB: usize = 1 << 20;
 /// the damaged one and stops. So the peak of the call is the peak of the check.
 #[test]
 fn the_check_of_the_files_reads_no_file_whole() -> Result<()> {
+    // In the generation layout with a decoy the decoy is an old copy, and an upgrade refuses the store (`tests/upgrade.rs`).
+    if testing::GEN_LAYOUT.get() == 1 {
+        testing::GEN_LAYOUT.set(2);
+    }
     let dir: PathBuf = std::env::temp_dir().join(format!("magpie-upgrade-memory-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let opts = Options { commit_interval: None, durability: Durability::None, load_memory_bytes: Some(0), ..Options::default() };

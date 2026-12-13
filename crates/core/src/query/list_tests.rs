@@ -553,7 +553,8 @@ impl tantivy::Directory for Fetched {
 /// What a list reads after a cold open: the requests and the bytes of the first call, then of the same call again.
 fn fetches<T: PartialEq + std::fmt::Debug>(root: &std::path::Path, block: usize, spread: u64, list: &dyn Fn(&Store) -> T) -> (T, [u64; 4]) {
     let seen = Arc::new(Seen::default());
-    let folder = |traces: bool| Fetched { inner: tantivy::directory::MmapDirectory::open(if traces { root.join("traces") } else { root.into() }).unwrap(), traces, block, seen: seen.clone() };
+    let root = testing::live(root);
+    let folder = |traces: bool| Fetched { inner: tantivy::directory::MmapDirectory::open(if traces { root.join("traces") } else { root.clone() }).unwrap(), traces, block, seen: seen.clone() };
     let st = Store::open_on(folder(false), folder(true)).unwrap();
     testing::SPREAD_DOCS.set(spread);
     let now = || [seen.requests.load(Relaxed), seen.bytes.load(Relaxed)];
