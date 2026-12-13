@@ -96,7 +96,7 @@ curl -s localhost:4318/v1/storage
 Ask the user first. This step downloads the newest release of the server into `~/magpie` with the [install script](https://github.com/magpiedb/magpie/blob/main/scripts/install.sh), which checks the checksum:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | MAGPIE_INSTALL_DIR=~/magpie sh
+curl -fsSL https://magpiedb.com/install.sh | MAGPIE_INSTALL_DIR=~/magpie sh
 ~/magpie/magpie-server --version
 ```
 
@@ -149,7 +149,7 @@ If the server stops at once, read its line:
 Send one made-up run of a support bot: an agent, a model call, and a tool call that failed. No model is called. The [script](https://github.com/magpiedb/magpie/blob/main/scripts/send-trace.sh) needs `bash` and `curl`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash -s -- --fail
+curl -fsSL https://magpiedb.com/sample.sh | bash -s -- --fail
 ```
 
 It must print `send-trace: 1 of 1 runs accepted`. The line before it has the id of the trace: keep it for step 6.

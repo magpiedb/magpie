@@ -20,14 +20,14 @@
 On macOS or Linux, install the server and start it:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+curl -fsSL https://magpiedb.com/install.sh | sh
 magpie-server --dir traces
 ```
 
 In a second terminal, send a made-up agent run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/send-trace.sh | bash
+curl -fsSL https://magpiedb.com/sample.sh | bash
 ```
 
 Open <http://127.0.0.1:4318> and search for `refund`.
