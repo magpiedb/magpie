@@ -6695,6 +6695,28 @@ mod tests {
         Ok(())
     }
 
+    /// D-C-2: when the writer has no room, the tables of a cached trace go and its facts stay; the account has the bytes
+    /// back, and the cache counts what is left.
+    #[test]
+    fn the_tables_of_a_cached_trace_go_alone() {
+        use crate::piece_memory::{Account, Phase, Why};
+        let w = Account::new("test", Phase::Writer, usize::MAX);
+        let mut cache = FactCache::default();
+        for (num, trace) in ["a", "b"].into_iter().enumerate() {
+            let mut tables = Tables::new(1_000, &w);
+            tables.make(0, Why::Hours).unwrap();
+            tables.table_mut(0).unwrap().room(32, 32, false).unwrap();
+            (0..32).for_each(|i| tables.add(0, &crate::cut::PieceId { hash: i as u128, len: 9 }, i, true));
+            cache.put(trace.into(), Facts { tables: Some(tables), ..Default::default() }, num as u64);
+        }
+        let held = w.reserved();
+        assert_eq!((cache.spans, cache.forget_tables(|id, _| id == "a")), (8, 1));
+        assert_eq!((cache.spans, cache.traces.len(), w.reserved()), (4, 2, held / 2));
+        assert_eq!(cache.forget_tables(|id, _| id == "a"), 0, "it has none any more");
+        assert!(cache.take("a").unwrap().tables.is_none() && cache.take("b").unwrap().tables.is_some());
+        assert_eq!((cache.spans, w.reserved()), (0, 0));
+    }
+
     /// Gate 3d, the review of F79 (M2, D249): a published load holds no more than it charges to `uncommitted_bytes`,
     /// and no more than its admission counted; under a limit of half that it is refused. At its peak it holds at most
     /// what it counted (or the limit) and what the reader takes of its own: the most that one read of a stored

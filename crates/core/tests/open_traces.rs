@@ -244,3 +244,26 @@ fn a_load_in_the_middle_of_a_commit_knows_what_the_commit_did() {
     }
     testing::CUT_ALL.set(false);
 }
+
+/// A trace that cannot load (no room) is asked once in a commit, not for each of its texts that repeat.
+#[test]
+fn a_refused_load_is_not_tried_again_in_its_commit() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    testing::CUT_ALL.set(true);
+    let d = Dir::new("once");
+    let mut r = Rng(5);
+    let text = own(&mut r, 6_000);
+    let st = open(&d.0, manual(true), 0);
+    st.write(vec![span("t", "a", 10, &text, "ok")]).unwrap();
+    st.close().unwrap();
+    let st = open(&d.0, manual(true), 64 << 10);
+    for commit in 1..3 {
+        for i in 0..5 {
+            st.write(vec![span("t", &format!("b{commit}-{i}"), 20, &text, "ok")]).unwrap();
+        }
+        st.commit().unwrap();
+        let p = testing::piece_counts(&st);
+        assert_eq!((p[LOADED], p[25]), (0, commit), "a refused load in each commit: {p:?}");
+    }
+    testing::CUT_ALL.set(false);
+}

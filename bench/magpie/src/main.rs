@@ -198,6 +198,7 @@ fn opts(variant: &str, read_only: bool) -> Options {
         mask: if read_only { None } else { mask_policy() },
         cluster_by_trace: one_segment(variant).0 == "zstd-cluster",
         pieces: pieces(),
+        trace_cache_spans: number("MAGPIE_BENCH_CACHE", Options::default().trace_cache_spans as u64) as usize,
         indexing_threads: if one_segment(variant).0 == "zstd-t4" { 4 } else { Options::default().indexing_threads },
         // The harness commits by itself. MAGPIE_DURABILITY=none|os|disk; "none" (no write log) is the default
         // here, so the numbers compare with the earlier rounds and with engines loaded in bulk.
@@ -463,7 +464,8 @@ const SCORE_NEW: f64 = 0.1; // overwrite of every second scored trace
 const SCORE_MIN: f64 = 0.5; // the any_score check: min filter
 
 /// A number of the environment: `live` with more traces open at once (MAGPIE_BENCH_WINDOW) or smaller commits
-/// (MAGPIE_BENCH_COMMIT_EVERY: upserts) than its scenario has (F-C-3).
+/// (MAGPIE_BENCH_COMMIT_EVERY: upserts) than its scenario has, and a smaller cache of facts (MAGPIE_BENCH_CACHE:
+/// `Options::trace_cache_spans`), to see a store with ten times the traces (F-C-3).
 fn number(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |v| v.parse().unwrap_or_else(|_| panic!("{name}: a number, not {v:?}")))
 }

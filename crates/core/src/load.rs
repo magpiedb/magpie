@@ -126,13 +126,12 @@ impl Work {
 /// traces open than the tables of W, every write found its trace without tables: each one loaded (300,000 loads for
 /// 810,000 spans), for a pointer or two, and pushed the next one out. So the loads live on a part of the work of the
 /// store: each byte of text that the store takes adds `1 / SHARE` byte, and a load takes what it costs, less the text
-/// that it was made for (which its pointers replace). However many traces are open, the loads are at most that part of
-/// the work of the index.
+/// that it was made for (which its pointers replace). A load that costs more than there is makes a debt, and the next one
+/// waits until it is paid. So however many traces are open and however large they are, the loads are at most that part
+/// of the work of the index.
 pub(crate) struct Purse {
     /// Never more than `FULL`: a store that had nothing to load for a day does not load for a minute after it.
-    bytes: u64,
-    /// What a load costs here: the mean of the last ones.
-    mean: u64,
+    bytes: i64,
     /// A test hook (`testing::CUT_ALL`): every load is paid for.
     free: bool,
 }
@@ -140,26 +139,23 @@ pub(crate) struct Purse {
 /// A load may take a quarter of the work of the index.
 const SHARE: u64 = 4;
 /// A store begins with this much: after a restart, the first traces that come back load at once.
-const FULL: u64 = 4 << 20;
-/// What a load is taken to cost before the first one.
-const FIRST: u64 = 64 << 10;
+const FULL: i64 = 4 << 20;
 
 impl Purse {
     pub fn new(free: bool) -> Purse {
-        Purse { bytes: FULL, mean: FIRST, free }
+        Purse { bytes: FULL, free }
     }
     /// The store takes `text` bytes.
     pub fn add(&mut self, text: u64) {
-        self.bytes = (self.bytes + text / SHARE).min(FULL);
+        self.bytes = self.bytes.saturating_add_unsigned(text / SHARE).min(FULL);
     }
     /// Can it pay for a load, for a text of `cut` bytes?
     pub fn pays(&self, cut: u64) -> bool {
-        self.free || self.bytes.saturating_add(cut) >= self.mean
+        self.free || self.bytes.saturating_add_unsigned(cut) > 0
     }
     /// A load for a text of `cut` bytes cost `cost`.
     pub fn pay(&mut self, cut: u64, cost: u64) {
-        self.bytes = self.bytes.saturating_sub(cost.saturating_sub(cut));
-        self.mean = (self.mean * 7 + cost).div_ceil(8);
+        self.bytes = self.bytes.saturating_sub_unsigned(cost.saturating_sub(cut));
     }
 }
 
@@ -879,6 +875,35 @@ pub(crate) mod counting {
 mod tests {
     use super::*;
     use crate::{Durability, Options, Span, Store};
+
+    /// D-C-3: however often a load is asked for and whatever it costs, the loads take at most `1 / SHARE` of the text of
+    /// the store, `FULL` at the start, and one load. And they do take it: the store loads as much as it can pay for.
+    #[test]
+    fn the_loads_take_a_part_of_the_work() {
+        for cost in [30_000u64, 300_000, 30_000_000] {
+            let (mut purse, mut text, mut spent, mut loads) = (Purse::new(false), 0u64, 0u64, 0u64);
+            for _ in 0..200_000 {
+                text += 4_000;
+                purse.add(4_000);
+                if purse.pays(2_000) {
+                    purse.pay(2_000, cost);
+                    (spent, loads) = (spent + cost - 2_000, loads + 1);
+                }
+                assert!(spent <= FULL as u64 + text / SHARE + cost, "{loads} loads of {cost} cost {spent} for {text} bytes of text");
+            }
+            assert!(spent > text / SHARE, "{loads} loads of {cost} cost {spent} for {text} bytes of text");
+        }
+        // A load that costs no more than the text it is for takes nothing.
+        let mut purse = Purse::new(false);
+        purse.pay(50_000, 40_000);
+        assert_eq!(purse.bytes, FULL);
+        // A long time with nothing to load does not save more than the start.
+        (0..1_000).for_each(|_| purse.add(1 << 20));
+        assert_eq!(purse.bytes, FULL);
+        // A debt waits, but for a text that is larger than the debt.
+        purse.pay(0, FULL as u64 + 10_000);
+        assert!(!purse.pays(10_000) && purse.pays(10_001));
+    }
 
     /// What a load holds for its whole life (`Stage::held`) is the sum of its four holds, all of the open step: the
     /// cold word lists of the readers, the list of its segments, and for each segment with the trace the read of its
