@@ -1,0 +1,16 @@
+# Pieces with many open traces and many stores (ANU-72, step C): raw results
+
+The findings are F-C-1 to F-C-6 in `docs/FINDINGS.md`, the decisions are D-C-1 to D-C-6 in `docs/PLAN.md`. One line of JSON per run: counts, bytes, CPU seconds and instructions only, never a text of a data set. NO time is in these files: the machine was shared.
+
+Sides: `off` (pieces off), `base` (step B, commit `c9e9aec5`), `c1`, `c3`, `c7` (this step, `c7` is the code as it is now; the purse of the loads changed after `c1`, and a store with no piece yet loads since `c7`).
+
+| file | what | made by |
+|---|---|---|
+| `shuffled.jsonl` | `small` and `real-swe-smith` in a random order (all, a half, a quarter of the traces): a load, its merges, the digest of its export | `scripts/mac.py`, the sets: `../anu72-pieces-win/scripts/part.py` |
+| `sets.jsonl` | the seven data sets in their normal order | `scripts/mac.py` |
+| `live.jsonl` | a quarter of `small` as live traffic with all its 22,774 traces open and a commit after each 2,000 events; with the account of the writer, with 8 MiB for it, and with a cache for 50,000 spans | `MODE=live scripts/mac.py` |
+| `tenants.jsonl` | 100 stores in one process: the bytes of the process with a little traffic and after it, pieces off and on, before and now | `TENANTS=100 SPANS=1000 TEXT=3000 cargo test --release -p magpiedb --test tenant_memory -- --ignored --nocapture measure` |
+| `crash-c.jsonl` | the crash test with pieces; the tables of the traces are pushed out and loaded again between the kills | `scripts/crash.sh` |
+| `plants-c.txt` | the planted bugs and the tests that found each | `scripts/plants-c.py` |
+
+In a row of `scripts/mac.py`: `L` is the bytes of the published files after the merges, `loaded` and `merged` the files, documents and deleted documents of both indexes before and after them, `cpu` and `ginstr` the CPU seconds and the billions of instructions of the load (`/usr/bin/time -l` of macOS), `merge_ginstr` those of the merges, `footprint` the most memory of the process, `counts` what the writer did with the texts, `budget` its accounts, `env` the settings of the bench.

@@ -953,5 +953,11 @@ mod tests {
         assert_eq!((held(), all.stores.load(Relaxed)), (0, 0));
         more(&first, 0, 400_000);
         assert!(held() > 5 << 20, "{}", held());
+        // A store has its floor whatever the others hold: here the process has no room at all.
+        let none = Seen::of(All::new(1));
+        (0..100_000u64).for_each(|i| {
+            none.piece(i.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1000, Me { who: 1, sort: 0, write: 0, at: 0 });
+        });
+        assert_eq!(none.bytes(), floor);
     }
 }

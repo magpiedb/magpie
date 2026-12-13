@@ -1055,6 +1055,12 @@ mod tests {
         let mut got = places(&m, Cap::Share(8), &m, false);
         got.sort();
         assert_eq!(got, [vec![0, 1, 2, 3], vec![4], vec![5]]);
+        // Neighbours of two sizes, which the rule for neighbours of one size leaves alone: 50,000 and 6 times 10,000 live
+        // documents, and a cap of 102,500. No merge makes a segment over the cap.
+        let (_i, two) = with(&[vec![(500_000, 450_000)], vec![(100_000, 90_000); 6], vec![(710_000, 0)]].concat());
+        let mut got = places(&two, Cap::Share(8), &two, false);
+        got.sort();
+        assert_eq!(got, [vec![0, 1, 2, 3, 4, 5], vec![6]]);
         // The same after a load (`join`), and the span index waits as before: its rule counts old documents another way.
         assert!(places(&m, share, &m, true).iter().flatten().count() >= 5);
         assert!(places(&m, Cap::Docs(1_000_000), &m, false).is_empty());
