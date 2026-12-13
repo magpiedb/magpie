@@ -86,6 +86,7 @@ From Rule 1 of the root `AGENTS.md`: no claim without proof. Each line is a mist
 - A memory limit that held on 64 CPUs did not hold on 4: the limits of a load follow the CPUs, and fewer workers have larger groups. GitHub's machine found it after the push (2026-12-13, F158). When a limit depends on the machine, the test makes the limits of a small machine too (`testing::BULK_CORES`), and the suite runs once under `taskset -c 0-3` before a push.
 - The next speed-up was planned from an idea (a faster scan of words), and the profile said otherwise: the scan was a small part, and the largest part was the wait for two places in the memory per word (2026-12-13, F160). Run `perf` on the real load before you write the next fast path, and look at the lines that are hot, not only at the functions.
 - A planted bug that no test finds can have a second check behind it (the field of a text was in its hash and compared again, ANU-140). Plant the bug in both places before you call the test weak.
+- Main had no CI run for one commit (79466ff6, 2026-12-13): a new `run:` line in `ci.yml` held `postings:: positions::`, and `: ` in a plain YAML value is an error. Every test was green, because no test reads the workflow files. After a change there: `for f in .github/workflows/*.yml; do ruby -ryaml -e 'YAML.load_file(ARGV[0])' $f || echo "BAD $f"; done`, and a command with a colon goes into a `run: |` block.
 
 ## The launch proof campaign
 

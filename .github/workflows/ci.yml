@@ -54,7 +54,9 @@ jobs:
           node-version: 24
       - run: cargo test --release -p magpiedb -- --test-threads=4
       # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
-      - run: cargo test --release -p magpiedb-tantivy --test magpie_changes && cargo test --release -p magpiedb-tantivy --lib -- postings:: positions::
+      - run: |
+          cargo test --release -p magpiedb-tantivy --test magpie_changes
+          cargo test --release -p magpiedb-tantivy --lib -- postings:: positions::
       # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API.
       - run: cargo test --release -p magpie-server
       # The web viewer (web/viewer, D-ui-1; its own pnpm package and lockfile): its types and its tests (Vitest).
