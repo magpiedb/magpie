@@ -1,0 +1,112 @@
+{
+  "real-lmcache-new": {
+    "store": {
+      "0": {
+        "before": 3,
+        "segments": [
+          48034
+        ],
+        "deleted": [
+          0
+        ]
+      },
+      "1": {
+        "before": 4,
+        "segments": [
+          48034
+        ],
+        "deleted": [
+          0
+        ]
+      }
+    },
+    "cases_sha256": "c6da36ea95c72d4d3922da6e683d29c3381a7c202564e469444c30a4771ac1c1"
+  },
+  "real-swe-smith": {
+    "store": {
+      "0": {
+        "before": 17,
+        "segments": [
+          174000,
+          144370,
+          23000
+        ],
+        "deleted": [
+          0,
+          0,
+          0
+        ]
+      },
+      "1": {
+        "before": 17,
+        "segments": [
+          161370,
+          158000,
+          22000
+        ],
+        "deleted": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "cases_sha256": "2b18fe5b181693933a2ac4436fbae296c6dfbeb7a91215832df5408f4159e2b7"
+  },
+  "real-wildchat": {
+    "store": {
+      "0": {
+        "before": 14,
+        "segments": [
+          258000,
+          196445
+        ],
+        "deleted": [
+          0,
+          0
+        ]
+      },
+      "1": {
+        "before": 27,
+        "segments": [
+          403000,
+          30343,
+          20445,
+          657
+        ],
+        "deleted": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "cases_sha256": "b66b7af6972d945cc3eac09ddeecda871279639b70f91dab1126a26fc78350f2"
+  },
+  "small": {
+    "store": {
+      "0": {
+        "before": 19,
+        "segments": [
+          809982
+        ],
+        "deleted": [
+          0
+        ]
+      },
+      "1": {
+        "before": 25,
+        "segments": [
+          774982,
+          35000
+        ],
+        "deleted": [
+          0,
+          0
+        ]
+      }
+    },
+    "cases_sha256": "df9bdfad18fa71092dda8e5af27aee4efe639624275023adf95aeb36c37c6b61"
+  }
+}

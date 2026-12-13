@@ -10638,3 +10638,7 @@ The goal is met: all seven are smaller, and the five that won before win more.
 | `heavy` | 787.9 | 765.7 | 0.972 |
 
 So a user who never turns the option on pays nothing for it in a load.
+
+## F-WORD-PIECES. Count each word in one union (ANU-72, research, 2026-12-13)
+
+The outer union reads back individual hits of the field unions and sets their bits again. In a format-14 reader experiment, 11 of 108 warm word rows used over 1.20 times the instructions with pieces. The fresh base had 73. All 864 case and mode answers matched. The pieces-off build used fewer instructions on the 20 focused rows, but more on 18 of the full 108. One shared arm64 Mac, four data sets, no deleted documents. No time or acceptance verdict. [Cause, remaining losses and plan](plans/WORD-PIECES.md). [Raw counts and checks](../results/word-pieces/README.md).

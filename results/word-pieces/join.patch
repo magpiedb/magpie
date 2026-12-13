@@ -1,0 +1,69 @@
+--- a/crates/core/src/query.rs
++++ b/crates/core/src/query.rs
+@@ -1583,6 +1583,11 @@
+         must.extend(texts);
+         let not = fl.not.as_deref().map(|n| self.build(n)).transpose()?;
+         // The span index holds spans only: "not" takes from all of its documents.
++        if must.len()==2 && not.is_none() {
++            if let (Some(key),Some(word))=(must[0].downcast_ref::<TermQuery>(),must[1].downcast_ref::<WordProbe>()) {
++                return Ok(Box::new(WithKey {key:key.clone(),word:word.clone()}));
++            }
++        }
+         let whole = all_of(must, not.into_iter().collect(), Box::new(AllQuery));
+         // Gate 4b (D188): a FLAT level with a text of one word or a phrase and a key is narrowed; every other shape,
+         // and the test switch of the scan (the reference), is today's query.
+@@ -3260,3 +3265,54 @@
+         Ok(s.open(seg)?.total())
+     }
+ }
++
++// A second probe for positive intersections only. Keep the old intersection
++// when a key is small or the word would visit too much of the key.
++#[derive(Clone,Debug)]
++struct WithKey {key:TermQuery,word:WordProbe}
++struct KeyWeight {inner:Box<dyn Weight>, query:WithKey}
++impl Query for WithKey {
++    fn weight(&self,scoring:EnableScoring<'_>)->tantivy::Result<Box<dyn Weight>> {
++        let inner=BooleanQuery::intersection(vec![Box::new(self.key.clone()),Box::new(self.word.clone())]).weight(scoring)?;
++        Ok(Box::new(KeyWeight{inner,query:self.clone()}))
++    }
++}
++impl Weight for KeyWeight {
++    fn explain(&self,seg:&SegmentReader,d:DocId)->tantivy::Result<Explanation> {self.inner.explain(seg,d)}
++    fn scorer(&self,seg:&SegmentReader,b:f32)->tantivy::Result<Box<dyn Scorer>> {self.inner.scorer(seg,b)}
++    fn count(&self,seg:&SegmentReader)->tantivy::Result<u32> {
++        if seg.has_deletes() {return self.inner.count(seg);}
++        let key=self.query.key.term();
++        let inv=seg.inverted_index(key.field())?;
++        let Some(t)=inv.get_term_info(key)? else {return Ok(0)};
++        if t.doc_freq<1024 {return self.inner.count(seg);}
++        let src=self.query.word.sources(seg)?;
++        if src.sums==[0,0] {return Ok(0);}
++        if src.sums.contains(&seg.max_doc()) {return Ok(t.doc_freq);}
++        let hits=src.sums[0] as u64+src.sums[1] as u64;
++        if hits*8<t.doc_freq as u64 || hits>8*t.doc_freq as u64 {return self.inner.count(seg);}
++        let mut words=src.open(seg)?;
++        let mut p=inv.read_block_postings_from_terminfo(&t,IndexRecordOption::Basic)?;
++        let mut at=0;
++        let mut n=0u32;
++        while words.refill() {
++            let end=words.base+WIDTH;
++            if p.docs().get(at).is_some_and(|&x| x<words.base) {
++                at=p.seek(words.base);
++            }
++            loop {
++                let docs=&p.docs()[at..];
++                if docs.is_empty() {return Ok(n);}
++                if docs[0]>=end {break;}
++                let take=if docs[docs.len()-1]<end {docs.len()} else {docs.partition_point(|&x|x<end)};
++                for &x in &docs[..take] {
++                    n+=((words.bits[((x>>6) as usize)&(SLOTS-1)]>>(x&63))&1) as u32;
++                }
++                if take<docs.len() {at+=take;break;}
++                p.advance();
++                at=0;
++            }
++        }
++        Ok(n)
++    }
++}

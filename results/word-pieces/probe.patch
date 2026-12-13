@@ -1,0 +1,197 @@
+diff --git a/crates/core/src/query.rs b/crates/core/src/query.rs
+index f9cc9402..b00ccd15 100644
+--- a/crates/core/src/query.rs
++++ b/crates/core/src/query.rs
+@@ -1482,6 +1482,14 @@ impl Store {
+                 // with no such span: today's query alone. `error` is never cut.
+                 // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
+                 let fast = crate::fast::Part::new(&words, inside, ask.clone()).map(std::sync::Arc::new);
++                if !scan && fields.len()==2 && inside.is_none() && words.len()==1 {
++                    // Use the ordinary Boolean intersection for a single plain word and key.
++                    nparts=None;
++                    texts.push(Box::new(WordProbe {
++                        fields:[fs.input,fs.w[0],fs.output,fs.w[1]], word:words[0].1.clone(), state:self.scan.clone()
++                    }) as Box<dyn Query>);
++                    continue;
++                }
+                 // The same part for the streaming scan (scan_stream.rs, gate 6): what answers a text with a pointer
+                 // when the fast search does not.
+                 let needs = std::sync::Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(&words, inside)));
+@@ -2375,6 +2383,11 @@ impl Store {
+         let mut order: Vec<(i64, i64, SegmentOrdinal)> = Vec::with_capacity(segs.len());
+         let mut no_rows: Vec<(i64, i64, SegmentOrdinal)> = vec![];
+         for ord in segs {
++            if !count && c.limit>0 {
++                if let Some(word)=q.downcast_ref::<WordProbe>() {
++                    if !word.any(s.segment_reader(ord))? {continue;}
++                }
++            }
+             let col = c.time(ord, s.segment_reader(ord))?;
+             if col.values.num_vals() == 0 {
+                 no_rows.push((0, 0, ord));
+@@ -3085,3 +3098,165 @@ impl Weight for RootIn {
+ mod list_reference;
+ #[cfg(test)]
+ mod list_tests;
++
++// Research probe only, not the implementation. The builder must add the
++// reader leases, scan fallback and test hooks described in WORD-PIECES.
++#[derive(Clone)]
++struct WordProbe {
++    fields: [Field; 4],
++    word: String,
++    state: Arc<crate::store::ScanState>,
++}
++impl std::fmt::Debug for WordProbe {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("WordProbe") }
++}
++impl Query for WordProbe {
++    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
++        assert!(!scoring.is_scoring_enabled());
++        Ok(Box::new(self.clone()))
++    }
++}
++type Source = (Arc<InvertedIndexReader>, tantivy::postings::TermInfo);
++struct Sources {
++    entries: [Option<Source>;4],
++    sums: [u32;2],
++}
++impl WordProbe {
++    fn source(&self, seg: &SegmentReader, i: usize) -> tantivy::Result<Option<Source>> {
++        if i%2==1 && crate::fast::has_recipe(&self.state.reader,seg,i/2,&mut crate::prim::Tank::free())?==Some(false) {
++            return Ok(None);
++        }
++        let inv=seg.inverted_index(self.fields[i])?;
++        Ok(inv.terms().get(self.word.as_bytes())?.map(|t|(inv,t)))
++    }
++    fn any(&self, seg: &SegmentReader) -> tantivy::Result<bool> {
++        for i in [0,2,1,3] {
++            if self.source(seg,i)?.is_some() { return Ok(true); }
++        }
++        Ok(false)
++    }
++    fn sources(&self, seg: &SegmentReader) -> tantivy::Result<Sources> {
++        let mut s=Sources {entries:[None,None,None,None],sums:[0;2]};
++        for i in 0..4 {
++            if let Some((inv,t))=self.source(seg,i)? {
++                s.sums[i/2]+=t.doc_freq;
++                s.entries[i]=Some((inv,t));
++            }
++        }
++        Ok(s)
++    }
++}
++
++struct Stream {
++    p: tantivy::postings::BlockSegmentPostings,
++    at: usize,
++}
++const SLOTS: usize = 64;
++const WIDTH: u32 = 64*SLOTS as u32;
++struct Window {
++    src: Vec<Stream>,
++    bits: [u64;SLOTS],
++    base: u32,
++    bucket: usize,
++    doc: u32,
++    hint: u32,
++}
++impl Sources {
++    fn open(self, seg: &SegmentReader) -> tantivy::Result<Window> {
++        let mut src=Vec::with_capacity(4);
++        for (inv,t) in self.entries.into_iter().flatten() {
++            src.push(Stream {p:inv.read_block_postings_from_terminfo(&t,IndexRecordOption::Basic)?,at:0});
++        }
++        Ok(Window {src, bits:[0;SLOTS],base:0,bucket:SLOTS,doc:0,hint:seg.max_doc().min(self.sums[0].saturating_add(self.sums[1]))})
++    }
++}
++impl Window {
++    #[inline(never)]
++    fn refill(&mut self) -> bool {
++        let Some(first)=self.src.iter().filter_map(|s|s.p.docs().get(s.at)).min().copied() else {return false};
++        self.base=first & !(WIDTH-1);
++        self.bucket=0;
++        self.bits.fill(0);
++        let end=self.base+WIDTH;
++        for s in &mut self.src {
++            loop {
++                let docs=&s.p.docs()[s.at..];
++                if docs.is_empty() || docs[0]>=end {break;}
++                let n=if docs[docs.len()-1]<end {docs.len()} else {docs.partition_point(|&x|x<end)};
++                for &x in &docs[..n] {
++                    self.bits[((x>>6) as usize)&(SLOTS-1)] |= 1u64<<(x&63);
++                }
++                if n<docs.len() {s.at+=n;break;}
++                s.p.advance();
++                s.at=0;
++            }
++        }
++        true
++    }
++    fn total(&mut self) -> u32 {
++        let mut n=0;
++        while self.refill() {
++            n+=self.bits.iter().map(|x|x.count_ones()).sum::<u32>();
++        }
++        n
++    }
++}
++impl DocSet for Window {
++    fn doc(&self) -> u32 { self.doc }
++    fn size_hint(&self)->u32 { self.hint }
++    fn advance(&mut self)->u32 {
++        loop {
++            while self.bucket<SLOTS {
++                let x=&mut self.bits[self.bucket];
++                if *x!=0 {
++                    self.doc=self.base+(self.bucket as u32)*64+x.trailing_zeros();
++                    *x&=*x-1;
++                    return self.doc;
++                }
++                self.bucket+=1;
++            }
++            if !self.refill() {self.doc=TERMINATED;return self.doc;}
++        }
++    }
++    fn seek(&mut self,target:u32)->u32 {
++        if self.doc>=target {return self.doc;}
++        if target>=self.base+WIDTH {
++            for s in &mut self.src {
++                if s.p.docs().get(s.at).is_some_and(|&x|x<target) {s.at=s.p.seek(target);}
++            }
++            self.bucket=SLOTS;
++        } else {
++            self.bucket=((target-self.base)/64) as usize;
++            self.bits[self.bucket]&=u64::MAX<<(target&63);
++        }
++        self.advance()
++    }
++}
++impl Scorer for Window { fn score(&mut self)->f32 {1.0} }
++impl Weight for WordProbe {
++    fn explain(&self,_:&SegmentReader,_:DocId)->tantivy::Result<Explanation> {unreachable!()}
++    fn scorer(&self,seg:&SegmentReader,boost:f32)->tantivy::Result<Box<dyn Scorer>> {
++        let s=self.sources(seg)?;
++        if s.sums==[0,0] {return Ok(Box::new(tantivy::query::EmptyScorer));}
++        if s.sums.contains(&seg.max_doc()) {return Ok(Box::new(tantivy::query::AllScorer::new(seg.max_doc())));}
++        if s.entries.iter().flatten().count()==1 {
++            let (inv,t)=s.entries.into_iter().flatten().next().unwrap();
++            return Ok(Box::new(ConstScorer::new(inv.read_postings_from_terminfo(&t,IndexRecordOption::Basic)?,boost)));
++        }
++        let mut window=s.open(seg)?;
++        window.advance();
++        Ok(Box::new(window))
++    }
++    fn count(&self,seg:&SegmentReader)->tantivy::Result<u32> {
++        let s=self.sources(seg)?;
++        if s.sums==[0,0] {return Ok(0);}
++        if s.sums.contains(&seg.max_doc()) {return Ok(seg.num_docs());}
++        if let Some(alive)=seg.alive_bitset() {
++            let mut w=s.open(seg)?;
++            w.advance();
++            return Ok(w.count(alive));
++        }
++        if s.sums.contains(&0) {return Ok(s.sums[0]+s.sums[1]);}
++        Ok(s.open(seg)?.total())
++    }
++}

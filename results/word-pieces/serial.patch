@@ -1,0 +1,12 @@
+diff --git a/bench/magpie/src/gate6.rs b/bench/magpie/src/gate6.rs
+index 58acdeeb..09bded9b 100644
+--- a/bench/magpie/src/gate6.rs
++++ b/bench/magpie/src/gate6.rs
+@@ -536,6 +536,7 @@ fn answer_of(r: Raw) -> Value {
+ // ---------- kinds (rows A, C) ----------
+
+ fn kinds(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], opts: &dyn Fn(&str, bool) -> Options) -> R<()> {
++    magpiedb::testing::SPREAD_DOCS.set(u64::MAX);
+     let (repeats, round, threads) = (num(a, "--repeats", 7) as usize, num(a, "--round", 0) as usize, num(a, "--threads", 4) as usize);
+     let oracle = oracle_map(a);
+     let (_, mut list) = load_cases(cases_p);

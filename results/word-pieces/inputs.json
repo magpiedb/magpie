@@ -1,0 +1,55 @@
+{
+  "cpu": "arm64",
+  "darwin": "25.5.0",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "base": "0dbd38f830cf224e3172781d8a639a0a3d4d4bba",
+  "gate6": "2eac00264464edd3db80c410f19dffcdce99ef11",
+  "ref_sha256": "90f8f83381a219f6a5a305af6ebd3e6db4c20d17e0386af67a4ada893a7c60c1",
+  "spans_sha256": {
+    "real-lmcache-new": "01167e57c490b50a478f3395a3f974bf82ff3eb1483d40abecbfd2c929e73fb0",
+    "real-swe-smith": "c213dccdf46cc3a9292864462c94f4641149e32d8d9b2961e921104610dd5dc7",
+    "real-wildchat": "42b092e6de04ba1cce1ee79a1c8e5841a79cdfa3f62ee7086a7df9ba9d020bb3",
+    "small": "52685f776eded145a9ceef9c7269927b6b57158027bd4cecaa2f7a538abaf2d9"
+  },
+  "binaries_sha256": {
+    "base": "d056a7d512c87078f6c1a6e28a66461c65cf8a344b77aff1fd4baaf513a4c842",
+    "adaptive": "f2571e879365cc184b178f23d0037e0a52083cbae404343dadc2dcfca0302213",
+    "count": "9bf080950fde172dfc61d390efc137c269a0a809e650f256da592bb76107db0a",
+    "probe": "1604dd2199076101f0b9802356869cdcbce3b7fe3c590002f7761c91a1590a99",
+    "shape": "a120e6212d69b103c5c0ccebf82ecf149d3ff199999b4cfd4f4302c395dfcfe0",
+    "serial": "0d12d884ee2b0d3707b603bfbebe7f6f40a8b44dcea389f29f8985f0368479c9",
+    "join": "5a6ae230c6b44302c0c36d6109a3a54b5b07c6a39f06f0810417e1fa541cb381"
+  },
+  "calibration": [
+    [
+      0,
+      0,
+      1681
+    ],
+    [
+      0,
+      0,
+      1689
+    ],
+    [
+      0,
+      0,
+      1688
+    ],
+    [
+      0,
+      0,
+      2004112
+    ],
+    [
+      0,
+      0,
+      2001688
+    ],
+    [
+      0,
+      0,
+      2001686
+    ]
+  ]
+}

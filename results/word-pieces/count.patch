@@ -1,0 +1,234 @@
+diff --git a/bench/magpie/src/gate6.rs b/bench/magpie/src/gate6.rs
+index 58acdeeb..cc315a13 100644
+--- a/bench/magpie/src/gate6.rs
++++ b/bench/magpie/src/gate6.rs
+@@ -430,9 +430,11 @@ fn cases(data: &Path, out: &Path, seed: u64, per_kind: usize) -> R<()> {
+ fn timed2<T>(runs: usize, mut call: impl FnMut() -> T, answer: impl Fn(T) -> Value) -> (Vec<f64>, Value, bool) {
+     let mut out = Vec::with_capacity(runs);
+     let mut times = Vec::with_capacity(runs);
+-    for _ in 0..runs {
++    for run in 0..runs {
++        tantivy::wp_count::ON.store(run>0,std::sync::atomic::Ordering::Relaxed);
+         let t = Instant::now();
+         let r = call();
++        tantivy::wp_count::ON.store(false,std::sync::atomic::Ordering::Relaxed);
+         times.push(ms(t));
+         out.push(answer(r));
+     }
+@@ -536,6 +538,8 @@ fn answer_of(r: Raw) -> Value {
+ // ---------- kinds (rows A, C) ----------
+
+ fn kinds(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], opts: &dyn Fn(&str, bool) -> Options) -> R<()> {
++        let _wp = tantivy::wp_count::scope(0);
++    tantivy::wp_count::start();
+     let (repeats, round, threads) = (num(a, "--repeats", 7) as usize, num(a, "--round", 0) as usize, num(a, "--threads", 4) as usize);
+     let oracle = oracle_map(a);
+     let (_, mut list) = load_cases(cases_p);
+@@ -569,6 +573,7 @@ fn kinds(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], op
+             results.push(with_scan(record(format!("{}/{mode}", c.id), &c.kind, times, ans, same, &oracle), s0, scan(&st)));
+         }
+     }
++    tantivy::wp_count::report();
+     finish(out, json!({"schema": "g6-kinds/2", "variant": variant, "pieces": opts(variant, false).pieces, "round": round, "repeats": repeats,
+         "threads_of_threaded_count": threads, "open_ms": open_ms, "cases_sha256": file_sha(cases_p), "order_rotation": round,
+         "modes": "count = Store::count; newest50 = Store::search_query newest, limit 50, no preview; threaded_count = testing::count_on_threads (a pool of `threads` per call, made inside the clock); join: Store::find_traces any_span (count: limit 0; newest50: limit 50); rows: Store::aggregate by model",
+diff --git a/crates/core/src/fast.rs b/crates/core/src/fast.rs
+index e457daa5..5016a5f0 100644
+--- a/crates/core/src/fast.rs
++++ b/crates/core/src/fast.rs
+@@ -1028,11 +1028,13 @@ impl FastWeight {
+         let Some(info) = self.info(seg)? else { return Ok(None) };
+         // The two lists never share a span (I2): when their lengths sum to the documents of the segment, every
+         // span has the word, and nothing is read (as Tantivy's own list of a word in every document).
++        let _wp = tantivy::wp_count::scope(12);
+         let w = &self.part.words[0].1;
+         let mut n = 0;
+         for field in [[self.fs.input, self.fs.output][self.which], self.fs.w[self.which]] {
+             n += seg.inverted_index(field)?.get_term_info(&Term::from_field_text(field, w))?.map_or(0, |t| t.doc_freq);
+         }
++        drop(_wp);
+         let out: Box<dyn Scorer> = match n == seg.max_doc() {
+             true => Box::new(tantivy::query::AllScorer::new(seg.max_doc())),
+             false => self.word.as_ref().expect("a word has its weight").scorer(seg, boost)?,
+diff --git a/crates/core/src/narrow.rs b/crates/core/src/narrow.rs
+index b71c8d42..a036371d 100644
+--- a/crates/core/src/narrow.rs
++++ b/crates/core/src/narrow.rs
+@@ -122,6 +122,7 @@ impl NarrowWeight {
+
+     /// The answer of a segment. None: `whole` answers it.
+     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
++        let _wp = tantivy::wp_count::scope(7);
+         let Some(searcher) = &self.searcher else { return Ok(None) };
+         let policy = self.reader().narrow.load(Relaxed);
+         if policy == WHOLE {
+diff --git a/crates/core/src/query.rs b/crates/core/src/query.rs
+index f9cc9402..3f11f037 100644
+--- a/crates/core/src/query.rs
++++ b/crates/core/src/query.rs
+@@ -1421,6 +1421,7 @@ impl Store {
+
+     /// Filter -> index query.
+     pub(crate) fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
++        let _wp = tantivy::wp_count::scope(10);
+         let fs = &self.fields;
+         let scan = self.scan.on.load(std::sync::atomic::Ordering::Relaxed);
+         // The call that builds this query (gate 4b, D191): one search budget, direct budget and fuel for all of it.
+@@ -2394,6 +2395,7 @@ impl Store {
+             }
+         };
+         let visit = |&(_, worst, ord): &(i64, i64, SegmentOrdinal)| -> tantivy::Result<(u64, Vec<Cand>)> {
++        let _wp = tantivy::wp_count::scope(11);
+             let seg = s.segment_reader(ord);
+             if cursor.is_some_and(|at| worst > at) {
+                 // every document of it is before the cursor
+@@ -2631,6 +2633,7 @@ impl TopByTime {
+
+     /// The time column of a segment.
+     fn time(&self, ord: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<&Column<i64>> {
++        let _wp = tantivy::wp_count::scope(8);
+         once(&self.open[ord as usize].time, || {
+             self.work.add(OPENED, 1);
+             seg.fast_fields().i64(self.time_field)
+@@ -2639,6 +2642,7 @@ impl TopByTime {
+
+     /// The id columns of a segment that has a row of the list.
+     fn ids(&self, ord: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<&(StrColumn, Option<StrColumn>)> {
++        let _wp = tantivy::wp_count::scope(9);
+         let col = |name: &str| {
+             self.work.add(OPENED, 1);
+             seg.fast_fields().str(name).map(|c| c.unwrap_or_else(|| panic!("{name} has no fast column")))
+diff --git a/crates/core/src/scan.rs b/crates/core/src/scan.rs
+index d5ecfa05..afe5ec9a 100644
+--- a/crates/core/src/scan.rs
++++ b/crates/core/src/scan.rs
+@@ -232,6 +232,7 @@ impl ScanWeight {
+     /// values until a merge drops both): its own word list is the whole one, and today's query counts the limit as
+     /// it is.
+     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Answer> {
++        let _wp = tantivy::wp_count::scope(6);
+         let several = self.pattern.as_ref().zip(self.cells.as_ref());
+         let recipe = self.recipes(seg)?;
+         if !recipe {
+diff --git a/crates/tantivy/src/index/inverted_index_reader.rs b/crates/tantivy/src/index/inverted_index_reader.rs
+index 4d7ccf13..d4873f22 100644
+--- a/crates/tantivy/src/index/inverted_index_reader.rs
++++ b/crates/tantivy/src/index/inverted_index_reader.rs
+@@ -234,6 +234,10 @@ impl InvertedIndexReader {
+         term_info: &TermInfo,
+         requested_option: IndexRecordOption,
+     ) -> io::Result<BlockSegmentPostings> {
++        let _wp = crate::wp_count::scope(3);
++        if crate::wp_count::ON.load(std::sync::atomic::Ordering::Relaxed) {
++            crate::wp_count::DF.fetch_add(term_info.doc_freq as u64,std::sync::atomic::Ordering::Relaxed);
++        }
+         let postings_data = self
+             .postings_file_slice
+             .slice(term_info.postings_range.clone());
+diff --git a/crates/tantivy/src/lib.rs b/crates/tantivy/src/lib.rs
+index 8ffcab1f..6ff2e389 100644
+--- a/crates/tantivy/src/lib.rs
++++ b/crates/tantivy/src/lib.rs
+@@ -1279,3 +1279,55 @@ pub mod tests {
+         }
+     }
+ }
++
++// Experiment only. Count on the thread that does the work. The child interval
++// is removed from the parent. One process runs one kind and mode.
++pub mod wp_count {
++    use std::cell::Cell;
++    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
++    pub static ON: AtomicBool = AtomicBool::new(false);
++    thread_local! { static SUB: Cell<u64> = const { Cell::new(0) }; }
++    static CALLS: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
++    static INSTR: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
++    pub static DF: AtomicU64 = AtomicU64::new(0);
++    pub const NAMES: [&str; 13] = ["typed_refill", "boxed_refill", "fst", "open_list", "walk", "boolean_setup", "scan_answer", "narrow", "time_column", "id_columns", "build", "list_visit", "word_precheck"];
++    extern "C" { fn thread_selfcounts(which: i32, data: *mut u64, bytes: usize) -> i32; }
++    #[inline(never)]
++    fn now() -> u64 {
++        let mut v = [0u64;2];
++        assert_eq!(unsafe { thread_selfcounts(1,v.as_mut_ptr(),16) },0);
++        v[0]
++    }
++    static COST: AtomicU64 = AtomicU64::new(0);
++    pub fn start() {
++        let mut diffs = [0; 101];
++        for d in &mut diffs { let a=now(); *d=now()-a; }
++        diffs.sort_unstable();
++        COST.store(diffs[50],Relaxed);
++    }
++    pub struct Scope(usize,u64,u64);
++    #[inline(never)]
++    pub fn scope(k: usize) -> Scope {
++        if !ON.load(Relaxed) { return Scope(k,0,0); }
++        let sub=SUB.replace(0);
++        Scope(k,now(),sub)
++    }
++    impl Drop for Scope {
++        #[inline(never)]
++        fn drop(&mut self) {
++            if self.1 == 0 { return; }
++            let all=now()-self.1;
++            let cost=COST.load(Relaxed);
++            let sub=SUB.replace(self.2+all+cost);
++            INSTR[self.0].fetch_add(all.saturating_sub(sub+cost),Relaxed);
++            CALLS[self.0].fetch_add(1,Relaxed);
++        }
++    }
++    pub fn report() {
++        eprintln!("WP calibration 1 {}", COST.load(Relaxed));
++        eprintln!("WP postings_df {} 0", DF.load(Relaxed));
++        for (i,name) in NAMES.iter().enumerate() {
++            eprintln!("WP {} {} {}", name,CALLS[i].load(Relaxed),INSTR[i].load(Relaxed));
++        }
++    }
++}
+diff --git a/crates/tantivy/src/query/boolean_query/boolean_weight.rs b/crates/tantivy/src/query/boolean_query/boolean_weight.rs
+index 6e3f5d76..b1e9e47c 100644
+--- a/crates/tantivy/src/query/boolean_query/boolean_weight.rs
++++ b/crates/tantivy/src/query/boolean_query/boolean_weight.rs
+@@ -316,6 +316,7 @@ impl<TScoreCombiner: ScoreCombiner> BooleanWeight<TScoreCombiner> {
+         boost: Score,
+         score_combiner_fn: impl Fn() -> TComplexScoreCombiner,
+     ) -> crate::Result<SpecializedScorer> {
++        let _wp = crate::wp_count::scope(5);
+         let num_docs = reader.num_docs();
+
+         let intersection_weights: &[Box<dyn Weight>] = self.per_occur_weights.get(Occur::Must);
+diff --git a/crates/tantivy/src/query/union/buffered_union.rs b/crates/tantivy/src/query/union/buffered_union.rs
+index 0fed0a7a..36669fe7 100644
+--- a/crates/tantivy/src/query/union/buffered_union.rs
++++ b/crates/tantivy/src/query/union/buffered_union.rs
+@@ -49,6 +49,7 @@ fn refill<TScorer: Scorer, TScoreCombiner: ScoreCombiner>(
+     score_combiner: &mut [TScoreCombiner; HORIZON as usize],
+     min_doc: DocId,
+ ) {
++        let _wp = crate::wp_count::scope(if std::any::type_name::<TScorer>().ends_with("::TermScorer") {0} else {1});
+     let horizon = min_doc + HORIZON;
+     for scorer in scorers.iter_mut() {
+         loop {
+diff --git a/crates/tantivy/src/query/weight.rs b/crates/tantivy/src/query/weight.rs
+index 9958d39a..ef3452e5 100644
+--- a/crates/tantivy/src/query/weight.rs
++++ b/crates/tantivy/src/query/weight.rs
+@@ -108,6 +108,7 @@ pub trait Weight: Send + Sync + 'static {
+
+     /// Returns the number documents within the given [`SegmentReader`].
+     fn count(&self, reader: &SegmentReader) -> crate::Result<u32> {
++        let _wp = crate::wp_count::scope(4);
+         let mut scorer = self.scorer(reader, 1.0)?;
+         if let Some(alive_bitset) = reader.alive_bitset() {
+             Ok(scorer.count(alive_bitset))
+diff --git a/crates/tantivy/src/termdict/mod.rs b/crates/tantivy/src/termdict/mod.rs
+index 0ade14e7..7b66d1b4 100644
+--- a/crates/tantivy/src/termdict/mod.rs
++++ b/crates/tantivy/src/termdict/mod.rs
+@@ -136,5 +136,6 @@ impl TermDictionary {
+
+     /// Lookups the value corresponding to the key.
+     pub fn get<K: AsRef<[u8]>>(&self, key: K) -> io::Result<Option<TermInfo>> {
++        let _wp = crate::wp_count::scope(2);
+         self.0.get(key)
+     }

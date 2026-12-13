@@ -1,0 +1,33 @@
+diff --git a/crates/core/src/query.rs b/crates/core/src/query.rs
+index f9cc9402..d3f60ddb 100644
+--- a/crates/core/src/query.rs
++++ b/crates/core/src/query.rs
+@@ -1468,6 +1468,28 @@ impl Store {
+                 if words.is_empty() {
+                     continue;
+                 }
++                if fields.len() == 2 && words.len() == 1 && inside.is_none() {
++                    let word = &words[0].1;
++                    for seg in self.searcher().segment_readers() {
++                        let mut hits=vec![0u8;seg.max_doc() as usize];
++                        let mut freq=[0u32;4];
++                        for (i, field) in [fs.input,fs.w[0],fs.output,fs.w[1]].into_iter().enumerate() {
++                            let inv=seg.inverted_index(field)?;
++                            if let Some(mut p)=inv.read_postings(&Term::from_field_text(field,word),IndexRecordOption::Basic)? {
++                                freq[i]=p.doc_freq();
++                                let mut doc=p.doc();
++                                while doc!=TERMINATED {
++                                    hits[doc as usize] |= 1<<i;
++                                    doc=p.advance();
++                                }
++                            }
++                        }
++                        let mut hist=[0;16];
++                        for x in hits {hist[x as usize]+=1;}
++                        assert!((0..16).all(|i| hist[i]==0 || (i&3!=3 && i&12!=12)));
++                        eprintln!("SHAPE {} {} {} {} {} {} {}",seg.max_doc(),seg.num_docs(),freq[0],freq[1],freq[2],freq[3],hist.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "));
++                    }
++                }
+                 // Today's query of this part on one field.
+                 let today = |fld: Field| -> Result<Box<dyn Query>> {
+                     Ok(match (&words[..], inside) {

@@ -1,0 +1,32 @@
+--- a/crates/core/src/query.rs
++++ b/crates/core/src/query.rs
+@@ -3290,8 +3290,28 @@
+         if src.sums==[0,0] {return Ok(0);}
+         if src.sums.contains(&seg.max_doc()) {return Ok(t.doc_freq);}
+         let hits=src.sums[0] as u64+src.sums[1] as u64;
+-        if hits*8<t.doc_freq as u64 || hits>8*t.doc_freq as u64 {return self.inner.count(seg);}
+         let mut words=src.open(seg)?;
++        if hits*8<t.doc_freq as u64 || hits>8*t.doc_freq as u64 {
++            let mut key=inv.read_postings_from_terminfo(&t,IndexRecordOption::Basic)?;
++            let mut count=0;
++            if hits<t.doc_freq as u64 {
++                let mut d=words.advance();
++                while d!=TERMINATED {
++                    if key.doc()<d {key.seek(d);}
++                    if key.doc()==TERMINATED {break;}
++                    count+=u32::from(key.doc()==d);
++                    d=words.advance();
++                }
++            } else {
++                words.advance();
++                while key.doc()!=TERMINATED {
++                    if words.seek(key.doc())==TERMINATED {break;}
++                    count+=u32::from(words.doc()==key.doc());
++                    key.advance();
++                }
++            }
++            return Ok(count);
++        }
+         let mut p=inv.read_block_postings_from_terminfo(&t,IndexRecordOption::Basic)?;
+         let mut at=0;
+         let mut n=0u32;
