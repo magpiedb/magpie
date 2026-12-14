@@ -1,7 +1,8 @@
 //! Gate 3d (ANU-72; docs/DESIGN-PIECES.md "Gate 3d", D246 to D249, D280, D281): a trace that was not in the writer's
-//! cache learns its tables again from its committed documents, at the first write of a commit to it. Four phases, and
-//! nothing is given to the writer before the last: a load that is refused leaves nothing behind, and the trace then
-//! does not share, as before gate 3d (whole texts, row 2).
+//! cache learns its tables again from its committed documents, at the first write of a commit to it that has a text that
+//! repeats, when the store can pay for it (`Purse`, D678). Four phases, and nothing is given to the writer before the
+//! last: a load that is refused leaves nothing behind, and the trace then does not share, as before gate 3d (whole
+//! texts, row 2).
 //!
 //! A. Admission, from columns only, in two passes. The first keeps nothing but a count for each hour: it counts the
 //!    spans, the own pieces, the recipe numbers and the bytes the load will hold (D249: the strings and tags of each
@@ -21,7 +22,8 @@
 //! one span while the first pass counts them, and what the reader holds of its own (blocks, column handles).
 //!
 //! The load never makes an hour PLAIN (D280): `Hour::Plain` means "rebuilt, or dirty and to be rebuilt", and a whole
-//! text in an hour says nothing about the pieces next to it. Every hour with a live document gets a table.
+//! text in an hour says nothing about the pieces next to it. Every hour with an own piece gets a table (an hour with none
+//! has none: the plan makes an empty one, which is right, because the load saw every live document of the trace).
 
 use std::collections::HashMap;
 
@@ -108,6 +110,55 @@ pub(crate) struct Work {
     pub recipe: u64,
     pub learned: u64,
     pub visited: u64,
+    /// Segments that hold the trace, and the bytes of the blocks of the doc store that were unpacked.
+    pub segments: u64,
+    pub unpacked: u64,
+}
+
+impl Work {
+    /// What the load cost, in bytes of text that the index takes in with the same work (D678: counted, so that the
+    /// same writes make the same store on every machine).
+    pub fn cost(&self) -> u64 {
+        self.segments * 1024 + self.unpacked / 64 + self.hashed / 32 + self.visited * 64
+    }
+}
+
+/// What the loads of a store may cost (D678), in bytes of text. A load takes the work of writing tens of kilobytes of
+/// text, and the tables that it brings back are worth it only when the trace goes on to repeat as much. With more
+/// traces open than the tables of W, every write found its trace without tables: each one loaded (300,000 loads for
+/// 810,000 spans), for a pointer or two, and pushed the next one out. So the loads live on a part of the work of the
+/// store: each byte of text that the store takes adds `1 / SHARE` byte, and a load takes what it costs, less the text
+/// that it was made for (which its pointers replace). A load that costs more than there is makes a debt, and the next one
+/// waits until it is paid. So however many traces are open and however large they are, the loads are at most that part
+/// of the work of the index.
+pub(crate) struct Purse {
+    /// Never more than `FULL`: a store that had nothing to load for a day does not load for a minute after it.
+    bytes: i64,
+    /// A test hook (`testing::CUT_ALL`): every load is paid for.
+    free: bool,
+}
+
+/// A load may take a quarter of the work of the index.
+const SHARE: u64 = 4;
+/// A store begins with this much: after a restart, the first traces that come back load at once.
+const FULL: i64 = 4 << 20;
+
+impl Purse {
+    pub fn new(free: bool) -> Purse {
+        Purse { bytes: FULL, free }
+    }
+    /// The store takes `text` bytes.
+    pub fn add(&mut self, text: u64) {
+        self.bytes = self.bytes.saturating_add_unsigned(text / SHARE).min(FULL);
+    }
+    /// Can it pay for a load, for a text of `cut` bytes?
+    pub fn pays(&self, cut: u64) -> bool {
+        self.free || self.bytes.saturating_add_unsigned(cut) > 0
+    }
+    /// A load for a text of `cut` bytes cost `cost`.
+    pub fn pay(&mut self, cut: u64, cost: u64) {
+        self.bytes = self.bytes.saturating_sub_unsigned(cost.saturating_sub(cut));
+    }
 }
 
 /// A segment that holds the trace: its fact columns and the piece columns (`p_*`, `o_*`, `r_*` of the input and
@@ -339,6 +390,7 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
     if !st.hold(count * size_of::<Seg>()) {
         return Ok(Err(Refused::Limit));
     }
+    work.segments += count as u64;
     let mut segs = Vec::with_capacity(count);
     for (ord, seg) in readers.iter().enumerate() {
         let Some(info) = seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())? else { continue };
@@ -403,16 +455,18 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
             heap += fact;
             docs += usize::from(has_pieces);
             ends += with_end;
+            // (An hour with no own piece has no table: `hour_bytes` of nothing is nothing.)
             let had = hours.get(&hour).copied();
+            let new_hour = had.is_none() && n > 0;
             let (e, t) = had.unwrap_or_default();
             need += size_of::<Option<SpanFact>>() + fact + if has_pieces { size_of::<Doc>() } else { 0 } + with_end * size_of::<End>();
             need += hour_bytes(e + n, t + texts) - hour_bytes(e, t);
             need += table_bytes(spans, size_of::<usize>()) - table_bytes(spans - 1, size_of::<usize>());
-            if had.is_none() {
+            if new_hour {
                 need += hours_bytes(hours.len() + 1) - hours_bytes(hours.len());
             }
             // The counts of the hours, and their growth if this hour is new and they are full.
-            let grow = if had.is_none() && hours.len() == hours.capacity() { table_bytes(2 * hours.capacity() + 1, COUNT_ITEM) } else { 0 };
+            let grow = if new_hour && hours.len() == hours.capacity() { table_bytes(2 * hours.capacity() + 1, COUNT_ITEM) } else { 0 };
             let counts = table_bytes(hours.capacity(), COUNT_ITEM) + grow;
             most = most.max(need + counts);
             // Gate 6: the projection is reserved as it grows (D-g6l-2): a load whose facts and tables will not fit
@@ -420,7 +474,9 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
             if spans + (own / 8) as usize > lim.cache || own > lim.table as u64 || recipe > lim.recipe || (need + counts) as u64 > lim.bytes || !st.room(need + counts + look) {
                 return Ok(Some(Refused::Limit));
             }
-            hours.insert(hour, (e + n, t + texts));
+            if n > 0 {
+                hours.insert(hour, (e + n, t + texts));
+            }
             Ok(None)
         })?;
         if let Some(r) = refused {
@@ -530,6 +586,7 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
         }
         let bytes = r.store.get_document_bytes(d.doc)?;
         r.cached = Some((block.start, block.unpacked));
+        work.unpacked += unpack as u64;
         work.docs += 1;
         // Both texts in one walk: each own value of the field in order (empty values are the gaps of a recipe and
         // are not own pieces), its identity with the hour of THIS document, GLUED from the gap bit of `o_*`
@@ -599,6 +656,9 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
         }
     }
     drop(reader);
+    if !tables.sort() {
+        return Ok(Err(Refused::Doubt)); // two live owners of one number
+    }
     st.fit(kept + end_bytes);
     probe::set_phase(5);
     // C. Recipes: POINTED, then the hashes of the texts with a recipe and own pieces. Nothing is allocated.
@@ -629,6 +689,7 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
             return Ok(Err(Refused::Doubt));
         }
     }
+    tables.loaded();
     // D. What the summary of the last commit takes while it is made (`store::publish`), after the end bytes went.
     // Reserved now, while the columns are still held: publication has the room before anything of the load is
     // given back (D-g6l-3).
@@ -816,6 +877,35 @@ pub(crate) mod counting {
 mod tests {
     use super::*;
     use crate::{Durability, Options, Span, Store};
+
+    /// D678: however often a load is asked for and whatever it costs, the loads take at most `1 / SHARE` of the text of
+    /// the store, `FULL` at the start, and one load. And they do take it: the store loads as much as it can pay for.
+    #[test]
+    fn the_loads_take_a_part_of_the_work() {
+        for cost in [30_000u64, 300_000, 30_000_000] {
+            let (mut purse, mut text, mut spent, mut loads) = (Purse::new(false), 0u64, 0u64, 0u64);
+            for _ in 0..200_000 {
+                text += 4_000;
+                purse.add(4_000);
+                if purse.pays(2_000) {
+                    purse.pay(2_000, cost);
+                    (spent, loads) = (spent + cost - 2_000, loads + 1);
+                }
+                assert!(spent <= FULL as u64 + text / SHARE + cost, "{loads} loads of {cost} cost {spent} for {text} bytes of text");
+            }
+            assert!(spent > text / SHARE, "{loads} loads of {cost} cost {spent} for {text} bytes of text");
+        }
+        // A load that costs no more than the text it is for takes nothing.
+        let mut purse = Purse::new(false);
+        purse.pay(50_000, 40_000);
+        assert_eq!(purse.bytes, FULL);
+        // A long time with nothing to load does not save more than the start.
+        (0..1_000).for_each(|_| purse.add(1 << 20));
+        assert_eq!(purse.bytes, FULL);
+        // A debt waits, but for a text that is larger than the debt.
+        purse.pay(0, FULL as u64 + 10_000);
+        assert!(!purse.pays(10_000) && purse.pays(10_001));
+    }
 
     /// What a load holds for its whole life (`Stage::held`) is the sum of its four holds, all of the open step: the
     /// cold word lists of the readers, the list of its segments, and for each segment with the trace the read of its

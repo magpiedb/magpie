@@ -77,14 +77,12 @@ export function prose({ rows, me, pieces, file, eq, is, other }) {
       if (q === 'Q8' && p !== 'real-wildchat') is(file + ' pieces turns Q8 into loss ' + p, verdict(p, q) && !verdict(p, q, pieces));
     }
   }
-  if (file.endsWith('mdx')) {
-    eq(file + ' summary slowest load ratio', '4.6', Math.max(...ratios));
-    eq(file + ' summary least load ratio', '3.5', Math.min(...ratios));
-    for (const [p, percent] of [['small', '4'], ['heavy', '17'], ['real-wildchat', '6.5']]) {
-      const b = bestRival(rows[p], r => r.L, r => r.Lx)[1];
-      eq(file + ' summary disk percent ' + p, percent, Math.abs(1 - me(p).L / b) * 100);
-      if (p === 'heavy') eq(file + ' summary pieces disk percent heavy', '48', 100 * (1 - pieces(p).L / b));
-    }
+  eq(file + ' summary slowest load ratio', '4.6', Math.max(...ratios));
+  eq(file + ' summary least load ratio', '3.5', Math.min(...ratios));
+  for (const [p, percent] of [['small', '4'], ['heavy', '17'], ['real-wildchat', '6.5']]) {
+    const b = bestRival(rows[p], r => r.L, r => r.Lx)[1];
+    eq(file + ' summary disk percent ' + p, percent, Math.abs(1 - me(p).L / b) * 100);
+    if (p === 'heavy') eq(file + ' summary pieces disk percent heavy', '48', 100 * (1 - pieces(p).L / b));
   }
   for (const p of ['heavy', 'real-wildchat']) {
     const oo = rows[p].find(r => r.eng === 'openobserve');

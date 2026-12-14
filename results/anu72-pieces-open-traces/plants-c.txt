@@ -1,0 +1,44 @@
+Planted bugs of ANU-72 step C (scripts/plants-c.py), on the Mac, 2026-12-13. Each is one change of the source; the tests of
+its rule must fail. Round 1 found 10 that no test saw. Two of them change nothing that a test can see (the two notes in the script say why) and are
+not in this list; the other 8 got a better test and were planted again in round 2, with 3 new ones.
+
+a-lost-piece-is-found: seen by plan::table::tests::the_table_is_the_three_maps (round 2)
+a-lost-piece-has-a-place: seen by plan::table::tests::the_table_is_the_three_maps (round 2)
+a-lost-text-has-its-hash: seen by plan::table::tests::the_table_is_the_three_maps (round 2)
+an-identity-stays-at-the-old-piece: seen by plan::table::tests::the_table_is_the_three_maps (round 2)
+a-piece-with-a-pointer-is-lost: seen by plan::table::tests::the_table_is_the_three_maps
+a-missing-piece-is-lost: seen by plan::table::tests::the_table_is_the_three_maps
+the-index-is-old-after-the-list-got-shorter: seen by plan::table::tests::the_table_is_the_three_maps
+the-index-keeps-a-lost-piece: seen by plan::table::tests::the_table_is_the_three_maps (round 2)
+the-list-never-gets-shorter: seen by plan::table::tests::the_table_is_the_three_maps
+the-text-is-after-its-piece: seen by plan::table::tests::a_loaded_table_is_the_one_that_was_made, plan::table::tests::the_table_is_the_three_maps
+a-load-finds-each-copy: seen by plan::table::tests::a_loaded_table_is_the_one_that_was_made (round 2)
+two-owners-of-a-number: seen by plan::table::tests::a_loaded_table_is_the_one_that_was_made
+the-index-of-a-load-is-not-paid: seen by plan::table::tests::a_loaded_table_is_the_one_that_was_made (round 2)
+the-facts-go-with-the-tables: seen by the_facts_of_a_trace_stay_when_its_tables_go (round 2)
+the-weight-of-the-tables-stays: seen by store::tests::the_tables_of_a_cached_trace_go_alone
+every-load-is-paid: seen by load::tests::the_loads_take_a_part_of_the_work
+no-load-is-paid: seen by load::tests::the_loads_take_a_part_of_the_work
+a-load-with-no-debt: seen by load::tests::the_loads_take_a_part_of_the_work
+the-purse-has-no-top: seen by load::tests::the_loads_take_a_part_of_the_work
+a-load-for-a-short-text: seen by a_load_in_the_middle_of_a_commit_knows_what_the_commit_did
+no-load-without-a-first-piece: seen by a_store_with_no_piece_yet_shares_too (round 2)
+a-refused-load-again-and-again: seen by a_refused_load_is_not_tried_again_in_its_commit
+a-replaced-span-owns-after-a-load: seen by a_load_in_the_middle_of_a_commit_knows_what_the_commit_did
+old-versions-wait: seen by merge::tests::segments_that_are_mostly_old_versions_do_not_wait
+a-few-old-versions-do-not-wait: seen by merge::tests::segments_that_are_mostly_old_versions_do_not_wait
+segments-with-few-old-versions-too: seen by merge::tests::segments_that_are_mostly_old_versions_do_not_wait
+segments-in-a-running-merge-too: seen by merge::tests::segments_that_are_mostly_old_versions_do_not_wait
+segments-of-another-merge-too: seen by merge::tests::segments_that_are_mostly_old_versions_do_not_wait
+no-cap-for-the-old-versions: seen by merge::tests::segments_that_are_mostly_old_versions_do_not_wait (round 2)
+each-store-for-itself: seen by seen::tests::the_stores_of_a_process_share_one_limit
+a-store-keeps-what-it-had: seen by seen::tests::the_stores_of_a_process_share_one_limit
+no-floor: seen by seen::tests::the_stores_of_a_process_share_one_limit (round 2)
+the-memory-has-no-limit: seen by seen::tests::the_memory_has_a_limit, seen::tests::the_stores_of_a_process_share_one_limit
+a-quiet-store-counts-as-one-that-writes: seen by seen::tests::the_stores_of_a_process_share_one_limit
+a-closed-store-keeps-its-share: seen by seen::tests::the_stores_of_a_process_share_one_limit
+a-quiet-store-never-gives-back: seen by seen::tests::the_stores_of_a_process_share_one_limit
+a-minute-is-always-enough: seen by seen::tests::the_stores_of_a_process_share_one_limit
+a-quiet-store-keeps-its-tables: seen by a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing
+the-writer-never-rests: seen by a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing
+SEEN_BYTES-is-not-the-truth: seen by seen::tests::the_memory_has_a_limit

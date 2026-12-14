@@ -6,8 +6,9 @@
 //! one. Every other text is written whole, as in a store with no pieces. (And a new text is cut at once when the texts of its
 //! sort often come again in a later write: `Sorts`.)
 //!
-//! This is a memory of what was seen, with a fixed limit (`SEEN_BYTES`), on the side of the callers: for each piece of
-//! each text its identity, who had it first, and which last piece came after it at the END of a text.
+//! This is a memory of what was seen, on the side of the callers: for each piece of each text its identity, who had it
+//! first, and which last piece came after it at the END of a text. It grows by need, up to `SEEN_BYTES` for a store and
+//! `ALL_BYTES` for all stores of the process together, and a store with no writes gives it back (D680).
 //! With that last one a chat is cut where its steps end: a text that starts with all of an earlier one has a cut where
 //! that one ended, so it points to the whole of it and not only to the pieces that its content gives. The place is
 //! known by the hash of the piece, so it does not matter in which write the earlier text came.
@@ -20,13 +21,12 @@
 //! Nothing here decides an answer. A wrong or a lost memory gives another cut or a text that is written whole, and the
 //! writer thread plans what it gets by its tables. A store that opens starts with an empty memory.
 
-use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::cut::{Cut, Cutter, Earlier, PieceHasher, PieceId, Starts, CLOSING, CUT_FROM, TARGET};
-use crate::piece_memory::Numbers;
+use crate::piece_memory::{Account, BMap, Numbers, Phase, Why};
 use crate::span::Span;
 
 /// A text is cut when this many of its bytes are in pieces that another text has too ...
@@ -46,8 +46,20 @@ const SORT_BYTES: u32 = 4 << 20;
 const SHARDS: usize = 16;
 /// The entries of one map: what a map of hashbrown with 16,384 buckets takes before it grows.
 const ENTRIES: usize = (1 << 14) / 8 * 7;
-/// What the memory of one store may hold: two generations of maps, each entry with its key, and a byte of the map.
-pub(crate) const SEEN_BYTES: usize = SHARDS * 2 * (1 << 14) * (size_of::<(u64, Entry)>() + 1);
+/// What the memory of one store may hold, 13.6 MB: two generations of maps, each map (409,632 bytes: 16,384 places of 24
+/// bytes, and a byte for each) as a block of the allocator (`piece_memory::block`).
+pub(crate) const SEEN_BYTES: usize = SHARDS * 2 * (26 << 14);
+/// What the memories of all stores of the process may hold together, plus `FLOOR` for each store (D680): nearly that of
+/// five stores at their most, and 126.5 MiB with 1,000 stores. A store that writes while it holds more than an equal share
+/// goes down to it; one that does not write keeps what it has (`Seen::rest`). 100 open tenants could hold 1.31 GB without it.
+pub(crate) const ALL_BYTES: usize = 64 << 20;
+/// A map has room for so many entries whatever the other stores hold: 64 KB a store, the pieces of about its last 2 MB of
+/// texts.
+const FLOOR: usize = 64 / 8 * 7;
+/// A store with no write for a minute gives its memory back when the memories of the process are over half of `ALL_BYTES`,
+/// and after so many minutes in any case. (Longer than nearly every step of an agent: a span whose end comes later than
+/// that, to a store that had nothing else to do, can be cut in another way than its start.)
+pub(crate) const REST_MINUTES: u32 = 15;
 
 /// Nobody has it: an entry for the start of a text (`Seen::start`), or one that only holds an end.
 const NOBODY: u32 = 0;
@@ -129,10 +141,31 @@ impl Sorts {
     }
 }
 
-type Map = HashMap<u64, Entry, Numbers>;
+/// The memories of all stores of the process.
+struct All {
+    /// Every map is in it before it is made.
+    account: Arc<Account>,
+    /// How many stores hold something.
+    stores: AtomicUsize,
+}
 
-/// Two generations: when the new one is full, it is the old one, and what nobody asked for since is forgotten.
-#[derive(Default)]
+impl All {
+    fn new(bytes: usize) -> Arc<All> {
+        Arc::new(All { account: Account::new("seen", Phase::None, bytes), stores: AtomicUsize::new(0) })
+    }
+    /// What one map may take: the share of a store, for each of its maps.
+    fn share(&self) -> usize {
+        self.account.limit() / self.stores.load(Relaxed).max(1) / (2 * SHARDS)
+    }
+}
+
+static ALL: LazyLock<Arc<All>> = LazyLock::new(|| All::new(ALL_BYTES));
+
+type Map = BMap<u64, Entry, Numbers>;
+
+/// Two generations: when the new one is full, it is the old one, and what nobody asked for since is forgotten. Full is a
+/// map of `ENTRIES`, and a smaller one that has no room to grow: the share of the store is used, or the memory of the
+/// process. So a store that held much gives it back as it goes on, when others need it.
 struct Shard {
     new: Map,
     old: Map,
@@ -142,12 +175,19 @@ impl Shard {
     fn get(&mut self, key: u64) -> Option<Entry> {
         self.new.get(&key).or_else(|| self.old.get(&key)).copied()
     }
-    fn put(&mut self, key: u64, e: Entry) {
-        if self.new.len() >= ENTRIES && !self.new.contains_key(&key) {
-            std::mem::swap(&mut self.new, &mut self.old);
-            self.new.clear();
+    fn put(&mut self, key: u64, e: Entry, all: &All) {
+        let n = self.new.len();
+        if n >= FLOOR && n == self.new.capacity() && !self.new.contains_key(&key) {
+            let share = all.share();
+            if n >= ENTRIES || 2 * self.new.bytes() > share || self.new.room(1, Why::Table).is_err() {
+                std::mem::swap(&mut self.new, &mut self.old);
+                match self.new.bytes() > share {
+                    true => self.new.free(),
+                    false => self.new.clear(),
+                }
+            }
         }
-        self.new.insert(key, e);
+        self.new.insert_forced(key, e); // (forced: only up to `FLOOR`)
     }
 }
 
@@ -211,6 +251,9 @@ pub(crate) struct Marks {
 }
 
 pub(crate) struct Seen {
+    all_stores: Arc<All>,
+    /// It is one of `All::stores`.
+    holds: AtomicBool,
     pub hasher: Arc<PieceHasher>,
     keys: RandomState,
     quick: Quick,
@@ -224,14 +267,51 @@ pub(crate) struct Seen {
 
 impl Default for Seen {
     fn default() -> Seen {
+        Seen::of(ALL.clone())
+    }
+}
+
+impl Drop for Seen {
+    fn drop(&mut self) {
+        self.forget();
+    }
+}
+
+impl Seen {
+    fn of(all: Arc<All>) -> Seen {
         let keys = RandomState::new();
-        Seen { hasher: Arc::default(), quick: Quick::new(&keys), keys, shards: Default::default(), sorts: Sorts([const { [const { AtomicU32::new(0) }; 2] }; 256]), writes: AtomicU32::new(0), order: AtomicU32::new(0), all: crate::store::testing::CUT_ALL.get() }
+        let shards = std::array::from_fn(|_| Mutex::new(Shard { new: Map::new(&all.account), old: Map::new(&all.account) }));
+        Seen { all_stores: all, holds: AtomicBool::new(false), hasher: Arc::default(), quick: Quick::new(&keys), keys, shards, sorts: Sorts([const { [const { AtomicU32::new(0) }; 2] }; 256]), writes: AtomicU32::new(0), order: AtomicU32::new(0), all: crate::store::testing::CUT_ALL.get() }
     }
 }
 
 impl Seen {
     fn shard(&self, key: u64) -> std::sync::MutexGuard<'_, Shard> {
         self.shards[(key >> 60) as usize % SHARDS].lock().unwrap()
+    }
+
+    /// The store had no write for so many minutes (`REST_MINUTES`).
+    pub fn rest(&self, minutes: u32) {
+        let a = &self.all_stores.account;
+        if minutes >= REST_MINUTES || (minutes > 0 && a.reserved() > a.limit() / 2) {
+            self.forget();
+        }
+    }
+
+    fn forget(&self) {
+        if self.holds.swap(false, Relaxed) {
+            self.all_stores.stores.fetch_sub(1, Relaxed);
+        }
+        for s in &self.shards {
+            let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+            s.new.free();
+            s.old.free();
+        }
+    }
+
+    /// What it holds, in bytes.
+    pub fn bytes(&self) -> usize {
+        self.shards.iter().map(|s| s.lock().unwrap()).map(|s| s.new.bytes() + s.old.bytes()).sum()
     }
 
     fn next(&self) -> u32 {
@@ -250,7 +330,7 @@ impl Seen {
             e.who = MANY;
         }
         if found.is_none() || second || !s.new.contains_key(&key) {
-            s.put(key, e);
+            s.put(key, e, &self.all_stores);
         }
         drop(s);
         if found.is_none() {
@@ -271,7 +351,7 @@ impl Seen {
         let e = s.get(key).unwrap_or(Entry { who: NOBODY, end: NO_END, sort: 0, write: 0 });
         let same = (e.end.len(), e.end.hash, e.end.last) == (new.len(), new.hash, new.last);
         if !same && !e.end.used() {
-            s.put(key, Entry { end: End { at: self.next(), ..new }, ..e });
+            s.put(key, Entry { end: End { at: self.next(), ..new }, ..e }, &self.all_stores);
         }
     }
 
@@ -290,7 +370,7 @@ impl Seen {
         if !end.used() {
             let mut s = self.shard(key);
             if let Some(e) = s.get(key).filter(|e| e.end == end) {
-                s.put(key, Entry { end: End { len: end.len | USED, ..end }, ..e });
+                s.put(key, Entry { end: End { len: end.len | USED, ..end }, ..e }, &self.all_stores);
             }
         }
         Some(hash)
@@ -299,7 +379,7 @@ impl Seen {
     /// A text of this span is cut: it is cut also when the span is sent again (an `upsert`), and in the same places, because
     /// others can point to its pieces now, and the writer keeps the document only for the same pieces.
     fn is_cut(&self, key: u64, at: u32) {
-        self.shard(key).put(key, Entry { who: NOBODY, end: End { at, ..NO_END }, sort: 0, write: 0 });
+        self.shard(key).put(key, Entry { who: NOBODY, end: End { at, ..NO_END }, sort: 0, write: 0 }, &self.all_stores);
     }
 
     /// The number of this text when it was cut.
@@ -329,6 +409,9 @@ impl Seen {
                 // (A word place is 32 bits in the cutter: a text of 4 GB or more is not cut.)
                 if text.len() < CUT_FROM || text.len() >= u32::MAX as usize {
                     continue;
+                }
+                if !self.holds.swap(true, Relaxed) {
+                    self.all_stores.stores.fetch_add(1, Relaxed);
                 }
                 let key = trace.wrapping_add(self.keys.hash_one((s.span_id.as_str(), which)));
                 let was = self.was_cut(key);
@@ -806,16 +889,124 @@ mod tests {
     /// The memory has a fixed limit, and it forgets what is old, not what is asked for again and again.
     #[test]
     fn the_memory_has_a_limit() {
-        let s = Seen::default();
-        let held = |s: &Seen| s.shards.iter().map(|s| s.lock().unwrap()).map(|s| [&s.new, &s.old].iter().map(|m| (m.capacity() * 8 / 7).next_power_of_two() * (size_of::<(u64, Entry)>() + 1)).sum::<usize>()).sum::<usize>();
+        let s = Seen::of(All::new(ALL_BYTES));
         for i in 0..2_000_000u64 {
             let key = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
             assert!(!s.piece(key, 1000, Me { who: 1, sort: 0, write: 0, at: 0 }).0);
             s.piece(7, 1000, Me { who: 2, sort: 0, write: 0, at: 0 });
         }
-        assert!(held(&s) <= SEEN_BYTES && held(&s) > SEEN_BYTES / 2 && SEEN_BYTES <= 16 << 20, "{} of {SEEN_BYTES}", held(&s));
+        let held = s.bytes();
+        assert_eq!(SEEN_BYTES, 2 * SHARDS * crate::piece_memory::map_bytes::<u64, Entry>(ENTRIES));
+        assert!(held <= SEEN_BYTES && held > SEEN_BYTES / 2 && SEEN_BYTES < 14 << 20, "{held} of {SEEN_BYTES}");
         let known = |i: u64| s.shard(i.wrapping_mul(0x9e37_79b9_7f4a_7c15)).get(i.wrapping_mul(0x9e37_79b9_7f4a_7c15)).is_some();
         assert!(known(1_999_999) && known(1_999_999 - (SHARDS * ENTRIES / 2) as u64) && !known(0));
         assert!(s.shard(7).get(7).is_some(), "asked for all the time");
+    }
+
+    /// D680: the memories of all stores of a process have one limit, each store has its share of it, and a store with no
+    /// writes gives its memory back.
+    #[test]
+    fn the_stores_of_a_process_share_one_limit() {
+        let all = All::new(8 << 20);
+        let floor = 2 * SHARDS * crate::piece_memory::map_bytes::<u64, Entry>(FLOOR);
+        assert_eq!(floor, 64 << 10);
+        // New pieces, as the texts of a store bring them.
+        let more = |s: &Seen, from: u64, n: u64| {
+            if !s.holds.swap(true, Relaxed) {
+                all.stores.fetch_add(1, Relaxed);
+            }
+            for i in from..from + n {
+                s.piece(i.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1000, Me { who: 1, sort: 0, write: 0, at: 0 });
+            }
+        };
+        let held = || all.account.reserved();
+        // A small store takes what it needs: 1,000 pieces.
+        let first = Seen::of(all.clone());
+        more(&first, 0, 1_000);
+        assert!(first.bytes() == held() && held() < 100 << 10, "{} bytes for 1,000 pieces", held());
+        // Alone, a store has all of the limit.
+        more(&first, 1_000, 400_000);
+        assert!(held() > 5 << 20 && held() <= 8 << 20, "{}", held());
+        // 100 stores write: never more than the limit and the floor of each, and the first one gives back what is over
+        // its share.
+        let others: Vec<Seen> = (0..99).map(|_| Seen::of(all.clone())).collect();
+        for round in 0..4 {
+            for s in others.iter().chain([&first]) {
+                more(s, round * 20_000, 20_000);
+                assert!(held() <= (8 << 20) + 100 * floor, "{}", held());
+            }
+        }
+        let share = ((8 << 20) / 100).max(floor);
+        assert!(first.bytes() <= share && others.iter().all(|s| s.bytes() <= share), "{} of {share}", first.bytes());
+        assert_eq!(held(), first.bytes() + others.iter().map(Seen::bytes).sum::<usize>(), "every byte is counted");
+        // No write for a minute: a store gives its memory back when the process holds much, and else it waits.
+        assert!(held() > 4 << 20, "{}", held());
+        others[0].rest(0);
+        assert!(others[0].bytes() > 0);
+        others.iter().for_each(|s| s.rest(1));
+        assert!(others[0].bytes() == 0 && held() <= 4 << 20, "{}", held());
+        first.rest(REST_MINUTES - 1);
+        assert!(first.bytes() > 0);
+        first.rest(REST_MINUTES);
+        assert_eq!(first.bytes(), 0);
+        // The rest go with their stores, and one store alone has all of it again.
+        drop(others);
+        assert_eq!((held(), all.stores.load(Relaxed)), (0, 0));
+        more(&first, 0, 400_000);
+        assert!(held() > 5 << 20, "{}", held());
+        // A store has its floor whatever the others hold: here the process has no room at all.
+        let none = Seen::of(All::new(1));
+        (0..100_000u64).for_each(|i| {
+            none.piece(i.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1000, Me { who: 1, sort: 0, write: 0, at: 0 });
+        });
+        assert_eq!(none.bytes(), floor);
+    }
+
+    /// The limit of the product as the allocator sees it: big stores first, then many small ones, then all write on. What
+    /// the docs say: at most 64 MiB together, plus 64 KB for each store.
+    #[test]
+    fn a_hundred_stores_hold_no_more_than_the_limit_says() {
+        use crate::load::counting;
+        const STORES: usize = 100;
+        let all = All::new(ALL_BYTES);
+        let stores: Vec<Seen> = (0..STORES).map(|_| Seen::of(all.clone())).collect();
+        let limit = ALL_BYTES + STORES * (64 << 10);
+        let before = counting::mark();
+        let write = |s: &Seen, from: u64, n: u64| {
+            if !s.holds.swap(true, Relaxed) {
+                all.stores.fetch_add(1, Relaxed);
+            }
+            (from..from + n).for_each(|i| drop(s.piece(i.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1000, Me { who: 1, sort: 0, write: 0, at: 0 })));
+            let held = counting::since(before).0;
+            assert!(held <= limit as isize && all.account.reserved() <= limit, "{held} bytes, {} counted, of {limit}", all.account.reserved());
+        };
+        for (k, s) in stores.iter().enumerate() {
+            write(s, 0, if k < 4 { 500_000 } else if k < 8 { 250_000 } else { 4_000 });
+        }
+        assert!(all.account.reserved() > ALL_BYTES / 2, "{}", all.account.reserved());
+        for round in 1..4 {
+            stores.iter().for_each(|s| write(s, round * 1_000_003, 20_000));
+        }
+        assert_eq!(all.account.reserved(), stores.iter().map(Seen::bytes).sum::<usize>());
+        drop(stores);
+        assert_eq!((all.stores.load(Relaxed), all.account.reserved()), (0, 0));
+    }
+
+    /// A caller that panics with a map in its hands takes nothing with it: the store goes on, and gives all back.
+    #[test]
+    fn a_panic_of_a_caller_leaves_the_memory_whole() {
+        let all = All::new(ALL_BYTES);
+        let s = Seen::of(all.clone());
+        let text = "test ".repeat(1024);
+        s.cut(&[span("t", "s", &text, "")]);
+        assert!(all.account.reserved() > 0);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _map = s.shard(1);
+            panic!("planted: a caller panics while it holds a map");
+        }));
+        assert!(panicked.is_err());
+        s.cut(&[span("t", "s2", &text, "")]);
+        drop(s);
+        assert_eq!((all.stores.load(Relaxed), all.account.reserved()), (0, 0));
     }
 }

@@ -198,6 +198,7 @@ fn opts(variant: &str, read_only: bool) -> Options {
         mask: if read_only { None } else { mask_policy() },
         cluster_by_trace: one_segment(variant).0 == "zstd-cluster",
         pieces: pieces(),
+        trace_cache_spans: number("MAGPIE_BENCH_CACHE", Options::default().trace_cache_spans as u64) as usize,
         indexing_threads: if one_segment(variant).0 == "zstd-t4" { 4 } else { Options::default().indexing_threads },
         // The harness commits by itself. MAGPIE_DURABILITY=none|os|disk; "none" (no write log) is the default
         // here, so the numbers compare with the earlier rounds and with engines loaded in bulk.
@@ -461,6 +462,13 @@ const SCORE_NAME: &str = "quality";
 const SCORE_OLD: f64 = 0.9; // first value of every scored trace
 const SCORE_NEW: f64 = 0.1; // overwrite of every second scored trace
 const SCORE_MIN: f64 = 0.5; // the any_score check: min filter
+
+/// A number of the environment: `live` with more traces open at once (MAGPIE_BENCH_WINDOW) or smaller commits
+/// (MAGPIE_BENCH_COMMIT_EVERY: upserts) than its scenario has, and a smaller cache of facts (MAGPIE_BENCH_CACHE:
+/// `Options::trace_cache_spans`), to see a store with ten times the traces (F173.3).
+fn number(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |v| v.parse().unwrap_or_else(|_| panic!("{name}: a number, not {v:?}")))
+}
 
 /// The M1.5 scenario. `window` traces open at once, spans interleaved round-robin; each span upserted as a
 /// "start" version and, 2 spans later in its own trace (so many upserts later overall), as the "end" version.
@@ -1307,7 +1315,7 @@ fn main() -> magpiedb::Result<()> {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("merge") => merge(Path::new(&a[2]), &a[3]),
         Some("traces") => many_traces(Path::new(&a[2]), &a[3], a[4].parse().unwrap()),
-        Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
+        Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], number("MAGPIE_BENCH_WINDOW", 200) as usize, number("MAGPIE_BENCH_COMMIT_EVERY", 2000)),
         Some("reimport") => reimport(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("hours") => hours(Path::new(&a[2])),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),

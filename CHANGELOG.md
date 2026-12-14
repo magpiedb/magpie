@@ -2,6 +2,27 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
+## Unreleased
+
+The option `pieces` (still off by default) works for three more cases. One machine, made-up data: [F173](docs/FINDINGS.md).
+
+- **Many traces open at once.** With 90,000 open traces the store is 5% smaller than without the option, for 16% more CPU work (counted instructions). Before, it was 8% larger, for 19 times the work.
+- **Many tenants.** 100 busy stores hold 47 MB more than without the option, not 117 MB. After 15 quiet minutes it is 0.3 MB.
+- **Word search.** With the option a count of a word does 1.00 to 1.08 times the work of one without it. Before, 1.12 to 3.10 times: [F175](docs/FINDINGS.md).
+- A store made without the option now also shares the new texts of its old traces.
+
+Every store:
+
+- **Word searches do less work.** Counts of words need 14% to 66% fewer instructions than in 0.2.1, by kind of search. Lists cost the same or less. No time was measured: [F175](docs/FINDINGS.md).
+- When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
+
+## 0.2.1 (2026-12-14)
+
+Better texts. The programs work as in 0.2.0, with the same store format.
+
+- The pages on npm, PyPI, crates.io and the server's README are short: install, one example, and links to the docs.
+- The help texts in your editor and on [docs.rs](https://docs.rs/magpiedb) are short paragraphs and lists.
+
 ## 0.2.0 (2026-12-14)
 
 ### Update if you run 0.1.0

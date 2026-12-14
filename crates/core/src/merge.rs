@@ -413,6 +413,39 @@ fn merges(order: &[Seg], cap: usize, count_dead: bool, least: usize, levels: boo
     out
 }
 
+/// The merges that take old versions out of the traces index (D679). Every commit writes the summary of each trace that
+/// it touched again, and the old one stays in its segment until that segment is merged: an open segment waits for 8
+/// neighbours, however many of its documents are old versions. With many traces open at once a commit replaces most of
+/// the summaries of the commits before it, so up to 7 segments waited with almost nothing alive in them (a load of 90,000
+/// open traces: 266,976 old versions next to 94,321 summaries, 11% of the bytes of the store).
+///
+/// So: with more old versions waiting than there are live documents (and not just a few), each segment that is mostly old
+/// versions is written again, with its neighbours that are too. A merge writes fewer documents than it drops, so this
+/// writes each summary at most once more; and the index never waits with more old versions than live documents.
+/// `found`: the merges that start anyway. A segment that retention takes soon stays, as in the rule (`Seg::dead`).
+fn old_versions(order: &[Seg], cap: usize, found: &[Range<usize>]) -> Vec<Range<usize>> {
+    let waits = |i: usize| !order[i].held && !found.iter().any(|r| r.contains(&i));
+    let old: usize = (0..order.len()).filter(|i| waits(*i)).map(|i| order[i].max_doc - order[i].docs).sum();
+    if old <= order.iter().map(|s| s.docs).sum::<usize>().max(MIN_LEVEL_DOCS) {
+        return vec![];
+    }
+    let mostly = |i: usize| waits(i) && order[i].dead && order[i].docs * 2 < order[i].max_doc;
+    let mut out = vec![];
+    let mut i = 0;
+    while i < order.len() {
+        let (start, mut docs) = (i, 0);
+        while i < order.len() && mostly(i) && (i == start || docs + order[i].docs <= cap) {
+            docs += order[i].docs;
+            i += 1;
+        }
+        match i - start {
+            0 => i += 1,
+            _ => out.push(start..i),
+        }
+    }
+    out
+}
+
 /// The merges inside one run of neighbours (oldest first), all at most half the cap. Lucene's rule: take the size
 /// level of the biggest segment from `start` on, and the last segment of that level; smaller segments between two
 /// of the level go with them, because they are their neighbours. In that stretch each merge takes the next
@@ -474,10 +507,13 @@ impl CappedMerges {
         let listed: HashSet<SegmentId> = segments.iter().map(|s| s.id()).collect();
         let held: Vec<SegmentMeta> = committed.iter().filter(|s| !listed.contains(&s.id())).cloned().collect();
         let order = self.order(segments, &held);
-        let found = match join {
+        let mut found = match join {
             false => merges(&order, cap, count_dead, MERGE_FACTOR, true),
             true => self.join_among(&order, cap, count_dead),
         };
+        if !count_dead {
+            found.extend(old_versions(&order, cap, &found));
+        }
         let mut out: Vec<MergeCandidate> = found.into_iter().map(|r| MergeCandidate(order[r].iter().map(|s| s.ids[0]).collect())).collect();
         if self.hold.load(Relaxed) && held.len() + segments.len() < HOLD_SEGMENTS {
             out.clear();
@@ -983,6 +1019,51 @@ mod tests {
         assert!(CappedMerges::new(cap, times_of(&all, &times), committed, never()).compute_merge_candidates(&listed).is_empty());
         // Without the wall the same 8 look like one run and merge.
         assert_eq!(CappedMerges::new(cap, times_of(&all, &times), none_held(), never()).compute_merge_candidates(&listed).len(), 1);
+    }
+
+    /// D679: the traces index never waits with more old versions than live documents. Seven segments of 90,000 summaries
+    /// are too few for the rule; the last one has the live versions of all.
+    #[test]
+    fn segments_that_are_mostly_old_versions_do_not_wait() {
+        let share = Cap::Share(1);
+        let with = |sizes: &[(u32, u32)]| -> (Index, Vec<SegmentMeta>) {
+            let (i, m) = metas(&sizes.iter().map(|s| s.0).collect::<Vec<_>>());
+            (i, m.into_iter().zip(sizes).map(|(m, s)| if s.1 > 0 { m.with_delete_meta(s.1, 1) } else { m }).collect())
+        };
+        // The merges of the rule, each as the places of its segments in time.
+        let places = |m: &[SegmentMeta], cap: Cap, committed: &[SegmentMeta], join: bool| -> Vec<Vec<usize>> {
+            let times: Vec<i64> = (0..committed.len() as i64).collect();
+            let all = committed.to_vec();
+            let rule = CappedMerges::new(cap, times_of(committed, &times), Arc::new(move || all.clone()), never());
+            rule.candidates(m, join).iter().map(|c| c.0.iter().map(|id| committed.iter().position(|x| x.id() == *id).unwrap()).collect()).collect()
+        };
+        let (_i, m) = with(&[(90_000, 85_000), (90_000, 80_000), (90_000, 80_000), (90_000, 70_000), (90_000, 60_000), (90_000, 30_000), (90_000, 0)]);
+        assert_eq!(places(&m, share, &m, false), [vec![0, 1, 2, 3, 4]], "the neighbours that are mostly old versions go into one merge");
+        // After it, the rest waits: 30,000 old versions for 225,000 summaries.
+        let (_i, after) = with(&[(75_000, 0), (90_000, 30_000), (90_000, 0)]);
+        assert!(places(&after, share, &after, false).is_empty());
+        // Fewer old versions than live documents wait, also in a segment that has almost nothing alive.
+        let (_i, few) = with(&[(90_000, 85_000), (90_000, 0), (90_000, 0)]);
+        assert!(places(&few, share, &few, false).is_empty(), "a merge for fewer old versions than there are live documents");
+        // So do a few thousand, whatever is alive.
+        let (_i, small) = with(&[(5_000, 4_900), (5_000, 4_900), (100, 0)]);
+        assert!(places(&small, share, &small, false).is_empty());
+        // One in a running merge is a wall, and its old versions go with that merge: the others are counted alone.
+        let free: Vec<SegmentMeta> = m.iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, m)| m.clone()).collect();
+        assert_eq!(places(&free, share, &m, false), [vec![0, 1], vec![3, 4]]);
+        // The cap holds, and what the rule merges anyway is not taken twice (two finished segments, each alone).
+        let mut got = places(&m, Cap::Share(8), &m, false);
+        got.sort();
+        assert_eq!(got, [vec![0, 1, 2, 3], vec![4], vec![5]]);
+        // Neighbours of two sizes, which the rule for neighbours of one size leaves alone: 50,000 and 6 times 10,000 live
+        // documents, and a cap of 102,500. No merge makes a segment over the cap.
+        let (_i, two) = with(&[vec![(500_000, 450_000)], vec![(100_000, 90_000); 6], vec![(710_000, 0)]].concat());
+        let mut got = places(&two, Cap::Share(8), &two, false);
+        got.sort();
+        assert_eq!(got, [vec![0, 1, 2, 3, 4, 5], vec![6]]);
+        // The same after a load (`join`), and the span index waits as before: its rule counts old documents another way.
+        assert!(places(&m, share, &m, true).iter().flatten().count() >= 5);
+        assert!(places(&m, Cap::Docs(1_000_000), &m, false).is_empty());
     }
 
     #[test]

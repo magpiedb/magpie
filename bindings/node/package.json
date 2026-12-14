@@ -1,6 +1,6 @@
 {
   "name": "magpiedb",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Magpie: an embedded trace store for AI agents. Full-text search, whole-trace queries and sums in one engine.",
   "license": "Apache-2.0",
   "keywords": ["tracing", "observability", "llm", "agents", "opentelemetry", "full-text-search", "trace-store"],

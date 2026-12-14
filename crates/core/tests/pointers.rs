@@ -1102,7 +1102,7 @@ fn row_1_after_a_reopen_with_a_load() -> Result<()> {
     let a = words("a", 300);
     both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &a, ""), sp("t", "L", 1_200, &words("l", 300), "")], false)?;
     let stores = reopen(stores, &dirs, &manual())?;
-    both(&stores, &[sp("t", "L", 1_200, "l again", "")], true)?;
+    both(&stores, &[sp("t", "L", 1_200, &format!("l again {}", words("m", 300)), "")], true)?;
     let c = testing::piece_counts(&stores[0]);
     assert_eq!((c[24], c[17], c[18], c[16], testing::rebuild_counts(&stores[0])[1]), (1, 0, 0, 0, 0), "loaded; row 1 proved L: {c:?}");
     both(&stores, &[sp("t", "O", 1_000, "o again", "")], true)?;
@@ -1261,7 +1261,7 @@ fn a_large_recipe_is_refused() -> Result<()> {
     let opened = Store::open(&dirs[0], Options { pieces: true, ..manual() });
     testing::LOAD_LIMITS.set([0; 4]);
     let stores = [opened?, Store::open(&dirs[1], manual())?];
-    both(&stores, &[sp("t", "c00", 1_000, "the first call again", "")], true)?;
+    both(&stores, &[sp("t", "c00", 1_000, &format!("the first call again {}", words("n", 300)), "")], true)?;
     let c = testing::piece_counts(&stores[0]);
     assert_eq!((c[24], c[25], c[17] + c[18]), (0, 1, 1), "refused over the recipe limit: row 2 decides: {c:?}");
     check(&stores, "a large recipe", &finds())?;
@@ -1282,7 +1282,7 @@ fn own_text_over_its_limit_is_refused() -> Result<()> {
     let opened = Store::open(&dirs[0], Options { pieces: true, ..manual() });
     testing::LOAD_LIMITS.set([0; 4]);
     let stores = [opened?, Store::open(&dirs[1], manual())?];
-    both(&stores, &[sp("t", "c00", 1_000, "the first call again", "")], true)?;
+    both(&stores, &[sp("t", "c00", 1_000, &format!("the first call again {}", words("n", 300)), "")], true)?;
     let c = testing::piece_counts(&stores[0]);
     assert_eq!((c[24], c[25], c[27], c[17] + c[18]), (0, 1, 1, 1), "refused over the own text limit at the first document: row 2 decides: {c:?}");
     check(&stores, "own text over the limit", &finds())?;
