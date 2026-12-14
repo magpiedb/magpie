@@ -1,4 +1,4 @@
-//! The one pass over the word lists (ANU-72; src/word.rs, D-WP-1 to D-WP-6, docs/plans/WORD-PIECES.md).
+//! The one pass over the word lists (ANU-72; src/word.rs, D686 to D692, docs/plans/WORD-PIECES.md).
 //!
 //! THE RULE OF THESE TESTS: every answer is the answer of a set of spans that the test keeps itself (`Model`), and of
 //! four ways of the two stores (one with pieces, one with none): the pass, the query of before (`testing::one_pass`),
@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use magpiedb::*;
 
+mod folder;
 #[path = "shared/invariants.rs"]
 mod invariants;
 
@@ -47,12 +48,27 @@ fn has_word(text: &str, word: &str) -> bool {
     text.split_whitespace().any(|w| w == word)
 }
 
+/// Words next to each other; `head`: the first may be the end of a longer word, `tail`: the last the start of one.
+fn has_words(text: &str, words: &str, head: bool, tail: bool) -> bool {
+    let (text, words): (Vec<&str>, Vec<&str>) = (text.split_whitespace().collect(), words.split_whitespace().collect());
+    let last = words.len() - 1;
+    let one = |i: usize, have: &str| match (head && i == 0, tail && i == last) {
+        (false, false) => have == words[i],
+        (true, false) => have.ends_with(words[i]),
+        (false, true) => have.starts_with(words[i]),
+        (true, true) => have.contains(words[i]),
+    };
+    text.windows(words.len()).any(|w| w.iter().enumerate().all(|(i, have)| one(i, have)))
+}
+
 /// Does the span match? Written from the words of the docs of `Filter` (the fields that this test uses).
 fn matches(s: &Span, f: &Filter) -> bool {
     let same = |want: &Option<String>, have: Option<&str>| want.as_deref().is_none_or(|w| have == Some(w));
     let words = |t: &Text| match t {
         Text::Words(t) => t.split_whitespace().all(|w| has_word(&s.input, w) || has_word(&s.output, w)),
-        _ => panic!("not a text of this test"),
+        Text::Phrase(t) => [&s.input, &s.output].iter().any(|text| has_words(text, t, false, false)),
+        Text::Prefix(t) => [&s.input, &s.output].iter().any(|text| has_words(text, t, false, true)),
+        Text::Contains(t) => [&s.input, &s.output].iter().any(|text| has_words(text, t, true, true)),
     };
     f.text.as_ref().is_none_or(words)
         && same(&f.trace_id, Some(&s.trace_id))
@@ -189,8 +205,27 @@ fn words(rng: &mut Rng, model: &Model) -> String {
     (0..1 + rng.below(5) / 2).map(|_| one(rng)).collect::<Vec<_>>().join(" ")
 }
 
+/// One to three words of a span that are next to each other: a phrase, a prefix or a `contains`.
+fn piece(rng: &mut Rng, model: &Model) -> Text {
+    let spans: Vec<&Span> = model.0.values().collect();
+    let Some(s) = (!spans.is_empty()).then(|| spans[rng.below(spans.len())]) else { return Text::phrase("none") };
+    let all: Vec<&str> = [&s.input, &s.output][rng.below(2)].split_whitespace().collect();
+    let (from, n) = (rng.below(all.len()), 1 + rng.below(3));
+    let words = all[from..all.len().min(from + n)].join(" ");
+    match rng.below(4) {
+        0 | 1 => Text::phrase(words),
+        2 => Text::prefix(&words[..words.len() - rng.below(2)]),
+        _ => Text::contains(&words[rng.below(2)..]),
+    }
+}
+
 fn filter(rng: &mut Rng, model: &Model, depth: usize) -> Filter {
-    let mut f = Filter { text: (rng.below(8) > 0).then(|| Text::words(words(rng, model))), ..Default::default() };
+    let text = match rng.below(10) {
+        0 => None,
+        1 | 2 => Some(piece(rng, model)),
+        _ => Some(Text::words(words(rng, model))),
+    };
+    let mut f = Filter { text, ..Default::default() };
     if rng.below(5) == 0 {
         f.trace_id = Some(format!("t{:03}", rng.below(60)));
     }
@@ -217,13 +252,26 @@ fn filter(rng: &mut Rng, model: &Model, depth: usize) -> Filter {
     f
 }
 
+/// Joins the span segments of a closed store. Gives how many there were.
+fn merge(d: &std::path::Path) -> usize {
+    let _lock = internals::writer_lock(d).unwrap();
+    let mut w: tantivy::IndexWriter = internals::open_index(d).unwrap().writer(50_000_000).unwrap();
+    w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+    let ids = w.index().searchable_segment_ids().unwrap();
+    if ids.len() > 1 {
+        w.merge(&ids).wait().unwrap();
+    }
+    w.wait_merging_threads().unwrap();
+    ids.len()
+}
+
 /// Writes, upserts that move a span to another hour with other words, deletes of traces and of hours, purges, and
 /// reopens with the other option. After each commit: lists, counts, sums and traces of filters of every shape, on the
 /// four ways. At the end a read-only store. (A reader of before a commit: the unit tests of src/word.rs.)
 #[test]
 fn the_pass_the_query_of_before_the_scan_and_a_set() {
     let mut all = [0u64; testing::WORD_COUNTS];
-    let (mut found, mut asked, mut pointed) = (0, 0, 0);
+    let (mut found, mut asked, mut pointed, mut joined) = (0, 0, 0, 0);
     for seed in 1..=3u64 {
         let mut rng = Rng(seed * 7_919);
         let dirs = [dir(&format!("on-{seed}")), dir(&format!("off-{seed}"))];
@@ -294,6 +342,15 @@ fn the_pass_the_query_of_before_the_scan_and_a_set() {
             (0..all.len()).for_each(|i| all[i] += now[i] - before[i]);
             pointed += invariants::check(&stores[0]).unwrap()[1];
         }
+        // Every segment into one: the same answers.
+        let [a, b] = stores;
+        (a.close().unwrap(), b.close().unwrap());
+        joined += dirs.iter().map(|d| merge(d)).sum::<usize>();
+        let stores = [Store::open(&dirs[0], opts(true)).unwrap(), Store::open(&dirs[1], opts(false)).unwrap()];
+        assert!(stores.iter().all(|s| s.segments().unwrap().iter().filter(|s| s.index == "spans").count() == 1), "one segment each");
+        for _ in 0..30 {
+            found += same(&stores, &model, &filter(&mut rng, &model, 2), 50);
+        }
         for (st, d) in stores.into_iter().zip(dirs) {
             st.close().unwrap();
             let reader = Store::open(&d, Options { read_only: true, ..Default::default() }).unwrap();
@@ -304,8 +361,8 @@ fn the_pass_the_query_of_before_the_scan_and_a_set() {
             std::fs::remove_dir_all(d).unwrap();
         }
     }
-    println!("{asked} filters, {found} spans found, {pointed} texts with a pointer, counts {all:?}");
-    assert!(found > 2_500 && pointed > 500, "{found} {pointed}");
+    println!("{asked} filters, {found} spans found, {pointed} texts with a pointer, {joined} segments joined, counts {all:?}");
+    assert!(found > 2_500 && pointed > 500 && joined > 12, "{found} {pointed} {joined}");
     assert!(all[1] > 1_000 && all[2] > 100 && all[3] > 1_000 && all[6] > 100 && all[7] > 100, "each way ran: {all:?}");
     assert_eq!(all[4], 0, "there was room: {all:?}");
 }
@@ -355,4 +412,70 @@ fn texts_of_every_script() {
         st.close().unwrap();
         std::fs::remove_dir_all(d).unwrap();
     }
+}
+
+/// The stores that 0.1.0 and the builds of its format left (`testdata/stores`), with pieces and with none, some stopped
+/// in the middle of a write: the pass, the query of before and the scan give the same spans, for the words of their own
+/// texts. Then with new spans next to the old ones, and with every segment joined.
+#[test]
+fn the_stores_of_before() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores");
+    let mut rng = Rng(17);
+    let (mut found, mut stores) = (0, 0);
+    for e in std::fs::read_dir(root).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name().into_string().unwrap();
+        if !e.file_type().unwrap().is_dir() || name == "v14-newer" {
+            continue; // of a later format: every open refuses it
+        }
+        stores += 1;
+        let d = dir(&format!("old-{name}"));
+        folder::copy_dir(&e.path(), &d);
+        let upgrade = if testing::NEXT_FORMAT { Upgrade::Auto } else { Upgrade::Never };
+        let open = |pieces| Store::open(&d, Options { upgrade, ..opts(pieces) }).unwrap();
+        let ask = |st: &Store, rng: &mut Rng| {
+            let spans: Vec<Span> = st.search(&Filter::default(), Sort::Newest, 10_000).unwrap().into_iter().map(|s| st.get_span(&s.trace_id, &s.span_id).unwrap().unwrap()).collect();
+            assert!(spans.len() > 3, "{name}: {} spans", spans.len());
+            let mut n = 0;
+            for i in 0..150 {
+                let s = &spans[rng.below(spans.len())];
+                let all: Vec<&str> = s.input.split(|c: char| !c.is_ascii_alphanumeric()).chain(s.output.split(|c: char| !c.is_ascii_alphanumeric())).filter(|w| !w.is_empty()).collect();
+                let Some(_) = all.first() else { continue };
+                let words: Vec<&str> = (0..1 + rng.below(3)).map(|_| all[rng.below(all.len())]).collect();
+                let mut f = Filter { text: Some(Text::words(words.join(" "))), ..Default::default() };
+                f.kind = (i % 3 == 0).then(|| s.kind.clone());
+                f.trace_id = (i % 7 == 0).then(|| s.trace_id.clone());
+                f.user_id = if i % 5 == 0 { s.user_id.clone() } else { None };
+                f.from = (i % 4 == 0).then(|| s.started_at - rng.below(1_000_000) as i64);
+                f.to = (i % 8 == 0).then(|| s.started_at + rng.below(1_000_000) as i64);
+                let rows = |st: &Store| (st.count(&f).unwrap(), st.search(&f, Sort::Oldest, 10_000).unwrap().into_iter().map(|s| (s.trace_id, s.span_id)).collect::<Vec<_>>());
+                let mine = rows(st);
+                assert_eq!(mine.0 as usize, mine.1.len(), "{name} {f:?}");
+                let was = testing::one_pass(st, false);
+                assert_eq!(rows(st), mine, "{name}, the query of before: {f:?}");
+                testing::one_pass(st, was);
+                let was = testing::scan_search(st, true);
+                assert_eq!(rows(st), mine, "{name}, the scan: {f:?}");
+                testing::scan_search(st, was);
+                n += mine.1.len();
+            }
+            assert!(testing::word_counts(st)[3] > 0, "{name}: no pass ran");
+            n
+        };
+        let st = open(false);
+        found += ask(&st, &mut rng);
+        st.close().unwrap();
+        let st = open(true);
+        st.write((0..3).flat_map(|i| load(&mut rng, &format!("new{i}"), 1_764_000_000_000)).collect::<Vec<_>>()).unwrap();
+        st.commit().unwrap();
+        found += ask(&st, &mut rng);
+        st.close().unwrap();
+        assert!(merge(&d) > 1, "{name}: one segment before the merge");
+        let st = open(true);
+        found += ask(&st, &mut rng);
+        st.close().unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    println!("{stores} old stores, {found} spans found");
+    assert!(stores >= 8 && found > 10_000, "{stores} {found}");
 }
