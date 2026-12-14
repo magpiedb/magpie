@@ -35,6 +35,7 @@ def blocks(text):
     text = re.sub(r"\A---\n.*?\n---\n", blank, text, flags=re.S)
     text = re.sub(r"(?ms)^([ \t]*)```.*?^[ \t]*```[ \t]*$", blank, text)
     text = re.sub(r"\]\([^)\s]*\)", "]", text)
+    text = re.sub(r"</?[A-Z]\w*[^<>]*>", lambda m: " " + blank(m), text)  # a component of the docs site is no prose
     start, part = 0, []
     for n, line in enumerate(text.split("\n") + [""], 1):
         row = re.match(r"\s*\|", line)
@@ -56,6 +57,7 @@ def self_test():
     wall, ok = "word " * (BLOCK + 1), "word " * BLOCK
     for name, text, want in [("paragraph", wall, 1), ("list item", "- a\n- " + wall, 1), ("table cell", f"| a | {wall} |", 1),
                              ("two lines", "word " * 40 + "\n" + "word " * 40, 1), ("short", ok, 0), ("code", f"```\n{wall}\n```", 0),
+                             ("component", f"<Note title='a b'>\n{ok}\n</Note>", 0), ("wall in a component", f"<Note>\n{wall}\n</Note>", 1),
                              ("two items", f"- {ok}\n- {ok}", 0), ("two paragraphs", f"{ok}\n\n{ok}", 0)]:
         assert len(walls(text)) == want, name
     print("check-walls: self-test passed")

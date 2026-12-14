@@ -45,6 +45,8 @@ run-1 2 steps, 1 failed
 
 ## More questions you can ask
 
+Put these before `await store.close()`:
+
 ```js
 // Which steps say "refund policy"?
 await store.search({ filter: { text: { phrase: 'refund policy' } } })
@@ -70,8 +72,8 @@ await store.aggregate({ groupBy: { field: 'model' }, metrics: ['totalTokens', 'c
 ## Good to know
 
 - **One writer.** One process writes to a store folder. Others can open it with `{ readOnly: true }`.
-- **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s.
-- **Off the main thread.** Each call returns a Promise, and the work runs on a worker thread.
+- **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s (in a big load, 10 s at most).
+- **Off the main thread.** Calls return a Promise, and the engine works on a worker thread.
 - **Many apps or machines?** Send OpenTelemetry traces to [`magpie-server`](https://docs.magpiedb.com/quickstart). It uses the same engine.
 
 All limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits).

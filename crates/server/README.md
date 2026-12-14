@@ -20,7 +20,7 @@ Start a server with sample runs, then open the viewer address it prints:
 magpie-server demo
 ```
 
-Start your own store:
+Stop it with Ctrl-C. Then start your own store:
 
 ```sh
 magpie-server --dir traces
@@ -43,6 +43,7 @@ It listens on the standard OpenTelemetry ports of your machine: `4318` for HTTP,
 ## Good to know
 
 - **Only your machine can reach it** until you set another address. Add keys and TLS first.
+- **In Docker, it listens on all addresses.** Publish the port as `127.0.0.1:4318:4318` to keep it on your machine.
 - **One server writes a store.** It has no second live copy that takes over.
 - **The largest request is 64 MiB.** You can change it.
 

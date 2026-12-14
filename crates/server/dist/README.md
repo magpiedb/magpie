@@ -12,16 +12,24 @@ This archive holds `magpie-server` (the program), `LICENSE` (Apache-2.0) and thi
 
 - `./traces` is the store: one folder with all the data. The server makes it.
 - It listens on `127.0.0.1` only: OTLP over HTTP, the query API and the viewer on <http://127.0.0.1:4318/>, OTLP over gRPC on `127.0.0.1:4317`.
-- Your app sends its traces with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`.
-- Ctrl-C stops it and closes the store. `./magpie-server --help` shows every flag; `./magpie-server --version` prints its version and the store format it reads and writes.
+- Ctrl-C stops it and closes the store.
+- `./magpie-server --help` shows every flag. `--version` prints the version and the store format.
+
+Tell your app where to send its traces:
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
 
 ## Next
 
 - Send a trace and ask questions: <https://docs.magpiedb.com/quickstart>
 - Before other machines can reach it (API keys, TLS): <https://docs.magpiedb.com/operations/keys-tls>
-- Every flag and route: <https://docs.magpiedb.com/reference/server>
+- Every flag: <https://docs.magpiedb.com/reference/server>
+- Every route: <https://docs.magpiedb.com/reference/http-api>
 
 ## Notes
 
-- macOS: the program is not signed with an Apple Developer ID. When a browser downloads the archive, macOS marks the files, and then refuses to start the program. Check the checksum first (`SHA256SUMS` on the release page), then remove the mark: `xattr -dr com.apple.quarantine magpie-server-@VERSION@-@PLATFORM@`. A download with `curl` gets no mark.
-- Linux: the program needs glibc 2.17 or newer (most distributions since 2014). It does not run on musl (Alpine): use the Docker image `ghcr.io/magpiedb/magpie-server:@VERSION@`.
+- **macOS refuses to start it?** The program is not signed with an Apple Developer ID, and a browser marks what it downloads. Check the checksum first (`SHA256SUMS` on the release page). Then remove the mark: `xattr -d com.apple.quarantine ./magpie-server`. A download with `curl` gets no mark.
+- **Linux:** the program needs glibc 2.17 or newer (most distributions since 2014). It does not run on musl (Alpine): use the Docker image `ghcr.io/magpiedb/magpie-server:@VERSION@`.

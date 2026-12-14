@@ -10,7 +10,7 @@
 pip install magpiedb
 ```
 
-Python 3.9 or newer, with wheels for macOS and Linux (x64, arm64). On Windows and Alpine, [build it from source](https://docs.magpiedb.com/install#build-from-source).
+CPython 3.9 or newer, with wheels for macOS and Linux (x64, arm64). On Windows and Alpine, [build it from source](https://docs.magpiedb.com/install#build-from-source).
 
 ## Quick start
 
@@ -46,15 +46,17 @@ run-1 2 steps, 1 failed
 
 ## More questions you can ask
 
+Put these inside the `with` block:
+
 ```python
-# Which steps say "refund policy"?
-store.search({"filter": {"text": {"phrase": "refund policy"}}})
+    # Which steps say "refund policy"?
+    store.search({"filter": {"text": {"phrase": "refund policy"}}})
 
-# In which runs did a tool fail?
-store.find_traces({"anySpan": [{"kind": "tool_call", "hasError": True}]})
+    # In which runs did a tool fail?
+    store.find_traces({"anySpan": [{"kind": "tool_call", "hasError": True}]})
 
-# How many tokens did each model use?
-store.aggregate({"groupBy": {"field": "model"}, "metrics": ["totalTokens", "costNanos"]})
+    # How many tokens did each model use?
+    store.aggregate({"groupBy": {"field": "model"}, "metrics": ["totalTokens", "costNanos"]})
 ```
 
 ## What it does
@@ -71,7 +73,7 @@ store.aggregate({"groupBy": {"field": "model"}, "metrics": ["totalTokens", "cost
 ## Good to know
 
 - **One writer.** One process writes to a store folder. Others can open it with `read_only=True`.
-- **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s.
+- **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s (in a big load, 10 s at most).
 - **Names.** Methods are in snake_case (`find_traces`). Keys inside the dicts are in camelCase (`anySpan`), as in the other languages.
 - **Threads.** A call releases the GIL, so other threads run. There is no asyncio API.
 - **Many apps or machines?** Send OpenTelemetry traces to [`magpie-server`](https://docs.magpiedb.com/quickstart). It uses the same engine.

@@ -10,7 +10,7 @@
 cargo add magpiedb
 ```
 
-Rust 1.89 or newer. The first build compiles the engine, which takes some minutes.
+In an empty folder, run `cargo init --bin` first. It needs Rust 1.89 or newer. The first build compiles the engine, which takes some minutes.
 
 ## Quick start
 
@@ -71,7 +71,7 @@ failed tool call in trace-1
 ## Good to know
 
 - **One writer.** One process writes to a store folder. Others can open it read-only.
-- **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s.
+- **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s (in a big load, 10 s at most).
 - **Other languages.** The same engine is on [npm](https://www.npmjs.com/package/magpiedb) and [PyPI](https://pypi.org/project/magpiedb/).
 - **Many apps or machines?** Send OpenTelemetry traces to [`magpie-server`](https://docs.magpiedb.com/quickstart). It uses the same engine.
 
