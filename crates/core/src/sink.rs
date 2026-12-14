@@ -42,14 +42,21 @@ pub enum SinkHolds {
 
 /// Where a copy of the write log goes: `Options::log_sink`.
 ///
-/// The store calls `start` once, at `Store::open`, before it reads its write log, and then `keep`: first with every
-/// record of its log after the last one that `start` said (records the copy lacks), before the open returns; then
-/// with every record it appends to its write log. In order of their numbers, with no gap, each record once, one call
-/// at a time (from one thread of the store). A write call (`write`, `upsert`, `write_scores`, `delete_trace`,
-/// `delete_traces`, `drop_before`) returns success only after `keep` returned `Ok` for its record. A sink that wants
-/// to try again after an error does so inside `keep`: an `Err` fails the store (`Health::Failed`), and no later write
-/// is accepted until the store is opened again. There is no time limit: a `keep` that never returns holds every
+/// The store calls `start` once, at `Store::open`, before it reads its write log. Then it calls `keep`:
+///
+/// 1. Before the open returns: with every record of its log after the last one that `start` said (records the copy
+///    lacks).
+/// 2. From then on: with every record it appends to its write log.
+///
+/// The records come in the order of their numbers, with no gap, each record once, one call at a time (from one thread
+/// of the store).
+///
+/// A write call (`write`, `upsert`, `write_scores`, `delete_trace`, `delete_traces`, `drop_before`) returns success
+/// only after `keep` returned `Ok` for its record. There is no time limit: a `keep` that never returns holds every
 /// write, and `close`, for good.
+///
+/// An `Err` of `keep` fails the store (`Health::Failed`): no later write is accepted until the store is opened again. A
+/// sink that wants to try again after an error does so inside `keep`.
 ///
 /// A record that `keep` got can still be lost with the machine when no caller was answered yet, and a record whose
 /// call got an error can still be in the local log: at the next open the store applies its own log, as always, and
@@ -96,49 +103,63 @@ pub enum SinkHolds {
 /// # Ok::<(), magpiedb::Error>(())
 /// ```
 pub trait LogSink: Send + Sync {
-    /// Called once by `Store::open`, before it reads its write log: what this sink holds. `UpTo(n)`: every record up
-    /// to n. `Nothing`: a new copy. The store then gives `keep` every record of its log after that one, and the open
-    /// returns only after `keep` returned `Ok` for all of them.
+    /// Called once by `Store::open`, before it reads its write log: what this sink holds.
     ///
-    /// The open is refused, before it changes anything, when the copy is AHEAD of the store's log (it holds a record
-    /// that the log does not: the machine lost the end of its log; restore the store from the copy first), and when
-    /// the copy ends before the oldest record that the log still has (a gap that nothing can fill). There is no "I do
-    /// not know": a sink that cannot tell what it holds returns an `Err`, and the open is refused with it, as with a
-    /// panic. Never answer `Nothing` for a copy that holds records: the store would give it records again from the
-    /// oldest one its log has.
+    /// - `UpTo(n)`: every record up to n.
+    /// - `Nothing`: a new copy. Never answer this for a copy that holds records: the store would give it records again,
+    ///   from the oldest one its log has.
+    /// - An `Err`: the sink cannot tell what it holds (there is no "I do not know"). The open is refused with it, as
+    ///   with a panic.
+    ///
+    /// The store then gives `keep` every record of its log after that one, and the open returns only after `keep`
+    /// returned `Ok` for all of them.
+    ///
+    /// The open is refused, before it changes anything, in two cases:
+    ///
+    /// - The copy is AHEAD of the store's log: it holds a record that the log does not (the machine lost the end of its
+    ///   log). Restore the store from the copy first.
+    /// - The copy ends before the oldest record that the log still has: a gap that nothing can fill.
     fn start(&self) -> std::io::Result<SinkHolds>;
 
-    /// Keep these records: `first_seq` to `last_seq`, every number between them, in order. `records` gives the
-    /// bytes of each record exactly as they are in the log file: written one after the other into a file named
-    /// `<first_seq as 20 digits>.log`, they are a file of the write log. The bytes are in memory until this returns,
-    /// in blocks of at most 1 MiB (`LogRecord::blocks`): never copy them into one buffer per record or per call for
-    /// no reason, a record can be tens of megabytes. The callers of these records wait until this returns.
+    /// Keep these records: `first_seq` to `last_seq`, every number between them, in order.
+    ///
+    /// `records` gives the bytes of each record exactly as they are in the log file: written one after the other into a
+    /// file named `<first_seq as 20 digits>.log`, they are a file of the write log.
+    ///
+    /// The bytes are in memory until this returns, in blocks of at most 1 MiB (`LogRecord::blocks`). Never copy them
+    /// into one buffer per record or per call for no reason: a record can be tens of megabytes.
+    ///
+    /// The callers of these records wait until this returns.
     fn keep(&self, first_seq: u64, last_seq: u64, records: &LogRecords<'_>) -> std::io::Result<()>;
 
     /// When this sink can take its next `keep` call. `None` (the default): at once, as a sink with no limit.
     ///
-    /// For a sink with a rate limit (for example at most one call per 250 ms, one object in a bucket each time):
-    /// return the moment of the last call plus 250 ms. When records wait for the sink, the store asks this once,
-    /// then waits until that moment BEFORE it takes the records that wait: the records that come meanwhile go in
-    /// the same `keep` call, and a write waits about one such wait, not two (the call of the first record, then the
-    /// sink's own wait inside `keep` with the records that came behind it).
+    /// It is for a sink with a rate limit, for example at most one call per 250 ms (one object in a bucket each time):
+    /// return the moment of the last call plus 250 ms.
     ///
-    /// The wait has a bound: a moment more than `MAX_SINK_READY_WAIT` (1 s) after the ask counts as 1 s after it.
-    /// The store asks once for each call, so a moment that moves on every ask does not make a wait longer. A moment
-    /// that has passed means at once. At `close` (and when the store goes) the store does not ask and does not wait:
-    /// no record can come any more. So `keep` can come before the moment: take the records then (wait inside `keep`
-    /// if the limit must hold). The callers of the records wait too, as they wait for `keep`.
+    /// When records wait for the sink, the store asks this once, then waits until that moment BEFORE it takes them. The
+    /// records that come meanwhile go in the same `keep` call, so a write waits about one such wait, not two. The
+    /// callers of the records wait too, as they wait for `keep`.
     ///
-    /// Called from the thread of the sink, with no lock of the store held, before each `keep` call. Return at once:
-    /// the store does not bound the time of this call. A panic of it is an error of the sink: the store fails, as with
-    /// a panic of `keep`.
+    /// - A moment that has passed means at once.
+    /// - A moment more than `MAX_SINK_READY_WAIT` (1 s) after the ask counts as 1 s after it.
+    /// - At `close` (and when the store goes) the store does not ask and does not wait. So `keep` can come before the
+    ///   moment: take the records then (wait inside `keep` if the limit must hold).
+    ///
+    /// It is called from the thread of the sink, with no lock of the store held, before each `keep` call. Return at
+    /// once: the store does not bound the time of this call. A panic of it is an error of the sink: the store fails, as
+    /// with a panic of `keep`.
+    // Two waits would be: the call of the first record, then the sink's own wait inside `keep` with the records that
+    // came behind it. The store asks once for each call, so a moment that moves on every ask does not make a wait
+    // longer. At `close` no record can come any more.
     fn ready_at(&self) -> Option<Instant> {
         None
     }
 }
 
-/// The longest wait of the store for `LogSink::ready_at` before one `keep` call: 1 s. A later moment counts as 1 s
-/// after the ask.
+/// The longest wait of the store for `LogSink::ready_at` before one `keep` call: 1 s.
+///
+/// A later moment counts as 1 s after the ask.
 pub const MAX_SINK_READY_WAIT: Duration = Duration::from_secs(1);
 
 /// A clock that moves only when a test moves it (`testing::SINK_CLOCK`). A store opened on a thread that set it waits

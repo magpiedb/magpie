@@ -18,11 +18,12 @@ use crate::load::table_bytes;
 use crate::span::{f, nanos, Fields, DOC_TRACE};
 use crate::{Result, Span};
 
-/// Characters (Unicode scalar values) of the previews that a summary keeps: the first 200 of the input and of the
-/// output of its trace. A list that asks for at most this many (`TraceQuery::preview_chars`), and every session
-/// row, reads no stored span. 200: what session rows always give (about two lines of a list row), and the value in
-/// our own examples of a trace list; `preview_chars` has no default and no maximum to take a value from. A list that
-/// asks for more reads the stored span, as every list did before (ANU-71).
+/// Characters of the previews that a summary keeps: the first 200 of the input and of the output of its trace.
+///
+/// A character is a Unicode scalar value. A list that asks for at most this many (`TraceQuery::preview_chars`), and
+/// every session row, reads no stored span. A list that asks for more reads the stored span of each longer text.
+// 200: what session rows always give (about two lines of a list row), and the value in our own examples of a trace
+// list; `preview_chars` has no default and no maximum to take a value from (ANU-71).
 pub const KEPT_PREVIEW_CHARS: usize = 200;
 
 /// The first `n` characters (Unicode scalar values) of `s`.

@@ -119,6 +119,7 @@ pub fn with_limits<T>(l: WhyLimits, f: impl FnOnce() -> T) -> T {
 }
 
 /// The arguments of `Store::why_traces`: the JSON shape of the call.
+///
 /// `{"a": {"filter": {"hasError": true, "from": 1733990400000}}}`: what do the failed runs since then have, that the
 /// others do not?
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

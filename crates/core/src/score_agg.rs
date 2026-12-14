@@ -56,12 +56,16 @@ pub enum TraceField {
     Service,
 }
 
-/// The key of a group of scores. JSON: `"all"`, `{"time": {"bucketMs": 86400000}}`, `{"traceField": "model"}` or
+/// What makes a group of scores.
+///
+/// JSON: `"all"`, `{"time": {"bucketMs": 86400000}}`, `{"traceField": "model"}` or
 /// `{"rootAttribute": "prompt.version"}`.
 ///
-/// The two keys of the trace are read from the trace as it is when the query runs, not as it was when the score
-/// was written. A score with no trace in the store (a score on a session, a score that came before its trace, a
-/// trace with no value for the field) is in the group with the key `null` (`GroupKey::Missing`).
+/// The two keys of the trace are read from the trace as it is when the query runs, not as it was when the score was
+/// written.
+///
+/// A score with no such value is in the group with the key `null` (`GroupKey::Missing`): a score on a session, a score
+/// that came before its trace, a score of a trace with no value for the field.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ScoreGroupBy {
@@ -87,8 +91,10 @@ pub enum ScoreSortBy {
     Avg,
 }
 
-/// Rows by one value instead of by key. Ties: key ascending. Rows with no average come last in both orders.
-/// JSON: `{"by": "avg", "order": "asc"}`; `order` defaults to `"desc"`.
+/// Rows by one value instead of by key.
+///
+/// Ties: key ascending. Rows with no average come last in both orders. JSON: `{"by": "avg", "order": "asc"}`; `order`
+/// defaults to `"desc"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScoreSort {
@@ -115,11 +121,15 @@ pub struct ScoreAggregateQuery {
     pub traces: Option<TraceFilter>,
     #[serde(deserialize_with = "crate::null_default")]
     pub group_by: ScoreGroupBy,
-    /// A second key, for a time series per value: with `group_by` a time bucket, one row per bucket and per value
-    /// of this trace field or root attribute (`key` is the bucket, `key2` the value). It is an error without a time
-    /// bucket in `group_by`. `sort` and `limit` are then about the series, as in `AggregateQuery::then_by`: the
-    /// series are put in order by their count or average over ALL matching scores, the first `limit` series are
-    /// kept, and every bucket of a kept series is returned.
+    /// A second key, for a time series per value: a trace field or a root attribute.
+    ///
+    /// `group_by` must be a time bucket, else it is an error. One row per bucket and value: `key` is the bucket, `key2`
+    /// the value.
+    ///
+    /// `sort` and `limit` are then about the series, as in `AggregateQuery::then_by`:
+    ///
+    /// - the series are put in order by their count or average over ALL matching scores
+    /// - the first `limit` series are kept, and every bucket of a kept series is returned
     pub then_by: Option<ScoreGroupBy>,
     /// Percentiles of the value, each from 0 to 100 with at most 4 decimals. Exact, by the nearest-rank rule
     /// (`Percentile`): always a value that occurred. Memory: 8 bytes per score.
@@ -602,14 +612,16 @@ fn top<T>(mut rows: Vec<(GroupKey, T)>, value: impl Fn(&T) -> (u64, Option<f64>)
 
 impl Store {
     /// Sums of the scores with one name: per group the count, the average, percentiles and the count per label.
-    /// The groups: all, time buckets of the score's own time, the values of a field of the score's trace, or time
-    /// buckets and such a field (`ScoreAggregateQuery::then_by`). Rows are sorted by key, or by `q.sort`, then cut
-    /// to `q.limit`.
     ///
-    /// What it reads (module doc): the columns of the matching scores. With `q.traces`, a trace field or a root
-    /// attribute it is a join: also one summary per distinct trace of those scores, and for a root attribute one
-    /// span per such trace. The trace is read as it is now: a score that came before its trace, or before a
-    /// change of the trace, is in the group that the trace has at the commit the query reads.
+    /// The groups: all, time buckets of the score's own time, the values of a field of the score's trace, or time
+    /// buckets and such a field (`ScoreAggregateQuery::then_by`). Rows are sorted by key, or by `q.sort`, then cut to
+    /// `q.limit`.
+    ///
+    /// It reads the columns of the matching scores. With `q.traces`, a trace field or a root attribute it is a join:
+    /// also one summary per distinct trace of those scores, and for a root attribute one span per such trace.
+    ///
+    /// The trace is read as it is now. A score that came before its trace, or before a change of the trace, is in the
+    /// group that the trace has at the commit the query reads.
     pub fn aggregate_scores(&self, q: &ScoreAggregateQuery) -> Result<Vec<ScoreRow>> {
         self.still_live()?;
         if let Some(tf) = &q.traces {
