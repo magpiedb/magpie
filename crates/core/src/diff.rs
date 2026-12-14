@@ -106,9 +106,10 @@ pub struct DiffQuery {
     pub thresholds: DiffThresholds,
 }
 
-/// When a time, a token count or a cost of two paired steps differs: the larger is at least `*_ratio` times the
-/// smaller, and larger by at least the floor (`duration_ms`, `tokens`, `cost`). A field left out (or `null`) is
-/// its default; the answer gives every value used.
+/// When a time, a token count or a cost of two paired steps differs.
+///
+/// The larger is at least `*_ratio` times the smaller, and larger by at least the floor (`duration_ms`, `tokens`,
+/// `cost`). A field left out (or `null`) is its default; the answer gives every value used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct DiffThresholds {
@@ -159,9 +160,11 @@ pub struct TraceDiff {
     /// The first row of `alignment` where something that matters differs; None: the runs do the same steps (as far
     /// as they were read: see `truncated`).
     pub first_difference: Option<FirstDifference>,
-    /// The first input of each run (of the first step in tree order that has one) is the same, ids and times aside, or
-    /// neither run has one. False: the runs got other inputs, and `first_difference` looks first at what the runs did,
-    /// then at time, tokens and cost, and at the texts last (rules at the top of the file).
+    /// The first input of each run is the same, ids and times aside, or neither run has one.
+    ///
+    /// The first input: that of the first step in tree order that has one. False: the runs got other inputs, and
+    /// `first_difference` looks first at what the runs did, then at time, tokens and cost, and at the texts last.
+    // The rules are at the top of this file.
     pub same_input: bool,
     pub counts: DiffCounts,
     pub a: DiffRun,
@@ -262,7 +265,9 @@ pub struct DiffStep {
     pub output_cut: bool,
 }
 
-/// A row of the alignment: a pair (`a` and `b`), or a step only in A (`b` null) or only in B (`a` null).
+/// A row of the alignment.
+///
+/// It is a pair (`a` and `b`), or a step only in A (`b` null) or only in B (`a` null).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffRow {
@@ -344,8 +349,10 @@ pub enum Moment {
     End,
 }
 
-/// The first difference: a row of the alignment and why. Of runs with other inputs (`TraceDiff::same_input` false),
-/// what the runs did comes first, then time, tokens and cost, then the texts.
+/// The first difference: a row of the alignment and why.
+///
+/// Of runs with other inputs (`TraceDiff::same_input` false), what the runs did comes first, then time, tokens and
+/// cost, then the texts.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FirstDifference {
@@ -373,17 +380,21 @@ fn bad(m: impl Into<String>) -> Error {
 }
 
 impl Store {
-    /// Two runs lined up step by step (`TraceDiff`): both runs as steps in tree order, the alignment (pairs, and
-    /// steps only in A or only in B), what differs at each pair, and the first difference with its reason. The rules
-    /// are at the top of `diff.rs`; the docs page "Run diff" has them with an example.
+    /// Run diff: "It worked yesterday, it fails today, why?" in one call. Two runs lined up step by step.
+    ///
+    /// The answer (`TraceDiff`) has both runs as steps in tree order, the alignment (pairs, and steps only in A or only
+    /// in B), what differs at each pair, and the first difference with its reason. The docs page "Run diff" has the
+    /// rules with an example.
     ///
     /// Errors: `InvalidQuery` for an empty id, a `max_steps` of 0 or above `MAX_DIFF_STEPS`, a `preview_chars` above
     /// `MAX_DIFF_PREVIEW_CHARS`, a wrong threshold, and a trace with no span (`diff: trace a not found ...`).
     ///
-    /// Work: per run, one list of the first `max_steps` spans by start (columns), then one read of each span (as
-    /// `get_span`), whose texts are hashed and dropped: memory holds the previews, not the texts. About
-    /// `MAX_DIFF_TEXT_BYTES` of text per run (looked at before each span: the last span read can pass it). The alignment: at most 4 bytes for each pair of steps of two lists
-    /// lined up (16 MB at 2,000 and 2,000).
+    /// It reads the first `max_steps` spans of each run by start, up to about `MAX_DIFF_TEXT_BYTES` of text per run
+    /// (the last span read can pass it). Memory holds the previews, not the texts, and at most 16 MB for the alignment
+    /// of 2,000 and 2,000 steps.
+    // The rules are at the top of this file. Per run: one list of the spans by start (columns), then one read of each
+    // span (as `get_span`), whose texts are hashed and dropped. The alignment: at most 4 bytes for each pair of steps
+    // of two lists lined up.
     pub fn diff_traces(&self, q: &DiffQuery) -> Result<TraceDiff> {
         self.still_live()?;
         if q.a.is_empty() || q.b.is_empty() {
