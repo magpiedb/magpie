@@ -85,14 +85,14 @@ opentelemetry-instrument python agent.py
 
 ## From an agent framework
 
-The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, LlamaIndex, Mastra, and Claude Code with the Claude Agent SDK are in [`crates/server/README.md`, "From an agent framework"](../../crates/server/README.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK, LangChain and LangGraph, LlamaIndex and Mastra setups were run against Magpie with mock models. On 2026-12-07 the OpenAI Agents SDK (against a local mock of the OpenAI API) and the Claude Agent SDK were run too. The README also shows how each framework gives a trace its `userId` and `sessionId`: LangChain's `metadata` does not.
+The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, LlamaIndex, Mastra, and Claude Code with the Claude Agent SDK are in [`crates/server/docs/reference.md`, "From an agent framework"](../../crates/server/docs/reference.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK, LangChain and LangGraph, LlamaIndex and Mastra setups were run against Magpie with mock models. On 2026-12-07 the OpenAI Agents SDK (against a local mock of the OpenAI API) and the Claude Agent SDK were run too. The README also shows how each framework gives a trace its `userId` and `sessionId`: LangChain's `metadata` does not.
 
 - **LangChain and LangGraph**: before a short script ends, call `wait_for_all_tracers()` (from `langchain_core.tracers.langchain`) and then `provider.force_flush()`. LangSmith makes the spans in a thread of its own after the run. Without the wait, `force_flush()` and then `shutdown()` stored no span in 3 of 3 runs.
 - **LlamaIndex**: two ways are tested. The OpenInference instrumentation (`openinference-instrumentation-llama-index`) gives the text, the kind of each span, the model and the tokens. LlamaIndex's own `llama-index-observability-otel` gives the text only.
 - **Mastra** sends spans in batches. Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived. Set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`. The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.
 - **Claude Code and the Claude Agent SDK**: set `OTEL_LOG_USER_PROMPTS=1`. Without it, Claude Code sends the prompt as `<REDACTED>`, and a search does not find it. The `userId` of these spans is an id of the Claude Code install: for your own user id, set `OTEL_RESOURCE_ATTRIBUTES=enduser.id=alice` and find the runs with `{"root": {"attributes": {"enduser.id": "alice"}}}`.
 
-`magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`, and prints the setup of its framework from that list (or the variables above), with whether it was tested. It changes no file. Then `magpie-server doctor` checks the server: [`crates/server/README.md`, "Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
+`magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`, and prints the setup of its framework from that list (or the variables above), with whether it was tested. It changes no file. Then `magpie-server doctor` checks the server: [`crates/server/docs/reference.md`, "Check and set up from the terminal"](../../crates/server/docs/reference.md#check-and-set-up-from-the-terminal).
 
 ## From an OpenTelemetry Collector
 
@@ -135,16 +135,16 @@ Each OpenTelemetry span becomes one Magpie span. Magpie reads the [GenAI semanti
 | `attributes` | every other span attribute; the other resource attributes under `resource` |
 | `events` | every span event |
 
-The full table (cached and reasoning tokens, time to first token, cost, every name that is read): [`crates/server/README.md`, "Mapping"](../../crates/server/README.md#mapping-opentelemetry-span---magpie-span).
+The full table (cached and reasoning tokens, time to first token, cost, every name that is read): [`crates/server/docs/reference.md`, "Mapping"](../../crates/server/docs/reference.md#mapping-opentelemetry-span---magpie-span).
 
 Some rules to know:
 
 - **Text is made readable.** A message list becomes one `role: text` line per message (for example `user: Where is my parcel?`). Other JSON objects become `key: value` lines. Since 0.2.0 (mapping 4) the arguments and the result of a tool keep every key; 0.1.0 can lose one.
 - **Tokens come from model calls only.** An agent span reports the sum of the model calls under it. Magpie does not count those tokens twice. The agent's own numbers stay in its attributes.
-- **Cost.** The GenAI conventions have no cost attribute. Magpie reads `gen_ai.usage.cost` and OpenInference `llm.cost.*`. Or give the server a price table (`--prices`), and it computes the cost of each model call: [`crates/server/README.md`, "Cost"](../../crates/server/README.md#cost).
+- **Cost.** The GenAI conventions have no cost attribute. Magpie reads `gen_ai.usage.cost` and OpenInference `llm.cost.*`. Or give the server a price table (`--prices`), and it computes the cost of each model call: [`crates/server/docs/reference.md`, "Cost"](../../crates/server/docs/reference.md#cost).
 - **A retry does not make a copy.** Spans are written with `upsert`: a span with the same trace id and span id replaces the one before.
 - **A bad span is refused alone.** A span with bad ids, no start time, an end before its start, or (in OTLP/JSON) a value that is wrong for its field is refused. The answer is `200` with `partialSuccess`, and the other spans are stored. The message names the span by its number and the field, never the value.
-- **A text cut inside an emoji is kept.** The half character is stored as U+FFFD (`�`), as the protobuf exporters send it, and `partialSuccess` says how many there were. `"NaN"` and `"Infinity"` in a JSON `doubleValue` are kept as those values. The rules per value: [`crates/server/README.md`, "Send traces to it"](../../crates/server/README.md#send-traces-to-it).
+- **A text cut inside an emoji is kept.** The half character is stored as U+FFFD (`�`), as the protobuf exporters send it, and `partialSuccess` says how many there were. `"NaN"` and `"Infinity"` in a JSON `doubleValue` are kept as those values. The rules per value: [`crates/server/docs/reference.md`, "Send traces to it"](../../crates/server/docs/reference.md#send-traces-to-it).
 - **Every stored span has `magpie.mapping`** (4 in 0.2.0) in its attributes: the version of the mapping. The GenAI conventions are still in development. When they change, the mapping gets a new version. Spans that are stored keep the old one.
 
 **Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. OpenTelemetry has no standard name for `tags`. Since 0.2.0, Magpie reads `langfuse.trace.tags`.

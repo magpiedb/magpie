@@ -212,7 +212,7 @@ A push to `main` deploys the docs site, so this commit goes to `main` right afte
 
 ```sh
 MARKS='not in 0\.1\.0|next release|next image|after 0\.1\.0|in 0\.1\.0|with 0\.1\.0'    # the last published version
-grep -rnEi "$MARKS" README.md docs/guide docs-site deploy integrations skills scripts crates/server/README.md   # about 250 lines on 2026-12-12
+grep -rnEi "$MARKS" README.md docs/guide docs-site deploy integrations skills scripts crates/server/docs/reference.md   # about 250 lines on 2026-12-12
 grep -rnF "0.1.0" README.md docs/guide docs-site deploy crates/*/README.md bindings/*/README.md | grep -v "v0.1.0/LICENSE"   # download lines, image tags, sample answers
 ```
 

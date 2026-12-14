@@ -17,8 +17,8 @@ How these pages were checked: every command and every answer on them was run on 
 
 More:
 
-- The full reference of every server flag and route: [`crates/server/README.md`](../../crates/server/README.md).
-- The Node and Python packages: [`bindings/node/README.md`](../../bindings/node/README.md), [`bindings/python/README.md`](../../bindings/python/README.md).
+- The full reference of every server flag and route: [`crates/server/docs/reference.md`](../../crates/server/docs/reference.md).
+- The Node and Python packages: [Node.js reference](https://docs.magpiedb.com/libraries/node), [Python reference](https://docs.magpiedb.com/libraries/python).
 - A 10-minute demo for a call with a company: [`docs/DEMO.md`](../DEMO.md).
 - Security, and how to report a problem: [`SECURITY.md`](../../SECURITY.md).
 - Every measurement, with its limits: [`docs/FINDINGS.md`](../FINDINGS.md).

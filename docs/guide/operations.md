@@ -1,6 +1,6 @@
 # Run Magpie for a company
 
-This page is for the person who runs `magpie-server` for a team or for many customers. It shows how to turn on each part. The commands were run on 2026-12-12 with release 0.1.0 on macOS, unless the text says otherwise. Every flag, with its default: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it).
+This page is for the person who runs `magpie-server` for a team or for many customers. It shows how to turn on each part. The commands were run on 2026-12-12 with release 0.1.0 on macOS, unless the text says otherwise. Every flag, with its default: [`crates/server/docs/reference.md`, "Run it"](../../crates/server/docs/reference.md#run-it).
 
 You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)).
 
@@ -11,7 +11,7 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)).
 - **A write is searchable after the next commit.** The first write that waits starts a 0.5 s timer. The commit itself takes time too. On a busy Mac, the median wait from an OTLP reply to finding the span was 1,207 ms over 40 sends (`results/user-review/searchable-delay.json`, F90).
 - **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
 - **Health check:** `GET /healthz` answers `ok`. It needs no key.
-- **Containers:** from release 0.1.0 on, the image is `ghcr.io/magpiedb/magpie-server` (amd64 and arm64); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose file was run on 2026-12-06 and the Kubernetes file on 2026-12-07 (k3s v1.31, one node), both with the image 0.1.0: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
+- **Containers:** from release 0.1.0 on, the image is `ghcr.io/magpiedb/magpie-server` (amd64 and arm64); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose file was run on 2026-12-06 and the Kubernetes file on 2026-12-07 (k3s v1.31, one node), both with the image 0.1.0: [`crates/server/docs/reference.md`, "Docker"](../../crates/server/docs/reference.md#docker).
 
 ## API keys
 
@@ -126,7 +126,7 @@ Then open `http://127.0.0.1:4318`. The viewer asks for a key:
 - A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only.
 - A tenant's store is made at its first write, opens at its first request, and closes after `--tenant-idle-secs` (300) with no request. At most `--max-open-tenants` (100) stores are open at once ([Memory and threads](#memory-and-threads)).
 - `--auth trusted-header` is the other way: the server trusts the header `x-magpie-tenant`. Use it only behind a proxy or a Collector that checks the caller and sets the header.
-- One mask policy and one price table for all tenants. `--tenant-settings` gives a tenant its own ([`crates/server/README.md`, "Retention"](../../crates/server/README.md#retention)).
+- One mask policy and one price table for all tenants. `--tenant-settings` gives a tenant its own ([`crates/server/docs/reference.md`, "Retention"](../../crates/server/docs/reference.md#retention)).
 - Not with `--s3` ([limits.md](limits.md#server)).
 
 ## Retention
@@ -296,7 +296,7 @@ The sample run has the text in two steps (the agent and the model call), so `ema
 - A wrong policy stops the start, with the name of the rule. A write never fails because of the policy.
 - A new policy changes new writes only. For old data, use the deletes above.
 - `GET /v1/mask` gives counts only, never a value.
-- What each rule does not find, and the other limits: [`crates/server/README.md`, "Masking"](../../crates/server/README.md#masking).
+- What each rule does not find, and the other limits: [`crates/server/docs/reference.md`, "Masking"](../../crates/server/docs/reference.md#masking).
 
 ## Import
 
@@ -319,7 +319,7 @@ jq -c . trace.json > old-traces.json
 - An import is safe to run again: every span replaces the stored span with the same ids. There is no resume: a stopped import starts from the first line again.
 - The import writes in time order. So import old traces first, into an empty store, then go live.
 - `--prices` and `--mask` work as on the server: give the import the same files.
-- Memory (`--memory-mb`, default a quarter of the memory of the machine, 1024 to 2048), disk, and formats in full: [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).
+- Memory (`--memory-mb`, default a quarter of the memory of the machine, 1024 to 2048), disk, and formats in full: [`crates/server/docs/reference.md`, "Import old traces"](../../crates/server/docs/reference.md#import-old-traces).
 
 ## Backup
 
@@ -460,7 +460,7 @@ Its viewer is at `http://127.0.0.1:4318`. To run it on the machine of the writer
 - An empty `--dir` with a store in the bucket: the writer downloads the store and goes on.
 - The server checks at start that the bucket refuses a second create of one object (`If-None-Match`). Without that it does not start.
 - An error of the S3 service is shown as its kind, its HTTP status and its error code only, for example `S3 request failed (PUT seg): no permission, HTTP 403 AccessDenied`: never a URL, a key id or the body of the answer.
-- Every flag and every case of folder against bucket: [`crates/server/README.md`, "S3"](../../crates/server/README.md#s3). The design: [`docs/S3.md`](../S3.md).
+- Every flag and every case of folder against bucket: [`crates/server/docs/reference.md`, "S3"](../../crates/server/docs/reference.md#s3). The design: [`docs/S3.md`](../S3.md).
 
 ### On Amazon S3
 
@@ -534,7 +534,7 @@ A server, the Node package and the Python package refuse the store with the same
 So, today:
 
 - **From 0.1.0 to 0.2.0 there is nothing to upgrade.** Both use format 14: make a copy of the store, stop the server, change the program, start it on the same folder. The way back is the same: 0.1.0 opens a store that the new build wrote. What is different in the answers: [`CHANGELOG.md`](../../CHANGELOG.md), "If you upgrade from 0.1.0". The check: `docs/FINDINGS.md` F146.
-- Since 0.2.0: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. A server with `--upgrade auto` does it at its start and answers `503` meanwhile, with no way back. A store in a bucket: update the writer first, then the read-only servers. The steps: [`crates/server/README.md`, "Upgrade a store in place"](../../crates/server/README.md#upgrade-a-store-in-place).
+- Since 0.2.0: `magpie-server upgrade` upgrades a store in place when a later release changes the format. It keeps the old files until you finalize, so you can go back. A server with `--upgrade auto` does it at its start and answers `503` meanwhile, with no way back. A store in a bucket: update the writer first, then the read-only servers. The steps: [`crates/server/docs/reference.md`, "Upgrade a store in place"](../../crates/server/docs/reference.md#upgrade-a-store-in-place).
 - A newer store in an older build is refused too, and nothing is changed: go back to the newer build.
 - A folder with files and no `store.json` is refused. A new store needs an empty folder.
 - The design of the upgrade in place: [`docs/DESIGN-UPGRADE.md`](../DESIGN-UPGRADE.md), part B.
@@ -547,7 +547,7 @@ An error of the query API is `{"error": "message"}`. A wrong method gets `405` w
 |---|---|---|---|
 | `400` | `INVALID_ARGUMENT`, `INTERNAL` | a bad request: unknown field, wrong type, a filter deeper than 32 levels, a body that is not OTLP | fix the request; do not retry |
 | `401` | `UNAUTHENTICATED` | no API key, or a key that is not in the file | send `authorization: Bearer <key>` |
-| `403` | `PERMISSION_DENIED` | the key has no right for this route; another tenant's header; a request from a page of another site (`CROSS_SITE`); a host name that is not allowed (`HOST_NOT_ALLOWED`) | use the right key; see `--allowed-host`; your own web app on another origin: `--cors-origin` (`crates/server/README.md`, "CORS") |
+| `403` | `PERMISSION_DENIED` | the key has no right for this route; another tenant's header; a request from a page of another site (`CROSS_SITE`); a host name that is not allowed (`HOST_NOT_ALLOWED`) | use the right key; see `--allowed-host`; your own web app on another origin: `--cors-origin` (`crates/server/docs/reference.md`, "CORS") |
 | `404` | | no such trace, span or session; a tenant with no store yet | |
 | `405` | `FAILED_PRECONDITION` | a write to a read-only server (S3 reader); a wrong method on a path of the API (the `Allow` header names the right one) | write to the writer; use the method of the route |
 | `408` | | the body did not arrive within `--body-timeout` (60 s); OTLP over HTTP gets `503` with `Retry-After` instead, gRPC `DEADLINE_EXCEEDED` | |
@@ -557,7 +557,7 @@ An error of the query API is `{"error": "message"}`. A wrong method gets `405` w
 | `500` | | a bug | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
 | `503` | `UNAVAILABLE` | the store cannot write now (disk full, a tenant limit, the thread limit: `THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1` | retry later (OTLP SDKs do) |
 
-Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it) and "Limits". In the library (Rust, Node, Python) an error is an exception with the full message.
+Each limit is a flag: [`crates/server/docs/reference.md`, "Run it"](../../crates/server/docs/reference.md#run-it) and "Limits". In the library (Rust, Node, Python) an error is an exception with the full message.
 
 ## Memory and threads
 
@@ -578,4 +578,4 @@ Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/
 - Merges in the background use memory that these limits do not cover.
 - **The trace ids of a busy store.** A store that gets many new traces keeps a small filter of its trace ids in memory, 2 bytes per trace: 20 MB for 10 million traces, and at most 512 MB (1 GB for the short time of its build). It is counted per open store: with many large tenants, count it for each one. Not measured in a server.
 - The memory of the requests in flight has its own budget: `--ingest-memory-mb` (512) for the decodes of writes. The bodies (at most 16 at once, each at most `--max-body-bytes`) and the mapped spans are not in it: 16 full SDK batches of 50 KB model calls at once take about 1.3 GB, and 16 bodies of 64 MiB about 2.7 GB (F99). On a small machine (or a container with 1 GB of memory), lower the SDK's batch (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, for example 128) together with `--max-body-bytes` and `--max-mapped-bytes`: a `--max-body-bytes` below the SDK's full batch refuses that batch with `413`, and the SDK does not send it again. Queries have no memory budget yet ([limits.md](limits.md#server)).
-- Memory of an import: `--memory-mb`, with measured peaks in [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).
+- Memory of an import: `--memory-mb`, with measured peaks in [`crates/server/docs/reference.md`, "Import old traces"](../../crates/server/docs/reference.md#import-old-traces).

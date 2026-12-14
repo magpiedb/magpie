@@ -75,7 +75,7 @@ opentelemetry-instrument python app.py
 magpie-server doctor
 ```
 
-It checks the running server in five steps, and a step that fails says how to fix it. It sends one test span and prints the command that deletes it. In the folder of your app, `magpie-server setup` prints the setup of its agent framework and changes no file. Both: the server README, ["Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
+It checks the running server in five steps, and a step that fails says how to fix it. It sends one test span and prints the command that deletes it. In the folder of your app, `magpie-server setup` prints the setup of its agent framework and changes no file. Both: the server README, ["Check and set up from the terminal"](../../crates/server/docs/reference.md#check-and-set-up-from-the-terminal).
 
 ## The library in your app
 
@@ -108,7 +108,7 @@ with Store.open("traces") as store:
         print(run["traceId"], run["spanCount"], "steps,", run["errorCount"], "failed")
 ```
 
-`python app.py` prints `run-1 2 steps, 1 failed`. The API: [`bindings/python/README.md`](../../bindings/python/README.md).
+`python app.py` prints `run-1 2 steps, 1 failed`. The API: [Python reference](https://docs.magpiedb.com/libraries/python).
 
 ### Node.js
 
@@ -136,7 +136,7 @@ for (const run of found.traces) {
 await store.close()
 ```
 
-`node app.mjs` prints the same line. The API: [`bindings/node/README.md`](../../bindings/node/README.md).
+`node app.mjs` prints the same line. The API: [Node.js reference](https://docs.magpiedb.com/libraries/node).
 
 ### Rust
 

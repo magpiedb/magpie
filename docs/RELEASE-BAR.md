@@ -48,7 +48,7 @@ Not tested: x64 machines, Windows (there is no file for it).
 | "A tool failed and model X answered in a later step" | `steps` (ANU-109) | was **not true for 0.1.0** (it has no order between steps): the line is corrected |
 | Masked before it is stored, no file holds the original | `crates/core/tests/mask.rs` `nothing_private_reaches_the_store` | true, off by default |
 | Limits: one writer; no replication | `crates/core/tests/second_writer.rs` | true |
-| Limits: sums with a text filter visit every span | `crates/server/README.md` "Query API" | true |
+| Limits: sums with a text filter visit every span | `crates/server/docs/reference.md` "Query API" | true |
 | Limits: S3 on MinIO, once on Amazon S3 | F60, F94, F95 | true; nothing newer ran on Amazon S3 |
 
 | claim of the package READMEs | source | state |

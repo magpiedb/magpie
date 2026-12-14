@@ -12,7 +12,7 @@
   },
   "externalDocs": {
     "description": "The server's README: every route, flag and limit.",
-    "url": "https://github.com/magpiedb/magpie/blob/main/crates/server/README.md"
+    "url": "https://docs.magpiedb.com/reference/http-api"
   },
   "servers": [
     {

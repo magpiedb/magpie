@@ -3747,7 +3747,7 @@ fn main() {
             for (name, _, _) in &tests {
                 println!("test {name} ... SKIPPED");
             }
-            println!("\ntest result: SKIPPED. 0 passed; 0 failed; {} skipped: no MinIO binary. Set MINIO_BIN=<path> (how to get it: crates/server/README.md, \"S3\").\n", tests.len());
+            println!("\ntest result: SKIPPED. 0 passed; 0 failed; {} skipped: no MinIO binary. Set MINIO_BIN=<path> (how to get it: crates/server/docs/reference.md, \"S3\").\n", tests.len());
             std::process::exit(i32::from(std::env::var("S3_TESTS").is_ok_and(|v| v == "require")));
         };
         SCALE.store(std::env::var("S3_TEST_TIME_SCALE").ok().and_then(|v| v.parse().ok()).filter(|n| *n >= 1).unwrap_or(1), Relaxed);

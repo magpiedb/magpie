@@ -355,7 +355,7 @@ impl Out {
     }
 }
 
-/// Every metric, as text. The names and their meaning: `crates/server/README.md`, "Metrics".
+/// Every metric, as text. The names and their meaning: `crates/server/docs/reference.md`, "Metrics".
 pub(crate) async fn render(srv: &Server) -> String {
     let s = srv.clone();
     let facts = tokio::time::timeout(STORE_WAIT, tokio::task::spawn_blocking(move || Facts::read(&s))).await.ok().and_then(|r| r.ok());

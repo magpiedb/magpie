@@ -3,7 +3,7 @@
 //! traces to Magpie: the install line, the environment variables and the code. It never writes a file and never
 //! connects to anything.
 //!
-//! Every setup is copied from the docs, with what the docs say about its test: `crates/server/README.md`, "From an
+//! Every setup is copied from the docs, with what the docs say about its test: `crates/server/docs/reference.md`, "From an
 //! agent framework", `docs/guide/opentelemetry.md`, "Point your app at Magpie", and for an app that calls the OpenAI
 //! or Anthropic SDK itself `docs-site/agent-setup.mdx` (ANU-96; run by `crates/server/e2e/sdk/run.mjs`).
 //! `every_setup_is_in_the_docs` checks that each is still there word for word: change a setup in the docs first
@@ -18,7 +18,7 @@ use crate::doctor::DEFAULT_URL;
 
 // Where the user reads the same setup. A user of `magpie-server setup` has the program, not this repo: pages of the docs
 // site, not files. The test below reads the file of the repo behind each one.
-const README: &str = "https://docs.magpiedb.com/guides/opentelemetry#set-up-your-framework"; // crates/server/README.md, "From an agent framework"
+const README: &str = "https://docs.magpiedb.com/guides/opentelemetry#set-up-your-framework"; // crates/server/docs/reference.md, "From an agent framework"
 const GUIDE: &str = "https://docs.magpiedb.com/guides/opentelemetry"; // docs/guide/opentelemetry.md, "Point your app at Magpie"
 const AGENT_SETUP: &str = "https://docs.magpiedb.com/guides/openai-anthropic"; // docs-site/agent-setup.mdx, "Step 8: Add the setup"
 
@@ -670,7 +670,7 @@ mod tests {
     /// about its test and the link. A setup that is changed in the docs (after a run) must be changed here too.
     #[test]
     fn every_setup_is_in_the_docs() {
-        let readme = include_str!("../README.md");
+        let readme = include_str!("../docs/reference.md");
         let guide = include_str!("../../../docs/guide/opentelemetry.md");
         // The page of the docs site has its code blocks in lists and tabs too: compared with no indent.
         let flat = |t: &str| t.lines().map(str::trim_start).collect::<Vec<_>>().join("\n");

@@ -1,9 +1,9 @@
 # crates/server: `magpie-server`
 
-Read the root `AGENTS.md` first. The API, MCP and the GenAI mapping: `crates/server/README.md`. Commands: `docs/agents/commands.md` in the repo root.
+Read the root `AGENTS.md` first. The API, MCP and the GenAI mapping: `crates/server/docs/reference.md`. Commands: `docs/agents/commands.md` in the repo root.
 
 ```
-crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
+crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md: the short page for users. docs/reference.md: the API, the flags and the GenAI mapping in full
 ```
 
 ## Tenants, auth, TLS

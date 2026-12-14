@@ -89,6 +89,8 @@ In Rust, `..Default::default()` gives `limit: 50` in `SearchQuery`, `TraceQuery`
 | `count(filter)` | `&Filter` | `Result<u64>` | The number of matching spans. |
 | `find_traces(q)` | `&TraceQuery` | `Result<TraceList>` | Matching traces, with their summaries. |
 | `find_trace_ids(q)` | `&TraceQuery` | `Result<TraceIdList>` | The same page as `find_traces`, with the same count and cursor, but only the trace ids. |
+| `diff_traces(q)` | `&DiffQuery` | `Result<TraceDiff>` | Two runs lined up step by step, with the first difference. See [compare two runs](/queries/diff). |
+| `why_traces(q)` | `&WhyQuery` | `Result<WhyAnswer>` | What the failed runs have in common and the good runs do not. See [why runs fail](/queries/why). |
 | `aggregate(filter, group_by, metrics)` | `&Filter`, `GroupBy`, `&[Metric]` | `Result<Vec<GroupRow>>` | Count and exact integer sums per group. |
 | `aggregate_query(q)` | `&AggregateQuery` | `Result<Vec<GroupRow>>` | The same, with `then_by`, percentiles, sort and limit. |
 | `find_sessions(q)` | `&SessionQuery` | `Result<SessionList>` | One page of sessions, newest first by default. |

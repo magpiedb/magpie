@@ -52,7 +52,7 @@ Leave the server open, and ask in a second terminal. To load the sample again, s
 | `POST /v1/scores`, `GET /v1/traces/:id/scores`, `POST /v1/scores/aggregate` | | scores |
 | `POST /v1/export`, `POST /v1/export/scores` | `{filter}`, `{from, to}` | JSON Lines |
 
-The full reference of every route and field: [`crates/server/README.md`, "Query API"](../../crates/server/README.md#query-api).
+The full reference of every route and field: [`crates/server/docs/reference.md`, "Query API"](../../crates/server/docs/reference.md#query-api).
 
 ## Find text
 
@@ -728,7 +728,7 @@ curl localhost:4318/v1/scores/aggregate -d '{
 }
 ```
 
-To compare two experiments, run the same query twice with a `traces` filter, for example `"traces": {"root": {"attributes": {"experiment": "A"}}}` and then `"B"`. All fields: [`crates/server/README.md`, "Query API"](../../crates/server/README.md#query-api) (the item "Scores for evals").
+To compare two experiments, run the same query twice with a `traces` filter, for example `"traces": {"root": {"attributes": {"experiment": "A"}}}` and then `"B"`. All fields: [`crates/server/docs/reference.md`, "Query API"](../../crates/server/docs/reference.md#query-api) (the item "Scores for evals").
 
 ## Read one trace
 
@@ -854,4 +854,4 @@ The Node and Python packages take the same JSON as the server.
 | `POST /v1/scores/aggregate` | `store.aggregateScores(q)` | `store.aggregate_scores(q)` |
 | `POST /v1/export` | `store.export({filter})` | `store.export({"filter": ...})` |
 
-In Python, `true` is `True` and `null` is `None`. In Rust, the same queries are typed structs (`Filter`, `TraceQuery`, `AggregateQuery`, ...) with the same field names in snake_case; their JSON shape is the one above. The full API of each package: [`bindings/node/README.md`](../../bindings/node/README.md), [`bindings/python/README.md`](../../bindings/python/README.md).
+In Python, `true` is `True` and `null` is `None`. In Rust, the same queries are typed structs (`Filter`, `TraceQuery`, `AggregateQuery`, ...) with the same field names in snake_case; their JSON shape is the one above. The full API of each package: [Node.js](https://docs.magpiedb.com/libraries/node), [Python](https://docs.magpiedb.com/libraries/python).

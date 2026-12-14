@@ -17,9 +17,9 @@ This archive holds `magpie-server` (the program), `LICENSE` (Apache-2.0) and thi
 
 ## Next
 
-- Send a trace and ask questions: <https://github.com/magpiedb/magpie/blob/v@VERSION@/docs/guide/quick-start.md>
-- Before other machines can reach it (API keys, TLS): <https://github.com/magpiedb/magpie/blob/v@VERSION@/docs/guide/operations.md>
-- Every flag and route: <https://github.com/magpiedb/magpie/blob/v@VERSION@/crates/server/README.md>
+- Send a trace and ask questions: <https://docs.magpiedb.com/quickstart>
+- Before other machines can reach it (API keys, TLS): <https://docs.magpiedb.com/operations/keys-tls>
+- Every flag and route: <https://docs.magpiedb.com/reference/server>
 
 ## Notes
 

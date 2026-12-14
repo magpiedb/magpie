@@ -42,7 +42,7 @@ A command on a page is what a person types at their own terminal, not what a tes
 
 ## Facts
 
-- Every command, flag, route, field and number must come from the repo (`docs/guide/`, `crates/server/README.md`, the package READMEs) or from the current page. Never invent one. Shorter text keeps the same facts: a warning a normal user needs stays on the page.
+- Every command, flag, route, field and number must come from the repo (`docs/guide/`, `crates/server/docs/reference.md`, the package READMEs) or from the current page. Never invent one. Shorter text keeps the same facts: a warning a normal user needs stays on the page.
 - Use the published release, 0.2.0: the main install is `cargo add magpiedb`, `npm install magpiedb`, `pip install magpiedb`, the install script of the server (`scripts/install.sh`) or the image `ghcr.io/magpiedb/magpie-server:0.2.0`; building from source is the second option. No "not published yet" notes.
 
 ## Components

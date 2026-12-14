@@ -1,18 +1,20 @@
 # magpiedb
 
-The engine of Magpie: an embedded store for AI-agent traces. One engine does three jobs:
+**A trace store for AI agents, inside your Rust app.** Search every prompt and reply, find whole agent runs, and add up tokens and cost. Like SQLite, it needs no server: your data is one folder.
 
-1. Full-text search over the input and output of spans (prompts and replies).
-2. Whole-trace queries: "runs where a tool failed AND the agent was asked about refunds".
-3. Sums: tokens, cost and counts per model, user or day.
+[Docs](https://docs.magpiedb.com/library-quickstart) · [Guide for Rust](https://docs.magpiedb.com/libraries/rust) · [docs.rs](https://docs.rs/magpiedb) · [GitHub](https://github.com/magpiedb/magpie) · [Changelog](https://github.com/magpiedb/magpie/blob/main/CHANGELOG.md)
 
-It runs inside your process, like SQLite. It needs Rust 1.89 or newer. A store keeps its index files and write log in one folder. One process writes a store; other processes can open it read-only.
+## Install
 
-The same engine is in the Node package (`npm install magpiedb`), the Python package (`pip install magpiedb`) and in `magpie-server`, which takes OpenTelemetry traces over OTLP and serves a JSON query API: <https://github.com/magpiedb/magpie>.
+```sh
+cargo add magpiedb
+```
 
-## Example
+Rust 1.89 or newer. The first build compiles the engine, which takes some minutes.
 
-In an empty folder, run `cargo init --bin`, then `cargo add magpiedb`. Save this as `src/main.rs`:
+## Quick start
+
+Save this as `src/main.rs`. It stores a tool call that failed, then finds it by its text and by its error.
 
 ```rust
 use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
@@ -46,39 +48,34 @@ fn main() -> Result<(), magpiedb::Error> {
 }
 ```
 
+```sh
+cargo run --release
+```
+
 ```text
 1 span with the phrase
 failed tool call in trace-1
 ```
 
-Use `cargo run --release`: the default debug build is not optimized. The first build compiles the engine, which takes some minutes.
+## What it does
 
-## Load a lot
+| You want to | Read |
+|---|---|
+| Write steps, and update them when they end | [Write spans](https://docs.magpiedb.com/libraries/write-spans) |
+| Load a lot of data fast | [Load a lot of spans](https://docs.magpiedb.com/libraries/write-spans#load-a-lot-of-spans) |
+| Search text, find runs, add up tokens and cost | [Query from your app](https://docs.magpiedb.com/libraries/query) |
+| See why runs fail, or compare two runs | [Why](https://docs.magpiedb.com/queries/why), [Diff](https://docs.magpiedb.com/queries/diff) |
+| Keep conversations and scores | [Sessions and scores](https://docs.magpiedb.com/libraries/sessions-scores) |
+| Delete the data of a user, or old data | [Delete and maintain](https://docs.magpiedb.com/libraries/delete-maintenance) |
 
-```rust
-use magpiedb::{Durability, Options, Span, Store};
+## Good to know
 
-fn load(batches: impl Iterator<Item = Vec<Span>>) -> Result<(), magpiedb::Error> {
-    // With a write log (Durability::Disk, the default) the load is as safe as every write.
-    let store = Store::open("traces", Options { durability: Durability::None, ..Default::default() })?;
-    for batch in batches {
-        store.write(batch)?;             // some thousand spans at a time
-    }
-    store.commit()?;                     // once, at the end: each commit in between costs time
-    store.close()
-}
-```
+- **One writer.** One process writes to a store folder. Others can open it read-only.
+- **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s.
+- **Other languages.** The same engine is on [npm](https://www.npmjs.com/package/magpiedb) and [PyPI](https://pypi.org/project/magpiedb/).
+- **Many apps or machines?** Send OpenTelemetry traces to [`magpie-server`](https://docs.magpiedb.com/quickstart). It uses the same engine.
 
-A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side, until the first pause of the writes. There is nothing to set. Good to know:
-
-- **Memory.** A load uses a quarter of the memory of the machine (or of its container), at most 2 GiB. `Options::load_memory_bytes` sets another limit; `Some(0)` turns the threads off. With fewer than 4 CPUs, less than about 1.2 GB, or `pieces`, the store loads on one thread, as before.
-- **Commits.** The store commits by itself after 10 seconds, or after 700 MB of text at the latest (with a limit of 2 GiB; 1 GB at most). So while the load runs, a query finds a span after 10 seconds at the latest, not after `commit_interval`. With no timer (`commit_interval: None`) only the text limit and your own `commit` count.
-- **A crash.** With a write log, every write that returned is there after the next open, which applies up to 10 seconds of the load again (5 to 10 s on a machine with 16 CPUs, F155). With `Durability::None`, the writes after the last commit are gone: load them again.
-- **After the load** the store joins its files in the background. That starts 1 second after the load: a `close` before it waits for nothing, a later one waits for the joins that run. What is left goes on when a program opens the store to write, `magpie-server` too. A store that is loaded, closed and then only read keeps its many files, and short questions take longer there (F155).
-
-## Status
-
-The file format of a store has a compatibility number; a build refuses a store of another number before it changes a byte. Limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits). Measurements: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md).
+All limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits). How fast it is, and how we measured: [benchmarks](https://docs.magpiedb.com/benchmarks).
 
 ## License
 

@@ -1,7 +1,7 @@
 //! Run diff (ANU-110, D482 to D488): two traces lined up step by step, what differs at each pair, and the
 //! first step where they differ. "It worked yesterday, it fails today, why?" in one call.
 //!
-//! The rules (the docs page `docs-site/queries/diff.mdx` and `crates/server/README.md` say the same):
+//! The rules (the docs page `docs-site/queries/diff.mdx` and `crates/server/docs/reference.md` say the same):
 //! - A run is its spans as steps in tree order: a parent before its children, siblings by start, then by end, kind,
 //!   name and tool, and by span id last. A span whose parent is not in the run is a top step. A span id written twice (copies, D140) is one step: the copy
 //!   that `get_span` gives (the latest start; of copies with one start, the least by the copy order).

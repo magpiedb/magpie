@@ -1,6 +1,6 @@
 # integrations/grafana-datasource: the Grafana data source
 
-Read the root `AGENTS.md` first. The user facts: `README.md` here and `docs-site/guides/grafana.mdx` (change both together). The Magpie API it calls: `crates/server/README.md`, "Query API".
+Read the root `AGENTS.md` first. The user facts: `README.md` here and `docs-site/guides/grafana.mdx` (change both together). The Magpie API it calls: `crates/server/docs/reference.md`, "Query API".
 
 ```
 src/            frontend (React, stock @grafana/ui): editors, datasource.ts, plugin.json, dashboards/magpie-{overview,cost,oncall}.json
