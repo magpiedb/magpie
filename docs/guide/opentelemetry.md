@@ -32,7 +32,17 @@ opentelemetry-instrument python app.py
 
 The Anthropic SDK, and both SDKs in Node.js: [docs.magpiedb.com/guides/openai-anthropic](https://docs.magpiedb.com/guides/openai-anthropic).
 
-If no span arrives, look at the port and the protocol: `http/protobuf` (or `http/json`, which the Python SDK does not have) goes to port 4318, and `grpc` goes to port 4317. `grpc` works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of the server README makes an HTTP exporter that reads the address from these variables: use port 4318. The LangChain, LlamaIndex, OpenAI Agents and Mastra setups have the HTTP address in their code.
+If no span arrives, look at the port and the protocol:
+
+| protocol | port |
+|---|---|
+| `http/protobuf`, or `http/json` (the Python SDK does not have it) | 4318 |
+| `grpc` | 4317 |
+
+- **`grpc` works only when the SDK makes its exporter from these variables:** for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`.
+- **An exporter made in the code** speaks the protocol of its package, whatever these variables say.
+- **The Vercel AI SDK setup** of the [server reference](../../crates/server/docs/reference.md#from-an-agent-framework) makes an HTTP exporter that reads the address from these variables: use port 4318.
+- **The LangChain, LlamaIndex, OpenAI Agents and Mastra setups** have the HTTP address in their code.
 
 With API keys and TLS on the server ([operations.md](operations.md)), add the key and the CA that signed the server's certificate (`%20` is a space):
 
@@ -85,14 +95,28 @@ opentelemetry-instrument python agent.py
 
 ## From an agent framework
 
-The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, LlamaIndex, Mastra, and Claude Code with the Claude Agent SDK are in [`crates/server/docs/reference.md`, "From an agent framework"](../../crates/server/docs/reference.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK, LangChain and LangGraph, LlamaIndex and Mastra setups were run against Magpie with mock models. On 2026-12-07 the OpenAI Agents SDK (against a local mock of the OpenAI API) and the Claude Agent SDK were run too. The README also shows how each framework gives a trace its `userId` and `sessionId`: LangChain's `metadata` does not.
+The setups are in [`crates/server/docs/reference.md`, "From an agent framework"](../../crates/server/docs/reference.md#from-an-agent-framework). They come from each project's docs. The same section shows how each framework gives a trace its `userId` and `sessionId`: LangChain's `metadata` does not.
 
-- **LangChain and LangGraph**: before a short script ends, call `wait_for_all_tracers()` (from `langchain_core.tracers.langchain`) and then `provider.force_flush()`. LangSmith makes the spans in a thread of its own after the run. Without the wait, `force_flush()` and then `shutdown()` stored no span in 3 of 3 runs.
+| setup | run against Magpie |
+|---|---|
+| Vercel AI SDK, LangChain and LangGraph, LlamaIndex, Mastra | yes, with mock models |
+| OpenAI Agents SDK | yes, on 2026-12-07, with a local mock of the OpenAI API |
+| Claude Code with the Claude Agent SDK | yes (the Claude Agent SDK), on 2026-12-07 |
+
+What to know of each one:
+
+- **LangChain and LangGraph**: before a short script ends, call `wait_for_all_tracers()` (from `langchain_core.tracers.langchain`) and then `provider.force_flush()`.
+  - LangSmith makes the spans in a thread of its own after the run. Without the wait, `force_flush()` and then `shutdown()` stored no span in 3 of 3 runs.
 - **LlamaIndex**: two ways are tested. The OpenInference instrumentation (`openinference-instrumentation-llama-index`) gives the text, the kind of each span, the model and the tokens. LlamaIndex's own `llama-index-observability-otel` gives the text only.
-- **Mastra** sends spans in batches. Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived. Set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`. The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.
-- **Claude Code and the Claude Agent SDK**: set `OTEL_LOG_USER_PROMPTS=1`. Without it, Claude Code sends the prompt as `<REDACTED>`, and a search does not find it. The `userId` of these spans is an id of the Claude Code install: for your own user id, set `OTEL_RESOURCE_ATTRIBUTES=enduser.id=alice` and find the runs with `{"root": {"attributes": {"enduser.id": "alice"}}}`.
+- **Mastra** sends spans in batches. Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived.
+  - For the ids, set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`.
+  - The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.
+- **Claude Code and the Claude Agent SDK**: set `OTEL_LOG_USER_PROMPTS=1`. Without it, Claude Code sends the prompt as `<REDACTED>`, and a search does not find it.
+  - The `userId` of these spans is an id of the Claude Code install. For your own user id, set `OTEL_RESOURCE_ATTRIBUTES=enduser.id=alice` and find the runs with `{"root": {"attributes": {"enduser.id": "alice"}}}`.
 
-`magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`, and prints the setup of its framework from that list (or the variables above), with whether it was tested. It changes no file. Then `magpie-server doctor` checks the server: [`crates/server/docs/reference.md`, "Check and set up from the terminal"](../../crates/server/docs/reference.md#check-and-set-up-from-the-terminal).
+`magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`. It prints the setup of its framework (or the variables above), and says whether that setup was tested. It changes no file.
+
+Then `magpie-server doctor` checks the server: [`crates/server/docs/reference.md`, "Check and set up from the terminal"](../../crates/server/docs/reference.md#check-and-set-up-from-the-terminal).
 
 ## From an OpenTelemetry Collector
 
@@ -114,7 +138,10 @@ service:
       exporters: [otlp_http/magpie]       # add it to the list of your other exporters
 ```
 
-For gRPC, use the exporter `otlp_grpc` with `endpoint: magpie-host:4317`. To a server with no TLS, add `tls: { insecure: true }`: else the Collector tries TLS, logs `tls: first record does not look like a TLS handshake`, and drops the spans. An `http://` in the endpoint does not turn TLS off. The old names `otlphttp` and `otlp` work too, with a warning that they are deprecated.
+For gRPC, use the exporter `otlp_grpc` with `endpoint: magpie-host:4317`.
+
+- **To a server with no TLS**, add `tls: { insecure: true }`. Else the Collector tries TLS, logs `tls: first record does not look like a TLS handshake`, and drops the spans. An `http://` in the endpoint does not turn TLS off.
+- The old names `otlphttp` and `otlp` work too, with a warning that they are deprecated.
 
 ## What Magpie keeps
 
@@ -129,7 +156,7 @@ Each OpenTelemetry span becomes one Magpie span. Magpie reads the [GenAI semanti
 | `model` | `gen_ai.response.model`, else `gen_ai.request.model` |
 | `inputTokens`, `outputTokens` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, on model calls and embeddings only |
 | `input`, `output` | `gen_ai.input.messages` (with `gen_ai.system_instructions`) and `gen_ai.output.messages`; else tool arguments and results, `gen_ai.prompt`, `gen_ai.completion`, OpenInference `input.value` and `output.value`, the names where some agent frameworks keep their text (Claude Code, Pydantic AI, LlamaIndex's own package; since mapping 3), and span events |
-| `userId`, `sessionId` | `user.id`, `session.id` (also `gen_ai.conversation.id`), on the span or on the resource. The README shows how each framework sets them ("From an agent framework"). |
+| `userId`, `sessionId` | `user.id`, `session.id` (also `gen_ai.conversation.id`), on the span or on the resource. How each framework sets them: ["From an agent framework"](../../crates/server/docs/reference.md#from-an-agent-framework). |
 | `service`, `environment` | resource `service.name`, `deployment.environment.name` |
 | `status`, `error` | status ERROR with its message; else the first exception event |
 | `attributes` | every other span attribute; the other resource attributes under `resource` |
@@ -161,9 +188,14 @@ Some rules to know:
 | `429` (gRPC `UNAVAILABLE`) | too many writes at once | yes |
 | `503` (gRPC `UNAVAILABLE`) | the store cannot write now (for example, the disk is full) | yes |
 
-**Metrics and ordinary logs** (`POST /v1/metrics`, `POST /v1/logs` and their gRPC services) get `200` (gRPC `OK`) with `partialSuccess`: every data point or ordinary log record is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` and `OTEL_LOGS_EXPORTER=none` in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`). Keys, tenants, the body limit and `429` hold as for traces.
+**Metrics and ordinary logs** (`POST /v1/metrics`, `POST /v1/logs` and their gRPC services) are not stored. The answer is `200` (gRPC `OK`) with `partialSuccess`: every data point or ordinary log record is counted as rejected, and the message says `Magpie stores traces only`.
 
-The largest request is 64 MiB by default (`--max-body-bytes 67108864`, the default that the OTLP spec recommends). That takes an SDK's full batch with the default settings: 512 spans of 50 KB each, about 26 MB, over HTTP and gRPC (`crates/server/tests/sdk_batch.rs`). For larger batches, raise `--max-body-bytes`, or send fewer spans per export (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`). A `413` is not sent again: the batch is lost.
+- The SDK does not send them again. Keys, tenants, the body limit and `429` hold as for traces.
+- To stop them, set `OTEL_METRICS_EXPORTER=none` and `OTEL_LOGS_EXPORTER=none` in the app. OpenLIT sends metrics by default: `disable_metrics=True`, `disable_events=True`.
+
+**The largest request** is 64 MiB by default (`--max-body-bytes 67108864`, the default that the OTLP spec recommends). That takes an SDK's full batch with the default settings: 512 spans of 50 KB each, about 26 MB, over HTTP and gRPC (`crates/server/tests/sdk_batch.rs`).
+
+A `413` is not sent again: the batch is lost. For larger batches, raise `--max-body-bytes`, or send fewer spans per export (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`).
 
 All errors and their limits: [operations.md, "What an error means"](operations.md#what-an-error-means).
 
