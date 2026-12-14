@@ -497,7 +497,7 @@ thread_local! {
 
 /// Files whose last block a thread keeps (`LAST`): a merge of 32 segments reads 64 files. At most 1 MiB per thread
 /// with blocks of 16 KiB.
-const LAST_FILES: usize = 64;
+pub(crate) const LAST_FILES: usize = 64;
 
 /// A merge of Tantivy 0.27 runs on the threads of its merge pool, named `merge_thread_<n>`
 /// (`indexer/segment_updater.rs`): the merges of the merge rule, the purge, and a merge of a tool. A merge reads every

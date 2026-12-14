@@ -51,6 +51,13 @@ const DEAD_RATIO: f32 = 0.3;
 const RETIRE_WITHIN_MS: i64 = 7 * 86_400_000;
 /// Neighbours per merge (Tantivy's default `min_num_segments`).
 const MERGE_FACTOR: usize = 8;
+/// The neighbours of one merge of the rule, at least and at most.
+const RULE: (usize, usize) = (MERGE_FACTOR, MERGE_FACTOR);
+/// Those of a merge after a load (`CappedMerges::join`). Nothing joins later what it leaves: with 8 at most, a load of
+/// 28 groups stayed 3 segments and 4 small ones. Each document is written again once, as with 8. Not more than 32: a
+/// merge thread keeps one unpacked block for each of 64 files, two for a segment. With more, every read unpacked its
+/// block again, and the merges of `heavy` with pieces did 2.3 times the work.
+const AFTER_LOAD: (usize, usize) = (2, crate::packed::LAST_FILES / 2);
 /// A size level spans `MERGE_FACTOR ^ LEVEL_SPAN` = 4.8 times in documents (Lucene's `LEVEL_LOG_SPAN`). Tantivy's
 /// levels span 1.7 times: too narrow to hold the two segment sizes of one commit.
 const LEVEL_SPAN: f64 = 0.75;
@@ -298,17 +305,21 @@ impl CappedMerges {
         self.candidates(&segments, true).into_iter().map(|c| c.0).collect()
     }
 
-    /// The merges of `join` among these segments.
+    /// The merges of `join` among these segments: those that pay, and where none does, those of the rule.
     fn join_among(&self, order: &[Seg], cap: usize, count_dead: bool) -> Vec<Range<usize>> {
-        let rule = merges(order, cap, count_dead, MERGE_FACTOR, true);
         let summaries = !matches!(self.cap, Cap::Docs(_));
-        let worth = |r: &Range<usize>| {
+        let pays = |r: &Range<usize>| {
             let docs = || order[r.clone()].iter().map(|s| s.docs);
             let all: usize = docs().sum();
-            rule.contains(r) || (all >= JOIN_FROM && all >= 2 * docs().max().unwrap_or(0))
+            (r.len() >= MERGE_FACTOR || all >= JOIN_FROM) && all >= 2 * docs().max().unwrap_or(0)
         };
         // Summaries: segments of any size, because the old versions lie in all of them.
-        merges(order, if summaries { cap.min(JOIN_DOCS) } else { cap }, count_dead, 2, !summaries).into_iter().filter(worth).collect()
+        let mut out = merges(order, if summaries { cap.min(JOIN_DOCS) } else { cap }, count_dead, AFTER_LOAD, !summaries);
+        out.retain(pays);
+        let rule = merges(order, cap, count_dead, RULE, true).into_iter();
+        out.extend(rule.filter(|r| !out.iter().any(|o| o.start < r.end && r.start < o.end)).collect::<Vec<_>>());
+        out.sort_by_key(|r| r.start);
+        out
     }
 
     /// The cap in documents, and whether deleted documents count for "finished" (`Seg::open`).
@@ -365,7 +376,7 @@ impl CappedMerges {
             (s.max_doc, s.dead) = (s.docs, false); // as it is after the purge
         }
         loop {
-            let mut next = merges(&order, cap, count_dead, MERGE_FACTOR, true);
+            let mut next = merges(&order, cap, count_dead, RULE, true);
             if next.is_empty() {
                 break;
             }
@@ -390,9 +401,10 @@ impl CappedMerges {
     }
 }
 
-/// The merges of the rule for segments in time order (`CappedMerges::order`): each is a stretch of `order`. `least`:
-/// the neighbours that a merge needs, when the cap does not stop it. `levels`: only neighbours of about one size.
-fn merges(order: &[Seg], cap: usize, count_dead: bool, least: usize, levels: bool) -> Vec<Range<usize>> {
+/// The merges of the rule for segments in time order (`CappedMerges::order`): each is a stretch of `order`. `parts`:
+/// the neighbours that a merge needs (when the cap does not stop it), and the most that it takes. `levels`: only
+/// neighbours of about one size.
+fn merges(order: &[Seg], cap: usize, count_dead: bool, parts: (usize, usize), levels: bool) -> Vec<Range<usize>> {
     let mut out = vec![];
     let mut start = 0; // the run of open segments is `order[start..i]`
     for (i, s) in order.iter().enumerate() {
@@ -406,10 +418,10 @@ fn merges(order: &[Seg], cap: usize, count_dead: bool, least: usize, levels: boo
             }
         }
         // A finished segment, or one in a running merge, ends the run: only neighbours merge.
-        merge_run(order, start..i, cap, least, levels, &mut out);
+        merge_run(order, start..i, cap, parts, levels, &mut out);
         start = i + 1;
     }
-    merge_run(order, start..order.len(), cap, least, levels, &mut out);
+    merge_run(order, start..order.len(), cap, parts, levels, &mut out);
     out
 }
 
@@ -449,14 +461,14 @@ fn old_versions(order: &[Seg], cap: usize, found: &[Range<usize>]) -> Vec<Range<
 /// The merges inside one run of neighbours (oldest first), all at most half the cap. Lucene's rule: take the size
 /// level of the biggest segment from `start` on, and the last segment of that level; smaller segments between two
 /// of the level go with them, because they are their neighbours. In that stretch each merge takes the next
-/// `MERGE_FACTOR` neighbours, or fewer when the cap is reached. What is left at the end waits for the next segments.
+/// `max` neighbours (the rule: `MERGE_FACTOR`), or fewer when the cap is reached. What is left at the end waits for the next segments.
 ///
 /// 8 neighbours of a bulk load are just over half the cap, so the finished segments are half full. Waiting until
 /// neighbours fill a part was tried: it leaves up to 15 small segments at the newest end, where most queries
 /// look, and was slower at 10 M spans and no faster at 100 M (F29).
 // ponytail: a few small segments with an old time, between two finished ones (a late import of old spans), wait for
 // neighbours that may never come. Give such a run its own rule if `Store::segments` shows them pile up.
-fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, least: usize, same_level: bool, out: &mut Vec<Range<usize>>) {
+fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, (least, max): (usize, usize), same_level: bool, out: &mut Vec<Range<usize>>) {
     let run = &order[at.clone()];
     if let [one] = run {
         if one.dead {
@@ -472,7 +484,7 @@ fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, least: usize, same_lev
         let mut i = start;
         while i <= upto {
             let rest = &run[i..=upto];
-            let most = rest.len().min(MERGE_FACTOR);
+            let most = rest.len().min(max);
             let (mut n, mut sum) = (0, 0);
             while n < most && sum + rest[n].docs <= cap {
                 sum += rest[n].docs;
@@ -508,7 +520,7 @@ impl CappedMerges {
         let held: Vec<SegmentMeta> = committed.iter().filter(|s| !listed.contains(&s.id())).cloned().collect();
         let order = self.order(segments, &held);
         let mut found = match join {
-            false => merges(&order, cap, count_dead, MERGE_FACTOR, true),
+            false => merges(&order, cap, count_dead, RULE, true),
             true => self.join_among(&order, cap, count_dead),
         };
         if !count_dead {
@@ -1356,8 +1368,20 @@ mod tests {
             rule.join().iter().map(|ids| docs_of(&m, &MergeCandidate(ids.clone()))).collect()
         };
         let spans = Cap::Docs(1_000_000);
-        // 22 groups: two merges of the rule, and the 6 that it would leave.
-        assert_eq!(join(spans, &[37_000; 22]), [vec![37_000; 8], vec![37_000; 8], vec![37_000; 6]]);
+        // 22 groups: one merge, also where the rule would make two of 8 and leave 6. Nothing joins them after this.
+        assert_eq!(join(spans, &[37_000; 22]), [vec![37_000; 22]]);
+        // Few documents, but as many neighbours as the rule needs: a load of big spans makes such groups.
+        assert_eq!(join(spans, &[40; 20]), [vec![40; 20]]);
+        assert_eq!(join(spans, &[40; 7]), Vec::<Vec<u32>>::new());
+        // A big one and many small ones, of the spans and of the summaries: the rule's merges, and the big one is not
+        // written again. The same for summaries that one merge would take together.
+        assert_eq!(join(spans, &[[60_000].as_slice(), &[10; 20]].concat()), [vec![10; 20]]);
+        assert_eq!(join(Cap::Share(8), &[&[800_000; 8], [100_000].as_slice(), &[10; 20]].concat()), [vec![10; 8], vec![10; 8]]);
+        assert_eq!(join(spans, &[[9_000].as_slice(), &[10; 9]].concat()), [[[9_000].as_slice(), &[10; 7]].concat()]);
+        // At most 32, so that a merge thread keeps a block of each file that it reads.
+        assert_eq!(join(spans, &[20_000; 40]), [vec![20_000; 32], vec![20_000; 8]]);
+        // More than the cap holds: each merge is as full as it can be.
+        assert_eq!(join(Cap::Docs(400_000), &[37_000; 22]), [vec![37_000; 10], vec![37_000; 10], vec![37_000; 2]]);
         assert_eq!(join(spans, &[37_000, 37_000]), [vec![37_000, 37_000]]);
         assert_eq!(join(spans, &[37_000]), Vec::<Vec<u32>>::new());
         // A finished segment, then two groups of a second load; and the groups next to a merged one of another size.
