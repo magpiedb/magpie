@@ -595,6 +595,83 @@ mod tests {
         Ok(block_postings)
     }
 
+    /// One cursor, opened again for lists of every length, record and read option in an order of
+    /// chance, in the middle of the list before, after `close` too: the same as a new one.
+    #[test]
+    fn test_open_again_is_open() -> crate::Result<()> {
+        use rand::rngs::StdRng;
+        use rand::{Rng, SeedableRng};
+
+        use crate::schema::{TextFieldIndexing, TextOptions};
+        use crate::TantivyDocument;
+
+        const OPTIONS: [IndexRecordOption; 3] = [
+            IndexRecordOption::Basic,
+            IndexRecordOption::WithFreqs,
+            IndexRecordOption::WithFreqsAndPositions,
+        ];
+        let mut schema_builder = Schema::builder();
+        let fields = OPTIONS.map(|option| {
+            let indexing = TextFieldIndexing::default()
+                .set_index_option(option)
+                .set_tokenizer("whitespace");
+            let options = TextOptions::default().set_indexing_options(indexing);
+            schema_builder.add_text_field(&format!("{option:?}"), options)
+        });
+        let index = Index::create_in_ram(schema_builder.build());
+        let mut index_writer: crate::IndexWriter = index.writer_for_tests()?;
+        let lengths = [1u32, 2, 127, 128, 129, 255, 256, 300, 1000];
+        for i in 0..1000u32 {
+            let mut doc = TantivyDocument::new();
+            for field in fields {
+                let words = lengths.iter().filter(|n| (i * 7) % 1000 < **n);
+                let text: String = words
+                    .map(|n| format!("w{n} ").repeat(1 + (i % 5) as usize))
+                    .collect();
+                doc.add_text(field, text);
+            }
+            index_writer.add_document(doc)?;
+        }
+        index_writer.commit()?;
+        let searcher = index.reader()?.searcher();
+        let segment_reader = searcher.segment_reader(0);
+        let mut rng = StdRng::seed_from_u64(1);
+        let mut again = BlockSegmentPostings::empty();
+        for _ in 0..3000 {
+            let field = fields[rng.random_range(0..3)];
+            let n = lengths[rng.random_range(0..lengths.len())];
+            let option = OPTIONS[rng.random_range(0..3)];
+            let inverted_index = segment_reader.inverted_index(field)?;
+            let term = Term::from_field_text(field, &format!("w{n}"));
+            let term_info = inverted_index.get_term_info(&term)?.unwrap();
+            if rng.random_range(0..4) == 0 {
+                again.close();
+                assert_eq!((again.doc_freq(), again.docs().len()), (0, 0));
+            }
+            inverted_index.read_block_postings_again(&term_info, option, &mut again)?;
+            let mut new = inverted_index.read_block_postings_from_terminfo(&term_info, option)?;
+            assert_eq!(again.doc_freq(), n);
+            let mut target = 0;
+            for _ in 0..rng.random_range(0..12) {
+                assert_eq!(again.docs(), new.docs());
+                assert_eq!(again.doc(0), new.doc(0));
+                let freqs = |p: &BlockSegmentPostings| -> Vec<u32> {
+                    (0..p.block_len()).map(|i| p.freq(i)).collect()
+                };
+                assert_eq!(freqs(&again), freqs(&new), "{n} {option:?}");
+                if rng.random_range(0..2) == 0 {
+                    again.advance();
+                    new.advance();
+                } else {
+                    target = new.docs().first().copied().unwrap_or(target).max(target)
+                        + rng.random_range(0..300);
+                    assert_eq!(again.seek(target), new.seek(target));
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn test_block_segment_postings_seek() -> crate::Result<()> {
         let mut docs = vec![0];

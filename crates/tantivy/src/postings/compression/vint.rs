@@ -46,26 +46,6 @@ pub fn uncompress_sorted(compressed_data: &[u8], output: &mut [u32], offset: u32
     let mut read_byte = 0;
     let mut result = offset;
     for output_mut in output.iter_mut() {
-        // Magpie: eight bytes are read at once while there are eight. A number of one to three bytes (any below
-        // 2,097,152, so nearly every distance between two documents) is put together from them.
-        if let Some(bytes) = compressed_data.get(read_byte..read_byte + 8) {
-            let x = u64::from_le_bytes(bytes.try_into().expect("eight bytes")) as u32;
-            let (delta, len) = if x & 0x80 != 0 {
-                (x & 0x7f, 1)
-            } else if x & 0x8000 != 0 {
-                ((x & 0x7f) | ((x >> 1) & 0x3f80), 2)
-            } else if x & 0x80_0000 != 0 {
-                ((x & 0x7f) | ((x >> 1) & 0x3f80) | ((x >> 2) & 0x1f_c000), 3)
-            } else {
-                (0, 0)
-            };
-            if len > 0 {
-                result += delta;
-                read_byte += len;
-                *output_mut = result;
-                continue;
-            }
-        }
         let mut shift = 0u32;
         loop {
             let cur_byte = compressed_data[read_byte];
