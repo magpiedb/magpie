@@ -1638,6 +1638,7 @@ fn the_scan_reads_each_cut_text_whole() -> Result<()> {
     testing::scan_search(&st, false); // (a test may have left the switch of this thread on)
     assert_eq!(read(&text(Text::words("w1")))?, [0; 3], "the switch is off: the fast search answers (gate 4)");
     let budget = testing::state_budget(&st, 1);
+    testing::one_pass(&st, false); // a word that has one list in a segment needs no room (word.rs)
     assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the fast search has no room: the scan reads the texts with a pointer");
     testing::state_budget(&st, budget);
     testing::scan_search(&st, true);

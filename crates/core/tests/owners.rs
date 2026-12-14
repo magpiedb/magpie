@@ -559,6 +559,7 @@ fn scan_runs_are_closed_by_text_bytes() -> Result<()> {
     testing::scan_batch_bytes(&stores[0], 300);
     // The fast search (gate 4) has no room: every segment with a pointer falls back to the scan.
     testing::state_budget(&stores[0], 1);
+    testing::one_pass(&stores[0], false); // a word that has one list needs no room (word.rs)
     for on in [false, true] {
         testing::scan_search(&stores[0], on);
         for (t, n) in [(Text::words("p2x0"), 1), (Text::prefix("o4x"), 2), (Text::words("o0x1 p0x0"), 1)] {
