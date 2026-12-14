@@ -4,6 +4,7 @@
 
 - `pass.jsonl`: one line for each data set, kind of query, way to ask and seed. `before_*` is main 2b3bfda5, `off` and `on` the word pass without and with pieces: instructions of one query, the mean of eight, warm. `answer` and `input` are the first 16 digits of a SHA-256. `-one`: the same stores with their segments joined into one.
 - `python3 -I results/word-pieces/rows.py` prints the summary and every row over a line. `... rows.py all` prints all rows.
+- `work.jsonl`: instructions of one count of 14 small filters on one made-up store, two rounds, for main 2b3bfda5, the word pass before its review (3ec330d9, `before`) and after it (`now`). Made by `work.py` with `work.rs`, which checks each count; how to run it is at its top.
 - `planted.py`: the planted bugs. It wants a copy of the repo. `planted.jsonl`: what each run gave.
 - A row was measured as the research below did: `/usr/bin/time -l` around `magpie-bench g6-kinds` with 1 and with 1+n runs, n until the difference is 500 million instructions. The rows named `threaded_count` and lists over several segments run on several threads: they move by up to 20% between two runs of one build.
 

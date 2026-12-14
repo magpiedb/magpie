@@ -10814,45 +10814,70 @@ Looked at next to it: a plain chat with no tool in the shapes of the common SDKs
 
 ---
 
-## F175. A word search with pieces does the work of one without: 1.00 to 1.09 times by kind, from 1.12 to 3.10; without pieces 0.33 to 0.86 of before
+## F175. A word search with pieces does the work of one without: 1.00 to 1.08 times by kind, from 1.12 to 3.10; without pieces 0.34 to 0.86 of before
 
-**Status: MEASURED in instructions, every answer checked, 2026-12-14, on the laptop (Apple M5), shared with other work. No time was measured.** The question (ANU-72): with `Options::pieces` on, does a word search cost more than with it off? Base: main 2b3bfda5 (0.2.0). New: the word pass (D686 to D692). Files: `results/word-pieces/` (`rows.py` prints every table).
+**Status: MEASURED in instructions, every answer checked, 2026-12-14, on the laptop (Apple M5), shared with other work. No time was measured.** The question (ANU-72): with `Options::pieces` on, does a word search cost more than with it off? Base: main 2b3bfda5 (0.2.0). New: the word pass (D686 to D692), measured again after the review below. Files: `results/word-pieces/` (`rows.py` prints every table of rows).
 
 **How.** Seven data sets, each loaded with pieces off and on, two seeds, eight queries of each kind, warm. The numbers are the instructions of one query. 4,032 cells (two builds, both sides), every answer equal to the one of main without pieces. Line: on at most 1.10 times off, off at most 1.02 times main.
 
-**The two loads of a data set leave other segments** (1 to 10 on each side), and that alone moves a row: `real-wildchat` has 2 without pieces and 4 with. So there are two tables: the stores as loaded, and the same stores with their segments joined into one. The second compares pieces alone.
+**The two loads of a data set leave other segments** (1 to 10 on each side), and that alone moves a row: `real-wildchat` has 2 without pieces and 4 with. So there are two tables: the stores as loaded, and the same stores with their segments joined into one. The second compares pieces alone. The line is for the mean of a kind in that one.
 
 | Counts, one segment on both sides | on / off, before: mean (highest) | on / off, now | off: now / before |
 |---|---|---|---|
-| one word | 3.03 (3.37) | 1.00 (1.05) | 0.59 (0.72) |
-| a common word | 3.10 (3.37) | 1.00 (1.02) | 0.61 (0.65) |
-| a word that is nowhere | 1.71 (1.85) | 1.02 (1.04) | 0.43 (0.44) |
-| a word and a kind | 1.50 (1.84) | 1.00 (1.01) | 0.48 (0.85) |
-| a word, not a kind | 1.52 (1.74) | 1.00 (1.01) | 0.86 (0.97) |
-| one word or the other | 1.74 (1.94) | 1.01 (**1.13**) | 0.81 (0.99) |
-| a word in one trace | 1.12 (1.46) | 1.03 (**1.19**) | 0.33 (0.44) |
-| a word in one hour | 1.17 (1.45) | 1.00 (1.02) | 0.36 (1.02) |
-| a word and a user | 2.05 (3.72) | 1.09 (**1.18**) | 0.35 (0.73) |
+| one word | 3.05 (3.41) | 1.01 (1.08) | 0.59 (0.72) |
+| a common word | 3.10 (3.36) | 1.00 (1.02) | 0.61 (0.65) |
+| a word that is nowhere | 1.70 (1.86) | 1.02 (1.04) | 0.46 (0.46) |
+| a word and a kind | 1.49 (1.84) | 1.00 (1.03) | 0.48 (0.85) |
+| a word, not a kind | 1.51 (1.74) | 1.00 (1.01) | 0.86 (0.97) |
+| one word or the other | 1.74 (1.94) | 1.01 (**1.12**) | 0.81 (1.00) |
+| a word in one trace | 1.12 (1.46) | 1.03 (**1.19**) | 0.34 (0.45) |
+| a word in one hour | 1.17 (1.46) | 1.00 (1.03) | 0.36 (**1.04**) |
+| a word and a user | 2.06 (3.71) | 1.08 (**1.17**) | 0.35 (0.75) |
+| two groups of words (nested) | 2.08 (2.77) | 1.05 (**1.38**) | 0.74 (0.95) |
+| a user, next to an OR of words (nested) | 1.96 (2.29) | 1.04 (**1.27**) | 0.84 (0.98) |
+| a kind, next to an OR of words (nested) | 1.41 (1.66) | 1.01 (1.05) | 0.89 (1.00) |
 
-| Rows over the line (of 126) | before | now |
-|---|---|---|
-| counts, one segment | 114 | 10, highest 1.19 |
-| newest 50, one segment | 69 | 0, highest 1.03 |
-| counts, as loaded | 116 | 27, highest 1.63 |
-| newest 50, as loaded | 89 | 17, highest 1.31 |
+| On / off, rows over 1.10 | the nine flat kinds (126 rows): before | now | the three nested kinds (42 rows): before | now |
+|---|---|---|---|---|
+| counts, one segment | 115 | 9, highest 1.19 | 42 | 5, highest 1.38 |
+| newest 50, one segment | 71 | 0, highest 1.03 | 38 | 0, highest 1.10 |
+| counts, as loaded | 116 | 25, highest 1.63 | 42 | 7, highest 1.44 |
+| newest 50, as loaded | 90 | 21, highest 1.32 | 42 | 12, highest 1.61 |
 
-**Without pieces** no count is over 1.02 of main (the highest, 1.023, is a word in one hour on `heavy`, joined) and no list is with one segment. As loaded five lists read 1.02 to 1.03 and one 1.20 (a word that is nowhere, full history). That one runs on several threads: two other runs gave 0.94 and 1.25.
+**With pieces, no row costs more than on main with pieces** (the highest of 1,008 is 1.002). **Without pieces** 1 of 336 counts is over 1.02 of main: a word in one hour on `heavy`, joined, 1.04 (1.02 in an earlier run). Of 336 lists 6 are, from 1.02 to 1.05, all as loaded: they run on several threads and move between two runs. So do the 3 of 336 threaded counts that are over, from 1.02 to 1.06. No count or list of a nested filter is over 1.00.
 
 **What is still over, and why.**
 
-- A word in one trace or of one user: 4,000 to 25,000 instructions more for a whole query. With pieces a word has up to four lists, not two: two more to look up, open and ask. Two ways to make that less (smaller windows, a shortcut for a list that is far away) gained nothing more.
-- As loaded: `real-wildchat`, a word in one hour, 1.63. One segment on both sides: 1.02. It is the number of segments.
-- Three kinds of nested filters that were not in the set before (two groups of words, a user or a kind next to an OR of words): 5 of 42 counts over, the highest 1.40 (one query of eight with 1,036 hits). Before, all 42 were over, up to 2.75.
+- A word in one trace or of one user: at most 25,000 instructions more for a whole query. With pieces a word has up to four lists, not two: two more to look up, open and ask. Two ways to make that less (smaller windows, a shortcut for a list that is far away) gained nothing more.
+- As loaded, a word and a user is 1.12 in the mean. `real-wildchat`, a word in one hour, is 1.63; with one segment 1.03. The two nested lists of 1.6 are `small`, which has one segment without pieces and two with; with one segment 1.10 and 1.05. It is the number of segments.
+- Nested counts with one segment: the highest is two groups of words on `small`, 1.38, from one query of eight with 1,036 hits. Main had 2.77 there.
+
+**After a review by another model.** It found that the first version was worse than main in four ways. Each is fixed, with tests that fail without the fix (`tests/words.rs`, `tests/words_memory.rs`, `word.rs`):
+
+- A level with a nested condition looked at its key last. A key that is nowhere did not end the work, and one such search was refused where main answers. Now only a FLAT level is one pass; the others keep the order of main, and their scores (both were changed).
+- The bytes of the lists, what is known of each word, and one list alone were not in the memory budget. Now they are reserved first. 256 ORs of three words on lists longer than a block: 204 parts have room in the 16 MiB of a call, 52 get the query of before (`long_lists`).
+- An idle set of windows and cursors kept the room of the largest search. Now it goes back to 16 cursors (`thousands_of_words`: under 40 KB for each of the 16).
+- A text of 3,000 words compared each word with all before it.
+
+| A count without pieces, 16,384 made-up spans, one segment (`work.jsonl`) | instructions on main | before the fix | now |
+|---|---|---|---|
+| a user that is nowhere, a word, a nested `prefix` | 8.7 M | 4.47 times | 1.00 |
+| the same user and word, an OR of 32 words | 0.96 M | 0.88 | 0.39 |
+| 3,000 words | 126 M | 1.32 | 0.17 |
+| 1,024 words | 41 M | 0.58 | 0.16 |
+| an OR of 128 words | 7.5 M | 0.59 | 0.62 |
+| two words and a nested `prefix` | 31 M | 0.76 | 0.76 |
+| a word and a phrase | 5.6 M | 1.00 | 1.00 |
+| a word of every span | 37,000 | 0.39 | 0.43 |
+
+The fix costs 800 to 1,800 instructions for each search of a word in one segment. Of the kinds above that is the most for a word that is nowhere: 0.43 of main before, 0.46 now.
 
 **Two faults were found on the way, both before any release.** A count of one word whose time range holds a whole segment counted a span twice that has the word in both texts. The column of times was asked for documents after the end of a segment. The test of random stores sees both.
 
-**Also better for every list:** a row that enters the 50 best takes the place of the worst with one walk down the heap, not two: 5% fewer instructions than main for the newest 50 of a common word on `real-wildchat`.
+**Also better for every list:** a row that enters the 50 best takes the place of the worst with one walk down the heap, not two: 3% fewer instructions than main for the newest 50 of a common word on `real-wildchat`.
 
-**Tests.** Random stores against a plain set of spans, the query of before and the scan; every segment joined; the eight old stores of `testdata/stores`; every border of a window. 29 planted bugs, 29 seen (`planted.py`, `planted.jsonl`).
+**Tests.** Random stores against a plain set of spans, the query of before and the scan; every segment joined; the eight old stores of `testdata/stores`; every border of a window; a read that fails; what a search holds, with an allocator that counts. 36 planted bugs, 36 seen (`planted.py`, `planted.jsonl`).
+
+**Limit.** The lists of all searches of one call that run at one time must fit in 16 MiB, with what else the call holds. A segment whose lists do not fit gets the query of before: a right answer, at the price of before.
 
 **Not measured:** time, a cold disk, S3, stores with deleted spans (their answers are tested). The research before it: `docs/plans/WORD-PIECES.md`.

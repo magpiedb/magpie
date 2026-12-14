@@ -1,0 +1,14 @@
+{"filter": "a word that is nowhere", "main": [35934, 35923], "before": [13596, 13914], "now": [15001, 15298], "before_ratio": [0.378, 0.387], "now_ratio": [0.417, 0.426]}
+{"filter": "a word of every span", "main": [37121, 37192], "before": [14497, 14629], "now": [15961, 16004], "before_ratio": [0.391, 0.393], "now_ratio": [0.43, 0.43]}
+{"filter": "a word twice, every time", "main": [125317, 124812], "before": [19101, 19087], "now": [20773, 20710], "before_ratio": [0.152, 0.153], "now_ratio": [0.166, 0.166]}
+{"filter": "a word, 5 times of the range", "main": [859207, 858381], "before": [557196, 557824], "now": [558157, 558666], "before_ratio": [0.649, 0.65], "now_ratio": [0.65, 0.651]}
+{"filter": "a word and an attribute", "main": [93861, 93984], "before": [21075, 21061], "now": [22669, 22811], "before_ratio": [0.225, 0.224], "now_ratio": [0.242, 0.243]}
+{"filter": "a word and a phrase", "main": [5573627, 5582495], "before": [5551613, 5558555], "now": [5553939, 5558682], "before_ratio": [0.996, 0.996], "now_ratio": [0.996, 0.996]}
+{"filter": "1,024 words", "main": [40772957, 40984328], "before": [23643838, 23648250], "now": [6596997, 6528532], "before_ratio": [0.58, 0.577], "now_ratio": [0.162, 0.159]}
+{"filter": "3,000 words", "main": [127278091, 125750697], "before": [167001098, 167529424], "now": [21235536, 21164418], "before_ratio": [1.312, 1.332], "now_ratio": [0.167, 0.168]}
+{"filter": "or of 128 words", "main": [7571102, 7529737], "before": [4458154, 4464707], "now": [4672724, 4672721], "before_ratio": [0.589, 0.593], "now_ratio": [0.617, 0.621]}
+{"filter": "two words and a nested prefix", "main": [30548568, 30625911], "before": [23215671, 23178189], "now": [23188905, 23207449], "before_ratio": [0.76, 0.757], "now_ratio": [0.759, 0.758]}
+{"filter": "two words and an or of 32", "main": [2205840, 2202967], "before": [1296403, 1300706], "now": [1358311, 1358417], "before_ratio": [0.588, 0.59], "now_ratio": [0.616, 0.617]}
+{"filter": "a user, a word and an or of 32", "main": [1829411, 1830573], "before": [862078, 857882], "now": [912690, 913205], "before_ratio": [0.471, 0.469], "now_ratio": [0.499, 0.499]}
+{"filter": "no such user, a word and an or of 32", "main": [964377, 964933], "before": [847914, 848473], "now": [374425, 378480], "before_ratio": [0.879, 0.879], "now_ratio": [0.388, 0.392]}
+{"filter": "no such user, a word and a nested prefix", "main": [8729563, 8728985], "before": [39009045, 39027454], "now": [8716753, 8694022], "before_ratio": [4.469, 4.471], "now_ratio": [0.999, 0.996]}

@@ -17,20 +17,24 @@ def mean(x):
     return math.exp(sum(map(math.log, x)) / len(x))
 
 
-def line(name, x, most):
-    print(f"  {name:34} mean {mean(x):.3f}  highest {max(x):.2f}  over {most}: {sum(v > most for v in x)} of {len(x)}")
+NESTED = ('and_groups', 'or_user', 'or_kind')  # two groups of words; a user, a kind next to an OR of words
 
 
-for one, title in ((False, 'AS LOADED (other segments on the two sides)'), (True, 'ONE SEGMENT ON BOTH SIDES')):
+def cell(x, most):
+    return f"{mean(x):6.2f} {max(x):5.2f} {sum(v > most for v in x):4}"
+
+
+# Of each kind of query: the mean, the highest and how many rows are over the line.
+for one, title in ((True, 'ONE SEGMENT ON BOTH SIDES'), (False, 'AS LOADED (other segments on the two sides)')):
     for mode in ('count', 'newest50', 'threaded_count'):
         part = [r for r in rows if r['set'].endswith('-one') == one and r['mode'] == mode]
-        if not part:
-            continue
-        print(f'{title}, {mode}')
-        line('off: now / before', [r['off'] / r['before_off'] for r in part], 1.02)
-        line('before: on / off', [r['before_on'] / r['before_off'] for r in part], 1.10)
-        line('now: on / off', [r['on'] / r['off'] for r in part], 1.10)
-        line('on now / off before', [r['on'] / r['before_off'] for r in part], 1.10)
+        kinds = list(dict.fromkeys(r['kind'] for r in part))
+        print(f"{title}, {mode}: mean, highest, rows over 1.10 (off: 1.02)")
+        print(f"  {'':18}{'rows':>4}   on/off before       on/off now          off now/before      on now/before")
+        for name, some in [(k, [k]) for k in kinds] + [('ALL FLAT', [k for k in kinds if k not in NESTED]), ('ALL NESTED', NESTED)]:
+            of = [r for r in part if r['kind'] in some]
+            ways = (('before_on', 'before_off', 1.10), ('on', 'off', 1.10), ('off', 'before_off', 1.02), ('on', 'before_on', 1.02))
+            print(f"  {name:18}{len(of):4}  " + '   '.join(cell([r[a] / r[b] for r in of], most) for a, b, most in ways))
 
 want = sys.argv[1:] == ['all']
 print('\nset, kind, mode, seed: before off/on, now off/on, off now/before, on/off before, on/off now' + ('' if want else ' (rows over a line)'))
