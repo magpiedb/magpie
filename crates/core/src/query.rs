@@ -2724,8 +2724,8 @@ impl SegmentCollector for TopByTimeSeg {
             std::cmp::Ordering::Less => {}
             std::cmp::Ordering::Equal => self.ties.push(key), // a copy of the worst row
             std::cmp::Ordering::Greater => {
-                let Reverse(out) = self.heap.pop().unwrap();
-                self.heap.push(Reverse(key));
+                // In its place: one walk down the heap, not one for `pop` and one for `push`.
+                let Reverse(out) = std::mem::replace(&mut *self.heap.peek_mut().unwrap(), Reverse(key));
                 let now = self.heap.peek().unwrap().0;
                 if (out.0, out.1, out.2) == (now.0, now.1, now.2) {
                     self.ties.push(out); // still a copy of the worst row
