@@ -19,7 +19,6 @@ PACKAGE_PAGES = ["bindings/node/README.md", "bindings/python/README.md", "crates
 INTERNAL = re.compile(r"(.*/)?(AGENTS|CLAUDE)\.md$|docs/(?!guide/|README)|(results|testdata|bench|stress|web|\.github)/"
                       r"|crates/[a-z0-9-]+/docs/|crates/tantivy/(?!README)|bindings/mastra/|docs-site/STYLE\.md$")
 OLD = {
-    "CHANGELOG.md": 48,
     "docs/guide/README.md": 1,
     "docs/guide/limits.md": 14,
     "docs/guide/log-sink.md": 14,
