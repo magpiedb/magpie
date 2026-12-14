@@ -10919,6 +10919,16 @@ Now, when the old versions of the whole folder are more than its live documents,
 
 A test makes such a folder and counts (`segments_that_are_mostly_old_versions_do_not_wait` and its neighbours in `src/merge.rs`). With the compact table the case of F173.1 does not commit for the room any more, so its `traces/` has no old version left to merge: this rule is for the stores that commit often and for long.
 
+**What it costs a store without pieces** (2026-12-14, `merge-rule.jsonl`): the traffic of F173.3 with pieces off, three runs of the engine of 0.2.1 and three of this one.
+
+| pieces off, 22,774 traces open, 205 commits | 0.2.1 | now | now / 0.2.1 (middle values) |
+|---|---:|---:|---:|
+| instructions, billions | 1,109.8, 1,123.9, 1,108.7 | 1,137.8, 1,166.5, 1,154.4 | 1.04 |
+| CPU seconds (the machine had other work) | 123.5, 112.0, 106.4 | 121.3, 113.3, 113.2 | 1.01 |
+
+- At the end `traces/` has the same size in both. What the rule saves is the old versions that wait between the merges; that was not measured with pieces off.
+- A store with fewer than 10,000 old versions never meets the rule.
+
 ### F173.5. 100 tenants with pieces in one process: 47 MB more than without, and 0.3 MB when they are quiet. Before 117 MB, and nothing was given back
 
 **MEASURED** with `TENANTS=100 SPANS=1000 TEXT=3000` and the test `measure` of `tests/tenant_memory.rs`: one process, 100 stores with the options of a tenant, each with 1,000 spans of chats whose steps add 3,000 new bytes. The bytes are the live blocks of the process (its own allocator counts them), so no file that is mapped is in them.
@@ -10989,3 +10999,12 @@ What an operator can count on, with any number of stores in one process:
 - The crash test with pieces (`scripts/crash.sh`): 11 runs, 144 kills, all pass. 49 kills were between the two commits of a commit. The children pushed 3,829 tables out and loaded 1,193. No accepted write was lost.
 - `bench/magpie/run.sh dev zstd9-b1048576` and `... live`, with pieces off and on: every answer right.
 - The planted bugs were not planted again: the merge changed no line of this code that runs.
+
+**After the review (2026-12-14, another model).** No lost write, no wrong answer and no damaged store was found. Fixed, each with a test that failed before:
+- A store that replayed its log at the open and got no write after it kept the memory of pieces. So did a store whose commit came long after its last write. Now both give it back (`tests/quiet_pieces.rs`).
+- A part of the trial of a replaced text was used a moment longer than it was counted, about 24 bytes for each piece (`tests/gate6_writer.rs`).
+- The limit of the seen texts was described too low: it is 64 MiB plus 64 KB for each store. A unit test in `seen.rs` holds 100 stores to it.
+
+The reviewer's random run is a test now (`tests/quiet_pieces.rs`): two stores with pieces next to two without, tables pushed out, quiet minutes, failed commits with a replay. Every trace is the same after every commit.
+
+The suites once more, with 0.2.1 merged in: the engine 929 passed, with pieces off and with `--features pieces-default`; the server and S3 598 passed, against MinIO; 0 failed. `bench/magpie/run.sh dev` and `live`, with pieces off and on: every answer right.

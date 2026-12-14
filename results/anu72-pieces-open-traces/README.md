@@ -13,6 +13,7 @@ Sides: `off` (pieces off), `base` (step B, commit `c9e9aec5`), `c1`, `c3`, `c7` 
 | `tenants.jsonl` | 100 stores in one process: the bytes of the process with a little traffic and after it, pieces off and on, before and now (`now` twice) | `TENANTS=100 SPANS=1000 TEXT=3000 cargo test --release -p magpiedb --test tenant_memory -- --ignored --nocapture measure` |
 | `crash-c.jsonl` | the crash test with pieces; the tables of the traces are pushed out and loaded again between the kills. "The rounds of the crash test" below says which row is which | `scripts/crash.sh` |
 | `after-merge.jsonl` | the code after the merge with main (2026-12-14): all of `small` in a random order (`off`, `merged`), 100 stores in one process, and the 11 runs of the crash test | `scripts/mac.py`, `measure` and `scripts/crash.sh`, as above |
+| `merge-rule.jsonl` | what the merge rule of `traces/` (D679) costs a store with pieces off: the live traffic of `live.jsonl`, three runs with the engine of 0.2.1 (`main`, commit 39439c56, with the bench of this step) and three with this one (`now`) | `MODE=live VARIANT=zstd9-b1048576 ENV="MAGPIE_BENCH_WINDOW=1000000 MAGPIE_BENCH_COMMIT_EVERY=2000" scripts/mac.py` |
 | `plants-c.txt` | the planted bugs and the tests that found each | `scripts/plants-c.py` |
 
 The rounds of the crash test (`round`):
