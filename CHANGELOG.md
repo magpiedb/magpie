@@ -13,7 +13,7 @@ The option `pieces` (still off by default) works for three more cases. One machi
 
 Every store:
 
-- **Word searches do less work.** Counts of words need 14% to 66% fewer instructions than in 0.2.1, by kind of search. Lists cost the same or less. No time was measured: [F175](docs/FINDINGS.md).
+- **Word searches do less work.** Counts of words need 14% to 66% fewer instructions than in 0.2.1, by kind of search. Lists cost about the same or less. No time was measured: [F175](docs/FINDINGS.md).
 - When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
 
 ## 0.2.1 (2026-12-14)
