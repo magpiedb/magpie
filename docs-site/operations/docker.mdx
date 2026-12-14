@@ -190,13 +190,17 @@ spec:
 kubectl apply -f magpie.yaml
 ```
 
-Apps in the cluster send to `http://magpie.observability:4318`. The probe sends the pod's IP, which passes the host check. The image gives its user as numbers (uid and gid 10001), so `runAsNonRoot: true` accepts it, and `fsGroup: 10001` lets it write a new volume.
+- The image gives its user as numbers (uid and gid 10001), so `runAsNonRoot: true` accepts it, and `fsGroup: 10001` lets it write a new volume.
+- The file uses `Recreate`, because with a rolling update the new pod stops (`another writer has this store open`).
+
+Apps in the cluster send to `http://magpie.observability:4318`. The probe sends the pod's IP, which passes the host check.
   </Tab>
 </Tabs>
 
-The Compose file was run on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): an app container in the same file reached `magpie` by its service name, and `magpie-server doctor` passed.
-
-The Kubernetes file was run on 2026-12-07 on k3s v1.31 (one node, in Docker). `doctor` passed from other pods with each of the three names, and the store stayed after `kubectl rollout restart`. With a rolling update, the new pod stops (`another writer has this store open`): so the file uses `Recreate`. The k3s volumes are writable by all, so this test did not need `fsGroup`.
+<Accordion title="What was tested">
+- **The Compose file**, on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): an app container in the same file reached `magpie` by its service name, and `magpie-server doctor` passed.
+- **The Kubernetes file**, on 2026-12-07 on k3s v1.31 (one node, in Docker): `doctor` passed from other pods with each of the three names, and the store stayed after `kubectl rollout restart`. The k3s volumes are writable by all, so this test did not need `fsGroup`.
+</Accordion>
 
 <Warning>
 On a network that other people reach, use `--auth keys` and TLS, not the host check alone.

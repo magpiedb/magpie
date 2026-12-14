@@ -217,7 +217,7 @@ Magpie rejects metrics and ordinary logs with `200` and `partialSuccess`. Since 
 
 ### Vercel AI SDK
 
-From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry). Tested with `ai` 7.0.188, `@ai-sdk/otel` 1.0.188 and `@opentelemetry/sdk-node` 0.302.0. Check the version of `ai` in `package.json`. The code below is for AI SDK 7. With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call, and pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call. Tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens. In Next.js, the AI SDK docs use `@vercel/otel` in `instrumentation.ts`.
+From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry). Check the version of `ai` in `package.json`: the code below is for AI SDK 7.
 
 ```js
 // npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
@@ -234,7 +234,14 @@ registerTelemetry(new OpenTelemetry())
 await sdk.shutdown()   // before a short script ends: it sends the last spans
 ```
 
-Keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent.
+Keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent. In Next.js, the AI SDK docs use `@vercel/otel` in `instrumentation.ts`.
+
+With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`), change the code:
+
+1. Leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call.
+2. Pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call.
+
+Tested with `ai` 7.0.188, `@ai-sdk/otel` 1.0.188 and `@opentelemetry/sdk-node` 0.302.0. Also tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens.
 
 ### LangChain and LangGraph (Python)
 
@@ -305,7 +312,7 @@ Call `provider.shutdown()` before a short script ends.
 
 ### OpenAI SDK (Python)
 
-The app calls the `openai` package itself, with no agent framework. The setup changes no code: `opentelemetry-instrument` starts the app and traces each call of the SDK through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai)). Tested with this setup as it is, against a local fake of the OpenAI API, not a real model (`openai` 3.66.0, `openinference-instrumentation-openai` 0.1.79, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls the `openai` package itself, with no agent framework. The setup changes no code: `opentelemetry-instrument` starts the app and traces each call of the SDK through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai)).
 
 ```sh
 pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
@@ -321,9 +328,13 @@ opentelemetry-instrument python app.py
 - The last spans are sent when the app exits normally. A killed process loses them.
 - `OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`: this setup sends only traces.
 
+Tested with this setup as it is, against a local fake of the OpenAI API, not a real model (`openai` 3.66.0, `openinference-instrumentation-openai` 0.1.79, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
+
 ### Anthropic SDK (Python)
 
-The app calls the `anthropic` package itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-anthropic)). Tested with this setup as it is, against a local fake of the Anthropic API, not a real model (`anthropic` 2.19.0, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls the `anthropic` package itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-anthropic)).
+
+Tested with this setup as it is, against a local fake of the Anthropic API, not a real model (`anthropic` 2.19.0, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
 
 ```sh
 pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
@@ -337,7 +348,10 @@ opentelemetry-instrument python app.py
 
 ### OpenAI SDK (JavaScript)
 
-The app calls the `openai` package itself, with no agent framework. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-openai)): put this code in a new file `instrumentation.mjs` next to the app, and start the app with `node --import ./instrumentation.mjs`. The code of the app does not change. Tested with this code as it is, against a local fake of the OpenAI API, not a real model (`openai` 7.72.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import` and one that uses `require`: the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls the `openai` package itself, with no agent framework. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-openai)). The code of the app does not change:
+
+1. Put this code in a new file `instrumentation.mjs` next to the app.
+2. Start the app with `node --import ./instrumentation.mjs`.
 
 ```js
 // npm install @arizeai/openinference-instrumentation-openai @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
@@ -356,9 +370,13 @@ process.once('beforeExit', () => sdk.shutdown())   // a short script: send the l
 
 Keep the `beforeExit` line: without it, a short script ends before its spans are sent. An app in TypeScript that runs with another loader (`tsx`, `ts-node`) or a bundler was not tested.
 
+Tested with this code as it is, against a local fake of the OpenAI API, not a real model (`openai` 7.72.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import` and one that uses `require`: the prompt is found by a word of it, with the model, the tokens and the answer.
+
 ### Anthropic SDK (JavaScript)
 
-The app calls `@anthropic-ai/sdk` itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-anthropic)). Tested with this code as it is, against a local fake of the Anthropic API, not a real model (`@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import`: the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls `@anthropic-ai/sdk` itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-anthropic)).
+
+Tested with this code as it is, against a local fake of the Anthropic API, not a real model (`@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import`: the prompt is found by a word of it, with the model, the tokens and the answer.
 
 ```js
 // npm install @arizeai/openinference-instrumentation-anthropic @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto

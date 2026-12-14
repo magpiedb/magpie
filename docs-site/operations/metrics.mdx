@@ -25,7 +25,9 @@ These numbers are about the server. To graph the agent runs themselves (cost, to
 | `--auth keys`, one store | a key with the `read` right: `401` without, `403` for a key that may only write | no key |
 | `--tenants-dir` | never: `403 METRICS_PORT` | no key |
 
-With tenants the numbers are the totals of every tenant, and a key is of one tenant: so only `--metrics-addr` serves them. The text never holds a tenant id, a key, a trace id, a path of a request or a value of a span. A label is a route pattern (`/v1/traces/{id}`), a status code, a gRPC service or a fixed word.
+With tenants the numbers are the totals of every tenant, and a key is of one tenant: so only `--metrics-addr` serves them.
+
+The text never holds a tenant id, a key, a trace id, a path of a request or a value of a span. A label is a route pattern (`/v1/traces/{id}`), a status code, a gRPC service or a fixed word.
 
 `--metrics-addr` is plain HTTP, also when the server has TLS. On a loopback address, or with `--allowed-host`, it has the [host check](/reference/server#host-names) of the HTTP port.
 
