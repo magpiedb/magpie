@@ -23,22 +23,14 @@ Queries run on Grafana's server, so the API key never reaches a browser.
 ## Requirements
 
 - Grafana 12.3.0 or newer
-- `magpie-server` 0.1.0 or newer. The search words box, and the small lines under tokens and cost, need 0.2.0.
+- A running `magpie-server` 0.1.0 or newer. The search words box, and the small lines under tokens and cost, need 0.2.0.
 
-No server yet? This one has sample runs. Keep the terminal open:
+## Configure the data source
 
-```sh
-curl -fsSL https://magpiedb.com/install.sh | sh
-~/.local/bin/magpie-server demo
-```
-
-## Get started
-
-1. Install the plugin: [steps](https://docs.magpiedb.com/guides/grafana#install-the-plugin).
-2. In Grafana, open **Connections > Data sources > Add data source** and pick **Magpie**.
-3. Set the URL to your server, for example `http://localhost:4318`. If the server has API keys, add one with the `read` right.
-4. Click **Save & test**. It says how many traces it found, or what is wrong.
-5. Open the **Dashboards** tab of the data source and import the three dashboards.
+1. In Grafana, open **Connections > Data sources > Add data source** and pick **Magpie**.
+2. Set the URL to your server, for example `http://localhost:4318`. If the server has API keys, add one with the `read` right.
+3. Click **Save & test**. It says how many traces it found, or what is wrong.
+4. Open the **Dashboards** tab of the data source and import the three dashboards.
 
 Grafana in Docker, and the server on the same computer? The URL is `http://host.docker.internal:4318`, and the server needs `--allowed-host host.docker.internal`.
 
@@ -46,7 +38,7 @@ Grafana in Docker, and the server on the same computer? The URL is `http://host.
 
 - [Guide](https://docs.magpiedb.com/guides/grafana): every query type, variables, alerts, the dashboards and the limits
 - [Provisioning files](https://github.com/magpiedb/magpie/tree/main/integrations/grafana-datasource/provisioning)
-- [Build the plugin yourself](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/DEVELOPMENT.md)
+- [Contribute](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/CONTRIBUTING.md)
 - [Ask a question or report a problem](https://github.com/magpiedb/magpie/issues)
 
 ## License
