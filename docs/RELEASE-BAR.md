@@ -10,7 +10,7 @@ Three questions for a real user (ANU-139). Each answer has its proof, and the li
 
 A test keeps it: `crates/core/tests/release_0_1_0.rs` opens a killed store of the published 0.1.0 and asks 361 questions (D567). In the build with the test format 15 the same store is upgraded in place first, with the same answers.
 
-What a user will see that is new (all in `CHANGELOG.md`, "If you upgrade from 0.1.0"):
+What a user will see that is new (all in `CHANGELOG.md`, "Before you update"):
 
 - New spans of 65 known models get a cost without `--prices`. A sum over the day of the upgrade has both kinds. `--no-builtin-prices` gives the old way.
 - The server's answers have more fields, and some error texts end with an example.

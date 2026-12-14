@@ -80,6 +80,7 @@ Rust uses the same names in snake_case; `type` is `score_type`.
 | `comment` | A comment, or the reason a judge gave. |
 | `at` | Required. The time of the score, in Unix milliseconds. |
 
+- A score on a session stays with that session, also when a trace moves to another one.
 - A score replaces the stored score with the same target, `name`, `source`, `authorId` and `evalId`. So two people, or two runs of an eval, keep one score each.
 - A score with no target or two, a boolean that is not 0 or 1, or a category with no label is an error, and its batch is refused whole.
 - Scores on a session are not in `getScores` of its traces, and not in `anyScore`. They go with `deleteSession`, and when a delete or a drop removes the last trace of the session. `deleteTrace` leaves them.
@@ -126,7 +127,11 @@ let per_day = store.aggregate_scores(&ScoreAggregateQuery {
 | `percentiles` | `[50, 95]`: exact, by nearest rank. |
 | `sort`, `limit` | `{ by: 'count' }` or `{ by: 'avg' }`, with `order`; the first `limit` rows (with `thenBy`: series). |
 
-Each row has `key`, `count` (every score of the group), `avg` and `labels` (the count per label). `avg` is the average of the numbers and booleans; of a boolean, it is the share of true. It is `null` for a group of categories.
+Each row has `key`, `count` (every score of the group), `avg` and `labels` (the count per label).
+
+`avg` is the average of the numbers and booleans; of a boolean, it is the share of true. It is `null` for a group of categories. Its sum is exact, so the order of the scores does not change it.
+
+With `traceField: 'tag'`, a score of a trace with several tags counts in the group of each tag.
 
 The trace side is read when the query runs, so a group follows the trace as it is now. A score with no trace in the store has the key `null`.
 

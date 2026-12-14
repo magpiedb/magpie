@@ -144,7 +144,7 @@ No SDK sends the last shape. On a small machine, lower the SDK's batch together 
 
 - An export has no time limit and no size limit, and it holds one thread while it runs, also while a slow client reads. The number of exports at one time has no limit.
 - No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: use a private network, or a proxy that does both.
-- API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
+- API keys have no per-key limits. A key can have an end date: `keygen --expires 2027-01-31` (since 0.2.0). To revoke a key, remove its line (in effect within about 2 s).
 - One store, one folder, one writer: a second writer is refused. With `--tenants-dir`, one server per tenants folder. With `--s3`, one writer per prefix.
 - Tenants: other tenants' first requests wait while a tenant store opens or closes (ms; longer if a close waits for a merge). Each tenant that writes commits on its own 0.5 s timer, so commits and disk flushes grow with the number of tenants that write at once.
 - Numbers in JSON answers are plain JSON numbers: `costNanos` sums above 2^53 lose precision in JavaScript.

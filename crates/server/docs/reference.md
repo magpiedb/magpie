@@ -1599,7 +1599,7 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 
 - An export has no time limit and no size limit, and it holds one thread of the server while it runs (also while a slow client reads). There is no limit on the number of exports at one time.
 - No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: then use it on a private network, or behind a proxy that does both.
-- API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
+- API keys have no per-key limits. A key can have an end date: `keygen --expires 2027-01-31`. To revoke a key, remove its line (in effect within about 2 s).
 - One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder. With `--s3`: one writer per prefix, and its own limits (section "S3").
 - Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.
 - Not stored: span links, `traceState`, flags, dropped counts, scope attributes, schema URLs.

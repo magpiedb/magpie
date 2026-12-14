@@ -76,10 +76,11 @@ for chunk in store.export(&ExportQuery { filter })? {
 
 `export` gives every span that matches the filter, oldest first. With no filter, it gives every span of the store.
 
-- Each chunk is a string of whole lines, at most a few MB. A line is one span as JSON, in the shape that `write` takes.
+- Each chunk is a string of whole lines, at most a few MB. Every line ends with `\n`, also the last one. A line is one span as JSON, in the shape that `write` takes.
 - The next chunk is made when the loop asks for it, so memory stays small for a store of any size.
 - A line has no line break inside, also not U+2028, U+2029 or U+0085 (they are written as escapes). `readline` in Node.js and `str.splitlines` in Python read one span per line.
-- The export reads the commit of the moment it starts: later writes and deletes are not in it. It keeps the files of that commit open until the loop ends. Leave the loop (`break`) to give it up; in Python, `.close()` on the iterator also does.
+- The export reads one commit: later writes and deletes are not in it. Python and Rust take the commit at the call, Node.js when the loop starts.
+- It keeps the files of that commit open until the loop ends. Leave the loop (`break`) to give it up; in Python, `.close()` on the iterator also does.
 - A bad query: Node.js rejects it when the loop starts, Python raises at the call, Rust returns the error from `export`.
 
 ## Load an export into another store

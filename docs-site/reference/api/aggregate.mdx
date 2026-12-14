@@ -92,7 +92,9 @@ curl localhost:4318/v1/aggregate -d '{
     </ParamField>
   </Expandable>
 
-  Spans with no value do not count: for the duration, spans that have not ended; for a cost, spans with no such cost; for the time to first token, spans with none. A group where no span has a value gets `null`.
+  Spans with no value do not count: for the duration, spans that have not ended; for a cost, spans with no such cost; for the time to first token, spans with none. Every span has its token counts: one that was not given is 0, and it counts.
+
+  A group where no span has a value gets `null`.
 </ParamField>
 
 <ParamField body="sort" type="object">

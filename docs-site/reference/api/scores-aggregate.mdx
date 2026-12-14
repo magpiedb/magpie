@@ -57,6 +57,8 @@ curl localhost:4318/v1/scores/aggregate -d '{
     | `{"time": {"bucketMs": 86400000}}` | bucket of the score's own time `at` |
     | `{"traceField": f}` | value of a field of the trace: `model`, `userId`, `sessionId`, `name`, `tag`, `environment` or `service` |
     | `{"rootAttribute": "prompt.version"}` | value of an attribute of the root span of the trace |
+
+    With `tag`, a score of a trace with several tags counts in the group of each tag.
   </Expandable>
 </ParamField>
 

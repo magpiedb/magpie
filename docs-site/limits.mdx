@@ -83,7 +83,7 @@ These limits come from the rules of the engine. "The test file" is [`testdata/qu
 |---|---|---|
 | **x64 builds are tested on x64 only by the release workflow** | By hand, Linux x64 and the amd64 image were run only under emulation, and macOS x64 only with Rosetta 2. More below. | `.github/workflows/server-release.yml` and [its run for 0.1.0](https://github.com/magpiedb/magpie/actions/runs/47653823662); [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"; [Docker](/operations/docker) |
 | **Speed of the server is not measured** | The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. | [Request limits, "Other limits"](/reference/server-limits#other-limits) |
-| **No rate limit** | API keys have no expiry date and no limits per key. | [Request limits, "Other limits"](/reference/server-limits#other-limits) |
+| **No rate limit** | API keys have no limits per key. | [Request limits, "Other limits"](/reference/server-limits#other-limits) |
 | **No client certificates (mTLS)** | A new TLS certificate needs a restart. | [Tenants, API keys and TLS](/reference/tenants-and-keys#tls) |
 | **One value for all tenants** | One mask policy and one price table. Use `--tenant-settings` to set retention per tenant. | [Server flags, "Data"](/reference/server#data) |
 | **Tenants and S3 do not go together** | `--tenants-dir` with `--s3` is refused. | [Limits of S3](/reference/server-s3#limits-of-s3) |

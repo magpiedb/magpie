@@ -192,6 +192,8 @@ upgrade.finalize("traces")  # or upgrade.undo("traces")
 ```
 </CodeGroup>
 
+`undo` refuses when the store has writes from after the upgrade: they would be lost. To go back all the same, give `{ loseWrites: true }` (Node.js), `lose_writes=True` (Python) or `true` (Rust).
+
 `open` refuses an older store and changes nothing, unless you give the option `upgrade` the value `auto`. A read-only open never upgrades.
 
 <Warning>

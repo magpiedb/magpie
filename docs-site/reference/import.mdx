@@ -88,7 +88,7 @@ Inside one minute the spans of one trace follow each other, so a short trace is 
 
 ## Running it again
 
-Every span is written with `upsert`: it replaces the stored span with the same trace id and span id. A score replaces the one with the same trace, span, name and source.
+Every span is written with `upsert`: it replaces the stored span with the same trace id and span id. A score replaces the one with the same trace, span, session, name, source, author and eval.
 
 | case | result |
 |---|---|

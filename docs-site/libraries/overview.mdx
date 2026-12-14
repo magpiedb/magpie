@@ -21,7 +21,7 @@ cargo add magpiedb
 | | Node.js | Python | Rust |
 |---|---|---|---|
 | Prebuilt binary | macOS arm64 and x64; Linux x64 and arm64 with glibc 2.17 or newer | macOS arm64 and x64; Linux x64 and arm64 (manylinux) | Cargo compiles the crate |
-| Other systems | Windows and Linux with musl (Alpine): build from source | pip builds the source package, which needs Rust (stable) | |
+| Other systems | Windows and Linux with musl (Alpine): build from source. npm installs there, but the import fails with `Cannot find native binding`. | pip builds the source package, which needs Rust (stable); else it stops with `metadata-generation-failed` | |
 | Runtime | Node 18 or newer | CPython 3.9 or newer (one abi3 wheel); no wheel for the free-threaded build | Rust 1.89 or newer |
 
 New here? The [library quick start](/library-quickstart) writes a run and finds it. For a system with no ready package: [Build from source](/install#build-from-source).
@@ -114,8 +114,8 @@ Node.js takes an options object, Python takes keyword arguments, Rust takes the 
 | `prices` | `prices` | not set | A price table: see [cost](/libraries/write-spans#compute-cost-from-a-price-table). |
 | `mask` | `mask` | not set | A mask policy: see [masking](/libraries/write-spans#mask-private-data). |
 | `compression` | `compression` | `{ zstd: 9 }` | `'lz4'` or `{ zstd: level }`, level 1 to 22. Node.js and Python refuse another level when the store opens; Rust does not check it. For the files this writer writes; old files stay readable. |
-| `docstoreBlockBytes` | `docstore_block_bytes` | 1048576 | Stored spans are compressed in blocks of about this size. A bigger block makes the store smaller; a read of one span decompresses its whole block. |
-| `pieces` | `pieces` | `false` | Keep a repeated piece (about 1 KB) of a long text once, when an earlier span of the same trace and hour has it. A store opens with either value. With durability `none`, a big load then needs about 1 GB more disk until its next commit. |
+| `docstoreBlockBytes` | `docstore_block_bytes` | 1048576 | Stored spans are compressed in blocks of about this size. A bigger block makes the store smaller; a read of one span decompresses its whole block. A new value is for new files; summaries and scores always have small blocks. |
+| `pieces` | `pieces` | `false` | Store a piece (about 1 KB) once when long texts of the same trace and hour share it. For a text that repeats at least 1 KB and 1/16 of its length. A store opens with either value. With durability `none`, a big load then needs about 1 GB more disk until its next commit. |
 | `maxQueuedBytes` | `max_queued_bytes` | 256 MiB | `write` waits when this many bytes are accepted but not yet indexed. |
 | `writerHeapBytes` | `writer_heap_bytes` | 256 MiB | Memory the writer may use before it flushes a segment. |
 | `indexingThreads` | `indexing_threads` | 1 | Threads that build the index. |

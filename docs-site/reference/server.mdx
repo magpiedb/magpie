@@ -221,7 +221,7 @@ SDK and Collector setups: [OpenTelemetry guide](/guides/opentelemetry). For a Co
 | how the server reads OTLP bodies | [Ingest traces (OTLP)](/reference/api/otlp) |
 | how it maps spans | [Mapping](/reference/mapping-cost-masking#mapping-from-an-opentelemetry-span-to-a-magpie-span) |
 
-Tested: the OpenTelemetry JS exporters (protobuf, JSON, gRPC) with a key and TLS (`e2e/`), and Rust clients (`tests/server.rs`, `tests/auth.rs`). A Collector binary was not run.
+Tested: the OpenTelemetry JS exporters (protobuf, JSON, gRPC) with a key and TLS (`e2e/`), and Rust clients (`tests/server.rs`, `tests/auth.rs`). The Collector `otelcol` 0.166.0 was run by hand on 2026-12-07, over HTTP and gRPC, with and without a key and TLS.
 
 ## Start, stop and commits
 
