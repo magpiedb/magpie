@@ -33,6 +33,8 @@ Not tested: x64 machines, Windows (there is no file for it).
 
 `node bench/readme-check.mjs` (434 checks, 0 wrong on 2026-12-12) calculates every number of the benchmark part of `README.md` and `docs-site/benchmarks.mdx` from the raw files in `results/fair/m7gd.4xlarge-2026-12-05/` and `results/fair-latest/...`: each size, time, "x times", percent, the name of the best rival, win or loss. So the text says what was measured. But it was measured on the engine of commit `4ac8f75` (2026-12-05), before 0.1.0.
 
+Since 2026-12-14 `README.md` has only a short table of these results (checked by the same script); every other number is in `docs-site/benchmarks.mdx`.
+
 ### Is the source still the code?
 
 | claim of `README.md` | source | state on 2026-12-12 |
