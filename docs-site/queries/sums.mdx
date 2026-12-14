@@ -79,7 +79,9 @@ curl localhost:4318/v1/aggregate -d '{
 
 ## Make a time series
 
-`{"time": {"bucketMs": ...}}` groups by start time. Buckets start at the Unix epoch, so a bucket of a day is a UTC day. Only buckets with a span come back: a chart fills the others with zero. One hour is `3600000`, one day is `86400000`. The sample runs all start within 3 seconds, so here are the root spans per second:
+`{"time": {"bucketMs": ...}}` groups by start time. One hour is `3600000`, one day is `86400000`. Buckets start at the Unix epoch, so a bucket of a day is a UTC day. Only buckets with a span come back: a chart fills the others with zero.
+
+The sample runs all start within 3 seconds, so here are the root spans per second:
 
 ```sh
 curl localhost:4318/v1/aggregate -d '{

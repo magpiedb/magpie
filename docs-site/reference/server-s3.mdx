@@ -119,7 +119,9 @@ A second process on the same folder is refused (`s3-writer.lock`). A download th
 
 ### A folder that is behind
 
-Since 0.2.0. A folder that another writer overtook, or that came back from a disk copy, is not thrown away when the bucket has every write in it. The server waits for the lease as with an empty folder, downloads only the files that are missing, and goes on as the writer. It says `it caught up to manifest N` and how many files came.
+Since 0.2.0, a folder that another writer overtook, or that came back from a disk copy, is not thrown away when the bucket has every write in it.
+
+The server waits for the lease as with an empty folder, downloads only the files that are missing, and goes on as the writer. It says `it caught up to manifest N` and how many files came.
 
 It refuses, and changes nothing, when the folder holds a write that the bucket does not have, or when it cannot know. The message says `cannot catch up`, and the reason:
 
@@ -238,7 +240,9 @@ Every answer has `spans`, `traces` and `diskBytes` (on a read-only server: of th
 | `copy` | [the full local copy](#a-full-local-copy) |
 | `refreshTooSlow` | `null`, or why `--s3-refresh` is too long for the grace time of the writer that holds the store now |
 
-`wire` (writer and read-only server) counts every request to the service, each try, by the kinds of the S3 price list. The kinds: `get`, `head`, `list` (each page), `put`, `multipartParts`, `multipartCalls`, `deleteBatches`, `delete`, `other`, and `failed` (no answer, or a status of 400 or above). A writer prints it when it stops. To see what a query costs, read the route before and after it (`results/s3-cold-queries-minio.json`: 10 queries on a new read-only server, counts only).
+`wire` (writer and read-only server) counts every request to the service, each try, by the kinds of the S3 price list: `get`, `head`, `list` (each page), `put`, `multipartParts`, `multipartCalls`, `deleteBatches`, `delete`, `other`, and `failed` (no answer, or a status of 400 or above). A writer prints it when it stops.
+
+To see what a query costs, read the route before and after it (`results/s3-cold-queries-minio.json`: 10 queries on a new read-only server, counts only).
 
 ## Requests and cost
 

@@ -26,7 +26,9 @@ With `--tenants-dir`, each tenant has its own store in its own folder. No query 
 
 ### Threads
 
-A tenant store holds 8 threads, and the process has one search pool of up to 8 threads for all stores. An open store takes about 7 MB of memory with no data, and 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process: the 293rd open store failed, and the next commit of an open store failed too.
+A tenant store holds 8 threads, and the process has one search pool of up to 8 threads for all stores. An open store takes about 7 MB of memory with no data, and 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`).
+
+The Mac of that test allows 6,144 threads per process: the 293rd open store failed, and the next commit of an open store failed too.
 
 | rule | value |
 |---|---|
@@ -35,7 +37,16 @@ A tenant store holds 8 threads, and the process has one search pool of up to 8 t
 | at the start | A `WARNING` line when `--max-open-tenants` x the threads of one store does not fit |
 | before an open with no room | Closes the store used longest ago. If every open store is in use: `503`, `Retry-After: 1`, a text that starts with `THREADS:` (gRPC `UNAVAILABLE`), and no folder for a new tenant. The same when the system refuses a thread all the same. |
 | a store whose commit got no thread | Cannot write (`503`). The next request for its tenant opens it again when no other request holds it. A query waits up to 1 s; a write never waits. The writes answered OK before then show. Until then, queries answer from its last commit. |
-| a container | Set the pids limit to at least `--max-open-tenants` x 21 + 1,064 (the server's own 40, a reserve of 512, and 512 waiting requests): 3,164 for the default of 100; round it up to 4,096. Since 0.2.0 `--max-open-tenants` x 8 + 1,072 (the search pool adds 8): 1,872; 4,096 stays safe. A Kubernetes pod's limit is not seen from inside the container (cgroup v2): set `--max-open-tenants` by hand ([Memory and threads](/operations/errors-memory#memory-and-threads)). |
+| a container | Set its pids limit to 4,096 for the default of 100 open stores. More below. |
+
+**The pids limit of a container.** It needs room for the threads of the stores and of the server itself:
+
+| version | at least | with the default of 100 |
+|---|---|---|
+| 0.1.0 | `--max-open-tenants` x 21 + 1,064 (the server's own 40, a reserve of 512, and 512 waiting requests) | 3,164; round it up to 4,096 |
+| since 0.2.0 | `--max-open-tenants` x 8 + 1,072 (the search pool adds 8) | 1,872; 4,096 stays safe |
+
+A Kubernetes pod's limit is not seen from inside the container (cgroup v2): set `--max-open-tenants` by hand ([Memory and threads](/operations/errors-memory#memory-and-threads)).
 
 ## API keys
 
@@ -110,7 +121,9 @@ JSON, not TOML: the server reads JSON already, and a new key is one line that `>
 | after the end | An error line every hour |
 | a failed handshake | Logged on stderr: the first at once, then at most one line a minute per port with their count and the last reason (`received fatal alert: CertificateExpired`, `UnknownCA`). A connection that closes before its handshake (a TCP health check) is not counted. The client's address is not logged. |
 
-Why TLS in the server and not only a proxy: an API key sent without TLS can be read on the network. One binary with keys and TLS is a complete setup. A proxy that ends TLS (nginx, Caddy, a cloud load balancer) still works: run the server without `--tls-*` on a private address, and pass the `authorization` header through. For gRPC the proxy must speak HTTP/2 to the server (nginx `grpc_pass grpc://...`).
+Why TLS in the server and not only a proxy: an API key sent without TLS can be read on the network. One binary with keys and TLS is a complete setup.
+
+A proxy that ends TLS (nginx, Caddy, a cloud load balancer) still works: run the server without `--tls-*` on a private address, and pass the `authorization` header through. For gRPC the proxy must speak HTTP/2 to the server (nginx `grpc_pass grpc://...`).
 
 A test certificate: with OpenSSL 3 or newer, `openssl req -x509` makes a CA certificate (the LibreSSL `openssl` of macOS does not), and a rustls client (`magpie-server doctor` is one) refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`). So the command in [Turn on TLS](/operations/keys-tls#turn-on-tls) says `basicConstraints=CA:FALSE`. It works with both tools.
 

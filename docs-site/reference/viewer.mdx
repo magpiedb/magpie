@@ -13,7 +13,9 @@ Open `http://127.0.0.1:4318/`, the HTTP port (also with TLS). The viewer is read
 
 | screen | what it shows |
 |---|---|
-| Traces | The count of the search and the time range; a live switch (new traces every 5 s); the search box; chips for the time range (any time, 15 minutes to 30 days, or from ... to) and `+ Filter` (model, kind, service, environment, user, session, trace name, tag, trace id, failed only); a summary strip (failed traces, typical time, the slow 1 in 20, tokens, cost, and bars of traces per time bucket with their failed part, from `POST /v1/traces/stats`); the table. |
+| Traces | The count of the search and the time range, a live switch (new traces every 5 s), the search box, the filter chips, a summary strip and the table. |
+| the filter chips | The time range (any time, 15 minutes to 30 days, or from ... to) and `+ Filter`: model, kind, service, environment, user, session, trace name, tag, trace id, failed only. |
+| the summary strip | Failed traces, typical time, the slow 1 in 20, tokens, cost, and bars of traces per time bucket with their failed part, from `POST /v1/traces/stats`. |
 | the table | Newest first, 50 at a time ("Load 50 more"). Each trace: start, name, the first line of its input or output with the first match marked yellow, models, tokens, cost and duration (the bar is full at the slow 1 in 20). When a deeper step matches, the row shows its name and the words around the match. |
 | a trace | Name, id, start, duration, spans, failed spans, tokens, cost, first token, user, session and scores. The span tree with a bar per span on the trace's time axis (first 2,000 spans, a button loads more, arrow keys move the selection) and the search hits per span. |
 | the selected span | Model, duration, tokens, cost, "Copy JSON", "Open in new tab", and the tabs Messages (the input by role, the answer, the error), Raw (JSON), Attributes, and Events and Scores when it has them. "Find in this span" marks every hit (Enter, Shift+Enter). It reads the [search syntax](#search-syntax). A text over 1,400 characters is folded ("Show all N words"). |
@@ -75,13 +77,16 @@ Only query routes: `/v1/traces/find`, `/v1/traces/stats`, `/v1/traces/why` and `
 | cache | Files under `/ui/a/` have the hash of their content in their name: `Cache-Control: public, max-age=31536000, immutable`. The page and the other files: `no-cache`, so a new binary serves its new page at once. |
 | compression | Text files are sent as Brotli or gzip when `Accept-Encoding` takes it, with `Vary: Accept-Encoding`. A first visit of the trace list fetches about 269 KB with Brotli (F85). |
 | public files | Like `/healthz`, the files hold no data. Every `/v1` route keeps its rules ([API keys](/reference/tenants-and-keys#api-keys)). |
-| `--auth keys` | On a `401` the page asks for a key with the `read` right, keeps it in the tab's `sessionStorage` (not in a URL, not in a cookie) and sends it as `Authorization: Bearer`. A key without the `read` right shows `403: this API key may not read`: click "Forget key" to give another. "Forget key" drops the key and every answer of it, and asks for a key again. A script in the page could read the key: the CSP and the text-only rule stop such a script. |
+| `--auth keys` | On a `401` the page asks for a key with the `read` right, keeps it in the tab's `sessionStorage` (not in a URL, not in a cookie) and sends it as `Authorization: Bearer`. A script in the page could read the key: the CSP and the text-only rule stop such a script. |
+| "Forget key" | Drops the key and every answer of it, and asks for a key again. A key without the `read` right shows `403: this API key may not read`: click "Forget key" to give another. |
 | `--auth trusted-header` | The proxy in front sets `x-magpie-tenant`, as for any client. |
 | other sites | A page of another site cannot make the browser send a write (`CROSS_SITE`, see [Errors](/reference/api/errors)). The viewer is on the same origin, so its requests pass. A dashboard of your own on another origin needs `--cors-origin` ([Build your own UI](/guides/build-your-own-ui)). |
 
 ## How it is built
 
-A React app in `web/viewer/`: React 19.3, TypeScript 7.0, Vite 8.4, Tailwind CSS 4.3, Motion 14.14, TanStack Router and Query. The fonts are the OFL fonts Inter, Inter Tight and JetBrains Mono, with licenses at `/ui/OFL-*.txt`. The build is committed in `crates/server/viewer/` and put into the binary by `build.rs`, so building the server needs no Node. `pnpm --dir web/viewer build` makes it again, with the stamp that `cargo test -p magpie-server` checks.
+A React app in `web/viewer/`: React 19.3, TypeScript 7.0, Vite 8.4, Tailwind CSS 4.3, Motion 14.14, TanStack Router and Query. The fonts are the OFL fonts Inter, Inter Tight and JetBrains Mono, with licenses at `/ui/OFL-*.txt`.
+
+The build is committed in `crates/server/viewer/` and put into the binary by `build.rs`, so building the server needs no Node. `pnpm --dir web/viewer build` makes it again, with the stamp that `cargo test -p magpie-server` checks.
 
 ## Limits
 

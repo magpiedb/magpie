@@ -9,16 +9,27 @@ Three things happen to every span between the OTLP request and the store: the ma
 
 | item | value |
 |---|---|
-| code | `src/genai.rs`, `MAPPING_VERSION = 4` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost. 3: the text of four agent frameworks, see [Text of agent frameworks](#text-of-agent-frameworks); spans stored with mapping 2 keep that text only in their attributes or events, so it is not in their `input` or `output`. 4, since 0.2.0: the names of the Langfuse SDK ([Coming from Langfuse](/guides/from-langfuse)), and the own cost of a span ([Cost of a tool](#cost-of-a-tool-or-another-service)); spans stored with mapping 3 keep them only in their attributes; and the arguments and the result of a tool keep every key, where 0.1.0 can lose one: the `id` of `{"id": "orchard", "value": "Mumbai"}`) |
+| code | `src/genai.rs`, `MAPPING_VERSION = 4`. What each version added: the next table. |
 | conventions | The OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21), still marked "Development". So the mapping has its own version, and every stored span has `magpie.mapping` in its attributes (4 for new spans). |
 | other names | Older GenAI names, a few clear names of the Vercel AI SDK and OpenInference, and the names where four agent frameworks keep their text ([the table](#text-of-agent-frameworks)). The first name found wins. |
+
+What each version of the mapping added:
+
+| mapping | what it added | spans stored before it |
+|---|---|---|
+| 2 | Usage and cost. | Have no cached or reasoning tokens, no time to first token and no cost. |
+| 3 | The text of four agent frameworks ([Text of agent frameworks](#text-of-agent-frameworks)). | Keep that text only in their attributes or events, so it is not in their `input` or `output`. |
+| 4, since 0.2.0 | The names of the Langfuse SDK ([Coming from Langfuse](/guides/from-langfuse)), and the own cost of a span ([Cost of a tool](#cost-of-a-tool-or-another-service)). | Keep them only in their attributes. |
+| 4, since 0.2.0 | The arguments and the result of a tool keep every key. | 0.1.0 can lose one: the `id` of `{"id": "orchard", "value": "Mumbai"}`. |
+
+Where each field comes from:
 
 | Magpie field | taken from |
 |---|---|
 | `traceId`, `spanId`, `parentSpanId` | the OTLP ids, as lowercase hex. An all-zero parent is no parent. |
 | `startedAt`, `endedAt` | the OTLP times, ns -> ms (rounded down). End time 0: still running (`endedAt` null). |
 | `name` | the span name |
-| `kind` | `gen_ai.operation.name`: `chat`, `generate_content`, `text_completion`, `realtime_inference` -> `model_generation`; `execute_tool` -> `tool_call`; `invoke_agent` -> `agent_run`; other operations as they are (`embeddings`, `retrieval`, `invoke_workflow`, ...). Without it: the first word of the span name if it is `chat`, `generate_content`, `text_completion`, `realtime_inference`, `execute_tool` or `invoke_agent` (not another word: `embeddings e` is `internal`, so its tokens are not read); else OpenInference `openinference.span.kind` (`LLM`, `TOOL`, `AGENT`, `EMBEDDING`, else lowercase); else Vercel `ai.operationId` (`*.doGenerate`, `*.doStream` -> `model_generation`, `*.doEmbed` -> `embeddings`, `ai.toolCall` -> `tool_call`, else the id); else the OTel span kind (`internal`, `server`, `client`, `producer`, `consumer`). |
+| `kind` | `gen_ai.operation.name`, else the span name, OpenInference, the Vercel AI SDK or the OTel span kind. The order and the values: below the table. |
 | `tags` | Since 0.2.0, the list of strings in `langfuse.trace.tags`. OpenTelemetry has no standard name for tags. |
 | `model` | `gen_ai.response.model`, `gen_ai.request.model`, `llm.model_name`, `ai.response.model`, `ai.model.id`, `langfuse.observation.model.name` |
 | `inputTokens` | only for `model_generation` and `embeddings` spans: `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens`, `llm.token_count.prompt`, `ai.usage.inputTokens`, `ai.usage.promptTokens`, `ai.usage.tokens` |
@@ -38,7 +49,20 @@ Three things happen to every span between the OTLP request and the store: the ma
 | `attributes` | every span attribute not used above, with its OTel key; resource attributes not used above under `resource`; `otel.scope.name`, `otel.scope.version`; `magpie.mapping`. `gen_ai.operation.name` and `gen_ai.request.model` (when the response model is used) stay. |
 | `events` | every span event: `{"name", "time" (ms), "attributes"}` |
 
-`input` and `output` are readable text, not JSON: a message becomes `role: text`, one line each, and other objects become `key: value` lines. An empty text part makes no line of its own, but a message with no text still gives its `role:` line (`system:`), and `block_type` (LlamaIndex), `providerOptions` and `providerMetadata` (AI SDK) of a message part are left out. Real line breaks keep every word a word. The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.
+**The `kind` of a span.** The first of these that the span has wins:
+
+1. `gen_ai.operation.name`: `chat`, `generate_content`, `text_completion`, `realtime_inference` -> `model_generation`; `execute_tool` -> `tool_call`; `invoke_agent` -> `agent_run`. Other operations stay as they are (`embeddings`, `retrieval`, `invoke_workflow`, ...).
+2. The first word of the span name, if it is `chat`, `generate_content`, `text_completion`, `realtime_inference`, `execute_tool` or `invoke_agent`. Not another word: `embeddings e` is `internal`, so its tokens are not read.
+3. OpenInference `openinference.span.kind`: `LLM`, `TOOL`, `AGENT`, `EMBEDDING`, else lowercase.
+4. Vercel `ai.operationId`: `*.doGenerate`, `*.doStream` -> `model_generation`, `*.doEmbed` -> `embeddings`, `ai.toolCall` -> `tool_call`, else the id.
+5. The OTel span kind: `internal`, `server`, `client`, `producer`, `consumer`.
+
+**`input` and `output`** are readable text, not JSON:
+
+- A message becomes `role: text`, one line each. Other objects become `key: value` lines.
+- An empty text part makes no line of its own, but a message with no text still gives its `role:` line (`system:`).
+- `block_type` (LlamaIndex), `providerOptions` and `providerMetadata` (AI SDK) of a message part are left out.
+- Real line breaks keep every word a word. The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.
 
 Since 0.2.0 (mapping 4):
 
@@ -71,7 +95,9 @@ Cached and reasoning tokens are parts, not extra tokens. `inputTokens` is every 
 | Anthropic | `input_tokens` does not: the total is `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` |
 | Google | `candidatesTokenCount` is next to `thoughtsTokenCount`, not around it |
 
-An instrumentation that follows the conventions adds the parts before it sends. For one that does not, the server has one rule: a part larger than its whole shows that the parts were left out, so they are added. The count as it came stays in the attributes (`magpie.usage.input_tokens_reported`, `magpie.usage.output_tokens_reported`). When the parts are smaller, the server takes the numbers as they are.
+An instrumentation that follows the conventions adds the parts before it sends. For one that does not, the server has one rule: a part larger than its whole shows that the parts were left out, so they are added. When the parts are smaller, the server takes the numbers as they are.
+
+The count as it came stays in the attributes (`magpie.usage.input_tokens_reported`, `magpie.usage.output_tokens_reported`).
 
 ### What the mapping does not keep
 
@@ -123,7 +149,18 @@ A model name finds its price when it is the name in the table (in any case), or 
 | OpenRouter | `anthropic/claude-sonnet-4.5`, `openai/gpt-5.4:exacto` | `claude-sonnet-4-5`, `gpt-5.4` |
 | LiteLLM | `anthropic/claude-sonnet-4-5-20250929`, `bedrock/converse/us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `vertex_ai/gemini-3.6-flash`, `gemini/gemini-3-flash-preview` | the same names without the prefix |
 
-Never a part of a name: `gpt-5.4-mini` has its own price, and `gpt-6.2-sol-mini` (not in the table) does not get the price of `gpt-6.2-sol`. No price, on purpose: a fine-tuned model (`ft:...`); the OpenRouter variants `:free`, `:batch` and `:thinking` (entries with their own price) and `:nitro` and `:floor` (they can be billed at another tier); an alias with no version (`claude-sonnet-latest`, `gemini-flash-latest`); an Azure OpenAI deployment name that is not a model name (you choose it, so give it a price in your file; a deployment named like its model, such as `azure/gpt-4o`, gets that model's price); a dated model that the provider shut down and whose price differs from its family's (`gpt-4o-2024-05-13`: $5 / $15, not the $2.50 / $10 of `gpt-4o`). Put a dated model with its own price in the file under its full name: the exact name wins.
+Never a part of a name: `gpt-5.4-mini` has its own price, and `gpt-6.2-sol-mini` (not in the table) does not get the price of `gpt-6.2-sol`. Put a dated model with its own price in your file under its full name: the exact name wins.
+
+These get no price, on purpose:
+
+| name | why |
+|---|---|
+| `ft:...` | A fine-tuned model. |
+| OpenRouter `:free`, `:batch`, `:thinking` | Entries with their own price. |
+| OpenRouter `:nitro`, `:floor` | They can be billed at another tier. |
+| `claude-sonnet-latest`, `gemini-flash-latest` | An alias with no version. |
+| an Azure OpenAI deployment name that is not a model name | You choose the name, so give it a price in your file. A deployment named like its model (`azure/gpt-4o`) gets that model's price. |
+| `gpt-4o-2024-05-13` | A dated model that the provider shut down and whose price differs from its family's: $5 / $15, not the $2.50 / $10 of `gpt-4o`. |
 
 The table has each provider's own price. A gateway that adds a fee (OpenRouter shows some models 10% higher) or a regional price (Bedrock `us.` and `eu.` profiles, Azure regional names) costs more than the span shows: put the price you pay in your file.
 
@@ -158,7 +195,15 @@ US dollars per one million tokens, as the providers' price pages give them. At m
 | `inputCost` | (input tokens - cache read - cache write) x `input` + cache read x `cacheRead` + cache write x `cacheWrite` |
 | `outputCost` | output tokens x `output` (reasoning tokens are output tokens) |
 
-The math is in whole numbers (pico-dollars per token), and each part is rounded to whole nano-dollars, half up. Example with `made-up-large`: 1,000 input tokens of which 600 from the cache and 100 written to it, 200 output tokens. `inputCost` = (300 x 3 + 600 x 0.3 + 100 x 3.75) / 1,000,000 = 0.001455 dollars, `outputCost` = 200 x 15 / 1,000,000 = 0.003, `cost` = 0.004455.
+The math is in whole numbers (pico-dollars per token), and each part is rounded to whole nano-dollars, half up.
+
+Example with `made-up-large`: 1,000 input tokens, of which 600 from the cache and 100 written to it, and 200 output tokens.
+
+| part | math | dollars |
+|---|---|---|
+| `inputCost` | (300 x 3 + 600 x 0.3 + 100 x 3.75) / 1,000,000 | 0.001455 |
+| `outputCost` | 200 x 15 / 1,000,000 | 0.003 |
+| `cost` | both | 0.004455 |
 
 The table in the box has list prices only: the standard tier and the global endpoint. Batch, flex, fast and regional prices, and a 1-hour cache write, are not in it. If you pay another price, put it in your file, or send the cost with the span. How the table is kept current: [`crates/server/prices/README.md`](https://github.com/magpiedb/magpie/blob/main/crates/server/prices/README.md).
 
@@ -179,7 +224,9 @@ A span that was stored with tokens and no cost keeps no cost: a cost is computed
 
 ## Masking
 
-With `--mask <file>` the server replaces private data in every span and every score **before** it stores them. The write log, the index, the trace summaries, the previews and the exports then hold the masked text only: no search finds the original and no read returns it. Off by default: without the flag a write does no extra work. The task: [Mask private data](/operations/masking).
+With `--mask <file>` the server replaces private data in every span and every score **before** it stores them. The write log, the index, the trace summaries, the previews and the exports then hold the masked text only: no search finds the original and no read returns it.
+
+Off by default: without the flag a write does no extra work. The task: [Mask private data](/operations/masking).
 
 ```json
 {
@@ -218,7 +265,19 @@ None is on until the policy names it. They are narrow on purpose: a rule that ma
 | `credit_card` | 13 to 19 digits that start with 2 to 6 and pass the Luhn check: in one run, as four groups of four, or as 4-6-4 or 4-6-5, with spaces or with dashes | Other groupings, a mix of spaces and dashes, a number that starts with 0, 1, 7, 8 or 9, a number that is a part of a longer number, of an id (a UUID) or of a fraction. A number that only looks like a card and passes the check by chance (1 in 10 does) IS masked. |
 | `ipv4` | four numbers of 0 to 255 with dots: `10.0.0.1` | IPv6. A version number of four parts (`1.2.3.4`) has the shape of an address and IS masked; `1.2.3.4567` and `1.2.3.4.5` are not. |
 | `phone` | `+` and 8 to 15 digits, with at most two of space, dot, dash and brackets between two digits: `+1 (415) 555-2671` | A number with no `+`. This rule is narrow: national formats differ too much for one regex. Add a pattern for the formats of your users. |
-| `secret` | Keys that say what they are: `sk-...` (OpenAI and others; 20 characters or more with a digit), Stripe `sk_live_` and `rk_live_`, AWS access key ids (`AKIA`, `ASIA`), GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Slack tokens (`xox?-`), Google API keys (`AIza`), JWTs, `Bearer <token>` (16 characters or more with a digit; the word `Bearer` goes too), PEM private key blocks | A secret with no such shape: a password, an AWS secret access key, a key of a provider that is not in the list. Add a pattern for those. |
+| `secret` | Keys that say what they are, by their shape: the list below. | A secret with no such shape: a password, an AWS secret access key, a key of a provider that is not in the list. Add a pattern for those. |
+
+The shapes that `secret` finds:
+
+- `sk-...` (OpenAI and others; 20 characters or more with a digit)
+- Stripe `sk_live_` and `rk_live_`
+- AWS access key ids (`AKIA`, `ASIA`)
+- GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`)
+- Slack tokens (`xox?-`)
+- Google API keys (`AIza`)
+- JWTs
+- `Bearer <token>` (16 characters or more with a digit; the word `Bearer` goes too)
+- PEM private key blocks
 
 ### What is masked
 
