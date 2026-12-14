@@ -129,7 +129,7 @@ Limits of this run:
 
 ### Release 0.2.0
 
-Release 0.2.0 loads 3 to 7 times as fast as the table above, with nothing to set. Seconds on the same machine type, on 2026-12-12 ([F155](docs/FINDINGS.md)):
+Bulk loads of 0.2.0 are 3.3 to 7.1 times as fast as with the code before this change, side by side on one machine, with nothing to set ([F155](docs/FINDINGS.md)). Seconds on 2026-12-12, on the machine type of the table above:
 
 | data set | Magpie | DuckDB, that day | Tantivy, that day |
 |---|---:|---:|---:|
@@ -143,7 +143,7 @@ Release 0.2.0 loads 3 to 7 times as fast as the table above, with nothing to set
 On a MacBook, we asked 0.2.0 and 0.1.0 the same 52 questions on these three data sets ([F172](docs/FINDINGS.md), 2026-12-14):
 
 - With its files joined, 4 to 10 s after a load there, 0.2.0 is more than 5% faster on 33 questions, the same on 13, and slower by at most 0.53 ms on 6. The disk is within 1.2%.
-- In the seconds before that, short questions take up to 5 times as long (0.03 to 0.15 ms), and a search for a part of a word up to 3.8 times (42 to 158 ms).
+- In the seconds before that, short questions take up to 5.1 times as long (0.03 to 0.15 ms), and a search for a part of a word up to 3.8 times (42 to 158 ms).
 
 ## Limits
 

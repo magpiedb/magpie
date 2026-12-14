@@ -1135,8 +1135,9 @@ export interface Options {
   /**
    * Keep a repeated piece of a long text once (a pointer). Default false.
    *
-   * A text that has 1 KB or more in common with another one of the same trace and hour is cut into pieces of about 1 KB,
-   * and a piece that an earlier span of them holds is stored once. Every other text is written as without this option.
+   * A text that has at least 1 KB, and one sixteenth of its length, in common with other texts of the same trace and
+   * hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is stored once. Every other
+   * text is written as without this option.
    *
    * Not a part of the file format: a store opens with either value.
    */

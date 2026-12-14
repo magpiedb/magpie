@@ -34,7 +34,7 @@ def blocks(text):
     start, part = 0, []
     for n, line in enumerate(text.split("\n") + [""], 1):
         row = re.match(r"\s*\|", line)
-        if part and (not line.strip() or row or re.match(r"\s*([-*+]\s|\d+\.\s|#|<)", line)):
+        if part and (not line.strip() or row or re.match(r"\s*([-*+]\s|\d+\.\s|#|<(?!https?:))", line)):
             yield start, " ".join(part)
             part = []
         if row:
@@ -47,8 +47,8 @@ def blocks(text):
 def comments(code):
     """The same lines, but only the text of the comments: /** */, a Python docstring, #:."""
     out, at = "", 0
-    for m in re.finditer(r'/\*\*(.*?)\*/|"""(.*?)"""|((?:^[ \t]*#:[^\n]*\n)+)', code, flags=re.S | re.M):
-        text = re.sub(r"(?m)^[ \t]*(\*(?!\*)|#:)[ \t]?", "", m[1] or m[2] or m[3] or "")
+    for m in re.finditer(r'/\*\*(.*?)\*/|"""(.*?)"""|((?:^[ \t]*#:[^\n]*(?:\n|\Z))+)|\'\'\'(.*?)\'\'\'', code, flags=re.S | re.M):
+        text = re.sub(r"(?m)^[ \t]*(\*(?!\*)|#:)[ \t]?", "", m[1] or m[2] or m[3] or m[4] or "")
         out += "\n" * code.count("\n", at, m.start()) + text
         at = m.end()
     return out
@@ -61,13 +61,17 @@ def walls(text):
 def self_test():
     wall, ok = "word " * (BLOCK + 1), "word " * BLOCK
     for name, text, want in [("paragraph", wall, 1), ("list item", "- a\n- " + wall, 1), ("table cell", f"| a | {wall} |", 1),
-                             ("two lines", "word " * 40 + "\n" + "word " * 40, 1), ("short", ok, 0), ("code", f"```\n{wall}\n```", 0),
+                             ("two lines", "word " * 40 + "\n" + "word " * 40, 1),
+                             ("a line that starts with an address", "word " * 40 + "\n<https://a.b> " + "word " * 40, 1), ("short", ok, 0), ("code", f"```\n{wall}\n```", 0),
                              ("component", f"<Note title='a b'>\n{ok}\n</Note>", 0), ("wall in a component", f"<Note>\n{wall}\n</Note>", 1),
                              ("two items", f"- {ok}\n- {ok}", 0), ("two paragraphs", f"{ok}\n\n{ok}", 0)]:
         assert len(walls(text)) == want, name
     for name, code in [("JSDoc", f"a: 1\n  /**\n   * {wall}\n   */\nb: 2"), ("docstring", f'def f():\n\n    """{wall}"""'),
                        ("#:", f"a = 1\nb = 2\n    #: {ok}\n    #: word\n")]:
         assert [n for n, *_ in walls(comments(code))] == [3], name
+    assert len(walls(comments(f"def f():\n    \'\'\'{wall}\'\'\'"))) == 1, "a docstring in single quotes"
+    assert len(walls(comments(f"#: {wall}"))) == 1, "a comment on the last line"
+    assert not walls(comments(f"a = 'x'\nb = {wall}\nc = 'y'")), "a string is no docstring"
     assert not walls(comments(f"/** {ok}\n *\n * {ok} */\n{wall}")), "two paragraphs of a comment, and code"
     assert not walls(comments(f"#: {ok}\na = {wall}\n#: {ok}\n")), "code between two comments"
     print("check-walls: self-test passed")

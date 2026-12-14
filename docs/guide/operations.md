@@ -61,7 +61,7 @@ When the key works, it says `All 5 checks passed.` It leaves one test span in th
 - A key with no right for a route gets `403`.
 - The server reads the key file every 2 s. A new line works, and a removed line stops working, within about 2 s, with no restart. To revoke a key, delete its line.
 - With one store (`--dir`), keys belong to the tenant `default`.
-- Since 0.2.0, a key can have an end date: `keygen --expires 2027-01-31`.
+- Since 0.2.0, a key can have an end date: `magpie-server keygen --rights write --expires 2027-01-31`.
 - OpenTelemetry SDKs send the key with `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."` ([opentelemetry.md](opentelemetry.md)).
 
 Every rule of the keys: [API keys and TLS](https://docs.magpiedb.com/operations/keys-tls#know-the-rules).

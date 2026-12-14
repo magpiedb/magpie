@@ -19,8 +19,8 @@ To update, stop the old program, copy the store folder, and start 0.2.0 on it ([
 
 **Stored data**
 
-- Model calls with tokens and a known model now [get a cost](https://docs.magpiedb.com/reference/mapping-cost-masking#the-price-table). Stored spans do not change, so a sum over the update day has both kinds. Off: `--no-builtin-prices`.
-- New spans have [`magpie.mapping` 4](https://docs.magpiedb.com/reference/mapping-cost-masking#mapping-from-an-opentelemetry-span-to-a-magpie-span), not 3: nested tool values are indented, and Langfuse SDK attributes are read.
+- Model calls with tokens, a known model and no cost of their own now [get a cost](https://docs.magpiedb.com/reference/mapping-cost-masking#the-price-table). Your `--prices` file goes before the built-in prices; `--no-builtin-prices` turns those off. Stored spans do not change, so a sum over the update day has both kinds.
+- New OpenTelemetry spans have [`magpie.mapping` 4](https://docs.magpiedb.com/reference/mapping-cost-masking#mapping-from-an-opentelemetry-span-to-a-magpie-span), not 3: nested tool values are indented, and Langfuse SDK attributes are read.
 - [GenAI log events](https://docs.magpiedb.com/guides/genai-events) are stored, as spans of kind `gen_ai.events`. 0.1.0 refused them.
 
 **Server**
@@ -39,15 +39,15 @@ To update, stop the old program, copy the store folder, and start 0.2.0 on it ([
 **Libraries**
 
 - A [bulk load](https://docs.magpiedb.com/libraries/write-spans#load-a-lot-of-spans) takes up to a quarter of the memory (at most 2 GiB). `load_memory_bytes: 0` gives the old behavior.
-- During it, the store commits after 10 seconds or 700 MB of text, not after `commit_interval`.
+- During it, the store commits after 10 seconds or, with 2 GiB, about 700 MB of text, not after `commit_interval`. With the timer off, only the text counts.
 - Rust: a `match` on `magpiedb::Error` needs an arm `_ =>`. `NeedsUpgrade` is new.
-- Rust: `..Default::default()` of a query has [`limit: 50`](https://docs.magpiedb.com/libraries/rust), not 0.
+- Rust: `..Default::default()` of `SearchQuery`, `TraceQuery` and `SessionQuery` has [`limit: 50`](https://docs.magpiedb.com/libraries/rust), not 0.
 - Rust: the engine has its own Tantivy, `magpiedb-tantivy`. A program that uses `tantivy` itself gets both.
 
 **S3**
 
-- A writer whose folder is behind the bucket [catches up](https://docs.magpiedb.com/reference/server-s3#a-folder-that-is-behind). Before, it did not start.
-- Two writers that start together: [one stops](https://docs.magpiedb.com/operations/s3#keep-one-writer), also with `--s3-take-over`.
+- A writer whose folder is behind the bucket [catches up](https://docs.magpiedb.com/reference/server-s3#a-folder-that-is-behind). Before, it did not start. A folder with writes that are not in the bucket is still refused.
+- Two writers that start together: [one stops](https://docs.magpiedb.com/operations/s3#keep-one-writer), also with `--s3-take-over`. Use that flag by hand, once: a service that restarts with it takes the store again.
 
 ### New
 
@@ -109,7 +109,7 @@ One machine for each number. Limits: [docs/FINDINGS.md](docs/FINDINGS.md), by F 
 - A closed store frees its folder at once, also with a child process running.
 - S3, security: a made-up manifest in your bucket could write a file anywhere on the server's disk. Now refused.
 - S3: a writer [keeps its lease](https://docs.magpiedb.com/reference/server-s3#one-writer) during a long upload. A writer that lost the store to another one is fenced when it comes back.
-- S3: [an answer that never comes](https://docs.magpiedb.com/reference/server-s3#the-writer) costs about 2 s, not 30 s.
+- S3: [an answer that never comes](https://docs.magpiedb.com/reference/server-s3#the-writer) to a small request costs about 2 s, not 30 s. A file over 512 KiB still waits 30 s.
 
 ## 0.1.0 (2026-12-06)
 
