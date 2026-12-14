@@ -236,7 +236,7 @@ pub struct Options {
     ///   whole again. New texts of that hour then stay whole.
     // ANU-72, docs/DESIGN-PIECES.md, F68; which texts are cut: `seen.rs`, F168. An hour that is written whole again is
     // PLAIN (3.7). A trace whose tables the writer does not remember is loaded from the last commit at its next text that
-    // repeats, when the store can pay for it (load.rs, D-C-3); else its new texts are whole. The memory: D-C-1 to D-C-5.
+    // repeats, when the store can pay for it (load.rs, D678); else its new texts are whole. The memory: D676 to D680.
     //
     // True by default only in a build with the test feature `pieces-default`, which no release has.
     pub pieces: bool,
@@ -1247,7 +1247,7 @@ pub mod testing {
         /// only those that repeat (`seen.rs`): for a test of what comes after the cut.
         pub static CUT_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A store that this thread opens pushes the tables of its cached traces out after every so many batches, as one
-        /// with no room does (`Writer::evict_for_room`, D-C-2). 0: never. `PUSHED_OUT` counts the tables.
+        /// with no room does (`Writer::evict_for_room`, D677). 0: never. `PUSHED_OUT` counts the tables.
         pub static PUSH_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     pub static PUSHED_OUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1772,7 +1772,7 @@ pub mod testing {
         "recipe numbers visited by loads",
         "own pieces learned by loads",
     ];
-    /// The minute of `Writer::rest`, in ms (D-C-5).
+    /// The minute of `Writer::rest`, in ms (D680).
     pub static REST_MINUTE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
     /// The bytes that a writer store holds to know which texts repeat (`src/seen.rs`).
     pub fn seen_bytes(store: &super::Store) -> usize {
@@ -2678,7 +2678,7 @@ impl Writer {
                         }
                         // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
                         // marked by `repair`, loads from the last commit: then it shares. Not in a replay. Only for a
-                        // text that repeats (a cut one), once in a commit, and when the purse can pay for it (D-C-3).
+                        // text that repeats (a cut one), once in a commit, and when the purse can pay for it (D678).
                         // Also in a store with no piece yet: a trace of which no text was cut has an empty table,
                         // and without it the store would never get its first piece.
                         p.tables.is_none() && cut_text > 0 && !p.tried && !p.new && !p.reset && !p.stale && on && !self.replaying && self.purse.pays(cut_text)
@@ -3143,7 +3143,7 @@ impl Writer {
     }
 
     /// Gate 3d (D246 to D249, D280, D281; `load.rs`): loads a trace with no table from the last commit, at the first
-    /// write of a commit that can use it: one with a text that repeats, of `cut_text` bytes (D-C-3). Published (phase
+    /// write of a commit that can use it: one with a text that repeats, of `cut_text` bytes (D678). Published (phase
     /// D): its facts with their piece parts known go into the cache (they take the place of a cached entry with no
     /// tables) and its tables into the pending trace, and the projected bytes are charged to `uncommitted_bytes`.
     /// Refused (a limit, a doubt, an error of a read): nothing changes, and the trace does not share in this commit
@@ -3201,7 +3201,7 @@ impl Writer {
 
     /// Gate 6 (D-g6w-6): the tables of the cached traces that no pending write holds, least recently used first, go
     /// until W is down to half (`budget::evict_below`: no list of every trace). Only the tables are in W: the facts stay
-    /// (D-C-2), or the next commit of each of these traces would read all its spans from the index.
+    /// (D677), or the next commit of each of these traces would read all its spans from the index.
     fn evict_for_room(&mut self) {
         let budget = self.batch_words.budget().clone();
         let (free, before, pending) = (budget.over_half(), budget.w().reserved(), &self.pending);
@@ -4018,7 +4018,7 @@ impl Writer {
     }
 
     /// No write came for so many minutes: what the store remembers of its texts goes when other stores need the room, and
-    /// after `REST_MINUTES` in any case, then with the tables of the cached traces (D-C-5). A store that is open and has
+    /// after `REST_MINUTES` in any case, then with the tables of the cached traces (D680). A store that is open and has
     /// no traffic holds nothing for pieces; a trace that goes on loads its tables again. False: it has nothing more.
     fn rest(&mut self, minutes: u32) -> bool {
         if let Some(s) = &self.seen {
@@ -6890,7 +6890,7 @@ mod tests {
         Ok(())
     }
 
-    /// D-C-2: when the writer has no room, the tables of a cached trace go and its facts stay; the account has the bytes
+    /// D677: when the writer has no room, the tables of a cached trace go and its facts stay; the account has the bytes
     /// back, and the cache counts what is left.
     #[test]
     fn the_tables_of_a_cached_trace_go_alone() {

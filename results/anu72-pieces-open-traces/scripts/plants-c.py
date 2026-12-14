@@ -6,7 +6,7 @@ core = lambda t: f'cargo test --release -p magpiedb {t}'
 T, S, M, L = core('--lib plan::table::'), core('--lib seen::'), core('--lib merge::'), core('--lib load::tests::the_loads_take')
 O, N, G = core('--test open_traces'), core('--test tenant_memory'), core('--lib store::tests::the_tables_of_a_cached')
 P = [
-# the compact table (D-C-1)
+# the compact table (D676)
 ('a-lost-piece-is-found', C+'plan/table.rs', 'self.n() & (TARGET | GONE) == TARGET && self.len', 'self.n() & TARGET == TARGET && self.len', T),
 ('a-lost-piece-has-a-place', C+'plan/table.rs', 's.key() == key && !s.is(GONE));', 's.key() == key);', T),
 ('a-lost-text-has-its-hash', C+'plan/table.rs', 's.key() == first << 1 && !s.is(GONE))', 's.key() == first << 1)', T),
@@ -22,7 +22,7 @@ P = [
 ('the-index-of-a-load-is-not-paid', C+'plan/table.rs', 'if entries + texts > LINEAR { entries } else { 0 }', '0', T),
 # (Not here: `BTable::room` takes the same room again when half of it would do. hashbrown leaves a mark for a removed item
 # only in a full stretch of places, and a table that is half empty has nearly none: the branch is a guard that no test reaches.)
-# the writer (D-C-2, D-C-3)
+# the writer (D677, D678)
 ('the-facts-go-with-the-tables', C+'store.rs', '            c.facts.tables = None;\n            let w = weight', '            c.facts = Facts::default();\n            let w = weight', G + ' ; ' + O),
 ('the-weight-of-the-tables-stays', C+'store.rs', '            self.spans -= std::mem::replace(&mut c.weight, w) - w;', '            let _ = w;', G),
 ('every-load-is-paid', C+'load.rs', 'self.free || self.bytes.saturating_add_unsigned(cut) > 0', 'true', L + ' ; ' + O),
@@ -35,14 +35,14 @@ P = [
 # (Not here: the load that makes a dirty hour PLAIN. Without that line nothing changes: a text for a dirty hour is not
 # planned, and the rebuild of the commit makes the hour PLAIN.)
 ('a-replaced-span-owns-after-a-load', C+'store.rs', 'if !parts.iter().all(|&(first, count)| tables.lose(hour, first, count)) {', 'if false && !parts.iter().all(|&(first, count)| tables.lose(hour, first, count)) {', O),
-# the old versions in traces/ (D-C-4)
+# the old versions in traces/ (D679)
 ('old-versions-wait', C+'merge.rs', 'found.extend(old_versions(&order, cap, &found));', '', M),
 ('a-few-old-versions-do-not-wait', C+'merge.rs', 'if old <= order.iter().map(|s| s.docs).sum::<usize>().max(MIN_LEVEL_DOCS) {', 'if old <= 100 {', M),
 ('segments-with-few-old-versions-too', C+'merge.rs', 'waits(i) && order[i].dead && order[i].docs * 2 < order[i].max_doc', 'waits(i) && order[i].dead', M),
 ('segments-in-a-running-merge-too', C+'merge.rs', 'let waits = |i: usize| !order[i].held && !found', 'let waits = |i: usize| !found', M),
 ('segments-of-another-merge-too', C+'merge.rs', 'let waits = |i: usize| !order[i].held && !found.iter().any(|r| r.contains(&i));', 'let waits = |i: usize| !order[i].held;', M),
 ('no-cap-for-the-old-versions', C+'merge.rs', '(i == start || docs + order[i].docs <= cap)', 'true', M),
-# the memory of the texts that were seen (D-C-5)
+# the memory of the texts that were seen (D680)
 ('each-store-for-itself', C+'seen.rs', 'self.account.limit() / self.stores.load(Relaxed).max(1) / (2 * SHARDS)', 'self.account.limit() / (2 * SHARDS)', S),
 ('a-store-keeps-what-it-had', C+'seen.rs', '                    true => self.new.free(),', '                    true => self.new.clear(),', S),
 ('no-floor', C+'seen.rs', 'if n >= FLOOR && n == self.new.capacity()', 'if n >= 3 && n == self.new.capacity()', S),

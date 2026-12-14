@@ -1,6 +1,6 @@
 # Pieces with many open traces and many stores (ANU-72, step C): raw results
 
-The findings are F-C-1 to F-C-6 in `docs/FINDINGS.md`, the decisions are D-C-1 to D-C-6 in `docs/PLAN.md`. One line of JSON per run: counts, bytes, CPU seconds and instructions only, never a text of a data set. NO time is in these files: the machine was shared.
+The findings are F173.1 to F173.6 in `docs/FINDINGS.md`, the decisions are D676 to D681 in `docs/PLAN.md`. One line of JSON per run: counts, bytes, CPU seconds and instructions only, never a text of a data set. NO time is in these files: the machine was shared.
 
 Sides: `off` (pieces off), `base` (step B, commit `c9e9aec5`), `c1`, `c3`, `c7` (this step, `c7` is the code as it is now; the purse of the loads changed after `c1`, and a store with no piece yet loads since `c7`).
 

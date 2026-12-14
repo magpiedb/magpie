@@ -2,9 +2,9 @@
 //! their number. It is in the writer's memory only, and what is in it is exact (the module doc of `plan`).
 //!
 //! A company with many agents has very many small traces open at once, and each one that shares has a table: what a SMALL
-//! table costs decides how many traces the writer can know (D-C-1). So the pieces of a trace and hour are one list of 28
+//! table costs decides how many traces the writer can know (D676). So the pieces of a trace and hour are one list of 28
 //! bytes each, in the order of their numbers, and a table with few of them has no index: a look reads the list. (Three
-//! hash maps took about 2,500 bytes for a trace of the data set `small`, where this takes about 610 (F-C-1): 90,000 open
+//! hash maps took about 2,500 bytes for a trace of the data set `small`, where this takes about 610 (F173.1): 90,000 open
 //! traces did not fit in the account.)
 
 use std::cell::Cell;
@@ -611,7 +611,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    /// The sizes that decide what a small trace costs (D-C-1): a change of them is a change of what the docs say.
+    /// The sizes that decide what a small trace costs (D676): a change of them is a change of what the docs say.
     #[test]
     fn the_layout_of_a_table() {
         assert_eq!([size_of::<Slot>(), size_of::<Table>(), size_of::<Hour>(), size_of::<Tables>()], [28, 112, 24, 64]);
@@ -619,7 +619,7 @@ mod tests {
         assert_eq!(hour_bytes(5, 1), 320);
     }
 
-    /// The compact table against three maps (the table before D-C-1), step for step: texts of 1 to 30 pieces, identities
+    /// The compact table against three maps (the table before D676), step for step: texts of 1 to 30 pieces, identities
     /// that come again as a copy, marks by number, texts that are lost (in any order, some with a pointer), a small and a
     /// large table, a limit. Every question has the same answer, the same texts are lost, and the list never keeps more
     /// than two places for a piece that is there.

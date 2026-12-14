@@ -1,4 +1,4 @@
-//! What many open stores of one process hold (ANU-72 step C; F-C-5, D-C-5): `magpie-server --tenants` has up to
+//! What many open stores of one process hold (ANU-72 step C; F173.5, D680): `magpie-server --tenants` has up to
 //! `--max-open-tenants` (100) of them. With pieces each store remembers which texts it has seen and the pieces of its open
 //! traces. A store that has little traffic must not cost more for that than its texts ask for, and one with no traffic
 //! nothing.

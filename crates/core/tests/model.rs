@@ -4546,7 +4546,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     // A case of `model_cut` and `model_rebuild` cuts every long text, also one that nothing repeats. `model_seen`, and
     // every other test of this file in a build with `pieces-default`, cuts as the product does (`src/seen.rs`).
     testing::CUT_ALL.set(cfg.cut && !MODEL_SEEN.contains(&seed));
-    // Half of these stores have no room for the tables of their traces (D-C-2): they go after each batch, or after every
+    // Half of these stores have no room for the tables of their traces (D677): they go after each batch, or after every
     // third one, and the facts stay. The next text that repeats loads them again, in the middle of a commit or not.
     testing::PUSH_OUT.set(if cfg.cut { [0, 1, 0, 3][seed as usize / 4 % 4] } else { 0 });
     PIECES_CHECK.set(cfg.cut || opts.pieces);

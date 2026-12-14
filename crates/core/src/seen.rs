@@ -8,7 +8,7 @@
 //!
 //! This is a memory of what was seen, on the side of the callers: for each piece of each text its identity, who had it
 //! first, and which last piece came after it at the END of a text. It grows by need, up to `SEEN_BYTES` for a store and
-//! `ALL_BYTES` for all stores of the process together, and a store with no writes gives it back (D-C-5).
+//! `ALL_BYTES` for all stores of the process together, and a store with no writes gives it back (D680).
 //! With that last one a chat is cut where its steps end: a text that starts with all of an earlier one has a cut where
 //! that one ended, so it points to the whole of it and not only to the pieces that its content gives. The place is
 //! known by the hash of the piece, so it does not matter in which write the earlier text came.
@@ -49,7 +49,7 @@ const ENTRIES: usize = (1 << 14) / 8 * 7;
 /// What the memory of one store may hold, 13.6 MB: two generations of maps, each map (409,632 bytes: 16,384 places of 24
 /// bytes, and a byte for each) as a block of the allocator (`piece_memory::block`).
 pub(crate) const SEEN_BYTES: usize = SHARDS * 2 * (26 << 14);
-/// What the memories of all stores of the process may hold together, but for `FLOOR` (D-C-5): nearly that of five stores
+/// What the memories of all stores of the process may hold together, but for `FLOOR` (D680): nearly that of five stores
 /// at their most. With more stores that write, each has an equal share. A server with 100 open tenants held 1.31 GB without it.
 pub(crate) const ALL_BYTES: usize = 64 << 20;
 /// A map has room for so many entries whatever the other stores hold: 64 KB a store, the pieces of about its last 2 MB of
@@ -902,7 +902,7 @@ mod tests {
         assert!(s.shard(7).get(7).is_some(), "asked for all the time");
     }
 
-    /// D-C-5: the memories of all stores of a process have one limit, each store has its share of it, and a store with no
+    /// D680: the memories of all stores of a process have one limit, each store has its share of it, and a store with no
     /// writes gives its memory back.
     #[test]
     fn the_stores_of_a_process_share_one_limit() {

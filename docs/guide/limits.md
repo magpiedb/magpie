@@ -23,7 +23,7 @@ These limits are of release 0.2.0 ([how to get it](quick-start.md)). An F number
   - The server does not see a pids limit of a Kubernetes pod (`podPidsLimit`). Set `--max-open-tenants` by hand there.
   - How to count the threads: [Memory and threads](operations.md#memory-and-threads).
 - **New data is searchable after the next commit.** The store commits 0.5 s after the first write that waits, and the commit takes time too. On a busy Mac, the median wait from an OTLP reply to finding the span was 1,207 ms over 40 sends. The test ran on 2026-12-04 with other builds running. (`results/user-review/searchable-delay.json`, F90; `crates/server/tests/searchable.rs`.)
-- **With `--pieces`, some repeated texts are stored whole.** Only the size changes, never an answer. (`docs/FINDINGS.md` F168, F173.) These are:
+- **With `--pieces`, some repeated texts are stored whole.** The answers stay the same; only the store is larger. (`docs/FINDINGS.md` F168, F173.) These are:
   - a text of about 20 MB or more;
   - the first copy of a text after a start;
   - more than 65,536 pieces in one hour of one trace;

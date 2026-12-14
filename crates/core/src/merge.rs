@@ -413,7 +413,7 @@ fn merges(order: &[Seg], cap: usize, count_dead: bool, least: usize, levels: boo
     out
 }
 
-/// The merges that take old versions out of the traces index (D-C-4). Every commit writes the summary of each trace that
+/// The merges that take old versions out of the traces index (D679). Every commit writes the summary of each trace that
 /// it touched again, and the old one stays in its segment until that segment is merged: an open segment waits for 8
 /// neighbours, however many of its documents are old versions. With many traces open at once a commit replaces most of
 /// the summaries of the commits before it, so up to 7 segments waited with almost nothing alive in them (a load of 90,000
@@ -1021,7 +1021,7 @@ mod tests {
         assert_eq!(CappedMerges::new(cap, times_of(&all, &times), none_held(), never()).compute_merge_candidates(&listed).len(), 1);
     }
 
-    /// D-C-4: the traces index never waits with more old versions than live documents. Seven segments of 90,000 summaries
+    /// D679: the traces index never waits with more old versions than live documents. Seven segments of 90,000 summaries
     /// are too few for the rule; the last one has the live versions of all.
     #[test]
     fn segments_that_are_mostly_old_versions_do_not_wait() {

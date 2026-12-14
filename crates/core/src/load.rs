@@ -1,6 +1,6 @@
 //! Gate 3d (ANU-72; docs/DESIGN-PIECES.md "Gate 3d", D246 to D249, D280, D281): a trace that was not in the writer's
 //! cache learns its tables again from its committed documents, at the first write of a commit to it that has a text that
-//! repeats, when the store can pay for it (`Purse`, D-C-3). Four phases, and nothing is given to the writer before the
+//! repeats, when the store can pay for it (`Purse`, D678). Four phases, and nothing is given to the writer before the
 //! last: a load that is refused leaves nothing behind, and the trace then does not share, as before gate 3d (whole
 //! texts, row 2).
 //!
@@ -116,14 +116,14 @@ pub(crate) struct Work {
 }
 
 impl Work {
-    /// What the load cost, in bytes of text that the index takes in with the same work (D-C-3: counted, so that the
+    /// What the load cost, in bytes of text that the index takes in with the same work (D678: counted, so that the
     /// same writes make the same store on every machine).
     pub fn cost(&self) -> u64 {
         self.segments * 1024 + self.unpacked / 64 + self.hashed / 32 + self.visited * 64
     }
 }
 
-/// What the loads of a store may cost (D-C-3), in bytes of text. A load takes the work of writing tens of kilobytes of
+/// What the loads of a store may cost (D678), in bytes of text. A load takes the work of writing tens of kilobytes of
 /// text, and the tables that it brings back are worth it only when the trace goes on to repeat as much. With more
 /// traces open than the tables of W, every write found its trace without tables: each one loaded (300,000 loads for
 /// 810,000 spans), for a pointer or two, and pushed the next one out. So the loads live on a part of the work of the
@@ -878,7 +878,7 @@ mod tests {
     use super::*;
     use crate::{Durability, Options, Span, Store};
 
-    /// D-C-3: however often a load is asked for and whatever it costs, the loads take at most `1 / SHARE` of the text of
+    /// D678: however often a load is asked for and whatever it costs, the loads take at most `1 / SHARE` of the text of
     /// the store, `FULL` at the start, and one load. And they do take it: the store loads as much as it can pay for.
     #[test]
     fn the_loads_take_a_part_of_the_work() {

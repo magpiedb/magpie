@@ -1,4 +1,4 @@
-//! Many traces open at once (ANU-72 step C; F-C-1 to F-C-4, D-C-1 to D-C-4): a company with many agents has every agent's
+//! Many traces open at once (ANU-72 step C; F173.1 to F173.4, D676 to D679): a company with many agents has every agent's
 //! trace in work at the same time. What a trace costs in the writer's memory, what the writer does when the tables do not
 //! fit, and that nothing of it changes an answer.
 //!
@@ -166,7 +166,7 @@ fn steps(agents: usize, with: &Store, without: &Store) -> (u64, u64) {
 }
 
 /// 3,000 agents in an account with room for the tables of two thirds of them. The tables that were not used for the longest
-/// time go, and the facts of their traces stay (D-C-2): no commit reads the spans of these traces from the index again.
+/// time go, and the facts of their traces stay (D677): no commit reads the spans of these traces from the index again.
 /// (Before, each of these traces was read again: its facts and its tables were one unit.)
 #[test]
 fn the_facts_of_a_trace_stay_when_its_tables_go() {
@@ -185,7 +185,7 @@ fn the_facts_of_a_trace_stay_when_its_tables_go() {
 
 /// 3,000 agents and a cache for the facts of 100 of them: every write finds its trace with no tables. (A company with more
 /// spans in its open traces than `trace_cache_spans`.) A load costs the work of writing tens of kilobytes of text, for a
-/// pointer or two: so the loads get a part of the work of the index and no more (the purse, D-C-3). Not one load for each
+/// pointer or two: so the loads get a part of the work of the index and no more (the purse, D678). Not one load for each
 /// write, as it was: 15,000 loads here.
 #[test]
 fn the_loads_are_a_small_part_of_the_work() {
@@ -225,7 +225,7 @@ fn a_store_with_no_piece_yet_shares_too() {
     same("the first piece", &with, &without);
 }
 
-/// A trace gets its tables back in the MIDDLE of a commit, at the first text that repeats (D-C-3). What the commit did to
+/// A trace gets its tables back in the MIDDLE of a commit, at the first text that repeats (D678). What the commit did to
 /// the trace before that counts: a span that was replaced owns nothing any more, and an hour that is written again whole
 /// shares nothing. (A pointer to a piece of a replaced span would have no owner: its text could not be read.)
 #[test]

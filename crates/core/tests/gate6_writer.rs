@@ -412,7 +412,7 @@ fn workload() -> Vec<Call> {
 }
 
 /// The workload, and then 600 traces that are open at the same time (two calls of a chat, a commit, the next call): their
-/// tables (about 400 bytes each, D-C-1) do not fit in a tiny W.
+/// tables (about 400 bytes each, D676) do not fit in a tiny W.
 fn crowded() -> Vec<Call> {
     let chats: Vec<Vec<Span>> = (0..600).map(|t| chat(&format!("crowd{t}"), 10_000 + t, 3, 40)).collect();
     let mut calls = workload();
@@ -1022,7 +1022,7 @@ fn the_tables_of_a_load_are_in_w_once_and_its_facts_are_not() -> Result<()> {
     let (st, accounts) = open(&d, manual(true))?;
     let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
     let before = mark();
-    // The next call of the chat: its text repeats, so the trace loads (D-C-3).
+    // The next call of the chat: its text repeats, so the trace loads (D678).
     st.upsert(vec![chat("t", 1_000, 11, 120).pop().expect("eleven calls")])?;
     st.commit()?;
     let (s, c, acc) = (seen(), testing::piece_counts(&st), testing::reload_accounts(&st));
@@ -1076,7 +1076,7 @@ fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<
         st.commit()?;
         st.close()?;
     }
-    // The next call of the chat: its text repeats, so the trace loads (D-C-3), and after the load the text is planned.
+    // The next call of the chat: its text repeats, so the trace loads (D678), and after the load the text is planned.
     let new = chat("t", 1_000, 9, 120).pop().expect("nine calls");
     let control = Store::open(&dc, manual(false))?;
     control.upsert(vec![new.clone()])?;
@@ -1133,7 +1133,7 @@ fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<
 
 /// W counts what the tables of a SMALL trace hold (the review of gate 6 steps 1 and 2, M3, its probe R6): 1,000 new
 /// traces, each one span with a text of about 1 KB (one or two pieces). The first tables were three hash maps that W
-/// counted too high (7,552 bytes a trace for 3,264), then 1,865 for 1,657; the compact table (D-C-1) takes 256 for 224.
+/// counted too high (7,552 bytes a trace for 3,264), then 1,865 for 1,657; the compact table (D676) takes 256 for 224.
 /// The test: at most 320 bytes a trace, the blocks of the writer's phase at least three quarters of what W reserves and
 /// never more.
 #[test]

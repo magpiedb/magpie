@@ -15,7 +15,7 @@
 //! decided before anything of the table changes); a table with no room for what it would learn stops learning (its
 //! stop place, as at `TABLE_LIMIT`); a trial (3.6) with no room fails, and the text follows the rules of a changed
 //! text (row 1, or a dirty hour and its rebuild). Between two operations the store evicts the tables of committed traces
-//! (the facts stay in the cache, D-C-2), and asks for a commit when the pending tables alone hold W (`Budget::pressed`).
+//! (the facts stay in the cache, D677), and asks for a commit when the pending tables alone hold W (`Budget::pressed`).
 //!
 //! What W does NOT hold (design 2.1, D-g6w-3 and D349): the facts of the cache (`trace_cache_spans` bounds them,
 //! the same with pieces on and off; the facts a load makes are in its lease only until they are published), the
