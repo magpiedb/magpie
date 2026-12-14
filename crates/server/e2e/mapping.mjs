@@ -61,8 +61,8 @@ export function readableSpan(s, resource, instrumentationScope) {
   };
 }
 
-/** What the mapping makes of a text attribute (genai.rs `to_text`), for the shapes of the benchmark data only: a
- * plain text loses its trailing white space; a JSON object `{"query": "..."}` (the tool arguments) becomes
+/** What the mapping makes of a text attribute (genai/text.rs), for the shapes of the benchmark data only: a
+ * plain text is that text; a JSON object `{"query": "..."}` (the tool arguments) becomes
  * `query: ...`. Any other JSON text throws: this check does not model it. */
 export function mappedText(t) {
   if (t == null) return '';
@@ -77,12 +77,12 @@ export function mappedText(t) {
     if (v !== null && typeof v === 'object') {
       const keys = Object.keys(v);
       if (!Array.isArray(v) && keys.length === 1 && keys[0] === 'query' && typeof v.query === 'string' && !/^\s*[[{]/.test(v.query)) {
-        return `query: ${v.query}`.trimEnd();
+        return `query: ${v.query}`;
       }
       throw new Error('a JSON text of a shape this check does not model');
     }
   }
-  return t.trimEnd();
+  return t;
 }
 
 /** The span the server should hold for a data span: the 14 fields, as the mapping makes them. */

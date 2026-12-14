@@ -12,6 +12,7 @@ The findings are F167 (bulk loads in groups) and F168 (only a text that repeats 
 | `step-b.jsonl` | three loads of each set and side with the new rule of the cut (F168) | `scripts/pwm.py` |
 | `log-on-b.jsonl` | five sets with the write log on (`Durability::Os`), two loads: `L` is the bytes at rest, `cut` the texts that were cut, `ptr` the texts with a pointer | `scripts/vx.py` |
 | `instructions-b.jsonl` | the instructions (`callgrind`) of a load of the first part of five sets, with the write log off | `scripts/pwcg.sh` |
+| `instructions-off-main.jsonl` | loads WITHOUT pieces on a Mac, main `97936cbb` against the code after the review, two rounds: instructions, peak memory footprint and CPU seconds | `/usr/bin/time -l magpie-bench ingest` |
 | `held-out.jsonl` | the made-up sets and three real ones in a random order, with writes of 1, 20, 100 and 1,000 spans: `off`, `step-b`, and `cut-all` (the rule of step A) | `scripts/pwx.py`, table: `scripts/pwgrid.py` |
 | `limits-cut.jsonl`, `limits-sorts.jsonl` | other limits of the rule. They were set from outside in a build for this only; the product has no such switch | `scripts/vx.py`, `scripts/pwx.py` |
 | `shuffled.jsonl` | a quarter and a half of the traces of two sets, the spans in a random order: pieces off, main, step A, step B | `scripts/part.py`, `scripts/pwm.py` |

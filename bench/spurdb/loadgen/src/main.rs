@@ -490,6 +490,36 @@ fn words_sha(s: &str) -> String {
     sha(&w.join(" "))
 }
 
+/// The words of the arguments or the result of a tool (data, D675): every key and every value, also `null`. A text that
+/// is JSON is opened. Written from the rule in crates/server/README.md, not with its code. Before D675 the server lost
+/// keys (`words_sha` says which), and this check expected that: the first release run on EC2 stopped here.
+fn data_words_sha(s: &str) -> String {
+    use serde_json::Value as V;
+    fn nested(s: &str) -> Option<V> {
+        s.trim_start().starts_with(['{', '[']).then(|| serde_json::from_str(s).ok()).flatten()
+    }
+    fn walk(v: &V, o: &mut Vec<String>) {
+        match v {
+            V::String(s) => match nested(s) {
+                Some(j) => walk(&j, o),
+                None => words(s, o),
+            },
+            V::Array(a) => a.iter().for_each(|x| walk(x, o)),
+            V::Object(m) => {
+                for (k, x) in m {
+                    words(k, o);
+                    walk(x, o);
+                }
+            }
+            x => words(&x.to_string(), o),
+        }
+    }
+    let mut w = vec![];
+    walk(&V::String(s.to_string()), &mut w);
+    w.sort_unstable();
+    sha(&w.join(" "))
+}
+
 fn truth(a: &Args) {
     let data = a.get("data");
     let spans = load(data);
@@ -590,9 +620,10 @@ fn truth(a: &Args) {
             let sp: Vec<_> = by[t]
                 .iter()
                 .map(|x| {
+                    let text_words = if x.kind == "tool_call" { data_words_sha } else { words_sha };
                     serde_json::json!({"spanId": hex(&xor(&x.span, &ms)), "parentSpanId": x.parent.map(|p| hex(&xor(&p, &ms))), "start": x.start + shift, "end": x.end + shift,
                     "kind": x.kind, "userId": x.user, "model": x.model, "tokens": if x.kind == "model_generation" { x.tin + x.tout } else { 0 }, "failed": x.error.is_some(),
-                    "input": sha(&x.input), "output": sha(&x.output), "inputWords": words_sha(&x.input), "outputWords": words_sha(&x.output)})
+                    "input": sha(&x.input), "output": sha(&x.output), "inputWords": text_words(&x.input), "outputWords": text_words(&x.output)})
                 })
                 .collect();
             let bytes: usize = by[t].iter().map(|x| x.input.len() + x.output.len()).sum();
@@ -1106,5 +1137,11 @@ mod tests {
         assert_eq!(words_sha(r#"{"query": "a b\nc", "n": 3}"#), words_sha("query: a b\nc\nn: 3"));
         assert_eq!(words_sha(r#"[{"role": "user", "type": "text", "content": "Hi \u00e9t"}]"#), words_sha("user: Hi \u{e9}t"));
         assert_ne!(words_sha("a b"), words_sha("a c"));
+        // The data of a tool keeps every key, also of a list, of an empty value and of a name that a message has.
+        assert_eq!(
+            data_words_sha(r#"{"id": "orchard", "view_range": [1, 50], "note": null, "content": {"type": "x"}}"#),
+            data_words_sha("id: orchard\nview_range:\n  - 1\n  - 50\nnote: null\ncontent:\n  type: x")
+        );
+        assert_ne!(data_words_sha(r#"{"view_range": [1, 50]}"#), data_words_sha("1 50"));
     }
 }

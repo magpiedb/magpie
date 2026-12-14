@@ -3,7 +3,7 @@ title: "Step search"
 description: "Find traces where things happened in an order: a step, then another, inside a step, a number of times, or a step that never came."
 ---
 
-From the next release. `steps` in `POST /v1/traces/find` is a list of steps. Each step is one span condition. A trace matches when its spans meet the steps in order. The word "refund", then a failed tool call:
+`steps` in `POST /v1/traces/find` is a list of steps. Each step is one span condition. A trace matches when its spans meet the steps in order. The word "refund", then a failed tool call:
 
 ```sh
 curl localhost:4318/v1/traces/find -d '{
@@ -126,7 +126,9 @@ curl localhost:4318/v1/traces/find -d '{
 
 A step with no relation comes after the last step above it that has no `count` and no `none`. A `count` or `none` step takes no one span, so no step can name it.
 
-So in `[A, {X, none}, B]` the `none` step means "no X after A at all", not "no X between A and B": B is after A, and the `none` step does not stand between them. For "no X between A and B", put the `none` step below both and give it both relations (a step names only steps above it):
+So in `[A, {X, none}, B]` the `none` step means "no X after A at all", not "no X between A and B": B is after A, and the `none` step does not stand between them.
+
+For "no X between A and B", put the `none` step below both and give it both relations (a step names only steps above it):
 
 ```json
 {

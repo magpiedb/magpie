@@ -18,7 +18,7 @@
 //! | `userId` | `extra.metadata.user_id` |
 //! | `tags` | `tags` |
 //! | `status`, `error` | `error` (then the status is `error`); else `status` `success` -> `ok`, `error` -> `error` |
-//! | `input`, `output` | `inputs`, `outputs` as readable text (the rule of the OpenTelemetry mapping, `genai::to_text`) |
+//! | `input`, `output` | `inputs`, `outputs` as readable text (the rule of the OpenTelemetry mapping, `genai/text.rs`; of a `tool` run: data) |
 //! | `attributes` | `metadata`: `extra.metadata`; `langsmith`: the project id, the rest of `extra`, and the token and cost numbers that were not used; `magpie.mapping` |
 //! | not set | `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`: the run format has no field for them |
 //! | `events` | `events` |
@@ -32,10 +32,11 @@
 use magpiedb::{Score, Span, Status};
 use serde_json::{json, Map, Value};
 
-use crate::genai::to_text;
+use crate::genai::run_texts;
 
 /// Goes into every span's attributes as `magpie.mapping`. Change it when the same run would give another span.
-const MAPPING: &str = "langsmith-1";
+/// 2: the inputs and outputs keep every key (the rule of mapping 4 of `genai.rs`, F171).
+const MAPPING: &str = "langsmith-2";
 
 /// A field that holds a JSON value, or the same as JSON text. The text is read with the plain reader, as the run
 /// itself is (`import.rs`): the reader of `Value` takes a reserved key in its own way in this build.
@@ -172,7 +173,7 @@ pub(super) fn map(run: &Value) -> Result<(Span, Vec<Score>), String> {
     (span.input_tokens, span.output_tokens, span.time_to_first_token_ms) = (input_tokens, output_tokens, time_to_first_token_ms);
     (span.cost, span.input_cost, span.output_cost) = costs;
     (span.status, span.error) = (status, error);
-    (span.input, span.output) = (to_text(value(run, "inputs")), to_text(value(run, "outputs")));
+    (span.input, span.output) = run_texts(&value(run, "inputs"), &value(run, "outputs"), kind == "tool_call", &mut attributes);
     (span.attributes, span.events) = (Some(json!(attributes)), events);
     Ok((span, scores))
 }

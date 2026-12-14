@@ -89,13 +89,13 @@ class Pic:
 
 
 def overview():
-    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 6 Dec 2026.")
+    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Release 0.2.0, 14 Dec 2026.")
     p.label(40, 150, "1   How apps use it")
     doors = [
         ("Rust app", "Uses the magpiedb crate inside its own process.", "built"),
-        ("Node.js app", "Uses magpiedb from npm. Built and tested. Not published yet.", "partly"),
-        ("Python app", "Uses magpiedb from PyPI. Built and tested. Not published yet.", "partly"),
-        ("Any app with OpenTelemetry", "Sends traces to magpie-server. Keys, TLS, tenants, imports, a viewer, MCP for AI agents.", "built"),
+        ("Node.js app", "Uses magpiedb from npm inside its own process.", "built"),
+        ("Python app", "Uses magpiedb from PyPI inside its own process.", "built"),
+        ("Any app with OpenTelemetry", "Sends traces to magpie-server. Keys, TLS, tenants, a viewer, Grafana, MCP for AI agents.", "built"),
     ]
     for i, (title, body, status) in enumerate(doors):
         x = 40 + i * 390
@@ -105,7 +105,7 @@ def overview():
     parts = [
         ("Write", "Private data can be masked first. Then the write log (safe after a crash), a queue, one writer thread, a commit."),
         ("Store", "Span index: every word of every prompt and reply. Traces index: one row per trace, one row per session, scores, saved sums."),
-        ("Read", "Search words and phrases. Questions on a whole trace. Sessions. Sums and percentiles. Page by page, with previews."),
+        ("Read", "Search words and phrases. Questions on a whole trace. Sessions. Sums. Compare two runs. Why did these runs fail?"),
     ]
     for i, (title, body) in enumerate(parts):
         x = 64 + i * 500
@@ -114,8 +114,8 @@ def overview():
             p.arrow(x - 30, 518, x - 1, 518)
     p.label(40, 678, "3   Where the files live")
     homes = [
-        ("Local disk", "The default.", "built"),
-        ("S3", "Upload after commits. Start a new machine from the bucket. Read-only servers. Tested on a local copy of S3 and on Amazon S3.", "built"),
+        ("Local disk", "The default. A new file format comes with an upgrade in place.", "built"),
+        ("S3", "Upload after commits. Start a new machine from the bucket. Read-only servers. One writer, also after a network cut.", "built"),
         ("Many readers, one writer", "Read-only processes open the same store, each at one commit.", "built"),
     ]
     for i, (title, body, status) in enumerate(homes):
@@ -124,20 +124,20 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Compare two test runs item by item. "
-          "Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
+          "A long text that repeats is kept once by default. "
+          "The Grafana plugin in the Grafana catalog. Open one whole trace faster.", "planned")
     p.legend(1056)
     p.save("overview.svg")
 
 
 def engine():
-    p = Pic(1565, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 6 Dec 2026.")
+    p = Pic(1565, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Release 0.2.0, 14 Dec 2026.")
     p.frame(40, 120, 470, 1040, "Write path")
     steps = [
         ("write / upsert / scores / delete", "The app or the server gives spans. upsert replaces a span. A delete removes all data of a user, a session or a filter."),
         ("Write log", "Private data can be masked before this point. Then saved on disk. After a crash, no accepted write is lost."),
         ("Queue", "Has a byte limit, so memory stays small. The caller does not wait for a commit."),
-        ("One writer thread", "Adds the spans to the span index. Makes the row of each trace and session it touched again."),
+        ("One writer thread", "Adds the spans (a big load: with more threads). Makes the row of each touched trace and session again."),
         ("Commit", "Traces index first, then span index. If the process stops between the two, the next open repairs it."),
     ]
     for i, (title, body) in enumerate(steps):
@@ -168,14 +168,14 @@ def engine():
         h = 76 + 26 * len(wrap(body, 382, 18))
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
-    # Pieces (docs/DESIGN-PIECES.md; the memory limits: F101, F102). "partly": the timed run and the default are open.
+    # Pieces (docs/DESIGN-PIECES.md; the memory limits: F101, F102). "partly": the loads, the long run and the default are open.
     p.box(40, 1190, 1520, 150, "Pieces: a long text that repeats is kept once (an option, off by default)",
           "An agent sends its whole chat again with each model call. With this option the store cuts each long text into pieces and keeps "
           "a repeated piece once. Its memory has fixed limits: 128 MiB for the writer of a store, 64 MiB for a scan, 64 MiB for a reader. "
-          "Built and tested, on main. Open: the timed run on a quiet machine (on against off, and off against the code before), "
-          "then the choice of the default.", "partly")
+          "Built and tested, on main. Open: loads that are as fast as without it, then one long run with every check, "
+          "then on by default.", "partly")
     p.box(40, 1365, 1520, 115, "Next in the engine (planned)",
-          "A join of two test runs by item. Fewer threads per open store. Less disk space.", "planned")
+          "Open one whole trace faster (needs a new file format; the upgrade in place is built). Rank by best match. Fewer open files at 1 billion spans.", "planned")
     p.legend(1531)
     p.save("engine.svg")
 

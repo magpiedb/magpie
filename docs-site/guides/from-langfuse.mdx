@@ -4,10 +4,6 @@ description: "Point the Langfuse SDK at magpie-server with three environment var
 sidebarTitle: "From Langfuse"
 ---
 
-<Note>
-From the next release. `magpie-server` 0.1.0 answers the Langfuse SDK with `401` (with keys) or `404` (without keys), and stores nothing. With 0.1.0, send OpenTelemetry spans instead: [Send traces with OpenTelemetry](/guides/opentelemetry).
-</Note>
-
 The Langfuse SDK sends OpenTelemetry spans, and `magpie-server` takes them as they are: its `Basic` header, its path `/api/public/otel/v1/traces` and its `langfuse.*` names. Change three variables:
 
 ```sh

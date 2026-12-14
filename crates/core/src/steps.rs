@@ -45,12 +45,16 @@ use crate::query::{DistinctNum, InNumSet, NumRange, NumSet, Plan};
 use crate::span::f;
 use crate::{Error, Filter, Result, Store, TraceRef};
 
-/// One step of a step search. JSON: `{"as": "plan", "span": {"name": "plan"}}`,
-/// `{"span": {"kind": "tool_call", "hasError": true}, "childOf": "plan"}`,
-/// `{"span": {"name": "search"}, "count": {"min": 3}}`, `{"span": {"kind": "tool_call"}, "same": ["name"], "none": true}`.
+/// One step of a step search (`TraceQuery::steps`).
 ///
-/// A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf` comes after the last
-/// step above it that has no `count` and no `none` (if there is one). The rules: steps.rs.
+/// JSON: `{"as": "plan", "span": {"name": "plan"}}`,
+/// `{"span": {"kind": "tool_call", "hasError": true}, "childOf": "plan"}`,
+/// `{"span": {"name": "search"}, "count": {"min": 3}}`,
+/// `{"span": {"kind": "tool_call"}, "same": ["name"], "none": true}`.
+///
+/// A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf` comes after the last step
+/// above it that has no `count` and no `none` (if there is one).
+// The rules are at the top of this file.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Step {
@@ -82,8 +86,10 @@ pub struct Step {
     pub none: bool,
 }
 
-/// A field of `Step::same`. JSON: `"name"`, `"kind"`, `"model"`, `"userId"`, `"sessionId"`, `"service"`,
-/// `"environment"`. A span with no value (an empty name, no model) is not the same as any span.
+/// A field of `Step::same`.
+///
+/// JSON: `"name"`, `"kind"`, `"model"`, `"userId"`, `"sessionId"`, `"service"`, `"environment"`. A span with no value
+/// (an empty name, no model) is not the same as any span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SameField {

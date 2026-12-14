@@ -85,7 +85,7 @@ The server writes spans with `upsert`: a batch that arrives twice (a retry) is s
 | `429` | `UNAVAILABLE` | Busy: 16 writes run and 64 wait. With `Retry-After: 1`. | yes |
 | `503` | `UNAVAILABLE` | The store cannot write. On a nearly full disk the text starts with `io: DISK_FULL:`. The export passes when there is room again, with no restart ([A full disk](/operations/disk-full)). | yes |
 
-Over HTTP, an error body (but for a `415` of an unknown content type, which is plain text) is a `google.rpc.Status`, as `{"code":3,"message":"this API key may not write"}`. Read the HTTP status, not this `code`: in 0.1.0 the `code` is `14` for `429` and `503`, `8` for `413`, and `3` for the other `4xx` codes, also `401` and `403`.
+Over HTTP, an error body (but for a `415` of an unknown content type, which is plain text) is a `google.rpc.Status`, as `{"code":3,"message":"this API key may not write"}`. Read the HTTP status, not this `code`: the `code` is `14` for `429` and `503`, `8` for `413`, and `3` for the other `4xx` codes, also `401` and `403`.
 
 ## Partial success
 
@@ -100,6 +100,7 @@ The server refuses a bad span alone. The answer is `200` with `partialSuccess` (
 }
 ```
 
+- Span numbers start at zero. The example shows a failure on the second span.
 - A span is refused for bad ids (not 16 or 8 bytes, or all zero; in JSON also an id that is not hex), no start time, or an end before its start.
 - In OTLP/JSON, a span is also refused for a value that is wrong for its field: a time that is no whole number from 0 to 2^64-1, an `intValue` that is no 64-bit integer, a `bytesValue` that is not base64, an item of `attributes` that is not an object.
 - The message names the span by its number in the request and the field by its path (`span 7: attributes[1].value.intValue is not a whole number of 64 bits ...`). It does not give the value.
@@ -107,7 +108,9 @@ The server refuses a bad span alone. The answer is `200` with `partialSuccess` (
 
 ## Metrics and logs
 
-Magpie stores traces only. `POST /v1/metrics`, `POST /v1/logs` and the gRPC services `MetricsService` and `LogsService` answer `200` (gRPC `OK`) with a partial success. Every data point or log record is counted as rejected, and nothing is stored. An SDK does not send such a request again.
+`POST /v1/metrics` and the gRPC `MetricsService` answer `200` (gRPC `OK`) with a partial success. Magpie counts every data point as rejected. The SDK does not send it again.
+
+`POST /v1/logs` and the gRPC `LogsService` reject ordinary logs the same way. Since 0.2.0, Magpie stores [GenAI message events and evaluation results](/guides/genai-events) as child spans and scores.
 
 ```json wrap
 {
@@ -118,8 +121,8 @@ Magpie stores traces only. `POST /v1/metrics`, `POST /v1/logs` and the gRPC serv
 }
 ```
 
-- Logs get `rejectedLogRecords` and `OTEL_LOGS_EXPORTER=none` in the message.
-- The checks of `/v1/traces` hold: content type, gzip, the key and its `write` right, the tenant, the body limit, `429` when busy. A body that is not a request is `400`. No store opens for the request.
+- Rejected logs get `rejectedLogRecords` and `OTEL_LOGS_EXPORTER=none` in the message.
+- The checks of `/v1/traces` hold: content type, gzip, the key and its `write` right, the tenant, the body limit, `429` when busy. A body that is not a request is `400`. The server opens a store only when it has data to save.
 - The server prints one line on stderr for the first metrics request, and one for the first logs request.
 - Before, these routes answered `404` (gRPC `UNIMPLEMENTED`). The OpenTelemetry Python SDK logged an error at every export. OpenLIT sends metrics and events by default.
 
@@ -132,12 +135,22 @@ Magpie stores traces only. `POST /v1/metrics`, `POST /v1/logs` and the gRPC serv
     - `null` is the default of any field.
   </Accordion>
   <Accordion title="A text cut inside an emoji">
-    JSON writers (`JSON.stringify`, Python's `json.dumps`) write the half of a UTF-16 surrogate pair that is left as an escape (`"...\ud83d"`). The server stores each such half as U+FFFD, what the protobuf exporters send for the same text. The answer is `200` with `partialSuccess`, `rejectedSpans` `0`, and the count in `errorMessage` (the OTLP spec allows a warning so).
+    JSON writers (`JSON.stringify`, Python's `json.dumps`) write the half of a UTF-16 surrogate pair that is left as an escape (`"...\ud83d"`). The server stores each such half as U+FFFD, what the protobuf exporters send for the same text.
+
+    The answer is `200` with `partialSuccess`, `rejectedSpans` `0`, and the count in `errorMessage` (the OTLP spec allows a warning so).
 
     The same holds for every JSON the server reads (the query API, `import`), and for the Node and Python packages.
   </Accordion>
   <Accordion title="Very deep values">
-    A span has at most 64 levels ([depth rule](/reference/api/errors#how-deep-can-a-filter-be)). A JSON text of 128 levels or more gets `400` (`recursion limit exceeded`). An OTLP body cannot bring a span that deep: the OTLP readers stop a deeper value first, also with `400`. Protobuf stops at 100 of its own levels (a list in a list is two). JSON takes at most 127 levels (a list in a list is three). Over gRPC the answer is `INTERNAL`, from the gRPC library, before the server sees the body.
+    A span has at most 64 levels ([depth rule](/reference/api/errors#how-deep-can-a-filter-be)). An OTLP body cannot bring a span that deep: the OTLP readers stop a deeper value first.
+
+    | body | stops at | answer |
+    |---|---|---|
+    | JSON text | 128 levels or more | `400` (`recursion limit exceeded`) |
+    | OTLP/JSON | more than 127 levels (a list in a list is three) | `400` |
+    | protobuf | 100 of its own levels (a list in a list is two) | `400` |
+
+    Over gRPC the answer is `INTERNAL`, from the gRPC library, before the server sees the body.
   </Accordion>
 </AccordionGroup>
 

@@ -1,0 +1,16 @@
+{"set": "small", "build": "97936cbb", "round": 1, "pieces": 0, "instructions": 315479785047, "peak_footprint_bytes": 1937393536, "cpu_s": 41.96}
+{"set": "small", "build": "c9e9aec5", "round": 1, "pieces": 0, "instructions": 308837203335, "peak_footprint_bytes": 1988708248, "cpu_s": 37.35}
+{"set": "real-wildchat", "build": "97936cbb", "round": 1, "pieces": 0, "instructions": 359644113029, "peak_footprint_bytes": 2143537384, "cpu_s": 41.27}
+{"set": "real-wildchat", "build": "c9e9aec5", "round": 1, "pieces": 0, "instructions": 360004876398, "peak_footprint_bytes": 2250246280, "cpu_s": 43.86}
+{"set": "real-swe-smith", "build": "97936cbb", "round": 1, "pieces": 0, "instructions": 279293226199, "peak_footprint_bytes": 1370457576, "cpu_s": 27.23}
+{"set": "real-swe-smith", "build": "c9e9aec5", "round": 1, "pieces": 0, "instructions": 274418081994, "peak_footprint_bytes": 1322714576, "cpu_s": 27.83}
+{"set": "heavy", "build": "97936cbb", "round": 1, "pieces": 0, "instructions": 790150133256, "peak_footprint_bytes": 1890552328, "cpu_s": 88.53}
+{"set": "heavy", "build": "c9e9aec5", "round": 1, "pieces": 0, "instructions": 766509634027, "peak_footprint_bytes": 1805486840, "cpu_s": 88.06}
+{"set": "small", "build": "97936cbb", "round": 2, "pieces": 0, "instructions": 312957521864, "peak_footprint_bytes": 2024703944, "cpu_s": 39.15}
+{"set": "small", "build": "c9e9aec5", "round": 2, "pieces": 0, "instructions": 305621769365, "peak_footprint_bytes": 1803896608, "cpu_s": 38.57}
+{"set": "real-wildchat", "build": "97936cbb", "round": 2, "pieces": 0, "instructions": 358368059450, "peak_footprint_bytes": 2286012744, "cpu_s": 44.72}
+{"set": "real-wildchat", "build": "c9e9aec5", "round": 2, "pieces": 0, "instructions": 358711207885, "peak_footprint_bytes": 1981876096, "cpu_s": 45.2}
+{"set": "real-swe-smith", "build": "97936cbb", "round": 2, "pieces": 0, "instructions": 279196908822, "peak_footprint_bytes": 1384449536, "cpu_s": 32.48}
+{"set": "real-swe-smith", "build": "c9e9aec5", "round": 2, "pieces": 0, "instructions": 273725946478, "peak_footprint_bytes": 1294304720, "cpu_s": 29.86}
+{"set": "heavy", "build": "97936cbb", "round": 2, "pieces": 0, "instructions": 785594892752, "peak_footprint_bytes": 1585187600, "cpu_s": 89.79}
+{"set": "heavy", "build": "c9e9aec5", "round": 2, "pieces": 0, "instructions": 764828086936, "peak_footprint_bytes": 1580223080, "cpu_s": 89.78}

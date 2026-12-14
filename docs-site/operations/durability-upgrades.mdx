@@ -17,7 +17,7 @@ magpie-server --dir traces --durability disk
 |---|---|---|
 | `disk` (default) | a crash of the machine: the write is in the write log on disk before the answer | live traffic |
 | `os` | a crash of the server process, not of the machine | faster writes, if a machine crash may lose the last moment |
-| `none` | nothing after the last commit (about every 0.5 s) | imports and loads that you can run again |
+| `none` | nothing after the last commit | imports and loads that you can run again |
 
 A restart replays the write log. The crash tests (`kill -9` in the middle of writes, with checked answers) are in [`docs/FINDINGS.md` F17](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md). A live demo: [`docs/DEMO.md`](https://github.com/magpiedb/magpie/blob/main/docs/DEMO.md), step 7.
 
@@ -37,11 +37,11 @@ A server, the Node package and the Python package refuse the store with the same
 
 | case | what to do |
 |---|---|
-| a store of an older build | In 0.1.0 there is no upgrade in place: export with the old build, import with the new one ([Backup and import](/operations/backup-import)). The import keeps one copy of a span that the library's `write` stored twice. From the next release: [the upgrade in place](/operations/upgrade). |
+| a store of an older build | If the format changed, [upgrade the store in place](/operations/upgrade). |
 | a store of a newer build | Refused, and nothing is changed. Go back to the newer build. |
 | a folder with files and no `store.json` | Refused. A new store needs an empty folder. |
 
-## From 0.1.0 to the next release
+## From 0.1.0 to 0.2.0
 
 There is no format change, so there is no upgrade step:
 
@@ -49,13 +49,13 @@ There is no format change, so there is no upgrade step:
 2. Change the program (the binary, the image or the package).
 3. Start it on the same folder.
 
-The way back is the same: stop, put 0.1.0 back, start. 0.1.0 opens a store that the next release wrote.
+The way back is the same: stop, put 0.1.0 back, start. 0.1.0 opens a store that 0.2.0 wrote.
 
-What is different in the answers: [`CHANGELOG.md`](https://github.com/magpiedb/magpie/blob/main/CHANGELOG.md), "If you upgrade from 0.1.0". The check behind this page: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md), F146.
+What is different in the answers: [`CHANGELOG.md`](https://github.com/magpiedb/magpie/blob/main/CHANGELOG.md), "Before you update". The check behind this page: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md), F146.
 
 ## A release with a new format
 
-From the next release, a new server upgrades an old store in its folder, and keeps the old files until you are sure: [Upgrade a store](/operations/upgrade). A server never upgrades a store by itself, unless you start it with `--upgrade auto`.
+Since 0.2.0, a new server upgrades an old store in its folder, and keeps the old files until you are sure: [Upgrade a store](/operations/upgrade). A server never upgrades a store by itself, unless you start it with `--upgrade auto`.
 
 <Columns cols={2}>
   <Card title="Upgrade a store" icon="arrow-up-right-dots" href="/operations/upgrade">

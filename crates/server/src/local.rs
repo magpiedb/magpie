@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -54,6 +54,8 @@ struct State {
 pub struct Local {
     dir: PathBuf,
     opts: Options,
+    /// The retention of `start_retention`: every later open for writing takes it. None: the one of `opts`.
+    keep: OnceLock<Duration>,
     /// The store in use. A request takes a handle under the read lock; a reopen holds the write lock, so a
     /// request that comes then waits for the new store. None: nothing opens (the next look tries again).
     slot: RwLock<Option<Arc<Store>>>,
@@ -142,6 +144,7 @@ impl Local {
         let local = |store, said, wait| Local {
             dir: dir.to_path_buf(),
             opts: opts.clone(),
+            keep: OnceLock::new(),
             slot: RwLock::new(Some(Arc::new(store))),
             state: Mutex::new(State { said, next: Instant::now() + wait, wait, refused: 0 }),
             why: Mutex::new(String::new()),
@@ -182,6 +185,7 @@ impl Local {
         let l = Local {
             dir: dir.to_path_buf(),
             opts: opts.clone(),
+            keep: OnceLock::new(),
             slot: RwLock::new(store),
             state: Mutex::new(State { said: Said::Cannot, next: Instant::now() + FIRST, wait: FIRST, refused: 0 }),
             why: Mutex::new(e.to_string()),
@@ -189,6 +193,21 @@ impl Local {
             old_copy_said: Mutex::new(None),
         };
         Ok(l)
+    }
+
+    /// Starts the retention. A server opens its store with `Options::retention` None and calls this when nothing can
+    /// stop its start any more: an open with a retention drops old spans at once, and a start that is refused after
+    /// that has deleted data (D672). A store that is held read-only (a full disk) takes it when it opens for writing.
+    pub fn start_retention(&self, keep: Duration) {
+        let keep = *self.keep.get_or_init(|| keep);
+        if let Some(s) = self.slot.read().unwrap().as_ref() {
+            let _ = s.set_retention(Some(keep));
+        }
+    }
+
+    /// The options of an open for writing after the first one.
+    fn opts_now(&self) -> Options {
+        Options { retention: self.keep.get().copied().or(self.opts.retention), ..self.opts.clone() }
     }
 
     /// The spans of the store, for the start message. None: no store is open.
@@ -304,7 +323,7 @@ impl Local {
 
     /// Opens the store for writing again. True: the store in use is a new writer.
     fn reopen(&self) -> bool {
-        let writer = |why: &Mutex<String>| match Store::open(&self.dir, self.opts.clone()) {
+        let writer = |why: &Mutex<String>| match Store::open(&self.dir, self.opts_now()) {
             Ok(store) => Some(Arc::new(store)),
             Err(e) => {
                 let e = e.to_string();

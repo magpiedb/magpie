@@ -22,7 +22,7 @@ Under it, the server refuses new spans and scores before the disk is full. Every
 
 | where | what you see |
 |---|---|
-| a write of spans or scores | `503` (gRPC `UNAVAILABLE`), with a text that starts with `io: DISK_FULL:`. Nothing of the request is stored, and OTLP clients send it again. In 0.1.0 a write of scores gets `500` with the same text and no `Retry-After` (fixed after 0.1.0). |
+| a write of spans or scores | `503` (gRPC `UNAVAILABLE`), with a text that starts with `io: DISK_FULL:`. Nothing of the request is stored, and OTLP clients send it again. |
 | `GET /healthz` | `503` with `writes are refused: the disk is nearly full`, and `200 ok` again after. A load balancer can send exports elsewhere. |
 | the log | One line when the state changes, not one per request: `the disk is nearly full: ... New spans and scores are refused (503)`, then `there is room on the disk again: writes are taken again.` |
 

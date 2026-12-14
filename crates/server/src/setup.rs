@@ -3,7 +3,7 @@
 //! traces to Magpie: the install line, the environment variables and the code. It never writes a file and never
 //! connects to anything.
 //!
-//! Every setup is copied from the docs, with what the docs say about its test: `crates/server/README.md`, "From an
+//! Every setup is copied from the docs, with what the docs say about its test: `crates/server/docs/reference.md`, "From an
 //! agent framework", `docs/guide/opentelemetry.md`, "Point your app at Magpie", and for an app that calls the OpenAI
 //! or Anthropic SDK itself `docs-site/agent-setup.mdx` (ANU-96; run by `crates/server/e2e/sdk/run.mjs`).
 //! `every_setup_is_in_the_docs` checks that each is still there word for word: change a setup in the docs first
@@ -18,7 +18,7 @@ use crate::doctor::DEFAULT_URL;
 
 // Where the user reads the same setup. A user of `magpie-server setup` has the program, not this repo: pages of the docs
 // site, not files. The test below reads the file of the repo behind each one.
-const README: &str = "https://docs.magpiedb.com/guides/opentelemetry#set-up-your-framework"; // crates/server/README.md, "From an agent framework"
+const README: &str = "https://docs.magpiedb.com/guides/opentelemetry#set-up-your-framework"; // crates/server/docs/reference.md, "From an agent framework"
 const GUIDE: &str = "https://docs.magpiedb.com/guides/opentelemetry"; // docs/guide/opentelemetry.md, "Point your app at Magpie"
 const AGENT_SETUP: &str = "https://docs.magpiedb.com/guides/openai-anthropic"; // docs-site/agent-setup.mdx, "Step 8: Add the setup"
 
@@ -45,8 +45,8 @@ const OPENAI_AGENTS: Recipe = Recipe {
     id: "openai-agents",
     title: "OpenAI Agents SDK (Python)",
     language: "python",
-    tested: false,
-    tested_note: "Not tested.",
+    tested: true,
+    tested_note: "Tested on 2026-12-07 with `openai-agents` 0.26.2 and `openinference-instrumentation-openai-agents` 2.9.0, against a local mock of the OpenAI API: the run is found by a word of its prompt, with the model and the tokens on the model span (`model_generation`); the agent spans are `agent_run`.",
     install: Some("pip install openai-agents openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp"),
     env: &[],
     code: Some((
@@ -61,7 +61,10 @@ provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("http://127.0.0.
 OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
 # ... then run your agents as usual"#,
     )),
-    notes: &["It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`)."],
+    notes: &[
+        "It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`).",
+        "Call `provider.shutdown()` before a short script ends: it sends the last spans.",
+    ],
     source: README,
     docs: Some("https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents"),
 };
@@ -78,7 +81,7 @@ const VERCEL_AI: Recipe = Recipe {
         "js",
         r#"import { NodeSDK } from '@opentelemetry/sdk-node'
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
-import { registerTelemetry } from 'ai'
+import { registerTelemetry, generateText } from 'ai'
 import { OpenTelemetry } from '@ai-sdk/otel'
 
 const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
@@ -162,8 +165,8 @@ const MASTRA: Recipe = Recipe {
     id: "mastra",
     title: "Mastra",
     language: "javascript",
-    tested: false,
-    tested_note: "Not tested.",
+    tested: true,
+    tested_note: "Tested with `@mastra/core` 1.89.0, `@mastra/observability` 1.25.1, `@mastra/otel-exporter` 1.6.5 and the AI SDK's `MockLanguageModelV4` (`ai` 7.1.5). The agent answered directly, called a tool and ran in a workflow step. No live model was tested.",
     install: Some("npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto"),
     env: &[],
     code: Some((
@@ -172,18 +175,29 @@ const MASTRA: Recipe = Recipe {
 import { Observability } from '@mastra/observability'
 import { OtelExporter } from '@mastra/otel-exporter'
 
+const exporter = new OtelExporter({
+  provider: {
+    custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' },
+  },
+  signals: { logs: false },
+  metadataMapping: { userId: 'user.id' },
+})
+
 export const mastra = new Mastra({
-  // ... your agents
+  // ... your agents and workflows
   observability: new Observability({
-    configs: { default: { serviceName: 'my-agent', exporters: [
-      new OtelExporter({ provider: { custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' } } }),
-    ] } },
+    configs: { default: { serviceName: 'my-agent', exporters: [exporter] } },
   }),
 })"#,
     )),
-    notes: &[],
+    notes: &[
+        "Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived.",
+        "Set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`. The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.",
+        "To keep the agent in the workflow trace, call `mastra.getAgent` on the step's own `mastra`.",
+        "Mastra adds a parent span of kind `model_generation` around the calls. Only the `chat` spans have the model and tokens.",
+    ],
     source: README,
-    docs: Some("https://mastra.ai/docs/observability/tracing/exporters/otel"),
+    docs: Some("https://mastra.ai/integrations/observability/opentelemetry"),
 };
 
 /// The environment of the zero-code Python setup (`opentelemetry-instrument`): the OTLP address, a service name, and
@@ -656,7 +670,7 @@ mod tests {
     /// about its test and the link. A setup that is changed in the docs (after a run) must be changed here too.
     #[test]
     fn every_setup_is_in_the_docs() {
-        let readme = include_str!("../README.md");
+        let readme = include_str!("../docs/reference.md");
         let guide = include_str!("../../../docs/guide/opentelemetry.md");
         // The page of the docs site has its code blocks in lists and tabs too: compared with no indent.
         let flat = |t: &str| t.lines().map(str::trim_start).collect::<Vec<_>>().join("\n");

@@ -33,8 +33,10 @@ type Relevance = tantivy::Score;
 // binding: camelCase field names, unknown fields refused, `null` the same as a missing field. Shared examples with
 // their answers: testdata/query-examples.json.
 
-/// `limit` of a search, trace or session query when the JSON leaves it out or sends `null`, and in the Rust
-/// `Default` of these queries (ANU-93: it was 0 there, so `..Default::default()` gave the count and no rows).
+/// The `limit` of a search, trace or session query that gives none.
+///
+/// That is: when the JSON leaves it out or sends `null`, and in the Rust `Default` of these queries.
+// ANU-93: it was 0 in the Rust `Default`, so `..Default::default()` gave the count and no rows.
 pub const DEFAULT_LIMIT: usize = 50;
 
 pub(crate) fn default_limit() -> usize {
@@ -135,23 +137,32 @@ fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(Strin
     }
 }
 
-/// Text to find in span `input` or `output`. Text is split into words the same way it was indexed (lowercase).
-/// JSON: `{"words": "refund policy"}`, `{"phrase": "refund policy"}`, `{"contains": "fund pol"}` or
-/// `{"prefix": "refund pol"}`.
+/// How a text is searched, in the `input` or `output` of a span.
+///
+/// A text is split into words the same way it was indexed (lowercase). JSON: `{"words": "refund policy"}`,
+/// `{"phrase": "refund policy"}`, `{"contains": "fund pol"}` or `{"prefix": "refund pol"}`.
 ///
 /// In `Words`, a space is what makes two words free of each other. Characters with no space between them are found
-/// together, in their order: `e-mail` is `e` next to `mail`, `user@example.com` is that address, and a run of
-/// Thai, Korean or Chinese characters is that run (their text is indexed as pairs of characters or one character
-/// at a time: without this, a word would hit every text that has its pieces in other places).
+/// together, in their order:
 ///
-/// `Contains` and `Prefix` also find a part of a word. They read the list of the different words of each segment
-/// (contains.rs): the cost follows the number of different words, and a short piece matches many of them.
+/// - `e-mail` is `e` next to `mail`
+/// - `user@example.com` is that address
+/// - a run of Thai, Korean or Chinese characters is that run
 ///
-/// Two limits (`Error::InvalidQuery`). A phrase of 4,096 positions or more is refused. A position is a word, or a
-/// word too long to index (256 bytes or more) between two words. And a phrase with 64 or more words too long to
-/// index in a row between two of its words is refused (63 are answered). A `Phrase`, a `Contains` and a `Prefix`
-/// text are one phrase; in `Words` each part between spaces is a phrase of its own, so `Words` takes any number of
-/// words.
+/// `Contains` and `Prefix` also find a part of a word. They read the list of the different words of each segment, and a
+/// short piece matches many of them, so it is slower.
+///
+/// These are errors (`Error::InvalidQuery`):
+///
+/// - a phrase of 4,096 positions or more (a position is a word, or a word too long to index between two words)
+/// - a phrase with 64 or more words too long to index in a row between two of its words (63 are answered)
+/// - a `Contains` or `Prefix` of several pieces that match more than 16,384 different words in one segment
+///
+/// A word of 256 bytes or more is too long to index. `Phrase`, `Contains` and `Prefix` are one phrase each; in `Words`
+/// each part between spaces is one, so `Words` takes any number of words.
+// A text of Thai, Korean or Chinese is indexed as pairs of characters or one character at a time: if the parts were
+// free of each other, a word would hit every text that has its pieces in other places. The cost of `Contains` and
+// `Prefix` follows the number of different words (contains.rs).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Text {
@@ -160,13 +171,16 @@ pub enum Text {
     Words(String),
     /// The words must occur next to each other, in this order, in input or in output.
     Phrase(String),
-    /// The string as a user of `LIKE '%...%'` types it. One piece is found anywhere inside a word: `und` finds
-    /// `refund`, `funding` and `REFUNDED`. In a string of several pieces, the first piece is the end of a word,
-    /// the last piece is the start of a word, the pieces between are whole words, and all are next to each other:
-    /// `fund pol` finds `refund policy`. Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the
-    /// same string, and signs and spaces at the two ends are left out. One character of Thai or Korean finds the
-    /// runs that have it. Several pieces must not match more than 16,384 different words in one segment: the
-    /// query fails with an error that says so.
+    /// The string as typed for `LIKE '%...%'`, also inside words.
+    ///
+    /// - One piece is found anywhere in a word: `und` finds `refund`, `funding` and `REFUNDED`.
+    /// - Of several pieces, the first is the end of a word, the last is the start of a word, and the pieces between are
+    ///   whole words, all next to each other: `fund pol` finds `refund policy`.
+    /// - Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the same string. Signs and spaces at the two
+    ///   ends are left out.
+    /// - One character of Thai or Korean finds the runs that have it.
+    ///
+    /// Several pieces that match more than 16,384 different words in one segment are an error.
     Contains(String),
     /// As `Phrase`, but the last word may be the start of a longer word: `refund` finds `refunded`, `refund pol`
     /// finds `refund policy`. The same limit as `Contains` for a text of several words.
@@ -292,8 +306,11 @@ pub struct SpanList {
     pub next_cursor: Option<String>,
 }
 
-/// A range of one total of a trace: `min <= value <= max`; each end may be left out. A trace with no value for the
-/// total (a duration, while no span has ended) is in no range, not even `{}`. `min` above `max` matches no trace.
+/// A range of one total of a trace: `min <= value <= max`.
+///
+/// Each end may be left out. A trace with no value for the total (a duration, while no span has ended) is in no range,
+/// not even `{}`. `min` above `max` matches no trace.
+///
 /// JSON: `{"min": 1000}`, `{"min": 1, "max": 5}`, `{}` (any value).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -354,8 +371,10 @@ pub struct TraceFilter {
     pub not: Option<Box<TraceFilter>>,
 }
 
-/// Conditions on a score. All set conditions must hold. In a trace query (`any_score`): on the scores of a trace
-/// (on the trace itself or on one of its spans). In `Store::aggregate_scores`: on the scores that are summed.
+/// Conditions on a score. All set conditions must hold.
+///
+/// In a trace query (`any_score`): on the scores of a trace (on the trace itself or on one of its spans). In
+/// `Store::aggregate_scores`: on the scores that are summed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScoreFilter {
@@ -376,12 +395,13 @@ pub struct ScoreFilter {
     pub to: Option<i64>,
 }
 
-/// Traces that match `filter`, whose root span matches `root`, and that have, for each entry of `any_span`, at
-/// least one matching span, and for each entry of `any_score`, at least one matching score. Different entries may
-/// match different spans: that is the cross-span query (Q7).
+/// Finds traces: a trace must meet every condition that is given.
 ///
-/// `root`, `any_span` and `any_score` mean the same as the fields of `TraceFilter` with these names; here they are
-/// for the query with no `or` and no `not`. All of them must hold, and the `steps` too.
+/// The conditions are `filter`, `root`, each entry of `any_span` (at least one span of the trace matches it) and of
+/// `any_score` (at least one score matches it), and `steps`. Different entries of `any_span` may match different spans.
+///
+/// `root`, `any_span` and `any_score` mean the same as the fields of `TraceFilter` with these names; here they are for
+/// the query with no `or` and no `not`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct TraceQuery {
@@ -395,10 +415,15 @@ pub struct TraceQuery {
     pub any_span: Vec<Filter>,
     #[serde(deserialize_with = "crate::null_default")]
     pub any_score: Vec<ScoreFilter>,
-    /// Step search (ANU-109, steps.rs): spans of the trace that meet these steps, in their order, in the tree and in
-    /// counts, and steps that must not happen. Each matching trace gives the spans of its steps
-    /// (`TraceRef::step_spans`). Only here, not in `TraceFilter` (D382): a delete and the sums of scores do
-    /// not take it. Bounds: `StepLimits`; past one, an error that says how to narrow the query.
+    /// Step search: spans of the trace that meet these steps, in order, in the tree, in counts, and steps that must not
+    /// happen.
+    ///
+    /// At most `MAX_STEPS` steps. Each matching trace gives the spans of its steps (`TraceRef::step_spans`). Only here,
+    /// not in `TraceFilter`: a delete and the sums of scores do not take it.
+    ///
+    /// A query that is too big is an error that says how to narrow it: more than 50,000 traces to check, 200,000 spans
+    /// of the steps or 200,000 parents to read, or 20,000,000 steps of work.
+    // ANU-109, steps.rs (`StepLimits`); not in `TraceFilter`: D382.
     #[serde(deserialize_with = "crate::null_default")]
     pub steps: Vec<crate::steps::Step>,
     /// By trace start; ties by trace id ascending.
@@ -407,23 +432,32 @@ pub struct TraceQuery {
     /// 0 = only the count. JSON: `DEFAULT_LIMIT` when left out or `null`.
     #[serde(default = "default_limit", deserialize_with = "limit_or_default")]
     pub limit: usize,
-    /// The `next_cursor` of the page before: this page starts right after it, with no offset. None: the first page.
+    /// The `next_cursor` of the page before: this page starts right after it, with no offset. None: the first page. A
+    /// cursor of another `sort`, or of the other list, is an error.
     ///
-    /// A cursor is a position in the sort order (the sort key of the last row returned), not a saved result. Each
-    /// page is read from the store as of its own call: it holds the rows that match then and sort after the
-    /// position. So a row whose sort key does not change during the walk is returned exactly once, in order, also
-    /// while writes go on; a new row that sorts before the position (with `Newest`: a trace newer than page 1) is
-    /// not returned and does not shift later pages; a new row that sorts after it is returned on a later page. A
-    /// row whose key changes during the walk (a trace whose start moves earlier because an earlier span arrives, a
-    /// span written again with another start) can be returned twice or not at all. `count` is always of all
-    /// matching traces. Given with another `sort`, or from the other list, a cursor is an error.
+    /// A cursor is a position in the sort order, not a saved result: each page is read as of its own call. While writes
+    /// go on:
+    ///
+    /// - a row whose sort key (its start) does not change is returned exactly once, in order
+    /// - a new row that sorts before the position (with `Newest`: newer than page 1) is not returned, and does not
+    ///   shift later pages
+    /// - a new row that sorts after the position is returned on a later page
+    /// - a row whose start changes during the walk (an earlier span of the trace arrives, a span is written again) can
+    ///   come twice or not at all
+    ///
+    /// `count` is always of all matching traces.
     pub cursor: Option<String>,
-    /// Give each trace the first `preview_chars` characters (Unicode scalar values) of its input and output: those
-    /// of its root span (`TraceRef::root_span_id`). If the root has no input, the input of the earliest span that
-    /// has one (start, then span id); if it has no output, the output of the span that ended last among those
-    /// that have one (ties: the earlier start, then the smaller span id). Session rows use the same rule
-    /// (session.rs). The summary of a trace keeps the first `KEPT_PREVIEW_CHARS` (200) characters of both: up to that
-    /// many, the list reads no stored span. With more, it reads the stored span of each text that is longer.
+    /// Give each trace the first `preview_chars` characters (Unicode scalar values) of its root span's input and
+    /// output.
+    ///
+    /// - No input on the root: the input of the earliest span that has one (start, then span id).
+    /// - No output on the root: the output of the span that ended last among those that have one (ties: the earlier
+    ///   start, then the smaller span id).
+    ///
+    /// Session rows use the same rule. The root is `TraceRef::root_span_id`.
+    ///
+    /// Up to 200 characters (`KEPT_PREVIEW_CHARS`) come from the trace's summary, and no stored span is read. With
+    /// more, the stored span of each longer text is read.
     pub preview_chars: Option<usize>,
 }
 
@@ -542,6 +576,8 @@ impl StrField {
     }
 }
 
+/// What makes a group of spans.
+///
 /// JSON: `"all"`, `{"field": "model"}`, `{"attribute": "user.plan"}` or `{"time": {"bucketMs": 3600000}}`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
@@ -550,16 +586,18 @@ pub enum GroupBy {
     #[default]
     All,
     Field(StrField),
-    /// One group per value at this attribute path. The path is read as in `Filter::attributes`: `user.plan` is
-    /// `{"user": {"plan": ..}}` or the flat key `user.plan`.
+    /// One group per value at this attribute path.
     ///
-    /// A value is a string, a number or a boolean, and the key keeps its type: `"1"`, `1` and `true` are three
-    /// groups (`1.0` is `1`). A span with a list at the path is in the group of each value of the list (once per
-    /// value). A span with no value there (no attributes, no such path, `null`, an object) is in `Missing`.
+    /// The path is read as in `Filter::attributes`: `user.plan` is `{"user": {"plan": ..}}` or the flat key
+    /// `user.plan`. A value is a string, a number or a boolean, and the key keeps its type: `"1"`, `1` and `true` are
+    /// three groups (`1.0` is `1`).
     ///
-    /// Attributes have no column. Each segment reads, for every value of the path, the list of the spans that
-    /// have it, whatever the filter: a path with very many values is slow. A string of more than 65,530 bytes is
-    /// not in the index: its span is in `Missing`.
+    /// - A span with a list at the path is in the group of each value of the list (once per value).
+    /// - A span with no value there (no attributes, no such path, `null`, an object) is in `Missing`.
+    /// - A string of more than 65,530 bytes is not in the index: its span is in `Missing`.
+    ///
+    /// Attributes have no column. Each segment reads, for every value of the path, the list of the spans that have it,
+    /// whatever the filter: a path with very many values is slow.
     Attribute(String),
     /// Buckets of started_at, `bucket_ms` wide, aligned to the Unix epoch (so a bucket of a day is a UTC day).
     /// Only buckets with a span are returned: a chart fills the others with zero.
@@ -643,21 +681,23 @@ impl Metric {
     }
 }
 
-/// A percentile of one value of the spans of a group: the duration (ms), or the value that `of` names. Spans with
-/// no value do not count: for the duration, spans that have not ended; for the cost and its two parts, spans with
-/// no such cost; for the time to first token, spans with none (it is never taken as 0). A span always has its token
-/// counts (0 when not given), the cached and reasoning ones too.
+/// A percentile of one value of the spans of a group: the duration (ms), or the value that `of` names.
 ///
-/// Exact: the nearest-rank rule over every value of the group: the value at rank `ceil(p / 100 * n)` (at least 1)
-/// of the `n` values in ascending order. So p 0 is the smallest, p 100 the largest, and the answer is always a
-/// value that occurred. Memory: 8 bytes per matching span that has a value, more at the peak while the parts of the
-/// segments are put together.
+/// Spans with no value do not count: spans that have not ended (duration), spans with no such cost, spans with no time
+/// to first token (never taken as 0). A span always has its token counts, the cached and reasoning ones too: 0 when not
+/// given.
 ///
-/// `approx`: from a sketch (percentile.rs): at most 1% off the exact answer (`|answer - exact| <= exact / 100`), and
-/// at most about 4,500 buckets per group whatever the span count. p 0 and p 100 are exact.
+/// - Exact: nearest rank, the value at rank `ceil(p / 100 * n)` (at least 1) of the `n` values in ascending order. So p
+///   0 is the smallest, p 100 the largest, and the answer is always a value that occurred.
+/// - `approx`: from a sketch, at most 1% off the exact answer (`|answer - exact| <= exact / 100`); p 0 and p 100 are
+///   exact.
+///
+/// Memory: exact takes 8 bytes per matching span that has a value, and more at the peak. `approx` takes at most about
+/// 4,500 buckets per group, whatever the span count.
 ///
 /// JSON: `{"p": 95}`, `{"p": 99.9, "approx": true}`, `{"p": 95, "of": "costNanos"}`,
 /// `{"p": 95, "of": "timeToFirstTokenMs"}`.
+// The peak: while the parts of the segments are put together. The sketch: percentile.rs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Percentile {
@@ -702,9 +742,12 @@ pub enum Order {
     Asc,
 }
 
-/// Rows by one value instead of by key. Ties: key ascending. Rows with no value (a percentile of a group where no
-/// span has a value) come last in both orders. JSON: `{"by": {"sum": 0}, "order": "desc"}`; `order` defaults to
-/// `"desc"`. With `then_by` the sort is of the series, not of the rows: see `AggregateQuery::then_by`.
+/// Rows by one value instead of by key.
+///
+/// Ties: key ascending. Rows with no value (a percentile of a group where no span has a value) come last in both
+/// orders. With `then_by` the sort is of the series, not of the rows: see `AggregateQuery::then_by`.
+///
+/// JSON: `{"by": {"sum": 0}, "order": "desc"}`; `order` defaults to `"desc"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GroupSort {
@@ -721,18 +764,23 @@ pub struct AggregateQuery {
     pub filter: Filter,
     #[serde(deserialize_with = "crate::null_default")]
     pub group_by: GroupBy,
-    /// A second key, for a time series per value: with `group_by` a time bucket, one row per bucket and per value
-    /// of this field or attribute (`key` is the bucket, `key2` the value). Cost per model per hour:
-    /// `{"groupBy": {"time": {"bucketMs": 3600000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}`.
+    /// A second key, for a time series per value: a field or an attribute.
     ///
-    /// It is an error without a time bucket in `group_by`, and it cannot be `All` or a time bucket.
+    /// `group_by` must be a time bucket, else it is an error; this key cannot be `All` or a time bucket. One row per
+    /// bucket and value: `key` is the bucket, `key2` the value.
     ///
-    /// A series is one value of `then_by` over all buckets. `sort` and `limit` are about the series, not about
-    /// single rows: the series are put in order by their count, sum or percentile over ALL matching spans (`sort`;
-    /// None: by key), the first `limit` series are kept, and every bucket of a kept series is returned. So "top 10
-    /// users by cost, per day" is `sort: {"by": {"sum": 0}}, limit: 10`: the 10 users with the highest cost in the
-    /// whole time range, each with all its days. Rows come by bucket (oldest first), and inside a bucket in the
-    /// order of the series.
+    /// Cost per model per hour: `{"groupBy": {"time": {"bucketMs": 3600000}}, "thenBy": {"field": "model"}, "metrics":
+    /// ["costNanos"]}`
+    ///
+    /// A series is one value over all buckets, and `sort` and `limit` are about the series, not single rows:
+    ///
+    /// - the series are put in order by their count, sum or percentile over ALL matching spans (`sort`; None: by key)
+    /// - the first `limit` series are kept, and every bucket of a kept series is returned
+    ///
+    /// So "top 10 users by cost, per day" is `sort: {"by": {"sum": 0}}, limit: 10`: the 10 users with the highest cost
+    /// in the whole time range, each with all its days.
+    ///
+    /// Rows come by bucket (oldest first), and inside a bucket in the order of the series.
     pub then_by: Option<GroupBy>,
     #[serde(deserialize_with = "crate::null_default")]
     pub metrics: Vec<Metric>,
@@ -744,8 +792,10 @@ pub struct AggregateQuery {
     pub limit: Option<usize>,
 }
 
-/// A number that is an attribute value, as the index keeps it: a whole number is `Int` (`UInt` above the largest
-/// i64), any other number is `Float`. So the value `1.0` comes back as `Int(1)`. Order and equality are by value.
+/// A number that is an attribute value, as the index keeps it.
+///
+/// A whole number is `Int` (`UInt` above the largest i64), any other number is `Float`. So the value `1.0` comes back
+/// as `Int(1)`. Order and equality are by value.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(untagged)]
 pub enum Num {
@@ -980,20 +1030,27 @@ impl Store {
     /// Traces, with their summaries. Reads one summary document per trace.
     ///
     /// What each condition costs (the conditions of `and`, `or` and `not` cost the same wherever they are):
-    /// - One term lookup on the summaries: `trace_id`, `user_id`, `session_id`, `name`, `has_error`, `tag`,
-    ///   `service`, `environment`, a time range, `root` with only a `name`, and a span condition (`any_span`) that
-    ///   the summary can answer: `kind`, `model`, `name`, `tag`, `service` or `environment` alone, `has_error:
-    ///   Some(true)` alone, `kind` with one of `model`, `name`, `has_error: Some(true)`, or an `or` of those with
-    ///   nothing next to it.
-    /// - One pass over a summary column: each range of a total, and `not` (it reads the summaries that it leaves
-    ///   out). A segment whose values all lie outside the range is skipped.
-    /// - A join: any other span condition (text, time, attributes, `and`, `not`, ...), every score condition, and
-    ///   every other `root`. The matching spans or scores are found first, then their traces. A span join reads the
-    ///   trace number of each matching span from a column and keeps a bit per trace; no id string is read. A `root`
-    ///   join also reads the trace number of every span with no parent (`root_join`).
     ///
-    /// The list reads the newest segments only (`top_by_time`) with every shape; the count of a query that is not
-    /// one term visits every match.
+    /// **One term lookup on the summaries:**
+    ///
+    /// - `trace_id`, `user_id`, `session_id`, `name`, `has_error`, `tag`, `service`, `environment`
+    /// - `root` with only a `name`
+    /// - a span condition (`any_span`) with one of `kind`, `model`, `name`, `tag`, `service`, `environment` or
+    ///   `has_error: Some(true)` alone
+    /// - a span condition with `kind` and one of `model`, `name` or `has_error: Some(true)`
+    /// - an `or` of such span conditions with nothing next to it
+    ///
+    /// **One pass over a summary column:** a time range, each range of a total, and `not` (it reads the summaries that
+    /// it leaves out). A segment whose values all lie outside the range is skipped.
+    ///
+    /// **A join:** any other span condition (text, time, attributes, `and`, `not`, ...), every score condition, and
+    /// every other `root`. The matching spans or scores are found first, then their traces.
+    ///
+    /// With every condition, the list reads only the segments that can hold its rows: for the newest traces, the newest
+    /// segments. The count of a query that is not one term visits every match.
+    // A time range: `tr_started_at` is a column with no terms since schema 12. A span join reads the trace number of
+    // each matching span from a column and keeps a bit per trace; no id string is read. A `root` join also reads the
+    // trace number of every span with no parent (`root_join`). The list: `top_by_time`.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader); // see `trace_page`
         let terms = self.terms();
@@ -1025,10 +1082,11 @@ impl Store {
         Ok(TraceList { count: p.count, traces, next_cursor: p.next_cursor })
     }
 
-    /// The ids of the traces that `find_traces` gives for the same query, with the same count, order and cursor, and
-    /// nothing else of them: the cheapest way to list traces (ANU-132). It opens no column of a row and reads no
-    /// preview (`preview_chars` is not used). Every condition holds as in `find_traces`, `steps` too, but the spans of
-    /// the steps are not given. The two take each other's cursors.
+    /// The ids of the traces that `find_traces` gives for the same query: the cheapest way to list traces.
+    ///
+    /// The count, the order and the cursor are the same, and the two take each other's cursors. Every condition holds
+    /// as in `find_traces`, `steps` too, but the spans of the steps are not given. `preview_chars` is not used: no
+    /// preview is read.
     ///
     /// ```
     /// # fn main() -> magpiedb::Result<()> {
@@ -1404,16 +1462,23 @@ impl Store {
         self.aggregate_query(&AggregateQuery { filter: filter.clone(), group_by, metrics: metrics.to_vec(), ..Default::default() })
     }
 
-    /// Count, exact integer sums and percentiles per group, over matching spans. Rows are sorted by key, or by
-    /// `q.sort`, then cut to `q.limit`. With `q.then_by`: one row per time bucket and value, and `sort` and `limit`
-    /// are about the series (`AggregateQuery::then_by`).
+    /// Count, exact integer sums and percentiles per group, over matching spans.
     ///
-    /// Without percentiles, a filter on `kind`, `model` and time only reads the saved sums (rollup.rs): one row
-    /// per hour, kind and model, and the spans only for the parts of the time range that are not whole hours. The
-    /// groups that the rows can give: nothing, kind, model, buckets of whole hours, and buckets of whole hours with
-    /// `then_by` kind or model. The filter may be a tree (`and`, `or`, `not`) when the filters in it have `kind`
-    /// and `model` only. Anything else visits every matching span: any other field, a tag, an attribute, a bucket
-    /// that is not whole hours, any percentile.
+    /// Rows are sorted by key, or by `q.sort`, then cut to `q.limit`. With `q.then_by`: one row per time bucket and
+    /// value, and `sort` and `limit` are about the series (`AggregateQuery::then_by`).
+    ///
+    /// The fast way reads the saved sums: one row per hour, kind and model, and the spans only for the parts of the
+    /// time range that are not whole hours. It needs all of these:
+    ///
+    /// - no percentiles
+    /// - a filter on `kind`, `model` and time only; it may be a tree (`and`, `or`, `not`) when the filters in it have
+    ///   `kind` and `model` only
+    /// - one group for all, groups by kind or model, buckets of whole hours, or such buckets with `then_by` kind or
+    ///   model
+    ///
+    /// Anything else visits every matching span: any other field, a tag, an attribute, a bucket that is not whole
+    /// hours, any percentile.
+    // The saved sums: rollup.rs.
     pub fn aggregate_query(&self, q: &AggregateQuery) -> Result<Vec<GroupRow>> {
         self.still_live()?;
         crate::group::aggregate(self, q) // group.rs (ANU-53)

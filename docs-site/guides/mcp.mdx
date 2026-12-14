@@ -1,11 +1,11 @@
 ---
 title: "Query traces from an AI agent (MCP)"
 sidebarTitle: "MCP for agents"
-description: "Connect Claude Code, Cursor, Codex or VS Code to magpie-server over MCP, with a key or a login from the browser. The agent gets read-only tools: find traces, search spans, read a trace or a span, sessions and sums (the next release adds any query and three ready-made prompts)."
+description: "Connect Claude Code, Cursor, Codex or VS Code to magpie-server over MCP, with a key or a login from the browser. The agent gets read-only tools: find traces, search spans, read a trace or a span, sessions and sums (including run comparisons, any read query and three prompts)."
 icon: "plug"
 ---
 
-`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with six read-only tools (the next release adds a seventh, `query`, and three prompts). It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
+`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with nine read-only tools and three prompts. It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
 
 ## Connect your agent
 
@@ -49,7 +49,7 @@ Pick your agent. These entries are for a server with no API keys, on the same ma
 
 Then ask the agent a question, for example: "Find the runs of the last hour with a failed tool call, and tell me why the tool failed."
 
-From the next release, `magpie-server mcp configure` writes the entry for Claude Code, Codex and Cursor for you ([Use Magpie with AI tools](/ai-tools)).
+Since 0.2.0, `magpie-server mcp configure` writes the entry for Claude Code, Codex and Cursor for you ([Use Magpie with AI tools](/ai-tools)).
 
 ### With API keys on the server
 
@@ -128,7 +128,11 @@ With TLS, use `https://`. With tenants and `--auth trusted-header`, the client s
 
 ## Log in from the browser
 
-From the next release. Start the server with `--auth keys` and `--public-url`, the address your agents use. Then an agent needs only the URL: no key in its config. The first time, the agent opens a Magpie page in the browser. You type a key with the `read` right, or a login code from your admin, and you allow the agent. The agent then gets its own token: read-only, for your tenant, and only for MCP.
+Start the server with `--auth keys` and `--public-url`, the address your agents use. Then an agent needs only the URL: no key in its config.
+
+1. The first time, the agent opens a Magpie page in the browser.
+2. You type a key with the `read` right, or a login code from your admin, and you allow the agent.
+3. The agent gets its own token: read-only, for your tenant, and only for MCP.
 
 ```sh
 magpie-server --tenants-dir tenants \
@@ -234,17 +238,17 @@ magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl
 
 | Tool | What it does | Same as |
 |---|---|---|
-| `find_traces` | Finds runs by their spans, root or scores. Gives totals and previews. With no arguments: the newest runs. From the next release: [steps](/queries/steps), and `stepSpans` in the answer. | `POST /v1/traces/find` |
+| `find_traces` | Finds runs by their spans, root or scores. Gives totals and previews. With no arguments: the newest runs. Since 0.2.0: [steps](/queries/steps), and `stepSpans` in the answer. | `POST /v1/traces/find` |
 | `search_spans` | Finds spans by text (`words`, `phrase`, `contains`, `prefix`) and filters. | `POST /v1/search` |
 | `get_trace` | One run: its spans in start order, the first characters of each text, and its scores. | `GET /v1/traces/:id/spans` |
 | `get_span` | One span, with its full texts read in parts (`textChars`, `textOffset`). | `GET /v1/traces/:id/spans/:spanId` |
-| `diff_traces` | From the next release. Two runs lined up step by step: the first step where they differ and why, with both steps, and the rows that differ ([Run diff](/queries/diff)). | `POST /v1/traces/diff` |
-| `why_traces` | From the next release. Two groups of runs compared, for example the failed ones and the others: what the first group has and the second does not, with counts and two example runs each ([Why?](/queries/why)). | `POST /v1/traces/why` |
+| `diff_traces` |  Two runs lined up step by step: the first step where they differ and why, with both steps, and the rows that differ ([Run diff](/queries/diff)). | `POST /v1/traces/diff` |
+| `why_traces` |  Two groups of runs compared, for example the failed ones and the others: what the first group has and the second does not, with counts and two example runs each ([Why?](/queries/why)). | `POST /v1/traces/why` |
 | `find_sessions` | Sessions of a user or a time range. | `POST /v1/sessions/find` |
 | `aggregate` | Sums: tokens, cost, counts, percentiles, by a field. | `POST /v1/aggregate` |
-| `query` | From the next release. Any read query as JSON: `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`) and `query`, its body. | the route of the call |
+| `query` |  Any read query as JSON: `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`) and `query`, its body. | the route of the call |
 
-From the next release, the prompts `why_did_this_run_fail`, `find_silent_failures` and `cost_spikes` give the agent a plan of these tool calls, in order ([Use Magpie with AI tools](/ai-tools)).
+Since 0.2.0, the prompts `why_did_this_run_fail`, `find_silent_failures` and `cost_spikes` give the agent a plan of these tool calls, in order ([Use Magpie with AI tools](/ai-tools)).
 
 The arguments are the bodies of the query routes. An unknown field is refused. Tokens and cost per model: `aggregate` with `{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens", "costNanos"]}`.
 
@@ -259,7 +263,7 @@ The limits keep each answer small enough for an agent's context.
 | Spans of `get_trace` | 25 | 50 |
 | Groups of `aggregate` and `aggregateScores` | 50 | 200 |
 | Scores of `getScores`, traces of `getSession` | | 100, 50 |
-| Tool calls that run at once in the server (from the next release; 0.1.0 has no cap) | | 4 (another waits up to 10 s, then is told to ask again) |
+| Tool calls that run at once in the server | | 4 (another waits up to 10 s, then is told to ask again) |
 | Preview characters (`previewChars`) | 200 | 1,000 |
 | Text characters of `get_trace` | 500 | 5,000 |
 | Text characters of `get_span` | 10,000 | 40,000 |
@@ -277,17 +281,17 @@ A bad argument, a value over a limit, or a trace that is not there gives a tool 
 
 <AccordionGroup>
   <Accordion title="Keys, tenants and safety">
-    - With `--auth keys`, `/mcp` needs a key with the `read` right (or, from the next release, the token of a [browser login](#log-in-from-the-browser)): `401` with no key or an unknown key, `403` for a key with only `write`.
+    - With `--auth keys`, `/mcp` needs a key with the `read` right (or, since 0.2.0, the token of a [browser login](#log-in-from-the-browser)): `401` with no key or an unknown key, `403` for a key with only `write`.
     - With tenants, the tools read the key's tenant.
     - Nothing the tools do writes. `/mcp` gives a key only what the query API on the same port gives it.
-    - A request from a web page of another site is refused (`403`). Use a client that is a program. From the next release, a page of an origin that `--cors-origin` names may call `/mcp` with its key ([Build your own UI](/guides/build-your-own-ui)).
+    - A request from a web page of another site is refused (`403`). Use a client that is a program. Since 0.2.0, a page of an origin that `--cors-origin` names may call `/mcp` with its key ([Build your own UI](/guides/build-your-own-ui)).
     - To turn MCP off, start the server with `--no-mcp`.
   </Accordion>
   <Accordion title="Protocol">
     - Streamable HTTP with no session. Each POST is one JSON-RPC message and gets one JSON answer.
     - Both protocol eras on one endpoint: 2025 clients (`initialize`; 2025-03-26, 2025-06-18, 2025-11-25) and 2026-07-28 clients.
     - A request body is at most 1 MiB. A batch (a JSON array) is refused with `400`.
-    - OAuth: from the next release. With `--public-url`, the `401` of `/mcp` points to the metadata of the MCP authorization spec, and the server is its own authorization server ([Log in from the browser](#log-in-from-the-browser)). Without it, the clients send a fixed key in a header.
+    - OAuth: since 0.2.0. With `--public-url`, the `401` of `/mcp` points to the metadata of the MCP authorization spec, and the server is its own authorization server ([Log in from the browser](#log-in-from-the-browser)). Without it, the clients send a fixed key in a header.
   </Accordion>
 </AccordionGroup>
 

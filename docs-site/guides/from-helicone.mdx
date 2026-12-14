@@ -13,7 +13,7 @@ For the OpenAI Python client, use the instrumentation of the OpenTelemetry proje
 
 ```sh
 pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http \
-  opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
+  opentelemetry-instrumentation-openai-v2==2.4b0 opentelemetry-util-genai==1.1b0 httpx
 ```
 
 Add this at the start of your app:
@@ -41,7 +41,7 @@ python app.py
 
 Before a short script ends, call `provider.shutdown()`: it sends the last spans. For a server on another machine, set `OTEL_EXPORTER_OTLP_ENDPOINT` to its address.
 
-This setup was tested with `opentelemetry-instrumentation-openai-v2` 2.4b0, `opentelemetry-util-genai` 1.1b0 (2.4b0 does not start with 1.2b0 or newer) and a fake OpenAI endpoint ([GenAI text in log events](/guides/genai-events)). Other frameworks: [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework).
+This setup was tested with `opentelemetry-instrumentation-openai-v2` 2.4b0, `opentelemetry-util-genai` 1.1b0 (2.4b0 does not start with 1.2b0 or 1.3b0) and a fake OpenAI endpoint ([GenAI text in log events](/guides/genai-events)). Other frameworks: [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework).
 
 ## Helicone headers
 

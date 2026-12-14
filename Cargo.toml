@@ -7,14 +7,14 @@ exclude = ["bench/tantivy", "bench/tantivy-deep"]
 [workspace.package]
 edition = "2021"
 license = "Apache-2.0"
-version = "0.1.0"  # one version line for every package of a release: the crate, the Node and the Python package (docs/RELEASE.md)
+version = "0.2.0"  # one version line for every package of a release: the crate, the Node and the Python package (docs/RELEASE.md)
 repository = "https://github.com/magpiedb/magpie"
 homepage = "https://github.com/magpiedb/magpie"
 
 [workspace.dependencies]
 # Our copy of Tantivy 0.27.0 (crates/tantivy/CHANGES-FROM-TANTIVY.md). `version` is the version of `[workspace.package]`:
 # the two change together at a release (docs/RELEASE.md), and cargo refuses the build when they differ.
-tantivy = { package = "magpiedb-tantivy", path = "crates/tantivy", version = "=0.1.0", features = ["zstd-compression"] }
+tantivy = { package = "magpiedb-tantivy", path = "crates/tantivy", version = "=0.2.0", features = ["zstd-compression"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] } # exact f64 round trip: the write log stores numbers as JSON
 

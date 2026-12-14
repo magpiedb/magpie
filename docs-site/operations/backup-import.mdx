@@ -16,7 +16,7 @@ cp -R traces traces-backup
 |---|---|---|
 | [Copy the folder](#copy-the-folder) | stopped | yes |
 | [Export, then import](#export-then-import) | runs | yes |
-| [`magpie-server backup`](#the-backup-command), from the next release | runs, and takes writes | yes |
+| [`magpie-server backup`](#the-backup-command) | runs, and takes writes | yes |
 | a copy of the folder with `cp` **while the server writes** | runs | no: do not rely on it |
 | a snapshot of the whole volume (an EBS snapshot, for example) | | no |
 | the bucket of an `--s3` writer | runs | a copy at most about 10 s behind ([Store on S3](/operations/s3)) |
@@ -33,7 +33,7 @@ A store folder that no process has open is a whole store. To restore, start a se
 magpie-server --dir traces-backup
 ```
 
-It says at the start how many spans are in the store: `store traces-backup, 9 spans` in 0.1.0, `traces-backup (9 spans)` from the next release.
+It says at the start how many spans are in the store: `traces-backup (9 spans)` for example.
 
 ### Export, then import
 
@@ -61,7 +61,7 @@ The output has one line of JSON. Here are the fields that say it worked:
 }
 ```
 
-From the next release, the last line says the same in words:
+Since 0.2.0, the last line says the same in words. Here is an example. Your counts and time will differ.
 
 ```text
 magpie-server import: imported 9 spans from 2 files in 0.03 s. The store now has 9 spans in 3 traces.
@@ -73,7 +73,7 @@ A store that the library's `write` filled can hold two copies of a span ([`write
 
 ### The backup command
 
-From the next release. `magpie-server backup` copies a store into a new folder while the server runs on it and takes writes:
+`magpie-server backup` copies a store into a new folder while the server runs on it and takes writes:
 
 ```sh
 magpie-server backup --dir traces --to backup-1
@@ -100,7 +100,7 @@ The copy is a store of its own. To restore, stop the server of `traces`. Then st
 |---|---|
 | where it runs | It reads the folder, not the API, so it needs no API key. Run it on the machine of the store, as a user who can read the store folder. Nothing in the store folder changes. |
 | `--to` | A new folder or an empty one. For a job that runs every night, put the date in the name: `--to "backups/$(date +%F)"`. |
-| what is in the copy | Every write of one commit of the store, the last one when the copy starts, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing. A trace that was deleted or purged before that commit is not in the copy. |
+| what is in the copy | Every write of one commit of the store, the last one when the copy starts, and nothing after. A write accepted just before the backup can be missing. A trace that was deleted or purged before that commit is not in the copy. |
 | systems | Linux and macOS only: on another system the command refuses. |
 | size | Each backup copies the whole store; there is no incremental backup. While a copy runs, the files that a merge of the server removes keep their disk space until the copy ends. |
 

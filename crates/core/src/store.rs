@@ -48,16 +48,17 @@ use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, trace
 use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
 use crate::bulk::Bulk;
 use crate::one_span::{OneSpan, DELETE_BYTES};
-use crate::{tokenizer, Error, Result, Score, Span};
+use crate::{switch, tokenizer, Error, Result, Score, Span};
 
 mod delete;
 mod known;
 pub(crate) mod upgrade;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
-/// Doc store compression. A writer uses it for the files it writes: a store that is opened with another value
-/// keeps its old files as they are (each file says how to read it), and new files and merges that rewrite spans
-/// use the new value.
+/// Doc store compression: how a writer packs the stored spans.
+///
+/// A writer uses it for the files it writes. A store that is opened with another value keeps its old files as they are
+/// (each file says how to read it); new files, and merges that rewrite spans, use the new value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Compression {
     Lz4,
@@ -98,31 +99,47 @@ pub struct Options {
     /// their own. None: no timer. The store then commits when `commit` is called, and when `max_queued_bytes`
     /// of spans are indexed but not committed.
     pub commit_interval: Option<Duration>,
-    /// `write` waits when this many bytes of spans are accepted but not yet indexed (a queued span counts its
-    /// text plus 4 KB). Also, a commit is made when this many bytes are handed to the index but not yet
-    /// committed (a span counts its text, `FACT_BYTES`, and the first `KEPT_PREVIEW_CHARS` characters of its input
-    /// and of its output, which the writer holds until the commit). Together they bound the memory of the write path to
-    /// about 2 to 3 times this value plus `writer_heap_bytes`. A score counts in both, with its texts plus 256
-    /// bytes: `write_scores` waits as `write` does.
+    /// `write` waits when this many bytes of spans are accepted but not yet indexed. Default 256 MiB.
+    ///
+    /// A commit is also made when this many bytes are handed to the index but not yet committed. Together the two bound
+    /// the memory of the write path to about 2 to 3 times this value plus `writer_heap_bytes`.
+    ///
+    /// What counts:
+    ///
+    /// - A queued span: its text plus 4 KB.
+    /// - A span that waits for its commit: its text, 512 bytes, and the first 200 characters of its input and of its
+    ///   output, which the writer holds until the commit.
+    /// - A score, in both: its texts plus 256 bytes. So `write_scores` waits as `write` does.
+    // 512 bytes: `FACT_BYTES`; 200 characters: `KEPT_PREVIEW_CHARS`; a score: `SCORE_BYTES`.
     pub max_queued_bytes: usize,
     /// Memory the writer may use before it flushes a segment. Not a hard cap on process memory (F9).
     pub writer_heap_bytes: usize,
     /// Threads that build the index. More threads write faster on many-core machines.
     pub indexing_threads: usize,
-    /// How many merges of the span index can run at once: its merge threads (ANU-91). None: a quarter of the CPUs,
-    /// at least 4 (Tantivy's default, which every store had before) and at most 16 (`default_merge_threads`): 4 up
-    /// to 19 CPUs, 8 on 32. The traces index gets half as many, at least 1. Each is a thread of the store for as
-    /// long as it is open (`internals::store_threads`): a process with many stores sets fewer (the tenant stores of
-    /// `magpie-server`: 2, ANU-51). Values over 64 count as 64; 0 counts as 1.
+    /// How many merges of the span index can run at once: its merge threads.
+    ///
+    /// None (the default): a quarter of the CPUs, at least 4 and at most 16. That is 4 up to 19 CPUs, and 8 on 32. The
+    /// traces index gets half as many, at least 1. Values over 64 count as 64; 0 counts as 1.
+    ///
+    /// Each is a thread of the store for as long as it is open: a process with many stores sets fewer (the tenant
+    /// stores of `magpie-server`: 2).
+    // ANU-91, `default_merge_threads`. At least 4: Tantivy's default, which every store had before.
+    // `internals::store_threads` counts them. The tenant stores: ANU-51.
     pub merge_threads: Option<usize>,
     pub compression: Compression,
-    /// Stored spans are compressed in blocks of about this many bytes (before compression). A bigger block makes
-    /// the store smaller, because one block holds more text that repeats. The cost: to read one span, its whole
-    /// block is decompressed. Like `compression`, a writer uses it for the files it writes; old files stay as
-    /// they are. The default is 1,048,576 with zstd level 9 (FINDINGS F50: 9 to 42% less disk than 16,384 with zstd 3,
-    /// the same write speed; a read of one span costs about 0.3 ms more). 16,384 is Tantivy's default. This value and the level of `compression` are for the stored spans
-    /// only: the traces index (summaries with the previews of their traces, scores, session rows) always has its
-    /// own small blocks and level (`TRACES_DOC_STORE`), so a list with previews never unpacks a big block.
+    /// Stored spans are compressed in blocks of about this many bytes (before compression). Default 1,048,576.
+    ///
+    /// A bigger block makes the store smaller, because one block holds more text that repeats. The cost: to read one
+    /// span, its whole block is decompressed. Like `compression`, a writer uses it for the files it writes; old files
+    /// stay as they are.
+    ///
+    /// Measured (`docs/FINDINGS.md` F50): the default with zstd level 9 takes 9 to 42% less disk than 16,384 with zstd
+    /// 3, at the same write speed. A read of one whole trace takes 0.3 to 0.5 ms; with 16,384 it took 0.005 to 0.14 ms.
+    ///
+    /// This value and the level of `compression` are for the stored spans only. The traces index (summaries, scores,
+    /// session rows) always has small blocks. The previews of a trace list (up to 200 characters) and of a session list
+    /// come from there. The previews of a span search read the stored spans.
+    // 16,384 is Tantivy's default. The blocks and the level of the traces index: `TRACES_DOC_STORE`.
     pub docstore_block_bytes: usize,
     /// Keep every segment sorted by trace, so the spans of a trace sit together on disk even when many traces
     /// are written at the same time. Costs write and merge speed. Chosen when the store is created.
@@ -130,91 +147,154 @@ pub struct Options {
     /// A segment with more span text than this is not merged again, and no merge makes a segment of more than
     /// twice this size (`merge.rs`). Bigger segments make queries a little faster and merges much more costly.
     pub final_segment_bytes: u64,
-    /// How many spans of recently written traces the writer remembers (about 450 bytes each for spans with short
-    /// ids and names: `tests::cache_memory`; and per trace its two previews, at most `KEPT_PREVIEW_CHARS` characters each). A commit makes the summary of each trace it touched; for a remembered
-    /// trace it does not read the index to do so. A trace with more spans than this is never remembered: each
-    /// commit that touches it reads all its spans back from the index.
+    /// How many spans of recently written traces the writer remembers. Default 500,000.
+    ///
+    /// A commit makes the summary of each trace it touched; for a remembered trace it does not read the index to do so.
+    /// A trace with more spans than this is never remembered: each commit that touches it reads all its spans back from
+    /// the index.
+    ///
+    /// Memory: about 450 bytes per span with short ids and names, and per trace its two previews, at most 200
+    /// characters each.
+    // 450 bytes: `tests::cache_memory`. The previews: `KEPT_PREVIEW_CHARS`.
     pub trace_cache_spans: usize,
-    /// The memory that a bulk load may use (bulk.rs, ANU-131). A store that takes 32 MB of spans with
-    /// no commit in between builds its segments on several threads side by side (three of four CPUs, at most 16), and
-    /// goes back to one thread at the first pause. This value decides how many, and how large their parts are: it
-    /// holds all that the store has in memory during the load, its queue and its caches too, but not the files that
-    /// the system maps. While a load runs, a write is in a commit after 10 seconds at the latest (not after
-    /// `commit_interval`, which holds again at the first pause), or after 700 MB of text (with 2 GiB; 1 GiB at most), and the merges wait for its end.
-    /// None: a quarter of the memory of the machine (or of the limit of its container), at most 2 GiB, and at most 8
-    /// times `max_queued_bytes` and `writer_heap_bytes` together. 0, or less than about 1.2 GB with the other
-    /// options as they are (about 1.4 GB with `pieces`), or fewer than 4 CPUs: one thread, always. The threads live
-    /// only while a load runs (`internals::store_threads` does not count them).
+    /// The memory a bulk load may use, in bytes.
+    ///
+    /// None (the default): a quarter of the memory of the machine or of its container, at most 2 GiB, and at most 8
+    /// times `max_queued_bytes` and `writer_heap_bytes` together.
+    ///
+    /// A store that takes 32 MB of spans with no commit in between builds its segments on several threads side by side
+    /// (three of four CPUs, at most 16), and goes back to one thread at the first pause. This value decides how many
+    /// threads, and how large their parts are.
+    ///
+    /// It is one thread, always, with one of these:
+    ///
+    /// - a value of 0
+    /// - fewer than 4 CPUs
+    /// - less than about 1.2 GB, with the other options as they are (about 1.4 GB with `pieces`)
+    ///
+    /// While a load runs, the timer of `commit_interval` waits for a pause, at most 10 seconds (longer only when
+    /// `commit_interval` is longer). The store also commits after about 700 MB of text (with 2 GiB; 1 GiB at most). The
+    /// merges wait for the end of the load.
+    ///
+    /// The value holds all that the store has in memory during the load, its queue and its caches too, but not the
+    /// files that the system maps.
+    // bulk.rs, ANU-131. The threads live only while a load runs (`internals::store_threads` does not count them).
     pub load_memory_bytes: Option<usize>,
     /// Open without a writer. Many read-only processes can open one store; they see new commits within ~0.5 s.
     pub read_only: bool,
-    /// Keep spans this long. The writer then drops every span that started more than this long ago: it calls
-    /// `Store::drop_before` with the time `now - retention` (the clock of this machine). It looks when the store
-    /// opens and then every 10 minutes, and the cutoff is a whole hour, so a span is gone at most 1 hour and 10
-    /// minutes after it got too old, plus the time the drop takes, while the store is open. A drop commits (also
-    /// with `commit_interval: None`). None: keep everything.
+    /// Keep spans this long. None (the default): keep everything.
+    ///
+    /// The writer calls `Store::drop_before` with the time `now - retention` (the clock of this machine) when the store
+    /// opens and then every 10 minutes. A drop commits, also with `commit_interval: None`.
+    ///
+    /// The cutoff is a whole hour, so while the store is open a span is gone at most 1 hour and 10 minutes after it got
+    /// too old (plus the time of the drop).
     pub retention: Option<Duration>,
-    /// Tells the caller about each drop of `retention` that removed a span: nobody calls for such a drop, so nobody
-    /// gets its report. Called after the commit of the drop, on the writer thread of the store: every write waits
-    /// behind it, so it must be quick, and it must not call the store. A panic in it is caught and changes nothing.
-    /// Not called for a drop that an open applies again from the write log (the machine stopped in the middle of it).
+    /// Called after each drop of `retention` that removed a span, with the report of the drop. None (the default): no
+    /// call.
+    ///
+    /// It runs on the writer thread of the store, after the commit of the drop, and every write waits behind it. So it
+    /// must be quick, and it must not call the store. A panic in it is caught and changes nothing.
+    ///
+    /// It is not called for a drop that an open applies again from the write log (the machine stopped in the middle of
+    /// it).
     pub on_retention_drop: Option<OnRetentionDrop>,
-    /// A price table (prices.rs). With one, `write` and `upsert` compute the cost of a span that has a model of
-    /// the table and tokens and comes with no cost, and store it with the span (`cost_computed`). A change of the
-    /// table changes the cost of new spans only. None: a span has the cost it comes with, or none.
+    /// A price table. None (the default): a span has the cost it comes with, or none.
+    ///
+    /// With one, `write` and `upsert` compute the cost of a span that has a model of the table and tokens and comes
+    /// with no cost, and store it with the span (`cost_computed`).
+    ///
+    /// The cost is computed once: a new table changes the cost of new spans only.
     pub prices: Option<Prices>,
-    /// Mask private data (mask.rs): `write`, `upsert` and `write_scores` then replace every match of the rules
-    /// before the write goes into the write log, so no file of the store holds the original text. A policy with a
-    /// wrong rule fails `open`, never a write. A change of the policy changes new writes only. None (the default):
-    /// nothing is masked, and a write does no extra work.
+    /// Mask private data. None (the default): nothing is masked, and a write does no extra work.
+    ///
+    /// With a policy, `write`, `upsert` and `write_scores` replace every match of its rules before the write goes into
+    /// the write log, so no file of the store holds the original text.
+    ///
+    /// - Masked: `input`, `output`, `error`, every string value in `attributes` and `events` (all depths), and the
+    ///   `label` and `comment` of a score.
+    /// - Not masked: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers.
+    ///
+    /// A policy with a wrong rule fails `open`, never a write. A new policy changes new writes only.
     pub mask: Option<MaskPolicy>,
-    /// Store a repeated text once (ANU-72, docs/DESIGN-PIECES.md, F68): a long text that has at least 1 KB, and at least
-    /// a sixteenth of its bytes, in common with other texts of the same trace and hour is cut into pieces of about 1 KB,
-    /// and a piece that an earlier span of them holds is kept once, as a pointer. Every other text is written as without
-    /// this option (`seen.rs`, F168). The memory for it (D-C-1 to D-C-5): the pieces of the traces that are open, at most
-    /// 128 MiB for a store, and what was seen, at most 64 MiB for all stores of the process and 64 KB for each. Both are
-    /// empty at each open and after 15 minutes without a write; then the first copy of a text is whole.
-    /// The rule is conservative: a replaced text that others point to makes its hour be written whole again, and that
-    /// hour then stays whole ("PLAIN"). Every read gives the whole text back. Not a part of the file format: a store opens with either
-    /// value, and the pointers it already has are read either way. Default: false (true only in a build with the
-    /// test feature `pieces-default`, which no release has).
+    /// Store a repeated piece of a long text once (a pointer). Default false.
+    ///
+    /// A text that has at least 1 KB, and at least a sixteenth of its bytes, in common with other texts of the same
+    /// trace and hour is cut into pieces of about 1 KB. A piece that an earlier span of them holds is stored once.
+    ///
+    /// The writer may also cut a new text of a kind that often repeats. The other texts are written whole.
+    ///
+    /// Every read gives the whole text back. Not a part of the file format: a store opens with either value, and the
+    /// pointers it already has are read either way.
+    ///
+    /// What it costs and where it stops:
+    ///
+    /// - Memory for the pieces of the open traces: at most 128 MiB for a store.
+    /// - Memory of the texts that were seen: at most 64 MiB for all stores of the process, and 64 KB for each store.
+    /// - Both are empty at each open and after 15 minutes with no write. Then the first copy of a text is whole again.
+    /// - When a text that others point to is replaced by another text, the texts of its trace and hour can be written
+    ///   whole again. New texts of that hour then stay whole.
+    // ANU-72, docs/DESIGN-PIECES.md, F68; which texts are cut: `seen.rs`, F168. An hour that is written whole again is
+    // PLAIN (3.7). A trace whose tables the writer does not remember is loaded from the last commit at its next text that
+    // repeats, when the store can pay for it (load.rs, D-C-3); else its new texts are whole. The memory: D-C-1 to D-C-5.
+    //
+    // True by default only in a build with the test feature `pieces-default`, which no release has.
     pub pieces: bool,
-    /// The reserve of free space on the volume of the store (space.rs; docs/agent-storage.md "A full disk"). A
-    /// store that fills its disk fails in the middle of a write, and only a new open goes on from there. So `write`,
-    /// `upsert` and `write_scores` are refused, before anything is written, with an I/O error of the kind
-    /// `StorageFull` whose text starts with `DISK_FULL:`, while the volume has less free space than this many bytes
-    /// plus the room that the accepted writes still need for their commit. Everything else still works there:
-    /// queries, commits, `delete_trace`, `delete_traces`, `drop_before`, the retention, `purge_deleted`, and an
-    /// open with its replay. A merge starts only when there is room for its output too. A write passes again when
-    /// there is room. `None` (the default): 5% of the volume, at least 16 MiB and at most 1 GiB. `Some(0)`: no
-    /// reserve. On a system with no `statvfs` there is none.
+    /// The free space that writes leave on the volume of the store, in bytes.
+    ///
+    /// None (the default): 5% of the volume, at least 16 MiB and at most 1 GiB. `Some(0)`: no reserve. On a system with
+    /// no `statvfs` there is none.
+    ///
+    /// `write`, `upsert` and `write_scores` are refused, before anything is written, while the volume has less free
+    /// space than this plus the room that the accepted writes still need for their commit. The error is an I/O error of
+    /// the kind `StorageFull` whose text starts with `DISK_FULL:`. A write passes again when there is room.
+    ///
+    /// Everything else still works there: queries, commits, `delete_trace`, `delete_traces`, `drop_before`, the
+    /// retention, `purge_deleted`, and an open with its replay. A merge starts only when there is room for its output
+    /// too.
+    // Why (space.rs; docs/agent-storage.md "A full disk"): a store that fills its disk fails in the middle of a write,
+    // and only a new open goes on from there.
     pub min_free_bytes: Option<u64>,
-    /// A second home for the write log (sink.rs, ANU-122): the store gives the sink the exact bytes of every record
-    /// it appends to its log, in order, with no gap, and `write`, `upsert`, `write_scores`, `delete_trace`,
-    /// `delete_traces` and `drop_before` return success only after the sink has their record (with `Os` and `Disk`
-    /// alike; the deletes and the drop after their commit too). A drop of the retention timer goes to the sink in its
-    /// place, and nobody waits for it. An error of the sink fails the store (`Health::Failed`). At the open the sink
-    /// says what it holds (`LogSink::start`), and the open gives it every record of the log that it lacks before it
-    /// returns; each log file stays until the sink has its records. A sink ahead of the log, or one with a gap before
-    /// the oldest record of the log, refuses the open. Needs a log: an open with `Durability::None` and a sink is
-    /// refused (with no log, some writes have no record). One more thread per store while it is open. A read-only
-    /// open calls no sink. None (the default): no sink, no extra work.
+    /// A second home for the write log (`LogSink`). None (the default): no sink, no extra work.
+    ///
+    /// The store gives the sink the exact bytes of every record it appends to its log, in order, with no gap. `write`,
+    /// `upsert`, `write_scores`, `delete_trace`, `delete_traces` and `drop_before` return success only after the sink
+    /// has their record, with `Durability::Os` and `Durability::Disk` alike (the deletes and the drop after their
+    /// commit too).
+    ///
+    /// - An error of the sink fails the store (`Health::Failed`).
+    /// - A drop of the `retention` timer goes to the sink in its place, and nobody waits for it.
+    /// - At the open the sink says what it holds (`LogSink::start`). The open gives it every record of the log that it
+    ///   lacks before it returns. Each log file stays until the sink has its records.
+    /// - A read-only open calls no sink.
+    /// - It takes one more thread per store while the store is open.
+    ///
+    /// The open is refused with a sink that is ahead of the log, with a sink that has a gap before the oldest record of
+    /// the log, and with `Durability::None`: with no log, some writes have no record.
+    // sink.rs, ANU-122.
     pub log_sink: Option<Arc<dyn crate::LogSink>>,
     /// The bytes of records that wait for the log sink (appended, and `LogSink::keep` has not returned for them):
     /// at this many a new write waits, as it waits for `max_queued_bytes`. A record larger than this goes in alone.
     /// Only with a `log_sink`.
     pub max_sink_bytes: usize,
-    /// A strict open of the write log: every record must be whole with a good checksum, and above the last commit
-    /// the record numbers must go on by exactly 1 (from one file to the next too). A record out of order (a gap or a
-    /// step back), a cut record or a bad checksum is then an error of the open, which names the file, and nothing is
-    /// changed. For a folder whose log files were written whole from a copy (a log sink's bytes). Off (the default):
-    /// a damaged record ends its file and a number out of order ends the replay, the rule for the torn tail of a
-    /// crash (a store comes back after a power cut with the accepted writes up to the damage).
+    /// Refuse a write log that is not whole. Default false.
+    ///
+    /// On: every record must be whole with a good checksum, and above the last commit the record numbers must go on by
+    /// exactly 1 (from one file to the next too). Anything else is an error of the open, which names the file, and
+    /// nothing is changed.
+    ///
+    /// It is for a folder whose log files were written whole from a copy (a log sink's bytes).
+    ///
+    /// Off: a damaged record ends its file, and a number out of order ends the replay. That is the rule for the torn
+    /// tail of a crash: a store comes back after a power cut with the accepted writes up to the damage.
     pub strict_log: bool,
-    /// What an open does with a store of an older format (`Upgrade`). `Never` (the default): the open fails with
-    /// `Error::NeedsUpgrade` and changes nothing; an upgrade is a decision (from its publish on, the build that
-    /// wrote the store refuses it, the store takes no writes while it runs, and it needs room for a second copy).
-    /// `Auto`: an open for writing upgrades first, and removes the old files.
+    /// What an open does with a store of an older format (`Upgrade`).
+    ///
+    /// - `Never` (the default): the open fails with `Error::NeedsUpgrade` and changes nothing.
+    /// - `Auto`: an open for writing upgrades first, and removes the old files.
+    ///
+    /// An upgrade is a decision. The store takes no writes while it runs, it needs room for a second copy, and from its
+    /// publish on the build that wrote the store refuses it.
     pub upgrade: Upgrade,
 }
 
@@ -1045,6 +1125,9 @@ pub mod testing {
     pub static PURGE_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Every save of a `meta.json` takes this much longer (ms). Tantivy takes a merged segment out of its list
     /// first and saves the file after: for that long the file on disk still names a segment that is gone (ANU-66).
+    /// A read-only store on a path waits this long (ms) between its read of both `meta.json` and its open of the files:
+    /// the time in which another program can replace them (switch.rs).
+    pub static FOLLOW_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     pub static META_SAVE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// Work of the writer that can grow with the size of a trace, counted in this process since it started
     /// (ANU-64). One number per name of `WORK_NAMES`. Counts, not times.
@@ -4553,8 +4636,9 @@ pub struct SegmentInfo {
     pub to: Option<i64>,
 }
 
-/// Both indexes at one commit: what a reader needs to open the store as of that commit, and what an uploader copies
-/// (docs/S3.md). Given by `Store::on_commit`.
+/// Both indexes at one commit, as `Store::on_commit` gives it.
+///
+/// It is what a reader needs to open the store as of that commit, and what an uploader copies (docs/S3.md).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitPoint {
     /// The last write-log record that the commit holds. Both `meta.json` carry it.
@@ -4686,18 +4770,26 @@ struct Follow {
     indexes: [Index; 2],
     readers: [IndexReader; 2],
     snap: Snapshot,
-    /// The two `meta.json` of the snapshot, and the files they name.
-    at: Mutex<([Vec<u8>; 2], [Vec<PathBuf>; 2])>,
+    /// The two `meta.json` of the snapshot, the files they name, and the token of the last switch before it (switch.rs).
+    at: Mutex<([Vec<u8>; 2], [Vec<PathBuf>; 2], switch::Token)>,
     /// Read the end of every new file in parallel before Tantivy opens it (`prefetch_tails`).
     prefetch: bool,
     what: String,
     /// A store on a path: its store folder, and the generation that its record named at the open (None: the files
     /// are in the store folder). A reload reads the record again: after an upgrade in place or its undo the store
     /// is in another folder, and the commit number alone does not say so (docs/DESIGN-UPGRADE.md B4, U6).
-    home: Option<(PathBuf, Option<u64>)>,
+    home: Option<Home>,
     /// When a read last asked the record for the generation (ms after `born`): `still_live`.
     asked: AtomicU64,
     born: Instant,
+}
+
+/// Where a read-only store on a path reads: its store folder, the generation that its record named at the open (None: the
+/// files are in the store folder), and the folders of the two indexes.
+struct Home {
+    root: PathBuf,
+    generation: Option<u64>,
+    folders: [IndexDir; 2],
 }
 
 /// What a reader of the folder knows about the writer of a store whose two `meta.json` are not a whole commit.
@@ -4778,13 +4870,21 @@ impl Follow {
     /// older commit to show. Up to `OPEN_WAIT_MS` for a writer that runs (D548), else up to `read_wait()`: a writer
     /// that stopped there may start again and repair the store. A commit whose files cannot be opened is tried
     /// again for `read_wait()`.
-    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool, home: Option<(PathBuf, Option<u64>)>) -> Result<Follow> {
+    /// While a switch runs (switch.rs) it waits too, up to `read_wait()`.
+    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool, home: Option<Home>) -> Result<Follow> {
         let dirs = [Pinned::new(spans), Pinned::new(traces)];
-        let root = home.as_ref().map(|(root, _)| root.clone());
+        let root = home.as_ref().map(|h| h.root.clone());
         let mut look = WriterLook::new(root.as_deref());
         let mut not_opened: Option<Instant> = None;
         let mut indexes: Option<[Index; 2]> = None;
         loop {
+            let Some(token) = Self::no_switch(&home)? else {
+                if look.started.elapsed() >= read_wait() {
+                    return Err(Self::switching(&what));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
             let (err, deadline) = match Self::newest(&dirs, &what)? {
                 (metas, false) => {
                     // A lock that cannot be asked (a file system with no locks): as a store on folders.
@@ -4793,6 +4893,7 @@ impl Follow {
                     (Self::apart(&what, wait, writer), look.started + wait)
                 }
                 (metas, true) => {
+                    Self::pause(&home);
                     for (d, m) in dirs.iter().zip(&metas) {
                         d.pin(m);
                     }
@@ -4816,9 +4917,13 @@ impl Follow {
                         Ok([reader(&ix[0])?, reader(&ix[1])?])
                     })();
                     match opened {
+                        Ok(_) if !Self::still(&home, &token)? => {
+                            Self::forget(&dirs, &home)?;
+                            (Self::switching(&what), look.started + Duration::from_millis(testing::OPEN_WAIT_MS.get()))
+                        }
                         Ok(readers) => {
                             let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
-                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what, home, asked: AtomicU64::new(0), born: Instant::now() });
+                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files, token)), prefetch, what, home, asked: AtomicU64::new(0), born: Instant::now() });
                         }
                         // A merge of the writer may have deleted a file of this commit already: again.
                         Err(e) => (e, *not_opened.get_or_insert_with(Instant::now) + read_wait()),
@@ -4836,7 +4941,7 @@ impl Follow {
     /// to another generation folder: the reader would go on answering from the old files with no word, and a
     /// commit number of the new generation can equal one of the old. Loud: the caller opens the store again.
     fn same_generation(&self) -> Result<()> {
-        let Some((root, opened)) = &self.home else { return Ok(()) };
+        let Some(Home { root, generation: opened, .. }) = &self.home else { return Ok(()) };
         let now = crate::door::generation_of(root)?;
         if now != *opened {
             // Every read from here on asks again (`still_live`), also a read right after a `refresh` that failed:
@@ -4880,27 +4985,73 @@ impl Follow {
         }
     }
 
+    /// `testing::FOLLOW_PAUSE_MS`.
+    fn pause(home: &Option<Home>) {
+        match testing::FOLLOW_PAUSE_MS.load(Relaxed) {
+            ms if ms > 0 && home.is_some() => std::thread::sleep(Duration::from_millis(ms)),
+            _ => {}
+        }
+    }
+
+    /// The token of the last switch of the folder; None while one runs. A store on folders has none.
+    fn no_switch(home: &Option<Home>) -> Result<Option<switch::Token>> {
+        home.as_ref().map_or(Ok(Some(None)), |h| switch::before(&h.root))
+    }
+
+    /// No file of the folder was replaced since `no_switch` gave this token.
+    fn still(home: &Option<Home>, token: &switch::Token) -> Result<bool> {
+        home.as_ref().map_or(Ok(true), |h| switch::same(&h.root, token))
+    }
+
+    fn switching(what: &str) -> Error {
+        refuse(format!(
+            "{what}: the files of this store are being replaced by a newer state of its bucket, or that stopped in the middle (the file {UNFINISHED_DOWNLOAD} is there): start the program that does it again to finish it"
+        ))
+    }
+
+    /// Every later open of a file takes the file that has the name now (`IndexDir::forget`).
+    fn forget(dirs: &[Pinned; 2], home: &Option<Home>) -> Result<()> {
+        for d in dirs {
+            d.inner.forget();
+        }
+        for f in home.iter().flat_map(|h| &h.folders) {
+            f.forget().map_err(tantivy::TantivyError::from)?;
+        }
+        Ok(())
+    }
+
     /// Files of `files` that `had` does not name.
     fn new_files<'a>(dirs: &'a [Pinned; 2], files: &'a [Vec<PathBuf>; 2], had: &[Vec<PathBuf>; 2]) -> Vec<(&'a Pinned, &'a PathBuf)> {
         (0..2).flat_map(|i| files[i].iter().filter(move |f| had[i].binary_search(f).is_err()).map(move |f| (&dirs[i], f))).collect()
     }
 
     /// Moves both indexes to the newest commit that both hold. Waits up to `read_wait()` while they are apart; then
-    /// fails and keeps the commit it has.
+    /// fails and keeps the commit it has. The same while another program replaces the files of the folder (switch.rs).
     fn reload(&self) -> Result<()> {
         let mut at = self.at.lock().unwrap(); // one reload at a time: the two folder watches, `refresh`
         self.same_generation()?;
         let deadline = Instant::now() + read_wait();
         loop {
-            let err = match Self::newest(&self.dirs, &self.what)? {
-                (_, false) => Self::apart(&self.what, read_wait(), Writing::Unknown),
-                (metas, true) if metas == at.0 => return Ok(()),
-                (metas, true) => match self.load(&metas, &at.1) {
-                    Ok(files) => {
-                        *at = (metas, files);
-                        return Ok(());
+            let err = match Self::no_switch(&self.home)? {
+                None => Self::switching(&self.what),
+                Some(token) => match Self::newest(&self.dirs, &self.what)? {
+                    (_, false) => Self::apart(&self.what, read_wait(), Writing::Unknown),
+                    (metas, true) if metas == at.0 && token == at.2 => return Ok(()),
+                    (metas, true) => {
+                        if token != at.2 {
+                            Self::forget(&self.dirs, &self.home)?;
+                        }
+                        match self.load(&metas, &at.1) {
+                            Ok(_) if !Self::still(&self.home, &token)? => Self::switching(&self.what),
+                            Ok((files, pair)) => {
+                                // Only now: until both reloaded, queries keep the old pair.
+                                *self.snap.lock().unwrap() = pair;
+                                *at = (metas, files, token);
+                                return Ok(());
+                            }
+                            Err(e) => e, // a merge may have deleted a file of this commit already: again
+                        }
                     }
-                    Err(e) => e, // a merge may have deleted a file of this commit already: again
                 },
             };
             if Instant::now() >= deadline {
@@ -4910,8 +5061,9 @@ impl Follow {
         }
     }
 
-    /// Opens both indexes at these `meta.json` and makes them the snapshot. Returns the files they name.
-    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<[Vec<PathBuf>; 2]> {
+    /// Opens both indexes at these `meta.json`. Returns the files they name, and the pair for the snapshot.
+    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher))> {
+        Self::pause(&self.home);
         for (d, m) in self.dirs.iter().zip(metas) {
             d.pin(m);
         }
@@ -4922,9 +5074,7 @@ impl Follow {
         for r in &self.readers {
             r.reload()?;
         }
-        // Only now: until both reloaded, queries keep the old pair.
-        *self.snap.lock().unwrap() = (self.readers[0].searcher(), self.readers[1].searcher());
-        Ok(files)
+        Ok((files, (self.readers[0].searcher(), self.readers[1].searcher())))
     }
 
     /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest): of a
@@ -5402,7 +5552,7 @@ impl Store {
         }
         if opts.read_only {
             // The door first (door.rs): the mark of a download, the record, both payloads, the names of the log.
-            let crate::door::Look::Store { live: path } = crate::door::look(&root, false)? else {
+            let crate::door::Look::Store { live: path } = switch::look(&root)? else {
                 return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
             };
             let tpath = path.join(TRACES_DIR);
@@ -5414,8 +5564,9 @@ impl Store {
             if !tpath.join("meta.json").exists() {
                 return Err(refuse(format!("{}: the traces index is missing", root.display())));
             }
-            let dir = |p: &Path| -> Result<Box<dyn Directory>> { Ok(Box::new(IndexDir::open(p).map_err(tantivy::TantivyError::from)?)) };
-            return Store::read_only(dir(&path)?, dir(&tpath)?, Some((root, path)));
+            let dir = |p: &Path| -> Result<IndexDir> { Ok(IndexDir::open(p).map_err(tantivy::TantivyError::from)?) };
+            let folders = [dir(&path)?, dir(&tpath)?];
+            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)));
         }
         // A generation folder is not a store folder (U10): asked before the lock, which makes a file.
         crate::door::not_a_generation(&root)?;
@@ -5878,18 +6029,23 @@ impl Store {
     }
 
     /// Opens a store read-only on two Tantivy folders: its span index (the store folder) and its traces index
-    /// (`traces/`). For a store on S3, folders that read files by range (docs/S3.md). Such a store does not watch
-    /// its folders: `refresh` moves it to the newest commit. Before Tantivy opens the segments of a commit, the end
-    /// of each of their files is read, all files at once. Waits up to 10 s if the two indexes are at different
-    /// commits (a writer between its two commits), then fails. (`Store::open` read-only asks the writer lock of the
-    /// store folder: it waits up to 60 s for a writer that runs.)
+    /// (`traces/`).
+    ///
+    /// It is for a store on S3: folders that read files by range. Such a store does not watch its folders: `refresh`
+    /// moves it to the newest commit.
+    ///
+    /// When the two indexes are at different commits (a writer is between its two commits), it waits up to 10 s, then
+    /// fails. (`Store::open` read-only waits up to 60 s for a writer that runs.)
+    // docs/S3.md. Before Tantivy opens the segments of a commit, the end of each of their files is read, all files at
+    // once. `Store::open` read-only asks the writer lock of the store folder if a writer runs.
     pub fn open_on(spans: impl Directory, traces: impl Directory) -> Result<Store> {
         Store::read_only(Box::new(spans), Box::new(traces), None)
     }
 
     /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
-    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<(PathBuf, PathBuf)>) -> Result<Store> {
+    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>) -> Result<Store> {
         crate::json::check_build()?;
+        let (path, folders) = on.map(|(root, live, folders)| ((root, live), folders)).unzip();
         let what = path.as_ref().map_or("the store".to_string(), |p| p.0.display().to_string());
         // Also for `open_on`, which gets no path: the mark of a download that did not finish is a file of the span
         // folder. (A folder that does not know the name says "not there".)
@@ -5916,7 +6072,7 @@ impl Store {
         // also on S3: the bucket holds the files as the writer made them.
         let packed = PackedCache::new(crate::packed::CACHE_BYTES);
         // The generation of a store on a path: the folder of its live files says it.
-        let home = path.as_ref().map(|(root, live)| (root.clone(), (live != root).then(|| crate::upgrade::generation(root, live))));
+        let home = path.as_ref().zip(folders).map(|((root, live), folders)| Home { root: root.clone(), generation: (live != root).then(|| crate::upgrade::generation(root, live)), folders });
         let follow = Arc::new(Follow::open(Packed::new(spans, &packed), Packed::new(traces, &packed), what, path.is_none(), home)?);
         // No path: folders given by the caller (S3, a folder of a test), whose reads may allocate: a `.fast` file is
         // not packed, so its reads are the folder's own (D302, the review of `cef2d4c`, M1).
@@ -5965,11 +6121,19 @@ impl Store {
         })
     }
 
-    /// Calls `f` with the store's current commit point, then with every new one: after each commit, and when a
-    /// merge rewrites one index's `meta.json` (same commit, other files). An uploader copies the files of each
-    /// point, then the point itself (docs/S3.md). `f` runs on the writer's threads, inside the commit: keep it
-    /// short (open the files, hand them to another thread), do not call the store from it, and do not panic. Open
-    /// the files in `f`: a merge may delete them soon after. Replaces an earlier hook. Writer stores only.
+    /// Calls `f` with the store's current commit point, then with every new one. Writer stores only.
+    ///
+    /// A new one comes after each commit, and when a merge rewrites one index's `meta.json` (same commit, other files).
+    /// An uploader copies the files of each point, then the point itself.
+    ///
+    /// `f` runs on the writer's threads, inside the commit:
+    ///
+    /// - Keep it short: open the files, hand them to another thread.
+    /// - Open the files in `f`: a merge may delete them soon after.
+    /// - Do not call the store from it, and do not panic.
+    ///
+    /// A new `f` replaces the one before.
+    // An uploader: docs/S3.md.
     pub fn on_commit(&self, f: impl Fn(&CommitPoint) + Send + Sync + 'static) -> Result<()> {
         let c = self.commits.as_ref().ok_or(Error::ReadOnly)?;
         let mut c = c.0.lock().unwrap();
@@ -6062,11 +6226,15 @@ impl Store {
         }
     }
 
-    /// Copies the store into `to`, a new or empty folder, while it takes writes (`magpiedb::backup`, backup.rs). A
-    /// writer commits first, so the copy holds every write that was accepted before the call (and maybe some that
-    /// came during it); a read-only store copies the newest commit of its folder. The copy is a store of its own:
-    /// it opens for writing and read-only. A store opened on folders (`open_on`, a bucket) has no folder to copy:
-    /// refused. The answer says which commit the copy holds (`wal_seq`) and counts its spans and traces.
+    /// Copies the store into `to`, a new or empty folder, while it takes writes (`magpiedb::backup`).
+    ///
+    /// A writer commits first, so the copy holds every write that was accepted before the call (and maybe some that
+    /// came during it). A read-only store copies the newest commit of its folder.
+    ///
+    /// The copy is a store of its own: it opens for writing and read-only. The answer says which commit the copy holds
+    /// (`wal_seq`) and counts its spans and traces.
+    ///
+    /// A store opened on folders (`open_on`, a bucket) has no folder to copy: refused.
     pub fn backup(&self, to: impl AsRef<Path>) -> Result<crate::BackupReport> {
         let Some((path, _)) = &self.path else {
             return Err(refuse("a store opened on folders (open_on, a bucket) has no store folder to back up: back up the bucket".into()));
@@ -6106,16 +6274,21 @@ impl Store {
         self.front.as_ref().map_or(0, |f| f.space.refused())
     }
 
-    /// Adds spans. When this returns, they are in the write log (see `Durability`). They become searchable at the
-    /// next commit: on the commit timer, or when `commit` is called. A batch with one invalid span is refused whole.
+    /// Adds spans. With `Durability::Os` or `Disk` they are in the write log when this returns; with `None` there is
+    /// no log.
     ///
-    /// The cost of a span is settled here, once (`Span::settle_cost`): a `cost` that was not given is the sum of
-    /// its given parts, or comes from the price table (`Options::prices`).
+    /// They become searchable at the next commit: on the commit timer, at `Options::max_queued_bytes`, or when `commit`
+    /// is called. A batch with one invalid span is refused whole.
     ///
-    /// `write` does not look for an older version of a span: writing the same span twice stores it twice. Where an
-    /// answer takes one of such copies (the summary of a trace, `get_span`, `get_trace`), it takes the least by the
-    /// copy order (trace.rs `fact_cmp`, D140), not the one that came first.
-    /// This is the fast path for spans that are written once, when they are complete. Use `upsert` otherwise.
+    /// The cost of a span is settled here, once: a `cost` that was not given is the sum of its given parts, or comes
+    /// from the price table (`Options::prices`).
+    ///
+    /// This is the fast path for spans that are written once, when they are complete. Use `upsert` otherwise: `write`
+    /// does not look for an older version of a span, so writing the same span twice stores it twice.
+    ///
+    /// Then `get_trace` and the lists give each copy, and `get_span` gives the copy that started last. Where an answer
+    /// takes one of several copies with one start, the choice does not depend on the order in which they came.
+    // The cost: `Span::settle_cost`. The choice: the least by the copy order (trace.rs `fact_cmp`, D140, D143).
     pub fn write(&self, spans: impl IntoIterator<Item = Span>) -> Result<usize> {
         self.add(spans, false)
     }
@@ -6292,11 +6465,14 @@ impl Store {
     ///   (so its start, its root and its sums can change), and it keeps its scores.
     /// - Session rows and saved sums are exact after it.
     ///
-    /// It commits: first everything written so far, then the drop as a commit of its own, and returns when the
-    /// drop is durable and searchable. Segments that hold old spans only go as whole files, with no merge; the one
-    /// segment that crosses the cutoff keeps its old spans as dead documents until it is wholly old (merge.rs: if
-    /// that is more than 7 days away, it is written again when a third of it is dead). A crash at any point leaves
-    /// the store before the drop or after it, never between. `Options::retention` calls this on a timer.
+    /// It commits: first everything written so far, then the drop as a commit of its own, and returns when the drop is
+    /// durable and searchable. A crash at any point leaves the store before the drop or after it, never between.
+    /// `Options::retention` calls this on a timer.
+    ///
+    /// The disk: segments that hold old spans only go as whole files, with no merge. The one segment that crosses the
+    /// cutoff keeps its old spans, hidden, until it is wholly old. If that is more than 7 days away, it is written
+    /// again when a third of it is deleted spans.
+    // The rule of that segment: merge.rs (`RETIRE_WITHIN_MS`, `DEAD_RATIO`).
     pub fn drop_before(&self, cutoff_ms: i64) -> Result<DropReport> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         let cutoff = whole_hour(cutoff_ms);
@@ -6318,11 +6494,14 @@ impl Store {
         Ok(report)
     }
 
-    /// Changes `Options::retention` of this open store, with no close: `Some(keep)` keeps spans this long from now
-    /// on, `None` keeps everything. The writer looks at once, as when a store opens with the value, and then on its
-    /// timer; this call does not wait for the drop. It is behind everything accepted before it, so a drop of the
-    /// old value that is already in the queue still runs. Nothing is written to the store: the value holds while
-    /// the store is open, and the next open takes its own `Options::retention`. A read-only store refuses it.
+    /// Changes `Options::retention` of this open store, with no close.
+    ///
+    /// `Some(keep)` keeps spans this long from now on, `None` keeps everything. The writer looks at once, as when a
+    /// store opens with the value, and then on its timer. This call does not wait for the drop.
+    ///
+    /// It is behind everything accepted before it, so a drop of the old value that is already in the queue still runs.
+    /// Nothing is written to the store: the next open takes its own `Options::retention`. A read-only store refuses the
+    /// call.
     pub fn set_retention(&self, keep: Option<Duration>) -> Result<()> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         let _wal = f.wal.lock().unwrap(); // the order of the locks of every caller (`ask`)
@@ -6366,10 +6545,13 @@ impl Store {
         }
     }
 
-    /// Read-only: moves to the newest commit that both indexes hold. A read-only store on a path also does this on
-    /// its own, within about 0.5 s of a commit. While the traces index is a commit ahead (the writer is between its
-    /// two commits), waits up to 10 s; then fails and keeps the commit it has. A writer store sees each commit when
-    /// it made it: nothing to do.
+    /// Read-only: moves to the newest commit that both indexes hold.
+    ///
+    /// A read-only store on a path also does this on its own, within about 0.5 s of a commit. A writer store sees each
+    /// commit when it made it: nothing to do.
+    ///
+    /// While the writer is between its two commits (the traces index is a commit ahead), the call waits up to 10 s.
+    /// Then it fails, and the store keeps the commit it has.
     pub fn refresh(&self) -> Result<()> {
         match &self.follow {
             Some(f) => f.reload(),

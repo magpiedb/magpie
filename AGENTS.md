@@ -37,6 +37,15 @@ This repo exists to show numbers to other people. A wrong number is worse than n
 - Numbers from other vendors are reference points with a link, never "we beat X" unless we ran X ourselves on the same data.
 Past mistakes, each with its lesson: `docs/agents/lessons.md`. Read it before you write a number, a comparison with another engine, or a test script.
 
+## Write for a reader: never a wall of text (Anurag, 2026-12-14)
+
+For every page, changelog, release text and comment. CI checks the pages for users: `docs/agents/check-walls.py`.
+
+- One block (paragraph, list item, table cell) has one idea and at most 60 words.
+- A package page or a README has at most 500 words: what it is, install, one example with its output, a table of links, the limits that matter. Details go to the docs site.
+- Never add a fact to the end of an old list. Ask who needs it and where they look. A rare case goes to a reference page.
+- Not sure how? Read three good pages first (better-sqlite3, Polars, Stripe). Docs site: `docs-site/STYLE.md`.
+
 ## Rule 2: timed runs need a quiet machine
 
 - Run timed benchmarks one at a time, with nothing else running: no builds, no tests, no other agents.

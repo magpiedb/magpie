@@ -11,8 +11,8 @@ This section is for the person who runs `magpie-server` for a team or for custom
 | task | page |
 |---|---|
 | Run the image with Docker, Compose or Kubernetes | [Run in Docker](/operations/docker) |
-| Install it on Kubernetes with the Helm chart (from the next release) | [Run on Kubernetes](/operations/kubernetes) |
-| Watch it with Prometheus and Grafana (from the next release) | [Metrics and Grafana](/operations/metrics) |
+| Install it on Kubernetes with the Helm chart | [Run on Kubernetes](/operations/kubernetes) |
+| Watch it with Prometheus and Grafana | [Metrics and Grafana](/operations/metrics) |
 | Show the traces, cost and errors in Grafana, with alert rules | [Grafana data source](/guides/grafana) |
 | Turn on API keys and TLS before other machines connect | [Secure the server](/operations/keys-tls) |
 | Give each customer its own store | [Tenants](/operations/tenants) |
@@ -34,7 +34,7 @@ Read [Security](/security) and [Limits](/limits) before you open the server to o
 |---|---|
 | One store is one folder | It holds every span, index and log. Back up the folder, and you back up the store ([Backup](/operations/backup-import#backup)). |
 | One writer per folder | A second process that writes to it is refused. With many app instances, they all send to one server: that server is the writer. |
-| A write shows after the next commit | The server commits every 0.5 s, and a commit takes time too: 1.1 to 1.2 s in all on the test machine while other builds ran. |
+| A write shows after the next commit | The first write that waits starts a 0.5 s timer. The commit itself takes time too. On a busy Mac, the median wait from an OTLP reply to finding the span was 1,207 ms over 40 sends (`results/user-review/searchable-delay.json`, F90). |
 | SIGINT or SIGTERM stops it cleanly | Ctrl-C, `kill`, `docker stop`: the server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](/operations/durability-upgrades#durability)). |
 | `GET /healthz` answers `ok` | It needs no key. It answers `503` while writes are refused ([When the disk is full](/operations/disk-full)). |
 

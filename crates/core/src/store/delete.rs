@@ -124,8 +124,9 @@ pub struct PurgeReport {
     /// Bytes of all files of the store before and after.
     pub bytes_before: u64,
     pub bytes_after: u64,
-    /// Bytes of the old copy of an upgrade in place that this purge removed first (0: the store had none). The
-    /// old copy holds the store as it was before the upgrade, with the text that was deleted since: a purge
+    /// Bytes of the old copy of an upgrade in place that this purge removed first. 0: the store had none.
+    ///
+    /// The old copy holds the store as it was before the upgrade, with the text that was deleted since. A purge
     /// promises that the text is gone, so it is a finalize of the upgrade too, and `upgrade::undo` refuses after it.
     pub old_copy_bytes_removed: u64,
 }
@@ -145,27 +146,37 @@ const SESSION_CHUNK: usize = 10_000;
 
 impl Store {
     /// Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its
-    /// scores. Returns what went.
+    /// scores.
+    ///
+    /// Returns what went. It commits: first everything written so far, then the delete as a commit of its own. A crash
+    /// at any point leaves each store before the delete or after it, never between.
+    ///
+    /// When the call returns, no query gives the deleted data: no list, count, sum, session row, `get_trace`,
+    /// `get_scores` or text search, on this store and (within about 0.5 s) on read-only stores. Saved sums and session
+    /// rows are exact after it.
+    ///
+    /// What goes, and what stays:
     ///
     /// - Whole traces only. A trace that matches goes with every span, also spans of another user or session.
-    /// - Scores on a session (`Score::session_id`) go when the delete names the session, and when it takes the
-    ///   last trace of their session: a session with no trace left has no row, so nothing would list them.
-    /// - It commits: first everything written so far, then the delete as a commit of its own. When the call
-    ///   returns, no query gives the deleted data: no list, count, sum, session row, `get_trace`, `get_scores` or
-    ///   text search, on this store and (within about 0.5 s) on read-only stores. Saved sums and session rows are
-    ///   exact after it. A crash at any point leaves each store before the delete or after it, never between.
-    /// - The traces are found when the delete's turn comes among the writes. A span written after the call stays,
-    ///   also when it has the same user or trace id: it starts the trace again. To keep a user out for good,
-    ///   refuse their spans before they reach the store.
-    /// - A filter whose query is refused deletes nothing: the call returns that `Error::InvalidQuery` (the one that
-    ///   `find_traces` gives for the filter: a `contains` or `prefix` text of several pieces that matches too many
-    ///   different words in one segment), and the store goes on. The filter is tried at the call and again at the
-    ///   delete's turn, because the segments can differ by then. Either way the error is the answer of this call,
-    ///   and no later open of the store runs that delete.
-    /// - The bytes: a deleted span is hidden, but its text stays in its segment file until that segment is
-    ///   written again (`DeleteReport::segments_with_deleted`). `purge_deleted` does that now. The write log holds
-    ///   a span only until the commit after it, so no log file holds a deleted span when this call returns, unless
-    ///   another thread wrote to the same log file during the call (`purge_deleted` ends that too).
+    /// - Scores on a session (`Score::session_id`) go when the delete names the session, and when it takes the last
+    ///   trace of their session.
+    /// - A span written after the call stays, also when it has the same user or trace id: it starts the trace again. To
+    ///   keep a user out for good, refuse their spans before they reach the store.
+    ///
+    /// The bytes: a deleted span is hidden, but its text stays in its segment file until that segment is written again
+    /// (`DeleteReport::segments_with_deleted`). `purge_deleted` does that now. No write-log file holds a deleted span
+    /// when this call returns, unless another thread wrote to the same log file during the call (`purge_deleted` ends
+    /// that too).
+    ///
+    /// A filter whose query is refused deletes nothing, and the store goes on. The call returns the
+    /// `Error::InvalidQuery` that `find_traces` gives for the filter: for example, a `contains` or `prefix` text of
+    /// several pieces that matches too many different words in one segment.
+    // A session with no trace left has no row, so nothing would list its scores. The traces are found when the delete's
+    // turn comes among the writes.
+    //
+    // The filter is tried at the call and again at that turn, because the segments can differ by then; either way the
+    // error is the answer of this call, and no later open of the store runs that delete. The write log holds a span
+    // only until the commit after it.
     pub fn delete_traces(&self, what: &DeleteTraces) -> Result<DeleteReport> {
         // An invalid delete is refused here, before its record. (A record whose query is refused at its turn no
         // longer stops an open, D322: but what can be refused now is refused now, with nothing in the log.)
@@ -226,25 +237,30 @@ impl Store {
         self.delete_traces(&DeleteTraces::SessionId(session_id.to_string()))
     }
 
-    /// Takes the bytes of deleted documents off the disk: writes again every segment of both indexes that holds a
-    /// deleted document (deleted by `delete_traces`, `delete_trace`, `drop_before`, or replaced by `upsert`), and
-    /// waits until that is done. Segments that are neighbours in time go into one new segment where the merge rule
-    /// would join them after the purge, so each live document is written once, not twice. A segment with no
-    /// deleted document is not touched, unless it is such a neighbour. Call it after the deletes of a privacy
-    /// request; one call serves many deletes.
+    /// Takes the bytes of deleted documents off the disk, and waits until that is done.
     ///
-    /// It commits first, so no write-log file holds a span that was deleted before this call (a log file goes at
-    /// the first commit that holds all its records). When it returns with `segments_with_deleted` 0, no file of
-    /// the store holds a document that was deleted before the call: not its text, not its ids, not its words in
-    /// the dictionaries. Three limits: (1) the files are unlinked, not
-    /// overwritten: what the file system and the drive do with freed blocks is theirs; (2) a read-only store in
-    /// another process, and a query that is running, hold the old files open until they move on (about 0.5 s);
-    /// (3) copies outside the store folder (backups, files uploaded to S3) are not touched.
+    /// It writes again every segment of both indexes that holds a deleted document: deleted by `delete_traces`,
+    /// `delete_trace` or `drop_before`, or replaced by `upsert`. Writes and queries go on meanwhile.
     ///
-    /// The cost is the live documents of those segments (`docs_rewritten`), however few were deleted: a user with
-    /// traces all over the time range has a deleted span in every segment, so the whole store is written again
-    /// (on 10 M spans: 9.98 M spans written again to remove 799, ANU-38). So delete everything of a privacy request
-    /// first, then purge once. Writes and queries go on meanwhile.
+    /// It commits first, so no write-log file holds a span that was deleted before this call. When it returns with
+    /// `segments_with_deleted` 0, no file of the store holds a document that was deleted before the call: not its text,
+    /// not its ids, not its words in the dictionaries.
+    ///
+    /// Three limits:
+    ///
+    /// - The files are unlinked, not overwritten: what the file system and the drive do with freed blocks is theirs.
+    /// - A read-only store in another process, and a query that is running, hold the old files open until they move on
+    ///   (about 0.5 s).
+    /// - Copies outside the store folder (backups, files uploaded to S3) are not touched.
+    ///
+    /// The cost is the live documents of those segments (`docs_rewritten`), however few were deleted. A user with
+    /// traces all over the time range has a deleted span in every segment, so the whole store is written again: on 10 M
+    /// spans, 9.98 M to remove 799 (`docs/FINDINGS.md` F41).
+    ///
+    /// So delete everything of a privacy request first, then purge once: one call serves many deletes.
+    // Segments that are neighbours in time go into one new segment where the merge rule would join them after the
+    // purge, so each live document is written once, not twice. A segment with no deleted document is not touched,
+    // unless it is such a neighbour. A log file goes at the first commit that holds all its records.
     pub fn purge_deleted(&self) -> Result<PurgeReport> {
         if self.front.is_none() {
             return Err(Error::ReadOnly);

@@ -31,7 +31,7 @@ curl localhost:4318/v1/traces/delete \
 
 ## Delete traces
 
-`POST /v1/traces/delete` takes exactly one of these fields. With none (`{}`) or two it deletes nothing and answers `400`; from the next release the message names the fields.
+`POST /v1/traces/delete` takes exactly one of these fields. With none (`{}`) or two it deletes nothing and answers `400`; since 0.2.0 the message names the fields.
 
 <ParamField body="userId" type="string">
   Every trace that has a span of this user. A trace with spans of two users goes whole.
@@ -89,7 +89,7 @@ curl -X POST localhost:4318/v1/purge \
   Bytes of all files of the store before the purge. `bytesAfter`: after it.
 </ResponseField>
 <ResponseField name="oldCopyBytesRemoved" type="integer">
-  Bytes of the old copy of an upgrade in place that the purge removed first. `0`: the store had none. From the next release.
+  Bytes of the old copy of an upgrade in place that the purge removed first. `0`: the store had none.
 </ResponseField>
 
 Each segment that a purge writes has a fixed part of a few KB. So on a very small store, `bytesAfter` can be larger than `bytesBefore`: on the fresh sample, a delete of `t2` and then a purge gave `"bytesBefore": 80182, "bytesAfter": 90129`.

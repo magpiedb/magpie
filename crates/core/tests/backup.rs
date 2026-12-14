@@ -613,7 +613,9 @@ fn a_look_at_the_writer_lock_never_stops_a_writer() -> Result<()> {
     }
     stop.store(true, Relaxed);
     let seen: Vec<_> = looks.into_iter().map(|t| t.join().unwrap()).collect();
-    assert!(seen.iter().all(|s| s[0] > 0 && s[1] > 0), "the looks saw no writer, or only writers: {seen:?}");
+    // Of the three together: which of them has a CPU while the lock is held is the choice of the machine (on GitHub one of
+    // the three once made 34,388 looks and met no writer, while the other two met 1,296).
+    assert!((0..2).all(|i| seen.iter().any(|s| s[i] > 0)), "the looks saw no writer, or only writers: {seen:?}");
     assert_eq!(refused, 0, "a look stopped {refused} of 2,000 writers ({seen:?})");
     std::fs::remove_dir_all(&root).unwrap();
     Ok(())

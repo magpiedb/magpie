@@ -34,19 +34,24 @@ class Store:
         with no span left goes with its summary and its scores; a trace that keeps spans gets its summary made again
         from them. Commits (first what was written so far, then the drop) and returns when the drop is durable."""
     def delete_traces(self, what: DeleteTraces) -> DeleteReport:
-        """Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its
-        scores. Commits (first what was written so far, then the delete). When it returns, no query gives the deleted
-        data. A span written after the call stays: it starts the trace again. The bytes of the deleted spans stay in
-        the files of the store until `purge_deleted`."""
+        """Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its scores.
+
+        Commits (first what was written so far, then the delete). When it returns, no query gives the deleted data. A span
+        written after the call stays: it starts the trace again.
+
+        The bytes of the deleted spans stay in the files of the store until `purge_deleted`.
+        """
     def delete_user(self, user_id: str) -> DeleteReport:
         """All data of one user: `delete_traces({"userId": user_id})`."""
     def delete_session(self, session_id: str) -> DeleteReport:
         """One session: `delete_traces({"sessionId": session_id})`. The scores on the session go too."""
     def purge_deleted(self) -> PurgeReport:
-        """Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits
-        for it. Commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted` 0 in
-        the answer, no file of the store holds a document that was deleted before the call. The cost is the live
-        documents of those segments (`docsRewritten`). One call serves many deletes."""
+        """Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits for it.
+        One call serves many deletes. The cost is the live documents of those segments (`docsRewritten`).
+
+        Commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted` 0 in the answer, no
+        file of the store holds a document that was deleted before the call.
+        """
     def commit(self) -> int:
         """Makes everything written so far durable and searchable. Returns the commit's operation stamp."""
     def search(self, query: SearchQuery) -> List[SpanRef]:
@@ -66,10 +71,12 @@ class Store:
         Rows by key, or by `sort`, cut to `limit`. With `traces`, a trace field or a root attribute it is a join: it
         also reads one trace summary per distinct trace of the matching scores."""
     def trace_spans(self, query: TraceSpansQuery) -> TraceSpanList:
-        """One page of the spans of a trace without their text, by startedAt, then spanId (the order of `get_trace`),
-        with the count of all its spans. For a trace that is too big for `get_trace`: the list draws the tree,
-        `get_span` gets the text of one step. Read from columns; only the parent ids are read from the stored spans
-        of the page."""
+        """One page of the spans of a trace without their text, by startedAt, then spanId (the order of `get_trace`), with the
+        count of all its spans.
+
+        For a trace that is too big for `get_trace`: the list draws the tree, `get_span` gets the text of one step. Read
+        from columns; only the parent ids are read from the stored spans of the page.
+        """
     def get_span(self, key: SpanKey) -> Optional[StoredSpan]:
         """One span with all fields. None: no such span. Reads one stored span, not the trace. A span written more
         than once with `write`: the copy that started last."""
@@ -78,17 +85,24 @@ class Store:
         differ (`firstDifference`, with the reason in words). A trace with no span raises MagpieError
         (`diff: trace a not found ...`). Reads at most `maxSteps` spans of each run."""
     def why_traces(self, query: WhyQuery) -> WhyAnswer:
-        """Why? Two groups of runs compared: what the runs of `a` have that the runs of `b` do not, as a short list of
-        plain facts, each with its counts and two example runs. `{"a": {"filter": {"hasError": True}}}`: the failed
-        runs against the others. The facts show what goes together, not what led to what. Reads the texts of at most
-        `maxRuns` runs of each group, with half of the CPUs, one question at a time in the process."""
+        """Why? Two groups of runs compared: what the runs of `a` have that the runs of `b` do not, as a short list of plain
+        facts, each with its counts and two example runs. The facts show what goes together, not what led to what.
+
+        The failed runs against the others: `{"a": {"filter": {"hasError": True}}}`.
+
+        Reads the texts of at most `maxRuns` runs of each group, with half of the CPUs, one question at a time in the
+        process.
+        """
     def export(self, query: Optional[ExportQuery] = None) -> Iterator[str]:
         """Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes.
-        Each item is a str of whole lines (each ended by "\\n"), at most a few MB; the next one is made when the loop
-        asks for it, so memory stays small for a store of any size. A line has no line break inside, also not
-        U+2028, U+2029 or U+0085 (`str.splitlines` is safe). The export reads the commit of the moment of the call:
-        later writes and deletes are not in it. It keeps the files of that commit open until the loop ends; leave
-        the loop (`break`) or call `.close()` on the iterator to give it up."""
+
+        Each item is a str of whole lines (each ended by "\\n"), at most a few MB. The next one is made when the loop asks
+        for it, so memory stays small for a store of any size. A line has no line break inside, also not U+2028, U+2029 or
+        U+0085 (`str.splitlines` is safe).
+
+        The export reads the commit of the moment of the call: later writes and deletes are not in it. It keeps the files
+        of that commit open until the loop ends; leave the loop (`break`) or call `.close()` on the iterator to give it up.
+        """
     def export_scores(self, query: Optional[ScoreExportQuery] = None) -> Iterator[str]:
         """Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `write_scores` takes.
         In no promised order."""
@@ -114,8 +128,8 @@ class Store:
     def __exit__(self, *exc: object) -> None: ...
 
 class upgrade:
-    """The upgrade in place of a store that an older release wrote (an older file format). Not in 0.1.0, it comes
-    with the next release. No store may be open for writing on the folder (the calls but `check` take its writer
+    """The upgrade in place of a store that an older release wrote (an older file format).
+    No store may be open for writing on the folder (the calls but `check` take its writer
     lock)."""
 
     @staticmethod

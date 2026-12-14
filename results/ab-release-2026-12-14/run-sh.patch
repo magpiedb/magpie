@@ -1,0 +1,18 @@
+diff --git a/bench/magpie/run.sh b/bench/magpie/run.sh
+index 6c85fcd1..6bb06058 100755
+--- a/bench/magpie/run.sh
++++ b/bench/magpie/run.sh
+@@ -63,11 +63,13 @@ if [ "$MODE" = live ]; then
+   "$BIN" query "../../data/$P" "$STORE" "$V" "$P" "$OUT/magpie-live-$V$TAG-$P.json"
+ else
+   "$BIN" ingest "../../data/$P" "$STORE" "$V"
++  "$BIN" merge "$STORE" "$V"
+   fair_rest "$HERE"   # the disk at rest: measured by another process once the load process has exited
+   # new process for the queries
+   "$BIN" query "../../data/$P" "$STORE" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
+   if [ $EXTRA = 1 ]; then
+     "$BIN" extra "../../data/$P" "$STORE" "$V"
++    "$BIN" merge "$STORE" "$V"
+     "$BIN" query-extra "../../data/$P" "$STORE" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
+   fi
+ fi

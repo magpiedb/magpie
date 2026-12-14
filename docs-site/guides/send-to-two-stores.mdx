@@ -35,7 +35,7 @@ Give each exporter its own address and key in the code: the `OTEL_EXPORTER_OTLP_
 
 ### With the Langfuse SDK
 
-From the next release. Magpie 0.1.0 does not take the Langfuse SDK's spans ([Coming from Langfuse](/guides/from-langfuse)). The plain OpenTelemetry way above works with 0.1.0.
+Use the [Langfuse SDK](/guides/from-langfuse) to send the same spans to both stores.
 
 The Langfuse SDK adds its own exporter to a `TracerProvider` you give it. Add Magpie's exporter to that provider:
 

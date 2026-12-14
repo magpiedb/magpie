@@ -16,7 +16,7 @@ import (
 // maxAnswerBytes is the largest answer read from magpie-server. A larger answer is an error, not a cut answer.
 const maxAnswerBytes = 64 << 20
 
-// Client calls the JSON API of one magpie-server (crates/server/README.md, "Query API").
+// Client calls the JSON API of one magpie-server (crates/server/docs/reference.md, "Query API").
 type Client struct {
 	base   string
 	tenant string

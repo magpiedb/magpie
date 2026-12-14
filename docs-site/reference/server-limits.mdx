@@ -30,7 +30,15 @@ Over HTTP the `429` comes at once. The server then reads the refused body to its
 
 A body that says it is longer than `--max-body-bytes`, or a request with `Expect: 100-continue`, is not read. gRPC needs no such read: HTTP/2 ends the one stream (`tests/busy.rs`). Before this rule, the launch proof with 128 clients got 2,585 answers `429` and 797 exports with no answer.
 
-From the next release: every answer sent before the body is read works the same way. That is a wrong, unknown or expired key (`401`), a key without the right, another tenant or a page of another site (`403`), a content type (`415`), an unknown path (`404`) and a wrong method (`405`). The server reads at most `--max-body-bytes` of the body in all, and only until `--body-timeout` after its headers; then the connection stays open for the next request. In 0.1.0, a client that sends its whole body first (such as Python's `urllib`) got `Connection reset by peer` or `Broken pipe` for these answers, every time at 1 MB, 4 MB and 20 MB (`tests/early_answer.rs`).
+Since 0.2.0, every answer sent before the body is read works the same way:
+
+- `401`: a wrong, unknown or expired key
+- `403`: a key without the right, another tenant or a page of another site
+- `404`: an unknown path
+- `405`: a wrong method
+- `415`: a content type
+
+The server reads at most `--max-body-bytes` of the body in all, and only until `--body-timeout` after its headers. Then the connection stays open for the next request.
 
 </Accordion>
 
@@ -40,7 +48,9 @@ From the next release: every answer sent before the body is read works the same 
 
 512 model calls of 50 KB are 26.0 MB as protobuf and 26.6 MB as JSON (`tests/sdk_batch.rs`). gRPC has the same limit.
 
-For a larger batch, raise `--max-body-bytes`, or make the SDK send fewer spans per export. Over HTTP the server still reads the rest of a body over the limit, so the client gets the `413`. It reads at most 64 MiB more (or `--max-body-bytes`, if larger), within `--body-timeout`. A longer body, or `Expect: 100-continue`, gets the `413` at once and the connection closes.
+For a larger batch, raise `--max-body-bytes`, or make the SDK send fewer spans per export.
+
+Over HTTP the server still reads the rest of a body over the limit, so the client gets the `413`. It reads at most 64 MiB more (or `--max-body-bytes`, if larger), within `--body-timeout`. A longer body, or `Expect: 100-continue`, gets the `413` at once and the connection closes.
 
 ## Spans and mapped bytes
 
@@ -48,7 +58,9 @@ The mapping puts a copy of the resource's attributes, and the scope's name and v
 
 So the server measures each request after the decode and before any copy. It counts the spans, and the bytes as protobuf, where each span counts with its resource and scope.
 
-Before D341 the default was 4 x a body limit of 16 MiB (64 MiB). Now it is 2 x the body limit: an ordinary batch maps to about its own size. 4 x 64 MiB would let 16 small requests become 4 GiB of spans. `import` measures each OTLP line the same way, with a quarter of `--memory-mb` as the byte cap and no span cap.
+The default is 2 x the body limit: an ordinary batch maps to about its own size. A default of 4 x 64 MiB would let 16 small requests become 4 GiB of spans.
+
+`import` measures each OTLP line the same way, with a quarter of `--memory-mb` as the byte cap and no span cap.
 
 ## The decode budget
 
@@ -73,9 +85,13 @@ The count is an estimate of the decoder's memory, not a measure. `tests/budget_a
 
 <Accordion title="How a body is counted">
 
-Protobuf: every message is counted from its bytes, by the schema and with no allocation. That covers spans, resources, scopes, attributes, values in lists, events, links and entity ids; a text is never read as a message. Each message in a list costs twice its Rust size, and the first of each list 4 times (a `Vec` of one item has room for 4; D276). The body's bytes count once more. In its worst shapes the real protobuf decode comes to 0.96 to 0.99 of its count.
+**Protobuf.** Every message is counted from its bytes, by the schema and with no allocation. That covers spans, resources, scopes, attributes, values in lists, events, links and entity ids; a text is never read as a message.
 
-JSON (D272, D275): 64 bytes for each value and each key, plus the bytes of each text. These count again for every OTLP `AnyValue` around them: serde reads an `AnyValue` through a `flatten` field, which copies the object once more for each `AnyValue` it is in.
+- Each message in a list costs twice its Rust size, and the first of each list 4 times (a `Vec` of one item has room for 4).
+- The body's bytes count once more.
+- In its worst shapes the real protobuf decode comes to 0.96 to 0.99 of its count.
+
+**JSON.** Each value and each key counts 64 bytes, plus the bytes of each text. These count again for every OTLP `AnyValue` around them: serde reads an `AnyValue` through a `flatten` field, which copies the object once more for each `AnyValue` it is in.
 
 Each object costs what it becomes:
 
@@ -88,7 +104,9 @@ Each object costs what it becomes:
 | a score | 1 KiB |
 | the body's bytes | twice |
 
-The spans of an OTLP/JSON body are counted before the decode, as for protobuf. An array directly in an array is a `400` before the decode: serde reads a struct also from an array of its fields, which no OTLP encoder writes. Before that rule, a 2 MB body with 30 nested `arrayValue`s in that form was counted at 68 MB and decoded to about 1 GB (F78).
+The spans of an OTLP/JSON body are counted before the decode, as for protobuf.
+
+An array directly in an array is a `400` before the decode: serde reads a struct also from an array of its fields, which no OTLP encoder writes. Before that rule, a 2 MB body with 30 nested `arrayValue`s in that form was counted at 68 MB and decoded to about 1 GB (F78).
 
 </Accordion>
 
@@ -126,7 +144,7 @@ No SDK sends the last shape. On a small machine, lower the SDK's batch together 
 
 - An export has no time limit and no size limit, and it holds one thread while it runs, also while a slow client reads. The number of exports at one time has no limit.
 - No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: use a private network, or a proxy that does both.
-- API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
+- API keys have no per-key limits. A key can have an end date: `magpie-server keygen --rights write --expires 2027-01-31` (since 0.2.0). To revoke a key, remove its line (in effect within about 2 s).
 - One store, one folder, one writer: a second writer is refused. With `--tenants-dir`, one server per tenants folder. With `--s3`, one writer per prefix.
 - Tenants: other tenants' first requests wait while a tenant store opens or closes (ms; longer if a close waits for a merge). Each tenant that writes commits on its own 0.5 s timer, so commits and disk flushes grow with the number of tenants that write at once.
 - Numbers in JSON answers are plain JSON numbers: `costNanos` sums above 2^53 lose precision in JavaScript.

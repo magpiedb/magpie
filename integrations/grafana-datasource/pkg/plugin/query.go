@@ -89,7 +89,7 @@ type Query struct {
 	Tag         StrList `json:"tag"`
 	ErrorsOnly  bool    `json:"errorsOnly"`
 	Text        string  `json:"text"`
-	// TextMode: "words" (default), "phrase", "contains" or "prefix" (crates/server/README.md, `text`).
+	// TextMode: "words" (default), "phrase", "contains" or "prefix" (crates/server/docs/reference.md, `text`).
 	TextMode   string `json:"textMode"`
 	Attributes []Attr `json:"attributes"`
 	RootOnly   bool   `json:"rootOnly"`

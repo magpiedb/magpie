@@ -14,6 +14,8 @@
 # A bug lives in the server processes only, so each bug needs a test that starts a server. The three bugs of the
 # review of real S3 (F88) are found by a_lost_answer_is_not_an_upload (S01), a_prefix_with_special_characters
 # (S02) and a_lost_answer_of_the_start_check (S08).
+# The two of ANU-145: a_folder_and_its_bucket and copy_a_server_answers_from_its_copy. (Bugs of ANU-145 that only
+# the library tests see: results/anu145-local-copy/plant.py puts them into the source.)
 set -u
 out=${1:?usage: s3-planted.sh <out.jsonl>}
 : "${MINIO_BIN:?set MINIO_BIN to the minio binary}"
@@ -45,6 +47,9 @@ run no-older-check        "a folder that is older than the bucket becomes the wr
 run own-id-is-enough      "S01: a manifest number taken by this writer's own id counts as this upload, whatever is in it"
 run escaped-prefix        "S02: the prefix is written in another way as a key (% as %25), and a listing cuts it off by its length"
 run probe-no-read-back    "S08: a lost answer of the start-up check stops the start (the test object is not read back)"
+run sync-drops-local-writes "ANU-145: a folder that is behind catches up although it holds writes of its own"
+run manifest-any-name     "ANU-145: a manifest may name a file outside the folder of the store"
+run copy-not-used         "ANU-145: the questions go to the bucket although the full copy is whole"
 run ""                    "control: the same build with no bug planted (must pass: exit 0)"
 rm -f "$log"
 cargo build --release -p magpie-server > /dev/null 2>&1 # the normal build again

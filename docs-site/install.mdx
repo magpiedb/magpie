@@ -15,7 +15,7 @@ The script finds your system, downloads the newest release, checks its checksum,
 | To | Do this |
 |---|---|
 | Update | Run the same command again, then start the server again. |
-| Get one fixed release | Put `MAGPIE_VERSION=0.1.0` before `sh`. |
+| Get one fixed release | Put `MAGPIE_VERSION=0.2.0` before `sh`. |
 | Use another folder | Put `MAGPIE_INSTALL_DIR=/usr/local/bin` before `sh`. |
 | Remove it | Delete `~/.local/bin/magpie-server`. Your data is in the folder you gave with `--dir`. |
 
@@ -28,10 +28,10 @@ docker run --rm \
   -p 127.0.0.1:4318:4318 \
   -p 127.0.0.1:4317:4317 \
   -v magpie-data:/data \
-  ghcr.io/magpiedb/magpie-server:0.1.0
+  ghcr.io/magpiedb/magpie-server:0.2.0
 ```
 
-This also starts the server, so go on with [Send a sample run](/quickstart). Your data is in the volume `magpie-data`. The image is for amd64 and arm64. Keys, TLS, Compose and Kubernetes: [Run in Docker](/operations/docker).
+This also starts the server, so go on with [Send a sample run](/quickstart#send-a-sample-run). Your data is in the volume `magpie-data`. The image is for amd64 and arm64. Keys, TLS, Compose and Kubernetes: [Run in Docker](/operations/docker).
 
 ## Download by hand
 
@@ -39,10 +39,10 @@ Take the file for your system from the [release page](https://github.com/magpied
 
 | Your system | File |
 |---|---|
-| macOS, Apple silicon | `magpie-server-0.1.0-macos-arm64.tar.gz` |
-| macOS, Intel | `magpie-server-0.1.0-macos-x64.tar.gz` |
-| Linux, x64 | `magpie-server-0.1.0-linux-x64.tar.gz` |
-| Linux, arm64 | `magpie-server-0.1.0-linux-arm64.tar.gz` |
+| macOS, Apple silicon | `magpie-server-0.2.0-macos-arm64.tar.gz` |
+| macOS, Intel | `magpie-server-0.2.0-macos-x64.tar.gz` |
+| Linux, x64 | `magpie-server-0.2.0-linux-x64.tar.gz` |
+| Linux, arm64 | `magpie-server-0.2.0-linux-arm64.tar.gz` |
 
 Check the download. It must print `OK` for your file (on Linux: `sha256sum` in place of `shasum -a 256`):
 
@@ -53,8 +53,8 @@ shasum -a 256 --ignore-missing -c SHA256SUMS
 Then unpack it and start it:
 
 ```sh
-tar -xzf magpie-server-0.1.0-macos-arm64.tar.gz
-cd magpie-server-0.1.0-macos-arm64
+tar -xzf magpie-server-0.2.0-macos-arm64.tar.gz
+cd magpie-server-0.2.0-macos-arm64
 ./magpie-server --dir traces
 ```
 
@@ -70,16 +70,16 @@ You need `git` and stable [Rust](https://rustup.rs). The first build takes some 
 
 <CodeGroup>
 ```sh Server
-cargo install --locked --git https://github.com/magpiedb/magpie --tag v0.1.0 magpie-server
+cargo install --locked --git https://github.com/magpiedb/magpie --tag v0.2.0 magpie-server
 ```
 ```sh Python library
-pip install "git+https://github.com/magpiedb/magpie@v0.1.0#subdirectory=bindings/python"
+pip install "git+https://github.com/magpiedb/magpie@v0.2.0#subdirectory=bindings/python"
 ```
 ```sh Rust library
-cargo add magpiedb --git https://github.com/magpiedb/magpie --tag v0.1.0
+cargo add magpiedb --git https://github.com/magpiedb/magpie --tag v0.2.0
 ```
 ```sh Node.js library
-git clone --branch v0.1.0 https://github.com/magpiedb/magpie
+git clone --branch v0.2.0 https://github.com/magpiedb/magpie
 cd magpie/bindings/node
 npm ci && npm run build
 ```

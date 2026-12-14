@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// Span is a span of the Magpie API (`span` in crates/server/README.md): the fields this plugin reads. Unknown
+// Span is a span of the Magpie API (`span` in crates/server/docs/reference.md): the fields this plugin reads. Unknown
 // fields (the readable `startedAtIso` and `costUsd` of later servers) are skipped: the plugin reads the raw fields,
 // which every server since 0.1.0 sends.
 type Span struct {

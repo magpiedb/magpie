@@ -320,6 +320,18 @@ fn the_json_count_is_not_below_the_decode() {
         assert!(used as u64 <= cost.bytes, "{levels} levels: the read and the mapping took {used} bytes, the count was {}", cost.bytes);
     }
 
+    // The arguments of a tool as the SDKs send them: JSON text in an attribute, with objects in lists in objects. The
+    // mapping writes every key on a line, with an indent (F171): the read and the mapping stay under the count.
+    let edits = (0..40).map(|i| format!(r#"{{"old_string":"{}","new_string":"{}","range":{{"from":{i},"to":{}}}}}"#, words(i, 120).replace(['\n', '"'], " "), words(i + 99, 120).replace(['\n', '"'], " "), i + 9)).collect::<Vec<_>>().join(",");
+    let args = serde_json::to_string(&format!(r#"{{"file":{{"id":"f-1","path":"src/a.rs"}},"edits":[{edits}]}}"#)).unwrap();
+    let tool = |n: usize| span_with(n, &[kv_s("gen_ai.operation.name", "execute_tool"), format!(r#"{{"key":"gen_ai.tool.call.arguments","value":{{"stringValue":{args}}}}}"#)], "");
+    let body = format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}]}}]}}"#, (0..400).map(tool).collect::<Vec<_>>().join(","));
+    let cost = magpie_server::budget::otlp_json(body.as_bytes()).unwrap();
+    let (used, (stored, refused, _)) = peak(|| read_and_map(body.as_bytes()));
+    assert_eq!((stored, refused), (400, 0));
+    eprintln!("OTLP/JSON 400 tool calls with nested arguments: body {} bytes, counted {}, read+map peak {used} (x{:.2} of the count)", body.len(), cost.bytes, used as f64 / cost.bytes as f64);
+    assert!(used as u64 <= cost.bytes, "tool calls: the read and the mapping took {used} bytes, the count was {}", cost.bytes);
+
     // OTLP logs (ANU-97): what `store_logs` holds under its place is the read, the events grouped into spans and the
     // mapped spans. Bodies: GenAI events of one span, of 100,000 spans (one record each: the most new spans), records
     // that are no GenAI event (each refused), records with an id that is not hex (refused by the reader), and an

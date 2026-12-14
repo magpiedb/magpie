@@ -1,5 +1,16 @@
+# Grafana with the plugin from dist/, and a magpie-server with made-up agent runs:
+#   npm ci && npm run build && mage -v && docker compose up
+# then open http://localhost:3000/dashboards (no login)
 services:
+  magpie:
+    image: ghcr.io/magpiedb/magpie-server:0.2.0
+    command: [demo, --allowed-host, magpie]
+
   grafana:
     extends:
       file: .config/docker-compose-base.yaml
       service: grafana
+    depends_on: [magpie]
+    environment:
+      MAGPIE_URL: http://magpie:4318
+      MAGPIE_API_KEY: ''

@@ -176,10 +176,15 @@ pub(crate) fn live(dir: &Path) -> Result<std::path::PathBuf> {
 /// `live` for a test that copies the files of a store by hand: also of a store of an older number that this build
 /// upgrades (a store that an older build left in a generation; `tests/model.rs` `model_two_builds`).
 pub(crate) fn live_or_source(dir: &Path) -> Result<std::path::PathBuf> {
-    Ok(match record_of_folder(dir, true)?.and_then(|r| r.1) {
+    Ok(match generation_of_any(dir)? {
         Some(g) => dir.join(gen_name(g)),
         None => dir.to_path_buf(),
     })
+}
+
+/// `generation_of`, also of a store of an older number that this build upgrades.
+pub(crate) fn generation_of_any(dir: &Path) -> Result<Option<u64>> {
+    Ok(record_of_folder(dir, true)?.and_then(|r| r.1))
 }
 
 /// Refuses a record with another number (or one that this build does not know).
@@ -229,7 +234,7 @@ fn look_how(path: &Path, download_ok: bool, older_ok: bool) -> Result<(Look, u32
     let restoring = names.iter().any(|n| n == UNFINISHED_DOWNLOAD);
     if restoring && !download_ok {
         return Err(refuse(format!(
-            "{}: a download of this store from a bucket did not finish (the file {UNFINISHED_DOWNLOAD} is there). Start the S3 writer on the folder again to finish it, or delete the folder",
+            "{}: a download of this store from a bucket did not finish (the file {UNFINISHED_DOWNLOAD} is there). Start the program that did it (the S3 writer, or the reader whose copy this is) again to finish it, or delete the folder",
             path.display()
         )));
     }

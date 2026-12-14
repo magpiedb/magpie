@@ -29,7 +29,8 @@ it well. No code of theirs is here.
 - The truth is computed from the spans that are sent, by brute force, and checked against the `truth.json` of the data
   set. A wrong answer is a FAIL and has no time.
 - SpurDB returns texts as they were sent; the check is the sha256 of each text. The GenAI mapping of Magpie writes a
-  JSON text as plain lines; there the check is the sha256, or else the same words.
+  JSON text as plain lines; there the check is the sha256, or else the same words. The rule of the words is written
+  a second time in `loadgen/src/main.rs` (`words_sha`, `data_words_sha`): a change of the mapping's text (D675) changes it too.
 - Cold: the server starts again and the page cache of the OS is empty before every run (S3: the read cache is empty too).
 - SpurDB needs the right number of connections, for each data set and each number of CPUs: too many make it slower (503 answers).
   `report.py` takes the best number that was tried.

@@ -127,7 +127,12 @@ curl localhost:4318/v1/traces/find -d '{"filter": {"not": {"anySpan": [{"kind": 
 
 ## Show the input and output of each trace
 
-`previewChars` adds the first characters of the trace's input and output to each row. The input is the root's. The output is of the span that ended last and has one. Here the list is oldest first (`sort: "oldest"`):
+`previewChars` adds the first characters of the trace's input and output to each row. Both are the root span's.
+
+- A root with no input: the input of the earliest span that has one.
+- A root with no output: the output of the span that ended last and has one.
+
+Here the list is oldest first (`sort: "oldest"`):
 
 ```sh
 curl localhost:4318/v1/traces/find -d '{

@@ -616,6 +616,49 @@ pub(crate) fn records_after(store_dir: &Path, committed_seq: u64) -> Result<u64>
     Ok(last - committed_seq)
 }
 
+/// Does the log of `store_dir` hold a write after `seq`: a whole record (length and checksum good) with a later number,
+/// also one that does not go on from `seq` in order? For a program that may only replace the store when it holds nothing
+/// of its own (`internals::writes_after`). It reads the heads, and the bodies of the records that count. A log with the
+/// mark of damage, or with files of a later build, is an error: nobody can say what it holds.
+pub(crate) fn any_after(store_dir: &Path, seq: u64) -> Result<bool> {
+    refuse_damaged(store_dir)?;
+    refuse_other_forms(store_dir)?;
+    let list = match fs::read_dir(store_dir.join("wal")) {
+        Ok(list) => list,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    for e in list {
+        let path = e?.path();
+        if path.extension().is_none_or(|x| x != "log") {
+            continue;
+        }
+        let (mut left, mut r) = (fs::metadata(&path)?.len(), BufReader::with_capacity(1 << 20, File::open(&path)?));
+        let mut head = [0u8; HEADER];
+        while left >= HEADER as u64 {
+            r.read_exact(&mut head)?;
+            left -= HEADER as u64;
+            let len = u64::from(u32::from_le_bytes(head[0..4].try_into().expect("4 bytes")));
+            let crc = u32::from_le_bytes(head[4..8].try_into().expect("4 bytes"));
+            let n = u64::from_le_bytes(head[8..16].try_into().expect("8 bytes"));
+            if len > left {
+                break; // a record that was cut: no write was accepted with it
+            }
+            if n > seq {
+                let mut body = vec![0u8; len as usize];
+                r.read_exact(&mut body)?;
+                if crc32fast::hash(&body) != crc {
+                    break;
+                }
+                return Ok(true);
+            }
+            r.seek_relative(len as i64)?;
+            left -= len;
+        }
+    }
+    Ok(false)
+}
+
 /// The tail of a store for an upgrade in place (`store/upgrade.rs`, docs/DESIGN-UPGRADE.md B4 "Inspect", B7): its
 /// log files, their bytes, and the records that the commit `committed_seq` does not hold, read as an open reads
 /// them (`read_files`, on the thread of `REPLAY_STACK`). It only reads. A whole record that cannot be read is the

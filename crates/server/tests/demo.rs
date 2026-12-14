@@ -297,3 +297,70 @@ fn a_busy_port_does_not_stop_the_demo() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot listen"));
     drop(taken);
 }
+
+/// A demo that is refused changes nothing (F171). `--retention` drops old spans when a store opens for writing: the
+/// refusal of a store with real traces came after that, and the old traces were gone. And a port that the demo cannot
+/// have is refused before the samples are written.
+#[test]
+fn a_refused_demo_drops_nothing_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("real");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    {
+        let store = magpiedb::Store::open(&d, magpiedb::Options::default()).unwrap();
+        store.write([("old", now - 30 * 3_600_000), ("new", now)].map(|(t, at)| magpiedb::Span::new(t, "r", "agent_run", at))).unwrap();
+        store.close().unwrap();
+    }
+    let free = ["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"];
+    let out = server().args(["demo", "--dir", d.to_str().unwrap(), "--retention", "1h"]).args(free).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("2 spans that are not a demo sample"), "the old span counts too: {err}");
+    let store = magpiedb::Store::open(&d, magpiedb::Options { read_only: true, ..Default::default() }).unwrap();
+    assert_eq!(store.count(&magpiedb::Filter::default()).unwrap(), 2, "the refused demo dropped a real trace: {err}");
+
+    // The demo takes free ports for its two ports, not for --metrics-addr.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().to_string();
+    let fresh = dir.path().join("fresh");
+    let out = server().args(["demo", "--dir", fresh.to_str().unwrap(), "--metrics-addr", &busy]).args(free).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.code() == Some(1) && err.contains("--metrics-addr"), "{err}");
+    assert!(!fresh.exists(), "a refused demo made its store");
+}
+
+/// Two ports that cannot both listen: refused before the demo writes a sample. Linux binds both and says no at the
+/// `listen`, which came after the 103 samples (the review of F171). On macOS a wildcard address and one of its own
+/// addresses can both listen, so there only the flags say it.
+#[test]
+fn a_demo_whose_ports_cannot_both_listen_writes_nothing() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let of = |ip: &str| format!("{ip}:{free}");
+    let mut cases = vec![vec!["--http-addr".to_owned(), of("0.0.0.0"), "--grpc-addr".to_owned(), of("127.0.0.1")], vec!["--http-addr".to_owned(), of("127.0.0.1"), "--grpc-addr".to_owned(), "127.0.0.1:0".to_owned(), "--metrics-addr".to_owned(), of("0.0.0.0")]];
+    // Here the flags do not say it: whether an IPv6 wildcard takes the IPv4 port too is a setting of the machine.
+    if cfg!(target_os = "linux") && std::net::TcpListener::bind("[::]:0").is_ok() {
+        cases.push(vec!["--http-addr".to_owned(), of("[::]"), "--grpc-addr".to_owned(), of("127.0.0.1")]);
+        cases.push(vec!["--http-addr".to_owned(), of("127.0.0.1"), "--grpc-addr".to_owned(), "127.0.0.1:0".to_owned(), "--metrics-addr".to_owned(), of("[::]")]);
+    }
+    for flags in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store");
+        let mut child = server().args(["demo", "--dir", store.to_str().unwrap()]).args(&flags).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let code = loop {
+            if let Some(code) = child.try_wait().unwrap() {
+                break code.code();
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{flags:?}: the demo runs, with two servers on one port");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        assert!(matches!(code, Some(1 | 2)), "{flags:?}: {code:?} {err}");
+        assert!(!store.exists(), "{flags:?}: a demo that cannot listen wrote its samples: {err}");
+    }
+}

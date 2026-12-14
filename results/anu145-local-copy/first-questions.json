@@ -1,0 +1,138 @@
+{
+  "limits": "one synthetic store; blocks of 256 KB; the counts depend on the sizes of the files",
+  "questions": [
+    {
+      "fromTheBucket": {
+        "bytes": 3670016,
+        "gets": 13
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "one whole trace by its id"
+    },
+    {
+      "fromTheBucket": {
+        "bytes": 42467328,
+        "gets": 18
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "count of the spans with a rare word"
+    },
+    {
+      "fromTheBucket": {
+        "bytes": 7077888,
+        "gets": 3
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "the 50 newest spans with a common word"
+    },
+    {
+      "fromTheBucket": {
+        "bytes": 48758784,
+        "gets": 42
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "count of an exact phrase"
+    },
+    {
+      "fromTheBucket": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "the 50 newest traces of one user"
+    },
+    {
+      "fromTheBucket": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "tokens per model, last day"
+    },
+    {
+      "fromTheBucket": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "traces where a tool failed and a given model ran"
+    },
+    {
+      "fromTheBucket": {
+        "bytes": 9699328,
+        "gets": 14
+      },
+      "onTheCopy": {
+        "bytes": 0,
+        "gets": 0
+      },
+      "open": {
+        "bytes": 5791631,
+        "gets": 78
+      },
+      "question": "count of the tool calls with a common word, last day"
+    }
+  ],
+  "service": "MinIO on localhost, started by the test; says nothing about real S3",
+  "store": {
+    "bytes": 78199761,
+    "files": 77,
+    "spans": 60000,
+    "traces": 12000
+  },
+  "test": "copy_first_questions_with_and_without_a_copy",
+  "theFillOfTheCopyWithTheOpen": {
+    "bytes": 83935006,
+    "gets": 155
+  },
+  "what": "GET requests and bytes of the first question of each kind: a new read-only magpie-server with an empty cache dir for each question, and one with a full copy (--copy-dir). Counts, no times (not timed)"
+}

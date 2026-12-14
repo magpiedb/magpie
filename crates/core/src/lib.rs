@@ -76,6 +76,7 @@ mod space;
 mod span;
 mod steps;
 mod store;
+mod switch;
 mod termfile;
 mod tokenizer;
 mod trace;
@@ -298,8 +299,9 @@ pub mod internals {
     /// Writes the record of a store (`store.json`) into `dir`, with the flushes of a new store: the S3 writer, after
     /// both `meta.json` of a download and before its mark goes. `number`: the compatibility number of the download
     /// (`commit_number`): the record of an older store has its older number, and the store then needs an upgrade.
+    /// A record that names a generation keeps it: the files were put there (`live_folder_of_any`).
     pub fn write_record(dir: &std::path::Path, number: u32) -> crate::Result<()> {
-        crate::door::write_record_bytes(dir, &crate::door::record_with(number, None))
+        crate::door::write_record_bytes(dir, &crate::door::record_with(number, crate::door::generation_of_any(dir)?))
     }
 
     /// The writer lock of a store folder (`store::WriterLock`), for code of this repo that changes files of a
@@ -307,6 +309,61 @@ pub mod internals {
     /// value is dropped; `Store::open` takes it by itself.
     pub fn writer_lock(dir: &std::path::Path) -> crate::Result<impl Sized> {
         crate::store::WriterLock::acquire(dir)
+    }
+
+    /// Starts to put another state of the store into the store folder `dir` (switch.rs): the mark of a download that did
+    /// not finish, and a new token, before the first file of the old state changes. A read-only store that is open on
+    /// the folder goes on with the old state until `end_switch`, and never opens files of both. The caller holds
+    /// `writer_lock`. Also for a folder that has the mark already (a switch that stopped in the middle).
+    pub fn begin_switch(dir: &std::path::Path) -> crate::Result<()> {
+        crate::switch::begin(dir)
+    }
+
+    /// The new state is whole and on the drive: the mark goes. Open read-only stores take the new state.
+    pub fn end_switch(dir: &std::path::Path) -> crate::Result<()> {
+        crate::switch::end(dir)
+    }
+
+    /// Does the store in `dir` hold a write that is after write-log number `seq`: in a commit of one of its two indexes,
+    /// or in its write log? An error when nobody can say (the mark of a damaged log). For `magpie_s3`, which replaces a
+    /// store only when the bucket has all of its writes.
+    pub fn writes_after(dir: &std::path::Path, seq: u64) -> crate::Result<bool> {
+        let live = live_folder(dir)?;
+        for meta in [live.join("meta.json"), live.join(crate::store::TRACES_DIR).join("meta.json")] {
+            match std::fs::read(&meta) {
+                Ok(b) if crate::store::commit_seq(&b, &meta.display().to_string())?.is_some_and(|n| n > seq) => return Ok(true),
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        crate::wal::any_after(&live, seq)
+    }
+
+    /// Is this file of a store whole? `path`: in the folder of an index. `read_all` false: the end only (the footer of
+    /// Tantivy, the tail and the table of a packed file), which finds a file that was cut or never written to its end;
+    /// true: every byte, against the checksum in its footer. False also for a file that cannot be read.
+    pub fn file_ok(path: &std::path::Path, read_all: bool) -> bool {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name().map(std::path::Path::new)) else { return false };
+        let Ok(folder) = crate::dir::IndexDir::open(dir) else { return false };
+        let folder = crate::packed::Packed::new(folder, &crate::packed::Cache::new(0));
+        if read_all {
+            crate::packed::sum_ok(&folder, name, &mut |_| Ok(())).unwrap_or(false)
+        } else {
+            crate::packed::end_ok(&folder, name)
+        }
+    }
+
+    /// The volume of a folder: (its free bytes, the bytes that a store on it keeps free: `Options::min_free_bytes`, or
+    /// the default of it). None: the volume cannot be read.
+    pub fn free_and_reserve(dir: &std::path::Path, min_free_bytes: Option<u64>) -> Option<(u64, u64)> {
+        crate::space::free_and_reserve(dir, min_free_bytes)
+    }
+
+    /// The bytes of the old copy that an upgrade in place left in the store folder (`upgrade::finalize` removes it).
+    /// None: there is none.
+    pub fn old_copy_bytes(dir: &std::path::Path) -> crate::Result<Option<u64>> {
+        Ok(crate::store::upgrade::old_copy(dir, &live_folder_of_any(dir)?)?.map(|(bytes, _)| bytes))
     }
 
     /// One index folder of a store (the store folder, or its `traces/`) as a Tantivy index, through the folder that
