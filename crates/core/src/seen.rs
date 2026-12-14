@@ -286,8 +286,10 @@ impl Seen {
 }
 
 impl Seen {
+    /// (A caller that panicked with a map in its hands leaves a map that is whole, or one that lost entries. That changes
+    /// which texts are cut, never an answer: so the next caller goes on.)
     fn shard(&self, key: u64) -> std::sync::MutexGuard<'_, Shard> {
-        self.shards[(key >> 60) as usize % SHARDS].lock().unwrap()
+        self.shards[(key >> 60) as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The store had no write for so many minutes (`REST_MINUTES`).
@@ -311,7 +313,7 @@ impl Seen {
 
     /// What it holds, in bytes.
     pub fn bytes(&self) -> usize {
-        self.shards.iter().map(|s| s.lock().unwrap()).map(|s| s.new.bytes() + s.old.bytes()).sum()
+        self.shards.iter().map(|s| s.lock().unwrap_or_else(|e| e.into_inner())).map(|s| s.new.bytes() + s.old.bytes()).sum()
     }
 
     fn next(&self) -> u32 {
@@ -1000,12 +1002,17 @@ mod tests {
         let text = "test ".repeat(1024);
         s.cut(&[span("t", "s", &text, "")]);
         assert!(all.account.reserved() > 0);
-        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _map = s.shard(1);
-            panic!("planted: a caller panics while it holds a map");
-        }));
-        assert!(panicked.is_err());
+        for i in 0..SHARDS as u64 {
+            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _map = s.shard(i << 60);
+                panic!("planted: a caller panics while it holds a map");
+            }));
+            assert!(panicked.is_err());
+        }
         s.cut(&[span("t", "s2", &text, "")]);
+        assert_eq!(s.bytes(), all.account.reserved());
+        s.rest(REST_MINUTES);
+        assert_eq!(s.bytes(), 0);
         drop(s);
         assert_eq!((all.stores.load(Relaxed), all.account.reserved()), (0, 0));
     }
