@@ -23,7 +23,7 @@ curl localhost:4318/v1/count -d '{
 
 ## Filter by a time range
 
-`from` and `to` are start times in milliseconds since 1970. `to` is not in the range. From the next release you can also write `"from": "1h"` ([Quick queries](/queries/quick-queries#write-a-time-as-you-say-it)).
+`from` and `to` are start times in milliseconds since 1970. `to` is not in the range. Since 0.2.0 you can also write `"from": "1h"` ([Quick queries](/queries/quick-queries#write-a-time-as-you-say-it)).
 
 ```sh
 curl localhost:4318/v1/count -d '{"filter": {"from": 2000, "to": 3000}}'

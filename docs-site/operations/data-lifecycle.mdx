@@ -12,7 +12,7 @@ This keeps spans for 30 days; `h`, `m` and `s` work too. Every store drops older
 
 ## See what is left
 
-From the next release, the log of the server has one line for each drop:
+Since 0.2.0, the log of the server has one line for each drop:
 
 ```text
 magpie-server: retention: dropped 1,234 spans that started before 2025-11-24T16:00:00Z (56 traces went whole, 2 keep their newer spans).
@@ -51,7 +51,7 @@ One value holds for all stores, unless a tenant has its own (below). How long th
 
 ## A retention per tenant
 
-From the next release. With [tenants](/operations/tenants), each customer can have its own retention. Write a JSON file:
+With [tenants](/operations/tenants), each customer can have its own retention. Write a JSON file:
 
 ```json tenant-settings.json
 {

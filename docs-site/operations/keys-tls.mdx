@@ -21,7 +21,7 @@ mgp_34d3c9aba8b3859f...
 
 The last line is the key: `mgp_` and 64 hex characters (cut here). Copy it now, because it is printed only this once. `keys.jsonl` holds a SHA-256 of the key, not the key.
 
-From the next release, `keygen` can write the file itself. It then prints the key, and one line that says how to use it:
+Since 0.2.0, `keygen` can write the file itself. It then prints the key, and one line that says how to use it:
 
 ```sh
 magpie-server keygen --rights read,write --keys-file keys.jsonl
@@ -47,7 +47,7 @@ magpie-server doctor
 ```text
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server needs an API key, and takes this one
-PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v3)
+PASS  version  0.2.0, the same as this doctor (store format 14, GenAI mapping v4)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace e1ddf88e177d3da682b38c524ae20702
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
@@ -72,9 +72,16 @@ It leaves one test span in the store, and prints the command that deletes it.
 | a key with no right for the route | `403` |
 | add or revoke a key | Add or delete its line. The server reads the file every 2 s: no restart. |
 | tenant | With one store (`--dir`), keys belong to the tenant `default`. With tenants, see [Tenants](/operations/tenants). |
-| end date | From the next release. `magpie-server keygen --rights write --expires 2027-01-31` writes `"expires": "2027-01-31"` (00:00 UTC of that day; an RFC 3339 time works too, `2027-01-31T18:00:00+05:30`). From that time the key gets `401`: `this API key expired at 2027-01-31T00:00:00Z: make a new key (magpie-server keygen) and put its line in the key file`. A line with no `expires` never ends, so old key files work as before. The start line counts ended keys (`API keys: 3 (1 expired) in keys.jsonl`), and so does the line of a reload (`key file changed, 3 keys (1 expired)`). |
-| the Langfuse SDK | From the next release. It sends `Authorization: Basic base64(public key:secret key)`. On the two trace paths (`/v1/traces`, `/api/public/otel/v1/traces`) the server reads the secret key as a Magpie key, with the same check as `Bearer`. Everywhere else only `Bearer` works ([Coming from Langfuse](/guides/from-langfuse)). |
+| end date | `magpie-server keygen --rights write --expires 2027-01-31` writes `"expires": "2027-01-31"` into the line. From that time the key gets `401`. A line with no `expires` never ends. More below. |
+| the Langfuse SDK |  It sends `Authorization: Basic base64(public key:secret key)`. On the two trace paths (`/v1/traces`, `/api/public/otel/v1/traces`) the server reads the secret key as a Magpie key, with the same check as `Bearer`. Everywhere else only `Bearer` works ([Coming from Langfuse](/guides/from-langfuse)). |
 | limits per key | None |
+
+<Accordion title="Keys with an end date">
+- The date means 00:00 UTC of that day. An RFC 3339 time works too: `2027-01-31T18:00:00+05:30`.
+- An ended key gets `401`: `this API key expired at 2027-01-31T00:00:00Z: make a new key (magpie-server keygen) and put its line in the key file`.
+- Old key files have no `expires`, so they work as before.
+- The start line counts ended keys (`API keys: 3 (1 expired) in keys.jsonl`), and so does the line of a reload (`key file changed, 3 keys (1 expired)`).
+</Accordion>
 
 The key file format and every rule: [API keys](/reference/tenants-and-keys#api-keys).
 
@@ -145,7 +152,7 @@ magpie-server --dir traces \
   --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
 ```
 
-From the next release: with no keys, on an address that is not `127.0.0.1`, the server prints a `WARNING:` line after its start message, with the fix. It still starts: a private network or a firewall can be the guard. For log-in with company accounts (SSO), see [Security, single sign-on](/security#single-sign-on-through-a-proxy).
+Since 0.2.0: with no keys, on an address that is not `127.0.0.1`, the server prints a `WARNING:` line after its start message, with the fix. It still starts: a private network or a firewall can be the guard. For log-in with company accounts (SSO), see [Security, single sign-on](/security#single-sign-on-through-a-proxy).
 
 A proxy can end TLS instead (nginx, Caddy, a cloud load balancer). Then run the server without `--tls-*` on a private address, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
 

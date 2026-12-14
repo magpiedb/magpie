@@ -28,7 +28,7 @@ scripts/send-trace.sh --count 20                                   # 20 made-up 
 scripts/send-trace.sh --fail --text "Why was I charged twice for order 77?"
 ```
 
-The viewer is live ("Live · checks for new traces every 5 s" above the search box): the new runs come to the top of the list within about 5 s, with no click. A span is searchable about 0.5 s after it arrives (the commit timer). A real agent needs only `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`; the setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and Mastra are in `crates/server/README.md`, "From an agent framework" (from their docs; the Vercel AI SDK and LangChain ones were run with a fake model, the other two are not tested).
+The viewer is live ("Live · checks for new traces every 5 s" above the search box): the new runs come to the top of the list within about 5 s, with no click. A span is searchable about 0.5 s after it arrives (the commit timer). A real agent needs only `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`; the setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and Mastra are in `crates/server/docs/reference.md`, "From an agent framework" (from their docs; the Vercel AI SDK and LangChain ones were run with a fake model, the other two are not tested).
 
 ## 3. Full-text search (2 minutes)
 

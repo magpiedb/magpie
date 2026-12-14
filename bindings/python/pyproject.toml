@@ -27,7 +27,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/magpiedb/magpie"
+Homepage = "https://magpiedb.com"
+Documentation = "https://docs.magpiedb.com"
+Changelog = "https://github.com/magpiedb/magpie/blob/main/CHANGELOG.md"
 Repository = "https://github.com/magpiedb/magpie"
 Issues = "https://github.com/magpiedb/magpie/issues"
 

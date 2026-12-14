@@ -231,6 +231,48 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     Ok(json!({"writes": ops.len(), "manifests": manifests, "formats": formats, "oldReaderAfterTheCleanup": {"right": right, "errors": errors, "wrong": 0}}))
 }
 
+/// The full copy of a read-only server (`--copy-dir`) over an upgrade of the bucket. The old reader goes on with every
+/// answer of its copy, also when the cleanup has deleted the old files. A reader of the new build on the same folder
+/// cannot read that copy: it fills the folder again, because the bucket has all of it. A folder with writes stays.
+pub fn and_the_copy_of_a_reader(env: &Env) -> Res<Value> {
+    let (p, dir, copy) = ("up-copy", env.dir("up-copy"), env.dir("up-copy-copy"));
+    let copy_dir = text(&copy);
+    let (mut ops, mut made) = old_store(env, p, &dir, 41, 120, 2000)?;
+    let st = state(&ops);
+    let r = old_reader(env, "up-copy-old-r", p, &["--copy-dir", &copy_dir])?;
+    wait_for("the copy of the old reader", 60, || Ok(r.storage()?["copy"]["answers"] == true))?;
+    let args = ["--s3-gc-grace", "1s", "--s3-gc-interval", "200ms", "--s3-take-over"];
+    let n = new_auto(env, env.endpoint.as_deref(), "up-copy-new", p, &dir, &args, &[])?.served("up-copy-new")?;
+    wait_for("the cleanup to delete the old files", 60, || Ok(n.storage()?["gc"]["deletedFiles"].as_u64() > Some(0) && env.bucket(p)?.list("manifest").map_err(s)?.len() <= 6))?;
+    wait_for("the old reader to look at the new manifest", 30, || Ok(r.storage()?["refused"].as_str().is_some_and(|w| w.contains("format version 15"))))?;
+    check(&r, &st, usize::MAX, "the copy of the old reader after the cleanup")?;
+    ensure!(r.storage()?["copy"]["answers"] == true, "{}", r.storage()?["copy"]);
+    r.stop()?;
+    // A folder of the old format with a write of its own is no copy: it stays as it is.
+    let own = env.dir("up-copy-own");
+    let w = old_server(env, "up-copy-own", "up-copy-own", &["--dir", &text(&own), "--durability", "os"])?;
+    send(w.port, &Op::Put { trace: 1, spans: vec![(0, "a store".into())] })?;
+    w.stop()?;
+    let was = tree(&own);
+    let e = Srv::reader(env, "up-copy-own-r", p, &env.dir("up-copy-own-cache"), &["--s3-refresh", "50ms", "--copy-dir", &text(&own)]).err().ok_or("a store was taken as a copy")?;
+    ensure!(e.contains("cannot keep a copy") && changes(&was, &tree(&own)).is_empty(), "{e}: {:?}", changes(&was, &tree(&own)));
+    // The reader of the new build, on the copy of the old one.
+    ensure!(folder_format(&copy) == Some(OLD), "the copy has format {:?}", folder_format(&copy));
+    let r = Srv::reader(env, "up-copy-new-r", p, &env.dir("up-copy-new-cache"), &["--s3-refresh", "50ms", "--copy-dir", &copy_dir])?;
+    more(&n, &mut made, &mut ops, 20)?;
+    n.uploaded(ops.len() as u64)?;
+    wait_for("the copy of the new reader", 60, || {
+        let s = r.storage()?;
+        Ok(s["copy"]["answers"] == true && s["walSeq"] == json!(ops.len()))
+    })?;
+    check(&r, &state(&ops), usize::MAX, "the copy of the new reader")?;
+    ensure!(folder_format(&copy) == Some(NEW), "the copy has format {:?} after it", folder_format(&copy));
+    let errors = r.storage()?["copy"]["errors"].clone();
+    r.stop()?;
+    n.stop()?;
+    Ok(json!({"errorsOfTheNewReader": errors}))
+}
+
 /// An empty folder and a bucket that the old build wrote. With no flag: refused before the first byte, in the folder
 /// and in the bucket. With `--upgrade auto`: the download is a store of the old format, its upgrade runs, and only then
 /// the bucket changes. A kill in the middle of the upgrade: the next start knows the folder and goes on.
@@ -339,7 +381,7 @@ pub fn while_another_writer_takes_the_bucket(env: &Env) -> Res<Value> {
         let ids: BTreeSet<String> = direct.manifests().map_err(s)?.iter().map(|(k, _)| Ok(direct.manifest(*k).map_err(s)?.writer_id)).collect::<Res<_>>()?;
         hold.go()?;
         let e = refused(n)?;
-        ensure!(e.contains("another writer (epoch") && e.contains(if empty { "the folder holds only what the bucket had" } else { "hold different writes" }), "empty {empty}: {e}");
+        ensure!(e.contains("another writer (epoch") && e.contains(if empty { "the folder holds only what the bucket had" } else { "cannot catch up: the folder and the bucket do not both have the format" }), "empty {empty}: {e}");
         let now: BTreeSet<String> = direct.manifests().map_err(s)?.iter().map(|(k, _)| Ok(direct.manifest(*k).map_err(s)?.writer_id)).collect::<Res<_>>()?;
         ensure!(now == ids, "empty {empty}: the refused writer made a manifest");
         ensure!(w.storage()?["fenced"].is_null(), "empty {empty}: the other writer was fenced");

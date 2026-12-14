@@ -27,6 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      # No page for users has a wall of text (AGENTS.md, "Write for a reader").
+      - run: python3 docs/agents/check-walls.py --self-test && python3 docs/agents/check-walls.py
       # Both crates, the copy of Tantivy first: cargo builds `magpiedb` against the package of the copy.
       - run: cargo publish --dry-run -p magpiedb-tantivy -p magpiedb
       # A user of crates.io who turns a test feature of magpiedb on gets a compile error (D340): builds against the

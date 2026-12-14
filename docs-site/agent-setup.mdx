@@ -30,7 +30,7 @@ The agent asks you before it installs a tool, changes a file or runs your app (a
 | OpenAI Agents SDK, Python | OpenInference instrumentation | yes, with a local mock of the OpenAI API, not a real model |
 | The OpenAI or Anthropic SDK, no framework, Python | OpenInference, with no code change (`opentelemetry-instrument`) | yes, with a local fake of the API, not a real model |
 | The OpenAI or Anthropic SDK, no framework, JavaScript | OpenInference, one new file (`node --import`) | yes, with a local fake of the API, not a real model |
-| Mastra | `@mastra/otel-exporter` | **not tested** |
+| Mastra | `@mastra/otel-exporter` | yes, with `@mastra/core` 1.89.0 |
 | An OpenTelemetry SDK, any language | environment variables only | yes for the JavaScript and Python exporters |
 | Python, no framework | spans by hand | yes |
 
@@ -103,7 +103,7 @@ curl -fsSL https://magpiedb.com/install.sh | MAGPIE_INSTALL_DIR=~/magpie sh
 The second command must print a version:
 
 ```text
-magpie-server 0.1.0 (store format 14, GenAI mapping v3)
+magpie-server 0.2.0 (store format 14, GenAI mapping v4)
 ```
 
 If the script says that the checksum is wrong, stop and tell the user. A line about the `PATH` is not an error: the steps below use the full path.
@@ -111,7 +111,7 @@ If the script says that the checksum is wrong, stop and tell the user. A line ab
 If the script says that there is no release for this system (for example Alpine or Windows), ask the user if you can build the server from source. That needs `git` and stable Rust, and the first build takes some minutes:
 
 ```sh
-cargo install --locked --git https://github.com/magpiedb/magpie --tag v0.1.0 --root ~/magpie magpie-server
+cargo install --locked --git https://github.com/magpiedb/magpie --tag v0.2.0 --root ~/magpie magpie-server
 cp ~/magpie/bin/magpie-server ~/magpie/magpie-server
 ```
 
@@ -129,13 +129,13 @@ If the user wants you to start it, run it in the background with its output in a
 nohup ~/magpie/magpie-server --dir ~/magpie-traces > ~/magpie-traces.log 2>&1 &
 ```
 
-The server makes the store folder. With 0.1.0 it prints one line that starts with `magpie-server: store` and ends with `Viewer: http://127.0.0.1:4318/`. From the next release it prints a short list: the folder of the data, the address of the viewer, and the address for traces. Then check it:
+The server makes the store folder and prints the viewer address and the ports for traces. Then check it:
 
 ```sh
 ~/magpie/magpie-server doctor
 ```
 
-The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop. With 0.1.0 on a system with no CA certificates (a slim container), `doctor` stops with exit code 2 and the text `No CA certificates were loaded from the system`: ask the user to install them (as root: `apt-get update && apt-get install -y ca-certificates`), then run it again. The fix comes with the next release. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
+The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop.
 
 If the server stops at once, read its line:
 
@@ -178,7 +178,7 @@ Read the files of the project; do not change them. Look at the dependencies in `
 | `anthropic`, Python, none of the rows above | [Anthropic SDK, Python](#anthropic-sdk-python) | yes, with a local fake of the API, not a real model |
 | `openai`, JavaScript or TypeScript, none of the rows above | [OpenAI SDK, JavaScript](#openai-sdk-javascript) | yes, with a local fake of the API, not a real model |
 | `@anthropic-ai/sdk`, JavaScript or TypeScript, none of the rows above | [Anthropic SDK, JavaScript](#anthropic-sdk-javascript) | yes, with a local fake of the API, not a real model |
-| `@mastra/core` | [Mastra](#mastra) | **not tested** |
+| `@mastra/core` | [Mastra](#mastra) | yes, with `@mastra/core` 1.89.0 |
 | an OpenTelemetry SDK that is set up already, any language | [only environment variables](#an-app-with-an-opentelemetry-sdk) | yes for the JavaScript and Python exporters; other languages **not tested** |
 | Python, none of the above | [spans by hand in Python](#python-with-no-framework) | yes |
 | none of these | none | |
@@ -213,18 +213,18 @@ The `grpc` line works only when the SDK makes its exporter from these variables 
 
 Set them in the shell that runs the app, or where the project keeps its settings (ask the user which). Magpie reads the GenAI attribute names of OpenTelemetry (`gen_ai.*`), so the spans of the model calls must have them.
 
-Magpie stores traces only. If the app also sends metrics or logs, the server answers them with `200` and stores nothing. That is not an error: do not report it as one.
+Magpie rejects metrics and ordinary logs with `200` and `partialSuccess`. Since 0.2.0, it keeps [GenAI log events](/guides/genai-events).
 
 ### Vercel AI SDK
 
-From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry). Tested with `ai` 7.0.188, `@ai-sdk/otel` 1.0.188 and `@opentelemetry/sdk-node` 0.302.0. Check the version of `ai` in `package.json`. The code below is for AI SDK 7. With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call, and pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call. Tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens. In Next.js, the AI SDK docs use `@vercel/otel` in `instrumentation.ts`.
+From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry). Check the version of `ai` in `package.json`: the code below is for AI SDK 7.
 
 ```js
 // npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
 // OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node app.mjs
 import { NodeSDK } from '@opentelemetry/sdk-node'
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
-import { registerTelemetry } from 'ai'
+import { registerTelemetry, generateText } from 'ai'
 import { OpenTelemetry } from '@ai-sdk/otel'
 
 const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
@@ -234,7 +234,14 @@ registerTelemetry(new OpenTelemetry())
 await sdk.shutdown()   // before a short script ends: it sends the last spans
 ```
 
-Keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent.
+Keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent. In Next.js, the AI SDK docs use `@vercel/otel` in `instrumentation.ts`.
+
+With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`), change the code:
+
+1. Leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call.
+2. Pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call.
+
+Tested with `ai` 7.0.188, `@ai-sdk/otel` 1.0.188 and `@opentelemetry/sdk-node` 0.302.0. Also tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens.
 
 ### LangChain and LangGraph (Python)
 
@@ -305,7 +312,7 @@ Call `provider.shutdown()` before a short script ends.
 
 ### OpenAI SDK (Python)
 
-The app calls the `openai` package itself, with no agent framework. The setup changes no code: `opentelemetry-instrument` starts the app and traces each call of the SDK through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai)). Tested with this setup as it is, against a local fake of the OpenAI API, not a real model (`openai` 3.66.0, `openinference-instrumentation-openai` 0.1.79, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls the `openai` package itself, with no agent framework. The setup changes no code: `opentelemetry-instrument` starts the app and traces each call of the SDK through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai)).
 
 ```sh
 pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
@@ -319,11 +326,15 @@ opentelemetry-instrument python app.py
 
 - Put the start file of the app in place of `app.py`, and a name for the app in place of `my-app`.
 - The last spans are sent when the app exits normally. A killed process loses them.
-- `OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`: Magpie stores traces only.
+- `OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`: this setup sends only traces.
+
+Tested with this setup as it is, against a local fake of the OpenAI API, not a real model (`openai` 3.66.0, `openinference-instrumentation-openai` 0.1.79, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
 
 ### Anthropic SDK (Python)
 
-The app calls the `anthropic` package itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-anthropic)). Tested with this setup as it is, against a local fake of the Anthropic API, not a real model (`anthropic` 2.19.0, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls the `anthropic` package itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-anthropic)).
+
+Tested with this setup as it is, against a local fake of the Anthropic API, not a real model (`anthropic` 2.19.0, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
 
 ```sh
 pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
@@ -337,7 +348,10 @@ opentelemetry-instrument python app.py
 
 ### OpenAI SDK (JavaScript)
 
-The app calls the `openai` package itself, with no agent framework. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-openai)): put this code in a new file `instrumentation.mjs` next to the app, and start the app with `node --import ./instrumentation.mjs`. The code of the app does not change. Tested with this code as it is, against a local fake of the OpenAI API, not a real model (`openai` 7.72.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import` and one that uses `require`: the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls the `openai` package itself, with no agent framework. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-openai)). The code of the app does not change:
+
+1. Put this code in a new file `instrumentation.mjs` next to the app.
+2. Start the app with `node --import ./instrumentation.mjs`.
 
 ```js
 // npm install @arizeai/openinference-instrumentation-openai @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
@@ -356,9 +370,13 @@ process.once('beforeExit', () => sdk.shutdown())   // a short script: send the l
 
 Keep the `beforeExit` line: without it, a short script ends before its spans are sent. An app in TypeScript that runs with another loader (`tsx`, `ts-node`) or a bundler was not tested.
 
+Tested with this code as it is, against a local fake of the OpenAI API, not a real model (`openai` 7.72.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import` and one that uses `require`: the prompt is found by a word of it, with the model, the tokens and the answer.
+
 ### Anthropic SDK (JavaScript)
 
-The app calls `@anthropic-ai/sdk` itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-anthropic)). Tested with this code as it is, against a local fake of the Anthropic API, not a real model (`@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import`: the prompt is found by a word of it, with the model, the tokens and the answer.
+The app calls `@anthropic-ai/sdk` itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-anthropic)).
+
+Tested with this code as it is, against a local fake of the Anthropic API, not a real model (`@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import`: the prompt is found by a word of it, with the model, the tokens and the answer.
 
 ```js
 // npm install @arizeai/openinference-instrumentation-anthropic @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
@@ -377,7 +395,7 @@ process.once('beforeExit', () => sdk.shutdown())   // a short script: send the l
 
 ### Mastra
 
-**Not tested.** Tell the user. Through `@mastra/otel-exporter` ([mastra.ai/docs/observability/tracing/exporters/otel](https://mastra.ai/docs/observability/tracing/exporters/otel), "Custom or generic OTEL endpoints").
+Use [Mastra's OpenTelemetry exporter](https://mastra.ai/integrations/observability/opentelemetry) with a custom endpoint. Tested with `@mastra/core` 1.89.0, `@mastra/observability` 1.25.1, `@mastra/otel-exporter` 1.6.5 and the AI SDK's `MockLanguageModelV4` (`ai` 7.1.5). The agent answered directly, called a tool and ran in a workflow step. No live model was tested.
 
 ```ts
 // npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto
@@ -385,15 +403,29 @@ import { Mastra } from '@mastra/core'
 import { Observability } from '@mastra/observability'
 import { OtelExporter } from '@mastra/otel-exporter'
 
+const exporter = new OtelExporter({
+  provider: {
+    custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' },
+  },
+  signals: { logs: false },
+  metadataMapping: { userId: 'user.id' },
+})
+
 export const mastra = new Mastra({
-  // ... your agents
+  // ... your agents and workflows
   observability: new Observability({
-    configs: { default: { serviceName: 'my-agent', exporters: [
-      new OtelExporter({ provider: { custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' } } }),
-    ] } },
+    configs: { default: { serviceName: 'my-agent', exporters: [exporter] } },
   }),
 })
 ```
+
+Before a short script ends, call `await mastra.observability.flush()`. Without it, all 3 runs ended before any spans arrived.
+
+Set `tracingOptions: { metadata: { userId: 'user-7', threadId: 'chat-42' } }` in the options of `agent.generate` or `run.start`. The exporter maps `threadId` to `gen_ai.conversation.id`, which Magpie reads as `sessionId`. Without `metadataMapping`, `userId` stays empty.
+
+To keep the agent in the workflow trace, call `mastra.getAgent` on the step's own `mastra`.
+
+Mastra adds a parent span of kind `model_generation` around the calls. Only the `chat` spans have the model and tokens.
 
 ### Python with no framework
 
@@ -455,7 +487,7 @@ If it is still not there, stop and report what you see.
 
 ## Step 10: Connect this agent to the traces (MCP)
 
-The server also serves MCP at `http://127.0.0.1:4318/mcp`: read-only tools that search and read the traces (six in 0.1.0; the next release adds `query`, which takes any read query, `diff_traces`, which compares two runs step by step, `why_traces`, which compares two groups of runs, and ready-made prompts). Ask the user if they want it. If yes, and you are Claude Code, ask before you run:
+The server also serves MCP at `http://127.0.0.1:4318/mcp`: read-only tools that search and read the traces (including `query`, which takes any read query, `diff_traces`, which compares two runs step by step, `why_traces`, which compares two groups of runs, and ready-made prompts). Ask the user if they want it. If yes, and you are Claude Code, ask before you run:
 
 ```sh
 claude mcp add --transport http magpie http://127.0.0.1:4318/mcp

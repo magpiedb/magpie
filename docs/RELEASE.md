@@ -129,7 +129,7 @@ REPO=$PWD
 node "$REPO/bindings/node/scripts/publish.mjs" /tmp/magpiedb-npm --dry-run
 ```
 
-Then the real publish, in one of two ways. **Staged (0.1.0):** with an npm granular token "Read and write (stage only)" (all packages, 7 days; it cannot publish by itself), `npm stage publish <tarball>` for the four platform packages, then for `magpiedb`. Then npmjs.com > Staged Packages: approve all five at once, with 2FA. No staged version can be installed before its approval, so nobody gets the main package without its binary. **Direct:** `publish.mjs` (below) uploads with a one-time password at each upload.
+Then the real publish, in one of two ways. **Staged (0.1.0):** with an npm granular token "Read and write (stage only)" (all packages, 7 days; it cannot publish by itself), `npm stage publish <tarball>` for the four platform packages, then for `magpiedb`. Then npmjs.com > Staged Packages: approve all five at once, with 2FA. No staged version can be installed before its approval, so nobody gets the main package without its binary. For 0.2.0 (2026-12-14) no token was needed: after `npm login`, `npm stage publish` took all five, and Anurag approved them on the website. **Direct:** `publish.mjs` (below) uploads with a one-time password at each upload.
 
 
 ```sh
@@ -212,7 +212,7 @@ A push to `main` deploys the docs site, so this commit goes to `main` right afte
 
 ```sh
 MARKS='not in 0\.1\.0|next release|next image|after 0\.1\.0|in 0\.1\.0|with 0\.1\.0'    # the last published version
-grep -rnEi "$MARKS" README.md docs/guide docs-site deploy integrations skills scripts crates/server/README.md   # about 250 lines on 2026-12-12
+grep -rnEi "$MARKS" README.md docs/guide docs-site deploy integrations skills scripts crates/server/docs/reference.md   # about 250 lines on 2026-12-12
 grep -rnF "0.1.0" README.md docs/guide docs-site deploy crates/*/README.md bindings/*/README.md | grep -v "v0.1.0/LICENSE"   # download lines, image tags, sample answers
 ```
 

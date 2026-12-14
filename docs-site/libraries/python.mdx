@@ -23,7 +23,7 @@ Systems and wheels: [overview](/libraries/overview). How each task looks in Node
 
 Every method blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Each call sends its argument to the engine as JSON text, and gets the answer back as JSON text.
 
-Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the JSON shapes of the server query API: `traceId`, `anySpan`. The types of every call are in `magpiedb/__init__.pyi` of the installed package.
+Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the JSON shapes of the server query API: `traceId`, `anySpan`. The types of every call are in `magpiedb/__init__.pyi` of the installed package, and the keys of every dict in `magpiedb/_types.py`.
 
 A span is a plain dict. For your editor and a type checker, import its type, and the type of each query and answer:
 
@@ -37,7 +37,7 @@ failed: TraceQuery = {"filter": {"hasError": True}, "limit": 20}
 ```
 
 <Note>
-Not in 0.1.0, it comes with the next release: the types are there at run time. With 0.1.0, import them under `if TYPE_CHECKING:`.
+These types are also available at run time.
 </Note>
 
 ## Open and close
@@ -67,6 +67,8 @@ Keys: [span fields](/libraries/write-spans#span-fields), [score fields](/librari
 | `search_page(query)` | the same | `{spans, nextCursor}` | One page of matching spans and the cursor of the next page. |
 | `count(filter=None)` | a span filter | `int` | The number of matching spans. |
 | `find_traces(query)` | `{"filter", "root", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"}` | `{count, traces, nextCursor}` | Matching traces, with their summaries. |
+| `diff_traces(query)` | `{"a", "b", "maxSteps", "previewChars", "thresholds"}` | `{firstDifference, counts, a, b, alignment, thresholds}` | Two runs lined up step by step, with the first difference. See [compare two runs](/queries/diff). |
+| `why_traces(query)` | `{"a", "b", "compare", "limit", "maxRuns", "timeLimitMs"}` | `{summary, errors, facts, notes, compared, ...}` | What the failed runs have in common and the good runs do not. See [why runs fail](/queries/why). |
 | `aggregate(query)` | `{"filter", "groupBy", "thenBy", "metrics", "percentiles", "sort", "limit"}` | `[{key, key2, count, sums, percentiles}]` | Count, exact integer sums and percentiles per group. |
 | `find_sessions(query)` | `{"filter", "sort", "limit", "cursor"}` | `{count, sessions, nextCursor}` | One page of sessions, newest first by default. |
 | `get_session(session_id)` | `str` | `{session, traces}` or `None` | One session and its traces, oldest first. |

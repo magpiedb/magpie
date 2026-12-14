@@ -2,7 +2,7 @@
   "openapi": "3.1.2",
   "info": {
     "title": "magpie-server HTTP API",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "summary": "Store and query the traces of AI agents: OTLP in, a JSON query API out.",
     "description": "The HTTP API of `magpie-server`, for a program or a dashboard of your own. Times are Unix milliseconds (`startedAt`), with an ISO text next to them (`startedAtIso`). Cost is in nano-dollars (`costNanos`, 1e-9 US dollars), with US dollars next to it (`costUsd`, left out when 0). Lists come in pages: give `nextCursor` back as `cursor`. Errors are `{\"error\": \"...\"}`. Request bodies refuse unknown fields; answers may get new fields in a later version.\n\nAuth: a server started with `--auth keys` needs `Authorization: Bearer <key>` on every route but `/healthz`, the viewer and the MCP browser login (the tag MCP login: public, as OAuth needs). A key has the right `read`, `write` or both, and one tenant. A server with no keys needs none.\n\nThis file is checked against the code by tests (`crates/server/src/openapi.rs`, `crates/server/tests/openapi.rs`).",
     "license": {
@@ -12,7 +12,7 @@
   },
   "externalDocs": {
     "description": "The server's README: every route, flag and limit.",
-    "url": "https://github.com/magpiedb/magpie/blob/main/crates/server/README.md"
+    "url": "https://docs.magpiedb.com/reference/http-api"
   },
   "servers": [
     {
@@ -4874,7 +4874,14 @@
         "description": "The numbers of a summary strip for the traces of a trace query (`limit`, `cursor`, `sort` and `previewChars` of the query are not used).",
         "properties": {
           "query": {
-            "$ref": "#/components/schemas/TraceQuery"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "bars": {
             "type": [
@@ -5753,7 +5760,7 @@
       },
       "FindSessionsRequest": {
         "type": "object",
-        "description": "Sessions that match, newest first. `userId`, `from` and `to` may also be at the top of the body.",
+        "description": "Sessions that match, newest first. `userId`, `from` and `to` may also be at the top of the body: they hold together with the ones in `filter`, as on the other routes.",
         "properties": {
           "filter": {
             "anyOf": [
@@ -6394,7 +6401,7 @@
       },
       "ReadableSpan": {
         "type": "object",
-        "description": "A stored span with `startedAtIso` and `endedAtIso`.",
+        "description": "A stored span with `startedAtIso` and `endedAtIso`, and with `costUsd`, `inputCostUsd` and `outputCostUsd` next to `cost`, `inputCost` and `outputCost`.",
         "required": [
           "traceId",
           "spanId",
@@ -6575,6 +6582,18 @@
           "endedAtIso": {
             "type": "string",
             "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          },
+          "costUsd": {
+            "type": "number",
+            "description": "The same number as `cost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "inputCostUsd": {
+            "type": "number",
+            "description": "The same number as `inputCost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "outputCostUsd": {
+            "type": "number",
+            "description": "The same number as `outputCost` (US dollars), under the name that the lists use. Left out when 0."
           }
         }
       },
@@ -6681,6 +6700,18 @@
           "endedAtIso": {
             "type": "string",
             "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          },
+          "costUsd": {
+            "type": "number",
+            "description": "The same number as `cost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "inputCostUsd": {
+            "type": "number",
+            "description": "The same number as `inputCost` (US dollars), under the name that the lists use. Left out when 0."
+          },
+          "outputCostUsd": {
+            "type": "number",
+            "description": "The same number as `outputCost` (US dollars), under the name that the lists use. Left out when 0."
           }
         }
       },
@@ -7145,17 +7176,17 @@
           "inputTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "The input tokens of these traces (not in 0.1.0)."
+            "description": "The input tokens of these traces."
           },
           "outputTokens": {
             "type": "integer",
             "minimum": 0,
-            "description": "The output tokens of these traces (not in 0.1.0)."
+            "description": "The output tokens of these traces."
           },
           "costNanos": {
             "type": "integer",
             "minimum": 0,
-            "description": "The cost of these traces, in billionths of a dollar (not in 0.1.0)."
+            "description": "The cost of these traces, in billionths of a dollar."
           }
         }
       },
@@ -8428,7 +8459,7 @@
           "oldCopyBytesRemoved": {
             "type": "integer",
             "minimum": 0,
-            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in 0.1.0, it comes with the next release."
+            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none."
           }
         }
       },
@@ -8490,6 +8521,90 @@
                   "null"
                 ],
                 "description": "Why writes are refused. `null`: the door is open."
+              }
+            },
+            "additionalProperties": false
+          },
+          "copy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Only on a read-only server of a bucket: the full local copy of `--copy-dir`. `null`: no such flag.",
+            "required": [
+              "answers",
+              "manifest",
+              "ageMs",
+              "targetManifest",
+              "targetBytes",
+              "bytes",
+              "syncs",
+              "errors",
+              "fetchedFiles",
+              "fetchedBytes",
+              "lastError"
+            ],
+            "properties": {
+              "answers": {
+                "type": "boolean",
+                "description": "Questions run on the copy. `false`: on the bucket."
+              },
+              "manifest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "The manifest that the folder holds whole. `null`: none yet."
+              },
+              "ageMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "How long ago a look at the bucket found that the copy holds the newest state. `null`: never yet."
+              },
+              "targetManifest": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The manifest that the copy goes to, or holds."
+              },
+              "targetBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes of all files of that manifest."
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many of them are in the folder."
+              },
+              "syncs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Downloads that ended, since the start."
+              },
+              "errors": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tries that failed, and questions that met an error in the copy, since the start."
+              },
+              "fetchedFiles": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Files downloaded since the start."
+              },
+              "fetchedBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes downloaded since the start."
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why the last try failed. `null`: it worked."
               }
             },
             "additionalProperties": false

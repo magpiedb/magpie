@@ -39,6 +39,8 @@ Fields: [span fields](/libraries/write-spans#span-fields), [score fields](/libra
 | `searchPage(query)` | the same | `{ spans, nextCursor }` | One page of matching spans and the cursor of the next page. |
 | `count(filter?)` | a span filter | number | The number of matching spans. |
 | `findTraces(query)` | `{ filter, root, anySpan, anyScore, sort, limit, cursor, previewChars }` | `{ count, traces, nextCursor }` | Matching traces, with their summaries. |
+| `diffTraces(query)` | `{ a, b, maxSteps, previewChars, thresholds }` | `{ firstDifference, counts, a, b, alignment, thresholds }` | Two runs lined up step by step, with the first difference. See [compare two runs](/queries/diff). |
+| `whyTraces(query)` | `{ a, b, compare, limit, maxRuns, timeLimitMs }` | `{ summary, errors, facts, notes, compared, ... }` | What the failed runs have in common and the good runs do not. See [why runs fail](/queries/why). |
 | `aggregate(query)` | `{ filter, groupBy, thenBy, metrics, percentiles, sort, limit }` | `[{ key, key2, count, sums, percentiles }]` | Count, exact integer sums and percentiles per group. |
 | `findSessions(query)` | `{ filter, sort, limit, cursor }` | `{ count, sessions, nextCursor }` | One page of sessions, newest first by default. |
 | `getSession(sessionId)` | string | `{ session, traces }` or `null` | One session and its traces, oldest first. |

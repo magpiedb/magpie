@@ -13,7 +13,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 BASE = "41d4a24"
 SUFFIX = " (also in the root file)"
-ROOT_MAX, CHAIN_MAX = 12 * 1024, 24 * 1024  # the root had 9 KiB at first: three more cross-area facts needed room
+ROOT_MAX, CHAIN_MAX = 12 * 1024, 26 * 1024  # the root had 9 KiB at first: three more cross-area facts needed room
 AREAS = ["crates/core", "crates/server", "crates/s3", "bindings", "bench", "stress"]
 FILES = (["AGENTS.md", "CLAUDE.md"]
          + [f"{a}/{n}" for a in AREAS for n in ("AGENTS.md", "CLAUDE.md")]
@@ -79,6 +79,8 @@ ALLOW = {
         "since ANU-140 (D612) the workspace has its own copy of Tantivy in crates/tantivy: the line says where to read it",
     '- A new `Score` field goes into `normalized`, `score_to_doc`, `score_from_doc`, the key (if it tells two scores apart), `score_key` in `tests/model.rs`, `Op::Scores` in `stress/src/main.rs`, the `.d.ts`, the `.pyi`.':
         'the Python types are in `_types.py` since ANU-142 (D596), not in the `.pyi`',
+    "crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping":
+        "README.md is the short page for users since 2026-12-14; docs/reference.md has the API and the GenAI mapping",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],
@@ -108,7 +110,9 @@ for f in FILES:
     text[f] = p.read_bytes()
 lines = {f: {l.strip().removesuffix(SUFFIX) for l in t.decode().splitlines()} for f, t in text.items()}
 
-missing = [s for s in need if s not in ALLOW and not any(s in ls for ls in lines.values())]
+# The long server notes moved on 2026-12-14: crates/server/README.md is now the short page for users.
+MOVED = ("crates/server/README.md", "crates/server/docs/reference.md")
+missing = [s for s in need if s not in ALLOW and not any(s in ls or s.replace(*MOVED) in ls for ls in lines.values())]
 for s in missing:
     print("MISSING:", s[:160])
 for s in sorted(core_facts):

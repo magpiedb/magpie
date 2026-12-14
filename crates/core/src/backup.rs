@@ -34,8 +34,10 @@ use std::time::{Duration, Instant};
 use crate::store::{commit_seq, testing, CommitPoint, WriterLook, Writing, TRACES_DIR};
 use crate::{Error, Options, Result, Store};
 
-/// The mark of a backup that did not finish, in the folder of the copy. A folder with it is not a store: every open
-/// refuses it (door.rs). The backup makes it before the first byte of the copy and removes it as its last step.
+/// The mark of a backup that did not finish, in the folder of the copy.
+///
+/// A folder with it is not a store: every open refuses it. The backup makes it before the first byte of the copy and
+/// removes it as its last step.
 pub const UNFINISHED_BACKUP: &str = "backup-unfinished";
 
 /// The waits of a backup for a whole commit of a live writer, in ms (`snapshot`, D545): [the end, the first line that
@@ -61,9 +63,10 @@ fn refuse(msg: String) -> Error {
     Error::Io(io::Error::other(msg))
 }
 
-/// Copies the store in `from` into `to`, a folder that is not there or is empty (names that start with a dot
-/// excepted), while a writer may run on `from` (in this process or another). See the module docs. The copy is a
-/// store: it opens for writing, read-only, and with `magpie-server --dir`.
+/// Copies the store in `from` into `to`, while a writer may run on `from` (in this process or another).
+///
+/// `to` is a folder that is not there or is empty (names that start with a dot excepted). The copy is a store: it opens
+/// for writing, read-only, and with `magpie-server --dir`.
 ///
 /// The copy holds the store's last commit when the backup read it. A writer commits on its own timer
 /// (`Options::commit_interval`); `Store::backup` on a writer commits first, so that every write accepted before the
@@ -72,23 +75,32 @@ fn refuse(msg: String) -> Error {
 /// While the writer is between the two commits of one commit there is no whole commit to copy: the call waits for it,
 /// up to 10 minutes.
 ///
-/// Refused: a folder that is no store of this build (the door), a store with no commit yet, a store whose two
-/// indexes are at two commits with no writer running (it stopped between them: open it for writing once), a target
-/// folder that is not empty or lies inside the store folder, a target volume with too little room (`DISK_FULL:`; on
-/// the volume of the store also the default reserve of a store there: `backup_keeping` takes another), and a store
-/// whose writer ended (a crash, a kill) with accepted writes that only its write log holds: a copy would miss them,
-/// and only the next writer applies them (open it for writing once). Unix only (elsewhere an error): the copy reads
-/// files that a merge may have deleted.
+/// These are errors:
+///
+/// - `from` is no store of this build, or has no commit yet.
+/// - The writer of `from` ended (a crash, a kill) with accepted writes that only its write log holds: a copy would miss
+///   them. Open the store for writing once, then back it up.
+/// - The two indexes of `from` are at two commits and no writer runs (it stopped between them). Open the store for
+///   writing once, then back it up.
+/// - `to` is not empty, or lies inside the store folder.
+/// - The volume of `to` has too little room (`DISK_FULL:`). A copy on the volume of the store must also leave the
+///   default reserve of a store free there (`backup_keeping` takes another).
+/// - The system is not Unix.
+// Unix only: the copy reads files that a merge may have deleted. "No store of this build": the door (door.rs). Only the
+// next writer applies the records of the log that no commit holds (`all_committed`). See also the top of this file.
 pub fn backup(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<BackupReport> {
     backup_keeping(from, to, None, &mut |_| {})
 }
 
-/// `backup`, keeping `min_free_bytes` free on the volume of the store when the copy goes there: the reserve of the
-/// store (`Options::min_free_bytes`, `--min-free-mb` of magpie-server), so that the copy does not make the store
-/// refuse writes. None: the default reserve (`Options::min_free_bytes` None). `Store::backup` gives its own.
+/// As `backup`, but the caller says how much space stays free on the volume of the store.
 ///
-/// `waiting` gets a line for a person each time the backup says that it still waits for a whole commit, and why
-/// (`WAIT_MS`: after 2 s, then every 30 s): `magpie-server backup` prints it on stderr.
+/// `min_free_bytes`: when the copy goes there, it leaves this many bytes free, so that it does not make the store
+/// refuse writes. Give the reserve of the store (`Options::min_free_bytes`, `--min-free-mb` of magpie-server);
+/// `Store::backup` gives its own. None: the default reserve.
+///
+/// `waiting` gets a line for a person each time the backup says that it still waits for a whole commit, and why: after
+/// 2 s, then every 30 s.
+// `WAIT_MS` has the times. `magpie-server backup` prints the lines on stderr.
 pub fn backup_keeping(from: impl AsRef<Path>, to: impl AsRef<Path>, min_free_bytes: Option<u64>, waiting: &mut dyn FnMut(&str)) -> Result<BackupReport> {
     let (from, to) = (from.as_ref(), to.as_ref());
     if cfg!(not(unix)) {

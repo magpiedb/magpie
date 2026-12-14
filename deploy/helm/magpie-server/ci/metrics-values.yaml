@@ -1,4 +1,4 @@
-# /metrics on its own port and a ServiceMonitor: an image after 0.1.0.
+# /metrics on its own port and a ServiceMonitor: image 0.2.0 or newer.
 image:
   tag: dev
 metrics:

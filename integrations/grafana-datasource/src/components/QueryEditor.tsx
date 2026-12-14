@@ -260,7 +260,7 @@ export function QueryEditor(props: Props) {
             label="Search"
             labelWidth={LABEL}
             grow
-            tooltip="The search words of the Magpie viewer, for example: refund model:gpt-4o is:error. magpie-server reads them after 0.1.0; with 0.1.0 use the filters."
+            tooltip="The search words of the Magpie viewer, for example: refund model:gpt-4o is:error. magpie-server reads them in 0.2.0 or newer; with 0.1.0 use the filters."
           >
             <Input
               aria-label="Search words"

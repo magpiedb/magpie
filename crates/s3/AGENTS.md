@@ -11,6 +11,7 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 - `magpie_s3::Bucket` has its own tokio runtime: never call it from async code (use `spawn_blocking`).
 - Segment delete files (`<segment>.<opstamp>.del`) can repeat across two writers that start from one commit. Never key an object or a cache block by file name alone (D62).
+- A file name in a manifest becomes a path on this machine: `Bucket::manifest` refuses a name that no store has (D671). Read a manifest only through it.
 - A store folder filled from outside needs Tantivy's `.managed.json`, or files of merged-away segments stay until the next open.
 - A `meta.json` holds the schema (about 24 KB), so each manifest is large for what it does.
 - A status route must report what the store has loaded, not what was just read from the bucket (the reader said "manifest N" a few ms before its store showed it).
@@ -21,9 +22,17 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 - `restore` asks the door on its manifest before it makes the folder. Its flush order (D254): the mark and the folder before the first byte; each file and `.managed.json`; both `meta.json`; `traces/` and the folder; the record (`internals::write_record`); then the mark goes and the folder is flushed. Without the record the core refuses the downloaded folder ("files and no store.json").
 - An older store (ANU-118 gate S, D629 to D632, F162): `prepare` NEVER upgrades. It refuses what needs no upgrade first, changes nothing in the bucket, returns `NeedsUpgrade`, and the caller upgrades the folder and calls again. The claim after an upgrade keeps the content of the older manifest; the first upload is the one step to the new format. The note field `download_of` says whose manifest a download is: without it a stop in the upgrade leaves a folder that nobody owns. A reader never takes an older manifest.
 - An upload renews the lease every half lease (`Up::renew` in the wait for the files): a new long step of the uploader must do it too (`a_long_upload_keeps_the_lease`).
-- `Reader::open` asks the door before it makes its cache dir; `Reader::update` before `show`: a refused manifest is never shown, the reader keeps its manifest, and `json()` has `refused`.
+- `Reader::open` asks the door before it makes its cache dir; `Reader::look` before `show`: a refused manifest is never shown, the reader keeps its manifest, and `json()` has `refused`.
 - `WriterOptions::before_claim` (ANU-130) is asked in EVERY round of `prepare`, after the download and before the note. A refusal is a plain `return Err`: never take the mark `s3-restoring` away and never write the note before it. `magpie-server` passes `refuse_a_newer_epoch()`. To make two claims race in a test: a `Fault::Delay` rule on `PUT /manifest/`, wait for `fired_for >= 2` (two bodies: one held claim is sent again after 2 s, and `fired` counts that), then `remove` it (`two_takeovers_at_once` in `tests/s3.rs`).
 - `magpie_s3::testing` (not an API): `STEPS` notes the steps of a restore, `BEFORE_CLAIM` runs once before the claim of `prepare` (a second round). `Bucket::put_manifest` is public for the tests (a manifest of a later build).
+
+## A folder that follows the bucket (ANU-145, `sync.rs`, `copy.rs`)
+
+- `docs/S3.md` has the rules. `sync` is the only code that puts files of a manifest into a folder (`restore` and `prepare` use it). Local writes: `not_in_the_bucket` says why a folder may NOT be replaced; every new doubt is a reason there, never a guess. A folder that nobody wrote in is `only_a_copy`.
+- Files first, `begin_switch`, metas (traces first), note, `end_switch`, old files last. A new step calls `testing::step`: the child of `sync_killed_at_each_step` stops after each one.
+- Only `Reader::refresh` looks at the bucket; the copy's thread only downloads and switches, under `refreshing`, never to an older state than `shown`. Lock order: `refreshing`, `work`, `answers` or `error`.
+- A question reads through `Reader::serving` or `Reader::query`, never the store of `Reader::store` alone.
+- The first wait of a small request is twice the second slowest of the last eight answers, 2 s to 30 s (`wire.rs` `Answers`).
 
 ## Packed index files (schema 14, D-s2-5)
 

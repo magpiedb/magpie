@@ -3,7 +3,7 @@
 
 image:
   repository: ghcr.io/magpiedb/magpie-server
-  # Empty: the chart's appVersion (0.1.0).
+  # Empty: the chart's appVersion (0.2.0).
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -22,7 +22,7 @@ server:
   # /healthz is 503. null: the server's default (5% of the volume, at least 16 MB, at most 1 GB).
   minFreeMb: null
   # With no API keys the server answers only to localhost, IP addresses and these names (DNS rebinding,
-  # crates/server/README.md "Host names"). The names of the chart's Service are always added. Add the host of an
+  # crates/server/docs/reference.md "Host names"). The names of the chart's Service are always added. Add the host of an
   # Ingress here.
   allowedHosts: []
   # More flags of magpie-server, for example ["--prices", "/config/prices.json"].
@@ -56,8 +56,7 @@ tenants:
   idleSecs: 300
 
 metrics:
-  # GET /metrics for Prometheus on its own port (--metrics-addr), with no key. Not in the image 0.1.0: it comes
-  # with the next release. The chart refuses metrics.enabled with the tag 0.1.0.
+  # GET /metrics for Prometheus on its own port (--metrics-addr), with no key. The chart refuses this with the tag 0.1.0.
   enabled: false
   port: 9464
   service:

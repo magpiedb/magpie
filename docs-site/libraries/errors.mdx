@@ -42,7 +42,7 @@ The examples use an open `store` ([open a store](/libraries/overview#open-a-stor
 
 | | Node.js | Python | Rust |
 |---|---|---|---|
-| An error of the engine (bad input, a closed or read-only store, a failed disk write) | The Promise rejects with an `Error` that has the engine's message. | `magpiedb.MagpieError`, a subclass of `Exception`, with the engine's message. | `magpiedb::Error`: `InvalidSpan` (also for a bad score), `InvalidQuery`, `InvalidMask`, `ReadOnly`, `Io` or `Index`. |
+| An error of the engine (bad input, a closed or read-only store, a failed disk write) | The Promise rejects with an `Error` that has the engine's message. | `magpiedb.MagpieError`, a subclass of `Exception`, with the engine's message. | `magpiedb::Error`: `InvalidSpan` (also for a bad score), `InvalidQuery`, `InvalidMask`, `ReadOnly`, `Io`, `Index` or, since 0.2.0, `NeedsUpgrade`. A `match` needs an arm `_ =>`. |
 | A value that JSON cannot hold | `NaN` becomes `null`, so it means "not set". | Raised before the engine sees the call: `ValueError` for NaN and infinity, `TypeError` for an object such as a `datetime`. | The types of the structs. |
 | A call after `close` | Rejected. | `MagpieError`. | `close` takes the store. |
 | A second writer of one store folder | Rejected, and the message has `another writer has this store open`. | `MagpieError` with that text. | `Error::Io` with that text. |
@@ -71,7 +71,14 @@ More rules of text search: [text search](/queries/text-search).
 
 The store keeps free space on its volume: 5% of it, at least 16 MiB and at most 1 GiB. In Rust, the option `min_free_bytes` sets it; `Some(0)` turns it off.
 
-A write fails when it would leave less free space than the reserve plus the room the store needs for the commits and merges of what it has accepted: `write`, `upsert` and `writeScores` fail before the disk is full. So a large batch can fail while the free space is still above the reserve. The message says how many bytes are free and how many the store keeps. Queries, commits, deletes, drops and the purge still work. Writes pass again when there is room.
+`write`, `upsert` and `writeScores` fail before the disk is full. They need free space for two things together:
+
+- the reserve
+- the room the store needs for the commits and merges of what it has accepted
+
+So a large batch can fail while the free space is still above the reserve. The message says how many bytes are free and how many the store keeps.
+
+Queries, commits, deletes, drops and the purge still work. Writes pass again when there is room.
 
 ## When the writer fails
 

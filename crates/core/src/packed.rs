@@ -60,6 +60,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 
+use tantivy::directory::footer::Footer;
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
     AntiCallToken, Directory, DirectoryLock, FileHandle, Lock, OwnedBytes, TerminatingWrite, WatchCallback, WatchHandle, WritePtr,
@@ -76,6 +77,9 @@ pub(crate) const LEVEL: i32 = 1;
 pub(crate) const PAYS: usize = 24;
 /// The cache of unpacked blocks of one store, in bytes (D-s2-4).
 pub const CACHE_BYTES: usize = 16 << 20;
+
+/// Bytes of a file that a check of its checksum reads at once (`sum_ok`).
+const CHECK_PIECE: usize = 1 << 20;
 
 const HEAD_MAGIC: &[u8; 8] = b"MAGPIEPK";
 const TAIL_MAGIC: &[u8; 8] = b"MAGPIEPE";
@@ -113,6 +117,28 @@ fn read_exact(raw: &dyn FileHandle, path: &Path, r: Range<usize>) -> io::Result<
         return Err(damaged(path, format!("a read of bytes {}..{} gave {} bytes (a cut file)", r.start, r.end, b.len())));
     }
     Ok(b)
+}
+
+/// Are the bytes of this file of an index folder the ones that Tantivy wrote: the checksum in its footer, the question of
+/// `Index::validate_checksum`? It reads the file in pieces of `CHECK_PIECE`: Tantivy's own check reads a file whole,
+/// and a packed file is then unpacked whole in memory (a store of 20 GB took 6.8 GB for it on 16 threads, F163).
+/// `read` is told the bytes of each piece; its error ends the check.
+pub(crate) fn sum_ok(dir: &dyn Directory, file: &Path, read: &mut dyn FnMut(u64) -> crate::Result<()>) -> crate::Result<bool> {
+    let (footer, body) = Footer::extract_footer(dir.open_read(file).map_err(tantivy::TantivyError::from)?)?;
+    let mut sum = crc32fast::Hasher::new();
+    for from in (0..body.len()).step_by(CHECK_PIECE) {
+        let to = (from + CHECK_PIECE).min(body.len());
+        sum.update(&body.read_bytes_slice(from..to)?);
+        read((to - from) as u64)?;
+    }
+    Ok(sum.finalize() == footer.crc)
+}
+
+/// Does this file of an index folder end as a whole file does: the footer of Tantivy, and for a packed file its tail,
+/// its table and its last block, each with its checksum? It reads the end only. A file that was cut, or whose end was
+/// never written (zeros after a power cut), does not. Wrong bytes in the middle are not seen: `sum_ok`.
+pub(crate) fn end_ok(dir: &dyn Directory, file: &Path) -> bool {
+    dir.open_read(file).is_ok_and(|f| Footer::extract_footer(f).is_ok())
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -753,6 +779,12 @@ impl Packed {
     /// The length of a file on disk (packed), not its logical length.
     pub(crate) fn stored_len(&self, path: &Path) -> Result<usize, OpenReadError> {
         self.inner.get_file_handle(path).map(|h| h.len())
+    }
+
+    /// Every later read opens its file again (`IndexDir::forget`): an open packed file is known by its name, its length
+    /// and its end, and a damaged one that was replaced by a good one can have the same three.
+    pub(crate) fn forget(&self) {
+        self.opened().clear();
     }
 
     fn opened(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Weak<PackedFile>>> {

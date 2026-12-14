@@ -585,7 +585,7 @@ def plain_words(s):
 
 def trace_is_right(e, want, r, seen):
     """Every span of the trace, every field, both texts. SpurDB keeps a text as it was sent. Magpie's GenAI mapping
-    trims the end and writes a JSON text as plain lines: then the words must be equal (`words_sha` of the loadgen)."""
+    writes a JSON text as plain lines: then the words must be equal (`words_sha` and `data_words_sha` of the loadgen)."""
     sha = lambda s: hashlib.sha256((s or "").encode()).hexdigest()[:32]
     spans = r if e.spur else r["spans"]
     if len(spans) != len(want["spans"]):

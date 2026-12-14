@@ -79,7 +79,7 @@ To check the result, run the first command again: `count` is `0`.
 | answers | After the commit: from then on no query returns the data. A crash leaves the store before the delete or after it. | It can take minutes on a large store: give the client a long timeout. |
 | needs | the `write` right, and `Content-Type: application/json` (`curl -d` alone sends another type: `415`) | the same |
 
-Give exactly one of `userId`, `sessionId`, `traceIds` and `filter`. With none (`{}`) or with two, the answer is `400` with `bad request body: expected value at line 1 column ...`: the message does not name the four.
+Give exactly one of `userId`, `sessionId`, `traceIds` and `filter`. With none (`{}`) or with two, the answer is `400`, and its message names the four.
 
 Delete all the users of one request first, then purge once. A span that arrives after the delete is kept, also of the same user.
 

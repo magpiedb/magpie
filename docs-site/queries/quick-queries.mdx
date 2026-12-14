@@ -1,9 +1,7 @@
 ---
 title: "Quick queries"
-description: "From the next release. Type a query by hand: the search syntax of the viewer in q, times like 1h or 2026-12-10, and the short text form. Answers show ISO times and dollars next to the raw numbers."
+description: "Type a query by hand: the search syntax of the viewer in q, times like 1h or 2026-12-10, and the short text form. Answers show ISO times and dollars next to the raw numbers."
 ---
-
-From the next release. In 0.1.0, write the full JSON of [Find text](/queries/text-search) and [Filter spans](/queries/filters), with times in ms since 1970.
 
 Write the search as you type it in the viewer, in `q`. The server makes it into the JSON of the engine:
 
@@ -124,7 +122,15 @@ magpie-server query --from 1970-01-01 'refund user:u1'
 2 of 2 matching traces
 ```
 
-`--spans` lists spans instead, `--json` prints the answer of the API, `--url`, `--key-file` and `--tenant` work as in [doctor](/reference/doctor-setup). Every flag: `magpie-server query --help`.
+| Flag | Default | What it does |
+|---|---|---|
+| `--from` | `24h` | Include traces or spans that started at or after this time. |
+| `--to` | no end | Stop before this time. |
+| `--limit` | `20` | Print at most this many matches. |
+| `--spans` | off | List spans instead of traces. |
+| `--json` | off | Print the JSON answer. |
+
+For `--url`, `--key-file`, `--ca` and `--tenant`, see [doctor](/reference/doctor-setup#flags-and-variables). Run `magpie-server query --help` for all flags.
 
 ## What if a query is wrong?
 
@@ -140,7 +146,7 @@ curl localhost:4318/v1/count -d '{"filter": {"from": "last tuesday"}}'
 }
 ```
 
-`GET /v1/traces` lists nothing: that path is where OTLP exporters send spans. Its `405` says to use `POST /v1/traces/find`, with an example. With API keys, and in 0.1.0, the `405` has no body.
+`GET /v1/traces` lists nothing: that path is where OTLP exporters send spans. Its `405` says to use `POST /v1/traces/find`, with an example. The message also appears with API keys.
 
 <Columns cols={2}>
   <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">

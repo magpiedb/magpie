@@ -1,17 +1,20 @@
 """The types of the magpiedb package: `from magpiedb import Span, TraceQuery`, at run time and for a type checker.
 
 These are the types of the Rust crate in their JSON shape, the same as in the Node package (index.d.ts) and the
-magpie-server API: camelCase keys, unknown keys refused, None = not set. Examples with answers:
-testdata/query-examples.json. Times are Unix milliseconds. Integers are exact at any size the engine stores (u64):
-Python ints have no limit. A type whose keys are Python keywords (`from`, `as`) is made by a call of TypedDict.
+magpie-server API: camelCase keys, unknown keys refused, None = not set.
+
+- Times are Unix milliseconds.
+- Integers are exact at any size the engine stores (u64): Python ints have no limit.
+- A type whose keys are Python keywords (`from`, `as`) is made by a call of TypedDict.
+- Examples with answers: testdata/query-examples.json.
 
 THE DEPTH RULE, for the spans of `write` and `upsert` and for the filter of every query and delete.
 A span has at most 64 levels, a filter at most 32.
-In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper.
-In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`,
-`anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on
-from there.
-A deeper span or filter is refused.
+A deeper one is refused.
+
+- In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper.
+- In a filter, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level
+  deeper than the filter it is in. A list or an object in a value of `attributes` counts on from there.
 
 Every name here works at run time on every Python that the package supports (3.9 and newer), with nothing but `typing`
 (tests/test_types.py): a name that is used above its definition stands in quotes in the call form. A plain dict is a
@@ -197,31 +200,50 @@ class _Contains(TypedDict):
 class _Prefix(TypedDict):
     prefix: str
 
-#: Words: every part between spaces must occur (in input or output). A part of several words (`e-mail`,
-#: `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
-#: Phrase: the words next to each other, in order.
-#: Contains: the string as typed for `LIKE '%...%'`, also inside words. One piece is found anywhere in a word:
-#: `und` finds `refund`, `funding`, `REFUNDED`. With a space or a sign in it, the first piece is the end of a word,
-#: the last piece is the start of a word, the pieces between are whole words, all next to each other: `fund pol`
-#: finds `refund policy`. Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the same.
-#: Prefix: as phrase, but the last word may go on: `refund` finds `refunded`, `refund pol` finds `refund policy`.
-#: Contains and prefix read the list of different words of the store: a short piece matches many words and is
-#: slower. Several pieces that match more than 16,384 different words in one segment are an error.
-#: A phrase of 4,096 positions or more is an error (a position is a word, or a word of 256 bytes or more between
-#: two words). Phrase, contains and prefix are one phrase each; in words, each part between spaces is one.
-#: A phrase with 64 or more words of 256 bytes or more in a row between two of its words is an error too.
+#: How a text is searched, in input or output. Pick one:
+#:
+#: - `words`: every part between spaces must occur. A part of several words (`e-mail`,
+#:   `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
+#: - `phrase`: the words next to each other, in order.
+#: - `contains`: the string as typed for `LIKE '%...%'`, also inside words.
+#: - `prefix`: as `phrase`, but the last word may go on: `refund pol` finds `refund policy`.
+#:
+#: How `contains` reads its string:
+#:
+#: - One piece is found anywhere in a word: `und` finds `refund`, `funding`, `REFUNDED`.
+#: - With a space or a sign in it, the first piece is the end of a word, the last piece is the start of a word,
+#:   and the pieces between are whole words, all next to each other: `fund pol` finds `refund policy`.
+#: - Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the same.
+#:
+#: `contains` and `prefix` read the list of different words of the store, so a short piece is slower.
+#:
+#: These are errors:
+#:
+#: - several pieces that match more than 16,384 different words in one segment
+#: - a phrase of 4,096 positions or more (a position is a word, or a word of 256 bytes or more between two words)
+#: - a phrase with 64 or more words of 256 bytes or more in a row between two of its words
+#:
+#: `phrase`, `contains` and `prefix` are one phrase each; in `words`, each part between spaces is one.
 Text = Union[_Words, _Phrase, _Contains, _Prefix]
 
 AttributeValue = Union[str, int, float, bool]
 
 #: Conditions on one span. All set conditions must hold. `{}` matches every span.
-#: `from`: startedAt >= from. `to`: startedAt < to. `tag`: the span has this tag. `hasError`: failed spans, or spans
-#: that did not fail. `rootOnly`: only spans with no parent. `attributes`: exact match on attribute values, as
-#: (path, value) pairs (`[("user.plan", "pro")]` matches `{"user": {"plan": "pro"}}`) or a dict of path: value.
-#: `and`, `or`, `not` hold filters of the same shape, so a filter is a tree. `and`: every one of them holds. `or`: at
-#: least one holds (an empty list matches no span). `not`: this filter does not hold (`{"not": {"model": "x"}}` also
-#: matches the spans with no model). `errorText`: text to find in the span's `error` message, by the rules of `text`
-#: (which looks in input and output only).
+#:
+#: - `from`: startedAt >= from. `to`: startedAt < to.
+#: - `tag`: the span has this tag.
+#: - `hasError`: failed spans, or spans that did not fail.
+#: - `rootOnly`: only spans with no parent.
+#: - `attributes`: exact match on attribute values, as (path, value) pairs or a dict of path: value.
+#:   `[("user.plan", "pro")]` matches `{"user": {"plan": "pro"}}`.
+#: - `errorText`: text to find in the span's `error` message, by the rules of `text` (which looks in input and output
+#:   only).
+#:
+#: `and`, `or`, `not` hold filters of the same shape, so a filter is a tree:
+#:
+#: - `and`: every one of them holds.
+#: - `or`: at least one holds (an empty list matches no span).
+#: - `not`: this filter does not hold (`{"not": {"model": "x"}}` also matches the spans with no model).
 Filter = TypedDict(
     "Filter",
     {
@@ -492,17 +514,23 @@ class NumRange(TypedDict, total=False):
     min: Optional[int]
     max: Optional[int]
 
-#: Conditions on a whole trace. `userId`: the root span's user, or else the user of the earliest span that has one.
-#: `name`: the name of the root span. `hasError`: traces with a failed span, or traces with none. `from` / `to`: the
-#: trace started at or after / before this time (a trace starts when its earliest span starts). `tag`, `service`,
-#: `environment`: a span of the trace has this value.
-#: `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `totalTokens`, `costNanos`, `durationMs`: ranges of the
-#: totals of the trace (the keys of `TraceRef`; one dollar is `{"min": 10**9}` nano-dollars; the duration is the end
-#: of the latest span minus the start of the earliest, and a trace with no ended span has none).
-#: `root`: the root span of the trace (`TraceRef.rootSpanId`) meets these conditions. `anySpan`: for each entry, a
-#: span of the trace meets it. `anyScore`: for each entry, a score of the trace meets it.
-#: `and`, `or`, `not` hold filters of the same shape, as in `Filter`: `{"not": {"anySpan": [{"kind": "tool_call"}]}}`
-#: is the traces with no tool call. An empty `or` matches no trace.
+#: Conditions on a whole trace.
+#:
+#: - `userId`: the root span's user, or else the user of the earliest span that has one.
+#: - `name`: the name of the root span.
+#: - `hasError`: traces with a failed span, or traces with none.
+#: - `from` / `to`: the trace started at or after / before this time (a trace starts when its earliest span starts).
+#: - `tag`, `service`, `environment`: a span of the trace has this value.
+#: - `root`: the root span of the trace (`TraceRef.rootSpanId`) meets these conditions.
+#: - `anySpan`: for each entry, a span of the trace meets it.
+#: - `anyScore`: for each entry, a score of the trace meets it.
+#:
+#: `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `totalTokens`, `costNanos`, `durationMs` are ranges of the
+#: totals of the trace (the keys of `TraceRef`). One dollar is `{"min": 10**9}` nano-dollars. The duration is the end of
+#: the latest span minus the start of the earliest, and a trace with no ended span has none.
+#:
+#: `and`, `or`, `not` hold filters of the same shape, as in `Filter`: `{"not": {"anySpan": [{"kind": "tool_call"}]}}` is
+#: the traces with no tool call. An empty `or` matches no trace.
 TraceFilter = TypedDict(
     "TraceFilter",
     {
@@ -564,19 +592,27 @@ class ScoreFilter(_ScoreFilterRequired, _ScoreFilterOptional):
 #: A field of `Step` `same`.
 SameField = Literal["name", "kind", "model", "userId", "sessionId", "service", "environment"]
 
-#: One step of a step search (`TraceQuery` `steps`). A plain step (no `count`, no `none`) takes one span; two plain
-#: steps never take the same span. A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`,
-#: `ancestorOf` comes after the last plain step above it (if there is one); a step that names a relation has only the
-#: relations it names. A relation names a plain step above it, by its `as`, and joins two different spans.
-#: `as`: a name of the step. `span`: the conditions on the span, as an entry of `anySpan` (default: any span).
-#: `after` / `before`: the span starts at or after / at or before the start of the span of that step (two spans with
-#: one start are each after the other). `childOf`: that step's span is the parent; `parentOf`: the other way;
-#: `descendantOf`: the span is inside that step's span (its parent, the parent of its parent, ...); `ancestorOf`:
-#: the other way. `same`: these fields have a value, the same as in the span of each step that this step names.
-#: `count`: the number of different spans (span ids) that meet this step and its relations is in this range; such a
-#: step takes no one span, and no step may name it. `none`: no span meets this step (`count` `{"max": 0}`).
-#: `{"steps": [{"span": {"text": {"words": "refund"}}}, {"span": {"kind": "tool_call", "hasError": True}}]}`: the
-#: word refund, then a failed tool call.
+#: One step of a step search (`TraceQuery` `steps`).
+#:
+#: A plain step (no `count`, no `none`) takes one span; two plain steps never take the same span.
+#:
+#: A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf` comes after the last plain
+#: step above it (if there is one). A step that names a relation has only the relations it names. A relation names a
+#: plain step above it, by its `as`, and joins two different spans.
+#:
+#: - `as`: a name of the step. `span`: the conditions on the span, as an entry of `anySpan` (default: any span).
+#: - `after` / `before`: the span starts at or after / at or before the start of the span of that step (two spans with
+#:   one start are each after the other).
+#: - `childOf`: that step's span is the parent. `parentOf`: the other way.
+#: - `descendantOf`: the span is inside that step's span (its parent, the parent of its parent, ...). `ancestorOf`: the
+#:   other way.
+#: - `same`: these fields have a value, the same as in the span of each step that this step names.
+#: - `count`: the number of different spans (span ids) that meet this step and its relations is in this range. Such a
+#:   step takes no one span, and no step may name it.
+#: - `none`: no span meets this step (`count` `{"max": 0}`).
+#:
+#: The word refund, then a failed tool call:
+#: `{"steps": [{"span": {"text": {"words": "refund"}}}, {"span": {"kind": "tool_call", "hasError": True}}]}`
 Step = TypedDict(
     "Step",
     {
@@ -596,10 +632,12 @@ Step = TypedDict(
 )
 
 class TraceQuery(TypedDict, total=False):
-    """Traces that match `filter`, whose root span matches `root`, that have at least one matching span for each
-    `anySpan` entry, and at least one matching score for each `anyScore` entry. Different entries may match different
-    spans. `root`, `anySpan` and `anyScore` mean the same as in `TraceFilter`; here they are for the query with no
-    `or` and no `not`. `steps` must hold too."""
+    """Finds traces. A trace must meet every condition that is given: `filter`, `root`, each entry of `anySpan` and of
+    `anyScore`, and `steps`.
+
+    Different entries of `anySpan` may match different spans. `root`, `anySpan` and `anyScore` mean the same as in
+    `TraceFilter`; here they are for the query with no `or` and no `not`.
+    """
 
     filter: Optional[TraceFilter]
     #: The root span of the trace meets these conditions. The root is `TraceRef.rootSpanId`: the earliest span with no
@@ -608,26 +646,34 @@ class TraceQuery(TypedDict, total=False):
     root: Optional[Filter]
     anySpan: Optional[List[Filter]]
     anyScore: Optional[List[ScoreFilter]]
-    #: Step search: spans of the trace that meet these steps, in order, in the tree, in counts, and steps that must
-    #: not happen. At most 16 steps. Only here, not in `TraceFilter`. A query that would check more than 50,000
-    #: traces, read more than 200,000 spans of the steps or 200,000 parents, or do more than 20,000,000 steps of work
-    #: is an error that says how to narrow it.
+    #: Step search: spans of the trace that meet these steps, in order, in the tree, in counts, and steps that must not
+    #: happen. At most 16 steps. Only here, not in `TraceFilter`.
+    #:
+    #: A query that is too big is an error that says how to narrow it: more than 50,000 traces to check, 200,000 spans
+    #: of the steps or 200,000 parents to read, or 20,000,000 steps of work.
     steps: Optional[List[Step]]
     #: By trace start; ties by trace id ascending.
     sort: Optional[Sort]
     #: 0 = only the count. Default 50.
     limit: Optional[int]
-    #: The `nextCursor` of the page before: this page starts right after it (no offset). A cursor is a position in
-    #: the sort order, not a saved result: each page is read as of its own call. A trace whose start does not
-    #: change is returned exactly once, in order, also while writes go on; a new trace that sorts before the
-    #: position (with "newest": newer than page 1) is not returned and does not shift later pages. A trace whose
-    #: start moves during the walk can come twice or not at all. Another sort, or a cursor of the other list, is an
-    #: error.
+    #: The `nextCursor` of the page before: this page starts right after it (no offset). A cursor of another sort or of
+    #: the other list is an error.
+    #:
+    #: A cursor is a position in the sort order, not a saved result: each page is read as of its own call. While writes
+    #: go on:
+    #:
+    #: - a trace whose start does not change is returned exactly once, in order
+    #: - a new trace that sorts before the position is not returned, and does not shift later pages
+    #: - a trace whose start moves during the walk can come twice or not at all
     cursor: Optional[str]
-    #: Give each trace the first `previewChars` characters of its root span's input and output. A root with no input:
-    #: the input of the earliest span that has one (start, then span id). A root with no output: the output of the
-    #: span that ended last among those that have one (ties: earlier start, then smaller span id). Up to 200 characters
-    #: come from the trace's summary (no stored span is read); with more, the stored span of each longer text is read.
+    #: Give each trace the first `previewChars` characters of its root span's input and output.
+    #:
+    #: - No input on the root: the input of the earliest span that has one (start, then span id).
+    #: - No output on the root: the output of the span that ended last among those that have one (ties: earlier start,
+    #:   then smaller span id).
+    #:
+    #: Up to 200 characters come from the trace's summary, and no stored span is read. With more, the stored span of
+    #: each longer text is read.
     previewChars: Optional[int]
 
 class WhyGroup(TypedDict, total=False):
@@ -906,20 +952,32 @@ class _Bucket(TypedDict):
 class _ByTime(TypedDict):
     time: _Bucket
 
-#: all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch (a
-#: bucket of a day is a UTC day); only buckets with a span are returned.
-#: attribute: one group per value at this attribute path, read as in the attributes filter ("user.plan"). The key
-#: keeps its type (str, int or float, bool; 1.0 is 1). A span with a list there is in the group of each value; a
-#: span with no value there (no such path, None, a dict) has the key None. Attributes have no column: a path with
-#: very many values is slow.
+#: What makes a group:
+#:
+#: - `"all"`: one group.
+#: - `field`: one group per value.
+#: - `time`: buckets of startedAt, `bucketMs` wide, from the Unix epoch (a bucket of a day is a UTC day). Only buckets
+#:   with a span are returned.
+#: - `attribute`: one group per value at this attribute path, read as in the attributes filter (`"user.plan"`).
+#:
+#: With `attribute`, the key keeps its type (str, int or float, bool; 1.0 is 1). A span with a list there is in
+#: the group of each value. A span with no value there (no such path, None, a dict) has the key None. Attributes
+#: have no column: a path with very many values is slow.
 GroupBy = Union[Literal["all"], _ByField, _ByAttribute, _ByTime]
 
-#: costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
-#: errorCount: failed spans (status 'error' or an error message).
-#: totalTokens: input plus output tokens. cacheReadTokens and cacheWriteTokens are parts of inputTokens,
-#: reasoningTokens is a part of outputTokens, inputCostNanos and outputCostNanos are parts of costNanos: never add a
-#: part to its whole. timeToFirstTokenMs: the sum of the times (spans with none count 0); its percentile is the
-#: useful one.
+#: A sum per group.
+#:
+#: - `costNanos`: cost in nano-dollars.
+#: - `durationMs`: spans that have not ended count 0.
+#: - `errorCount`: failed spans (status 'error' or an error message).
+#: - `totalTokens`: input plus output tokens.
+#: - `timeToFirstTokenMs`: the sum of the times (spans with none count 0); its percentile is the useful one.
+#:
+#: Some are a part of another one. Never add a part to its whole:
+#:
+#: - `cacheReadTokens` and `cacheWriteTokens` are parts of `inputTokens`
+#: - `reasoningTokens` is a part of `outputTokens`
+#: - `inputCostNanos` and `outputCostNanos` are parts of `costNanos`
 Metric = Literal[
     "inputTokens",
     "outputTokens",
@@ -936,13 +994,13 @@ Metric = Literal[
 ]
 
 class Percentile(TypedDict, total=False):
-    """A percentile of one value of the spans of a group: the duration (ms), or the value `of` names. Spans with
-    no value do not count: for the duration, spans that have not ended; for the cost and its two parts, spans with
-    no such cost; for the time to first token, spans with none (never taken as 0). A span always has its token counts
-    (0 when not given), the cached and reasoning ones too.
+    """A percentile of one value of the spans of a group: the duration (ms), or the value `of` names.
 
-    Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
-    approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
+    Spans with no value do not count: spans that have not ended (duration), spans with no such cost, spans with no time
+    to first token. A span always has its token counts, the cached and reasoning ones too: 0 when not given.
+
+    - Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
+    - `approx`: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
     """
     #: 0 to 100, at most 4 decimals. Required.
     p: float
@@ -972,14 +1030,18 @@ class AggregateQuery(TypedDict, total=False):
     filter: Optional[Filter]
     #: Default 'all'.
     groupBy: Optional[GroupBy]
-    #: A second key, for a time series per value. groupBy must be a time bucket; thenBy is a field or an attribute.
-    #: One row per bucket and value: `key` is the bucket, `key2` the value. Cost per model per hour:
-    #: {"groupBy": {"time": {"bucketMs": 3600000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}.
+    #: A second key, for a time series per value. `groupBy` must be a time bucket; `thenBy` is a field or an attribute.
+    #: One row per bucket and value: `key` is the bucket, `key2` the value.
     #:
-    #: A series is one value over all buckets. `sort` and `limit` are about the series, not single rows: the series
-    #: are put in order by their count, sum or percentile over all matching spans (default: by key), the first
-    #: `limit` series are kept, and every bucket of a kept series is returned. Rows come by bucket (oldest first),
-    #: and inside a bucket in the order of the series.
+    #: Cost per model per hour:
+    #: `{"groupBy": {"time": {"bucketMs": 3600000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}`
+    #:
+    #: A series is one value over all buckets, and `sort` and `limit` are about the series, not single rows:
+    #:
+    #: - the series are put in order by their count, sum or percentile over all matching spans (default: by key)
+    #: - the first `limit` series are kept, and every bucket of a kept series is returned
+    #:
+    #: Rows come by bucket (oldest first), and inside a bucket in the order of the series.
     thenBy: Optional[Union[_ByField, _ByAttribute]]
     metrics: Optional[List[Metric]]
     percentiles: Optional[List[Percentile]]
@@ -1016,10 +1078,14 @@ class _ByTraceField(TypedDict):
 class _ByRootAttribute(TypedDict):
     rootAttribute: str
 
-#: The key of a group of scores. time: buckets of the score's own time (`at`), aligned to the Unix epoch.
-#: traceField: a field of the score's trace. rootAttribute: the value at an attribute path of the root span of the
-#: score's trace. The trace is read as it is when the query runs. A score with no trace in the store (a score on a
-#: session, a score that came before its trace) and a trace with no value are in the group with the key None.
+#: The key of a group of scores.
+#:
+#: - `time`: buckets of the score's own time (`at`), aligned to the Unix epoch.
+#: - `traceField`: a field of the score's trace.
+#: - `rootAttribute`: the value at an attribute path of the root span of the score's trace.
+#:
+#: The trace is read as it is when the query runs. A score with no trace in the store (a score on a session, a score
+#: that came before its trace) and a trace with no value are in the group with the key None.
 ScoreGroupBy = Union[Literal["all"], _ByTime, _ByTraceField, _ByRootAttribute]
 
 class _ScoreSortRequired(TypedDict):
@@ -1107,49 +1173,70 @@ class Options(TypedDict, total=False):
     final_segment_bytes: int
     #: Spans of recent traces the writer remembers. Default 500000.
     trace_cache_spans: int
-    #: The memory a bulk load may use, in bytes. A store that takes 32 MB of spans with no commit in
-    #: between builds its files on several threads side by side (2 to 7 times as fast), until the first pause. For the
-    #: most speed write in batches and call `commit()` once, at the end. A write is then in a commit (and searchable)
-    #: after 10 seconds at the latest, not after `commit_interval`. Default: a quarter of the memory of the machine or of
-    #: its container, at most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.2 GB: one thread, as for a small write.
+    #: The memory a bulk load may use, in bytes. Default: a quarter of the memory of the machine or of its container, at
+    #: most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.2 GB: one thread, as for a small write.
+    #:
+    #: A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side (2 to
+    #: 7 times as fast), until the first pause. For the most speed write in batches and call `commit()` once, at the end.
+    #:
+    #: In a bulk load the timer of `commit_interval` waits for a pause, 10 seconds at most: then the writes are
+    #: searchable. With no timer (`commit_interval=None`), only `commit()` and the size of the load count.
     load_memory_bytes: int
     #: Open without a writer. Many read-only processes can open one store. Default False.
     read_only: bool
-    #: Keep spans this many milliseconds: the writer calls `drop_before(now - retention_ms)` when the store opens and
-    #: then every 10 minutes. The cutoff is a whole hour, so a span is gone at most 1 hour and 10 minutes after it got
-    #: too old (plus the time of the drop), while the store is open. Default: not set, keep everything.
+    #: Keep spans this many milliseconds. Default: not set, keep everything.
+    #:
+    #: The writer calls `drop_before(now - retention_ms)` when the store opens and then every 10 minutes. The cutoff is a
+    #: whole hour, so while the store is open a span is gone at most 1 hour and 10 minutes after it got too old (plus the
+    #: time of the drop).
     retention_ms: Optional[int]
-    #: A price table. With one, `write` and `upsert` compute the cost of a span that has a model of the table and
-    #: tokens and comes with no cost, and store it with the span (`costComputed: True`). The cost is computed once:
-    #: a new table changes the cost of new spans only. A model that is not in the table gets no cost. Default: not
-    #: set, no cost is computed.
+    #: A price table. Default: not set, no cost is computed.
+    #:
+    #: With one, `write` and `upsert` compute the cost of a span that has a model of the table and tokens and comes with no
+    #: cost, and store it with the span (`costComputed: True`). A model that is not in the table gets no cost.
+    #:
+    #: The cost is computed once: a new table changes the cost of new spans only.
     prices: Optional[Prices]
-    #: Mask private data. With a policy, `write`, `upsert` and `write_scores` replace every match of its rules before
-    #: the write goes into the write log: no file of the store holds the original text, and no search finds it.
-    #: Masked: `input`, `output`, `error`, every string value in `attributes` and `events` (all depths), and the
-    #: `label` and `comment` of a score. Not masked: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`,
-    #: attribute keys, numbers. A wrong rule makes `open` raise. A new policy changes new writes only. Default: not
-    #: set, nothing is masked.
+    #: Mask private data. Default: not set, nothing is masked.
+    #:
+    #: With a policy, `write`, `upsert` and `write_scores` replace every match of its rules before the write goes into the
+    #: write log: no file of the store holds the original text, and no search finds it.
+    #:
+    #: - Masked: `input`, `output`, `error`, every string value in `attributes` and `events` (all depths), and the `label`
+    #:   and `comment` of a score.
+    #: - Not masked: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers.
+    #:
+    #: A wrong rule makes `open` raise. A new policy changes new writes only.
     mask: Optional[MaskPolicy]
-    #: Keep a repeated piece of a long text once (a pointer): a text that has 1 KB or more in common with another one
-    #: of the same trace and hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is
-    #: stored once. Every other text is written as without this option. Not a part of the file
-    #: format: a store opens with either value. Default False.
+    #: Keep a repeated piece of a long text once (a pointer). Default False.
+    #:
+    #: A text that has at least 1 KB, and one sixteenth of its length, in common with other texts of the same trace and
+    #: hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is stored once. Every other
+    #: text is written as without this option.
+    #:
+    #: Not a part of the file format: a store opens with either value.
     pieces: bool
-    #: Not in 0.1.0, it comes with the next release. A store that an older release wrote (an older file format):
-    #: "never" (default): the open raises an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
-    #: changes nothing. "auto": an open for writing upgrades the store in place first. With "auto" no old copy is
-    #: kept: there is no `upgrade.undo`, and the older release refuses the store from then on. A read-only open
-    #: never upgrades.
+    #: What `open` does with a store that an older release wrote (an older file format):
+    #:
+    #: - `"never"` (default): the open raises an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
+    #:   changes nothing.
+    #: - `"auto"`: an open for writing upgrades the store in place first. No old copy is kept: there is no `upgrade.undo`,
+    #:   and the older release refuses the store from then on.
+    #:
+    #: A read-only open never upgrades.
     upgrade: Literal["never", "auto"]
 
 class MaskRule(TypedDict, total=False):
     """One rule: `builtin` or `pattern`. The built-in rules are narrow on purpose, and none finds names of people:
-    `email` (ASCII addresses); `credit_card` (13 to 19 digits, in one run, in four groups of four, or as 4-6-4 or
-    4-6-5 with spaces or dashes, that start with 2 to 6 and pass the Luhn check); `ipv4` (four numbers of 0 to 255
-    with dots); `phone` (`+` and 8 to 15 digits, with spaces, dots, dashes or brackets between them; no `+`: not
-    found); `secret` (`sk-` keys, Stripe live keys, AWS access key ids, GitHub tokens, Slack tokens, Google API
-    keys, JWTs, `Bearer <token>`, PEM private key blocks)."""
+
+    - `email`: ASCII addresses.
+    - `credit_card`: 13 to 19 digits that start with 2 to 6 and pass the Luhn check, in one run, in four groups of
+      four, or as 4-6-4 or 4-6-5, with spaces or dashes.
+    - `ipv4`: four numbers of 0 to 255 with dots.
+    - `phone`: `+` and 8 to 15 digits, with spaces, dots, dashes or brackets between them. No `+`: not found.
+    - `secret`: `sk-` keys, Stripe live keys, AWS access key ids, GitHub tokens, Slack tokens, Google API keys, JWTs,
+      `Bearer <token>`, PEM private key blocks.
+    """
 
     #: The name in `mask_counts` and in the default `replace`. Needed with `pattern`; default: the name of the built-in.
     name: str
@@ -1258,16 +1345,20 @@ class PurgeReport(TypedDict):
     #: Bytes of all files of the store before and after.
     bytesBefore: int
     bytesAfter: int
-    #: Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in
-    #: 0.1.0, it comes with the next release.
+    #: Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none.
     oldCopyBytesRemoved: int
 
 class UpgradeCheck(TypedDict):
-    """What `upgrade.check` says. `from` and `to`: the format number of the store and of this package. `needed`:
-    False when the store has the format of this package. `kind`: "rebuild" or "none". `needBytes`, `freeBytes`:
-    what the upgrade needs free on the volume of the store and what is free (None: the volume gives no numbers).
-    `oldCopyBytes`: the old copy of an earlier upgrade (0: none). `leftovers`: folders of an upgrade that did not
-    finish; the next `upgrade.run`, `finalize`, `undo` or open for writing removes them."""
+    """What `upgrade.check` says.
+
+    - `from` and `to`: the format number of the store and of this package.
+    - `needed`: False when the store has the format of this package. `kind`: "rebuild" or "none".
+    - `needBytes`, `freeBytes`: what the upgrade needs free on the volume of the store and what is free (None: the
+      volume gives no numbers).
+    - `oldCopyBytes`: the old copy of an earlier upgrade (0: none).
+    - `leftovers`: folders of an upgrade that did not finish; the next `upgrade.run`, `finalize`, `undo` or open for
+      writing removes them.
+    """
 
     to: int
     needed: bool
@@ -1286,11 +1377,15 @@ class UpgradeCheck(TypedDict):
     leftovers: List[str]
 
 class UpgradeReport(TypedDict):
-    """What `upgrade.run`, `upgrade.finalize` and `upgrade.undo` say (also the key `from`). `kind`: "rebuild",
-    "none" (the store had the format already), "finalize" or "undo". `deletesNotRun`: deletes of the write log that
-    were not run because the upgrade changes what a query means: send them again. `oldCopyBytes`: `run`: the bytes
-    of the old copy that is kept; `finalize`: the bytes removed; `undo`: the bytes of the new files removed.
-    `writesLost`: `undo`: the writes after the upgrade that are lost."""
+    """What `upgrade.run`, `upgrade.finalize` and `upgrade.undo` say (also the key `from`).
+
+    - `kind`: "rebuild", "none" (the store had the format already), "finalize" or "undo".
+    - `deletesNotRun`: deletes of the write log that were not run because the upgrade changes what a query means: send
+      them again.
+    - `oldCopyBytes`: after `run` the bytes of the old copy that is kept, after `finalize` the bytes removed, after
+      `undo` the bytes of the new files removed.
+    - `writesLost`: after `undo`, the writes after the upgrade that are lost.
+    """
 
     to: int
     kind: str

@@ -20,7 +20,7 @@ Magpie is a trace store for AI agents. `magpie-server` takes OpenTelemetry trace
 
 Fetch https://docs.magpiedb.com/agent-setup.md and follow its steps in order. It has the rules for the user's consent, the tested OpenTelemetry setup for each framework, and the checks. In short:
 
-1. Get the server: `curl -fsSL https://magpiedb.com/install.sh | sh` (macOS and Linux; it checks the checksum and puts `magpie-server` in `~/.local/bin`). Or Docker, in the background: `docker run -d --rm --name magpie -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0`. Other ways: https://docs.magpiedb.com/install.md.
+1. Get the server: `curl -fsSL https://magpiedb.com/install.sh | sh` (macOS and Linux; it checks the checksum and puts `magpie-server` in `~/.local/bin`). If the installer prints an `export PATH` line, run it in this terminal. Or Docker, in the background: `docker run -d --rm --name magpie -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.2.0`. Other ways: https://docs.magpiedb.com/install.md.
 2. Start it (not needed with Docker): `magpie-server --dir ~/magpie-traces`.
 3. Check: `magpie-server doctor` prints `All 5 checks passed.` (with Docker: `curl -s localhost:4318/healthz` answers `ok`). A failed check prints a `fix` line.
 4. Add the setup for the app's framework. On the same machine an app needs no address: Magpie listens on the standard OpenTelemetry ports. If the app sends to another place today, set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`.
@@ -28,7 +28,12 @@ Fetch https://docs.magpiedb.com/agent-setup.md and follow its steps in order. It
 
 ## Job 2: find why an agent run failed
 
-If the user connected the Magpie MCP server (tools `find_traces`, `search_spans`, `get_trace`, `get_span`, `find_sessions`, `aggregate`; https://docs.magpiedb.com/guides/mcp.md), use those tools: `find_traces`, `search_spans`, `find_sessions` and `aggregate` take the same JSON bodies as the routes below. Else use `curl` as below. From the next release (not in 0.1.0): to compare the failed run with a run of the same agent that worked, call the tool `diff_traces` (or `POST /v1/traces/diff`) with `{"a": "<traceId that worked>", "b": "<traceId that failed>"}`: `firstDifference.summary` names the first step where they differ. To see what MANY failed runs have in common, call the tool `why_traces` (or `POST /v1/traces/why`) with `{"a": {"filter": {"hasError": true}}}`: `facts` lists what they had before the failure and the other runs did not, each with two example runs; `errors` says how they fail. It shows what goes together: read the example runs before you say why.
+If the user connected the Magpie MCP server (https://docs.magpiedb.com/guides/mcp.md), use its tools: `find_traces`, `search_spans`, `get_trace`, `get_span`, `find_sessions`, `aggregate`. `find_traces`, `search_spans`, `find_sessions` and `aggregate` take the same JSON bodies as the routes below. Else use `curl` as below.
+
+Two more questions, since 0.2.0:
+
+- **Compare the failed run with a run of the same agent that worked.** Call the tool `diff_traces` (or `POST /v1/traces/diff`) with `{"a": "<traceId that worked>", "b": "<traceId that failed>"}`. `firstDifference.summary` names the first step where they differ.
+- **See what MANY failed runs have in common.** Call the tool `why_traces` (or `POST /v1/traces/why`) with `{"a": {"filter": {"hasError": true}}}`. `facts` lists what they had before the failure and the other runs did not, each with two example runs. `errors` says how they fail. It shows what goes together: read the example runs before you say why.
 
 All queries are `POST` with a JSON body, except the `GET` routes to read a trace. A new span can be found after the next commit (about 1 s).
 
@@ -38,7 +43,10 @@ All queries are `POST` with a JSON body, except the `GET` routes to read a trace
 curl -s localhost:4318/healthz
 ```
 
-The answer must be `ok`. No answer (`curl` exit code 7): the server does not run. Ask the user to start it (`magpie-server --dir <store folder>`), or ask for its address. If the server has API keys, ask the user to put a key with the `read` right in the variable `MAGPIE_KEY`, and add `-H "authorization: Bearer $MAGPIE_KEY"` to each request. Do not print the key.
+The answer must be `ok`.
+
+- **No answer** (`curl` exit code 7): the server does not run. Ask the user to start it (`magpie-server --dir <store folder>`), or ask for its address.
+- **The server has API keys:** ask the user to put a key with the `read` right in the variable `MAGPIE_KEY`, and add `-H "authorization: Bearer $MAGPIE_KEY"` to each request. Do not print the key.
 
 ### Step 1: find the run
 

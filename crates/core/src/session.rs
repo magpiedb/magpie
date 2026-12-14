@@ -38,8 +38,11 @@ use crate::termfile::After;
 use crate::trace::Summary;
 use crate::{Result, Sort, Store, TraceRef};
 
-/// Characters of a preview. 200: about two lines of a list row, enough to tell sessions apart; and at least the
-/// 100 that the benchmark checks (bench/SPEC.md Q13). It is what a trace summary keeps (`KEPT_PREVIEW_CHARS`).
+/// Characters of a preview of a session row: 200.
+///
+/// It is what a trace summary keeps (`KEPT_PREVIEW_CHARS`).
+// 200: about two lines of a list row, enough to tell sessions apart; and at least the 100 that the benchmark checks
+// (bench/SPEC.md Q13).
 pub const SESSION_PREVIEW_CHARS: usize = crate::KEPT_PREVIEW_CHARS;
 
 /// Conditions on a session. All set conditions must hold. The default matches every session.
@@ -124,8 +127,9 @@ pub struct SessionList {
     pub next_cursor: Option<String>,
 }
 
-/// A session and all its traces, oldest first (start, then trace id). For a session with very many traces, page
-/// through `find_traces` with `filter.session_id` instead.
+/// A session and all its traces, oldest first (start, then trace id).
+///
+/// For a session with very many traces, page through `find_traces` with `filter.session_id` instead.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionTraces {
     pub session: SessionRef,

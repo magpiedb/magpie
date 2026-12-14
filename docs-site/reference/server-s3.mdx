@@ -23,6 +23,7 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 | `--cache-dir` | none | Read-only: the folder of the block cache. |
 | `--cache-mb` | `1024` | Read-only: the most megabytes in `--cache-dir`. The block used longest ago goes first. |
 | `--cache-block-kb` | `256` | Read-only: the bucket is read in blocks of this size. |
+| `--copy-dir` | none | Read-only: also keep [a full copy](#a-full-local-copy) of the store in this folder. |
 | `--s3-refresh` | `5s` | Read-only: how often the server looks for a newer manifest. At most half of the writer's `--s3-gc-grace`, or the server does not start. |
 
 <Accordion title="Flag rules that stop the start">
@@ -36,6 +37,8 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 | `--read-only` with no `--cache-dir` | `--read-only needs --cache-dir <directory>` |
 | `--read-only` with `--retention` or `--mask` | `--retention is for the writer` / `--mask is for the writer` |
 | a writer with `--cache-dir` | `--cache-dir is for --read-only; a writer keeps its store in --dir` |
+| `--copy-dir` with no `--read-only` | `--copy-dir is for --s3 with --read-only` |
+| `--copy-dir` and `--cache-dir` with one folder | `--copy-dir and --cache-dir must be two folders` |
 | `--s3-upload-interval` above half of `--s3-lease` | `--s3-upload-interval must be at most half of --s3-lease` |
 
 </Accordion>
@@ -81,7 +84,7 @@ The store is on the local disk, as without `--s3`: writes, the write log and que
 | no writes | A manifest every half of `--s3-lease` (30 s), so the lease stays fresh. |
 | an upload fails | Tried again about every second. Writes are still accepted, on the local disk. `GET /v1/storage` shows `lastError` and how far the bucket is behind. Nothing limits how far. |
 | an answer is lost (timeout, broken connection, `500`) | The writer sends the manifest again and reads what the bucket holds under that number. The status never says more than the bucket holds (F88). |
-| an answer does not come | Sent again on a new connection after 2 s, then after 4, 8 and 16 s more (from the next release; 30 s each time before). A file over 512 KiB waits 30 s. A read-only server does the same. |
+| an answer does not come | Sent again on a new connection after 2 s, then after 4, 8 and 16 s more. A file over 512 KiB waits 30 s. A read-only server does the same. |
 | SIGINT or SIGTERM | The server closes the store, uploads the last commit and says `the last commit is in the bucket (manifest N)`. If that upload fails, it ends with an error; the next start on the same folder uploads it. |
 | an error of the service | Shown as the action, the kind, the HTTP status and the error code: `S3 request failed (PUT manifest): an error answer, HTTP 503 SlowDown, after 10 retries`. Never the URL, the body of the answer or a key id. |
 
@@ -97,22 +100,38 @@ When a writer starts, it compares its `--dir` with the bucket. The folder rememb
 | a store | no store | The folder's store is uploaded, before the server takes requests. |
 | empty, or not there | a store | **The store is downloaded** from the newest manifest. The server goes on as the writer. |
 | a store that made the newest manifest | the same store | The server goes on and uploads newer commits (after a crash, for example). No lease to wait for. |
-| a store that made the newest manifest, with an older last commit | newer | **Refused.** The disk was put back to an older state, from the same run of the writer. |
+| a store that made the newest manifest, with an older last commit | newer | The disk was put back to an older state. Since 0.2.0 the folder [catches up](#a-folder-that-is-behind), or is **refused** when it has writes of its own. |
 | a store that this bucket never saw | a store | **Refused.** |
-| a store of this bucket | another writer wrote since | **Refused.** The folder and the bucket hold different writes. |
-| a store of an older format | the same store, or no store | From the next release: **refused** with the commands, or upgraded first with `--upgrade auto`. Then the new files are uploaded ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
-| empty, or not there | a store of an older format | From the next release: **refused** before the download, or downloaded and upgraded with `--upgrade auto`. |
+| a store of this bucket | another writer wrote since | Since 0.2.0 the folder [catches up](#a-folder-that-is-behind), or is **refused** when it has writes of its own. |
+| a store of an older format | the same store, or no store | Since 0.2.0: **refused** with the commands, or upgraded first with `--upgrade auto`. Then the new files are uploaded ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
+| empty, or not there | a store of an older format | Since 0.2.0: **refused** before the download, or downloaded and upgraded with `--upgrade auto`. |
 | any | a store of a newer format | **Refused** before anything is written. |
 
 A read-only server that meets a manifest of another format keeps the manifest it shows and says why in `GET /v1/storage` (`refused`).
 
-Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, gets `another writer (epoch N) wrote to ... after this folder's last upload`.
+Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, is behind another writer.
 
 The server never picks a loser by itself, and a refusal says what to do. To go on from the bucket, move the old folder away and give an empty `--dir`. A server without `--s3` can still read and export the old folder.
 
 To keep the folder's store, upload it to a prefix with no store. `--s3-take-over` does not change these rules: it is only about the lease.
 
 A second process on the same folder is refused (`s3-writer.lock`). A download that did not finish is done again at the next start.
+
+### A folder that is behind
+
+Since 0.2.0, a folder that another writer overtook, or that came back from a disk copy, is not thrown away when the bucket has every write in it.
+
+The server waits for the lease as with an empty folder, downloads only the files that are missing, and goes on as the writer. It says `it caught up to manifest N` and how many files came.
+
+It refuses, and changes nothing, when the folder holds a write that the bucket does not have, or when it cannot know. The message says `cannot catch up`, and the reason:
+
+| the folder | the reason |
+|---|---|
+| has a commit, or a write in its write log, after the last one in the bucket | `it holds writes after write N, the last one of it that is in the bucket` |
+| was used with an older release | its note does not say which writes the bucket has |
+| has the old files of an upgrade | Run `magpie-server upgrade --finalize` or `--undo` first. |
+
+To drop the writes of the folder on purpose, move it away and give an empty `--dir`.
 
 ## One writer
 
@@ -146,6 +165,34 @@ Why 60 s: an idle writer renews every 30 s, so one failed renewal does not lose 
 | a failed refresh | It answers from the manifest it has. `lastRefreshAgeMs` and `lastRefreshError` say since when and why. |
 | the bucket cannot be reached | Queries answer from the cache. A query that needs a block that is not in the cache fails: `500` with `S3 request failed (GET seg): could not connect, after 10 retries`, or an export that ends early. It works again when the bucket is back, with no restart. |
 | writes | `405` and `this server is read-only: ...` (gRPC `FAILED_PRECONDITION`). |
+
+## A full local copy
+
+Since 0.2.0. `--copy-dir <folder>` makes a read-only server keep the whole store on its own disk.
+
+| topic | behaviour |
+|---|---|
+| the start | It answers at once, with blocks from the bucket, and downloads the copy in the background, 4 files at a time. |
+| after that | Every question runs on the copy. A question sends no request to the bucket. |
+| a new manifest | The server downloads the files that are missing, then shows the new state whole. Each answer is from one commit, and never from an older one than the answer before. |
+| a restart | It starts from what is in the folder: only what came since is downloaded. The start itself needs the bucket. |
+| disk | The size of the store, plus the new files before the old ones go (a large merge: nearly twice). `--min-free-mb` stays free. |
+| no room | The bucket goes on answering. `lastError` says how many bytes it needs and how many are free. It is tried again, at the latest after 60 s. |
+| the bucket cannot be reached | Every question still works. Its answers get older: `ageMs`. |
+| the copy cannot follow | When its state is older than a quarter of the writer's `--s3-gc-grace` (at most 5 minutes), the questions go back to the bucket, until the copy is there again. |
+| a damaged file | A question that cannot read a file of the copy runs on the bucket. Then every file is checked against its checksums, at most once an hour, and a bad one is downloaded again. |
+| the folder | Empty, or the copy of an earlier run. One server per folder. A folder with anything else is refused at the start. |
+
+| field of `copy` in `GET /v1/storage` | meaning |
+|---|---|
+| `answers` | `true`: questions run on the copy. `false`: on the bucket. |
+| `manifest` | the manifest that the folder holds whole; `null`: none yet |
+| `ageMs` | how old the state of the copy is: how long ago it was the newest state of the bucket |
+| `targetManifest`, `targetBytes`, `bytes` | the manifest that it goes to or holds, the bytes of its files, and how many are here |
+| `syncs`, `errors`, `fetchedFiles`, `fetchedBytes` | counts since the start |
+| `lastError` | why the last try failed; `null`: it worked |
+
+`copy` is `null` with no `--copy-dir`. The same values are in the [metrics](/operations/metrics) (`magpie_s3_copy_*`).
 
 ## Cleanup
 
@@ -190,9 +237,12 @@ Every answer has `spans`, `traces` and `diskBytes` (on a read-only server: of th
 | `notFound`, `retries` | requests for a deleted file; queries that ran again |
 | `cache` | `bytes`, `limitBytes`, `blocks`, `evicted`, `blockBytes`, `hits`, `misses` |
 | `lastRefreshAgeMs`, `lastRefreshError` | how long ago a refresh last worked; why the last one failed (`null`: it worked) |
+| `copy` | [the full local copy](#a-full-local-copy) |
 | `refreshTooSlow` | `null`, or why `--s3-refresh` is too long for the grace time of the writer that holds the store now |
 
-`wire` (writer and read-only server) counts every request to the service, each try, by the kinds of the S3 price list. The kinds: `get`, `head`, `list` (each page), `put`, `multipartParts`, `multipartCalls`, `deleteBatches`, `delete`, `other`, and `failed` (no answer, or a status of 400 or above). A writer prints it when it stops. To see what a query costs, read the route before and after it (`results/s3-cold-queries-minio.json`: 10 queries on a new read-only server, counts only).
+`wire` (writer and read-only server) counts every request to the service, each try, by the kinds of the S3 price list: `get`, `head`, `list` (each page), `put`, `multipartParts`, `multipartCalls`, `deleteBatches`, `delete`, `other`, and `failed` (no answer, or a status of 400 or above). A writer prints it when it stops.
+
+To see what a query costs, read the route before and after it (`results/s3-cold-queries-minio.json`: 10 queries on a new read-only server, counts only).
 
 ## Requests and cost
 
@@ -216,6 +266,7 @@ S3 bills LIST at the price of PUT ([pricing](https://aws.amazon.com/s3/pricing/)
 - One file of the store: at most about 97.6 GiB. A file above 10 MiB goes up in parts of 10 MiB, and S3 takes at most 10,000 parts. A larger upload fails at part 10,001 and is tried again for ever (`lastError` shows it).
 - A listing has at most 1,000 keys per page, and a delete request takes at most 1,000 keys; the code handles both. No test has more than 1,000 objects under one prefix.
 - In a bucket with versioning, the cleanup's deletes leave the old versions ([Versioning](/operations/s3-aws#versioning)).
+- `--copy-dir` was tested on MinIO, not on Amazon S3. Its times were not measured. Wrong bytes in the middle of a file of the copy are found only when a question cannot read them.
 - The first upload of a store that is already large happens before the server takes requests.
 - The cleanup lists every object of the prefix each run, in the uploader's thread. With very many objects the next upload waits for it.
 - A read-only server keeps the word lists of the text fields in memory for every part of the index it opened. How much: not measured.

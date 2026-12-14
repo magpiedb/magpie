@@ -162,8 +162,8 @@ class Store:
 
 
 class upgrade:
-    """The upgrade in place of a store that an older release wrote (an older file format). Not in 0.1.0, it comes
-    with the next release. Each call takes the path of the store folder; no store may be open for writing on it
+    """The upgrade in place of a store that an older release wrote (an older file format).
+    Each call takes the path of the store folder; no store may be open for writing on it
     (the calls but `check` take its writer lock)."""
 
     @staticmethod

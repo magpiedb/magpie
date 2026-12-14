@@ -9,7 +9,9 @@ description: "What each HTTP and gRPC error of magpie-server means, and how much
 
 Every error of the query API has this shape. The OTLP routes (`/v1/traces`, `/v1/metrics`, `/v1/logs`) answer with the OTLP status that OpenTelemetry SDKs read instead, a `google.rpc.Status`: `{"code":3,"message":"..."}` in JSON. Read the HTTP status, not this `code`: it is `14` for `429` and `503`, `8` for `413`, and `3` for the other `4xx` codes, also `401` and `403`.
 
-A `415` answers in plain text. A `405` (wrong method; its `Allow` header names the method) and a `404` for a path that is not a route have no body.
+A write to the query API without `Content-Type: application/json` gets `415` with a JSON error. An unknown OTLP content type gets `415` in plain text.
+
+A path that is not a route gets `404` with no body. A wrong method gets `405` with an `Allow` header. Only one route returns a body. `GET /v1/traces` gives an example of how to list traces.
 
 The message never quotes the request, so a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
 
@@ -26,19 +28,19 @@ The message never quotes the request, so a prompt or an email in a filter does n
 | `413` | `RESOURCE_EXHAUSTED` | Too large: the body (64 MiB), the spans of one request (100,000), one list (10,000 items), the mapped spans, or the memory of the decode. The SDK does not send it again. | Send smaller batches ([Request limits](/reference/server-limits)). |
 | `415` | | A write without `Content-Type: application/json`, or an unknown OTLP content type. | Set the header. |
 | `429` | `UNAVAILABLE` | Busy: 16 writes run and 64 wait (`Retry-After: 1`). | Retry later (OTLP SDKs do). |
-| `500` | | A bug. In 0.1.0 also a write of scores on a [full disk](/operations/disk-full) (fixed after 0.1.0: `503`). | Report it ([Security](/security) if it is a security problem). |
+| `500` | | A bug. | Report it ([Security](/security) if it is a security problem). |
 | `503` | `UNAVAILABLE` | The store cannot write now: a [full disk](/operations/disk-full), a tenant limit, the thread limit (`THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1`. | Retry later (OTLP SDKs do). |
 
-Each limit is a flag: [Server flags](/reference/server#limits). In the library (Rust, Node, Python) an error is an exception with the full message.
+Which limits you can change: [Server flags](/reference/server#limits). Rust returns an error. Node.js and Python raise exceptions. All three give the full message.
 
 ## Memory and threads
 
 | | measured | source |
 |---|---|---|
-| threads of one open store | In 0.1.0: 13, and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. The same before any write and after a commit, whatever the options. From the next release: 8 for a tenant store, and one search pool of up to 8 threads for the whole process. | `crates/server/tests/threads.rs` (it fails when the number changes); [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F25, F100 |
+| threads of one open store | 8 for a tenant store, and one search pool of up to 8 threads for the whole process. | `crates/server/tests/threads.rs` (it fails when the number changes); [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F25, F100 |
 | memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
 | memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
-| open stores in one process on a Mac | 292 with no reserve (the 293rd failed: macOS stops a process at 6,144 threads). With the server's reserve of 512 threads: about 266 (8 or more CPUs) in 0.1.0; about 698 from the next release (a computation of the server's count, not a run of 698 stores). | F25, F100 |
+| open stores in one process on a Mac | In 0.1.0, 292 with no reserve (the 293rd failed: macOS stops a process at 6,144 threads). With the server's reserve of 512 threads: about 698 (a computation of the server's count, not a run of 698 stores). | F25, F100 |
 | the server, 16 OTLP writes at once, each an SDK's full batch (512 spans of 50 KB, 26 MB) | 1.0 to 1.3 GB peak (HTTP JSON, gRPC, HTTP protobuf) | F99, `results/anu87-sdk-batch/` |
 | the server, 16 OTLP writes at once at the body limit (64 MiB) | 2.0 GB (JSON) to 2.7 GB (protobuf) peak | F99 |
 
@@ -54,17 +56,17 @@ On a small machine (or a container with 1 GB of memory), lower the SDK's batch (
 | one tenant store | 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured). |
 | merges in the background | Not covered by these limits. |
 | decodes of writes in flight | `--ingest-memory-mb` (512). The bodies (at most 16, each at most `--max-body-bytes`) and the mapped spans are not in it. |
-| one [Why?](/queries/why) question (from the next release) | `--why-memory-mb` (a quarter of the memory of the machine or the container, at most 960). One question runs at a time. |
+| one [Why?](/queries/why) question | `--why-memory-mb` (a quarter of the memory of the machine or the container, at most 960). One question runs at a time. |
 | other queries | No memory budget yet ([Limits](/limits#server)). |
 | an import | `--memory-mb`, with measured peaks in [Import](/reference/import#memory). |
 
 ### Threads, with tenants
 
-Count `--max-open-tenants` x the threads of one store. Add the server's own threads and the reserve. The server's own: 12 or 13 when idle, and 33 to 38 under the load of F100, so count 40. Up to 512 more come while many requests wait for a store.
+Count `--max-open-tenants` x the threads of one store. Add the server's own threads and the reserve. Count 40 for the server itself. It used 33 to 38 under the load of F100. Up to 512 more come while many requests wait for a store.
 
-The idle number was measured with 0.1.0 on a Mac with 10 CPUs (`ps -M`, two runs), with no store open. One open tenant store added 21 threads (from the next release 8, plus the search pool of the process once).
+Count 8 threads per tenant store and up to 8 more for one shared search pool (F119).
 
-For the default of 100 open stores, set the pids limit to 4,096 or more, or leave it unlimited. The count in 0.1.0: 100 x 21 + 40 + 512 + 512 = 3,164. From the next release: 100 x 8 + 8 (the search pool) + 40 + 512 + 512 = 1,872.
+For the default of 100 open stores, set the pids limit to 4,096 or more, or leave it unlimited. The count is 100 x 8 + 8 (the search pool) + 40 + 512 + 512 = 1,872.
 
 | system | the thread limit |
 |---|---|

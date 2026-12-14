@@ -19,6 +19,14 @@ curl -fsSL https://magpiedb.com/install.sh | sh
 
 Other ways (Docker, a download by hand, a build from source): [docs.magpiedb.com/install](https://docs.magpiedb.com/install).
 
+## Try the demo
+
+```sh
+magpie-server demo
+```
+
+Open the viewer address it prints, search for `refund` and click a run. Stop the demo with Ctrl-C. It keeps its own store.
+
 ## 2. Start it
 
 ```sh
@@ -67,7 +75,7 @@ opentelemetry-instrument python app.py
 magpie-server doctor
 ```
 
-It checks the running server in five steps, and a step that fails says how to fix it. It sends one test span and prints the command that deletes it. In the folder of your app, `magpie-server setup` prints the setup of its agent framework and changes no file. Both: the server README, ["Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
+It checks the running server in five steps, and a step that fails says how to fix it. It sends one test span and prints the command that deletes it. In the folder of your app, `magpie-server setup` prints the setup of its agent framework and changes no file. Both: the server README, ["Check and set up from the terminal"](../../crates/server/docs/reference.md#check-and-set-up-from-the-terminal).
 
 ## The library in your app
 
@@ -100,7 +108,7 @@ with Store.open("traces") as store:
         print(run["traceId"], run["spanCount"], "steps,", run["errorCount"], "failed")
 ```
 
-`python app.py` prints `run-1 2 steps, 1 failed`. The API: [`bindings/python/README.md`](../../bindings/python/README.md).
+`python app.py` prints `run-1 2 steps, 1 failed`. The API: [Python reference](https://docs.magpiedb.com/libraries/python).
 
 ### Node.js
 
@@ -128,9 +136,11 @@ for (const run of found.traces) {
 await store.close()
 ```
 
-`node app.mjs` prints the same line. The API: [`bindings/node/README.md`](../../bindings/node/README.md).
+`node app.mjs` prints the same line. The API: [Node.js reference](https://docs.magpiedb.com/libraries/node).
 
 ### Rust
+
+In a Rust project, add the crate. To start in an empty folder, run `cargo init --bin` first.
 
 ```sh
 cargo add magpiedb
@@ -167,4 +177,4 @@ Windows and Alpine have no ready package. There, pip needs Rust to build it, and
 
 ---
 
-How this page was checked: every command was run on 2026-12-12 with the published release 0.1.0 (macOS, Apple silicon), the app of step 5 against a local fake of the OpenAI API, not a real model.
+How the previous version of this page was checked: every command was run on 2026-12-12 with the published release 0.1.0 (macOS, Apple silicon), the app of step 5 against a local fake of the OpenAI API, not a real model.

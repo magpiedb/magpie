@@ -143,7 +143,7 @@ y += 8
 dash = {
     "title": "Magpie server",
     "uid": "magpie-server",
-    "description": "magpie-server: is it up, writes in and refused, query times, the store and its disk, tenant stores and threads. Needs a magpie-server after 0.1.0 (GET /metrics).",
+    "description": "magpie-server: is it up, writes in and refused, query times, the store and its disk, tenant stores and threads. Needs magpie-server 0.2.0 or newer (GET /metrics).",
     "tags": ["magpie", "opentelemetry", "traces"],
     "editable": True,
     "graphTooltip": 1,

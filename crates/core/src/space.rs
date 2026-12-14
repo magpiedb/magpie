@@ -236,6 +236,13 @@ pub(crate) fn low_space(dir: &Path, min_free: Option<u64>) -> Option<(u64, u64)>
     (free < need).then_some((free, need))
 }
 
+/// The volume of a folder that is there: (its free bytes, the reserve of a store on it: `Space::new` with `min_free`).
+/// None: the volume cannot be read, so nothing is known.
+pub(crate) fn free_and_reserve(dir: &Path, min_free: Option<u64>) -> Option<(u64, u64)> {
+    let (free, total) = volume(dir).ok()?;
+    Some((free, min_free.unwrap_or_else(|| default_reserve(total))))
+}
+
 /// Is this the error of a disk with no room (`ENOSPC`, a quota)? By the kind of an I/O error, or by the text of the
 /// system's error inside an error that was wrapped on its way (Tantivy's errors, the errors of the write log).
 pub(crate) fn disk_full(e: &Error) -> bool {

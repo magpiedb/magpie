@@ -38,8 +38,9 @@ pub struct TraceSpansQuery {
     pub cursor: Option<String>,
 }
 
-/// One span of a trace without its text: what a trace view needs to draw the tree and the timeline. The fields
-/// have the names and the values of the same fields of `Span`; `has_error` is `Span::has_error`.
+/// One span of a trace without its text: what a trace view needs to draw the tree and the timeline.
+///
+/// The fields have the names and the values of the same fields of `Span`; `has_error` is `Span::has_error`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceSpan {
@@ -208,18 +209,19 @@ impl SpanColumns {
 }
 
 impl Store {
-    /// One page of the spans of a trace without their text (`TraceSpan`), ordered by `started_at`, then `span_id`
-    /// (as `get_trace`), with the count of all spans of the trace. For a trace too big for `get_trace`: the page
-    /// draws the tree, and `get_span` gets the text of the step that the user opens.
+    /// One page of the spans of a trace without their text (`TraceSpan`), with the count of all its spans.
     ///
-    /// Every field but the parent id comes from columns: about 16 column values and 4 short strings per row, and no
-    /// stored text. The parent id is not a column in this file format. It is read from the stored span, only for
-    /// the rows of the page that have a parent, in document order (neighbours share a compressed block). The
-    /// block of each such span is decompressed, but only its first fields are read (`ParentOf`), and no block is
-    /// kept after the call.
+    /// The order is that of `get_trace`: by `started_at`, then `span_id`. For a trace that is too big for `get_trace`:
+    /// the page draws the tree, and `get_span` gets the text of the step that the user opens.
     ///
-    /// Each page visits every span of the trace once in the time column (as every list by cursor does): to read a
-    /// whole trace, use a large `limit` and few pages.
+    /// No stored text is in it: the fields are read from columns. Only the parent id is read from the stored span, for
+    /// the rows of the page that have a parent, and the compressed block of each such span is unpacked for it.
+    ///
+    /// Each page visits every span of the trace once in the time column (as every list by cursor does): to read a whole
+    /// trace, use a large `limit` and few pages.
+    // About 16 column values and 4 short strings per row. The parent id is not a column in this file format. The stored
+    // spans are read in document order (neighbours share a compressed block), only their first fields are read
+    // (`ParentOf`), and no block is kept after the call.
     // ponytail: a row with a parent costs the decompression of the block of its stored span (16 KB; for a 30 MB
     // span: 30 MB) to read one id. A column for `parent_span_id` ends that; it changes the file format
     // (`SCHEMA_VERSION`).
@@ -290,40 +292,51 @@ impl Store {
         Ok(Some(self.fields.from_doc(&d)?))
     }
 
-    /// Every span that matches the filter, oldest first (by `started_at`), as JSON lines: one span per line, in the
-    /// JSON shape of `Span`, which is what `write` takes. So the lines load back into a store with `write`, and the
-    /// loaded store gives the same answers. Scores are not in it: `export_scores`.
+    /// Every span that matches the filter, oldest first (by `started_at`), as JSON Lines: one span per line, in the
+    /// shape that `write` takes.
     ///
-    /// The result is an iterator of chunks of text. Each chunk is a number of whole lines, each ended by `\n`, at
-    /// most a few MB. Write the chunks to a file or a socket one after the other; the export does the work of a
-    /// chunk when it is asked for it.
+    /// So the lines load back into a store with `write`, and the loaded store gives the same answers. Scores are not in
+    /// it: `export_scores`.
     ///
-    /// **One line per span.** A line has no line break but the `\n` at its end: JSON writes the control characters
-    /// in strings as escapes, and U+0085, U+2028 and U+2029 (which some line readers also take as a line end) are
-    /// written as `\u` escapes too. Spans with one start time come in no promised order.
+    /// The result is an iterator of chunks of text. Each chunk is a number of whole lines, each ended by `\n`: at
+    /// most 4 MiB plus one line. Write the chunks to a file or a socket one after the other; the export does the work of a chunk when
+    /// it is asked for it.
     ///
-    /// **One commit.** The export reads the commit that the store shows when `export` is called, from start to
-    /// end. Writes, commits, merges and deletes that come later do not change what it returns.
+    /// **One line per span.** A line has no line break but the `\n` at its end: JSON writes the control characters in
+    /// strings as escapes, and U+0085, U+2028 and U+2029 (which some line readers also take as a line end) are written
+    /// as `\u` escapes too. Spans with one start time come in no promised order.
     ///
-    /// **Memory** does not grow with the store, when its segments follow time (merge.rs). The export holds:
-    /// - Per open segment: 16 bytes for each matching span of the segment (its start and its place, sorted), and
-    ///   one decompressed block of the document store (about 16 KB, or one span when a span is bigger). A segment
-    ///   is opened when the export reaches the earliest start in it, and dropped after its last span. With
-    ///   segments in time order, only the few segments that hold the current time are open. A store whose segments
-    ///   all cover the same time (a bulk load in no time order) has them all open: 16 bytes per matching span.
-    /// - Per chunk: its lines, at most `CHUNK_BYTES` plus one span (most chunks are a quarter to a half of that),
-    ///   and for a moment the same bytes again as the chunk itself. The spans of a chunk are read in the order of
-    ///   the document store, so a block is decompressed once per chunk.
-    /// - One span while it becomes a line: its block, its document and its JSON. With the chunk, that is about 4
-    ///   times the size of the largest span (`magpie-stress bigtrace`, step `span-export`).
+    /// **One commit.** The export reads the commit that the store shows when `export` is called, from start to end.
+    /// Writes, commits, merges and deletes that come later do not change what it returns.
     ///
-    /// Measured (`results/stress-export-small.json`): the export of 809,982 spans, 1.2 GB of lines, from 3
-    /// segments that all cover the same time, took 23 MB at its peak.
+    /// **Memory** does not grow with the store, when its segments follow time. The export holds:
     ///
-    /// **Disk.** The export keeps open the files of the segments it has not finished. A merge (or a delete of old
-    /// data) that replaces such a segment removes the file's name, but its disk space is free only when the export
-    /// has passed that segment, or is dropped. So a long export of a store with many merges can hold up to one
-    /// more copy of the part it has not read yet. Drop the `Export` to give up early.
+    /// - Per open segment: 16 bytes for each matching span of the segment, and one unpacked block of stored spans
+    ///   (`Options::docstore_block_bytes` plus at most one span).
+    /// - Per chunk: its lines, at most 4 MiB plus one span, and for a moment the same bytes again as the chunk itself.
+    /// - One span while it becomes a line: its block, its document and its JSON. With the chunk, that is about 4 times
+    ///   the size of the largest span.
+    /// - In a store with pointers (`Options::pieces`): also up to 64 MiB of pieces, and the blocks and lists that find
+    ///   them.
+    ///
+    /// A segment is opened when the export reaches the earliest start in it, and dropped after its last span. With
+    /// segments in time order, only the few segments that hold the current time are open. A store whose segments all
+    /// cover the same time (a bulk load in no time order) has them all open.
+    ///
+    /// Measured with blocks of 16 KB (`results/stress-export-small.json`): the export of 809,982 spans, 1.2 GB of
+    /// lines, from 3 segments that all cover the same time, took 23 MB at its peak.
+    ///
+    /// **Disk.** The export keeps open the files of the segments it has not finished. When a merge or a delete replaces
+    /// such a segment, its disk space is free only when the export has passed it, or is dropped.
+    ///
+    /// So a long export of a store with many merges can hold up to one more copy of the part it has not read yet. Drop
+    /// the `Export` to give up early.
+    // Per open segment: the start and the place of each matching span, sorted. Per chunk: `CHUNK_BYTES` (most chunks
+    // are a quarter to a half of that); its spans are read in the order of the document store, so a block is
+    // decompressed once per chunk.
+    //
+    // 4 times the largest span: `magpie-stress bigtrace`, step `span-export`. The run of 23 MB is of 2026-11-30, before
+    // the default of a block became 1 MiB (D74). Segments follow time: merge.rs.
     // ponytail: in a store written in no time order, the rows of a chunk are spread over the whole document store,
     // so nearly every span costs the decompression of one block (16 KB). A bigger look-ahead if such exports show.
     pub fn export(&self, q: &ExportQuery) -> Result<Export> {
@@ -333,13 +346,13 @@ impl Store {
         Export::new(&self.searcher(), &*query, self.fields, Kind::Spans, self.owner_counts.clone())
     }
 
-    /// Every score (with a time range on `at`, if given) as JSON lines: one score per line, in the JSON shape of
-    /// `Score`, which is what `write_scores` takes. In no promised order: a score replaces the one with the same
-    /// trace, span, name and source, so the order of the lines does not matter when they are loaded. Scores of
-    /// traces that have no span are in it too.
+    /// Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `write_scores` takes.
     ///
-    /// Chunks, lines, the commit it reads and the disk it holds: as `export`. Memory: one segment of the traces
-    /// index at a time, 16 bytes per score of that segment, and one chunk.
+    /// Scores of traces that have no span are in it too. The lines are in no promised order. That does not matter when
+    /// they are loaded: a score replaces the one with the same target, name, source, author and eval id.
+    ///
+    /// Chunks, lines, the commit it reads and the disk it holds: as `export`. Memory: one segment of the traces index
+    /// at a time, 16 bytes per score of that segment, and one chunk.
     pub fn export_scores(&self, q: &ScoreExportQuery) -> Result<Export> {
         self.still_live()?;
         let mut must = vec![self.of_type(DOC_SCORE)];

@@ -10642,3 +10642,178 @@ So a user who never turns the option on pays nothing for it in a load.
 ## F-WORD-PIECES. Count each word in one union (ANU-72, research, 2026-12-13)
 
 The outer union reads back individual hits of the field unions and sets their bits again. In a format-14 reader experiment, 11 of 108 warm word rows used over 1.20 times the instructions with pieces. The fresh base had 73. All 864 case and mode answers matched. The pieces-off build used fewer instructions on the 20 focused rows, but more on 18 of the full 108. One shared arm64 Mac, four data sets, no deleted documents. No time or acceptance verdict. [Cause, remaining losses and plan](plans/WORD-PIECES.md). [Raw counts and checks](../results/word-pieces/README.md).
+
+---
+
+## F169. A folder that is behind the bucket catches up, and a read-only server can keep a full local copy (ANU-145)
+
+**Status: TESTED on MinIO, 2026-12-13. Not run on Amazon S3. Not timed: the machine was shared.** Files: `results/anu145-local-copy/`. How it works: `docs/S3.md`, "A folder that is behind catches up" and "A read-only server with a full local copy". Decisions: D656 to D669.
+
+**What the first question costs a read-only server** (GET requests and bytes from the bucket; counts, no times). One synthetic store of 60,000 spans (78.2 MB, 77 files), blocks of 256 KB. "From the bucket": a new server with an empty cache folder for each question, after its open. "On the copy": `--copy-dir`, when the copy is whole. The 8 kinds are those of F145; the store is another one, so compare the two columns, not this table with F145.
+
+| question | from the bucket: GETs | bytes | on the copy |
+|---|---|---|---|
+| one whole trace by its id | 13 | 3.7 MB | 0 requests, 0 bytes |
+| count of the spans with a rare word | 18 | 42.5 MB | 0 requests, 0 bytes |
+| the 50 newest spans with a common word | 3 | 7.1 MB | 0 requests, 0 bytes |
+| count of an exact phrase | 42 | 48.8 MB | 0 requests, 0 bytes |
+| the 50 newest traces of one user | 0 | 0 | 0 requests, 0 bytes |
+| tokens per model, last day | 0 | 0 | 0 requests, 0 bytes |
+| traces where a tool failed and a given model ran | 0 | 0 | 0 requests, 0 bytes |
+| count of the tool calls with a common word, last day | 14 | 9.7 MB | 0 requests, 0 bytes |
+
+- The open of the server costs the same in both cases: 78 GETs, 5.8 MB. Three questions need no request after it: the blocks of the open hold what they read.
+- The fill of the copy, with that open: 155 GETs, 83.9 MB. The store has 78.2 MB, so the open is paid on top.
+- Each answer on the copy was equal to the answer from the bucket.
+
+**What a folder that is behind costs.** A folder at manifest 5 went to manifest 9: 51 of 78 files came, with one GET each; a download into an empty folder takes 78 GETs. The store is small (about 80 files, merged often): how much a real store saves depends on how much was merged since. A server whose folder was put back to an older state started with 55 GETs and fetched 53 files; its second start sent 18 GETs and fetched nothing.
+
+**What the tests show** (`crates/server/tests/s3/sync.rs`, `copy.rs`; `crates/core/tests/switch.rs`; the counts are of the last full run, `tests.txt`):
+
+| question | answer |
+|---|---|
+| Is the folder what a fresh download gives? | Yes: the same files with the same bytes, after a catch-up, after each stop, and after the next call on a stopped one. |
+| A stop at each step | 40 stops in three kinds of folder: 40 ended well with the next call. |
+| A stop at a random moment | 100 kills through the fault proxy (errors, cuts and delays on one run in three). 68 of them left a folder in the middle. 0 wrong folders. A reader that was open the whole time showed one whole state after each kill. |
+| An open read-only store under 50 catch-ups | 9,191 answers of one open reader and 776 of new ones, under writes, deletes, purges and merges: each was the answer of one manifest, and none was older than the one before. 38 of the 50 brought a delete file, 9 a merge. |
+| A purged text | In no file of the folder after the catch-up that brought the purge (39 texts). |
+| Questions that move between the bucket and the copy | 1,845 answers, 709 from the bucket and 1,136 from the copy, while the copy was made to fall behind again and again: none went back in time. |
+| Writes that the bucket does not have | Refused in 8 cases, nothing changed; with the word of the caller the folder follows. |
+| A manifest of another format version | Refused in 4 cases, nothing changed. |
+
+**What is found in a folder, and what is not** (39 files, each one damaged in turn):
+
+| damage | found by a normal catch-up | with `check_bytes` |
+|---|---|---|
+| a lost file, a file that was cut, a file whose end was never written | each one | each one |
+| one wrong bit in the middle of a file of the right size | **0 of 6** | 6 of 6 |
+
+A copy that answers finds a wrong byte only when a question cannot read it. The bucket then answers, and every file is checked. A wrong byte that still reads as a value gives a wrong answer, as on every local store.
+
+**What a review by another model found after that** (each fault first seen in a test that fails):
+
+- **A manifest could name a file outside the folder.** The names in a manifest become paths on the disk of the server that downloads it, and nobody checked them. A person who can write into the bucket could put `../x` or `/etc/x` there, and the server wrote that file. It is so in 0.1.0 too, for a writer that starts from the bucket. Now a manifest with a name that no store has is refused as a whole, before the first byte, at the one place where manifests are read (D671). Test: `a_name_never_leaves_the_folder` (7 names, 21 refusals; nothing outside the folder changed).
+- **A copy that followed a busy writer was left for the bucket, again and again.** The server counted since when the copy was not EQUAL to the newest state. A writer that uploads all the time is always one step ahead, so a healthy copy was "behind for 5 minutes" after 5 minutes. Now it counts how old the state of the copy is (D666). Test: `a_copy_that_is_one_step_behind_keeps_the_questions`: 5 of 5 runs pass, 0 of 3 with the old code.
+- One slow answer made the next waits long: F170.
+
+Two more came from a test that failed in 1 run of 40: between two downloads the status named the state of the copy as its target, although a newer one was known (`targetManifest`), and a reader whose copy was stopped (`Reader::stop_copy`, a Rust program only) held the state of its bucket side for a moment longer than needed.
+
+**Planted bugs.** 27 in the source, one at a time, each with the one test that must see it (`planted.jsonl`, made by `plant.py`), and 6 in the server processes (`planted-servers.jsonl`, with a control run that passes; the last one is of the review, a manifest with any name): all 33 were caught. Two needed a second try:
+
+- "A reader does not read the token again after it opened its files" was seen in one run and not in the next: the test met that moment by chance. A test of its own makes the moment now (`a_switch_in_the_middle_of_an_open_is_seen`): caught in 7 runs of 7.
+- "A file of the new state replaces one of the old state before the switch" first failed only because a rename had no file. It was planted in another way.
+
+**Bugs of our own that the tests found on the way:**
+
+- Tantivy keeps the memory map of a file by its NAME for as long as a reader holds it. A delete file that was replaced by one with the same name and other bytes was read with its old bytes by an open reader. A catch-up now makes the store forget its maps (`IndexDir::forget`).
+- A writer that is killed while it writes one of its two lists leaves a small temporary file. A catch-up kept it for ever. It deletes it now. (Found because a test copied a folder in that moment, in one run of three. The test makes such files itself now.)
+- A folder whose files cannot be read was taken for "holds no writes of its own". Now it is refused. (Found by reading the code again; the line has no test of its own.)
+
+**Limits.** MinIO on localhost and small stores (up to 78.2 MB), one machine (macOS), so no real network and no large merge. The kills stop a process, they are not power cuts; the order of the flushes was read in the code, not tested with a drive that loses its cache. How long a copy of a large store takes, and how much its download slows the questions at that time: not measured.
+
+---
+
+## F170. A service that needs 3 s for each answer is asked once for each small request (ANU-145)
+
+**Status: TESTED with a service made for the test and with the fault proxy, 2026-12-13.** Since F164 a small request waits 2 s for its answer, then it is sent again. A service that needs 3 s for EVERY answer got each request twice, and each took 5 s. Now the first wait is twice the second slowest of the last eight answers, at least 2 s and at most 30 s (D670).
+
+| a service that needs 3 s for each answer | before | now |
+|---|---|---|
+| the first two requests | 2 tries, 5 s each | 2 tries, 5 s each |
+| each request after them | 2 tries, 5 s | 1 try, 3 s |
+| after seven quick answers | | the first wait is 2 s again |
+| one slow answer (7 s) between quick ones, then an answer that never comes | 2 s lost | 2 s lost |
+
+The seconds are waits on a clock that the test moves, so they are exact (`a_slow_service_is_asked_once_for_each_request` in `crates/s3/src/wire.rs`; it failed on the code before). The first version took the SLOWEST answer. The review found the fault: after one answer of 10 s, each of the next eight lost answers would cost 20 s, and the lease of a writer waits for such an answer. One slow answer changes nothing now (`one_slow_answer_does_not_change_the_first_wait`). With the proxy and real servers: a refresh of a reader gives up no request (`a_slow_service_still_works`).
+
+**Limits.** The rule looks at the last eight answers of one client. A service that is slow only now and then (one answer in ten) still gets a second request for that one, which is what the rule of F164 is for.
+
+---
+
+## F171. The check of 0.2.0: eight faults that a user can meet, two of them lose data; fixed, each with a test that failed before
+
+**Status: FIXED. No time was taken.** Date: 2026-12-13. Found by another model on the release candidate; the cases were scripts of a customer against the real program. Decisions: D672 to D675. "In 0.1.0" was looked at with the published program of 0.1.0 (macOS arm64, its SHA-256 compared with `SHA256SUMS`).
+
+| what a user saw | in 0.1.0 | the test |
+|---|---|---|
+| A tool call with `{"id": "orchard", "value": "Mumbai"}` was stored as `Mumbai`. The `id` was gone from the span, from the search and from the diff | **yes** (seen) | `genai.rs` `a_tool_keeps_every_key_of_its_arguments_and_its_result` and 8 more; `tests/diff.rs` `a_tool_that_got_another_customer_is_a_difference_and_is_found` |
+| `--retention 1h` on a port in use: the server dropped the old spans, then said "cannot listen" and ended | **yes** (seen: 2 spans before, 1 after) | `tests/retention.rs` `a_refused_start_drops_nothing` |
+| `demo --dir STORE --retention 1h` refused a store with real data, after it dropped the old part of it | no: `demo` is new | `tests/demo.rs` `a_refused_demo_drops_nothing_and_writes_nothing` |
+| `{"userId": "ana", "filter": {"userId": null}}` gave the sessions of all users | no: the short forms are new | `tests/natural.rs` `a_null_never_widens_a_query`, `a_null_is_a_missing_field_on_every_route` |
+| `POST /v1/traces/stats` took a wrong query on an empty store (200 with zeros; 400 with data) | **yes** (seen with a text that has no word) | `tests/natural.rs` `a_wrong_query_is_the_same_error_on_an_empty_store` |
+| The spans of a trace had no `costUsd`, which the README promises | no: the names are new | `tests/natural.rs` `answers_have_iso_times_and_dollars_next_to_the_raw_numbers` |
+| The error for a wrong time had no example | no: such times are new | `tests/natural.rs` `a_wrong_time_ends_with_an_example_that_works` |
+| `GET /v1/traces` sent people to `http://127.0.0.1:4318`, also when the server has another port | no: no text at all | `tests/natural.rs` `get_v1_traces_says_what_to_send` |
+
+**Found next to them, and fixed.** An import of a LangSmith tool run lost keys by the same rule (seen in 0.1.0 too). A JSON answer of a model, and data in a step of a chain, did too. `{"query": null}` on `/v1/traces/stats` was a `400`. The light list `GET /v1/traces/:id/spans` had no dollars by these names. Two flags with the same port gave an error that did not name them.
+
+**What the review of these fixes found** (another model, on commit 832079d2). Four points, each seen in a test that failed on that commit, then fixed:
+
+| what a user saw after the first fix | in 0.1.0 | the test |
+|---|---|---|
+| A model answered with the JSON text `{"type": "tool_call", "name": "edit", "id": "orchard", ..}`. The `id` was not in the span: a search did not find it, and two runs with two ids had no difference | no (seen with a copy of its text rule) | `genai.rs` `a_text_answer_that_looks_like_a_tool_call_is_data`; `tests/diff.rs` `an_answer_that_looks_like_a_tool_call_is_found_and_is_a_difference` |
+| The tool arguments `{"query": {"type": "text", "text": "orchard"}}` and `{"query": "orchard"}` had the same text | no (seen with a copy of its text rule) | `genai.rs` `a_text_part_in_the_arguments_of_a_tool_is_an_argument` (eight ways in: the GenAI names, OpenInference, Langfuse, Anthropic, Gemini, the LangSmith import) |
+| An answer of Anthropic over OpenInference had its unset fields in the text (`cache_creation: null`), so a search for `cache`, `inference` or `null` found every call | no | `genai.rs` `unset_fields_around_an_answer_are_not_in_its_text` |
+| Linux: `demo --http-addr 0.0.0.0:46100 --grpc-addr 127.0.0.1:46100` wrote its 103 samples, then said "cannot listen" | no: `demo` is new | `tests/demo.rs` `a_demo_whose_ports_cannot_both_listen_writes_nothing` |
+
+The cause of the first two was one: the rule still looked at a value INSIDE data and asked "does it look like a message?". Now what is around a value says it: the attribute, or a message that is known as a whole at the top. What is in a text, in an argument or in a result is data, whatever it looks like.
+
+**What the second review found** (the same other model, on commit 136f8ea0, with real SDKs beside the program of 0.1.0). It closed the four points above and found four that the new rule itself brought. Each was seen in a test that failed on that commit, then fixed:
+
+| what a user saw after the second fix | in 0.1.0 | the test |
+|---|---|---|
+| LangChain, a plain chat with no tool: a search for `tool` found every span, from `tool_calls: []`. The answer `In Mumbai.` was one line between lines of `kwargs`, `lc` and `constructor` | no | `genai.rs` `langchain_runs_are_messages`, `a_langchain_envelope_loses_nothing`; `tests/import.rs` `a_chat_of_langchain_is_not_found_by_its_envelope` |
+| OpenLLMetry: the result of a tool (`gen_ai.prompt.2.role` is `tool`) that looks like a tool call lost its `id` | no | `genai.rs` `a_numbered_content_is_parts_only_when_the_sdk_wrote_them` |
+| AI SDK: a tool that threw `not found` and one that gave `{"error": "not found"}` had the same text in the next model call, so a diff said `same` | no | `genai.rs` `an_error_of_the_ai_sdk_is_not_a_key_of_data` |
+| A long plain text was copied line by line, which took more CPU time than in 0.1.0 (the review measured it; no time here) | no | `genai.rs` `a_text_of_many_lines_goes_through_as_it_is` |
+
+The runs of LangChain are real: langchain-core 1.9.1, langsmith 0.16.8 and langgraph 1.3.3 of Python, and @langchain/core 1.5.4 and @langchain/langgraph 1.8.0 of JavaScript, with fake models and no key, caught by a small server on this machine: a plain and a streamed chat, a tool call and its result, a chain (a prompt with a history, a model, a parser), a completion model, and a graph with `messages` (`tests/samples/otlp-langchain.json` from LangSmith's exporter for OpenTelemetry, `tests/samples/langsmith-langchain.jsonl` as LangSmith's API gets them). The metadata is taken out, and the end times of JavaScript are written as ISO times. The same runs through the exporters of OpenInference and OpenLLMetry were looked at one time by hand; they are not in the repo. The words of 0.1.0 that these texts do not have are a list in the test `langchain_runs_keep_their_words`: the names of the envelope (`lc`, `constructor`, the class of a message, `LLMResult`, ..), and the type and the random id of a tool call.
+
+Looked at next to it: a plain chat with no tool in the shapes of the common SDKs (`a_plain_chat_has_no_word_of_its_envelope`). One had a new word: `ai.prompt` of the AI SDK, `{"prompt": "Where?"}`, had `prompt`. Fixed too. (`what_an_sdk_puts_around_a_call_is_named`: the text of such a call, and the names in `magpie.left_out`.)
+
+18 faults were planted in the changed rules, one at a time. Four were not caught at first (a name that is not in `magpie.left_out`, two ways; the text answer of a chain read as a message; the key `prompt`): the test of the line above was written for them. Now each of the 18 makes a test fail.
+
+**How the rule of the text was tested** (`crates/server/src/genai/text/tests.rs`; the counts are printed by `cargo test --release -p magpie-server --lib genai:: -- --nocapture`):
+
+- **Two different values have two different texts** (`different_data_has_a_different_text`). 337,414 different values: every list of up to two and every object of up to two keys over 31 texts and 19 keys that were chosen to break the lines (`a: b`, `- a`, a line break, a quote, ..), and made values that look like messages, parts, tool calls, MCP results and whole answers, up to five levels and more, also as JSON in a text. No two had the same text. One longer run by hand, with another seed and up to seven levels, had 1,102,161 different values: none either. One value in five also went in as an answer (three ways), as the arguments of a call (five ways: OpenAI, Anthropic, the GenAI conventions, Gemini, Bedrock) and as a result in a message: the text was the same there. The first version of the new rule failed this test: an MCP result in JSON text in an MCP result had the text of another one.
+- **What differs in a message is in the text, or `magpie.left_out` has its name** (`what_a_message_does_not_say_has_its_name_in_left_out`): 16 messages and answers in the shapes of the SDKs, 1,033 changes, one at a time (each value changed, each key taken out, each key renamed).
+- **No new word** (`the_messages_of_the_sdks_have_no_new_word`): the same 16 shapes, with their unset fields, the 60 captured spans of four frameworks and the OpenTelemetry example, and the captured spans of LangChain, beside a copy of the text rule of 0.1.0. The words that are new are a list in the test, and the test fails for one more: `reasoning` (a part that is not the answer says so), `finish_reason: length` (an end that is not the usual one), `error` (the AI SDK: the tool failed), `human`, `ai` and `system` (the role in LangChain's `type`), the key that a chain gives its history, and `json` (a key in the result of a Bedrock tool).
+- Every word of 4,000 more made values is in the text as it is and in its order, so a search finds it. Deep and dense JSON: the text is at most 4 times the JSON and 1 KB more. JSON inside JSON, 16 times, on a thread with 2 MiB of stack.
+- 13 faults were planted, one at a time (the first three faults of the review again, a key that is not quoted, lines that are not indented, a name that is not in `magpie.left_out`, ..): each made a test fail, 12 of them one of the three above.
+
+**The keys that are now in a text and were not in 0.1.0**, all of data (the arguments and the result of a tool, a JSON answer, other JSON): `id`, `type`, `index`, `finish_reason`, `block_type`, `providerOptions`, `providerMetadata` beside another key; the names `content`, `parts`, `text`, `response`, `result`, `arguments`, `value`, `message`, `messages`, `prompt`, `output`, `input`; and the name of a nested object or list, and of an empty or null value. So a search for `content` finds a tool whose arguments have that key.
+
+**Which different values have the same text.** Of data, two kinds: a text and the plain value that is written the same (`"1"` and `1`, `"null"` and `null`), and a text that is JSON and that JSON. Not data, so also the same: a whole result or answer that is plain text is written as it is, so the text `id: orchard` reads as `{"id": "orchard"}` does. (With the white space at its end, which 0.1.0 cut.) A result of an MCP server that is one text reads as that text, and the span names `type` in `magpie.left_out`. And in a message `null`, a missing key, `{}` and `[]` are the same, and so are a content `"hi"` and its one text part.
+
+**The last look (2026-12-13).** A fourth review ran the SDKs with fake models on the built server (255 spans, 72 of them imported): the four points above are closed. It found two more cases of LangChain, both fixed, each with a test that failed first. The texts of one answer are one text now, as LangChain says it: of `[{"type": "text", "text": "In Mum"}, {"type": "text", "text": "bai."}]` the text was two lines, and a search for `Mumbai` missed it. And a step that gave `[]`, one that gave `{}` and one that gave nothing had the same empty output; now the first two are `output: []` and `output: {}`.
+
+**What stays.** Spans that 0.1.0 or an earlier build stored do not get the lost keys back: the key was not kept. Such a span has `magpie.mapping` 3 or lower; send it again to repair it. JSON text in an attribute that can hold messages or data (`input.value`, `langfuse.observation.output`, ..) is read as messages when all of it is: there the server cannot know that it is the text of an answer, and the random `id` of such a message is only named in `magpie.left_out`. An answer in the shape of another API than OpenAI's two, Anthropic's, Gemini's and LangChain's is data: every key is in its text, so a search for `usage` finds it. (Bedrock's `{"output": {"message": ..}}` is one.) The span of a tool of LangChain has the message that LangChain makes of the result, as data with every key. A diff between a run that 0.1.0 stored and one that this version stored can be wrong: two YAML texts that differ only in the indent of their lines can have the same text there. Compare runs that the same version stored. A number in JSON with more than 64 bits loses digits (`12345678901234567890123` is `1.2345678901234568e+22`), as in every place that reads JSON here: send such an id as a text. The chat view of the web viewer shows the nested arguments of a tool call inside a message as plain text, not in the code style; the tool span itself has the code style. The start was tested on macOS and on Linux (Debian 13 in a container, arm64: the suites `demo`, `retention`, `hardening` and `diff`). On Linux a client of a port that is taken but not open is refused, on macOS it waits. Windows: not run.
+
+## F172. 0.2.0 against the published 0.1.0: loads 3.2 to 4.9 times as fast; 33 of 52 questions faster, 13 the same, 6 slower by at most 0.53 ms; right after a load short questions are slower
+
+**Status: MEASURED, timed, every answer checked, 2026-12-14, 04:11 to 04:54 IST, on the laptop (Apple M5, 10 cores, 24 GB, AC power).** The question (ANU-139, `docs/RELEASE-BAR.md` part C): what does a user of 0.1.0 see when they move to 0.2.0? Base: the tag `v0.1.0` (057a1bcc). New: the code of 0.2.0 (b1776707 with the version number). `pieces` off, the default. Files: `results/ab-release-2026-12-14/`.
+
+**How.** As F153: one checkout and one target folder per side, both built before, the same data files, 6 rounds, the side that goes first changes in each round, each step waits for no build and a 1-minute load under 3. A cell is the median over the rounds of the median of 7 warm runs. Two runs of this kind. In the first the questions come right after the load. In the second the new side first waits until its files are joined (`magpie-bench merge`, `run-sh.patch`), as a server does by itself in the background.
+
+| Data set | Load, 0.1.0 to 0.2.0 | | Files joined after | Disk, 0.1.0 to 0.2.0, joined |
+|---|---|---|---|---|
+| `small` | 15.9 to 4.27 s | 3.7 times as fast | 4.1 s | 451.8 to 453.8 MB, +0.5% |
+| `heavy` | 50.2 to 10.17 s | 4.9 times | 10.2 s | 1,623.8 to 1,623.9 MB, 0.0% |
+| `real-wildchat` | 13.6 to 4.31 s | 3.2 times | 4.1 s | 523.5 to 517.0 MB, -1.2% |
+
+| 52 questions on the three data sets | more than 5% faster | within 5% | more than 5% slower |
+|---|---|---|---|
+| files joined | **33** | 13 | **6** |
+| right after the load | 32 | 7 | 13 |
+
+72 loads and 72 runs of the questions, 0 wrong answers.
+
+**The 6 that are slower when the files are joined** (ms, 0.1.0 and 0.2.0): `small` Q1 0.0059, 0.0071 (+21%), Q3 0.042, 0.049 (+17%), Q19 0.36, 0.43 (+21%), Q22 6.21, 6.73 (+8%); `heavy` Q22 2.87, 3.10 (+8%); `real-wildchat` Q2 0.50, 0.59 (+18%). So the rule of F107 (each question at most 1.05 times the base) does **not** pass in these 6 cells. The most that a user waits longer is 0.53 ms. The cause was not looked for: a load that works in groups ends with other segments than before, and Q22 and Q2 read their texts from other blocks. Not proved.
+
+**Right after a load, before the files are joined,** short questions are slower, as F155 found: `heavy` Q3 0.030 to 0.154 ms (5.1 times), Q1 2.8 times on `heavy` and 3.0 on `small`; and Q12, a search for a part of a word, 42 to 158 ms on `small` (3.8 times). It ends when the files are joined, 4 to 10 s after these loads. Then Q12 takes 15.5 ms, 2.7 times as fast as 0.1.0.
+
+**The numbers of the README.** Its tables stay the ones of F105: 0.1.0 code, one AWS machine, 2026-12-05. This run says what 0.2.0 changes: where 0.1.0 wins, no place is in danger by these ratios. Q8, the smallest win (2% on `heavy`), is 18% faster on `heavy`, 16% on `real-wildchat` and 4% slower on `small`, where the win is by 13%.
+
+**Not measured: the whole race with the code of 0.2.0.** A run on AWS (m7gd.4xlarge, 4 h 20 min, 3f06bc5c, Magpie and SpurDB) was done on the same night. Every step passed its own check, then the last check of the runner refused the results and the machine and its bucket were deleted with them. The check looked for words of real data sets. Its four words are the ones that our own generator plants (`bench/gen.mjs`), and the note of Q22 names one of them in every run, so it could not pass. The dry run left that check out. Fixed, with tests: the check knows the planted words, the dry run makes it too, and a run that fails keeps a copy of its results (`bench/ec2/release_worker.py`, `release.py`). No number of that run is known.
+
+**Limits.** One laptop, one night, warm runs, one question at a time. `pieces` on, S3 and the live load were not part of it.

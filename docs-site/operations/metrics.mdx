@@ -4,8 +4,6 @@ sidebarTitle: "Metrics"
 description: "Scrape magpie-server with Prometheus and see it in Grafana: is it up, writes in and refused, query times, the store and its disk, tenant stores and threads."
 ---
 
-From the next release.
-
 ```sh
 magpie-server --dir traces --metrics-addr 127.0.0.1:9464
 ```
@@ -14,7 +12,7 @@ magpie-server --dir traces --metrics-addr 127.0.0.1:9464
 
 ```text
 magpie_health{state="ok"} 1
-magpie_store_spans 3
+magpie_store_spans 0
 ```
 
 These numbers are about the server. To graph the agent runs themselves (cost, tokens, errors, traces), use the [Grafana data source](/guides/grafana).
@@ -27,7 +25,9 @@ These numbers are about the server. To graph the agent runs themselves (cost, to
 | `--auth keys`, one store | a key with the `read` right: `401` without, `403` for a key that may only write | no key |
 | `--tenants-dir` | never: `403 METRICS_PORT` | no key |
 
-With tenants the numbers are the totals of every tenant, and a key is of one tenant: so only `--metrics-addr` serves them. The text never holds a tenant id, a key, a trace id, a path of a request or a value of a span. A label is a route pattern (`/v1/traces/{id}`), a status code, a gRPC service or a fixed word.
+With tenants the numbers are the totals of every tenant, and a key is of one tenant: so only `--metrics-addr` serves them.
+
+The text never holds a tenant id, a key, a trace id, a path of a request or a value of a span. A label is a route pattern (`/v1/traces/{id}`), a status code, a gRPC service or a fixed word.
 
 `--metrics-addr` is plain HTTP, also when the server has TLS. On a loopback address, or with `--allowed-host`, it has the [host check](/reference/server#host-names) of the HTTP port.
 
@@ -69,6 +69,10 @@ Import `deploy/grafana/magpie-server.json` of the repo in Grafana (Dashboards, N
 | `magpie_volume_free_bytes`, `magpie_volume_size_bytes` | gauge | The volume of the data folder. |
 | `magpie_tenant_stores_open`, `magpie_tenant_stores_open_limit` | gauge | Tenants: stores open now, and `--max-open-tenants`. |
 | `magpie_tenant_settings_retention_overrides`, `magpie_tenant_settings_last_reload_ok` | gauge | With `--tenant-settings`: tenants with a [retention of their own](/operations/data-lifecycle#a-retention-per-tenant), and 1 when the last read of the file was good (0: the file is wrong, the settings from before stay in use). |
+| `magpie_s3_copy_answers` | gauge | With [`--copy-dir`](/reference/server-s3#a-full-local-copy): 1 when questions run on the full copy, 0 when they run on the bucket. |
+| `magpie_s3_copy_bytes`, `magpie_s3_copy_target_bytes` | gauge | `--copy-dir`: bytes of the copy that are on the disk, and of all its files. |
+| `magpie_s3_copy_manifest`, `magpie_s3_copy_age_seconds` | gauge | `--copy-dir`: the manifest that the copy holds, and how long ago that was seen to be the newest state. |
+| `magpie_s3_copy_fetched_bytes_total`, `magpie_s3_copy_errors_total` | counter | `--copy-dir`: bytes downloaded, and tries that failed, since the start. |
 | `magpie_threads`, `magpie_threads_per_store` | gauge | Threads of the process, and of one open tenant store (8; the search pool of the process counts once, not in it). |
 | `magpie_thread_limit`, `magpie_thread_limit_used`, `magpie_thread_limit_reserve` | gauge | The thread limit with the least room, what counts against it, and the reserve. |
 | `magpie_ingest_writes_running`, `magpie_ingest_writes_waiting` | gauge | Writes that run (at most 16) and that wait (at most 64; then `429`). |
@@ -86,7 +90,7 @@ What a refused write means: [Errors](/operations/errors-memory#what-an-error-mea
 - There is no counter of accepted spans. The spans per second of the dashboard are the change of `magpie_store_spans`, so they show for one store only, and a delete lowers them.
 - With tenants there are no store numbers and no label per tenant.
 - A scrape waits at most 5 s for the stores. After that its answer has no store numbers.
-- S3 (the state of the uploader or the reader) is not in the metrics: read `GET /v1/storage`.
+- Of S3, only the full copy of a read-only server is in the metrics. The state of the uploader and of the block cache: `GET /v1/storage`.
 </Accordion>
 </AccordionGroup>
 

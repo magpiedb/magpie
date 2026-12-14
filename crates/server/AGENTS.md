@@ -1,9 +1,9 @@
 # crates/server: `magpie-server`
 
-Read the root `AGENTS.md` first. The API, MCP and the GenAI mapping: `crates/server/README.md`. Commands: `docs/agents/commands.md` in the repo root.
+Read the root `AGENTS.md` first. The API, MCP and the GenAI mapping: `crates/server/docs/reference.md`. Commands: `docs/agents/commands.md` in the repo root.
 
 ```
-crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
+crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md: the short page for users. docs/reference.md: the API, the flags and the GenAI mapping in full
 ```
 
 ## Tenants, auth, TLS
@@ -51,6 +51,8 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 ## Routes and answers
 
+- A start deletes only when nothing can refuse it (D672).
+- `genai/text.rs` (D675): what is around a value makes it a message, never its look inside data.
 - A local read-only store answers writes with 503 (`store_that_cannot_write_gets_503`). Do not change how `Error::ReadOnly` maps. A read-only server on a bucket answers 405.
 
 ## Import

@@ -1,4 +1,4 @@
-# magpie-server in a container (crates/server/README.md, "Docker").
+# magpie-server in a container (crates/server/docs/reference.md, "Docker").
 #   docker build -t magpie-server .        builds the server from the sources of this repo
 #   docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data magpie-server
 # Flags after the image name are added to the server's. A sub-command runs alone: docker run --rm magpie-server keygen

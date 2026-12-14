@@ -3,7 +3,7 @@ title: "Why?"
 description: "Compare two groups of runs: the words, tool results and steps that the failed runs have and the good runs do not."
 ---
 
-From the next release. `POST /v1/traces/why` compares two groups of runs (traces). Give the runs to explain as `a`. With no `b`, Magpie takes the other runs of the same time range that did not fail:
+`POST /v1/traces/why` compares two groups of runs (traces). Give the runs to explain as `a`. With no `b`, Magpie takes the other runs of the same time range that did not fail:
 
 ```sh
 curl localhost:4318/v1/traces/why -d '{"a": {"hasError": true, "from": "24h"}}'
@@ -54,6 +54,7 @@ Failed runs give two lists. `errors` says how they fail: the words of the error 
 | `compared` | `beforeFailure` (the two lists above) or `whole` (whole runs). |
 | `a`, `b` | Each group: `name` (as the sentences call it), `what`, `runs`, `read`, `failed`, and `steps` of the middle run. |
 | `sample` | On how many runs the answer stands. |
+| `lookedAt` | What was compared. |
 | `work` | Runs, bytes and things that were looked at, and the time. |
 
 Each fact has these fields:
@@ -132,6 +133,8 @@ println!("{}", w.summary);
 | `maxRuns` | 2,000 | 10 to 10,000 | Runs read of each group. |
 | `timeLimitMs` | 10,000 | 100 to 60,000 | The time for one question, from the moment it starts. |
 
+With no `b`, the failed runs stay out of the comparison only when at least 80% of the runs of `a` failed. Else `b` is every other run, failed ones too.
+
 Of a bigger group, Magpie reads a fixed random sample, and `sample` says so. It then counts the shown facts again on all runs, where the index can do that.
 
 The time goes with the text of the runs. On a MacBook (Apple M5), 1,500 agent runs with 253 MB of text took 0.9 s, and 2,000 very long runs with 369 MB took 1.9 s.
@@ -148,7 +151,9 @@ On the server, one question takes at most a quarter of the memory of the machine
     - It sees only what the store holds. A run with more than 5,000 steps is not read, and the answer says so.
   </Accordion>
   <Accordion title="Why is my fact not there?">
-    A fact must also hold among runs of about the same length, of one user, of one day and of one name. A word that only long runs have is not a fact when the failed runs are just longer. `notes` says how many differences fell away for that reason. It also says how many only go with a fact that is shown: an error word that is always in the runs of one failed step.
+    A fact must also hold among runs of about the same length, of one user, of one day and of one name. A word that only long runs have is not a fact when the failed runs are just longer.
+
+    `notes` says how many differences fell away for that reason. It also says how many only go with a fact that is shown: an error word that is always in the runs of one failed step.
 
     `notLookedAt` names what the answer is not sure of, as a common word that the new prompt also has.
   </Accordion>

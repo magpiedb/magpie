@@ -3,7 +3,7 @@
 //! of these together. Each fact has its counts and two example runs. When nothing separates the groups, the answer
 //! says so. No model is called, and the answer never says what led to what: it shows what goes together.
 //!
-//! The rules (the docs page `docs-site/queries/why.mdx` and `crates/server/README.md` say the same):
+//! The rules (the docs page `docs-site/queries/why.mdx` and `crates/server/docs/reference.md` say the same):
 //! - A run counts once for a fact, however often it has the thing. A text matches as in the search: the words of the
 //!   index, a phrase in one text of one step. A run that is in both groups counts in A only.
 //! - B left out: every other run of the time range of the question (the one that A asks for, not the time from its
@@ -119,6 +119,7 @@ pub fn with_limits<T>(l: WhyLimits, f: impl FnOnce() -> T) -> T {
 }
 
 /// The arguments of `Store::why_traces`: the JSON shape of the call.
+///
 /// `{"a": {"filter": {"hasError": true, "from": 1733990400000}}}`: what do the failed runs since then have, that the
 /// others do not?
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -4,6 +4,9 @@
 //!   `Prepared::attach`). It starts from the bucket when its folder is empty, holds the store with a lease, stops
 //!   when another writer takes the store ("fenced"), and deletes old objects.
 //! - `reader`: a read-only store that reads the bucket by range through a block cache on local disk (`Reader`).
+//! - `sync`: makes a folder that holds an older state of the store equal to a manifest, and downloads only what is
+//!   missing (`sync()`). The start of a writer uses it, and `copy`.
+//! - `copy`: a reader that fills a full copy of the store on local disk and then answers from it (`Reader::keep_copy`).
 //!
 //! Layout under `s3://<bucket>/<prefix>/`:
 //!
@@ -22,8 +25,10 @@
 //! this crate holds a request URL, an answer body or a credential id. Every request is counted where it leaves
 //! the process (`wire`).
 
+mod copy;
 mod reader;
 pub mod redact;
+pub mod sync;
 pub mod wire;
 mod writer;
 
@@ -40,8 +45,10 @@ use object_store::path::Path as Key;
 use object_store::{ObjectStore, ObjectStoreExt, PutMode, PutOptions};
 use serde::{Deserialize, Serialize};
 
+pub use copy::{CopyOptions, CopyStatus};
 pub use reader::{Reader, ReaderOptions, CACHE_NOTE};
 pub use redact::S3Failure;
+pub use sync::{sync, LocalWrites, Progress, SyncError, SyncOptions, Synced};
 pub use wire::Wire;
 pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NeedsUpgrade, NotInBucket, Prepared, Status, Uploader, WriterOptions};
 
@@ -79,7 +86,24 @@ pub mod testing {
     #[allow(clippy::type_complexity)]
     pub static BEFORE_CLAIM: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
 
+    /// While this is above 0, each step of a download counts it down, and at 0 the process ends at once: the kill
+    /// points of the tests, in a child process.
+    pub static STOP_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+    /// The exit code of such an end.
+    pub const STOPPED: i32 = 86;
+    /// Each step is a line on stdout: for the parent of such a child.
+    pub static SAY_STEPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     pub(crate) fn step(s: &'static str) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if SAY_STEPS.load(Relaxed) {
+            println!("{s}");
+        }
+        if STOP_AT.load(Relaxed) > 0 && STOP_AT.fetch_sub(1, Relaxed) == 1 {
+            // No destructor runs: what a program leaves that was stopped by the system.
+            std::process::exit(STOPPED);
+        }
         if let Some(v) = STEPS.lock().unwrap().as_mut() {
             v.push(s);
         }
@@ -88,6 +112,11 @@ pub mod testing {
     /// Every request that any `Bucket` of this process sent so far (`wire::Wire::json`).
     pub fn requests_of_this_process() -> serde_json::Value {
         crate::wire::process().json()
+    }
+
+    /// An object that somebody else deletes (a lifecycle rule, a person).
+    pub fn delete(b: &crate::Bucket, under_prefix: &str) -> crate::Res<()> {
+        b.delete(&[under_prefix.to_string()])
     }
 
     /// Deletes every object under the prefix of `b`: the cleanup of a test run on a bucket that was there
@@ -149,6 +178,11 @@ pub struct Manifest {
     /// before this field (the time is not known).
     #[serde(default)]
     pub gc_grace_ms: u64,
+    /// The name of the store: a random id of its first manifest, the same in every later one. A number alone does not
+    /// say that a folder and a bucket hold the same store (a prefix that was emptied and filled again starts at 1). A
+    /// build before this field drops it, and the next writer of a build with it gives a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_id: Option<String>,
 }
 
 impl Manifest {
@@ -194,6 +228,7 @@ impl Manifest {
             && self.writer_id == other.writer_id
             && self.lease_ms == other.lease_ms
             && self.gc_grace_ms == other.gc_grace_ms
+            && self.store_id == other.store_id
             && self.wal_seq == other.wal_seq
             && self.spans_meta == other.spans_meta
             && self.traces_meta == other.traces_meta
@@ -204,6 +239,18 @@ impl Manifest {
     pub fn bytes(&self) -> u64 {
         self.files.values().map(|f| f.size).sum::<u64>() + (self.spans_meta.len() + self.traces_meta.len()) as u64
     }
+}
+
+/// Is this the name of a segment file of a store, as a manifest has it: 32 hex digits, a dot and an ending, for the traces
+/// index with `traces/` before it? No other name can be in a manifest of Magpie. A name is a path in the folder of a
+/// download, so `../x` or `/etc/x` would write outside it for everybody who can write into the bucket.
+pub(crate) fn file_of_a_store(name: &str) -> bool {
+    let name = name.strip_prefix("traces/").unwrap_or(name).as_bytes();
+    let whole = name.len() > 33
+        && name[32] == b'.'
+        && name[..32].iter().all(u8::is_ascii_hexdigit)
+        && name[33..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'.');
+    whole || plant("manifest-any-name")
 }
 
 /// An object in a listing: its key under the prefix, when the bucket got it (ms, the bucket's clock), its size.
@@ -461,6 +508,10 @@ impl Bucket {
         if m.format != MANIFEST_FORMAT {
             return Err(format!("{}: manifest {n} has format {:?}, this build reads {MANIFEST_FORMAT:?}", self.url, m.format).into());
         }
+        // The one door for names: each of them becomes a path in a folder of this machine (a download, a copy).
+        if let Some(name) = m.files.keys().find(|name| !file_of_a_store(name)) {
+            return Err(format!("{}: manifest {n} names a file {name:?} that no store has: this manifest is not from Magpie, or it was changed. Nothing was downloaded", self.url).into());
+        }
         Ok(m)
     }
 
@@ -567,6 +618,11 @@ pub(crate) struct Moment(AtomicI64);
 impl Moment {
     pub(crate) fn set_now(&self) {
         self.0.store(now_ms(), Relaxed);
+    }
+
+    /// It was so long ago. A later time that is known already stays.
+    pub(crate) fn set_ago(&self, ago: Duration) {
+        self.0.fetch_max(now_ms() - ago.as_millis() as i64, Relaxed);
     }
 
     /// How long ago it was (ms). None: not set.
@@ -697,6 +753,7 @@ mod tests {
             traces_meta: "{\"t\":1}".into(),
             files: [("a.idx".to_string(), file("seg/w/a.idx"))].into(),
             gc_grace_ms: 1_800_000,
+            store_id: Some("s".into()),
         };
         // Sent again a second later (also under another number: the caller asks for one number).
         assert!(a.same_publication(&Manifest { made_at_ms: 2000, ..a.clone() }));
@@ -713,6 +770,7 @@ mod tests {
             Manifest { files: BTreeMap::new(), ..a.clone() },
             Manifest { lease_ms: 1, ..a.clone() },
             Manifest { gc_grace_ms: 1, ..a.clone() },
+            Manifest { store_id: None, ..a.clone() },
             Manifest { format: "magpie-s3-2".into(), ..a.clone() },
         ] {
             assert!(!a.same_publication(&other), "{other:?}");

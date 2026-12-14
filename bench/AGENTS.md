@@ -15,7 +15,7 @@ bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, th
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/launch-proof/ the launch proof: docs/launch-proof.md; its lessons: docs/agents/lessons.md
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
-bench/spurdb/       SpurDB next to Magpie on EC2, the same request bytes to both (ANU-137): README.md there
+bench/spurdb/       Same bytes to both (ANU-137). Check bench.py JSON even on exit 0. See README.md.
 bench/report.mjs    results/*.json -> results/TABLES-old-laptop.md (TABLES.md: AWS race)
 bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches read back, exit 1
 bench/fair-disk.mjs the disk contract: three sizes (W files, A allocated, L published) per store, one implementation (CLI for Rust/Python)

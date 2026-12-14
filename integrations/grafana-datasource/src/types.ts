@@ -34,7 +34,7 @@ export interface MagpieQuery extends DataQuery {
   /** Code mode: the JSON body of the route, as the Magpie API takes it. The time range is added on each run. */
   rawBody?: string;
 
-  /** The search words of the Magpie viewer (`refund model:gpt-4o is:error`); magpie-server after 0.1.0. */
+  /** The search words of the Magpie viewer (`refund model:gpt-4o is:error`); magpie-server in 0.2.0 or newer. */
   q?: string;
   service?: string | string[];
   model?: string | string[];

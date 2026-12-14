@@ -156,7 +156,7 @@ func errResponse(err error) backend.DataResponse {
 func withQHint(err error, body map[string]any) error {
 	var ae *APIError
 	if _, hasQ := body["q"]; hasQ && errors.As(err, &ae) && ae.Status == http.StatusBadRequest && strings.Contains(ae.Message, "unknown field") {
-		return fmt.Errorf("%w. If this server is magpie-server 0.1.0: it does not read search words (they come with the next release); use the filters", err)
+		return fmt.Errorf("%w. If this server is magpie-server 0.1.0: it does not read search words (they come with 0.2.0); use the filters", err)
 	}
 	return err
 }

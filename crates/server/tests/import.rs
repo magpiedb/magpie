@@ -6,6 +6,10 @@
 //!   2024-01-09; Apache-2.0), fetched 2026-11-30.
 //! - `langsmith-run.json`: the "example of a JSON representation of a run" of
 //!   https://docs.langchain.com/langsmith/run-data-format, fetched 2026-11-30.
+//!
+//! `otlp-langchain.json` and `langsmith-langchain.jsonl` are what the SDKs of LangChain sent on 2026-12-13, with fake
+//! models (F171).
+//!
 //! Every other input here is made by the test and is not a sample of any product.
 
 use std::io::{Cursor, Write};
@@ -591,6 +595,48 @@ fn a_langsmith_run_with_a_reserved_key() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// The inputs and outputs of a tool run are data (F171): every key stays, also when they look like a message. In
+/// another run a message is a message, and the span says that its random id is not in the text.
+#[test]
+fn a_langsmith_tool_run_keeps_every_key() {
+    let work = work("langsmith-tool");
+    let store = open(&work.join("s"));
+    let run_of = |id: &str, of: &str, inputs: Value, outputs: Value| json!({"id": id, "trace_id": "t", "name": "n", "run_type": of, "start_time": "2026-01-01T00:00:00Z", "inputs": inputs, "outputs": outputs}).to_string();
+    let tool = run_of("r1", "tool", json!({"id": "orchard", "value": "Mumbai"}), json!({"id": "orchard", "role": "user", "content": "hi"}));
+    let model = run_of("r2", "llm", json!({"messages": [{"role": "user", "content": "hi"}]}), json!({"id": "msg-1", "role": "assistant", "content": "hello"}));
+    let report = run(&store, &work, Format::Langsmith, [tool, model].join("\n")).unwrap();
+    assert_eq!((report.spans, report.skipped_lines), (2, 0), "{report:?}");
+    let spans = store.get_trace("t").unwrap();
+    let of = |id: &str| spans.iter().find(|s| s.span_id == id).map(|s| (s.input.as_str(), s.output.as_str(), s.attributes.as_ref().unwrap().get("magpie.left_out"))).unwrap();
+    assert_eq!(of("r1"), ("id: orchard\nvalue: Mumbai", "content: hi\nid: orchard\nrole: user", None));
+    assert_eq!(of("r2"), ("user: hi", "assistant: hello", Some(&json!(["id"]))));
+    store.close().unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// F171, the third review: a chat of LangChain with no tool is not found by `tool` (its messages have `tool_calls: []`),
+/// in an OTLP file of LangSmith's exporter and in the runs of LangSmith. The runs of the two samples: `genai.rs`.
+#[test]
+fn a_chat_of_langchain_is_not_found_by_its_envelope() {
+    for (name, format, sample, sdks) in [
+        ("langchain-otlp", Format::Otlp, include_str!("samples/otlp-langchain.json"), 1),
+        ("langchain-runs", Format::Langsmith, include_str!("samples/langsmith-langchain.jsonl"), 2),
+    ] {
+        let work = work(name);
+        let store = open(&work.join("s"));
+        let opts = import::Options::new(format, 64 << 20, work.join("tmp"));
+        let report = import::import(&store, vec![input("in.ndjson", sample)], &opts, &mut |_| {}).unwrap();
+        assert!(report.spans > 20 && report.skipped_lines == 0, "{report:?}");
+        let found = |text: &str| store.count(&Filter { text: Some(Text::words(text)), ..Default::default() }).unwrap();
+        // `weather`, and the model call that got its result. The result itself is data, with the keys that LangChain gives it.
+        assert_eq!((found("tool"), found("weather")), (2 * sdks, 3 * sdks), "{name}");
+        assert!(found("kwargs") <= sdks && found("constructor") < sdks && found("null") + found("generations") == 0, "{name}");
+        assert!(found("Mumbai") > 10, "{name}");
+        store.close().unwrap();
+        std::fs::remove_dir_all(work).unwrap();
+    }
+}
+
 #[test]
 fn a_langsmith_run() {
     let work = work("langsmith");
@@ -610,7 +656,7 @@ fn a_langsmith_run() {
     let a = s.attributes.as_ref().unwrap();
     // The run's session_id is its project: an attribute, not the session of the trace.
     assert_eq!((&a["langsmith"]["session_id"], &a["langsmith"]["reference_example_id"]), (&json!("1ffd059c-17ea-40a8-8aef-70fd0307db82"), &json!("9fb06aaa-105f-4c87-845f-47d62ffd7ee6")));
-    assert_eq!((&a["magpie.mapping"], s.events.as_ref()), (&json!("langsmith-1"), Some(&json!([{}]))));
+    assert_eq!((&a["magpie.mapping"], s.events.as_ref()), (&json!("langsmith-2"), Some(&json!([{}]))));
     let scores = store.get_scores("df570c03-5a03-4cea-8df0-c162d05127ac").unwrap();
     assert_eq!(scores.len(), 1);
     let sc = &scores[0];

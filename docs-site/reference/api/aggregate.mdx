@@ -92,7 +92,9 @@ curl localhost:4318/v1/aggregate -d '{
     </ParamField>
   </Expandable>
 
-  Spans with no value do not count: for the duration, spans that have not ended; for a cost, spans with no such cost; for the time to first token, spans with none. A group where no span has a value gets `null`.
+  Spans with no value do not count: for the duration, spans that have not ended; for a cost, spans with no such cost; for the time to first token, spans with none. Every span has its token counts: one that was not given is 0, and it counts.
+
+  A group where no span has a value gets `null`.
 </ParamField>
 
 <ParamField body="sort" type="object">
@@ -103,7 +105,19 @@ curl localhost:4318/v1/aggregate -d '{
   Keep this many rows, after the sort (top N). Left out: every row.
 </ParamField>
 
-With `thenBy`, `sort` and `limit` choose whole series, not rows. A series is one value of `thenBy` over all buckets. The server puts the series in order by their count, sum or percentile over all matching spans, keeps the first `limit`, and returns every bucket of each. The 10 users with the highest cost, each with all its days: `{"groupBy": {"time": {"bucketMs": 86400000}}, "thenBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 10}`.
+With `thenBy`, `sort` and `limit` choose whole series, not rows. A series is one value of `thenBy` over all buckets. The server puts the series in order by their count, sum or percentile over all matching spans, keeps the first `limit`, and returns every bucket of each.
+
+The 10 users with the highest cost, each with all its days:
+
+```json
+{
+  "groupBy": {"time": {"bucketMs": 86400000}},
+  "thenBy": {"field": "userId"},
+  "metrics": ["costNanos"],
+  "sort": {"by": {"sum": 0}},
+  "limit": 10
+}
+```
 
 ## Answer
 

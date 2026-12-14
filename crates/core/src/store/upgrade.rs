@@ -27,7 +27,6 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
-use tantivy::directory::footer::Footer;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::{Directory, HasLen, Index, Searcher, TantivyDocument, Term};
@@ -415,8 +414,6 @@ impl Workers {
 
 /// A thread of a walk takes rows for about this much text at a time.
 const PART_LINES: u64 = 4 << 20;
-/// The check of a file reads this much of it at a time.
-const CHECK_PIECE: usize = 1 << 20;
 /// What a part holds in memory for each byte of its lines: the values, their documents and the lines.
 const PART_COST: u64 = 3;
 
@@ -645,9 +642,7 @@ impl Source {
     }
 
     /// Tantivy's checksum of every file that the two `meta.json` name (and that Tantivy manages), the question of
-    /// `Index::validate_checksum`, on `threads` threads: the largest files first. Each file is read in pieces of
-    /// `CHECK_PIECE`: Tantivy's own check reads a file whole, and a packed file is then unpacked whole in memory (a
-    /// store of 20 GB took 6.8 GB for it on 16 threads, F163).
+    /// `Index::validate_checksum` (`packed::sum_ok`), on `threads` threads: the largest files first.
     /// `live`: the folder of the files. `part`: which part of the upgrade this is (`UpgradeProgress::part`).
     fn checksums(&self, live: &Path, what: &str, threads: usize, progress: &UpgradeProgress, part: (u32, [u32; 2])) -> Result<()> {
         let mut files: Vec<(u64, usize, PathBuf)> = Vec::new();
@@ -672,15 +667,11 @@ impl Source {
         let look = || -> Result<Vec<(usize, &Path)>> {
             let mut bad = Vec::new();
             while let Some((_, i, file)) = files.get(at.fetch_add(1, Relaxed)) {
-                let (footer, body) = Footer::extract_footer(dirs[*i].open_read(file).map_err(tantivy::TantivyError::from)?)?;
-                let mut sum = crc32fast::Hasher::new();
-                for from in (0..body.len()).step_by(CHECK_PIECE) {
-                    progress.go_on()?;
-                    let to = (from + CHECK_PIECE).min(body.len());
-                    sum.update(&body.read_bytes_slice(from..to)?);
-                    progress.add((to - from) as u64);
-                }
-                if sum.finalize() != footer.crc {
+                let whole = crate::packed::sum_ok(&dirs[*i], file, &mut |n| {
+                    progress.add(n);
+                    progress.go_on()
+                })?;
+                if !whole {
                     bad.push((*i, file.as_path()));
                 }
             }
@@ -1417,7 +1408,7 @@ pub(super) fn purge_old_copy(root: &Path, live: &Path) -> Result<u64> {
 
 /// The old copy of the store of `root` whose live folder is `live`: its bytes, and when the upgrade was published
 /// (ms; None: not known). None: the store has no old copy.
-pub(super) fn old_copy(root: &Path, live: &Path) -> Result<Option<(u64, Option<i64>)>> {
+pub(crate) fn old_copy(root: &Path, live: &Path) -> Result<Option<(u64, Option<i64>)>> {
     let old = OldCopy::of(root, live)?;
     if old.is_empty() {
         return Ok(None);

@@ -1,0 +1,43 @@
+# The tests of ANU-145 in the last full runs of 2026-12-13 (macOS, MinIO on localhost). One line per test, with its counts.
+## cargo test --release -p magpiedb --test switch
+test a_file_is_checked_by_its_end_or_whole ... ok
+test writes_after_a_number_are_found ... ok
+test a_reader_takes_the_new_state_whole ... ok
+test a_switch_in_the_middle_of_an_open_is_seen ... ok
+test no_reader_mixes_two_states ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.88s
+## cargo test --release -p magpie-server --test s3
+test a_restore_keeps_its_mark_until_the_store_is_whole ... ok {"steps":12}
+test second_writer_is_refused_then_takes_over ... ok {"epochs":[1,2],"leaseRenewalsWhileIdle":3,"writes":100}
+test a_folder_and_its_bucket ... ok {"store":{"spans":196,"traces":49,"tracesReadWhole":49},"writes":120}
+test a_slow_service_still_works ... ok {"seconds":{"first":{"startOnAnEmptyPrefix":26.470241959},"reader":{"open":11.175647042,"refresh":9.057378709},"writer":{"startFromTheBucket":29.4964625,"stop":0.005623,"upload":12.144230917}}}
+test sync_takes_only_what_is_missing ... ok {"back":6,"fetched":51,"files":78,"getsOfAWholeDownload":78}
+test sync_never_drops_local_writes ... ok {"cases":8}
+test sync_refuses_another_format ... ok {"refused":4}
+test sync_takes_a_delete_file_by_its_object ... ok {"fetched":8,"kept":12,"sameNames":2}
+test sync_finds_lost_and_cut_files ... ok {"files":39,"lostCutOrNoEnd":"every one found","oneWrongBitInTheMiddle":{"files":6,"foundWithCheckBytes":6,"foundWithoutCheckBytes":0}}
+test sync_needs_room ... ok {"diskFilledDuringTheDownload":true,"refusedBeforeTheFirstByte":2}
+test sync_starts_again_after_a_cleanup ... ok {"askedFor":3,"got":9}
+test sync_keeps_the_generation_of_a_folder ... ok {"stops":3}
+test sync_a_start_of_a_writer_catches_up ... ok {"filesOfTheNewest":78,"getsOfTheFirstStart":55,"getsOfTheSecond":18,"missing":53}
+test sync_killed_at_each_step ... ok {"stops":{"a store":{"steps":63,"stops":13},"a store with another delete file":{"steps":12,"stops":12},"an empty folder":{"steps":90,"stops":15}}}
+test sync_killed_at_any_moment ... ok {"kills":100,"lastStepBeforeTheKill":{"a file":21,"before the first step":40,"download files":5,"drop log":3,"flush folder":7,"write meta.json":3,"write note":8,"write record":2,"write traces/meta.json":11},"runsThatEnded":24,"withTheMark":68}
+test sync_an_open_reader_sees_one_manifest ... ok {"looks":{"new":776,"open":9191},"purgedTexts":39,"syncs":50,"syncsWithADeleteFile":38,"syncsWithAMerge":9}
+test copy_a_server_answers_from_its_copy ... ok {"afterAKill":17,"files":53,"writes":380}
+test copy_a_disk_that_is_too_small ... ok {"lastError":"no room for the download into <work>/copy-room-copy: it needs 300756 bytes, 943718400000000 bytes must stay free on the volume, and 115895349248 are free. Nothing of the old state was changed. Free 943602504951508 bytes, or give a folder on a larger volume"}
+test copy_that_cannot_follow_gives_the_questions_back ... ok {"tries":1}
+test copy_that_is_damaged_is_repaired ... ok {"wrongFiles":1}
+test copy_goes_to_the_store_that_is_there ... ok {"firstStoreWasAtManifest":5,"secondAt":2}
+test copy_answers_never_go_back ... ok {"answers":1845,"onTheBucket":709,"onTheCopy":1136,"syncs":10}
+test copy_first_questions_with_and_without_a_copy ... ok [{"fromTheBucket":{"bytes":3670016,"gets":13},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"one whole trace by its id"},{"fromTheBucket":{"bytes":42467328,"gets":18},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"count of the spans with a rare word"},{"fromTheBucket":{"bytes":7077888,"gets":3},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"the 50 newest spans with a common word"},{"fromTheBucket":{"bytes":48758784,"gets":42},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"count of an exact phrase"},{"fromTheBucket":{"bytes":0,"gets":0},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"the 50 newest traces of one user"},{"fromTheBucket":{"bytes":0,"gets":0},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"tokens per model, last day"},{"fromTheBucket":{"bytes":0,"gets":0},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"traces where a tool failed and a given model ran"},{"fromTheBucket":{"bytes":9699328,"gets":14},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791286,"gets":78},"question":"count of the tool calls with a common word, last day"}]
+test result: ok. 72 passed; 0 failed; 8 not run here (the lines NOT RUN say why): upgrade_of_a_writer_and_its_readers, upgrade_and_the_copy_of_a_reader, upgrade_of_an_empty_folder, upgrade_by_the_command_and_back, upgrade_while_another_writer_takes_the_bucket, upgrade_and_a_lost_answer, upgrade_killed_after_each_step, upgrade_killed_at_any_moment
+## The same with the next format version (--features magpiedb/test-next-format -- upgrade)
+test upgrade_of_a_writer_and_its_readers ... ok {"formats":[14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15],"manifests":52,"oldReaderAfterTheCleanup":{"errors":57,"right":0,"wrong":0},"writes":120}
+test upgrade_and_the_copy_of_a_reader ... ok {"errorsOfTheNewReader":0}
+test upgrade_of_an_empty_folder ... ok {"writes":140}
+test upgrade_by_the_command_and_back ... ok {"writes":120}
+test upgrade_while_another_writer_takes_the_bucket ... ok {"races":2}
+test upgrade_and_a_lost_answer ... ok {"lostAnswers":4}
+test upgrade_killed_after_each_step ... ok {"kills":34,"startsOfTheOldServerAfterAKill":12}
+test upgrade_killed_at_any_moment ... ok {"answersOfTheOldReader":51245,"hit":{"after the first upload":1,"before the store was in the folder":16,"between the claim and the first upload":1,"between the switch to the new files and the claim":3,"in the upgrade":19},"kills":40,"wrongStores":0}
+test result: ok. 8 passed; 0 failed

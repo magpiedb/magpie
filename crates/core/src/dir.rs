@@ -33,8 +33,10 @@ const META: &str = "meta.json";
 
 #[derive(Clone, Debug)]
 pub(crate) struct IndexDir {
-    /// Reads, deletes, locks and change watching stay Tantivy's.
+    /// Deletes, locks and change watching stay Tantivy's.
     inner: MmapDirectory,
+    /// Reads too. The same folder as `inner`, until `forget`.
+    reads: Arc<Mutex<MmapDirectory>>,
     root: PathBuf,
     /// Told of every `meta.json` this folder writes (`Store::on_commit`), with the index: 0 spans, 1 traces.
     commits: Option<(Arc<Commits>, usize)>,
@@ -42,7 +44,17 @@ pub(crate) struct IndexDir {
 
 impl IndexDir {
     pub fn open(root: &Path) -> Result<IndexDir, OpenDirectoryError> {
-        Ok(IndexDir { inner: MmapDirectory::open(root)?, root: root.to_path_buf(), commits: None })
+        let inner = MmapDirectory::open(root)?;
+        Ok(IndexDir { reads: Arc::new(Mutex::new(inner.clone())), inner, root: root.to_path_buf(), commits: None })
+    }
+
+    /// Every later read opens its file again (also those of the clones of this value). Tantivy keeps the memory map of
+    /// a file by its name for as long as a reader holds it, and a file that was replaced since would be read with its
+    /// old bytes: a `.del` with the name of another one, or a damaged file that came again (switch.rs).
+    pub fn forget(&self) -> Result<(), OpenDirectoryError> {
+        let again = MmapDirectory::open(&self.root)?;
+        *self.reads.lock().unwrap_or_else(|e| e.into_inner()) = again;
+        Ok(())
     }
 
     pub fn telling(mut self, commits: &Arc<Commits>, index: usize) -> IndexDir {
@@ -118,7 +130,8 @@ static TMP: AtomicU64 = AtomicU64::new(0);
 
 impl Directory for IndexDir {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
-        self.inner.get_file_handle(path)
+        let reads = self.reads.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        reads.get_file_handle(path)
     }
 
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {

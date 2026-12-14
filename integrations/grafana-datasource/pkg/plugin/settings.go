@@ -30,7 +30,7 @@ type jsonData struct {
 	Tenant string `json:"tenant"`
 }
 
-// The rule of magpie-server for a tenant id (crates/server/README.md, "Tenants").
+// The rule of magpie-server for a tenant id (crates/server/docs/reference.md, "Tenants").
 var tenantRule = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 
 // LoadSettings reads and checks the settings of a data source. Its errors say what to change.
