@@ -17,6 +17,7 @@ const platforms = readdirSync(join(node, 'npm'), { withFileTypes: true }).filter
 // The stub: logs every call, and keeps a fake registry in a file (one `name@version` per line).
 //   STUB_FAIL      a publish whose tarball name has this text fails (exit 1) and adds nothing
 //   STUB_HIDE      `npm view` of this name says E404 even after a publish
+//   STUB_LATE      `npm view` of this name says E404 the first 30 times (npm works on a new file for some minutes)
 //   STUB_NO_LOGIN  `npm whoami` fails
 const STUB = `#!/bin/sh
 printf '%s\\n' "$*" >> "$STUB_LOG"
@@ -24,6 +25,7 @@ case "$1" in
   whoami) [ -n "$STUB_NO_LOGIN" ] && { echo "ENEEDAUTH" >&2; exit 1; }; echo stub-user ;;
   view)
     [ -n "$STUB_HIDE" ] && case "$2" in "$STUB_HIDE"@*) echo "npm error 404" >&2; exit 1 ;; esac
+    [ -n "$STUB_LATE" ] && case "$2" in "$STUB_LATE"@*) [ "$(grep -c "^view $2 " "$STUB_LOG")" -le 30 ] && { echo "npm error 404" >&2; exit 1; } ;; esac
     if grep -qx "$2" "$STUB_REGISTRY" 2>/dev/null; then echo "\${2##*@}"; else echo "npm error 404" >&2; exit 1; fi ;;
   publish)
     [ -n "$STUB_FAIL" ] && case "$2" in *"$STUB_FAIL"*) echo "npm error publish failed" >&2; exit 1 ;; esac
@@ -95,6 +97,15 @@ test('publish: an upload that npm accepts but the registry does not show stops t
     assert.equal(r.publishes.length, 4, r.out)
     assert.ok(!r.publishes.some((c) => c.includes(`/${file(main.name)}`)), r.out)
     assert.match(r.out, new RegExp(`${platforms[1]}@${version}`))
+  } finally { done(t) }
+})
+
+test('publish: a package that npm shows only after some minutes does not stop the release', () => {
+  const t = setup()
+  try {
+    const r = run(t, [], { STUB_LATE: platforms[0] })
+    assert.equal(r.status, 0, r.out)
+    assert.equal(r.publishes.length, 5, r.out)
   } finally { done(t) }
 })
 
