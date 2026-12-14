@@ -66,7 +66,15 @@ Every published number has a source file and an answer checked against a known c
 
 ### Against 13 other engines (one AWS machine, 2026-12-05)
 
-The same data and the same 8 queries for Magpie and 13 other engines (SQLite, DuckDB, Tantivy, LanceDB, chDB, ClickHouse, Quickwit, GreptimeDB, Postgres, ParadeDB, Elasticsearch, OpenObserve, Doris), one engine at a time, every answer checked. Each engine ran the best settings its own docs give for its version, with result caches off. Machine: one AWS m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, local NVMe, Linux), nothing else running. Server engines ran in a container with 6 GiB and 8 CPUs each; engines that run inside the app (Magpie, SQLite, DuckDB, Tantivy, LanceDB, chDB) had no cap. Magpie: the default store (pieces off). Data: `small` (809,982 spans, 1.13 GB of made-up text), `real-wildchat` (454,445 spans, 0.90 GB of real chats) and `heavy` (126,502 large spans, 4.76 GB of made-up text that repeats inside a trace).
+The same data and the same 8 queries for Magpie and 13 other engines, one engine at a time, every answer checked.
+
+| Setup | |
+|---|---|
+| Engines | SQLite, DuckDB, Tantivy, LanceDB, chDB, ClickHouse, Quickwit, GreptimeDB, Postgres, ParadeDB, Elasticsearch, OpenObserve, Doris |
+| Settings | the best settings its own docs give for its version, with result caches off; Magpie: the default store (pieces off) |
+| Machine | one AWS m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, local NVMe, Linux), nothing else running |
+| Caps | server engines in a container with 6 GiB and 8 CPUs each; engines that run inside the app (Magpie, SQLite, DuckDB, Tantivy, LanceDB, chDB) had no cap |
+| Data | `small` (809,982 spans, 1.13 GB of made-up text), `real-wildchat` (454,445 spans, 0.90 GB of real chats), `heavy` (126,502 large spans, 4.76 GB of made-up text that repeats inside a trace) |
 
 All the tables, every engine and every limit: [results/TABLES.md](results/TABLES.md). The run: [docs/FINDINGS.md](docs/FINDINGS.md), F105.
 
@@ -82,7 +90,7 @@ All the tables, every engine and every limit: [results/TABLES.md](results/TABLES
 - On `heavy`, ClickHouse has no result with its best settings (it ran out of memory); its older text index variant needs 1,841.1 MB there (Magpie 12% smaller).
 - Stores with no text index can be smaller: DuckDB as a plain table (`duckdb/scan`: 450.4 MB on `small`, 885.8 MB on `heavy`) and ClickHouse with a plain trace table, no text index (`clickhouse/mastra` in the tables: 460.6 MB on `real-wildchat`). These three take 0.57 to 16.4 seconds to find a word (Q1).
 
-**Load** (seconds for the whole file; lower is better). This is Magpie's clear loss.
+**Load** (seconds for the whole file; lower is better). This is Magpie's clear loss. The table is release 0.1.0; [0.2.0](#release-020) is faster.
 
 | data set | Magpie | Magpie, pieces on (option, off by default) | fastest | Magpie |
 |---|---:|---:|---|---|
@@ -90,11 +98,8 @@ All the tables, every engine and every limit: [results/TABLES.md](results/TABLES
 | `real-wildchat` | 40.1 | 41.4 | DuckDB 11.5 | **3.5x slower** |
 | `heavy` | 158.7 | 166.8 | Tantivy 34.3 | **4.6x slower** |
 
-Magpie loaded with 1 indexing thread (its default), Tantivy with 8, DuckDB with one per core; whether more threads close the gap is not measured. Stores with no text index load faster than Magpie too (DuckDB as a plain table, `duckdb/scan`: 6.4 s on `small`, 1.9 s on `real-wildchat`, 38.3 s on `heavy`).
-
-Release 0.2.0 loads 3 to 7 times as fast with nothing to set: 11.7 s on `small`, 8.9 s on `real-wildchat` and 17.9 s on `heavy`, on the same machine type on 2026-12-12 (release 0.1.0 is the table above). That day DuckDB took 12.2, 12.0 and 173.4 s there, and Tantivy 13.5, 21.2 and 32.6 s. Their times hold all of their work; after its load Magpie joins its files in the background for 6 to 26 s more ([F155](docs/FINDINGS.md)). One more change is in that release: on another machine of that type, on 2026-12-13, it takes `heavy` from 17.8 to 10.1 s, `small` from 10.8 to 10.3 s and `real-wildchat` from 8.5 to 7.9 s ([F160](docs/FINDINGS.md)): Magpie reads only the new part of a text that starts with an earlier one.
-
-On a MacBook, 0.2.0 against 0.1.0, 52 questions on these three data sets ([F172](docs/FINDINGS.md), 2026-12-14): 33 are more than 5% faster, 13 the same, 6 slower by at most 0.53 ms, and the disk is within 1.2%. That is when its files are joined, 4 to 10 s after a load there. In the seconds before, short questions take up to 5 times as long (0.03 to 0.15 ms), and a search for a part of a word up to 3.8 times (42 to 158 ms).
+- Magpie loaded with 1 indexing thread (its default), Tantivy with 8, DuckDB with one per core. Whether more threads close the gap is not measured.
+- Stores with no text index load faster than Magpie too (DuckDB as a plain table, `duckdb/scan`: 6.4 s on `small`, 1.9 s on `real-wildchat`, 38.3 s on `heavy`).
 
 **Queries** (ms, median of 7 warm runs, one query at a time; Magpie against the fastest other engine of that query).
 
@@ -112,7 +117,33 @@ On a MacBook, 0.2.0 against 0.1.0, 52 questions on these three data sets ([F172]
 - p99 (the slowest of the 7 runs) gives the same result in every cell but Q8 on `heavy`: a tie at 0.30 ms, counted as a loss.
 - With pieces on (option, off by default), Q8 becomes a loss on `small` (1.3 ms) and on `heavy` (0.29 ms), and Q4 on `heavy` takes 1.4 ms; every other result stays.
 - The Q1 and Q3 losses are 0.0025 to 0.023 ms. Tantivy merged to one segment after its load (not its default) is faster than Magpie on Q2 and on Q8 (`real-wildchat`, `heavy`).
-- Limits: one machine and one session; the server engines' times include their network protocol; ClickHouse ran out of its 6 GiB on `heavy` (no result there); Doris did not stop cleanly, so it never counts; Postgres and ParadeDB cannot load `real-wildchat` (U+0000 in 4 spans); no query ran on S3; several queries at once were not tested.
+
+Limits of this run:
+
+- One machine and one session.
+- The server engines' times include their network protocol.
+- ClickHouse ran out of its 6 GiB on `heavy` (no result there).
+- Doris did not stop cleanly, so it never counts.
+- Postgres and ParadeDB cannot load `real-wildchat` (U+0000 in 4 spans).
+- No query ran on S3; several queries at once were not tested.
+
+### Release 0.2.0
+
+Release 0.2.0 loads 3 to 7 times as fast as the table above, with nothing to set. Seconds on the same machine type, on 2026-12-12 ([F155](docs/FINDINGS.md)):
+
+| data set | Magpie | DuckDB, that day | Tantivy, that day |
+|---|---:|---:|---:|
+| `small` | 11.7 | 12.2 | 13.5 |
+| `real-wildchat` | 8.9 | 12.0 | 21.2 |
+| `heavy` | 17.9 | 173.4 | 32.6 |
+
+- The times of DuckDB and Tantivy hold all of their work. After its load, Magpie joins its files in the background for 6 to 26 s more.
+- One more change is in 0.2.0: Magpie reads only the new part of a text that starts with an earlier one. On another machine of that type, on 2026-12-13, it takes `heavy` from 17.8 to 10.1 s, `small` from 10.8 to 10.3 s and `real-wildchat` from 8.5 to 7.9 s ([F160](docs/FINDINGS.md)).
+
+On a MacBook, we asked 0.2.0 and 0.1.0 the same 52 questions on these three data sets ([F172](docs/FINDINGS.md), 2026-12-14):
+
+- With its files joined, 4 to 10 s after a load there, 0.2.0 is more than 5% faster on 33 questions, the same on 13, and slower by at most 0.53 ms on 6. The disk is within 1.2%.
+- In the seconds before that, short questions take up to 5 times as long (0.03 to 0.15 ms), and a search for a part of a word up to 3.8 times (42 to 158 ms).
 
 ## Limits
 

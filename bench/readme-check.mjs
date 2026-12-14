@@ -72,12 +72,12 @@ for (const file of ['README.md', 'docs-site/benchmarks.mdx']) {
     // Stop if new wording might have fallen outside the audited set of claims.
     const site = file.endsWith('mdx');
     const section = site ? t.slice(0, t.indexOf('## One billion')) : t.slice(t.indexOf('### Against 13'), t.indexOf('## Limits'));
-    const expected = site ? '888330884a71b8a14873dcc6b2ad8330cc92a7d6df62885204e4adf3499e9953' : 'd136da0688b35a63bf229c30690c909089acdc2c85eafc50d6e92ea4e84c953b';
+    const expected = site ? '3567e94e92e1bec8b423561d2683e1cac9c905edd6d48b5cad53ba5d33057ce8' : '2fc7e2ee075fc133a5018d50bb279c6b99bc099f8828b41e17c7c1b845f927ec';
     if (digest(section) !== expected) throw new Error(file + ' benchmark wording changed, review the audit patterns first');
     prose({rows, me, pieces, file, eq, is, other});
     if (site) {
       if (digest(t.slice(t.indexOf('## One billion'), t.indexOf('## Run it yourself'))) !==
-          '4e73a8fbce00e2d299a0424eef1c7beba8f616cacf9351a86ab33789a8d0108b')
+          'f7a2f2f158b9f906477e7cfc839fdba10dd224a4256995c4844d5020fe3256fc')
         throw new Error('Review the scale claims before running');
       scaleHistory(file, eq, is);
     }
