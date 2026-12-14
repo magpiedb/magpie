@@ -243,7 +243,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `docs/D
   - `Work::cost` counts the segments, the blocks of documents that were unpacked, the bytes hashed and the spans visited, each as bytes of text that the index takes in with about the same work.
   - All of it is counted, no clock: the same writes make the same store on every machine. With `testing::CUT_ALL` every load is paid for.
 - Old versions in `traces/`: `docs/agent-storage.md`, "Merges". A commit writes the summary of each trace that it touched again, so many open traces with many commits make more old versions than anything else in the store.
-- The texts that were seen (`seen.rs`, D680): one account for all stores of the process (`ALL`, 64 MiB), an equal share for each store that holds something, and a floor of 64 KB a store.
+- The texts that were seen (`seen.rs`, D680): one account for all stores of the process (`ALL`, 64 MiB), an equal share for each store that holds something, and a floor of 64 KB a store that comes ON TOP (1,000 stores: at most 126.5 MiB).
   - A map that cannot grow turns over at its present size: the store forgets earlier, and loses some cuts. A test that needs its own process limit makes it with `Seen::of`.
 - A quiet store (`Writer::rest`): no write for 1 minute and the account over half full, its texts go; no write for 15 minutes, its texts and all its tables go.
   - Then a store with pieces holds what one without pieces holds (`tests/tenant_memory.rs`; `testing::REST_MINUTE_MS` is the minute). No answer and no stored byte depends on the clock, but which texts are cut after a pause does.

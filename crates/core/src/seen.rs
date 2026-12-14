@@ -49,8 +49,9 @@ const ENTRIES: usize = (1 << 14) / 8 * 7;
 /// What the memory of one store may hold, 13.6 MB: two generations of maps, each map (409,632 bytes: 16,384 places of 24
 /// bytes, and a byte for each) as a block of the allocator (`piece_memory::block`).
 pub(crate) const SEEN_BYTES: usize = SHARDS * 2 * (26 << 14);
-/// What the memories of all stores of the process may hold together, but for `FLOOR` (D680): nearly that of five stores
-/// at their most. With more stores that write, each has an equal share. A server with 100 open tenants held 1.31 GB without it.
+/// What the memories of all stores of the process may hold together, plus `FLOOR` for each store (D680): nearly that of
+/// five stores at their most, and 126.5 MiB with 1,000 stores. A store that writes while it holds more than an equal share
+/// goes down to it; one that does not write keeps what it has (`Seen::rest`). 100 open tenants could hold 1.31 GB without it.
 pub(crate) const ALL_BYTES: usize = 64 << 20;
 /// A map has room for so many entries whatever the other stores hold: 64 KB a store, the pieces of about its last 2 MB of
 /// texts.
@@ -959,5 +960,53 @@ mod tests {
             none.piece(i.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1000, Me { who: 1, sort: 0, write: 0, at: 0 });
         });
         assert_eq!(none.bytes(), floor);
+    }
+
+    /// The limit of the product as the allocator sees it: big stores first, then many small ones, then all write on. What
+    /// the docs say: at most 64 MiB together, plus 64 KB for each store.
+    #[test]
+    fn a_hundred_stores_hold_no_more_than_the_limit_says() {
+        use crate::load::counting;
+        const STORES: usize = 100;
+        let all = All::new(ALL_BYTES);
+        let stores: Vec<Seen> = (0..STORES).map(|_| Seen::of(all.clone())).collect();
+        let limit = ALL_BYTES + STORES * (64 << 10);
+        let before = counting::mark();
+        let write = |s: &Seen, from: u64, n: u64| {
+            if !s.holds.swap(true, Relaxed) {
+                all.stores.fetch_add(1, Relaxed);
+            }
+            (from..from + n).for_each(|i| drop(s.piece(i.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1000, Me { who: 1, sort: 0, write: 0, at: 0 })));
+            let held = counting::since(before).0;
+            assert!(held <= limit as isize && all.account.reserved() <= limit, "{held} bytes, {} counted, of {limit}", all.account.reserved());
+        };
+        for (k, s) in stores.iter().enumerate() {
+            write(s, 0, if k < 4 { 500_000 } else if k < 8 { 250_000 } else { 4_000 });
+        }
+        assert!(all.account.reserved() > ALL_BYTES / 2, "{}", all.account.reserved());
+        for round in 1..4 {
+            stores.iter().for_each(|s| write(s, round * 1_000_003, 20_000));
+        }
+        assert_eq!(all.account.reserved(), stores.iter().map(Seen::bytes).sum::<usize>());
+        drop(stores);
+        assert_eq!((all.stores.load(Relaxed), all.account.reserved()), (0, 0));
+    }
+
+    /// A caller that panics with a map in its hands takes nothing with it: the store goes on, and gives all back.
+    #[test]
+    fn a_panic_of_a_caller_leaves_the_memory_whole() {
+        let all = All::new(ALL_BYTES);
+        let s = Seen::of(all.clone());
+        let text = "test ".repeat(1024);
+        s.cut(&[span("t", "s", &text, "")]);
+        assert!(all.account.reserved() > 0);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _map = s.shard(1);
+            panic!("planted: a caller panics while it holds a map");
+        }));
+        assert!(panicked.is_err());
+        s.cut(&[span("t", "s2", &text, "")]);
+        drop(s);
+        assert_eq!((all.stores.load(Relaxed), all.account.reserved()), (0, 0));
     }
 }

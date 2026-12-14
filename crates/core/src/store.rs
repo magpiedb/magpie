@@ -230,7 +230,8 @@ pub struct Options {
     /// What it costs and where it stops:
     ///
     /// - Memory for the pieces of the open traces: at most 128 MiB for a store.
-    /// - Memory of the texts that were seen: at most 64 MiB for all stores of the process, and 64 KB for each store.
+    /// - Memory of the texts that were seen: at most 64 MiB for all stores of the process together, plus 64 KB for each
+    ///   open store (100 stores: 70.4 MiB).
     /// - Both are empty at each open and after 15 minutes with no write. Then the first copy of a text is whole again.
     /// - When a text that others point to is replaced by another text, the texts of its trace and hour can be written
     ///   whole again. New texts of that hour then stay whole.
@@ -4085,8 +4086,9 @@ impl Writer {
         // before. And when the readers follow them (`follow_merges`).
         let mut calm: Option<Instant> = None;
         // A store that writes pieces and gets quiet: when it looks if it gives their memory back (`Writer::rest`).
-        let mut rest: Option<Instant> = None;
         let minute = || Duration::from_millis(testing::REST_MINUTE_MS.load(Relaxed));
+        // (From the start: the replay of the log at the open filled the memory with no `Op` message.)
+        let mut rest: Option<Instant> = self.pieces.then(|| Instant::now() + minute());
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             shared.loading.store(self.bulk.on(), Relaxed);
@@ -4281,6 +4283,8 @@ impl Writer {
                         None => self.wal.lock().unwrap().tidy().map(|()| self.last_opstamp).inspect_err(|e| fail(&shared, e)),
                     };
                     deadline = None;
+                    // (A commit puts the tables of its traces into the cache: the quiet timer looks again.)
+                    rest = rest.or(self.pieces.then(|| Instant::now() + minute()));
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }

@@ -10868,7 +10868,7 @@ Each commit wrote the summaries of its traces again: after the merges `traces/` 
 
 ### F173.2. The seven data sets in their normal order lose nothing
 
-Machine and columns: F173.1. One load of each side, back to back; `heavy` three times.
+Machine and columns: F173.1. One load of each side, back to back; `heavy` three times, and its row has the middle value of the three in each column.
 
 | data set | before, bytes | now, bytes | now / before | before, instructions | now | now / before | CPU seconds: before, now |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -10932,7 +10932,7 @@ A test makes such a folder and counts (`segments_that_are_mostly_old_versions_do
 The last line once more with the final code: 629.0 MB with traffic (45.6 MB more than off) and 585.9 MB when quiet (0.7 MB less than off).
 
 What an operator can count on, with any number of stores in one process:
-- The memory of the texts that were seen takes at most 64 MiB for ALL stores together, and 64 KB for each store. Before, each store could take 13.1 MB: 1.31 GB for the default of 100 open tenants (calculated).
+- The memory of the texts that were seen takes at most 64 MiB for ALL stores together, plus 64 KB for each store: 70.4 MiB for 100 stores, 126.5 MiB for 1,000 (calculated). Before, each store could take 13.1 MB: 1.31 GB for the default of 100 open tenants (calculated).
 - The tables of the open traces take at most 128 MiB for one store, by need: about 0.27 MB for each store here. There is no limit for all stores together. The facts of the open traces, which a store without pieces has too, take more than the tables (about 350 bytes and the names for each span).
 - A store with no write for 15 minutes gives both back. When the stores use more than half of the 64 MiB, a store gives its part back after one minute without a write.
 - What it costs: after such a pause the first copy of a text is whole once more, as after an open.

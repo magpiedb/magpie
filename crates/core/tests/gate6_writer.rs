@@ -1309,3 +1309,27 @@ fn real_compare() -> Result<()> {
     assert!(differ.is_empty() && ea == eb, "pieces on and off differ: {out}");
     Ok(())
 }
+
+/// The trial of a text that replaces an earlier one (`plan::trial`) holds its list of pieces until the text is written,
+/// so its part of W is held that long too (D-g6w-2: nothing of the writer is over what it reserved).
+#[test]
+fn the_trial_of_a_text_is_counted_until_it_is_written() -> Result<()> {
+    let _one = one();
+    let d = dir("trial");
+    testing::CUT_ALL.set(false);
+    let (st, accounts) = open(&d, Options { load_memory_bytes: Some(0), ..manual(true) })?;
+    let [w, _] = accounts.unwrap();
+    let text = words("r", 10_000);
+    let first = sp("t", "s", 10, &text, "");
+    st.write([first.clone(), sp("t", "child", 11, &text, "")])?;
+    st.commit()?;
+    mark();
+    st.upsert([first])?;
+    st.commit()?;
+    let (s, n) = (seen(), testing::piece_counts(&st));
+    assert!(n[20] > 0, "the text did not keep its part: {n:?}");
+    assert!(s.over[WRITER] <= 0, "{} bytes over the account ({} reserved)", s.over[WRITER], w.reserved());
+    drop(st);
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}

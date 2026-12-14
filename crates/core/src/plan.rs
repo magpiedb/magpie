@@ -498,7 +498,7 @@ pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old:
         return None;
     }
     let n = cut.pieces.len();
-    let Ok(_scratch) = bw.budget().w().lease(scratch_bytes(n), Why::Keep) else {
+    let Ok(scratch) = bw.budget().w().lease(scratch_bytes(n), Why::Keep) else {
         bw.budget().count(5, 1);
         return None;
     };
@@ -549,7 +549,7 @@ pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old:
     }
     out.counts.seams = seam.iter().filter(|s| **s).count() as u64;
     let planned = finish(bw, cut, &is, &number, &seam, prep, out, lease);
-    Some(Trial { is, number, planned })
+    Some(Trial { is, number, planned, _scratch: scratch })
 }
 
 /// A text that keeps its part (3.6), as the trial found it, with what its document gets.
@@ -557,6 +557,7 @@ pub(crate) struct Trial {
     is: Vec<Is>,
     number: Vec<u64>,
     planned: Planned,
+    _scratch: Lease,
 }
 
 /// 3.6: the entries of the own pieces of a kept text say that their bytes are this span's (`at`: this batch, item
@@ -577,7 +578,7 @@ pub(crate) fn adopt(cut: &CutText, here: &Here, t: &Trial, bw: &mut BatchWords) 
 pub(crate) fn keep(tables: &mut Tables, hour: i64, here: &Here, t: Trial, bw: &BatchWords) -> Planned {
     let _in = pm::enter(Phase::Writer);
     let table = tables.table_mut(hour).expect("a kept text has the table of its hour");
-    let Trial { is, number, mut planned } = t;
+    let Trial { _scratch, is, number, mut planned } = t;
     let seams = planned.counts.seams;
     mark(table, bw.places(), here, &is, &number, None, &mut planned.counts);
     debug_assert_eq!(planned.counts.seams, seams);
