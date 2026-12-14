@@ -3,6 +3,7 @@
 #
 #   scripts/release.sh 0.2.1 --check    looks only: is the commit ready, and what is out already
 #   scripts/release.sh 0.2.1            the release
+#   scripts/release.sh 0.2.1 server-release python-release    only these workflows; the rest with a later run
 #
 # 1. The commit (the tag v<version> when it is there, else the head of origin/main) has this version, a dated entry in
 #    CHANGELOG.md, and a green `ci`.
@@ -10,13 +11,17 @@
 # 3. Four workflows start from the tag: python-release, node-release, crate-release, server-release.
 # 4. When all of them are built and tested, it approves the three that wait: PyPI, npm and crates.io. So one broken
 #    build stops everything before a registry has a file.
-# 5. When all four are done, the GitHub release goes public.
+# 5. When all four are done (in this run or before), the GitHub release goes public.
 #
 # It can run again after a stop: what is out already is skipped.
 set -eu
 R=magpiedb/magpie
-v=${1:-} mode=${2:-}
-case "$v" in *.*.*) ;; *) echo "usage: scripts/release.sh <version> [--check]"; exit 2 ;; esac
+ALL="server-release python-release node-release crate-release"
+v=${1:-} check=
+case "$v" in *.*.*) shift ;; *) echo "usage: scripts/release.sh <version> [--check | <workflow>...]"; exit 2 ;; esac
+[ "${1:-}" != --check ] || { check=1; shift; }
+only=${*:-$ALL}
+for w in $only; do case " $ALL " in *" $w "*) ;; *) echo "release: no workflow $w in: $ALL"; exit 2 ;; esac; done
 tag=v$v
 cd "$(dirname "$0")/.."
 say() { echo "release: $*"; }
@@ -35,17 +40,24 @@ there() { # there <workflow>: 0 when its files of this version are out
     python-release) curl -fs -o /dev/null "https://pypi.org/pypi/magpiedb/$v/json" ;;
     node-release) curl -fs -o /dev/null "https://registry.npmjs.org/magpiedb/$v" ;;
     crate-release) curl -fs "https://index.crates.io/ma/gp/magpiedb" | grep -q "\"vers\":\"$v\"" ;;
-    server-release) [ "$(gh release view "$tag" -R $R --json isDraft --jq .isDraft 2>/dev/null)" = false ] ;;
+    # Its files are in the GitHub release (a draft too), and the run that also pushes the image was green.
+    server-release) gh release view "$tag" -R $R --json assets --jq '.assets[].name' 2>/dev/null | grep -q SHA256SUMS &&
+      [ "$(gh run list -R $R --workflow $1.yml --branch "$tag" --status success --limit 1 --json databaseId --jq length)" = 1 ] ;;
   esac
 }
-todo=""
-for w in server-release python-release node-release crate-release; do
-  if there $w; then say "$w: $v is out already"; else todo="$todo $w"; say "$w: to do"; fi
+todo="" left=""
+for w in $ALL; do
+  if there $w; then say "$w: $v is out already"
+  else case " $only " in *" $w "*) todo="$todo $w"; say "$w: to do" ;; *) left="$left $w"; say "$w: to do, not in this run" ;; esac; fi
 done
 [ "$ci" = "completed success" ] || stop "ci must pass on $commit first"
-[ "$mode" != --check ] || exit 0
-[ -n "$todo" ] || { say "nothing to do"; exit 0; }
+[ -z "$check" ] || exit 0
 
+# GitHub makes a missing environment by itself, with no gate. So it must be there first (docs/RELEASE.md, step 0).
+for w in $todo; do
+  case $w in python-release) e=pypi ;; node-release) e=npm ;; crate-release) e=crates-io ;; *) continue ;; esac
+  gh api "repos/$R/environments/$e" --jq '.protection_rules[].type' 2>/dev/null | grep -q required_reviewers || stop "the environment $e has no approval gate"
+done
 if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   git tag -a "$tag" -m "Magpie $v" "$commit"
   git push -q origin "$tag"
@@ -60,9 +72,10 @@ for w in $todo; do
   runs="$runs ${url##*/}"
 done
 
+[ -z "$runs" ] || say "builds and tests run now"
 state() { gh run view "$1" -R $R --json name,status,conclusion --jq '.name+" "+.status+" "+.conclusion'; }
 approved=""
-while :; do
+while [ -n "$runs" ]; do
   sleep 30
   all=$(for r in $runs; do state "$r"; done) || continue
   if echo "$all" | grep -Eq 'completed (failure|cancelled|timed_out)'; then echo "$all"; stop "a workflow failed. Fix it and run this again"; fi
@@ -78,6 +91,7 @@ while :; do
   fi
 done
 
+for w in $todo; do there $w && say "$w: $v is out" || say "$w: done, but not visible yet: look again in some minutes"; done
+[ -z "$left" ] || { say "still to do:$left. The GitHub release stays a draft until then"; exit 0; }
 gh release edit "$tag" -R $R --draft=false --latest >/dev/null
-for w in server-release python-release node-release crate-release; do there $w && say "$w: $v is out" || say "$w: not visible yet, look again in some minutes"; done
 say "done: https://github.com/$R/releases/tag/$tag"
