@@ -89,7 +89,7 @@ class Pic:
 
 
 def overview():
-    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 13 Dec 2026.")
+    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Release 0.2.0, 14 Dec 2026.")
     p.label(40, 150, "1   How apps use it")
     doors = [
         ("Rust app", "Uses the magpiedb crate inside its own process.", "built"),
@@ -124,14 +124,14 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Release 0.2.0 with all of the above. A long text that repeats is kept once by default. "
+          "A long text that repeats is kept once by default. "
           "The Grafana plugin in the Grafana catalog. Open one whole trace faster.", "planned")
     p.legend(1056)
     p.save("overview.svg")
 
 
 def engine():
-    p = Pic(1565, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 13 Dec 2026.")
+    p = Pic(1565, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Release 0.2.0, 14 Dec 2026.")
     p.frame(40, 120, 470, 1040, "Write path")
     steps = [
         ("write / upsert / scores / delete", "The app or the server gives spans. upsert replaces a span. A delete removes all data of a user, a session or a filter."),
