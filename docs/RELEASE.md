@@ -2,21 +2,43 @@
 
 The steps to publish a version of Magpie, in order, with what to check after each. Nothing in this repo publishes by itself. A publish starts only on Anurag's words "go, publish"; with them, an agent may run these steps (0.1.0, 2026-12-06). The approvals that need his two-factor code stay his. The dry runs of 2026-12-04 are in "What was checked", at the end.
 
+## The short way (since 0.2.1)
+
+After step 1 (the version and the changelog are on `main`, and `ci` is green), and only after Anurag says "publish":
+
+```sh
+scripts/release.sh 0.2.1 --check    # looks only
+scripts/release.sh 0.2.1            # the tag, the four workflows, the approvals, the public GitHub release
+```
+
+It approves PyPI, npm and crates.io only when every build of all four workflows has passed. After a stop it can run again: it skips what is out. Then do the checks of steps 2 to 6 ("Check") and step 7 (the docs). Steps 2 to 6 also say what each workflow does and how to publish by hand when one does not work.
+
 What is published, and where:
 
 | package | registry | from | how |
 |---|---|---|---|
-| `magpiedb-tantivy` (Rust crate, `crates/tantivy`: our copy of Tantivy, MIT), then `magpiedb` (Rust crate, `crates/core`) | crates.io | your machine | `cargo publish`, both in one command |
+| `magpiedb-tantivy` (Rust crate, `crates/tantivy`: our copy of Tantivy, MIT), then `magpiedb` (Rust crate, `crates/core`) | crates.io | workflow `crate-release`, from the tag only | trusted publishing (no token), after the approval of the environment `crates-io` |
 | `magpiedb` (PyPI, `bindings/python`): 4 wheels and the sdist | PyPI | workflow `python-release`, from the tag only | trusted publishing (no token), only after the approval gate of step 0 |
-| `magpiedb-darwin-arm64`, `magpiedb-darwin-x64`, `magpiedb-linux-x64-gnu`, `magpiedb-linux-arm64-gnu`, then `magpiedb` (npm, `bindings/node`) | npm | the tarballs of workflow `node-release`, from your machine | `npm publish <tarball>` |
+| `magpiedb-darwin-arm64`, `magpiedb-darwin-x64`, `magpiedb-linux-x64-gnu`, `magpiedb-linux-arm64-gnu`, then `magpiedb` (npm, `bindings/node`) | npm | workflow `node-release`, from the tag only | trusted publishing (no token), after the approval of the environment `npm` |
 | `magpie-server`: 4 archives `magpie-server-<version>-<platform>.tar.gz` (`macos-arm64`, `macos-x64`, `linux-x64`, `linux-arm64`) and `SHA256SUMS` | GitHub Releases | workflow `server-release`, from the tag only | uploaded to the draft release of the tag; public when you publish the draft |
 | `magpie-server` image, amd64 and arm64, tags `<version>` and `latest` | GitHub Container Registry, `ghcr.io/magpiedb/magpie-server` | workflow `server-release`, from the tag only | `docker push` with the workflow's own token |
 
 Not on crates.io: `magpie-server` and `magpie-s3` (`publish = false`): the server is published as the downloads and the image above (step 6).
 
-A version can never be published twice on any of the three registries. GitHub Releases and the image registry would let you replace a file or move a tag: do not, after the release is public. A bad release is yanked (step 9) and fixed with the next patch version.
+A version can never be published twice on any of the three registries. GitHub Releases and the image registry would let you replace a file or move a tag: do not, after the release is public. A bad release is yanked (step 8) and fixed with the next patch version.
 
 ## 0. One time: accounts
+
+npm and crates.io trust the workflows of this repository since 0.2.1, so a release needs no login:
+
+| registry | set up for | workflow | environment |
+|---|---|---|---|
+| npm, `npm trust github <package> --repo magpiedb/magpie --file node-release.yml --env npm --allow-publish` | each of the 5 packages | `node-release.yml` | `npm` |
+| crates.io, the crate > Settings > Trusted Publishing > Add | both crates | `crate-release.yml` | `crates-io` |
+
+The two environments have the same gate as `pypi` (below): an approval, and tags `v*` only. A new npm package must exist before it can trust a workflow, and npm drops the setup when nothing is published within 2 days.
+
+For a publish by hand you need the accounts:
 
 - crates.io: sign in with GitHub, verify your email address (crates.io refuses a publish without it), make an API token with the scopes `publish-new` and `publish-update`, then `cargo login`.
 - npm: an account with two-factor auth on, then `npm login`. Check: `npm whoami` prints your name.
@@ -77,6 +99,8 @@ cargo publish --dry-run -p magpiedb-tantivy -p magpiedb     # ends with "warning
 cargo publish -p magpiedb-tantivy -p magpiedb
 ```
 
+By the workflow: `gh workflow run crate-release.yml --ref v0.1.0 -f publish=true`, then approve the job `publish`. By hand: the lines above.
+
 If the second upload fails, the copy alone on crates.io does no harm: fix the cause and run `cargo publish -p magpiedb`.
 
 The lines "ignoring test ... is not included in the published package" (one for each file of `crates/core/tests/`: 40 on 2026-12-05) are expected: the tests are not in the package (they need `testdata/` of the repo). So is the line "ignoring `package.build` entry `build.rs`": out of the package on purpose, the published crate refuses its test features `pieces-default`, `test-record-blocks` and `test-pieces-by-hand` (D340). Before the publish, `.github/package-check.sh` must end with `package-check: passed` (it builds against the package as a user of crates.io would; CI job `packages_pack` runs it too).
@@ -111,7 +135,7 @@ Check after:
 ## 4. The npm packages
 
 ```sh
-gh workflow run node-release.yml --ref v0.1.0
+gh workflow run node-release.yml --ref v0.1.0          # with -f publish=true it also publishes, after your approval
 gh run list --workflow node-release.yml --limit 1          # the run id
 gh run watch <run id>
 gh run download <run id> -n magpiedb-npm -D /tmp/magpiedb-npm
@@ -129,7 +153,7 @@ REPO=$PWD
 node "$REPO/bindings/node/scripts/publish.mjs" /tmp/magpiedb-npm --dry-run
 ```
 
-Then the real publish, in one of two ways. **Staged (0.1.0):** with an npm granular token "Read and write (stage only)" (all packages, 7 days; it cannot publish by itself), `npm stage publish <tarball>` for the four platform packages, then for `magpiedb`. Then npmjs.com > Staged Packages: approve all five at once, with 2FA. No staged version can be installed before its approval, so nobody gets the main package without its binary. For 0.2.0 (2026-12-14) no token was needed: after `npm login`, `npm stage publish` took all five, and Anurag approved them on the website. **Direct:** `publish.mjs` (below) uploads with a one-time password at each upload.
+Then the real publish. Since 0.2.1 the job `publish` of the workflow runs `publish.mjs` with trusted publishing. By hand there are two ways. **Staged (0.1.0):** with an npm granular token "Read and write (stage only)" (all packages, 7 days; it cannot publish by itself), `npm stage publish <tarball>` for the four platform packages, then for `magpiedb`. Then npmjs.com > Staged Packages: approve all five at once, with 2FA. No staged version can be installed before its approval, so nobody gets the main package without its binary. For 0.2.0 (2026-12-14) no token was needed: after `npm login`, `npm stage publish` took all five, and Anurag approved them on the website. **Direct:** `publish.mjs` (below) uploads with a one-time password at each upload.
 
 
 ```sh
@@ -221,12 +245,7 @@ grep -rnF "0.1.0" README.md docs/guide docs-site deploy crates/*/README.md bindi
 - `docs/guide/quick-start.md` part 0: the install script and the demo work from this release on. Take the first paragraph out, and make the demo the first step of `docs-site/quickstart.mdx` too.
 - The release that the "Performance" part of `README.md` names, the product plan and the launch list (both in the private repo `magpie-internal`), and the Linear project.
 
-## 8. After the first release (for 0.2.0)
-
-- npm: trusted publishing needs packages that exist. On npmjs.com, for each of the 5 packages: Settings > Trusted Publisher > GitHub Actions, repository `magpiedb/magpie`, workflow `node-release.yml`. It needs npm 11.5.1 or newer and Node 22.14 or newer in the workflow, `permissions: id-token: write`, and a public repository for provenance. Then a publish job can go into `node-release.yml`, as in `python-release.yml`.
-- crates.io also has trusted publishing; `cargo publish` from your machine works without it.
-
-## 9. A bad release
+## 8. A bad release
 
 - crates.io: `cargo yank --version 0.1.0 magpiedb` (new projects cannot pick it; old lock files still can).
 - PyPI: the project page > Manage > the release > Options > Yank.
