@@ -12,6 +12,7 @@ Sides: `off` (pieces off), `base` (step B, commit `c9e9aec5`), `c1`, `c3`, `c7` 
 | `small-stores.jsonl` | the `dev` set, and the first 1,000 and 10,000 spans of five sets (`head -n`): off, before and now, each with both indexes merged into one segment | `VARIANT=zstd9-b1048576-one scripts/mac.py` (`dev` without `-one`) |
 | `tenants.jsonl` | 100 stores in one process: the bytes of the process with a little traffic and after it, pieces off and on, before and now (`now` twice) | `TENANTS=100 SPANS=1000 TEXT=3000 cargo test --release -p magpiedb --test tenant_memory -- --ignored --nocapture measure` |
 | `crash-c.jsonl` | the crash test with pieces; the tables of the traces are pushed out and loaded again between the kills. "The rounds of the crash test" below says which row is which | `scripts/crash.sh` |
+| `after-merge.jsonl` | the code after the merge with main (2026-12-14): all of `small` in a random order (`off`, `merged`), 100 stores in one process, and the 11 runs of the crash test | `scripts/mac.py`, `measure` and `scripts/crash.sh`, as above |
 | `plants-c.txt` | the planted bugs and the tests that found each | `scripts/plants-c.py` |
 
 The rounds of the crash test (`round`):

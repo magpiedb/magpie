@@ -10820,7 +10820,7 @@ Looked at next to it: a plain chat with no tool in the shapes of the common SDKs
 
 Six parts: 90,000 open traces (F173.1), the seven data sets in their normal order (F173.2), slow live traffic (F173.3), old versions in `traces/` (F173.4), 100 tenants (F173.5), what stays and how it was checked (F173.6). `Options::pieces` stays off by default.
 
-### F173.1. Pieces with 90,000 traces open at once: the store is 5% smaller than without pieces, for 1.04 times the CPU work. Before it was 8% larger, for 11 times the work
+### F173.1. Pieces with 90,000 traces open at once: the store is 5% smaller than without pieces, for 1.16 times the instructions. Before it was 8% larger, for 19 times
 
 **Status: MEASURED in bytes, counts, CPU seconds and instructions, one load of each kind; NO time was taken (the machine was shared).** Date: 2026-12-13.
 
@@ -10971,3 +10971,21 @@ What an operator can count on, with any number of stores in one process:
 - `bench/magpie/run.sh dev zstd9-b1048576` and `... live`, with pieces off and on: every answer right.
 - 40 planted bugs, each seen by a test (`plants-c.txt`, `scripts/plants-c.py`). Two more were taken out, because they change nothing that a user can see; the script says why.
 - The exports with pieces off, before and now are equal in every load of F173.1 to F173.3 and of the table above (a hash of the sorted lines).
+
+**After the merge with main (2026-12-14, release 0.2.0).** The same Mac, with other work on it. Main had changed only comments in the code of this step. Files: `after-merge.jsonl` next to the others.
+
+| | before the merge | after it |
+|---|---:|---:|
+| all of `small` in a random order: bytes with pieces / without | 673,745,686 / 711,900,985 = 0.946 | 674,172,961 / 711,899,738 = 0.947 |
+| its instructions, with / without | 1.16 | 1.17 |
+| its CPU seconds, with / without (they move with the other work) | 1.04 | 1.29 |
+| 100 tenants with traffic: more than without pieces | 45.6 to 46.6 MB | 46.1 MB |
+| the same when quiet | -0.7 to 0.3 MB | -0.3 MB |
+
+- The exports of `small` have the hash of F173.1 on both sides. The writer read 1,209 traces back and pushed no table out; its account held at most 36.8 MB.
+- The engine suite: 922 passed, 0 failed, in 81 files, with pieces off and again with `--features pieces-default`.
+- The server and S3 suites against MinIO: 598 passed, 0 failed. Node: 317 passed. Python: 36 passed.
+- The 8 upgrade tests of a store in a bucket, with the build of the next format (`docs/agents/commands.md`, gate S): 8 passed, 74 kills, no wrong store.
+- The crash test with pieces (`scripts/crash.sh`): 11 runs, 144 kills, all pass. 49 kills were between the two commits of a commit. The children pushed 3,829 tables out and loaded 1,193. No accepted write was lost.
+- `bench/magpie/run.sh dev zstd9-b1048576` and `... live`, with pieces off and on: every answer right.
+- The planted bugs were not planted again: the merge changed no line of this code that runs.

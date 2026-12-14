@@ -6,7 +6,7 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 The option `pieces` (still off by default) works for two more cases. One machine, made-up data: [F173](docs/FINDINGS.md).
 
-- **Many traces open at once.** With 90,000 open traces the store is 5% smaller than without the option, for 4% more CPU work. Before, it was 8% larger, for 11 times the work.
+- **Many traces open at once.** With 90,000 open traces the store is 5% smaller than without the option, for 16% more CPU work (counted instructions). Before, it was 8% larger, for 19 times the work.
 - **Many tenants.** 100 busy stores hold 47 MB more than without the option, not 117 MB. After 15 quiet minutes it is 0.3 MB.
 - A store made without the option now also shares the new texts of its old traces.
 
