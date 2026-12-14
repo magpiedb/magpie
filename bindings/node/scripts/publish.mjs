@@ -10,7 +10,7 @@
 //    main one names the four platform packages at this version, and (a real run by hand) `npm whoami` works.
 // 2. The four platform packages, one after the other. A platform version that is already on the registry is skipped
 //    (a second run after a stop). The first failed upload stops the run: nothing after it is tried.
-// 3. A real run checks that the registry has all four (`npm view <name>-<platform>@<version> version`, a few tries
+// 3. A real run checks that the registry has all four (`npm view <name>-<platform>@<version> version`, for up to 10 minutes
 //    for the registry to catch up). One missing: stop, the main package is not uploaded.
 // 4. Then the main package, then the same check of it.
 // npm asks for the one-time password of each upload itself. A dry run uses `npm publish --dry-run` (no login, no
@@ -64,8 +64,9 @@ const onRegistry = (name) => {
   return r.status === 0 && r.stdout.trim() === version
 }
 const waitMs = Number(process.env.MAGPIEDB_PUBLISH_WAIT_MS ?? 10000)
+// 10 minutes: npm works on a new file for "a few minutes" before it shows it (0.2.1: more than 1, less than 10).
 const onRegistrySoon = (name) => {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 60; i++) {
     if (onRegistry(name)) return true
     if (waitMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs)
   }

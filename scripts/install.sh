@@ -5,7 +5,7 @@
 #
 # It downloads the archive of your system and SHA256SUMS of the release, checks the checksum, and puts the program
 # in ~/.local/bin (it changes no shell file; it prints the PATH line if that folder is not on your PATH).
-#   MAGPIE_VERSION=0.2.0       a release (default: the newest)
+#   MAGPIE_VERSION=0.2.1       a release (default: the newest)
 #   MAGPIE_INSTALL_DIR=<dir>   where the program goes (default: ~/.local/bin)
 # Systems: macOS (Apple silicon, Intel), Linux with glibc (x64, arm64). Others: Docker or a build from source
 # (https://docs.magpiedb.com/install). The test: crates/server/tests/install.rs.

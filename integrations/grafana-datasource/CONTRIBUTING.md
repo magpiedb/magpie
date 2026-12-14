@@ -8,7 +8,7 @@ The user pages: [`README.md`](README.md) and [the Grafana guide](../../docs-site
 npm ci
 npm run typecheck && npm run lint && npm run test:ci   # the editors (Jest)
 go test ./pkg/...                                      # every query type: request body and frame (recorded answers)
-mage -v                                                # the backend for every platform
+GOFLAGS=-trimpath mage -v                              # the backend for every platform, without the folder names of this computer
 npm run build                                          # the frontend
 e2e/run.sh                                             # end to end: magpie-server + Grafana 13.4.0 and 12.3.0 in Docker
 ```
