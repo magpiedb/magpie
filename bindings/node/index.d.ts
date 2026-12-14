@@ -133,19 +133,30 @@ export interface StoredScore {
 }
 
 /**
- * Words: every part between spaces must occur (in input or output). A part of several words (`e-mail`,
- * `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
- * Phrase: the words next to each other, in order.
- * Contains: the string as typed for `LIKE '%...%'`, also inside words. One piece is found anywhere in a word:
- * `und` finds `refund`, `funding`, `REFUNDED`. With a space or a sign in it, the first piece is the end of a word,
- * the last piece is the start of a word, the pieces between are whole words, all next to each other: `fund pol`
- * finds `refund policy`. Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the same.
- * Prefix: as phrase, but the last word may go on: `refund` finds `refunded`, `refund pol` finds `refund policy`.
- * Contains and prefix read the list of different words of the store: a short piece matches many words and is
- * slower. Several pieces that match more than 16,384 different words in one segment are an error.
- * A phrase of 4,096 positions or more is an error (a position is a word, or a word of 256 bytes or more between
- * two words). Phrase, contains and prefix are one phrase each; in words, each part between spaces is one.
- * A phrase with 64 or more words of 256 bytes or more in a row between two of its words is an error too.
+ * How a text is searched, in input or output. Pick one:
+ *
+ * - `words`: every part between spaces must occur. A part of several words (`e-mail`,
+ *   `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
+ * - `phrase`: the words next to each other, in order.
+ * - `contains`: the string as typed for `LIKE '%...%'`, also inside words.
+ * - `prefix`: as `phrase`, but the last word may go on: `refund pol` finds `refund policy`.
+ *
+ * How `contains` reads its string:
+ *
+ * - One piece is found anywhere in a word: `und` finds `refund`, `funding`, `REFUNDED`.
+ * - With a space or a sign in it, the first piece is the end of a word, the last piece is the start of a word,
+ *   and the pieces between are whole words, all next to each other: `fund pol` finds `refund policy`.
+ * - Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the same.
+ *
+ * `contains` and `prefix` read the list of different words of the store, so a short piece is slower.
+ *
+ * These are errors:
+ *
+ * - several pieces that match more than 16,384 different words in one segment
+ * - a phrase of 4,096 positions or more (a position is a word, or a word of 256 bytes or more between two words)
+ * - a phrase with 64 or more words of 256 bytes or more in a row between two of its words
+ *
+ * `phrase`, `contains` and `prefix` are one phrase each; in `words`, each part between spaces is one.
  */
 export type Text = { words: string } | { phrase: string } | { contains: string } | { prefix: string }
 
@@ -507,13 +518,16 @@ export interface ScoreFilter {
 export type SameField = 'name' | 'kind' | 'model' | 'userId' | 'sessionId' | 'service' | 'environment'
 
 /**
- * One step of a step search (`TraceQuery.steps`). A plain step (no `count`, no `none`) takes one span; two plain
- * steps never take the same span. A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`,
- * `ancestorOf` comes after the last plain step above it (if there is one); a step that names a relation has only
- * the relations it names. A relation names a plain step above it, by its `as`, and joins two different spans.
+ * One step of a step search (`TraceQuery.steps`).
  *
- * `{ steps: [{ span: { text: { words: 'refund' } } }, { span: { kind: 'tool_call', hasError: true } }] }`: the word
- * refund, then a failed tool call.
+ * A plain step (no `count`, no `none`) takes one span; two plain steps never take the same span.
+ *
+ * A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf` comes after the last
+ * plain step above it (if there is one). A step that names a relation has only the relations it names. A relation
+ * names a plain step above it, by its `as`, and joins two different spans.
+ *
+ * The word refund, then a failed tool call:
+ * `{ steps: [{ span: { text: { words: 'refund' } } }, { span: { kind: 'tool_call', hasError: true } }] }`
  */
 export interface Step {
   /** A name of the step, for the relations of the steps below it. */
@@ -544,10 +558,11 @@ export interface Step {
 }
 
 /**
- * Traces that match `filter`, whose root span matches `root`, that have at least one matching span for each
- * `anySpan` entry, and at least one matching score for each `anyScore` entry. Different entries may match different
- * spans. `root`, `anySpan` and `anyScore` mean the same as in `TraceFilter`; here they are for the query with no
- * `or` and no `not`. `steps` must hold too.
+ * Finds traces. A trace must meet every condition that is given: `filter`, `root`, each entry of `anySpan` and of
+ * `anyScore`, and `steps`.
+ *
+ * Different entries of `anySpan` may match different spans. `root`, `anySpan` and `anyScore` mean the same as in
+ * `TraceFilter`; here they are for the query with no `or` and no `not`.
  */
 export interface TraceQuery {
   filter?: TraceFilter | null
@@ -561,9 +576,10 @@ export interface TraceQuery {
   anyScore?: ScoreFilter[] | null
   /**
    * Step search: spans of the trace that meet these steps, in order, in the tree, in counts, and steps that must not
-   * happen. At most 16 steps. Only here, not in `TraceFilter`. A query that would check more than 50,000 traces, read
-   * more than 200,000 spans of the steps or 200,000 parents, or do more than 20,000,000 steps of work is an error
-   * that says how to narrow it.
+   * happen. At most 16 steps. Only here, not in `TraceFilter`.
+   *
+   * A query that is too big is an error that says how to narrow it: more than 50,000 traces to check, 200,000 spans
+   * of the steps or 200,000 parents to read, or 20,000,000 steps of work.
    */
   steps?: Step[] | null
   /** By trace start; ties by trace id ascending. */
@@ -571,18 +587,26 @@ export interface TraceQuery {
   /** 0 = only the count. Default 50. */
   limit?: number | null
   /**
-   * The `nextCursor` of the page before: this page starts right after it (no offset). A cursor is a position in
-   * the sort order, not a saved result: each page is read as of its own call. A trace whose start does not change
-   * is returned exactly once, in order, also while writes go on; a new trace that sorts before the position (with
-   * 'newest': newer than page 1) is not returned and does not shift later pages. A trace whose start moves during
-   * the walk can come twice or not at all. Another sort, or a cursor of the other list, is an error.
+   * The `nextCursor` of the page before: this page starts right after it (no offset). A cursor of another sort or of
+   * the other list is an error.
+   *
+   * A cursor is a position in the sort order, not a saved result: each page is read as of its own call. While writes
+   * go on:
+   *
+   * - a trace whose start does not change is returned exactly once, in order
+   * - a new trace that sorts before the position is not returned, and does not shift later pages
+   * - a trace whose start moves during the walk can come twice or not at all
    */
   cursor?: string | null
   /**
-   * Give each trace the first `previewChars` characters of its root span's input and output. A root with no input:
-   * the input of the earliest span that has one (start, then span id). A root with no output: the output of the
-   * span that ended last among those that have one (ties: earlier start, then smaller span id). Up to 200 characters
-   * come from the trace's summary (no stored span is read); with more, the stored span of each longer text is read.
+   * Give each trace the first `previewChars` characters of its root span's input and output.
+   *
+   * - No input on the root: the input of the earliest span that has one (start, then span id).
+   * - No output on the root: the output of the span that ended last among those that have one (ties: earlier start,
+   *   then smaller span id).
+   *
+   * Up to 200 characters come from the trace's summary, and no stored span is read. With more, the stored span of
+   * each longer text is read.
    */
   previewChars?: number | null
 }
@@ -846,22 +870,34 @@ export interface SessionTraces {
 export type StrField = 'traceId' | 'kind' | 'model' | 'userId' | 'sessionId' | 'name' | 'tag'
 
 /**
- * all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch (a
- * bucket of a day is a UTC day); only buckets with a span are returned.
- * attribute: one group per value at this attribute path, read as in the attributes filter ('user.plan'). The key
- * keeps its type (text, number, true or false; 1.0 is 1). A span with a list there is in the group of each value;
- * a span with no value there (no such path, null, an object) has the key null. Attributes have no column: a path
- * with very many values is slow.
+ * What makes a group:
+ *
+ * - `'all'`: one group.
+ * - `field`: one group per value.
+ * - `time`: buckets of startedAt, `bucketMs` wide, from the Unix epoch (a bucket of a day is a UTC day). Only buckets
+ *   with a span are returned.
+ * - `attribute`: one group per value at this attribute path, read as in the attributes filter (`'user.plan'`).
+ *
+ * With `attribute`, the key keeps its type (text, number, true or false; 1.0 is 1). A span with a list there is in
+ * the group of each value. A span with no value there (no such path, null, an object) has the key null. Attributes
+ * have no column: a path with very many values is slow.
  */
 export type GroupBy = 'all' | { field: StrField } | { attribute: string } | { time: { bucketMs: number } }
 
 /**
- * A sum per group. costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
- * errorCount: failed spans (status 'error' or an error message).
- * totalTokens: input plus output tokens. cacheReadTokens and cacheWriteTokens are parts of inputTokens,
- * reasoningTokens is a part of outputTokens, inputCostNanos and outputCostNanos are parts of costNanos: never add
- * a part to its whole. timeToFirstTokenMs: the sum of the times (spans with none count 0); its percentile is the
- * useful one.
+ * A sum per group.
+ *
+ * - `costNanos`: cost in nano-dollars.
+ * - `durationMs`: spans that have not ended count 0.
+ * - `errorCount`: failed spans (status 'error' or an error message).
+ * - `totalTokens`: input plus output tokens.
+ * - `timeToFirstTokenMs`: the sum of the times (spans with none count 0); its percentile is the useful one.
+ *
+ * Some are a part of another one. Never add a part to its whole:
+ *
+ * - `cacheReadTokens` and `cacheWriteTokens` are parts of `inputTokens`
+ * - `reasoningTokens` is a part of `outputTokens`
+ * - `inputCostNanos` and `outputCostNanos` are parts of `costNanos`
  */
 export type Metric =
   | 'inputTokens'
@@ -878,12 +914,13 @@ export type Metric =
   | 'timeToFirstTokenMs'
 
 /**
- * A percentile of one value of the spans of a group: the duration (ms), or the value `of` names. Spans with no
- * value do not count: for the duration, spans that have not ended; for the cost and its two parts, spans with no
- * such cost; for the time to first token, spans with none (never taken as 0). A span always has its token counts
- * (0 when not given), the cached and reasoning ones too.
- * Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
- * approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
+ * A percentile of one value of the spans of a group: the duration (ms), or the value `of` names.
+ *
+ * Spans with no value do not count: spans that have not ended (duration), spans with no such cost, spans with no time
+ * to first token. A span always has its token counts, the cached and reasoning ones too: 0 when not given.
+ *
+ * - Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
+ * - `approx`: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
  */
 export interface Percentile {
   /** 0 to 100, at most 4 decimals. */
@@ -912,14 +949,18 @@ export interface AggregateQuery {
   /** Default 'all'. */
   groupBy?: GroupBy | null
   /**
-   * A second key, for a time series per value. groupBy must be a time bucket; thenBy is a field or an attribute.
-   * One row per bucket and value: `key` is the bucket, `key2` the value. Cost per model per hour:
-   * `{ groupBy: { time: { bucketMs: 3600000 } }, thenBy: { field: 'model' }, metrics: ['costNanos'] }`.
+   * A second key, for a time series per value. `groupBy` must be a time bucket; `thenBy` is a field or an attribute.
+   * One row per bucket and value: `key` is the bucket, `key2` the value.
    *
-   * A series is one value over all buckets. `sort` and `limit` are about the series, not single rows: the series
-   * are put in order by their count, sum or percentile over all matching spans (default: by key), the first
-   * `limit` series are kept, and every bucket of a kept series is returned. Rows come by bucket (oldest first),
-   * and inside a bucket in the order of the series.
+   * Cost per model per hour:
+   * `{ groupBy: { time: { bucketMs: 3600000 } }, thenBy: { field: 'model' }, metrics: ['costNanos'] }`
+   *
+   * A series is one value over all buckets, and `sort` and `limit` are about the series, not single rows:
+   *
+   * - the series are put in order by their count, sum or percentile over all matching spans (default: by key)
+   * - the first `limit` series are kept, and every bucket of a kept series is returned
+   *
+   * Rows come by bucket (oldest first), and inside a bucket in the order of the series.
    */
   thenBy?: { field: StrField } | { attribute: string } | null
   metrics?: Metric[] | null
@@ -1050,50 +1091,65 @@ export interface Options {
   /** Spans of recent traces the writer remembers. Default 500000. */
   traceCacheSpans?: number
   /**
-   * The memory a bulk load may use, in bytes. A store that takes 32 MB of spans with no commit in
-   * between builds its files on several threads side by side (2 to 7 times as fast), until the first pause. For the
-   * most speed write in batches and call `commit()` once, at the end. A write is then in a commit (and searchable)
-   * after 10 seconds at the latest, not after `commitInterval`. Default: a quarter of the memory of the machine or of
-   * its container, at most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.2 GB: one thread, as for a small write.
+   * The memory a bulk load may use, in bytes. Default: a quarter of the memory of the machine or of its container, at
+   * most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.2 GB: one thread, as for a small write.
+   *
+   * A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side (2 to
+   * 7 times as fast), until the first pause. For the most speed write in batches and call `commit()` once, at the end.
+   *
+   * In a bulk load a write is in a commit (and searchable) after 10 seconds at the latest, not after `commitInterval`.
    */
   loadMemoryBytes?: number
   /** Open without a writer. Many read-only processes can open one store. Default false. */
   readOnly?: boolean
   /**
-   * Keep spans this many milliseconds: the writer calls `dropBefore(now - retentionMs)` when the store opens and
-   * then every 10 minutes. The cutoff is a whole hour, so a span is gone at most 1 hour and 10 minutes after it got
-   * too old (plus the time of the drop), while the store is open. Default: not set, keep everything.
+   * Keep spans this many milliseconds. Default: not set, keep everything.
+   *
+   * The writer calls `dropBefore(now - retentionMs)` when the store opens and then every 10 minutes. The cutoff is a
+   * whole hour, so while the store is open a span is gone at most 1 hour and 10 minutes after it got too old (plus the
+   * time of the drop).
    */
   retentionMs?: number
   /**
-   * A price table. With one, `write` and `upsert` compute the cost of a span that has a model of the table and
-   * tokens and comes with no cost, and store it with the span (`costComputed: true`). The cost is computed once:
-   * a new table changes the cost of new spans only. A model that is not in the table gets no cost. Default: not
-   * set, no cost is computed.
+   * A price table. Default: not set, no cost is computed.
+   *
+   * With one, `write` and `upsert` compute the cost of a span that has a model of the table and tokens and comes with no
+   * cost, and store it with the span (`costComputed: true`). A model that is not in the table gets no cost.
+   *
+   * The cost is computed once: a new table changes the cost of new spans only.
    */
   prices?: Prices | null
   /**
-   * Mask private data. With a policy, `write`, `upsert` and `writeScores` replace every match of its rules before
-   * the write goes into the write log: no file of the store holds the original text, and no search finds it.
-   * Masked: `input`, `output`, `error`, every string value in `attributes` and `events` (all depths), and the
-   * `label` and `comment` of a score. Not masked: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`,
-   * attribute keys, numbers. A wrong rule rejects `open`. A new policy changes new writes only. Default: not set,
-   * nothing is masked.
+   * Mask private data. Default: not set, nothing is masked.
+   *
+   * With a policy, `write`, `upsert` and `writeScores` replace every match of its rules before the write goes into the
+   * write log: no file of the store holds the original text, and no search finds it.
+   *
+   * - Masked: `input`, `output`, `error`, every string value in `attributes` and `events` (all depths), and the `label`
+   *   and `comment` of a score.
+   * - Not masked: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers.
+   *
+   * A wrong rule rejects `open`. A new policy changes new writes only.
    */
   mask?: MaskPolicy | null
   /**
-   * Keep a repeated piece of a long text once (a pointer): a text that has 1 KB or more in common with another one
-   * of the same trace and hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is
-   * stored once. Every other text is written as without this option. Not a part of the file
-   * format: a store opens with either value. Default false.
+   * Keep a repeated piece of a long text once (a pointer). Default false.
+   *
+   * A text that has 1 KB or more in common with another one of the same trace and hour is cut into pieces of about 1 KB,
+   * and a piece that an earlier span of them holds is stored once. Every other text is written as without this option.
+   *
+   * Not a part of the file format: a store opens with either value.
    */
   pieces?: boolean
   /**
-   * A store that an older release wrote (an older file format):
-   * `'never'` (default): `open` fails with an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
-   * changes nothing. `'auto'`: an open for writing upgrades the store in place first. With `'auto'` no old copy is
-   * kept: there is no `upgrade.undo`, and the older release refuses the store from then on. A read-only open never
-   * upgrades.
+   * What `open` does with a store that an older release wrote (an older file format):
+   *
+   * - `'never'` (default): `open` fails with an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
+   *   changes nothing.
+   * - `'auto'`: an open for writing upgrades the store in place first. No old copy is kept: there is no `upgrade.undo`,
+   *   and the older release refuses the store from then on.
+   *
+   * A read-only open never upgrades.
    */
   upgrade?: 'never' | 'auto'
 }
@@ -1302,10 +1358,12 @@ export declare class Store {
    */
   dropBefore(cutoffMs: number): Promise<DropReport>
   /**
-   * Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its
-   * scores. Commits (first what was written so far, then the delete). When the promise resolves, no query gives
-   * the deleted data. A span written after the call stays: it starts the trace again. The bytes of the deleted
-   * spans stay in the files of the store until `purgeDeleted`.
+   * Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its scores.
+   *
+   * Commits (first what was written so far, then the delete). When the promise resolves, no query gives the deleted
+   * data. A span written after the call stays: it starts the trace again.
+   *
+   * The bytes of the deleted spans stay in the files of the store until `purgeDeleted`.
    */
   deleteTraces(what: DeleteTraces): Promise<DeleteReport>
   /** All data of one user: `deleteTraces({ userId })`. */
@@ -1313,10 +1371,11 @@ export declare class Store {
   /** One session: `deleteTraces({ sessionId })`. The scores on the session go too. */
   deleteSession(sessionId: string): Promise<DeleteReport>
   /**
-   * Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits for
-   * it. Commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted` 0 in the
-   * answer, no file of the store holds a document that was deleted before the call. The cost is the live
-   * documents of those segments (`docsRewritten`). One call serves many deletes.
+   * Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits for it.
+   * One call serves many deletes. The cost is the live documents of those segments (`docsRewritten`).
+   *
+   * Commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted` 0 in the answer, no
+   * file of the store holds a document that was deleted before the call.
    */
   purgeDeleted(): Promise<PurgeReport>
   /** Makes everything written so far durable and searchable. Returns the commit's operation stamp. */
@@ -1339,9 +1398,11 @@ export declare class Store {
    */
   aggregateScores(query: ScoreAggregateQuery): Promise<ScoreRow[]>
   /**
-   * One page of the spans of a trace without their text, by startedAt, then spanId (the order of `getTrace`), with
-   * the count of all its spans. For a trace that is too big for `getTrace`: the list draws the tree, `getSpan` gets
-   * the text of one step. Read from columns; only the parent ids are read from the stored spans of the page.
+   * One page of the spans of a trace without their text, by startedAt, then spanId (the order of `getTrace`), with the
+   * count of all its spans.
+   *
+   * For a trace that is too big for `getTrace`: the list draws the tree, `getSpan` gets the text of one step. Read from
+   * columns; only the parent ids are read from the stored spans of the page.
    */
   traceSpans(query: TraceSpansQuery): Promise<TraceSpanList>
   /**
@@ -1350,24 +1411,30 @@ export declare class Store {
    */
   getSpan(key: SpanKey): Promise<StoredSpan | null>
   /**
-   * Run diff: two traces lined up step by step, what differs at each pair, and the first step where they differ
-   * (`firstDifference`, with the reason in words). "It worked yesterday, it fails today, why?" in one call. A trace
-   * with no span is an error (`diff: trace a not found ...`). Reads at most `maxSteps` spans of each run.
+   * Run diff: "It worked yesterday, it fails today, why?" in one call. Two traces lined up step by step, what differs at
+   * each pair, and the first step where they differ (`firstDifference`, with the reason in words).
+   *
+   * A trace with no span is an error (`diff: trace a not found ...`). Reads at most `maxSteps` spans of each run.
    */
   diffTraces(query: DiffQuery): Promise<TraceDiff>
   /**
    * Why? Two groups of runs compared: what the runs of `a` have that the runs of `b` do not, as a short list of plain
-   * facts, each with its counts and two example runs. `{ a: { filter: { hasError: true } } }`: the failed runs against
-   * the others. The facts show what goes together, not what led to what. Reads the texts of at most `maxRuns` runs of
-   * each group, with half of the CPUs, one question at a time in the process.
+   * facts, each with its counts and two example runs. The facts show what goes together, not what led to what.
+   *
+   * The failed runs against the others: `{ a: { filter: { hasError: true } } }`.
+   *
+   * Reads the texts of at most `maxRuns` runs of each group, with half of the CPUs, one question at a time in the
+   * process.
    */
   whyTraces(query: WhyQuery): Promise<WhyAnswer>
   /**
-   * Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes. Each
-   * item is a string of whole lines (each ended by '\n'), at most a few MB; the next one is made when the loop asks
-   * for it, so memory stays small for a store of any size. A line has no line break inside, also not U+2028 or
-   * U+2029. The export reads the commit of the moment it starts: later writes and deletes are not in it. It keeps
-   * the files of that commit open until the loop ends; leave the loop (`break`) to give it up.
+   * Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes.
+   *
+   * Each item is a string of whole lines (each ended by '\n'), at most a few MB. The next one is made when the loop asks
+   * for it, so memory stays small for a store of any size. A line has no line break inside, also not U+2028 or U+2029.
+   *
+   * The export reads the commit of the moment it starts: later writes and deletes are not in it. It keeps the files of
+   * that commit open until the loop ends; leave the loop (`break`) to give it up.
    */
   export(query?: ExportQuery | null): AsyncGenerator<string, void, void>
   /** Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `writeScores` takes. In no promised order. */

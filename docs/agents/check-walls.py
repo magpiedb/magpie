@@ -15,6 +15,9 @@ BLOCK = 60      # words of one block
 PAGE = 500      # words of a package page, code included (the middle of 17 database packages on npm: 656)
 PACKAGE_PAGES = ["bindings/node/README.md", "bindings/python/README.md", "crates/core/README.md",
                  "crates/tantivy/README.md", "crates/server/README.md"]
+# The texts that an editor shows while a user writes code. They ship in the packages.
+EDITOR_TEXTS = ["bindings/node/index.d.ts", "bindings/python/python/magpiedb/__init__.pyi",
+                "bindings/python/python/magpiedb/_types.py"]
 # Not for users: the log of the measurements, plans, design notes, files for agents, raw results.
 INTERNAL = re.compile(r"(.*/)?(AGENTS|CLAUDE)\.md$|docs/(?!guide/|README)|(results|testdata|bench|stress|web|\.github)/"
                       r"|crates/[a-z0-9-]+/docs/|crates/tantivy/(?!README)|bindings/mastra/|docs-site/STYLE\.md$")
@@ -49,6 +52,16 @@ def blocks(text):
             part.append(line.strip() if part else re.sub(r"^\s*([-*+]|\d+\.)\s+", "", line).strip())
 
 
+def comments(code):
+    """The same lines, but only the text of the comments: /** */, a Python docstring, #:."""
+    out, at = "", 0
+    for m in re.finditer(r'/\*\*(.*?)\*/|"""(.*?)"""|((?:^[ \t]*#:[^\n]*\n)+)', code, flags=re.S | re.M):
+        text = re.sub(r"(?m)^[ \t]*(\*(?!\*)|#:)[ \t]?", "", m[1] or m[2] or m[3] or "")
+        out += "\n" * code.count("\n", at, m.start()) + text
+        at = m.end()
+    return out
+
+
 def walls(text):
     return [(n, len(b.split()), b) for n, b in blocks(text) if len(b.split()) > BLOCK]
 
@@ -60,16 +73,21 @@ def self_test():
                              ("component", f"<Note title='a b'>\n{ok}\n</Note>", 0), ("wall in a component", f"<Note>\n{wall}\n</Note>", 1),
                              ("two items", f"- {ok}\n- {ok}", 0), ("two paragraphs", f"{ok}\n\n{ok}", 0)]:
         assert len(walls(text)) == want, name
+    for name, code in [("JSDoc", f"a: 1\n  /**\n   * {wall}\n   */\nb: 2"), ("docstring", f'def f():\n\n    """{wall}"""'),
+                       ("#:", f"a = 1\nb = 2\n    #: {ok}\n    #: word\n")]:
+        assert [n for n, *_ in walls(comments(code))] == [3], name
+    assert not walls(comments(f"/** {ok}\n *\n * {ok} */\n{wall}")), "two paragraphs of a comment, and code"
+    assert not walls(comments(f"#: {ok}\na = {wall}\n#: {ok}\n")), "code between two comments"
     print("check-walls: self-test passed")
 
 
 def main():
     files = subprocess.check_output(["git", "ls-files", "-co", "--exclude-standard", "*.md", "*.mdx"], cwd=REPO, text=True).split("\n")
-    files = [f for f in files if f and not INTERNAL.match(f) and (REPO / f).is_file()]
+    files = [f for f in files if f and not INTERNAL.match(f) and (REPO / f).is_file()] + EDITOR_TEXTS
     bad = 0
     for f in files:
         text = (REPO / f).read_text()
-        found = walls(text)
+        found = walls(comments(text) if f in EDITOR_TEXTS else text)
         if len(found) != OLD.get(f, 0):
             bad += 1
             if len(found) < OLD.get(f, 0):
