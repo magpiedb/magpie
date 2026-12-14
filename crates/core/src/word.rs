@@ -1,4 +1,4 @@
-//! The search of words in one pass over their lists (ANU-72; docs/plans/WORD-PIECES.md; D-WP-1 to D-WP-6, F-WP-1).
+//! The search of words in one pass over their lists (ANU-72; docs/plans/WORD-PIECES.md; D686 to D692, F175).
 //!
 //! A level of a filter whose `text` is words, each a part of its own (`"refund order"`), with the keys (trace, user,
 //! kind, ...) and the time range of the same level, is ONE query: `Words`. Before, each word was an OR of two queries
@@ -11,15 +11,15 @@
 //! the same document. The input and the output can. So the lengths of the two lists of a field can be added, and the
 //! lengths of all four can not.
 //!
-//! In each segment (`Weight`):
+//! In each segment (`WordsWeight::answer`):
 //! 1. `look`: the keys, then the lists of each word, in the word lists of the segment only. A key or a word that is
 //!    not there: no document, and nothing else is opened. A list of every document says nothing: it is left out.
-//! 2. One list left and no range: that list. Else `Pass`: the documents are found in windows of 4,096 to 65,536
-//!    documents, one bit for each. The shortest side is put into the window; each longer side takes its documents
-//!    out, by a look at each document that is left when there are few of them (`FEW`), else by a window of its own
-//!    and an AND. The time of a document is read last, only for what is left.
-//! 3. A count with no deleted document in the segment opens as little as it can: one text field: the lengths; both:
-//!    the lengths of both less the documents that are in both (`Pass` of the two fields).
+//! 2. One list left and no range: that list. Else a `Pass`: the documents are found in windows of at most 65,536, one
+//!    bit for each. The shortest side is put into the window; each longer side takes its documents out (`Pass::and`):
+//!    a list is walked, or it is asked for each document that is left when there are few of them. The time of a
+//!    document is read last, only for what is left (`Within::keep`).
+//! 3. A count of one word with no deleted document opens as little as it can: one text field: the lengths of its
+//!    lists; both: the lengths less the documents that are in both (a `Pass` of the two fields).
 //!
 //! The bits and the cursors are reserved in the search budget of the call before they are made (`fast::call_grow`).
 //! No room: the query that this one took the place of answers the segment (`Words::old`): no document went out yet.
@@ -44,11 +44,15 @@ use crate::termfile::Terms;
 
 /// The words (64 documents each) of the largest window: 8 KB of bits.
 const WIDE: usize = 1 << 10;
-/// The words of a window after a jump (a `seek`, or a list with a long gap): a caller that jumps from document to
-/// document pays for 4,096 documents, not for 65,536.
-const SMALL: usize = 1 << 6;
-/// A look at one document in one list costs about as much as this many documents of a list put into a window.
-const FEW: u64 = 10;
+/// The words of the first window (`Pass::size`): one block of `edge.rs`.
+const SMALL: usize = 1 << 3;
+/// The price of a document that is looked up in the lists of a side, in documents of a list that is put into a
+/// window: each time that a list must go on to it, and each document whatever it meets (measured, F175).
+const GO_ON: u64 = 5;
+const ASK: u64 = 2;
+/// More than one document of this many in a window: the column is asked for every document of the range, not for the
+/// time of each document (F175).
+const MANY: u64 = 3;
 
 /// What this query did in a store (`testing::word_counts`).
 #[derive(Default)]
@@ -65,7 +69,7 @@ pub(crate) struct State {
 type Segs = HashMap<SegmentId, Seg, std::hash::BuildHasherDefault<crate::packed::Mix>>;
 
 /// The fields of a word in a segment, found once: four looks at the fields of the segment and two at its columns,
-/// for each segment of each search, were a fifth of a search of a rare word (F-WP-2).
+/// for each segment of each search, were a fifth of a search of a rare word (F175).
 struct Seg {
     /// Some span has a pointer in the input, in the output: only then W of the field has a word (scan.rs `answer`).
     pointed: [bool; 2],
@@ -323,7 +327,6 @@ impl Side {
     fn apart(&self) -> bool {
         self.of[0] == 0 || self.of[1] == 0
     }
-
 }
 
 /// A side of a pass: some lists of a `Side`, the most documents that they have, and if no document is in two of them.
@@ -362,6 +365,8 @@ pub(crate) struct WordsWeight {
 enum Answer {
     None,
     All,
+    /// One list alone. It is asked one document at a time by an AND or an OR: through the bits of a pass that was 1.2
+    /// times the work of main (a user next to an OR of two words).
     One(SegmentPostings),
     Pass(Pass),
     /// A range alone, or the query of before (no room).
@@ -439,25 +444,33 @@ impl WordsWeight {
         // Many documents to ask: the first and the last time of each block of documents (edge.rs) leave out the
         // blocks that are outside the range. The first query of a segment reads its times once for that.
         let blocks = (cost * 16 > u64::from(seg.max_doc())).then(|| crate::edge::blocks_of(seg, &col.col));
-        Ok(Some(Some(Within { times: col, all: times.all, first, last, blocks })))
+        Ok(Some(Some(Within { times: col, all: times.all, first, last, blocks, there: vec![] })))
+    }
+
+    /// The sides of a segment, and the range for its documents (None: every one is in it). None: no document matches.
+    fn asked<'a>(&self, seg: &SegmentReader, look: &'a Look) -> tantivy::Result<Option<(&'a [Side], Option<Within>)>> {
+        if let Some(sides) = &look.sides {
+            if let Some(within) = self.within(seg, sides.first().map_or(0, Side::cost))? {
+                return Ok(Some((sides, within)));
+            }
+        }
+        self.counts().add(NONE, 1);
+        Ok(None)
     }
 
     fn answer(&self, seg: &SegmentReader, look: &Look, boost: tantivy::Score) -> tantivy::Result<Answer> {
-        let Some(sides) = &look.sides else {
-            self.counts().add(NONE, 1);
-            return Ok(Answer::None);
-        };
-        let Some(within) = self.within(seg, sides.first().map_or(0, Side::cost))? else {
-            self.counts().add(NONE, 1);
-            return Ok(Answer::None);
-        };
+        let Some((sides, within)) = self.asked(seg, look)? else { return Ok(Answer::None) };
+        self.answer_of(seg, sides, within, boost)
+    }
+
+    fn answer_of(&self, seg: &SegmentReader, sides: &[Side], within: Option<Within>, boost: tantivy::Score) -> tantivy::Result<Answer> {
         if sides.is_empty() {
             self.counts().add(LENGTHS, 1);
             let Some(_) = within else { return Ok(Answer::All) };
             let range = crate::query::time_range(self.q.fields.started_at, self.q.range.0, self.q.range.1).expect("a range was asked");
             return Ok(Answer::Other(range.weight(EnableScoring::disabled_from_schema(&self.schema))?.scorer(seg, boost)?));
         }
-        if let (None, [side]) = (&within, &sides[..]) {
+        if let (None, [side]) = (&within, sides) {
             let mut lists = side.lists.iter().flatten();
             if let (Some((inv, info)), None) = (lists.next(), lists.next()) {
                 self.counts().add(PASS, 1);
@@ -485,19 +498,24 @@ impl WordsWeight {
         let mut desk = Desk::take();
         for (lists, cost, apart) in sides {
             let from = desk.open;
-            for (inv, info) in lists.iter().flatten() {
+            // The longest first: a document that is looked up is most often in that one.
+            let mut order = [None; 4];
+            order.iter_mut().zip(lists).for_each(|(o, l)| *o = l.as_ref());
+            order.sort_unstable_by_key(|l| std::cmp::Reverse(l.map_or(0, |l| l.1.doc_freq)));
+            for (inv, info) in order.into_iter().flatten() {
                 inv.read_block_postings_again(info, IndexRecordOption::Basic, desk.next())?;
             }
             let lists = from..desk.open;
             desk.sides.push(Open { lists, cost, apart });
         }
         crate::fast::hold(reader);
-        Ok(Some(Pass { desk, max_doc: seg.max_doc(), within, start: 0, end: 0, word: 0, base: 0, left: 0..0, floor: 0, doc: 0, _lease: lease }))
+        Ok(Some(Pass { desk, max_doc: seg.max_doc(), within, start: 0, end: 0, size: SMALL as u32 * 64, word: 0, base: 0, left: 0..0, floor: 0, asked: 0, doc: 0, _lease: lease }))
     }
 
     /// The count of a segment with no deleted document.
     fn count_all(&self, seg: &SegmentReader, look: &Look) -> tantivy::Result<u32> {
-        if let (Some([side]), (None, None)) = (look.sides.as_deref(), self.q.range) {
+        let Some((sides, within)) = self.asked(seg, look)? else { return Ok(0) };
+        if let ([side], None) = (sides, &within) {
             // One word or one key alone: the lengths of its lists, less the documents that are in both text fields.
             if side.apart() {
                 self.counts().add(LENGTHS, 1);
@@ -511,7 +529,7 @@ impl WordsWeight {
                 None => self.old()?.count(seg),
             };
         }
-        Ok(match self.answer(seg, look, 1.0)? {
+        Ok(match self.answer_of(seg, sides, within, 1.0)? {
             Answer::None => 0,
             Answer::All => seg.max_doc(),
             Answer::One(mut one) => one.count_including_deleted(),
@@ -603,7 +621,7 @@ struct Sheets {
 }
 
 /// The sheets of one pass. They are used again by a later one: a search of a rare word took as long to make them new
-/// for each segment (16 KB of zeros, a KB for each list) as to read its lists (F-WP-2). At most `DESKS` lie idle in
+/// for each segment (16 KB of zeros, a KB for each list) as to read its lists (F175). At most `DESKS` lie idle in
 /// the process, each with at most `LISTS` cursors (0.6 MB in all), and they hold no bytes of a file.
 struct Desk(Option<Box<Sheets>>);
 
@@ -728,18 +746,20 @@ fn has(side: &mut [Cursor], doc: DocId) -> bool {
     side.iter_mut().any(|l| l.seek(doc) == doc)
 }
 
-/// Puts the documents of a side before `end` into the window. Gives how many it put there (one in two lists is two).
-fn put(side: &mut [Cursor], end: DocId, bits: &mut Bits) -> u64 {
-    let mut n = 0;
+/// Puts the documents of a side before `end` into the window. Gives how many it put there (one in two lists is two),
+/// and the last one.
+fn put(side: &mut [Cursor], end: DocId, bits: &mut Bits) -> (u64, DocId) {
+    let (mut n, mut last) = (0, 0);
     for l in side {
         l.take(end, |docs| {
             for &d in docs {
                 bits[(d / 64) as usize % WIDE] |= 1 << (d % 64);
             }
             n += docs.len() as u64;
+            last = last.max(docs.last().copied().unwrap_or(0));
         });
     }
-    n
+    (n, last)
 }
 
 /// How many of the documents of a side before `end` are in the window (a side that is `apart` only).
@@ -760,16 +780,17 @@ struct Within {
     last: i64,
     /// edge.rs: the first and the last time of each block of `edge::BLOCK` documents.
     blocks: Option<crate::edge::Blocks>,
+    /// The documents of one block that are in the range.
+    there: Vec<DocId>,
 }
+
+/// The words of bits of a block of times.
+const BLOCK_WORDS: usize = (crate::edge::BLOCK / 64) as usize;
 
 /// A window ends before this many blocks (4,096 documents) with no time of the range.
 const GAP: usize = 8;
 
 impl Within {
-    fn has(&self, doc: DocId) -> bool {
-        self.times.col.first(doc).is_some_and(|t| t >= self.first && t <= self.last)
-    }
-
     /// Can a document of the block be in the range?
     #[inline]
     fn meets(&self, (first, last): &(i64, i64)) -> bool {
@@ -801,50 +822,65 @@ impl Within {
         end.min((last as DocId + 1) * crate::edge::BLOCK)
     }
 
-    /// Takes the documents outside the range out of the words `at` of a window whose word `w` starts at document
-    /// `base + (w - at.start) * 64`. Gives how many are left.
-    fn keep(&self, base: DocId, at: Range<usize>, bits: &mut Bits) -> u64 {
-        let (mut docs, mut times, mut n, mut left) = ([0; 64], [None; 64], 0, 0);
-        let mut ask = |docs: &[DocId], bits: &mut Bits| {
-            times[..docs.len()].fill(None);
-            self.times.col.first_vals(docs, &mut times[..docs.len()]);
-            for (&d, t) in docs.iter().zip(&times) {
-                let out = !t.is_some_and(|t| t >= self.first && t <= self.last);
-                bits[(d / 64) as usize % WIDE] &= !(u64::from(out) << (d % 64));
-                left += u64::from(!out);
-            }
-        };
-        let mut whole = 0;
-        for w in at.clone() {
-            let mut x = bits[w];
-            if x == 0 {
-                continue;
-            }
-            let from = base + (w - at.start) as u32 * 64;
+    /// Takes the documents outside the range out of a window whose first document is `start`, the first one of a block,
+    /// and which has at most `n` documents. Gives how many are left.
+    fn keep(&mut self, start: DocId, n: u64, bits: &mut [u64]) -> u64 {
+        // Many of the documents: the column gives all that are in the range, at less for each than for one that is asked.
+        let many = n * MANY > bits.len() as u64 * 64;
+        let (mut docs, mut asked, mut left) = ([0; 64], 0, 0);
+        for at in (0..bits.len()).step_by(BLOCK_WORDS) {
+            let from = start + at as u32 * 64;
+            let to = bits.len().min(at + BLOCK_WORDS);
+            let words = &mut bits[at..to];
             if let Some(blocks) = &self.blocks {
-                // The word is in one block (`edge::BLOCK` is 8 words).
                 let block = &blocks[(from / crate::edge::BLOCK) as usize];
                 if !self.meets(block) {
-                    bits[w] = 0;
+                    words.fill(0);
                     continue;
                 }
                 if self.all && block.0 >= self.first && block.1 <= self.last {
-                    whole += u64::from(x.count_ones());
+                    left += words.iter().map(|w| u64::from(w.count_ones())).sum::<u64>();
                     continue;
                 }
             }
-            while x != 0 {
-                docs[n] = from + x.trailing_zeros();
-                x &= x - 1;
-                n += 1;
-                if n == docs.len() {
-                    ask(&docs, bits);
-                    n = 0;
+            if many {
+                let end = self.times.col.num_docs().min(from + crate::edge::BLOCK);
+                self.there.clear();
+                self.times.col.get_docids_for_value_range(self.first..=self.last, from..end, &mut self.there);
+                let mut inside = [0u64; BLOCK_WORDS];
+                self.there.iter().for_each(|d| inside[((d - from) / 64) as usize] |= 1 << (d % 64));
+                for (w, i) in words.iter_mut().zip(inside) {
+                    *w &= i;
+                    left += u64::from(w.count_ones());
+                }
+                continue;
+            }
+            for w in at..to {
+                let mut x = bits[w];
+                while x != 0 {
+                    docs[asked] = start + w as u32 * 64 + x.trailing_zeros();
+                    x &= x - 1;
+                    asked += 1;
+                    if asked == docs.len() {
+                        left += self.each(start, &docs, bits);
+                        asked = 0;
+                    }
                 }
             }
         }
-        ask(&docs[..n], bits);
-        left + whole
+        left + self.each(start, &docs[..asked], bits)
+    }
+
+    /// Asks the column for the times of at most 64 documents in one call, and takes those outside the range out.
+    fn each(&self, start: DocId, docs: &[DocId], bits: &mut [u64]) -> u64 {
+        let (mut times, mut left) = ([None; 64], 0);
+        self.times.col.first_vals(docs, &mut times[..docs.len()]);
+        for (&d, t) in docs.iter().zip(&times) {
+            let inside = t.is_some_and(|t| t >= self.first && t <= self.last);
+            bits[((d - start) / 64) as usize] &= !(u64::from(!inside) << (d % 64));
+            left += u64::from(inside);
+        }
+        left
     }
 }
 
@@ -857,6 +893,10 @@ pub(crate) struct Pass {
     /// The window is `start..end`. The word of `bits` of a document is its number / 64, in a ring of `WIDE` words.
     start: DocId,
     end: DocId,
+    /// The documents of the next window: 512 for the first one and after a jump of the caller (`seek`), then four
+    /// times as many in each, at most 65,536. A caller that goes from place to place does not pay for what it does
+    /// not read, and the documents of a user lie close together.
+    size: u32,
     /// The documents of the window after `doc`: what is left of the word of `doc` (`word`, whose first document is
     /// `base`), and the words of `bits` that were not walked yet.
     word: u64,
@@ -864,6 +904,8 @@ pub(crate) struct Pass {
     left: Range<usize>,
     /// No document before this one is wanted.
     floor: DocId,
+    /// The last document that `seek_danger` was asked for.
+    asked: DocId,
     doc: DocId,
     _lease: Lease,
 }
@@ -873,16 +915,6 @@ impl Pass {
     fn side(&mut self, i: usize) -> &mut [Cursor] {
         let s = &mut *self.desk;
         &mut s.lists[s.sides[i].lists.clone()]
-    }
-
-    /// About how many documents side `i` has in the window, from its length.
-    fn here(&self, i: usize) -> u64 {
-        self.desk.sides[i].cost * u64::from(self.end - self.start) / u64::from(self.max_doc)
-    }
-
-    /// Is it cheaper to look up each of `n` documents in the lists of side `i` than to walk these lists in the window?
-    fn look_up(&self, i: usize, n: u64) -> bool {
-        n * self.desk.sides[i].lists.len() as u64 * FEW < self.here(i)
     }
 
     /// Starts the next window that has a document of the shortest side, and puts that side into it. Gives how many
@@ -903,12 +935,12 @@ impl Pass {
         if at >= self.max_doc {
             return None;
         }
-        // A window that follows the last one is wide, one after a jump is small. It starts at the word of its first
-        // document and ends at a place that is a whole number of windows, so it never goes round the ring. Not after
-        // the end of the segment: a store has many small ones, and each word of a window is work.
-        let wide = WIDE as u32 * 64;
-        let size = if at / wide * wide <= self.end { wide } else { SMALL as u32 * 64 };
-        self.start = at / 64 * 64;
+        // It starts at the block of its first document and ends at a place that is a whole number of windows, so it
+        // never goes round the ring. Not after the end of the segment: a store has many small ones, and each word of a
+        // window is work.
+        let size = self.size;
+        self.size = (size * 4).min(WIDE as u32 * 64);
+        self.start = at / crate::edge::BLOCK * crate::edge::BLOCK;
         self.end = ((at / size + 1) * size).min(self.max_doc.next_multiple_of(64));
         if let Some(w) = &self.within {
             self.end = w.end(at, self.end);
@@ -917,109 +949,82 @@ impl Pass {
         self.left = w..w + ((self.end - self.start) / 64) as usize;
         let s = &mut *self.desk;
         s.bits[self.left.clone()].fill(0);
-        Some(put(&mut s.lists[s.sides[0].lists.clone()], self.end, &mut s.bits))
+        let (n, last) = put(&mut s.lists[s.sides[0].lists.clone()], self.end, &mut s.bits);
+        // The documents of a trace or of a user lie close together: the window ends after the last one, so the longer
+        // sides are asked for that part only.
+        self.end = (last / 64 + 1) * 64;
+        self.left.end = w + ((self.end - self.start) / 64) as usize;
+        Some(n)
     }
 
     /// Side `i` takes the documents that it does not have out of the window, where at most `n` are left. Gives how
-    /// many are left.
-    fn and(&mut self, i: usize, n: u64) -> u64 {
-        let look_up = self.look_up(i, n);
+    /// many are left. Its short lists go into a window of their own; what is not there is looked up in its long ones.
+    /// `count`: only the number is asked for, the window can be left as it is.
+    fn and(&mut self, i: usize, n: u64, count: bool) -> u64 {
+        let (start, end, max_doc) = (self.start, self.end, u64::from(self.max_doc));
         let s = &mut *self.desk;
         let side = &mut s.lists[s.sides[i].lists.clone()];
-        let mut left = 0;
-        if look_up {
-            for (k, word) in s.bits[self.left.clone()].iter_mut().enumerate() {
-                let mut x = *word;
-                while x != 0 {
-                    let bit = x.trailing_zeros();
-                    x &= x - 1;
-                    match has(side, self.start + k as u32 * 64 + bit) {
-                        true => left += 1,
-                        false => *word &= !(1 << bit),
-                    }
-                }
-            }
-            return left;
+        // About how many documents a list has in the window, from its length: they are walked, or each of the `n`
+        // documents is looked up.
+        let look_up = |l: &Cursor| {
+            let here = u64::from(l.list.doc_freq()) * u64::from(end - start) / max_doc;
+            n.min(here) * GO_ON + n * ASK < here
+        };
+        let (long, short) = side.split_at_mut(side.partition_point(look_up)); // the longest is the first
+        seek(short, start);
+        if count && long.is_empty() && s.sides[i].apart {
+            return count_in(short, end, &s.bits);
         }
         s.other[self.left.clone()].fill(0);
-        seek(side, self.start);
-        put(side, self.end, &mut s.other);
-        for (a, b) in s.bits[self.left.clone()].iter_mut().zip(&s.other[self.left.clone()]) {
+        put(short, end, &mut s.other);
+        let mut left = 0;
+        for (k, (a, b)) in s.bits[self.left.clone()].iter_mut().zip(&s.other[self.left.clone()]).enumerate() {
+            if *a == 0 {
+                continue;
+            }
+            let mut x = if long.is_empty() { 0 } else { *a & !b };
             *a &= b;
+            while x != 0 {
+                let bit = x.trailing_zeros();
+                x &= x - 1;
+                *a |= u64::from(has(long, start + k as u32 * 64 + bit)) << bit;
+            }
             left += u64::from(a.count_ones());
         }
         left
     }
 
-    /// The documents that are left of `n` in the window after side `i`: none when the side has no document in it, and
-    /// then no window before its next document is needed.
-    fn after(&mut self, i: usize, n: u64) -> u64 {
-        let next = first(self.side(i));
-        if next >= self.end {
-            self.floor = self.floor.max(next);
-            return 0;
-        }
-        n
-    }
-
-    /// The next window that has a document of the answer. False: there is none.
-    fn fill(&mut self) -> bool {
+    /// The next window that has a document of the answer, and how many it has (with one side and no range: at most).
+    /// `count`: only the number is asked for. None: there is no other one.
+    fn fill(&mut self, count: bool) -> Option<u64> {
         while let Some(mut n) = self.start() {
-            for i in 1..self.desk.sides.len() {
-                n = self.after(i, n);
-                if n == 0 {
-                    break;
-                }
-                n = self.and(i, n);
-            }
-            if n > 0 {
-                if let Some(w) = &self.within {
-                    n = w.keep(self.start, self.left.clone(), &mut self.desk.bits);
+            let sides = self.desk.sides.len();
+            for i in 1..sides {
+                if n > 0 {
+                    n = self.and(i, n, count && i + 1 == sides && self.within.is_none());
                 }
             }
+            if let (Some(w), true) = (&mut self.within, n > 0) {
+                n = w.keep(self.start, n, &mut self.desk.bits[self.left.clone()]);
+            }
             if n > 0 {
-                return true;
+                return Some(n);
             }
         }
         self.left = 0..0;
-        false
+        None
     }
 
     /// The count of every document, deleted ones too, of a new pass.
     fn count_all(&mut self) -> u64 {
-        let mut total = 0;
-        let last = self.desk.sides.len() - 1;
-        if last > 0 && self.within.is_none() && self.desk.sides[last].apart {
-            // The last side needs no window of its own: each of its documents is looked up in the window.
-            while let Some(mut n) = self.start() {
-                for i in 1..=last {
-                    n = self.after(i, n);
-                    if n == 0 {
-                        break;
-                    }
-                    if i == last && !self.look_up(i, n) {
-                        let s = &mut *self.desk;
-                        let side = &mut s.lists[s.sides[i].lists.clone()];
-                        seek(side, self.start);
-                        n = count_in(side, self.end, &s.bits);
-                    } else {
-                        n = self.and(i, n);
-                    }
-                }
-                total += n;
-            }
-            return total;
-        }
-        while self.fill() {
-            total += self.desk.bits[self.left.clone()].iter().map(|w| u64::from(w.count_ones())).sum::<u64>();
-        }
-        total
+        debug_assert!(self.desk.sides.len() > 1 || self.within.is_some(), "a document can be in two lists of one side");
+        std::iter::from_fn(|| self.fill(true)).sum()
     }
 
     /// The count of the documents that are not deleted, of a new pass.
     fn count_alive(&mut self, alive: &AliveBitSet) -> u64 {
         let mut total = 0;
-        while self.fill() {
+        while self.fill(false).is_some() {
             for (k, w) in self.left.clone().enumerate() {
                 let mut x = self.desk.bits[w];
                 while x != 0 {
@@ -1043,7 +1048,7 @@ impl Pass {
                     return true;
                 }
             }
-            if !self.fill() {
+            if self.fill(false).is_none() {
                 self.stop();
                 return false;
             }
@@ -1078,7 +1083,7 @@ impl DocSet for Pass {
             return self.stop();
         }
         if target >= self.end {
-            (self.word, self.left, self.floor) = (0, 0..0, target);
+            (self.word, self.left, self.floor, self.size) = (0, 0..0, target, SMALL as u32 * 64);
         } else if self.word != 0 && target - self.base < 64 {
             self.word &= u64::MAX << (target - self.base);
         } else {
@@ -1094,20 +1099,13 @@ impl DocSet for Pass {
     }
 
     fn seek_danger(&mut self, target: DocId) -> SeekDangerResult {
-        if target >= TERMINATED {
-            return SeekDangerResult::SeekLowerBound(target);
-        }
-        if target == self.doc {
-            return SeekDangerResult::Found;
-        }
-        if target < self.end {
+        let near = target < self.asked.saturating_add(crate::edge::BLOCK);
+        self.asked = target;
+        if near || target < self.end || target >= TERMINATED {
             let doc = self.seek(target);
-            return match doc == target {
-                true => SeekDangerResult::Found,
-                false => SeekDangerResult::SeekLowerBound(doc),
-            };
+            return if doc == target && target < TERMINATED { SeekDangerResult::Found } else { SeekDangerResult::SeekLowerBound(doc) };
         }
-        // Outside the window: the lists are asked for this one document, and no window is made for it.
+        // Far from the last question: the lists are asked for this one document, and no window is made for it.
         (self.word, self.left, self.end) = (0, 0..0, 0);
         for i in 0..self.desk.sides.len() {
             let side = self.side(i);
@@ -1117,35 +1115,12 @@ impl DocSet for Pass {
             }
         }
         self.floor = target + 1;
-        if self.within.as_ref().is_some_and(|w| !w.has(target)) {
-            return SeekDangerResult::SeekLowerBound(target + 1);
+        let word = &mut [1 << (target % 64)];
+        if self.within.as_ref().is_some_and(|w| w.each(target / 64 * 64, &[target], word) == 0) {
+            return SeekDangerResult::SeekLowerBound(self.floor);
         }
         self.doc = target;
         SeekDangerResult::Found
-    }
-
-    fn fill_buffer(&mut self, buffer: &mut [DocId; COLLECT_BLOCK_BUFFER_LEN]) -> usize {
-        if self.doc == TERMINATED {
-            return 0;
-        }
-        buffer[0] = self.doc;
-        let mut n = 1;
-        loop {
-            while self.word != 0 {
-                let doc = self.base + self.word.trailing_zeros();
-                self.word &= self.word - 1;
-                if n == buffer.len() {
-                    // The buffer is full: this is the document that the pass stands on.
-                    self.doc = doc;
-                    return n;
-                }
-                buffer[n] = doc;
-                n += 1;
-            }
-            if !self.next_word() {
-                return n;
-            }
-        }
     }
 
     #[inline]
@@ -1154,7 +1129,10 @@ impl DocSet for Pass {
     }
 
     fn size_hint(&self) -> u32 {
-        self.desk.sides[0].cost.min(u64::from(self.max_doc)) as u32
+        // Some documents are in both fields: 4 of 5, as Tantivy says of an OR. An AND of Tantivy goes by it.
+        let side = &self.desk.sides[0];
+        let docs = if side.apart { side.cost } else { side.cost * 4 / 5 };
+        docs.min(u64::from(self.max_doc)) as u32
     }
 
     fn cost(&self) -> u64 {

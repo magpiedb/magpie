@@ -1,5 +1,5 @@
 //! Is the term file (`.term`) of a segment in memory? A list of the traces index asks, for each segment it reads
-//! (ANU-132, D552, D553). A list of spans with words asks it too, of the span index (word.rs `few`, D-WP-4).
+//! (ANU-132, D552, D553). A list of spans with words asks it too, of the span index (word.rs `few`, D689).
 //!
 //! A list can read a string (a trace id, a name) from the dictionary of its column, a block that is unpacked and
 //! walked, or from the term dictionary of the field, one path of an FST. In memory the path is much less work than the
@@ -40,7 +40,7 @@ const MISSES: u32 = 16;
 /// that was just written is in memory, whatever its size.) 50,000 traces are about 11 MB (F142).
 const LOAD_BYTES: usize = 16 << 20;
 /// The same for the span index: its term files have the words of the texts. `few` asks only in an index of at most
-/// 1,000,000 documents: the largest files of such stores had 19 to 29 MB (F-WP-3).
+/// 1,000,000 documents: the largest files of such stores had 19 to 29 MB (F175).
 const LOAD_SPANS: usize = 32 << 20;
 /// A file is read into memory for the lists at most once in this time: a machine with too little memory would read it
 /// again and again.

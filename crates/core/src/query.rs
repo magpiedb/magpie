@@ -1496,7 +1496,7 @@ impl Store {
         // The text parts of `text` for the direct path: one word or a phrase each (None: a `contains` or `prefix`).
         let mut nparts: Option<Vec<std::sync::Arc<crate::fast::Part>>> = fl.text.as_ref().map(|_| Vec::new());
         // The words of `text` when every part of it is one word: the level is one pass over word lists (word.rs,
-        // D-WP-1), with its keys and its time range. None: a part is something else.
+        // D686), with its keys and its time range. None: a part is something else.
         let mut ones: Option<Vec<String>> = (fl.text.is_some() && crate::word::on(&self.scan)).then(Vec::new);
         // The text conditions go LAST in the AND (docs/DESIGN-PIECES.md 6.1): Tantivy does not ask a later query
         // for a segment where an earlier one has no document (F51), so a segment that the other conditions rule
@@ -2477,7 +2477,7 @@ impl Store {
     fn top_by_time(&self, s: &Searcher, q: &dyn Query, c: &TopByTime, count: bool) -> Result<(u64, Vec<Cand>)> {
         let every = || (0..s.segment_readers().len() as SegmentOrdinal).collect::<Vec<_>>();
         // A list of spans with words, in a small index in memory: the segments that can have a document (word.rs
-        // `few`, D-WP-4). Few documents to start from: this thread makes the list, as for `short`.
+        // `few`, D689). Few documents to start from: this thread makes the list, as for `short`.
         let words = q.downcast_ref::<crate::word::Words>().filter(|_| !count && c.limit > 0);
         let files = words.and(self.span_files.as_ref()).map(Terms::of);
         let _after = After(files.clone());
@@ -2533,7 +2533,7 @@ impl Store {
                 let (n, cands) = (Count, c.clone()).collect_segment(weight.as_ref(), ord, seg)?;
                 Ok((n as u64, cands))
             } else {
-                Ok((0, c.collect(weight.as_ref(), ord, seg)?))
+                Ok((0, c.collect_segment(weight.as_ref(), ord, seg)?))
             }
         };
         let (mut n, mut cands, mut kept): (u64, Vec<Cand>, Vec<i64>) = (0, vec![], vec![]);
@@ -2757,26 +2757,6 @@ impl TopByTime {
         let limit = if page == 0 { 0 } else { page.saturating_add(skip).saturating_add(1).min(s.num_docs() as usize) };
         let open = s.segment_readers().iter().map(|_| ListColumns::default()).collect();
         TopByTime { time_field, id_field, id2_field, newest: sort == Sort::Newest, limit, after: after.map(Arc::new), open: Arc::new(open), work: Default::default(), terms }
-    }
-
-    /// The candidates of a segment. The id columns (and the places of a cursor in them) are opened at the first
-    /// document: a segment with none, which a search meets often, costs the search alone.
-    fn collect(&self, weight: &dyn Weight, ord: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<Vec<Cand>> {
-        let mut rows: Option<tantivy::Result<TopByTimeSeg>> = None;
-        let alive = seg.alive_bitset();
-        weight.for_each_no_score(seg, &mut |docs| {
-            if docs.is_empty() || matches!(rows, Some(Err(_))) {
-                return;
-            }
-            if let Ok(rows) = rows.get_or_insert_with(|| self.for_segment(ord, seg)) {
-                for &doc in docs {
-                    if alive.is_none_or(|a| a.is_alive(doc)) {
-                        rows.collect(doc, 0.0);
-                    }
-                }
-            }
-        })?;
-        Ok(rows.transpose()?.map_or_else(Vec::new, TopByTimeSeg::harvest))
     }
 
     /// The time column of a segment.

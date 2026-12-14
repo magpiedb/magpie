@@ -604,7 +604,7 @@ const COLS: u8 = 4;
 const POS: u8 = 5;
 /// The column `trace_id` (gate 4c, D302).
 const IDS: u8 = 6;
-/// The column `started_at` of the one pass over the lists of words (word.rs, D-WP-5).
+/// The column `started_at` of the one pass over the lists of words (word.rs, D690).
 const TIMES: u8 = 7;
 
 /// The first part of a segment: one pass over its columns of own pieces, two looks at word lists.
@@ -2293,7 +2293,7 @@ fn cols_of(ask: &Ask, state: &ReaderState, seg: &SegmentReader, tank: &mut crate
 }
 
 /// The column `started_at` of a segment, for a range next to words (word.rs). Opening it is work for each block of 512
-/// values (200,000 instructions for 400,000 spans, F-WP-2: more than the search itself), so it is kept as the columns
+/// values (200,000 instructions for 400,000 spans, F175: more than the search itself), so it is kept as the columns
 /// of the pieces are: in the budget of the store, forgotten with its segment or when the room is needed.
 pub(crate) struct Times {
     /// None: opened for one query only (no room, or a layout the preflight declined).

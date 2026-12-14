@@ -42,10 +42,11 @@
 //! Reads: a read inside one block gives a slice of that block (no copy); a read over several raw blocks gives the
 //! bytes of the folder (mmap, no copy); a read over several blocks with one zstd block in them is put together once.
 //! Unpacked zstd blocks are kept in one cache per store (`Cache`, 16 MiB, counted in bytes; the oldest goes out, and
-//! one that was read since it came in or since its last turn gets one more turn: D-WP-6). A read longer than a quarter of the cache, and every read of a merge (a thread of Tantivy's merge pool),
-//! does not put its blocks into the cache (they would push out every block of the queries); such a thread keeps the
-//! last block it unpacked of each file (up to 64 files), so a merge that reads many small lists of one block of each
-//! of its files unpacks each block about once. A raw block is read from the folder and checked at every read, and
+//! one that was read since it came in or since its last turn gets one more turn: D691). A read longer than a quarter
+//! of the cache, and every read of a merge (a thread of Tantivy's merge pool), does not put its blocks into the cache
+//! (they would push out every block of the queries); such a thread keeps the last block it unpacked of each file (up
+//! to 64 files), so a merge that reads many small lists of one block of each of its files unpacks each block about
+//! once. A raw block is read from the folder and checked at every read, and
 //! the read gives back the bytes it checked (a change of the file under a running reader is an error, not data; a
 //! zstd block is checked when it is unpacked, and the cache holds those checked bytes). The budget counts the blocks
 //! the cache holds, not all memory: a slice that Tantivy still holds keeps its block in memory after the cache let
@@ -343,7 +344,7 @@ struct Held {
 struct Lru {
     map: HashMap<(u64, u32), Held, std::hash::BuildHasherDefault<Mix>>,
     /// tick -> (file, block): the oldest first. A read does not move its block (that was half of the work of opening a
-    /// short list, F-WP-2): a block that was read is put at the end when its turn to go comes.
+    /// short list, F175): a block that was read is put at the end when its turn to go comes.
     order: BTreeMap<u64, (u64, u32)>,
     tick: u64,
     bytes: usize,
