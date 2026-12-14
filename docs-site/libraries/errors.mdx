@@ -71,7 +71,14 @@ More rules of text search: [text search](/queries/text-search).
 
 The store keeps free space on its volume: 5% of it, at least 16 MiB and at most 1 GiB. In Rust, the option `min_free_bytes` sets it; `Some(0)` turns it off.
 
-A write fails when it would leave less free space than the reserve plus the room the store needs for the commits and merges of what it has accepted: `write`, `upsert` and `writeScores` fail before the disk is full. So a large batch can fail while the free space is still above the reserve. The message says how many bytes are free and how many the store keeps. Queries, commits, deletes, drops and the purge still work. Writes pass again when there is room.
+`write`, `upsert` and `writeScores` fail before the disk is full. They need free space for two things together:
+
+- the reserve
+- the room the store needs for the commits and merges of what it has accepted
+
+So a large batch can fail while the free space is still above the reserve. The message says how many bytes are free and how many the store keeps.
+
+Queries, commits, deletes, drops and the purge still work. Writes pass again when there is room.
 
 ## When the writer fails
 

@@ -148,7 +148,9 @@ On the server, one question takes at most a quarter of the memory of the machine
     - It sees only what the store holds. A run with more than 5,000 steps is not read, and the answer says so.
   </Accordion>
   <Accordion title="Why is my fact not there?">
-    A fact must also hold among runs of about the same length, of one user, of one day and of one name. A word that only long runs have is not a fact when the failed runs are just longer. `notes` says how many differences fell away for that reason. It also says how many only go with a fact that is shown: an error word that is always in the runs of one failed step.
+    A fact must also hold among runs of about the same length, of one user, of one day and of one name. A word that only long runs have is not a fact when the failed runs are just longer.
+
+    `notes` says how many differences fell away for that reason. It also says how many only go with a fact that is shown: an error word that is always in the runs of one failed step.
 
     `notLookedAt` names what the answer is not sure of, as a common word that the new prompt also has.
   </Accordion>

@@ -128,7 +128,11 @@ With TLS, use `https://`. With tenants and `--auth trusted-header`, the client s
 
 ## Log in from the browser
 
-Start the server with `--auth keys` and `--public-url`, the address your agents use. Then an agent needs only the URL: no key in its config. The first time, the agent opens a Magpie page in the browser. You type a key with the `read` right, or a login code from your admin, and you allow the agent. The agent then gets its own token: read-only, for your tenant, and only for MCP.
+Start the server with `--auth keys` and `--public-url`, the address your agents use. Then an agent needs only the URL: no key in its config.
+
+1. The first time, the agent opens a Magpie page in the browser.
+2. You type a key with the `read` right, or a login code from your admin, and you allow the agent.
+3. The agent gets its own token: read-only, for your tenant, and only for MCP.
 
 ```sh
 magpie-server --tenants-dir tenants \

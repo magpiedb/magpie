@@ -115,7 +115,27 @@ Each call of the SDK is one `model_generation` span: the messages as `role: text
 | An agent framework | Use the setup of the framework instead ([OpenTelemetry](/guides/opentelemetry)): it traces the model calls already. |
 
 <Accordion title="How this page was checked">
-  Each tab was run in the 0.1.0 guide, with no other setting, on 2026-12-12 against release 0.1.0 (macOS, Apple silicon), and with the address in a variable on 2026-12-10, against a local fake of the OpenAI and Anthropic APIs, not a real model: `crates/server/e2e/sdk/run.mjs` in the repo. The app in each case had no tracing code. Its prompt was found by a word of it, as one `model_generation` span with the model, the tokens and the answer. Versions: Python `openai` 3.66.0, `anthropic` 2.19.0, `openinference-instrumentation-openai` 0.1.79, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1; Node.js `openai` 7.72.0, `@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0. Not tested: streaming answers, TypeScript run with `tsx` or `ts-node`, bundlers, and Next.js.
+  Each tab was run with no other setting on 2026-12-12 (release 0.1.0, macOS on Apple silicon), and with the address in a variable on 2026-12-10. The API was a local fake of the OpenAI and Anthropic APIs, not a real model. The script: `crates/server/e2e/sdk/run.mjs` in the repo.
+
+  The app in each case had no tracing code. Its prompt was found by a word of it, as one `model_generation` span with the model, the tokens and the answer.
+
+  | Python package | Version |
+  |---|---|
+  | `openai` | 3.66.0 |
+  | `anthropic` | 2.19.0 |
+  | `openinference-instrumentation-openai` | 0.1.79 |
+  | `openinference-instrumentation-anthropic` | 3.4.1 |
+  | `opentelemetry-distro` | 0.67b1 |
+
+  | Node.js package | Version |
+  |---|---|
+  | `openai` | 7.72.0 |
+  | `@anthropic-ai/sdk` | 1.19.0 |
+  | `@arizeai/openinference-instrumentation-openai` | 4.7.3 |
+  | `@arizeai/openinference-instrumentation-anthropic` | 1.0.9 |
+  | `@opentelemetry/sdk-node` | 0.302.0 |
+
+  Not tested: streaming answers, TypeScript run with `tsx` or `ts-node`, bundlers, and Next.js.
 </Accordion>
 
 <Columns cols={2}>

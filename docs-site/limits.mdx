@@ -9,22 +9,36 @@ These limits are of release 0.2.0. Each row names its source: a file in this rep
 
 | Limit | What to know | Source |
 |---|---|---|
-| **One writer per store** | Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer. | `crates/core/src/store.rs` (the refusal: `another writer has this store open`); the server README, "Limits" |
-| **No replication and no failover** | No second live copy takes over. With `--s3`, read-only servers can answer queries from the bucket, but the writer is one process on one disk. If its disk is lost, the writes after its last upload are lost: about 10 s with the defaults. | [`crates/server/docs/reference.md`, "What can be lost"](/reference/server-s3#what-can-be-lost) |
-| **Not encrypted on disk** | Anyone who can read the folder can read all of its data. Use an encrypted disk or bucket. | [`SECURITY.md`](/security) |
+| **One writer per store** | Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer. | `crates/core/src/store.rs` (the refusal: `another writer has this store open`); [Request limits, "Other limits"](/reference/server-limits#other-limits) |
+| **No replication and no failover** | No second live copy takes over. With `--s3`, read-only servers can answer queries from the bucket, but the writer is one process on one disk. If its disk is lost, the writes after its last upload are lost: about 10 s with the defaults. | [S3, "What can be lost"](/reference/server-s3#what-can-be-lost) |
+| **Not encrypted on disk** | Anyone who can read the folder can read all of its data. Use an encrypted disk or bucket. | [Security](/security) |
 | **Upgrade in place** | `magpie-server upgrade` upgrades a store of an older format in place, also a store in a bucket, and keeps the old files until you finalize. The store takes no writes and no reads while it runs, and it was tested with a test format only, because no release changed the format yet. | [Upgrade a store](/operations/upgrade); `crates/core/src/door.rs`; D250, D251, D560 in `docs/PLAN.md` |
-| **Backup of a running store** | Export and import, or stop the server and copy the folder; both were run for [Operations, "Backup"](/operations/backup-import#backup). Since 0.2.0: `magpie-server backup` copies the last commit while the server writes. It works on Linux and macOS only. After a crash of the server with writes not yet committed, start the server once before a backup (the backup refuses until then); each backup copies the whole store (no incremental backup); a copy of the folder with `cp` while a writer runs is still not tested. | `crates/core/src/backup.rs`, `crates/server/tests/backup.rs`; D425 to D431 in `docs/PLAN.md` |
+| **Backup of a running store** | Since 0.2.0, `magpie-server backup` copies the last commit while the server writes, on Linux and macOS only. Or: export and import, or stop the server and copy the folder. More below. | [Backup](/operations/backup-import#backup); `crates/core/src/backup.rs`, `crates/server/tests/backup.rs`; D425 to D431 in `docs/PLAN.md` |
 | **Threads and memory per open store** | 8 threads per tenant store and one search pool of up to 8 threads per process. In the 0.1.0 memory test, about 7 MB before any write, 11 to 25 MB after small writes. Tenants under a pod limit need a setting (below). | [Operations, "Memory and threads"](/operations/errors-memory#memory-and-threads); `docs/FINDINGS.md` F25, F100 |
 | **New data is searchable after the next commit** | The store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. On a busy Mac, the median wait from an OTLP reply to finding the span was 1,207 ms over 40 sends (`results/user-review/searchable-delay.json`, F90). | One run on 2026-12-04 with other builds running. Test: `crates/server/tests/searchable.rs` |
 
 <AccordionGroup>
+<Accordion title="Backup of a running store">
+- Each backup copies the whole store: there is no incremental backup.
+- After a crash of the server with writes not yet committed, start the server once before a backup. The backup refuses until then.
+- A copy of the folder with `cp` while a writer runs is still not tested.
+- Export and import, and a copy of the folder of a stopped server, were both run for [Backup](/operations/backup-import#backup).
+</Accordion>
 <Accordion title="Threads per store, and the thread limit of the system">
-- Since 0.2.0: a tenant store holds 8 threads, and the process has one search pool of up to 8 threads for all its stores.
+- Since 0.2.0: a tenant store holds 8 threads, and the process has one search pool of up to 8 threads for all its stores. A server with one store (`--dir`) needs no setting.
 - The system limits the threads: macOS stops a process at 6,144 (`sysctl kern.num_taskthreads`), a container at its pids limit.
-- With tenants the server reads the limit and keeps a reserve (an eighth of the limit, 16 to 512 threads). It does not open a store that has no room for its threads: it closes the store used longest ago first, or answers `503` `THREADS` with `Retry-After: 1` while every open store is in use. On a Mac with 8 or more CPUs that is about 698 open stores.
-- A pids limit of a Kubernetes pod (`podPidsLimit`) is not seen. On cgroup v2 a container sees only its own cgroup, and the limit of the pod is in the cgroup above it. The server then writes no warning and makes no check before an open. It still answers `503` `THREADS` when an open gets no thread, and opens a failed store again.
-- With a limit of the pod, set `--max-open-tenants` by hand. Threads of one store, times the stores, plus the server's own threads (about 40, and up to 512 more under load) must stay under the limit.
-- A server with one store (`--dir`) needs no setting.
+- With tenants the server reads the limit and keeps a reserve: an eighth of the limit, 16 to 512 threads. On a Mac with 8 or more CPUs that leaves room for about 698 open stores.
+- The server does not open a store that has no room for its threads. It closes the store used longest ago first. While every open store is in use, it answers `503` `THREADS` with `Retry-After: 1`.
+</Accordion>
+<Accordion title="The thread limit of a Kubernetes pod">
+The server does not see a pids limit of the pod (`podPidsLimit`). On cgroup v2 a container sees only its own cgroup, and the limit of the pod is in the cgroup above it.
+
+So the server writes no warning and makes no check before an open. It still answers `503` `THREADS` when an open gets no thread, and opens a failed store again.
+
+Set `--max-open-tenants` by hand. Two numbers together must stay under the limit:
+
+- the threads of one store, times the stores
+- the server's own threads: about 40, and up to 512 more under load
 </Accordion>
 </AccordionGroup>
 
@@ -34,10 +48,10 @@ These limits are of release 0.2.0. Each row names its source: a file in this rep
 |---|---|---|
 | **No SQL, and no query language as text** | Every query is JSON ([the query overview](/queries/overview)). There are no joins between stores, no user-defined functions, and no sub-queries beyond `and`, `or`, `not` and the span conditions of a trace query. | `crates/core/src/query.rs` |
 | **A filter is at most 32 levels deep; a span at most 64** | Deeper is refused (`400`). | D107 in `docs/PLAN.md`; `testdata/query-examples.json` |
-| **Some sums visit every matching span** | A sum with a filter on `kind`, `model` and time only, grouped by kind, model or whole hours, reads saved sums per hour. A sum with any other filter (a text, a user, a tag, an attribute), a bucket that is not whole hours, or a percentile visits every matching span. | `crates/server/docs/reference.md`, "Query API", item "groupBy", "Cost"; [the aggregate reference](/reference/api/aggregate) |
-| **A group by attribute** | It reads, in each part of the store, the spans of every value of that path: a path with very many values is slow. | The same item |
-| **Queries have no budget** | A query takes no place in the server's queue and has no limit of work or memory. A very wide query can hold the server's CPU. | [`SECURITY.md`](/security), "Not bounded yet" |
-| **Exports have no time or size limit** | Each export holds one thread of the server while it runs. | [`crates/server/docs/reference.md`, "Limits"](/reference/server#limits) |
+| **Some sums visit every matching span** | A sum with a filter on `kind`, `model` and time only, grouped by kind, model or whole hours, reads saved sums per hour. A sum with any other filter (a text, a user, a tag, an attribute), a bucket that is not whole hours, or a percentile visits every matching span. | [Sum tokens and cost](/reference/api/aggregate), "What a sum costs" |
+| **A group by attribute** | It reads, in each part of the store, the spans of every value of that path: a path with very many values is slow. | The same page |
+| **Queries have no budget** | A query takes no place in the server's queue and has no limit of work or memory. A very wide query can hold the server's CPU. | [Security](/security#what-the-server-does-with-requests-from-outside), "Not bounded yet" |
+| **Exports have no time or size limit** | Each export holds one thread of the server while it runs. | [Request limits, "Other limits"](/reference/server-limits#other-limits) |
 | **Large numbers in JavaScript** | `costNanos` sums above 2^53 lose precision in JavaScript (JSON numbers). | The same section |
 
 ## Text search
@@ -53,37 +67,53 @@ These limits come from the rules of the engine. "The test file" is [`testdata/qu
 | **Signs and spaces are not in the index** | So `contains` is not a byte-for-byte `LIKE`: `a-b`, `a b` and `a,b` are the same. | The test file |
 | **`text` does not look in error messages** | `errorText` looks only there. | The test file |
 | **Attribute values have no text search** | An attribute filter is an exact match of a whole value. | The test file |
-| **Languages with no spaces, and Korean** | Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words. A run of these characters is found by pairs of characters, so `words` and `phrase` do not find one character inside a longer run: `{"words": "반"}` does not find `반갑습니다`, but `contains` does. Chinese and Japanese are found too. 16 languages have a test sentence. | `docs/FINDINGS.md` F30; the test file |
+| **Languages with no spaces, and Korean** | Thai, Lao, Khmer, Burmese and Korean text is found by pairs of characters. So `words` and `phrase` do not find one character inside a longer run; `contains` does. More below. | `docs/FINDINGS.md` F30; the test file |
 | **No ranking by relevance** | Lists come by time (newest or oldest first), not by a score of how well a text matches. The store keeps no field norms (since format 12). | D210 in `docs/PLAN.md` |
 | **No search by meaning** | No embeddings, no vectors. Text search is by words. | `crates/core/src/query.rs`, the type `Text`: `words`, `phrase`, `contains`, `prefix` |
+
+<Accordion title="Languages with no spaces, and Korean">
+- Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words.
+- Example: `{"words": "반"}` does not find `반갑습니다`, but `contains` does.
+- Chinese and Japanese are found too. 16 languages have a test sentence.
+</Accordion>
 
 ## Server
 
 | Limit | What to know | Source |
 |---|---|---|
-| **x64 builds are tested on x64 only by the release workflow** | The workflow tested each 0.1.0 archive on its own system (Linux also in CentOS 7), and each image on its own CPU: start, a trace stored and found, the viewer, a restart with the data. By hand, Linux x64 and the amd64 image were run only under emulation, and macOS x64 only with Rosetta 2. The Compose file was run on 2026-12-06 with the image 0.1.0, the Kubernetes file on 2026-12-07 on k3s (one node, in Docker). | `.github/workflows/server-release.yml` and [its run for 0.1.0](https://github.com/magpiedb/magpie/actions/runs/47653823662); [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"; [Docker](/operations/docker) |
-| **Speed of the server is not measured** | The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. | [`crates/server/docs/reference.md`, "Limits"](/reference/server#limits) |
-| **No rate limit** | API keys have no expiry date and no limits per key. | [`crates/server/docs/reference.md`, "Limits"](/reference/server#limits) |
-| **No client certificates (mTLS)** | A new TLS certificate needs a restart. | [`crates/server/docs/reference.md`, "TLS"](/reference/tenants-and-keys#tls) |
-| **One value for all tenants** | One mask policy and one price table. Use `--tenant-settings` to set retention per tenant. | The server README, "Retention", "Masking", "Limits" |
-| **Tenants and S3 do not go together** | `--tenants-dir` with `--s3` is refused. | [`crates/server/docs/reference.md`, "Limits of S3"](/reference/server-s3#limits-of-s3) |
-| **A delete and a purge do not touch copies** | Copies outside the store folder (backups, exports, S3) keep the data. A span that arrives after a delete is kept. | The server README, "Query API", item "Deletes for privacy" |
-| **Retention gives no fixed time** | No fixed time by which the bytes of a dropped span leave the disk. For that, use a delete and a purge. | The server README, "Retention" |
-| **Masking finds only what a rule matches** | No rule finds names of people. Text with a JSON escape inside a value (`bob\u0040example.com`) is not found. The time a mask costs on the server is not measured. | The server README, "Masking"; with 10 rules a load of the engine took 0 to 10% longer, `docs/FINDINGS.md` F55 |
-| **Not stored from OTLP** | Span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. OpenTelemetry has no standard name for `tags`. Since 0.2.0, Magpie reads `langfuse.trace.tags`. | The server README, "Limits" |
-| **The GenAI conventions are still in development** | When they change, the mapping gets a new version; spans already stored keep the old one. | The server README, "Mapping" |
-| **The largest request is 64 MiB** | `--max-body-bytes`, the OTLP spec's default. An SDK's full batch of 512 model calls of 50 KB (26 MB) fits. A larger request is refused with `413`, which the SDK does not send again: that batch is lost. | [`crates/server/docs/reference.md`, "Limits"](/reference/server#limits); `docs/FINDINGS.md` F99 |
-| **A busy server answers `429`** | 16 writes run and 64 wait (gRPC `UNAVAILABLE`), with `Retry-After: 1`. | [`crates/server/docs/reference.md`, "Limits"](/reference/server#limits); `docs/FINDINGS.md` F109 |
+| **x64 builds are tested on x64 only by the release workflow** | By hand, Linux x64 and the amd64 image were run only under emulation, and macOS x64 only with Rosetta 2. More below. | `.github/workflows/server-release.yml` and [its run for 0.1.0](https://github.com/magpiedb/magpie/actions/runs/47653823662); [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"; [Docker](/operations/docker) |
+| **Speed of the server is not measured** | The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. | [Request limits, "Other limits"](/reference/server-limits#other-limits) |
+| **No rate limit** | API keys have no expiry date and no limits per key. | [Request limits, "Other limits"](/reference/server-limits#other-limits) |
+| **No client certificates (mTLS)** | A new TLS certificate needs a restart. | [Tenants, API keys and TLS](/reference/tenants-and-keys#tls) |
+| **One value for all tenants** | One mask policy and one price table. Use `--tenant-settings` to set retention per tenant. | [Server flags, "Data"](/reference/server#data) |
+| **Tenants and S3 do not go together** | `--tenants-dir` with `--s3` is refused. | [Limits of S3](/reference/server-s3#limits-of-s3) |
+| **A delete and a purge do not touch copies** | Copies outside the store folder (backups, exports, S3) keep the data. A span that arrives after a delete is kept. | [Deletes](/operations/deletes#how-the-two-routes-work) |
+| **Retention gives no fixed time** | No fixed time by which the bytes of a dropped span leave the disk. For that, use a delete and a purge. | [Retention](/operations/data-lifecycle#what-goes-and-when) |
+| **Masking finds only what a rule matches** | No rule finds names of people. Text with a JSON escape inside a value (`bob\u0040example.com`) is not found. The time a mask costs on the server is not measured. | [Masking](/reference/mapping-cost-masking#masking). With 10 rules a load of the engine took 0 to 10% longer, `docs/FINDINGS.md` F55 |
+| **Not stored from OTLP** | Span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. OpenTelemetry has no standard name for `tags`. Since 0.2.0, Magpie reads `langfuse.trace.tags`. | [What the mapping does not keep](/reference/mapping-cost-masking#what-the-mapping-does-not-keep) |
+| **The GenAI conventions are still in development** | When they change, the mapping gets a new version; spans already stored keep the old one. | [Mapping](/reference/mapping-cost-masking#what-the-mapping-does-not-keep) |
+| **The largest request is 64 MiB** | `--max-body-bytes`, the OTLP spec's default. An SDK's full batch of 512 model calls of 50 KB (26 MB) fits. A larger request is refused with `413`, which the SDK does not send again: that batch is lost. | [Request limits](/reference/server-limits#the-body-limit); `docs/FINDINGS.md` F99 |
+| **A busy server answers `429`** | 16 writes run and 64 wait (gRPC `UNAVAILABLE`), with `Retry-After: 1`. | [Request limits](/reference/server-limits#writes-at-a-time); `docs/FINDINGS.md` F109 |
 | **Memory under load is measured on one Mac only** | 16 full SDK batches at once took the server to 1.0 to 1.3 GB. More numbers below. Not measured on Linux. | `docs/FINDINGS.md` F99 |
-| **The memory count of a write is an estimate** | Checked against the real decode for the body shapes in `crates/server/tests/budget_alloc.rs`, not a proof. Not measured on Linux. | [`SECURITY.md`](/security); `docs/FINDINGS.md` F78 |
-| **The viewer is a first look, not a dashboard** | Read-only, no saved views, no edits. Not tested in Safari itself or on a phone. More below. | The server README, "Viewer" |
+| **The memory count of a write is an estimate** | Checked against the real decode for the body shapes in `crates/server/tests/budget_alloc.rs`, not a proof. Not measured on Linux. | [Security](/security#what-the-server-does-with-requests-from-outside); `docs/FINDINGS.md` F78 |
+| **The viewer is a first look, not a dashboard** | Read-only, no saved views, no edits. Not tested in Safari itself or on a phone. More below. | [Viewer](/reference/viewer#limits) |
 
 <AccordionGroup>
+<Accordion title="How the builds were tested">
+- The release workflow tested each 0.1.0 archive on its own system (Linux also in CentOS 7), and each image on its own CPU. The test: start, a trace stored and found, the viewer, a restart with the data.
+- The Compose file was run on 2026-12-06 with the image 0.1.0.
+- The Kubernetes file was run on 2026-12-07 on k3s (one node, in Docker).
+</Accordion>
 <Accordion title="How the server reads a body that it refuses">
-- **Over the size limit (`413`).** Over HTTP, a body over the limit by at most 64 MiB is read to its end and dropped, so the client gets the `413`. A longer one closes the connection, and a client that sends its whole body before it reads may see no answer (`docs/FINDINGS.md` F99).
-- **Busy (`429`).** Over HTTP the server reads the refused body to its end and drops it, so the client gets the `429`. Under overload the server so reads bytes it does not keep: at most `--max-body-bytes` for each refused request, within `--body-timeout`; no decode, no write (`docs/FINDINGS.md` F109).
-- **A body that says it is longer than `--max-body-bytes`** is not read: its connection closes, and a client that sends its whole body before it reads may see no answer.
-- **Other answers from the head of a request (`401`, `403`, `404`, `405`, `415`).** Since 0.2.0: the server reads the rest of the body and drops it, at most `--max-body-bytes` in all and within `--body-timeout` after the headers, so a client that sends its whole body before it reads (such as Python's `urllib`) gets the answer.
+Over HTTP, the server reads a refused body to its end and drops it: no decode, no write. So a client that sends its whole body before it reads (such as Python's `urllib`) gets the answer.
+
+| Answer | How much it reads |
+|---|---|
+| `413`, over the size limit | At most 64 MiB over the limit (`docs/FINDINGS.md` F99). |
+| `429`, busy | At most `--max-body-bytes` for each refused request, within `--body-timeout` (`docs/FINDINGS.md` F109). |
+| `401`, `403`, `404`, `405`, `415` | Since 0.2.0: at most `--max-body-bytes` in all, within `--body-timeout` after the headers. |
+
+A longer body, or one that says it is longer than `--max-body-bytes`, closes the connection. A client that sends its whole body before it reads may then see no answer.
 </Accordion>
 <Accordion title="Memory under load (one Mac)">
 - 16 full SDK batches at once took the server to 1.0 to 1.3 GB.
@@ -109,10 +139,10 @@ These limits come from the rules of the engine. "The test file" is [`testdata/qu
 | **A lifecycle rule can delete live data** | A lifecycle rule that expires current objects under the prefix deletes live data. | The same section |
 | **One file of a store in a bucket: at most about 97.6 GiB** | 10,000 parts of 10 MiB. | The same section |
 | **A versioned bucket keeps old versions** | A delete and the cleanup leave the old versions, also of data deleted for privacy, until a lifecycle rule expires them. | The same section |
-| **The write log is not in the bucket** | Writes after the last upload live on the writer's disk only. | [`crates/server/docs/reference.md`, "What can be lost"](/reference/server-s3#what-can-be-lost) |
-| **The service must refuse a second create of an object** | `If-None-Match: *`. The server checks it at start. AWS S3 does since August 2024. Checked on MinIO, and on Amazon S3 by every writer start of the EC2 run. | The server README, "Limits of S3"; `docs/FINDINGS.md` F95 |
+| **The write log is not in the bucket** | Writes after the last upload live on the writer's disk only. | [S3, "What can be lost"](/reference/server-s3#what-can-be-lost) |
+| **The service must refuse a second create of an object** | `If-None-Match: *`. The server checks it at start. AWS S3 does since August 2024. Checked on MinIO, and on Amazon S3 by every writer start of the EC2 run. | [Limits of S3](/reference/server-s3#limits-of-s3); `docs/FINDINGS.md` F95 |
 | **Big files have one test** | Files above 10 MiB (a multipart upload) are uploaded by one test, on MinIO and once on Amazon S3. | [`docs/S3.md`](https://github.com/magpiedb/magpie/blob/main/docs/S3.md), "Open risks, and what to check on real S3"; `docs/FINDINGS.md` F95 |
-| **An import writes to a local folder only** | To import into a store in a bucket: stop the writer, import into its folder, start it again. | The server README, "Limits of S3" |
+| **An import writes to a local folder only** | To import into a store in a bucket: stop the writer, import into its folder, start it again. | [Limits of S3](/reference/server-s3#limits-of-s3) |
 
 <AccordionGroup>
 <Accordion title="What the S3 tests cover, and what they do not">
@@ -146,8 +176,15 @@ All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against
 | Load of real text, one writer thread | 454,445 chat spans (`real-wildchat`) in 13.7 s. Coding-agent spans (`real-swe-smith`): not measured on format 14. | F107, the same files |
 
 - One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
-- One race against 13 other engines has been run: the same data, the same 8 queries, one AWS machine, every answer checked (F105; the README section "Against 13 other engines"; [Benchmarks](/benchmarks)). Magpie wins some rows and loses others there: its bulk load is 3.5 to 4.6x slower than the fastest (0.1.0; 0.2.0 loads 3 to 7 times as fast on that machine type, F155). This guide makes no other claim that Magpie is faster or smaller than another product.
-- Known weak spots of the engine are listed in F21 and, at 1 billion spans, in F106 (the load slows as the store grows; the top users by cost take 19 s; 0.2.0 makes that sum 6.9 times faster at 100 million spans, F118). With pieces on (off by default), Q8 and Q4 are slower in the race (F105); every other result stays.
+- In one race against 13 other engines, Magpie wins some rows and loses others: [Benchmarks](/benchmarks). All had the same data, the same 8 queries and one AWS machine, with every answer checked (F105).
+- The bulk load of 0.1.0 is 3.5 to 4.6x slower there than the fastest. Release 0.2.0 loads 3 to 7 times as fast on that machine type (F155).
+- This guide makes no other claim that Magpie is faster or smaller than another product.
+
+Known weak spots of the engine:
+
+- At 98 GB and 93 GB: the list in F21.
+- At 1 billion spans (F106), the load slows as the store grows, and the top users by cost take 19 s. Release 0.2.0 makes that sum 6.9 times faster at 100 million spans (F118).
+- With pieces on (off by default), Q8 and Q4 are slower in the race (F105); every other result stays.
 
 ## Next steps
 

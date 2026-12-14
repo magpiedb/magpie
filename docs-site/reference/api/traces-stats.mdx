@@ -96,7 +96,9 @@ curl localhost:4318/v1/traces/stats -d '{
 </ResponseField>
 
 <ResponseField name="buckets" type="object[]">
-  Trace starts per bucket: every bucket from the one of `from` to the one of `to - 1`, the empty ones too, oldest first. No window (no trace and no `from`): no buckets. A read trace is in exactly one bucket, so the buckets add up to `scanned`, `failed`, the tokens and the cost. Only with a `from` and no `to` can a trace start after now: it is then in no bucket.
+  Trace starts per bucket: every bucket from the one of `from` to the one of `to - 1`, the empty ones too, oldest first. No window (no trace and no `from`): no buckets.
+
+  A read trace is in exactly one bucket, so the buckets add up to `scanned`, `failed`, the tokens and the cost. Only with a `from` and no `to` can a trace start after now: it is then in no bucket.
 
   <Expandable title="bucket">
     <ResponseField name="at" type="integer">
@@ -121,7 +123,9 @@ curl localhost:4318/v1/traces/stats -d '{
 </ResponseField>
 
 <Accordion title="How the server keeps the work small">
-The server reads the traces newest first, in time windows that double, from one minute back from the newest trace of the store (or from the query's `to` when that is earlier). In each window, it gives every span condition the window's start as its lowest start: no answer changes. The engine's joins and counts cover only the windows read.
+The server reads the traces newest first, in time windows that double, from one minute back from the newest trace of the store (or from the query's `to` when that is earlier).
+
+In each window, it gives every span condition the window's start as its lowest start: no answer changes. The engine's joins and counts cover only the windows read.
 
 With more matches than the cap, the server reads the time from the newest trace back to at most twice the time that holds the newest 100,000 matches, whatever the server's clock. Older matches cost nothing.
 </Accordion>

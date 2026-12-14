@@ -49,10 +49,16 @@ The server must not run on the same store: the import is a writer, and with a se
 | `--format` | reads |
 |---|---|
 | `magpie` | The lines of `POST /v1/export` and `POST /v1/export/scores` (F36): one span or one score per line, in the JSON shape of `span` and `score`. Span and score lines can share a file. Every field comes back as it was exported, also `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `timeToFirstTokenMs`, `inputCost`, `outputCost`, and a computed cost (`costComputed` stays `true`; no price table needed). |
-| `otlp` | OTLP/JSON, one `ExportTraceServiceRequest` (`{"resourceSpans": [...]}`) per line: what the Collector's `file` exporter writes by default (`format: json`, no compression). Ids as hex text (upper or lower case), 64-bit numbers as text, enums as numbers, unknown fields ignored. Each line goes through the code of `POST /v1/traces`, so a span from a file equals the span of live ingest. A request printed over many lines must be one line first: `jq -c . trace.json`. Else every line is skipped, and the import ends with exit 1 and `nothing was imported: ... Is --format otlp right?`: the format is right, the lines are not. |
+| `otlp` | OTLP/JSON, one `ExportTraceServiceRequest` (`{"resourceSpans": [...]}`) per line: what the Collector's `file` exporter writes by default (`format: json`, no compression). More below. |
 | `langsmith` | LangSmith runs, one per line, with the field names of LangSmith's "Run (span) data format" (docs.langchain.com/langsmith/run-data-format). The runs API returns them; the bulk export writes the same fields as Parquet (make JSON lines from it first; not tested). |
 
-The `otlp` format was tested with the example file of the OpenTelemetry project (`tests/samples/otlp-trace.json`). The exporter's file format is taken from its README; a Collector binary was not run. For the same computed costs as live ingest, give the import the server's `--prices` file.
+What the `otlp` format reads:
+
+- Ids are hex text (upper or lower case), 64-bit numbers are text, and enums are numbers. Unknown fields are ignored.
+- Each line goes through the code of `POST /v1/traces`, so a span from a file equals the span of live ingest. For the same computed costs, give the import the server's `--prices` file.
+- A request printed over many lines must be one line first: `jq -c . trace.json`. Else every line is skipped, and the import ends with exit 1 and `nothing was imported: ... Is --format otlp right?`. The format is right, the lines are not.
+
+The `otlp` format was tested with the example file of the OpenTelemetry project (`tests/samples/otlp-trace.json`). The exporter's file format is taken from its README; a Collector binary was not run.
 
 <Accordion title="How LangSmith runs map to spans">
 
@@ -154,7 +160,12 @@ At the end, one line of JSON goes to stdout, its keys in alphabetical order. Sin
 
 ## Memory
 
-`--memory-mb` limits the whole import, the store that it writes too. While the files are read, half of it holds the spans. In the second pass three quarters of it (seven eighths with less than about 1.2 GB) are for the store, which takes the spans as a [bulk load](/libraries/write-spans#load-a-lot-of-spans): more memory means more threads that write, up to three quarters of the CPUs. With less than about 1 GB the store writes on one thread. One line must fit in memory several times (an OTLP line is a whole request).
+`--memory-mb` limits the whole import, the store that it writes too.
+
+- While the files are read, half of it holds the spans.
+- In the second pass, three quarters of it are for the store (seven eighths with less than about 1.2 GB). The store takes the spans as a [bulk load](/libraries/write-spans#load-a-lot-of-spans): more memory means more threads that write, up to three quarters of the CPUs.
+- With less than about 1 GB the store writes on one thread.
+- One line must fit in memory several times (an OTLP line is a whole request).
 
 Measured on 809,982 spans, 1.13 GB of lines, on an AWS machine with 16 CPUs and 64 GB (`results/anu131-groups/`, finding F155). The peak is the memory of the process without the files that it reads, in MiB:
 
@@ -164,11 +175,21 @@ Measured on 809,982 spans, 1.13 GB of lines, on an AWS machine with 16 CPUs and 
 | one half of the lines, into a store that has the other half (most spans join a stored trace) | 17.7 s | 1,886 | 20.9 s | 1,240 |
 | the same file a second time (every span replaces a stored span) | 29.7 s | 2,216 | 34.6 s | 1,271 |
 
-The limit is what the import plans with. The process took up to a quarter more of it at 1,024 MB and up to 8% more at 2,048, most when the import replaces stored spans. With `--memory-mb 256` it took 303 to 441 MiB. Give a container a quarter more than the limit, and with a limit under 1,024, at least 200 MB more.
+The limit is what the import plans with. The process took more in this test:
+
+| `--memory-mb` | what the process took |
+|---|---|
+| 256 | 303 to 441 MiB |
+| 1,024 | up to a quarter more |
+| 2,048 | up to 8% more |
+
+At 1,024 and 2,048 the most was for an import that replaces stored spans. Give a container a quarter more than the limit, and with a limit under 1,024, at least 200 MB more.
 
 ## Disk
 
-The temporary folder holds every span once as JSON: about the size of the input (for `otlp` and `langsmith`, of the spans after the mapping). With more than 64 temporary files, 64 are first merged into one, and the folder holds that one twice for a moment. The folder is removed at the end, also after an error or Ctrl-C. After a kill it stays, and the next import of the same store removes it. The import never removes a folder that holds anything but its own files.
+The temporary folder holds every span once as JSON: about the size of the input (for `otlp` and `langsmith`, of the spans after the mapping). With more than 64 temporary files, 64 are first merged into one, and the folder holds that one twice for a moment.
+
+The folder is removed at the end, also after an error or Ctrl-C. After a kill it stays, and the next import of the same store removes it. The import never removes a folder that holds anything but its own files.
 
 ## A store that has data already
 
@@ -186,7 +207,13 @@ Right after the import there are more files (24 to 26 here). The store joins the
 
 In this test, importing the newer half first and the older half second left one file per point in time, just as in an empty store. A bulk load holds off merges until the index has 200 segments. With the default memory that is about 11 GB of text, an estimate. The largest load in F155 was 4.8 GB.
 
-So for a large history, **import first, into an empty store, then go live.** If the server is live already, export the live store. Import the history and that export into a new store, and point the server at the new store. An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both. The server's `--retention` holds for imported spans too.
+So for a large history, **import first, into an empty store, then go live.** If the server is live already:
+
+1. Export the live store.
+2. Import the history and that export into a new store.
+3. Point the server at the new store.
+
+An import into the live store works and loses nothing; lists and time filters on the stretches with two files read both. The server's `--retention` holds for imported spans too.
 
 ## Limits of the import
 

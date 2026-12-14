@@ -68,7 +68,8 @@ A failed check has a `fix` line that says what to do. A check that cannot run af
   </Accordion>
   <Accordion title="Where the key and the test span go">
     - The key and the test span go only to `magpie-server`. When `GET /v1/version` is missing or does not answer as `magpie-server` does, `send` and `query` are `skip`.
-    - The test span is one span of a new trace, service `magpie-doctor`. The output gives the command that deletes it. With API keys, that command reads `$MAGPIE_KEY` from your shell, and the key needs the `write` right. With the key set only for the doctor (`MAGPIE_KEY=... magpie-server doctor`), it answers `{"error":"Authorization must be: Bearer <key>"}`, and curl still ends with exit code 0.
+    - The test span is one span of a new trace, service `magpie-doctor`. The output gives the command that deletes it.
+    - With API keys, that command reads `$MAGPIE_KEY` from your shell, and the key needs the `write` right. With the key set only for the doctor (`MAGPIE_KEY=... magpie-server doctor`), it answers `{"error":"Authorization must be: Bearer <key>"}`, and curl still ends with exit code 0.
     - The output never shows a key.
     - A server on this machine (`localhost`, `127.0.0.0/8`, `::1`) gets the requests with no proxy. For another host the doctor uses `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`.
   </Accordion>
@@ -91,7 +92,13 @@ It reads four files of the folder, not its sub-folders:
 | `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...`. With none of them: the OpenAI SDK `openai`, the Anthropic SDK `anthropic` |
 | `Cargo.toml` | none (the plain setup) |
 
-For each framework it prints the install line, the environment variables, the code, whether the setup was tested with Magpie, and a link to the framework's docs. An app that calls the OpenAI or Anthropic SDK itself gets [the setup of its SDK](/guides/openai-anthropic); with an agent framework of the same language, only the framework's setup. A project with none of them gets the plain [OpenTelemetry](/guides/opentelemetry) variables. The output ends with the `doctor` command that checks the server.
+For each framework it prints:
+
+- the install line, the environment variables and the code
+- whether the setup was tested with Magpie
+- a link to the framework's docs
+
+An app that calls the OpenAI or Anthropic SDK itself gets [the setup of its SDK](/guides/openai-anthropic); with an agent framework of the same language, only the framework's setup. A project with none of them gets the plain [OpenTelemetry](/guides/opentelemetry) variables. The output ends with the `doctor` command that checks the server.
 
 | Flag | Default | What it does |
 |---|---|---|

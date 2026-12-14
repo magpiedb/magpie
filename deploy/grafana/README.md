@@ -8,10 +8,16 @@ The JSON is made by `gen.py`: change `gen.py`, then `python3 deploy/grafana/gen.
 
 ## Check it
 
-`check/` runs the dashboard against real servers: two servers of this repo (one store, and tenants), Prometheus and
-Grafana in containers, 150 s of made-up traffic, then the import, the variable queries and every panel query through
-Grafana. It fails when a query names a metric that does not exist or gives no data. Docker Desktop (the containers
-reach the servers on the host as `host.docker.internal`), from the repo root:
+`check/` runs the dashboard against real servers and fails when a query names a metric that does not exist or gives no
+data. The commands below start:
+
+- two servers of this repo: one with one store, one with tenants
+- Prometheus and Grafana in containers
+- 150 s of made-up traffic
+- the import, the variable queries and every panel query, through Grafana
+
+They need Docker Desktop: the containers reach the servers on the host as `host.docker.internal`. Run them from the
+repo root:
 
 ```sh
 cargo build --release -p magpie-server

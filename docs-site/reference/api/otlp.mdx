@@ -135,12 +135,22 @@ The server refuses a bad span alone. The answer is `200` with `partialSuccess` (
     - `null` is the default of any field.
   </Accordion>
   <Accordion title="A text cut inside an emoji">
-    JSON writers (`JSON.stringify`, Python's `json.dumps`) write the half of a UTF-16 surrogate pair that is left as an escape (`"...\ud83d"`). The server stores each such half as U+FFFD, what the protobuf exporters send for the same text. The answer is `200` with `partialSuccess`, `rejectedSpans` `0`, and the count in `errorMessage` (the OTLP spec allows a warning so).
+    JSON writers (`JSON.stringify`, Python's `json.dumps`) write the half of a UTF-16 surrogate pair that is left as an escape (`"...\ud83d"`). The server stores each such half as U+FFFD, what the protobuf exporters send for the same text.
+
+    The answer is `200` with `partialSuccess`, `rejectedSpans` `0`, and the count in `errorMessage` (the OTLP spec allows a warning so).
 
     The same holds for every JSON the server reads (the query API, `import`), and for the Node and Python packages.
   </Accordion>
   <Accordion title="Very deep values">
-    A span has at most 64 levels ([depth rule](/reference/api/errors#how-deep-can-a-filter-be)). A JSON text of 128 levels or more gets `400` (`recursion limit exceeded`). An OTLP body cannot bring a span that deep: the OTLP readers stop a deeper value first, also with `400`. Protobuf stops at 100 of its own levels (a list in a list is two). JSON takes at most 127 levels (a list in a list is three). Over gRPC the answer is `INTERNAL`, from the gRPC library, before the server sees the body.
+    A span has at most 64 levels ([depth rule](/reference/api/errors#how-deep-can-a-filter-be)). An OTLP body cannot bring a span that deep: the OTLP readers stop a deeper value first.
+
+    | body | stops at | answer |
+    |---|---|---|
+    | JSON text | 128 levels or more | `400` (`recursion limit exceeded`) |
+    | OTLP/JSON | more than 127 levels (a list in a list is three) | `400` |
+    | protobuf | 100 of its own levels (a list in a list is two) | `400` |
+
+    Over gRPC the answer is `INTERNAL`, from the gRPC library, before the server sees the body.
   </Accordion>
 </AccordionGroup>
 

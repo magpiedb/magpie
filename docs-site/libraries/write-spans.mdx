@@ -119,11 +119,16 @@ A store that takes 32 MB of spans with no commit in between builds its files on 
 | | During a load |
 |---|---|
 | Memory | A quarter of the memory of the machine or of its container, at most 2 GiB. Another limit: `loadMemoryBytes` (`load_memory_bytes`). `0`: one thread, as for small writes. |
-| When a span can be found | After 10 seconds at the latest, not after `commitInterval`: the store commits after 10 seconds, or after 700 MB of text at the latest (with a limit of 2 GiB; 1 GB at most). With no timer (`commitInterval: null`, `commit_interval=None`) only the text limit and your own `commit()` count. A `commit()` in the middle works, and makes the load slower. |
-| A crash | With a write log (`'os'`, `'disk'`), every write that returned is there after the next open, which takes some seconds longer: it writes up to 10 seconds of the load again. With `'none'`, the writes after the last commit are gone: load them again. |
-| After it | The store joins its files in the background. That starts 1 second after the load: a `close()` before it waits for nothing, a later one waits for the joins that run. What is left goes on when a program opens the store to write, `magpie-server` too. A store that is only read after the load keeps its many files, and short questions take longer there. |
+| When a span can be found | After 10 seconds at the latest, not after `commitInterval`. The store commits after 10 seconds, or after 700 MB of text at the latest (with a limit of 2 GiB; 1 GB at most). |
+| A crash | With a write log (`'os'`, `'disk'`), every write that returned is there after the next open. With `'none'`, the writes after the last commit are gone: load them again. |
+| After it | The store joins its files in the background, from 1 second after the load. A store that is only read after the load keeps its many files, and short questions take longer there. |
 
-One thread does the load with fewer than 4 CPUs, or with a limit under about 1.2 GB (1.4 GB with `pieces`). For old traces in files, use [`magpie-server import`](/reference/import).
+- **Your own commits.** With no timer (`commitInterval: null`, `commit_interval=None`) only the text limit and your own `commit()` count. A `commit()` in the middle works, and makes the load slower.
+- **The open after a crash** takes some seconds longer: it writes up to 10 seconds of the load again.
+- **Close.** A `close()` in the first second after the load waits for nothing. A later one waits for the joins that run. What is left goes on when a program opens the store to write, `magpie-server` too.
+- **A small machine.** One thread does the load with fewer than 4 CPUs, or with a limit under about 1.2 GB (1.4 GB with `pieces`).
+
+For old traces in files, use [`magpie-server import`](/reference/import).
 
 ## Span fields
 
@@ -151,7 +156,10 @@ Node.js and Python use these camelCase names. Rust uses the same names in snake_
 | `attributes` | JSON object | Each leaf value can be filtered by exact match. |
 | `events` | JSON array | Stored, not indexed. |
 
-Never add a part to its whole: that is the rule of the OpenTelemetry GenAI conventions and of OpenAI's numbers. Anthropic reports input tokens without the cached ones: add `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. Google reports output tokens without the thinking tokens: add them. A span with a part above its whole is refused.
+Never add a part to its whole: that is the rule of the OpenTelemetry GenAI conventions and of OpenAI's numbers. A span with a part above its whole is refused. Two providers report the parts outside the whole, so add them before you write:
+
+- **Anthropic** reports input tokens without the cached ones: add `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`.
+- **Google** reports output tokens without the thinking tokens: add them.
 
 An answer leaves out the usage fields that are 0 or not set. Read them with a default: `span.cacheReadTokens ?? 0` in Node.js, `span.get("cacheReadTokens", 0)` in Python.
 
@@ -260,7 +268,13 @@ The same policy is the file of `magpie-server --mask`. What each built-in rule d
 <Accordion title="A span written twice with write">
   `write` does not look for an older version, so a span id written twice is stored twice. Lists of rows (search, `traceSpans`, the export) give every copy; copies with one start come in no promised order.
 
-  Where an answer takes one copy, it takes the least by a fixed copy order, not the one that came first. The order: the span's fields (root or not, `kind`, `name`, `model`, `userId`, `sessionId`, `service`, `environment`, error, `endedAt`, the token counts, the costs, the time to first token, whether it has an input and an output; not set comes first), then the first 200 characters of `input` and of `output`, then its line of the export. This holds for the summary of a trace, for `getSpan` (of the copies with the latest start) and for `getTrace` (copies with one start). A preview of more than 200 characters comes from the copy whose text starts with the 200 characters that the summary keeps.
+  Where an answer takes one copy, it takes the least by a fixed copy order, not the one that came first. The order:
+
+  1. The span's fields, "not set" first: root or not, `kind`, `name`, `model`, `userId`, `sessionId`, `service`, `environment`, error, `endedAt`, the token counts, the costs, the time to first token, whether it has an input and an output.
+  2. The first 200 characters of `input`, then of `output`.
+  3. Its line of the export.
+
+  This holds for the summary of a trace, for `getSpan` (of the copies with the latest start) and for `getTrace` (copies with one start). A preview of more than 200 characters comes from the copy whose text starts with the 200 characters that the summary keeps.
 
   To replace a span, use `upsert`.
 </Accordion>

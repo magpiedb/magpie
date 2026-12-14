@@ -11,27 +11,74 @@ Plugin id `magpiedb-magpie-datasource`. A backend plugin: queries run on Grafana
 | query type | what you get | panel |
 |---|---|---|
 | Search | The spans that match, newest first: input, output, model, tokens, cost, error. Each row links to its trace. | Logs (Explore), table |
-| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error; for a failed trace the failed step (the failed span where the failure started: one with no failed child) and its error text. The trace ID opens the trace view. Sort: newest, oldest, slowest, most expensive (exact, also over more than 1000 traces; when more than 1000 have one cost, the ones that cost more first, then the newest at that cost, with a notice). | Table |
+| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error, and the failed step of a failed trace. Sort: newest, oldest, slowest, most expensive. | Table |
 | Trace | One trace as Grafana's waterfall. Each span has its model, tokens, cost, input and output as tags. | Trace (Explore, trace panel) |
-| Metrics | A number over time: spans, cost, input/output tokens, failed spans, error rate, a percentile of duration, time to first token, cost or tokens of a span. Optional split by model, kind, name, user, session, tag, trace or an attribute: one series per value, and a `(none)` series for the spans with no value (left out when it is 0 everywhere). The bucket follows Grafana's interval. Format Table: the whole range, one row per value of the split (spans and the metric). | Time series, table, bar gauge, alert rules |
-| Stats | Totals of the traces in the range: traces, failed traces, error rate, duration p50 and p95, tokens, cost, cost per trace, cost per 1k tokens, traces per minute; and traces, failed traces, error rate, tokens and cost per bar over time: at most 48 bars, or at most the panel's Max data points when it is lower (the number tiles ask for 25; tokens and cost per bar need `magpie-server` 0.2.0 or newer). "Compare with" (for example `1d`): also the cost of the same range that much earlier, and the change. Split by name: one row per root span name (the agent of a run) with its traces, tokens, cost, cost per trace and share of the cost. | Stat, table |
+| Metrics | A number over time: spans, cost, input or output tokens, failed spans, error rate, or a percentile of duration, time to first token, cost or tokens of a span. | Time series, table, bar gauge, alert rules |
+| Stats | Totals of the traces in the range, the same per bar over time, or one row per agent. | Stat, table |
 
-Every query type takes the filter builder (service, model, environment, kind, errors only; under "More filters": name, user, session, tag, text in the input or output, attributes, root spans only, steps only) and Grafana's time range. Search, Traces, Metrics and Stats also have a code mode: the raw JSON body of the Magpie API, started from the builder's body. A variable there is put in as the text of a JSON string (`"$model"`; a `"` in its value is escaped); `${model:json}` gives a JSON list.
+### Filters and code mode
 
-The plugin also has:
+Every query type takes Grafana's time range and the filter builder: service, model, environment, kind, errors only. "More filters" adds name, user, session, tag, text in the input or output, attributes, root spans only and steps only.
 
-- Template variables: the values of a field or an attribute (model, kind, name, user, session, tag, trace, or `user.plan`), most spans first.
-- Three dashboards, with the same variables (data source, service, model, environment, and a search over prompts):
-  - "Magpie — Overview", health first: runs, failed runs, error rate, p95 run time, tokens, cost; cost by model, error rate with an alert line, p95 and p50 run time; the failed and the slowest runs with trace links.
-  - "Magpie — Cost", cost first: spend in the range, per run, per 1k tokens and against the same range yesterday; cost per hour by model; cost by agent with its share of the spend; the most expensive runs; tokens per hour.
-  - "Magpie — On-call", on-call first: failed runs and error rate of the last 15 minutes (red or orange over the threshold), p95 run time, runs per minute; the failed runs, newest first, with the agent, the failed step, its error and a trace link; error rate with the alert line; failures by step; the slowest steps (p95) with their calls.
+Search, Traces, Metrics and Stats also have a code mode: the raw JSON body of the Magpie API, started from the builder's body. A variable there goes in as the text of a JSON string: write `"$model"` (a `"` in its value is escaped). `${model:json}` gives a JSON list.
 
-  An agent is the name of the root span of a run (`invoke_agent <agent>` in the OpenTelemetry GenAI names; the tables show the part after `invoke_agent `). A step is a span with a parent: the On-call dashboard shows `execute_tool <tool>` as `tool: <tool>` and `chat <model>` as `llm: <model>`. Service and environment are text boxes (commas give a list): `magpie-server` cannot list their values yet. The alert line is a fixed dashboard threshold, and no alert rule comes with the plugin. The error rate panels show a Stats query (failed runs / runs; a run fails when one of its spans failed); an alert rule takes a Metrics query, and no Metrics query gives that number (metric Error rate is failed spans / spans). For an alert on runs use Metrics, metric Error rate, Root spans only: the number of the panel when your agent marks the root span failed when a step fails, else lower. Set the dashed line to the threshold of that rule and link the rule to the panel: Grafana draws its state changes there.
+### Traces
 
-  The number tiles stay dark: the number is grey until it passes its threshold, then it turns orange or red. Runs, failed runs, tokens and cost have a line of their bars under the number, and the number is the sum of that line; error rate, p95 run time, runs per minute and the cost ratios have no line (a rate or a percentile is not a sum of bars). The lines of tokens and cost need `magpie-server` 0.2.0 or newer; with 0.1.0 these tiles show the same number with no line. A tile shows its name and number at the top left and the line under them; it has no panel title, so its header (the (i) of the description and the menu) shows when you point at the tile.
-- "Save & test" that says what is wrong: nothing listens, a TLS error, a refused or missing key, a tenant problem, or a server that is not `magpie-server`.
+- The trace ID opens the trace view.
+- The failed step is the failed span where the failure started: one with no failed child. The row has its error text too.
+- "Most expensive" is exact, also over more than 1000 traces. When more than 1000 have one cost, the ones that cost more come first, then the newest at that cost, with a notice.
 
-## Requirements
+### Metrics
+
+- Split by model, kind, name, user, session, tag, trace or an attribute gives one series per value. The spans with no value make a `(none)` series, left out when it is 0 everywhere.
+- The bucket follows Grafana's interval.
+- Format Table gives the whole range: one row per value of the split, with its spans and the metric.
+
+### Stats
+
+- Totals: traces, failed traces, error rate, duration p50 and p95, tokens, cost, cost per trace, cost per 1k tokens, traces per minute.
+- Per bar over time: traces, failed traces, error rate, tokens and cost. At most 48 bars, or the panel's Max data points when that is lower (the number tiles ask for 25). Tokens and cost per bar need `magpie-server` 0.2.0 or newer.
+- "Compare with" (for example `1d`) adds the cost of the same range that much earlier, and the change.
+- Split by name gives one row per root span name (the agent of a run): its traces, tokens, cost, cost per trace and share of the cost.
+
+### Variables and the connection test
+
+- A template variable lists the values of a field or an attribute (model, kind, name, user, session, tag, trace, or `user.plan`), most spans first.
+- "Save & test" says what is wrong: nothing listens, a TLS error, a refused or missing key, a tenant problem, or a server that is not `magpie-server`.
+
+## The three dashboards
+
+All three have the same variables: data source, service, model, environment, and a search over prompts.
+
+| dashboard | what it shows first | then |
+|---|---|---|
+| "Magpie — Overview" | Health: runs, failed runs, error rate, p95 run time, tokens, cost. | Cost by model; error rate with an alert line; p95 and p50 run time; the failed and the slowest runs with trace links. |
+| "Magpie — Cost" | Cost: spend in the range, per run, per 1k tokens and against the same range yesterday. | Cost per hour by model; cost by agent with its share of the spend; the most expensive runs; tokens per hour. |
+| "Magpie — On-call" | The last 15 minutes: failed runs and error rate (red or orange over the threshold), p95 run time, runs per minute. | The failed runs, newest first, with the agent, the failed step, its error and a trace link; error rate with the alert line; failures by step; the slowest steps (p95) with their calls. |
+
+- **An agent** is the name of the root span of a run: `invoke_agent <agent>` in the OpenTelemetry GenAI names. The tables show the part after `invoke_agent `.
+- **A step** is a span with a parent. The On-call dashboard shows `execute_tool <tool>` as `tool: <tool>` and `chat <model>` as `llm: <model>`.
+- **Service and environment** are text boxes (commas give a list): `magpie-server` cannot list their values yet.
+
+### The alert line
+
+The alert line is a fixed threshold of the dashboard. No alert rule comes with the plugin.
+
+The error rate panels show failed runs divided by runs (a Stats query). A run fails when one of its spans failed. An alert rule takes a Metrics query, and no Metrics query gives that number: its Error rate is failed spans divided by spans.
+
+For an alert on runs:
+
+1. Make a rule with Metrics, metric Error rate, Root spans only. It gives the number of the panel when your agent marks the root span failed when a step fails, else a lower one.
+2. Set the dashed line of the panel to the threshold of that rule.
+3. Link the rule to the panel: Grafana draws its state changes there.
+
+### The number tiles
+
+- The number is grey until it passes its threshold. Then it turns orange or red. The tile stays dark.
+- Runs, failed runs, tokens and cost have a line of their bars under the number, and the number is the sum of that line.
+- Error rate, p95 run time, runs per minute and the cost ratios have no line: a rate or a percentile is not a sum of bars.
+- The lines of tokens and cost need `magpie-server` 0.2.0 or newer. With 0.1.0 these tiles show the same number with no line.
+- A tile has no panel title. Point at it to see its header, with the description (i) and the menu.
 
 - Grafana 12.3.0 or newer (tested on 12.3.0 and 13.4.0).
 - `magpie-server` 0.1.0 or newer. The search words box (`q`, the syntax of the Magpie viewer such as `refund model:gpt-4o is:error`) needs 0.2.0 or newer.
@@ -86,8 +133,10 @@ Provisioning: [`provisioning/datasources/magpie.yaml`](https://github.com/magpie
 - Cost per model per hour: Metrics, metric Cost (USD), kind `model_generation`, split by Model, panel option "Min interval" `1h`.
 - Failed tool calls in the last day: Search, kind `tool_call`, Errors only.
 - The slowest runs of a service: Traces, service `checkout-api`, sort Slowest.
-- An alert when runs fail: a new alert rule as it starts: Metrics, metric Failed spans, the last 10 minutes, Reduce Last, Threshold above 0. In an alert rule each series is one value, the metric over the whole time range of the rule (here: the failed spans of the last 10 minutes), so Reduce Last, Max and Sum give the same value. A code-mode query runs as written (with time buckets, Last is the newest bucket).
+- An alert when runs fail: a new alert rule as it starts (Metrics, metric Failed spans, the last 10 minutes, Reduce Last, Threshold above 0).
 - A variable of models: a query variable, "Values of" Model. Turn on "Include All option" and set the custom all value to `*`: the plugin reads `*` as "any value", so All also keeps the spans with no model.
+
+In an alert rule, each series is one value: the metric over the whole time range of the rule (above: the failed spans of the last 10 minutes). So Reduce Last, Max and Sum give the same value. A code-mode query runs as written: with time buckets, Last is the newest bucket.
 
 ## Limits
 
@@ -118,7 +167,15 @@ npm run build                                          # the frontend
 e2e/run.sh                                             # end to end: magpie-server + Grafana 13.4.0 and 12.3.0 in Docker
 ```
 
-`e2e/run.sh` builds `magpie-server` from this checkout and the plugin, sends made-up traces, starts Grafana in Docker with the plugin loaded unsigned, checks every query type through `/api/ds/query` against the Magpie API, "Save & test" with a right and a wrong key, an alert rule, every panel query of the three dashboards against the numbers of the sent traces, and runs the Playwright tests in `tests/`. Containers are removed at the end.
+`e2e/run.sh` builds `magpie-server` from this checkout and the plugin, sends made-up traces, and starts Grafana in Docker with the plugin loaded unsigned. Then it checks:
+
+- every query type, through `/api/ds/query`, against the Magpie API
+- "Save & test" with a right and a wrong key
+- an alert rule
+- every panel query of the three dashboards, against the numbers of the sent traces
+- the Playwright tests in `tests/`
+
+It removes the containers at the end.
 
 The Go tests replay answers of a real `magpie-server` (`pkg/plugin/testdata/cassettes`). Record them again: start a server with API keys, send it `e2e/traffic.py --now-ms 1796898000000` (the tests' time range), then `MAGPIE_RECORD_URL=http://127.0.0.1:<port> MAGPIE_RECORD_KEY=<read key> go test ./pkg/... -run . -update`.
 

@@ -129,7 +129,11 @@ Fixed, with no flag: a TLS handshake has 10 s. A gRPC connection that is quiet f
 
 <Accordion title="Why OTLP gets 503 and not 408, and what was tested">
 
-The OTLP spec says a client sends a batch again after a `503`, but drops it after a `408` or a `400`. A slow body does not make the batch bad, so OTLP over HTTP gets `503`, also when the body breaks off. The body clock starts when a write has its place: a write waits for a place before the server reads its body. At `--grpc-max-connection-age` and at shutdown, a gRPC export in progress ends and is written; OTLP clients send `DEADLINE_EXCEEDED` again.
+The OTLP spec says a client sends a batch again after a `503`, but drops it after a `408` or a `400`. A slow body does not make the batch bad, so OTLP over HTTP gets `503`, also when the body breaks off.
+
+The body clock starts when a write has its place: a write waits for a place before the server reads its body.
+
+At `--grpc-max-connection-age` and at shutdown, a gRPC export in progress ends and is written; OTLP clients send `DEADLINE_EXCEEDED` again.
 
 `tests/hardening.rs` tests each deadline at 1 s:
 

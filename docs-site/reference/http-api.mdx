@@ -82,16 +82,29 @@ Make keys and set up tenants: [Tenants, API keys and TLS](/reference/tenants-and
 - Every body is JSON. The field names are the Rust names in camelCase, the same as the Node package (the types are in `index.d.ts` of the npm package `magpiedb`: [the file of 0.2.0](https://github.com/magpiedb/magpie/blob/v0.2.0/bindings/node/index.d.ts)).
 - `null` is the same as a missing field. An empty body is `{}`.
 - The server refuses an unknown field with `400`, with its line and column. A typo is never a filter that matches everything.
-- Since 0.2.0, the server also takes what a person types ([Quick queries](/queries/quick-queries)): `q` in the search syntax of the viewer, a time as `"1h"` or `"2026-12-10T09:30:00Z"` in `from` and `to`, `"text": "refund"`, and a condition of the filter at the top of the body. A body in the full shape is read as it always was. The library takes the full shape only.
+- Since 0.2.0, the server also takes what a person types ([Quick queries](/queries/quick-queries)). A body in the full shape is read as it always was. The library takes the full shape only. The short forms:
+  - `q` in the search syntax of the viewer
+  - a time as `"1h"` or `"2026-12-10T09:30:00Z"` in `from` and `to`
+  - `"text": "refund"`
+  - a condition of the filter at the top of the body
 - The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`) need `Content-Type: application/json`, also with an empty body. Else: `415`. With curl, add `-H 'content-type: application/json'`: `-d` alone sends a form type.
 
 Examples with their answers: [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json). The server, Node and Python tests run every example in that file.
 
 ## Errors
 
-An error of the query API is `{"error": "message"}`. Since 0.2.0, a `400` says what to write instead. Two have no body: most `405` responses (wrong method; `GET /v1/traces` has a message since 0.2.0) and a `404` for a path that is not a route. The message [never quotes the request](/reference/api/errors#why-does-a-message-never-quote-my-request). A page of another site cannot send a `POST` ([cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site)), unless `--cors-origin` names its origin ([Build your own UI](/guides/build-your-own-ui)). Status codes and limits: [Errors and limits](/reference/api/errors).
+An error of the query API is `{"error": "message"}`. Since 0.2.0, a `400` says what to write instead. The message [never quotes the request](/reference/api/errors#why-does-a-message-never-quote-my-request). Status codes, limits and the two answers with no body: [Errors and limits](/reference/api/errors).
 
-Since 0.2.0, answers add `startedAtIso`, `endedAtIso` (UTC) next to `startedAt`, `endedAt`, and `costUsd`, `inputCostUsd`, `outputCostUsd` next to `costNanos`, `inputCostNanos`, `outputCostNanos` ([Read the answer](/queries/quick-queries#read-the-answer)). The raw fields stay.
+A page of another site cannot send a `POST` ([cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site)), unless `--cors-origin` names its origin ([Build your own UI](/guides/build-your-own-ui)).
+
+## Answers
+
+Since 0.2.0, answers add readable fields next to the raw ones ([Read the answer](/queries/quick-queries#read-the-answer)). The raw fields stay.
+
+| raw field | added |
+|---|---|
+| `startedAt`, `endedAt` | `startedAtIso`, `endedAtIso` (UTC) |
+| `costNanos`, `inputCostNanos`, `outputCostNanos` | `costUsd`, `inputCostUsd`, `outputCostUsd` |
 
 Lists come in pages: [Lists and cursors](/reference/api/pagination#what-a-cursor-promises). An export streams: [How an export behaves](/reference/api/export#how-an-export-behaves).
 
