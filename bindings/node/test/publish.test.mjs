@@ -141,6 +141,15 @@ test('publish: a missing tarball, a wrong version or no login uploads nothing', 
   }
 })
 
+test('publish: in a GitHub job with trusted publishing no login is needed', () => {
+  const t = setup()
+  try {
+    const r = run(t, [], { STUB_NO_LOGIN: '1', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://stub.invalid' })
+    assert.equal(r.status, 0, r.out)
+    assert.equal(r.publishes.length, 5, r.out)
+  } finally { done(t) }
+})
+
 test('publish --dry-run: every npm publish has --dry-run, and the registry does not change', () => {
   const t = setup()
   try {

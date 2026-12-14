@@ -12,6 +12,13 @@ The option `pieces` (still off by default) works for two more cases. One machine
 
 Every store: when more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
 
+## 0.2.1 (2026-12-14)
+
+Better texts. The programs work as in 0.2.0, with the same store format.
+
+- The pages on npm, PyPI, crates.io and the server's README are short: install, one example, and links to the docs.
+- The help texts in your editor and on [docs.rs](https://docs.rs/magpiedb) are short paragraphs and lists.
+
 ## 0.2.0 (2026-12-14)
 
 ### Update if you run 0.1.0

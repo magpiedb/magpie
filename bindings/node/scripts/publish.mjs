@@ -1,12 +1,13 @@
 // Publishes the five npm tarballs of a release (made by scripts/pack.mjs in the workflow `node-release`) in the only
-// safe order, and stops at the first thing that is wrong. Only Anurag runs it (docs/RELEASE.md, step 4).
+// safe order, and stops at the first thing that is wrong. The job `publish` of that workflow runs it, with trusted
+// publishing: npm checks the identity of the workflow, no login and no token (docs/RELEASE.md, step 4).
 //
 //   node bindings/node/scripts/publish.mjs <folder with the 5 tarballs> --dry-run   # npm publish --dry-run: uploads nothing
 //   node bindings/node/scripts/publish.mjs <folder with the 5 tarballs>             # the real publish
 //
 // 1. Before any upload: the five files `<name>-<platform>-<version>.tgz` and `<name>-<version>.tgz` are there (the
 //    names and version of this checkout's package.json and npm/), each holds the name and version it should, the
-//    main one names the four platform packages at this version, and (a real run) `npm whoami` works.
+//    main one names the four platform packages at this version, and (a real run by hand) `npm whoami` works.
 // 2. The four platform packages, one after the other. A platform version that is already on the registry is skipped
 //    (a second run after a stop). The first failed upload stops the run: nothing after it is tried.
 // 3. A real run checks that the registry has all four (`npm view <name>-<platform>@<version> version`, a few tries
@@ -53,7 +54,9 @@ for (const name of [...platforms, main.name]) {
     if (JSON.stringify(got) !== JSON.stringify(want)) fail(`${file}: optionalDependencies are ${JSON.stringify(got)}, not ${JSON.stringify(want)}: nothing was published`)
   }
 }
-if (!dry && spawnSync('npm', ['whoami'], { stdio: ['ignore', 'pipe', 'inherit'] }).status !== 0) fail('`npm whoami` failed: run `npm login` first. Nothing was published')
+// A GitHub job with `id-token: write` has no login: `npm publish` gets a short token for each package by itself.
+const trusted = Boolean(process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
+if (!dry && !trusted && spawnSync('npm', ['whoami'], { stdio: ['ignore', 'pipe', 'inherit'] }).status !== 0) fail('`npm whoami` failed: run `npm login` first. Nothing was published')
 
 // `npm view <name>@<version> version` prints the version when the registry has it.
 const onRegistry = (name) => {

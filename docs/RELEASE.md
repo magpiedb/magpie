@@ -219,7 +219,7 @@ grep -rnF "0.1.0" README.md docs/guide docs-site deploy crates/*/README.md bindi
 - Each mark goes, or becomes "since 0.2.0". The text of the old behavior goes with it.
 - The install lines, the image tag, the URL of `scripts/send-trace.sh` (`v0.1.0` in `README.md` and `docs-site/index.mdx`) and the start message of the server get the new version. Run the first page again as a new user (`docs/RELEASE-BAR.md`, part B).
 - `docs/guide/quick-start.md` part 0: the install script and the demo work from this release on. Take the first paragraph out, and make the demo the first step of `docs-site/quickstart.mdx` too.
-- `README.md` "Status", the product plan and the launch list (both in the private repo `magpie-internal`), and the Linear project.
+- The release that the "Performance" part of `README.md` names, the product plan and the launch list (both in the private repo `magpie-internal`), and the Linear project.
 
 ## 8. After the first release (for 0.2.0)
 

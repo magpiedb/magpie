@@ -1,5 +1,5 @@
-// Every number of the benchmark tables and bullets in README.md and docs-site/benchmarks.mdx, calculated again from the raw
-// result files of the race (docs/FINDINGS.md F105). Exit 1 when a number in the text is not the number of the files.
+// Every number of the benchmark tables and bullets in docs-site/benchmarks.mdx, and of the short table in README.md,
+// calculated again from the raw result files of the race (docs/FINDINGS.md F105). Exit 1 when a number in the text is not the number of the files.
 // usage: node bench/readme-check.mjs [<M>]   (M: the folder name of the race, default m7gd.4xlarge-2026-12-05)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,21 +66,37 @@ const eq = (what, text, exact) => { checked++; const d = (text.split('.')[1] ?? 
   if (release) audit.push([match ? 'still true' : 'changed', what, text, exact.toFixed(d)]);
   if (!match) wrong.push(`${what}: the text says ${text}, the files say ${exact}`); };
 const is = (what, ok) => { checked++; if (release) audit.push([ok ? 'still true' : 'false now', what, 'true', String(ok)]); if (!ok) wrong.push(what); };
-for (const file of ['README.md', 'docs-site/benchmarks.mdx']) {
+const DATA = ['small', 'real-wildchat', 'heavy'];
+{ // README.md has one short table and one sentence; every other number is in the docs.
+  const file = 'README.md', t = fs.readFileSync(file, 'utf8'), section = t.slice(t.indexOf('## Performance'), t.indexOf('## Learn more'));
+  if (release && digest(section) !== '3ab4fa2090bbf324e7778e7228e23c747e485b27b86548c5b6991a4382ca0f19')
+    throw new Error(file + ' benchmark wording changed, review the audit patterns first');
+  const q = (id, p) => me(p).q[id][0], rival = (id, p) => bestRival(rows[p], r => r.q[id]?.[0])[1];
+  const size = p => bestRival(rows[p], r => r.L, r => r.Lx)[1];
+  const all = f => { const v = DATA.map(f).sort((x, y) => x - y); return [v[0], v[2]]; };
+  const line = (re, ...want) => { const m = section.match(re); if (!m) { is(`${file}: the line ${re} is not there`, false); return; } want.forEach((v, i) => eq(`${file} ${m[0].slice(0, 60)}... (${i + 1})`, m[i + 1], v)); };
+  line(/\| Token sums per model \| \*\*([\d.]+)x to ([\d.]+)x faster\*\*/, ...all(p => rival('Q6', p) / q('Q6', p)));
+  line(/\| The 50 newest spans with a common word \| \*\*([\d.]+)x to ([\d.]+)x faster\*\*/, ...all(p => rival('Q2', p) / q('Q2', p)));
+  line(/\| Disk \| \*\*([\d.]+)% and ([\d.]+)% smaller\*\* on two, ([\d.]+)% larger on one/,
+    ...['small', 'heavy'].map(p => (1 - me(p).L / size(p)) * 100), (me('real-wildchat').L / size('real-wildchat') - 1) * 100);
+  line(/\| Read one whole run \| \*\*Slower\*\*: ([\d.]+) to ([\d.]+) ms, the best engine ([\d.]+) to ([\d.]+) ms/, ...all(p => q('Q4', p)), ...all(p => rival('Q4', p)));
+  line(/\| Load \| \*\*Slower\*\*: ([\d.]+)x to ([\d.]+)x with 0\.1\.0/, ...all(p => me(p).load / bestRival(rows[p], r => r.load)[1]));
+  const wins = id => DATA.filter(p => q(id, p) <= rival(id, p)).length;
+  is(`${file}: the fastest in 3 queries on every data set`, Q.filter(id => wins(id) === 3).length === 3);
+  is(`${file}: and in 1 more on two data sets`, Q.filter(id => wins(id) === 2).length === 1 && Q.filter(id => wins(id) === 1).length === 0);
+  if (release) is(`${file}: "measured with release 0.1.0", "0.2.0 loads 3 to 7 times as fast"`, false);
+}
+{
+  const file = 'docs-site/benchmarks.mdx';
   const t = fs.readFileSync(file, 'utf8'), lines = t.split('\n');
   if (release) {
     // Stop if new wording might have fallen outside the audited set of claims.
-    const site = file.endsWith('mdx');
-    const section = site ? t.slice(0, t.indexOf('## One billion')) : t.slice(t.indexOf('### Against 13'), t.indexOf('## Limits'));
-    const expected = site ? '0168d843d56ce377d652f5779eb5ced435a7965ec34db6980989cc7d37ba8d42' : '93d587d9efb32b10a699d57452ac70e4e7754d44ac82367dc89394c3a7e38b29';
-    if (digest(section) !== expected) throw new Error(file + ' benchmark wording changed, review the audit patterns first');
+    if (digest(t.slice(0, t.indexOf('## One billion'))) !== '0168d843d56ce377d652f5779eb5ced435a7965ec34db6980989cc7d37ba8d42') throw new Error(file + ' benchmark wording changed, review the audit patterns first');
     prose({rows, me, pieces, file, eq, is, other});
-    if (site) {
-      if (digest(t.slice(t.indexOf('## One billion'), t.indexOf('## Run it yourself'))) !==
-          'f7a2f2f158b9f906477e7cfc839fdba10dd224a4256995c4844d5020fe3256fc')
-        throw new Error('Review the scale claims before running');
-      scaleHistory(file, eq, is);
-    }
+    if (digest(t.slice(t.indexOf('## One billion'), t.indexOf('## Run it yourself'))) !==
+        'f7a2f2f158b9f906477e7cfc839fdba10dd224a4256995c4844d5020fe3256fc')
+      throw new Error('Review the scale claims before running');
+    scaleHistory(file, eq, is);
   }
   const cells = l => l.split('|').slice(1, -1).map(x => x.trim());
   const table = h => { const i = lines.findIndex(l => l.startsWith(h)); if (i < 0) throw new Error(`${file}: no table ${h}`); const out = []; for (let k = i + 2; lines[k]?.startsWith('|'); k++) out.push(cells(lines[k])); return out; };

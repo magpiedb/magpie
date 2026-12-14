@@ -85,7 +85,7 @@ def reports(root):
         release.report(mock, stage=True)
         staged = mock / "results/release/fixture-only"
         audit = (mock / "report/claims.tsv").read_text()
-        require("changed\tREADME.md load heavy Magpie\t158.7\t10.0" in audit and
+        require("changed\tdocs-site/benchmarks.mdx load heavy Magpie\t158.7\t10.0" in audit and
                 "false now\tdocs-site/benchmarks.mdx Q8 heavy: win" in audit and "still true" in audit, "claim change")
         require("2026-12-13" in (staged / "ROWS.md").read_text() and "2026-12-05" in (staged / "ROWS.md").read_text()
                 and (staged / f"SpurDB-{BASE}.md").read_text().count("### ") == 5, "missing session or table")

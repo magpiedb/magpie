@@ -13,7 +13,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 BLOCK = 60      # words of one block
 PAGE = 500      # words of a package page, code included (the middle of 17 database packages on npm: 656)
-PACKAGE_PAGES = ["bindings/node/README.md", "bindings/python/README.md", "crates/core/README.md",
+PACKAGE_PAGES = ["README.md", "bindings/node/README.md", "bindings/python/README.md", "crates/core/README.md",
                  "crates/tantivy/README.md", "crates/server/README.md",
                  "integrations/grafana-datasource/README.md"]
 # The texts that an editor shows while a user writes code. They ship in the packages.
