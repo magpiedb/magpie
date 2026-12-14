@@ -1,4 +1,13 @@
-# Word search with pieces, 2026-12-13
+# Word search with pieces
+
+## The word pass (F175, 2026-12-14)
+
+- `pass.jsonl`: one line for each data set, kind of query, way to ask and seed. `before_*` is main 2b3bfda5, `off` and `on` the word pass without and with pieces: instructions of one query, the mean of eight, warm. `answer` and `input` are the first 16 digits of a SHA-256. `-one`: the same stores with their segments joined into one.
+- `python3 -I results/word-pieces/rows.py` prints the summary and every row over a line. `... rows.py all` prints all rows.
+- `planted.py`: the planted bugs. It wants a copy of the repo. `planted.jsonl`: what each run gave.
+- A row was measured as the research below did: `/usr/bin/time -l` around `magpie-bench g6-kinds` with 1 and with 1+n runs, n until the difference is 500 million instructions. The rows named `threaded_count` and lists over several segments run on several threads: they move by up to 20% between two runs of one build.
+
+## The research before it (2026-12-13)
 
 [The builder's plan](../../docs/plans/WORD-PIECES.md) explains the result. These are disposable research patches. The checkout has no change to the engine or harness.
 

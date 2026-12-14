@@ -66,6 +66,19 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - On a segment with pieces the limit is counted by `expand::walk` on own words and W (D320 to D324; `crates/core/docs/agent-pieces.md`): if the Tantivy version changes, it must still count as `regex_phrase_weight.rs` does (`tests/limit.rs`).
 - The rule of `contains` is in `contains::query` and in `phrase_in` of `tests/model.rs`: change them together.
 
+## Words in one pass (ANU-72, D686 to D692, F175)
+
+- `src/word.rs`. A level of a filter whose `text` is words of one part each (no `e-mail`, no Thai run), with its keys and its time range, is ONE query: `Words`. `Store::build` makes it. It goes last in its AND and looks at its keys first. Everything else (a phrase, `contains`, `prefix`, `errorText`) goes the old way; one word next to a phrase is a `Words` of its own.
+- A word has up to four lists in a segment: input, W of the input, output, W of the output. I2 holds for ONE text: its list and its W share no document, so their lengths add. The two texts share documents. `Side::apart` says if the lengths add. Every shortcut that adds lengths asks it, also when the range of the query holds the whole segment (`count_all`): a count that forgot it gave a span twice.
+- The old query (`Words::old`) must stay right: it answers a segment when the search budget has no room, every search with scores, and the test switch `testing::one_pass(&store, false)`. A test hook that walks a query tree must look inside `Words`, as it does for `Excluded` (`scan_stream.rs`).
+- Reserve before you allocate: `room(lists)` is the windows (16 KB) and the cursors. The windows and cursors are used again (`Desk`, at most 16 idle in the process). An idle desk must hold no bytes of a file: `idle_desks_hold_no_list`.
+- What is kept by segment id (`State::segs`): the word lists (`Weak`: a merged segment must let go of its files), which texts have a pointer, the first and last time. `Words::prune` drops the segments that are gone.
+- `few` proves empty segments from the term files before a thread is woken. It runs only in an index of `ShortList` size whose term files are in memory (the rule of `Terms::there` above).
+- The window starts at 512 documents and grows 4 times each. That one number carries two cases: the spans of a user lie close together, and an AND of Tantivy jumps (`seek`). `seek_danger` asks the lists for one document when the last question was 512 or more away. Change one of them only with the rows `word_user`, `and_groups` and `or_user`.
+- `Pass::size_hint` must stay near what Tantivy guesses for an OR (4 of 5 of the sum): its AND picks another way to count at 1 of 32 documents, and a guess that was too high cost 1.7 times on one query.
+- Measure by instructions, not by time, and against stores with ONE segment on both sides: the two loads of a data set leave other segments, and that alone was 1.6 times on one row (F175).
+- Tests: `word.rs` (random lists and every border against plain rows), `tests/words.rs` (random stores, joined segments, the stores of before). Planted bugs: `results/word-pieces/planted.py`, in a copy of the repo. After a change of `word.rs`: plant them again.
+
 ## Lists, cursors, previews, reads
 
 - Lists page by cursor (D32): `search_query`, `find_traces` and `find_sessions` share `count_and_page` and `TopByTime` in `query.rs`. A cursor is the sort key of the last row, not a snapshot. `testdata/query-examples.json` holds cursor strings as text: a change of the cursor encoding (`Pos`) changes that file. Span ties sort by span id, then trace id.

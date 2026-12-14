@@ -10639,12 +10639,6 @@ The goal is met: all seven are smaller, and the five that won before win more.
 
 So a user who never turns the option on pays nothing for it in a load.
 
-## F-WORD-PIECES. Count each word in one union (ANU-72, research, 2026-12-13)
-
-The outer union reads back individual hits of the field unions and sets their bits again. In a format-14 reader experiment, 11 of 108 warm word rows used over 1.20 times the instructions with pieces. The fresh base had 73. All 864 case and mode answers matched. The pieces-off build used fewer instructions on the 20 focused rows, but more on 18 of the full 108. One shared arm64 Mac, four data sets, no deleted documents. No time or acceptance verdict. [Cause, remaining losses and plan](plans/WORD-PIECES.md). [Raw counts and checks](../results/word-pieces/README.md).
-
----
-
 ## F169. A folder that is behind the bucket catches up, and a read-only server can keep a full local copy (ANU-145)
 
 **Status: TESTED on MinIO, 2026-12-13. Not run on Amazon S3. Not timed: the machine was shared.** Files: `results/anu145-local-copy/`. How it works: `docs/S3.md`, "A folder that is behind catches up" and "A read-only server with a full local copy". Decisions: D656 to D669.
@@ -10817,3 +10811,48 @@ Looked at next to it: a plain chat with no tool in the shapes of the common SDKs
 **Not measured: the whole race with the code of 0.2.0.** A run on AWS (m7gd.4xlarge, 4 h 20 min, 3f06bc5c, Magpie and SpurDB) was done on the same night. Every step passed its own check, then the last check of the runner refused the results and the machine and its bucket were deleted with them. The check looked for words of real data sets. Its four words are the ones that our own generator plants (`bench/gen.mjs`), and the note of Q22 names one of them in every run, so it could not pass. The dry run left that check out. Fixed, with tests: the check knows the planted words, the dry run makes it too, and a run that fails keeps a copy of its results (`bench/ec2/release_worker.py`, `release.py`). No number of that run is known.
 
 **Limits.** One laptop, one night, warm runs, one question at a time. `pieces` on, S3 and the live load were not part of it.
+
+---
+
+## F175. A word search with pieces does the work of one without: 1.00 to 1.09 times by kind, from 1.12 to 3.10; without pieces 0.33 to 0.86 of before
+
+**Status: MEASURED in instructions, every answer checked, 2026-12-14, on the laptop (Apple M5), shared with other work. No time was measured.** The question (ANU-72): with `Options::pieces` on, does a word search cost more than with it off? Base: main 2b3bfda5 (0.2.0). New: the word pass (D686 to D692). Files: `results/word-pieces/` (`rows.py` prints every table).
+
+**How.** Seven data sets, each loaded with pieces off and on, two seeds, eight queries of each kind, warm. The numbers are the instructions of one query. 4,032 cells (two builds, both sides), every answer equal to the one of main without pieces. Line: on at most 1.10 times off, off at most 1.02 times main.
+
+**The two loads of a data set leave other segments** (1 to 10 on each side), and that alone moves a row: `real-wildchat` has 2 without pieces and 4 with. So there are two tables: the stores as loaded, and the same stores with their segments joined into one. The second compares pieces alone.
+
+| Counts, one segment on both sides | on / off, before: mean (highest) | on / off, now | off: now / before |
+|---|---|---|---|
+| one word | 3.03 (3.37) | 1.00 (1.05) | 0.59 (0.72) |
+| a common word | 3.10 (3.37) | 1.00 (1.02) | 0.61 (0.65) |
+| a word that is nowhere | 1.71 (1.85) | 1.02 (1.04) | 0.43 (0.44) |
+| a word and a kind | 1.50 (1.84) | 1.00 (1.01) | 0.48 (0.85) |
+| a word, not a kind | 1.52 (1.74) | 1.00 (1.01) | 0.86 (0.97) |
+| one word or the other | 1.74 (1.94) | 1.01 (**1.13**) | 0.81 (0.99) |
+| a word in one trace | 1.12 (1.46) | 1.03 (**1.19**) | 0.33 (0.44) |
+| a word in one hour | 1.17 (1.45) | 1.00 (1.02) | 0.36 (1.02) |
+| a word and a user | 2.05 (3.72) | 1.09 (**1.18**) | 0.35 (0.73) |
+
+| Rows over the line (of 126) | before | now |
+|---|---|---|
+| counts, one segment | 114 | 10, highest 1.19 |
+| newest 50, one segment | 69 | 0, highest 1.03 |
+| counts, as loaded | 116 | 27, highest 1.63 |
+| newest 50, as loaded | 89 | 17, highest 1.31 |
+
+**Without pieces** no count is over 1.02 of main (the highest, 1.023, is a word in one hour on `heavy`, joined) and no list is with one segment. As loaded five lists read 1.02 to 1.03 and one 1.20 (a word that is nowhere, full history). That one runs on several threads: two other runs gave 0.94 and 1.25.
+
+**What is still over, and why.**
+
+- A word in one trace or of one user: 4,000 to 25,000 instructions more for a whole query. With pieces a word has up to four lists, not two: two more to look up, open and ask. Two ways to make that less (smaller windows, a shortcut for a list that is far away) gained nothing more.
+- As loaded: `real-wildchat`, a word in one hour, 1.63. One segment on both sides: 1.02. It is the number of segments.
+- Three kinds of nested filters that were not in the set before (two groups of words, a user or a kind next to an OR of words): 5 of 42 counts over, the highest 1.40 (one query of eight with 1,036 hits). Before, all 42 were over, up to 2.75.
+
+**Two faults were found on the way, both before any release.** A count of one word whose time range holds a whole segment counted a span twice that has the word in both texts. The column of times was asked for documents after the end of a segment. The test of random stores sees both.
+
+**Also better for every list:** a row that enters the 50 best takes the place of the worst with one walk down the heap, not two: 5% fewer instructions than main for the newest 50 of a common word on `real-wildchat`.
+
+**Tests.** Random stores against a plain set of spans, the query of before and the scan; every segment joined; the eight old stores of `testdata/stores`; every border of a window. 29 planted bugs, 29 seen (`planted.py`, `planted.jsonl`).
+
+**Not measured:** time, a cold disk, S3, stores with deleted spans (their answers are tested). The research before it: `docs/plans/WORD-PIECES.md`.
