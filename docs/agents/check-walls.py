@@ -21,15 +21,7 @@ EDITOR_TEXTS = ["bindings/node/index.d.ts", "bindings/python/python/magpiedb/__i
 # Not for users: the log of the measurements, plans, design notes, files for agents, raw results.
 INTERNAL = re.compile(r"(.*/)?(AGENTS|CLAUDE)\.md$|docs/(?!guide/|README)|(results|testdata|bench|stress|web|\.github)/"
                       r"|crates/[a-z0-9-]+/docs/|crates/tantivy/(?!README)|bindings/mastra/|docs-site/STYLE\.md$")
-OLD = {
-    "CHANGELOG.md": 48,
-    "docs/guide/README.md": 1,
-    "docs/guide/limits.md": 14,
-    "docs/guide/log-sink.md": 14,
-    "docs/guide/opentelemetry.md": 5,
-    "docs/guide/operations.md": 23,
-    "docs/guide/queries.md": 1,
-}
+OLD = {}
 
 
 def blocks(text):

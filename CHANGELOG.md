@@ -1,138 +1,115 @@
 # Changelog
 
-One version line for every package of a release: the Rust crate `magpiedb`, the npm package `magpiedb` (and its `magpiedb-<platform>` packages), the PyPI package `magpiedb`, and `magpie-server`. How to make a release: [docs/RELEASE.md](docs/RELEASE.md).
+Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
 ## 0.2.0 (2026-12-14)
 
-### If you upgrade from 0.1.0
+### Update if you run 0.1.0
 
-A store of 0.1.0 opens as it is: the same format (14), no step to run, the same answers (tested with stores made by the published 0.1.0, `crates/core/tests/release_0_1_0.rs`, `docs/FINDINGS.md` F146). Stop the old program first, and make a copy of the store. You can go back: 0.1.0 opens a store that this version wrote. What is new in the data and the answers of `magpie-server`:
+Two faults of `magpie-server` 0.1.0 can lose data:
 
-- **New spans can get a cost with no `--prices` file.** A price table of 65 models is in the server now. A model call with tokens, no cost and a known model gets a computed cost when it is written. Old spans do not change, so a sum of cost over the day of the upgrade has both kinds. `--no-builtin-prices` gives the behavior of 0.1.0. With `--prices`, your file wins for every model it names (ANU-101).
-- **New spans have the mapping number 4** in the attribute `magpie.mapping` (3 in 0.1.0): the attributes of the Langfuse SDK are read too (ANU-98), and the `input` and `output` of a tool keep every key, with nested values indented under their key. 0.1.0 lost some keys; spans that 0.1.0 stored stay as they are.
-- **Answers of the HTTP API have more fields**, next to the old ones: `startedAtIso`, `endedAtIso`, `costUsd`, `inputCostUsd`, `outputCostUsd`. No old field changed (ANU-100).
-- **A wrong request gets a longer error text** (HTTP 400): it ends with an example that works. A filter with a plain text (`"text": "refund"`), which 0.1.0 refused, is taken now (ANU-100).
-- **Keep your `--dir`.** 0.1.0 needed it; now `magpie-server` with no `--dir` starts on a default folder of its own, which is a new, empty store (ANU-95).
-- **The server starts with a short list, not with one long line.** A script that reads the ports from the old line (`OTLP/HTTP and query API on http://127.0.0.1:4318`) now reads them from the row `Send traces  http://127.0.0.1:4318 (OTLP/HTTP), 127.0.0.1:4317 (OTLP/gRPC)`. A JSON answer of the HTTP API ends with a newline: a JSON reader sees no difference, a script that compares the bytes does (ANU-142).
-- **A program that writes a lot at once takes more memory while it loads**: up to a quarter of the memory of the machine or of its container, at most 2 GiB (0.1.0: 0.4 to 0.8 GB in our loads). It starts at 32 MB of spans with no commit in between. `Options::load_memory_bytes` sets another limit, and `0` gives the behavior of 0.1.0. `magpie-server` takes spans as before; `magpie-server import` takes up to 2 GiB too (`--memory-mb`) (ANU-131).
-- **GenAI log events are stored** (OTLP logs whose event name starts with `gen_ai.`), as spans of kind `gen_ai.events` under their span. 0.1.0 refused every log record (ANU-97).
+- **A tool call could lose a key.** `{"id": "orchard", "value": "Mumbai"}` was stored as `Mumbai`. New spans [keep every key](https://docs.magpiedb.com/reference/mapping-cost-masking#mapping-from-an-opentelemetry-span-to-a-magpie-span). Stored spans, LangSmith imports too, stay as they are.
+- **A failed start could delete old traces.** With [`--retention`](https://docs.magpiedb.com/operations/data-lifecycle) and a port in use, the server dropped old spans, then ended.
 
-### The engine (`magpiedb`, Rust crate)
+With `--s3`, read [Fixed](#fixed) too: one is a security fix.
 
-- Lists read less for the same answer (ANU-132). `find_traces`, and with it the server, Node, Python, the MCP tools and the Grafana plugin, takes the id, name, user and session of each trace from a faster index, and a user with few traces is answered without other threads. Every answer, count, order and cursor is the same. On a store in a bucket, and on a disk whose files are not in memory yet, a list reads what it read before, not more. The trace list of the viewer gains little: most of its work is its previews. On a MacBook the newest 50 traces of one user take 0.12 to 0.45 ms, 0.52 to 0.72 of the time of 0.1.0 (`docs/FINDINGS.md` F142, F153).
-- Rust: `Store::find_trace_ids(&TraceQuery)` gives the trace ids, the count and the cursor of `find_traces` and nothing else, for a caller that needs no summary. It opens no summary column and reads no preview (ANU-132).
-- A log sink (`Options::log_sink`, Rust): your code keeps a copy of every record of the write log somewhere else before the write returns (ANU-122).
-- A Rust program built without `--release` no longer panics on a `not` around a phrase or a range (`target (0) should be greater than or equal to doc (21)`, `attempt to subtract with overflow`). A delete with such a filter stopped the writer, and a debug build could not open the store again; now it opens it. The server, the Node package and the Python package never did: they are release builds (ANU-139, `docs/FINDINGS.md` F148).
-- `Store::set_retention` changes the retention of an open store (ANU-121).
-- Rust: `Options::on_retention_drop` calls your function after a drop of the retention, with its `DropReport`, when at least one span went (ANU-142).
-- A delete that does not say which traces (`{}`) names the fields that it takes, on the server and in the Node and the Python package: `say which traces to delete, with one of the fields userId, sessionId, traceIds or filter`. Before: `expected value at line 1 column 2` (ANU-142).
-- `LogSink::ready_at` lets a sink with a rate limit (for example one object in a bucket every 250 ms) say when it can take its next `keep` call. The store waits for that moment, at most 1 s (`MAX_SINK_READY_WAIT`), before it takes the records that wait, so the records that come meanwhile go in the same call and a write waits about one wait of the sink, not two. `close` and the drop of the store do not wait for it. The default (`None`) changes nothing (ANU-128).
-- A backup of a running store: `magpiedb::backup(from, to)` and `Store::backup(to)` copy the last commit into a new folder while a writer runs, in this process or another, and change nothing in the store folder. The copy is a store of its own. A full disk is a `DISK_FULL:` error and leaves no copy; a backup that is killed leaves the file `backup-unfinished`, and every open refuses that folder. Linux and macOS only (ANU-114).
-- A backup of a busy store: while the writer is in the middle of a commit the backup waits, up to 10 minutes, and no longer ends with an error after 10 s. With no writer running it refuses at once and says what to do. `magpiedb::backup_keeping` has a new last argument, which gets a line each time the backup says that it waits (ANU-136).
-- A commit of a store is two commits on disk, and the time between the two is much shorter: the span index writes its segments before the first of them, not between them. On a busy Mac (8,000-word texts, 4 clients) the two were apart for 4.6 to 5.9 s of each commit (the medians of two runs), now 0.04 to 0.07 s (`docs/FINDINGS.md` F141). A disk with no room for those segments now stops the commit before its first half, so the store stays whole (ANU-136).
-- A read-only open waits up to 60 s, not 10 s, for a writer that is between its two commits (ANU-136).
-- A process that only looks if a writer runs (a backup) can no longer stop a writer that opens the store in the same moment (ANU-136).
-- Run diff: `Store::diff_traces(&DiffQuery)` lines up two runs (trace ids) step by step, in tree order: pairs, steps only in one run, what differs at each pair (name, tool, model, input, output, error, much more time, tokens or cost), and the first step where the runs differ, with the reason in words. Ids and times in texts do not count as a difference; time, tokens and cost count from 2 times and a floor (thresholds you can set). Steps that ran in parallel are paired by what they are, not by their order. At most 2,000 steps per run, with a `truncated` flag; the reason of the first difference then says that a run was cut. In the Node package `diffTraces`, in the Python package `diff_traces` (ANU-110).
-- Why?: `Store::why_traces(&WhyQuery)` compares two groups of runs (the failed ones and the others, this release and the last one) and answers with a short list of plain facts that the first group has and the second does not: words, phrases, results of a tool, values, steps in an order, repeated steps, tokens and time, or two of these together, each with its counts and two example runs. Of failed runs it says apart how they fail and what came before the first failed step. When nothing separates the groups, it says so, and it says what it did not look at. No AI call. In the Node package `whyTraces`, in the Python package `why_traces` (ANU-135).
-- Bulk loads are 3 to 7 times as fast on a machine with 16 CPUs, 3 to 5 times on a laptop with 10 and 2 times on 4 CPUs (`docs/FINDINGS.md` F155, F172), with nothing to set: a store that takes 32 MB of spans with no commit in between builds its files on several threads side by side, until the first pause of the writes. Write in batches and call `commit` once, at the end. `Options::load_memory_bytes` (Node `loadMemoryBytes`, Python `load_memory_bytes`) is the memory a load may use: by default a quarter of the memory of the machine or of its container, at most 2 GiB. While a load runs, the store commits after 10 seconds or 700 MB of text (with the default memory), not after `commit_interval`, and its files are joined in the background, from 1 second after the load: a `close` before that does not wait for it, and the next program that opens the store to write goes on with it. Not for a store with `pieces`, with fewer than 4 CPUs or with less than about 1.2 GB for the load (ANU-131).
-- Loads of agent runs take less time, with nothing to set: when each step of a run repeats the whole chat until then, the store reads only the new part of each step. On a machine with 16 CPUs such loads took about half the CPU time, and 25% to 43% less time without a write log (an import, `Durability::None`), 12% to 25% less with the log on the disk (the default of the library). Other loads took 1% to 7% less time. On a laptop with 10 CPUs and no write log: 41% to 59% less for agent runs, 10% to 15% for the others. The files, the answers and the limit of the memory are the same, and 0.1.0 opens such a store (`docs/FINDINGS.md` F160). `magpiedb` uses its own copy of Tantivy now, the crate `magpiedb-tantivy`: a Rust program that also uses `tantivy` itself gets both (ANU-140).
-- A sum over a time range reads only the blocks of spans that can hold the two ends of the range. On 454,445 real chats the tokens per model over a time range took 0.34 ms in place of 0.50 after a bulk load; a part of that comes from fewer files in the store (Q6 of `real-wildchat`, F155) (ANU-131).
-- An `upsert` of a stored span takes a tenth of the memory until the next commit: the store kept 2.1 KB for each replaced span, now about 200 bytes (ANU-131).
-- Step search: `TraceQuery::steps` finds runs by what happened, in order ("said refund, then called `issue_refund`, then it failed"), with relations (`after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf`), `same`, `count` and `none`; the answer names the spans of each step (`stepSpans`) (ANU-109).
-- Rust: `..Default::default()` of `SearchQuery`, `TraceQuery` and `SessionQuery` gives `limit: 50`. Before, it gave `limit: 0` and the query returned no rows (ANU-93).
-- Sums by a field with many values ("top users by cost" over a million users) take a table by term number in each segment and merge the groups of all segments on many threads, cut by key; the answers are the same. The top 10 of 1,000,000 users by cost at 100 M spans: 2,639 ms before, 384 ms now (one AWS machine, synthetic data, `docs/FINDINGS.md` F118) (ANU-53).
-- `Options::merge_threads`: the merge threads of a store's span index (none set: a quarter of the CPUs, 4 to 16; the traces index half of it). Before, Tantivy's 4 on any machine. At 100 M spans the load was not faster with more of them (F119) (ANU-91).
-- One search pool for the whole process (up to 8 threads), shared by every open store; before, each store had its own (ANU-51).
-- A store that closes frees its folder at once, also while a child process of the program still has copies of its files (any child, from its start until it runs its program; a fork with no `exec`, such as a worker of Python's `multiprocessing`, until it ends). Before, the next open of that store in the same program could be refused, "another writer has this store open", until the child let go. Seen in CI: a tenant store of magpie-server closed and opened again while a test of the same process ran `openssl`. The server itself starts no child process; the Node and Python packages run in programs that may.
-- With the option `pieces` on, `get_trace` (Node `getTrace`) of a big trace takes about the memory that it takes with the option off. A trace of 100,000 spans with repeated messages (412 MB of text) took 909 MB at its peak, now 528 MB; with `pieces` off it is 512 MB (`docs/FINDINGS.md` F159). The answers are the same (ANU-72).
-- With the option `pieces` on, a program that writes a lot at once builds its files on several threads, as a store without the option does since this release. Before, such a load ran on one thread. Nothing to set; the option stays off by default. How long such a load takes is not measured yet (ANU-72).
-- With the option `pieces` on, only a text that repeats is kept in pieces: at least 1,024 bytes, and a sixteenth of it, must be in another text of the same trace and hour. Every other text is kept as without the option. Before, a store of data with few repeats was up to 3.8% larger with the option; now all seven data sets of our tests are smaller with it, by 1% to 78% (`docs/FINDINGS.md` F168). It is not smaller on every input: made-up data that shares just enough text is up to 1.3% larger, and 810,000 spans of 90,000 traces in a random order, all traces open at once, are 6% to 10% larger. The file format and the answers are the same, and stores made before open as they are (ANU-72).
-- `magpiedb::Error` has a new variant, `NeedsUpgrade`, and is `#[non_exhaustive]`: a `match` on it in your program needs an arm `_ =>`. A later release can then add an error without breaking your build (ANU-118).
-- An upgrade in place for a store of an older file format: `magpiedb::upgrade::check` (only reads: what it takes), `run` (every span and score is read and written again into a new folder inside the store folder, checked against the old files, then the store moves in one step; the old files stay as the old copy), `finalize` (removes the old copy) and `undo` (goes back to it; refused when writes came after the upgrade, unless asked). `Options::upgrade`: `Never` (the default: the open of an older store is the error `NeedsUpgrade`, which names the upgrade and changes nothing) or `Auto` (an open for writing upgrades first, with no old copy). `run_with` also says how far it is and can be stopped. On 4 CPUs and more it works on several threads, with the memory of a bulk load. This release reads the format of 0.1.0, so it has nothing to upgrade yet; the upgrade was tested with a test format on stores made by the code of 0.1.0, also with 500 kills of two builds that lost no accepted write (ANU-118). Node and Python: `upgrade.check`, `upgrade.run`, `upgrade.finalize`, `upgrade.undo` and the option `upgrade`. Times and sizes: `docs/FINDINGS.md` F163, and the docs page "Upgrade a store".
-- A read-only store whose folder another process moved to new files (an upgrade in place, or its undo) fails its next read with "the store moved to another generation: open it again". Before, only `refresh` said so. In Node and Python `spanCount`/`span_count` and `traceCount`/`trace_count` say it too; in Rust `Store::check_live` (ANU-118).
-- The log sink and the upgrade: a sink whose copy is ahead of the store, or has a gap, stops an upgrade in its first step, before a byte is written. After an `undo` that lost writes, an open with a copy that holds those writes is refused and names the ways out (ANU-118).
+To update, stop the old program, copy the store folder, and start 0.2.0 on it ([steps](https://docs.magpiedb.com/operations/durability-upgrades#from-0-1-0-to-0-2-0)). The store format is the same, and you can go back to 0.1.0.
 
-### `magpie-server`
+### Before you update
 
-- Faults that a check of this release found, and that are right now (`docs/FINDINGS.md` F171). The first three are also in 0.1.0:
-  - **The arguments and the result of a tool could lose a key.** A tool call with `{"id": "orchard", "value": "Mumbai"}` was stored as `Mumbai`: the `id` was gone, a search did not find it, and a diff of two runs with different customers saw no difference. Now every key is in the `input` and the `output`, also in nested objects and in tool calls inside a message. The JSON answer of a model keeps every key too, also when it looks like a tool call or a message, and two different values have two different texts. What the text of a message leaves out (its random `id`, `providerOptions`, `providerMetadata`, the name `usage` around its numbers) is named on the span in `magpie.left_out`. An import of LangSmith runs had the same fault (its mapping is `langsmith-2` now).
-  - **A start that was refused could delete old traces.** With `--retention`, a server whose port was in use dropped the old spans and then ended. Now the server takes its ports and reads its files first, and the retention starts last. (`magpie-server demo --retention`, which is new in this release, did the same on a store with your own data.)
-  - **`POST /v1/traces/stats` took a wrong query when the store was empty**: `200` with zeros, and `400` when there was data. Now always the same `400`.
-  - `{"userId": "ana", "filter": {"userId": null}}` on `POST /v1/sessions/find` gave the sessions of every user. A `null` is a missing field everywhere now, and two different values find nothing.
-  - The spans of a trace have `costUsd`, `inputCostUsd` and `outputCostUsd`, as the lists have and as the docs say.
-  - The error for a wrong time ends with an example that works.
-  - `GET /v1/traces` names the route to use and no fixed address; it sent you to port 4318 also when your server has another port.
-  - `--http-addr`, `--grpc-addr` and `--metrics-addr` with the same port are refused with the names of the two flags, also when one is `0.0.0.0` and the other is an address of this machine. `magpie-server demo` writes its samples only when all its ports listen.
-- The first hour (ANU-142). What a person sees in the terminal is for a person:
-  - The start message is a short list: the folder of the data, the viewer, where to send traces. API keys, retention, tenants, prices and masking have a row only when they are set.
-  - A JSON answer ends with a newline, so the prompt does not stand behind the answer of curl.
-  - `magpie-server keygen --keys-file keys.jsonl` adds the key to the file itself (a new file is for you alone, mode 600; a file that is no key file stays as it is) and prints the key alone.
-  - `magpie-server import` ends with `imported 9 spans from 2 files in 0.03 s. The store now has 9 spans in 3 traces.`, and a size has the unit that fits, not `0.00 of 0.00 GB`. The JSON on stdout is the same.
-  - The log has one line when the retention drops old data: how many spans, up to which time, and of which tenant.
-  - `docker run <image> keygen` works, and every other sub-command, with no `--entrypoint`. `docker run <image> demo` shows the demo on the published port.
-  - The viewer says `1 trace`, not `1 traces`.
-- `magpie-server setup` and `magpie-server doctor` name pages of docs.magpiedb.com in their texts, not files of the source repo, which a user of the program does not have (ANU-141).
-- `magpie-server upgrade --check | (nothing) | --finalize | --undo [--lose-writes]`, for `--dir`, `--tenants-dir` and `--tenant`: the upgrade in place of a store that an older release wrote. The first line of each answer says what happened and what to do now; the JSON on stdout has the numbers. A refusal changes nothing, and the room on the disk is asked before the first byte. A server on an older store does not start and names the commands (with tenants: that tenant answers `503`, the others work); `--upgrade auto` lets the server upgrade by itself, with no old copy. This release reads the format of 0.1.0, so it has nothing to upgrade yet (ANU-118, `docs-site/operations/upgrade.mdx`).
-- With `--upgrade auto` the ports are open while the store is upgraded: every request gets `503` with `Retry-After` and how far it is, `GET /healthz` says the same, and the log has the start, a line every 30 s and the end. A stop in the middle leaves the store as it was; after 3 starts that never came to the end the server does not begin a fourth one and names the command. `doctor` and the health check of the image know a server that upgrades (ANU-118).
-- A store in a bucket (`--s3`) has an upgrade in place too: the new writer upgrades the store in its folder, or a download of it, and only then changes the bucket. The read-only servers of the older release go on until then (ANU-118, `docs/S3.md`).
-- A writer with `--s3` keeps its lease while a long upload runs. Before, also in 0.1.0, another writer could take the store from a writer whose upload was longer than `--s3-lease` (ANU-118).
-- `magpie-server import` is 4 times as fast with its defaults (39.6 s before, 9.6 s now for 809,982 spans on 16 CPUs, `docs/FINDINGS.md` F155): it parses on several threads and writes as a bulk load, in the same order and with the same result. `--memory-mb` is now the limit of the whole import, the store too, and its default is a quarter of the memory of the machine or of its container, 1 to 2 GB (it was 1024) (ANU-131).
-- A price table in the server, and prices that are read again when the `--prices` file changes: list prices of 65 models of Anthropic, OpenAI and Google, each with its source and the day it was read. Names with a date, a cloud or a gateway prefix find their model; a model with no price gets no cost and is named in the log. A tool call can send its own cost (`magpie.cost`). `--no-builtin-prices` turns the table off (ANU-101).
-- Queries as a person types them: `q` (the search syntax of the viewer), times such as `"24h"`, `"text": "refund"`. Error texts of a wrong body end with an example (ANU-100).
-- Ask your traces with your own AI agent: the MCP tool `query`, three MCP prompts, and `magpie-server mcp configure` for Claude Code, Codex and Cursor (ANU-99).
-- The text that OpenTelemetry sends as GenAI log events is kept, and `gen_ai.evaluation.result` becomes a score (ANU-97). The Langfuse SDK (v5) works with its settings changed only (ANU-98).
-- API keys can have an end date (`keygen --expires`). A server that other machines can reach and that has no keys prints a warning at its start (ANU-104).
-- A retention per tenant in a file that is read again (`--tenant-settings`, ANU-121).
-- `magpie-server demo`, and a default store folder when `--dir` is not given (ANU-95). `magpie-server setup` also knows an app that calls the OpenAI or Anthropic SDK itself (ANU-96).
-- On Linux and macOS a stop (SIGTERM or Ctrl-C) that comes right after the start line is a clean stop, exit code 0. Before, the server heard the signal only a moment after it wrote that line, and a signal that came sooner killed it (exit by signal 15). No accepted write was lost: it took none yet.
-- The page of the MCP browser login has a new design: a pass from the app to your traces, "<app> wants to read your traces.", then "Let <app> read <tenant>?". Few words, light and dark, desktop and phone; everything else is behind "Details". A wrong key and a wrong login code get their own message. Still no script on the page (ANU-134, D537).
-- For a Rust program that runs the server inside itself (ANU-129): `Server::with_write_door` stops every write with `503`, `Retry-After: 1` and a reason while the queries go on, and opens again (`GET /v1/storage` then shows `writeDoor`); `Server::with_route` adds the program's own routes behind the server's host check, cross-site rule, keys, body limit, CORS and metrics; `route_access` says whether a request path reads or writes. Nothing changes for the `magpie-server` program.
-- For a Rust program that runs the server inside itself: `Server::with_ingest_places(running, waiting)` sets how many writes run and how many wait, in place of 16 and 64. With a log sink that takes 200 ms for a call, 192 writes of 64 clients took 1.2 s with 64 places and 4.8 s with 16 (one test run). The text of the `429` and `GET /metrics` say the numbers in use (ANU-144).
-- `POST /v1/traces/stats`: each bucket also has the sums of its traces, `inputTokens`, `outputTokens` and `costNanos`. Every read trace is in exactly one bucket, so the buckets add up to the numbers of the answer (ANU-115, D507).
-- `POST /v1/traces/diff` (read right) and the MCP tool `diff_traces`: two runs lined up step by step, and the first step where they differ ("it worked yesterday, it fails today, why?"). A trace with no span is a `404`. The MCP answer has a `note` when a run was cut at `maxSteps`. The prompt `why_did_this_run_fail` now ends with a run of the same agent that worked and a diff of the two (ANU-110).
-- `POST /v1/traces/why` (read right) and the MCP tool `why_traces`: what the failed runs have that the good runs do not, `{"a": {"hasError": true, "from": "24h"}}` (ANU-135). One question runs at a time and three wait; then `429`.
-- A request refused from its head over HTTP/1.1 (a wrong, unknown or expired key, a key without the right, another tenant, a cross-site page, a content type, an unknown path, a wrong method) now reaches a client that sends its whole body before it reads the answer (such as Python's `urllib`): the server reads the rest of the body and drops it, at most `--max-body-bytes` and within `--body-timeout`. Before, such a client got `Connection reset by peer` or `Broken pipe` and never the `401` (10 of 10 at 1, 4 and 20 MB): a user with an expired key saw a network error, not "this API key expired" (ANU-113).
-- `magpie-server backup --dir <store> --to <new folder>` copies a store while the server runs on it and takes writes; `--tenants-dir` copies every tenant, `--tenant` one. The copy opens with `magpie-server --dir <copy>`. After a crash of the server with writes not yet committed, it copies nothing until the server has started on the store once. It reads the folder and needs no API key. Before, the only ways were an export and an import, or a copy of the folder with the server stopped (ANU-114).
-- `magpie-server backup` waits for a busy server: up to 10 minutes, with a line on stderr after 2 s and then every 30 s. Before, it ended with `no whole commit to copy in 10s` (ANU-136).
-- `POST /v1/traces/find` and the MCP tools `find_traces` and `query` take `steps` (step search), and a wrong step query gets a `400` that says why (ANU-109).
-- A tenant store holds 8 threads (it held 21 on a machine with 8 or more CPUs), and the search pool counts once: on a Mac about 698 tenant stores fit the thread limit, 266 before (ANU-51).
-- The viewer searches as you type: the list follows the search box after a pause of 0.3 s, with no Enter. The last word counts as the start of a word when it ends in 3 or more letters, so `kett` finds `kettle` (as the "prefix last" of Algolia and Meilisearch); with Enter too. Put a word in quotes for the whole word only (`"kett"`). Enter still searches at once. A run of typing is one step of Back (D-ui-10).
-- The viewer's trace list shows where a trace matches: when the match is not in the trace's first input or output, the row shows the first step that matches, by its name, with the words around the match marked yellow (D-ui-11). Before, the row showed the first message with no mark.
-- `POST /v1/scores` on a full disk answers `503` with `Retry-After: 1`, as a span write and as the docs say. Before, it was a `500`, so an eval job that sends again on `503` could drop its scores (customer test of 0.1.0, round 2).
-- `magpie-server setup`, Vercel AI SDK: the code keeps the Node SDK in a variable and ends with `await sdk.shutdown()`. Before, a short script stored nothing (2 of 2 runs, customer test of 0.1.0). The note for AI SDK 5 and 6 (no `registerTelemetry` in `ai`) names `experimental_telemetry: { isEnabled: true }` and no longer reads as if the project had AI SDK 5.
-- `magpie-server doctor` on a system with no CA certificates (a slim container such as `debian:bookworm-slim`): an `http://` URL gets its five checks, and an `https://` URL with no `--ca` fails the `server` check with its fix (install `ca-certificates`, or give `--ca`), exit code 1. Before, every run ended with `No CA certificates were loaded from the system` and exit code 2, the code of wrong flags (customer test of 0.1.0, 3 of 3 on Linux).
-- `GET /metrics` for Prometheus: health, store size, the free space of the volume, writes refused and waiting, request counts and times by route, tenant stores open, threads and their limit (ANU-106). With keys it needs a read key; with tenants, and for a scraper with no key, it is served only on the new `--metrics-addr` (D399). The text holds no tenant id, key or span text.
-- A Helm chart, `deploy/helm/magpie-server`: one pod with a volume, API keys and TLS from Secrets, tenants, and an optional `ServiceMonitor` (ANU-106, `docs-site/operations/kubernetes.mdx`). It runs image 0.2.0 with optional metrics.
-- A Grafana dashboard for these metrics, `deploy/grafana/magpie-server.json` (ANU-106).
-- `magpie-server demo --dir <dir>` refuses a store that has real traces and never had the samples, and writes nothing. Before, it added its made-up runs to them, and to their sums of cost and tokens. A demo store keeps the traces sent to it when the demo runs again (ANU-95).
-- The data folder `magpie` that the server makes for its default store is for the user alone (mode 700): traces hold prompts (ANU-95).
-- `GET /v1/openapi.json`: an OpenAPI 3.1 document of every route of the HTTP port (bodies, answers, errors, the right of each route), also in the repo as `crates/server/openapi.json`. Make TypeScript types with `npx openapi-typescript@7.13.0`. With keys it needs a read key. Tests check that it names every route and that real answers fit it.
-- `--cors-origin <origin>` (again for more): a web app on that exact origin may call the HTTP API from the browser, with the key its code sends. Off by default (no CORS header at all), never `*`, never cookies. With no keys it needs `--cors-allow-no-keys`, and those origins may then only read. Guide: "Build your own UI on Magpie".
-- Security, S3: a manifest in the bucket that names a file outside the store is refused, and nothing is downloaded. Before (also in 0.1.0), a person who can write into your bucket could make a server that starts from the bucket write a file anywhere on its disk (ANU-145).
-- A read-only server can keep a full copy of the store on its own disk: `--copy-dir <folder>`, next to `--s3 ... --read-only`. When the copy is whole, no question waits for the bucket, and the questions go on when the bucket cannot be reached. It follows the writer, and a restart downloads only what is new. Off by default: the disk needs room for the whole store. `GET /v1/storage` (`copy`) and the metrics `magpie_s3_copy_*` show its state (ANU-145, `docs/S3.md`).
-- S3 writer: a folder that is behind the bucket catches up at the start (a disk that was put back to an older state, or another writer wrote since), and downloads only the files that are missing. Before, the start was refused. A folder with writes of its own that the bucket does not have is still refused (ANU-145).
-- S3: a service that needs more than 2 s for every answer gets each small request once, not twice (ANU-145).
-- S3 writer: two servers that start on one prefix at the same time no longer take the store from each other. A start that sees another writer take the store while it downloads stops and says so; its download stays, and the next start on that folder fetches only what is new. Before, with `--s3-take-over`, the second start took the store from the first one a moment after it began to serve. A service that starts again by itself with `--s3-take-over` still takes it at its next start: use the flag by hand, once. In the library `magpie-s3`: `WriterOptions::before_claim`, a check of your own that `prepare` asks right before each claim, and `refuse_a_newer_epoch` (ANU-130).
-- S3 writer: a start on an empty folder, with no `--s3-take-over`, no longer takes the store from a writer that was silent for longer than its lease (a network cut) and renews while the start downloads: the start looks at the lease again and is refused. Before, that writer was fenced, and the writes it took after it came back stayed in its folder only (ANU-133).
-- S3: an answer that never comes (a dead connection, a server of the service that hangs) costs a start, an upload or a read about 2 s, not 30 s. A small request (a list, a manifest, a file of at most 512 KiB, a block of a read-only server) waits 2 s, then 4, 8, 16 and 30 s, each time on a new connection, as AWS advises. A manifest whose answer was lost is sent again by itself, and is never made twice; before, it failed the start after 30 s. A larger file keeps the 30 s, and a bucket that answers `503` gets no more requests than before (ANU-143).
-- S3 writer: a server that was cut off from the bucket for longer than `--s3-gc-grace` (30 minutes), while another server took the store, is now fenced as soon as it comes back. Before, it could go on taking writes and say that they were in the bucket, where no other server saw them: the cleanup had deleted the manifest that stops it. The same for a start whose download takes that long while the old server is alive: it now sees the newer manifests and looks again.
+**Stored data**
 
-- The MCP browser login (ANU-116): with `--auth keys --public-url https://magpie.example.com`, an AI agent (Claude Code, Codex, Cursor, VS Code) connects to `/mcp` by its URL alone, with no key in its config. The `401` of `/mcp` points to the OAuth metadata (RFC 9728); the agent registers itself, opens a Magpie consent page in the browser, and a person approves it once with a read API key or a one-time login code (`magpie-server mcp login-code`). The agent gets its own token: read-only, one tenant, only for `/mcp`, 1 hour, with a refresh token of 30 days that changes at each use. `magpie-server mcp logins` lists the logins and `mcp revoke` takes them back; removing the approving key from the key file ends its logins. The logins are kept as hashes in `mcp-logins.json` next to the key file (or `--logins-file`). With no keys, or keys and no `--public-url`, nothing changes.
+- Model calls with tokens and a known model now [get a cost](https://docs.magpiedb.com/reference/mapping-cost-masking#the-price-table). Stored spans do not change, so a sum over the update day has both kinds. Off: `--no-builtin-prices`.
+- New spans have [`magpie.mapping` 4](https://docs.magpiedb.com/reference/mapping-cost-masking#mapping-from-an-opentelemetry-span-to-a-magpie-span), not 3: nested tool values are indented, and Langfuse SDK attributes are read.
+- [GenAI log events](https://docs.magpiedb.com/guides/genai-events) are stored, as spans of kind `gen_ai.events`. 0.1.0 refused them.
 
-### Python package (`magpiedb` on PyPI)
+**Server**
 
-- Every type can be imported at run time, on Python 3.9 and newer: `from magpiedb import Span, TraceQuery`. In 0.1.0 the types were for a type checker only, and that import failed at run time (ANU-142).
+- Keep your `--dir`. Without it, the server starts on a new store in a [default folder](https://docs.magpiedb.com/reference/server#store-and-network).
+- The start message is a list. The ports are in the row `Send traces`.
+- [`import --memory-mb`](https://docs.magpiedb.com/reference/import#memory) limits the whole import. The default was 1024, now a quarter of the memory, 1 to 2 GB.
 
-### Grafana data source (`integrations/grafana-datasource`)
+**HTTP API**
 
-- The number tiles of the three dashboards stay dark: only the number takes the alert colour, and a tile whose number is a sum of bars (runs, failed runs, tokens, cost) has a thin line of those bars under it (at most 25 bars: a stats query takes the panel's Max data points as its most bars when it is under 48). A rate, a percentile or a ratio has no line. The name and the number are at the top left of the tile and the line under them; the header of a tile shows on hover (ANU-115, D505 to D511).
-- A Grafana data source plugin, `magpiedb-magpie-datasource` (ANU-115): search spans (logs in Explore, each row links to its trace), a trace table with cost, tokens and errors, a trace in Grafana's waterfall, metrics over time split by model or an attribute (time series panels and alert rules), stats for stat panels, template variables, a code mode, and three dashboards: "Magpie — Overview" (health), "Magpie — Cost" (spend, per run, per 1k tokens, against yesterday, by model and by agent, the most expensive runs) and "Magpie — On-call" (the last 15 minutes, failed runs with their failed step and error, failures by step, the slowest steps). It runs queries in Grafana's backend, so the API key stays there. In an alert rule each series is one value for the rule's whole time range, so the default rule (failed spans, last 10 minutes, Reduce Last, above 0) fires on a failure. Grafana 12.3.0 or newer, `magpie-server` 0.1.0 or newer (the search words box needs 0.2.0). Not signed yet: load it unsigned (`docs-site/guides/grafana.mdx`).
+- Answers have [more fields](https://docs.magpiedb.com/queries/quick-queries#read-the-answer), such as `startedAtIso` and `costUsd`, and JSON ends with a newline. No old field changed.
+- The text of a `400` is longer and ends with [an example](https://docs.magpiedb.com/queries/quick-queries#what-if-a-query-is-wrong).
+- [`POST /v1/traces/stats`](https://docs.magpiedb.com/reference/api/traces-stats) with a wrong query on an empty store: `400`, not `200`.
+- `POST /v1/scores` on a [full disk](https://docs.magpiedb.com/operations/disk-full): `503` with `Retry-After`, not `500`.
 
-### Install script (`scripts/install.sh`)
+**Libraries**
 
-- The script is one function, called on its last line: a download cut in the middle runs nothing (ANU-95).
-- Linux: the script asks for the glibc version (`getconf GNU_LIBC_VERSION`, else `ldd --version`) and needs 2.17 or newer; with neither tool it says it cannot tell and goes on. Before, a glibc system with musl installed too was refused as Alpine, and a glibc older than 2.17 got a program that could not run (ANU-95).
-- When another `magpie-server` comes first on the `PATH` (an older install), the script names it and its version, and gives the full path of the new one. Folders are compared by their real paths (a `/` at the end, a link) (ANU-95).
+- A [bulk load](https://docs.magpiedb.com/libraries/write-spans#load-a-lot-of-spans) takes up to a quarter of the memory (at most 2 GiB). `load_memory_bytes: 0` gives the old behavior.
+- During it, the store commits after 10 seconds or 700 MB of text, not after `commit_interval`.
+- Rust: a `match` on `magpiedb::Error` needs an arm `_ =>`. `NeedsUpgrade` is new.
+- Rust: `..Default::default()` of a query has [`limit: 50`](https://docs.magpiedb.com/libraries/rust), not 0.
+- Rust: the engine has its own Tantivy, `magpiedb-tantivy`. A program that uses `tantivy` itself gets both.
+
+**S3**
+
+- A writer whose folder is behind the bucket [catches up](https://docs.magpiedb.com/reference/server-s3#a-folder-that-is-behind). Before, it did not start.
+- Two writers that start together: [one stops](https://docs.magpiedb.com/operations/s3#keep-one-writer), also with `--s3-take-over`.
+
+### New
+
+**Questions**
+
+- [Why](https://docs.magpiedb.com/queries/why): what failed runs have and good runs do not.
+- [Diff](https://docs.magpiedb.com/queries/diff): two runs side by side, and the first step that differs.
+- [Steps](https://docs.magpiedb.com/queries/steps): find runs by what happened, in order.
+- [Quick queries](https://docs.magpiedb.com/queries/quick-queries): `"q": "refund is:error"`, `"from": "24h"`, `"text": "refund"`.
+- The [viewer](https://docs.magpiedb.com/reference/viewer#search-syntax) searches as you type, and `kett` finds `kettle`. For the whole word only, type `"kett"`.
+- Token and cost sums in the buckets of [`POST /v1/traces/stats`](https://docs.magpiedb.com/reference/api/traces-stats).
+
+**Agents and SDKs**
+
+- MCP [browser login](https://docs.magpiedb.com/guides/mcp#log-in-from-the-browser): no key in the agent's config.
+- [MCP](https://docs.magpiedb.com/guides/mcp) tools `query`, `diff_traces` and `why_traces`, three prompts, and `magpie-server mcp configure`.
+- The [Langfuse SDK](https://docs.magpiedb.com/guides/from-langfuse) (v5) works with only its settings changed.
+- `gen_ai.evaluation.result` events [become scores](https://docs.magpiedb.com/guides/genai-events#evaluation-results-become-scores).
+- [`magpie-server setup`](https://docs.magpiedb.com/reference/doctor-setup#magpie-server-setup) knows apps that call the OpenAI or Anthropic SDK.
+
+**Operations**
+
+- [`magpie-server demo`](https://docs.magpiedb.com/quickstart): sample runs.
+- [`magpie-server backup`](https://docs.magpiedb.com/operations/backup-import#the-backup-command): copy a store while the server writes (Linux and macOS).
+- [`magpie-server upgrade`](https://docs.magpiedb.com/operations/upgrade): for a later store format.
+- [Cost](https://docs.magpiedb.com/reference/mapping-cost-masking#cost): list prices of 65 models, a `--prices` file that is read again on a change, and the cost of tools.
+- [API keys](https://docs.magpiedb.com/operations/keys-tls#turn-on-api-keys) with an end date, and `keygen --keys-file`.
+- [Retention](https://docs.magpiedb.com/operations/data-lifecycle) per tenant, and a log line for each drop.
+- [`GET /metrics`](https://docs.magpiedb.com/operations/metrics) for Prometheus, with a Grafana dashboard.
+- A [Helm chart](https://docs.magpiedb.com/operations/kubernetes).
+- A [Grafana data source](https://docs.magpiedb.com/guides/grafana), not signed yet.
+- [Your own web app](https://docs.magpiedb.com/guides/build-your-own-ui): `--cors-origin` and an OpenAPI document.
+- S3: [`--copy-dir`](https://docs.magpiedb.com/operations/s3#keep-a-full-copy-on-its-disk) keeps a full copy on a read-only server.
+
+**Rust**
+
+- [`Options::log_sink`](docs/guide/log-sink.md): every accepted write also goes to a second place.
+- `backup`, `set_retention`, `find_trace_ids`, `on_retention_drop` and `merge_threads` ([docs.rs](https://docs.rs/magpiedb/0.2.0/magpiedb/)).
+
+### Faster
+
+One machine for each number. Limits: [docs/FINDINGS.md](docs/FINDINGS.md), by F number.
+
+- [Bulk loads](https://docs.magpiedb.com/benchmarks#load): 3 to 7 times as fast on 16 CPUs, 3 to 5 on 10, 2 on 4 (F155, F172). Short questions are slower until the files are joined.
+- Loads of agent runs that repeat the chat in each step: another 12% to 25% less time on 16 CPUs, 25% to 43% with no write log (F160).
+- `magpie-server import`: 809,982 spans in 9.6 s, not 39.6 s, on 16 CPUs (F155).
+- The newest 50 traces of one user: 0.52 to 0.72 of the old time on a MacBook (F153).
+- The top 10 of 1,000,000 users by cost, 100 million made-up spans: 384 ms, not 2,639 ms (F118).
+- A tenant store: [8 threads](https://docs.magpiedb.com/operations/errors-memory#threads-with-tenants), not up to 21.
+- The option `pieces` makes all seven test data sets smaller, by 1% to 78%. Made-up worst cases grow by up to 10% (F168).
+
+### Fixed
+
+- A client that sends its whole body first gets [the `401`](https://docs.magpiedb.com/reference/server-limits#writes-at-a-time), not a broken connection.
+- [`doctor`](https://docs.magpiedb.com/reference/doctor-setup#flags-and-variables) works on a system with no CA certificates.
+- The [Vercel AI SDK setup](https://docs.magpiedb.com/guides/opentelemetry#set-up-your-framework) ends with `sdk.shutdown()`: a short script stored nothing.
+- [Python](https://docs.magpiedb.com/libraries/python): `from magpiedb import Span` works at run time.
+- Rust: a debug build panicked on a `not` around a phrase or a range.
+- A closed store frees its folder at once, also with a child process running.
+- S3, security: a made-up manifest in your bucket could write a file anywhere on the server's disk. Now refused.
+- S3: a writer [keeps its lease](https://docs.magpiedb.com/reference/server-s3#one-writer) during a long upload. A writer that lost the store to another one is fenced when it comes back.
+- S3: [an answer that never comes](https://docs.magpiedb.com/reference/server-s3#the-writer) costs about 2 s, not 30 s.
 
 ## 0.1.0 (2026-12-06)
 
@@ -152,9 +129,15 @@ The first release.
 - A write log with three durability levels (`none`, `os`, `disk`).
 - A full disk: the store refuses new data before the disk is full, says so, and writes again by itself when there is room (F98). A delete whose query is refused leaves the store working, and the store opens again (F97).
 - The option `pieces` (off by default; `--pieces` on the server and on `import`): a repeated piece of a long text is kept once, as a pointer. A store opens with either value.
-- Store format 14. The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block): a store is about 9% smaller, with the same answers; a damaged block is an error, never another answer. On macOS a new segment file gives back the disk blocks that the file system kept past its end (about 35 MB less allocated disk on a store of 500 MB). Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
-
-- Tenants and threads (ANU-88): an open store holds 14 to 21 threads (13 and one for each CPU up to 8), and the system limits them (macOS 6,144 per process; the pids limit of a container). The server reads the limit, warns at its start when `--max-open-tenants` does not fit, keeps a reserve, and answers `503` `THREADS` with `Retry-After: 1` before the threads run out (no folder is made for a new tenant). A store whose commit got no thread is opened again at the next request for its tenant, also under steady load, and a stop with such a store exits 0. Every `503` over HTTP has `Retry-After: 1`.
+- Store format 14:
+  - The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block). A store is about 9% smaller, with the same answers. A damaged block is an error, never another answer.
+  - On macOS a new segment file gives back the disk blocks that the file system kept past its end (about 35 MB less allocated disk on a store of 500 MB).
+  - Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
+- Tenants and threads: an open store holds 14 to 21 threads (13 and one for each CPU up to 8), and the system limits them (macOS 6,144 per process; the pids limit of a container).
+  - The server reads the limit, warns at its start when `--max-open-tenants` does not fit, and keeps a reserve.
+  - Before the threads run out it answers `503` `THREADS` with `Retry-After: 1`, and makes no folder for a new tenant.
+  - A store whose commit got no thread is opened again at the next request for its tenant, also under steady load. A stop with such a store exits 0.
+  - Every `503` over HTTP has `Retry-After: 1`.
 
 ### Node package (`magpiedb` on npm)
 
@@ -171,14 +154,30 @@ The first release.
 - Takes OpenTelemetry traces over OTLP (HTTP with protobuf or JSON, and gRPC), maps the GenAI conventions to spans, and serves the JSON query API.
 - Ready-to-run archives for macOS arm64 and x64 (macOS 11 or newer) and Linux x64 and arm64 (glibc 2.17 or newer), with `SHA256SUMS`; the image `ghcr.io/magpiedb/magpie-server` for amd64 and arm64 (Debian 13 slim, a user without rights, a health check).
 - MCP at `POST /mcp` (on by default, `--no-mcp`): six read-only tools for AI agents (find traces, search spans, read a trace, read a span, sessions, sums) over the query API, with its API keys and tenants; answers of at most 40,000 characters of JSON text. Both protocol eras: the 2025 `initialize` and 2026-07-28.
-- `magpie-server doctor`: checks a running server (it answers, the API key, the version, one test span sent and found again) and prints the fix for each check that fails; `--json` for agents. `magpie-server setup`: finds the framework of a project and prints the install line, the environment variables and the code; it writes no file. `GET /v1/version` (read right).
+- `magpie-server doctor`: checks a running server (it answers, the API key, the version, one test span sent and found again) and prints the fix for each check that fails; `--json` for agents.
+- `magpie-server setup`: finds the framework of a project and prints the install line, the environment variables and the code; it writes no file.
+- `GET /v1/version` (read right).
 - Tenants (one store each), API keys with read and write rights, TLS, a read-only web viewer, masking, price tables, retention, and `import` of old traces (Magpie JSON, OTLP, LangSmith).
-- Request limits that take an OpenTelemetry SDK's full batch (ANU-87): the largest request is 64 MiB by default, the default that the OTLP spec recommends (it was 16 MiB). So 512 model calls of 50 KB in one export (about 26 MB) are stored over HTTP and gRPC, where before every such batch got `413` and the SDK dropped it. `--max-mapped-bytes` is 2 times the body limit by default (it was 4 times): with your own `--max-body-bytes`, set it if you need more. Over HTTP, a body over the limit (by at most 64 MiB) is read to its end, so the client gets the `413` and not a broken connection.
-- GenAI mapping 3: the server also reads the text that agent frameworks send in their own fields, so a search finds it: Claude Code and the Claude Agent SDK (`user_prompt`, the `tool.output` event), the agent span of Pydantic AI (`pydantic_ai.all_messages`, `final_result`), the events of LlamaIndex's own OpenTelemetry package (`LLMChatStartEvent` and others), and more (the mapping table in `crates/server/README.md`). Tokens stay on the model calls, so a sum over a trace counts them once (F110).
-- OTLP metrics and logs (`/v1/metrics`, `/v1/logs` and their gRPC services) get an OTLP partial success with every item rejected, and are not stored; before, they got `404`, and an SDK that sends metrics (OpenLIT) logged an error at every export. The same checks as for traces: keys, tenants, limits and `BUSY` (F110).
+- Request limits that take an OpenTelemetry SDK's full batch:
+  - The largest request is 64 MiB by default, the default that the OTLP spec recommends (it was 16 MiB).
+  - So 512 model calls of 50 KB in one export (about 26 MB) are stored over HTTP and gRPC. Before, every such batch got `413` and the SDK dropped it.
+  - `--max-mapped-bytes` is 2 times the body limit by default (it was 4 times): with your own `--max-body-bytes`, set it if you need more.
+  - Over HTTP, a body over the limit (by at most 64 MiB) is read to its end, so the client gets the `413` and not a broken connection.
+- GenAI mapping 3: the server also reads the text that agent frameworks send in their own fields, so a search finds it (F110):
+  - Claude Code and the Claude Agent SDK: `user_prompt`, the `tool.output` event.
+  - The agent span of Pydantic AI: `pydantic_ai.all_messages`, `final_result`.
+  - The events of LlamaIndex's own OpenTelemetry package: `LLMChatStartEvent` and others.
+  - More: [the mapping table](https://docs.magpiedb.com/reference/mapping-cost-masking#text-of-agent-frameworks). Tokens stay on the model calls, so a sum over a trace counts them once.
+- OTLP metrics and logs (`/v1/metrics`, `/v1/logs` and their gRPC services) get an OTLP partial success with every item rejected, and are not stored. The same checks as for traces: keys, tenants, limits and `BUSY` (F110).
+  - Before, they got `404`, and an SDK that sends metrics (OpenLIT) logged an error at every export.
 - `magpie-server setup` and the docs: LangChain and LangGraph call `wait_for_all_tracers()` before `force_flush()` (without it a short script stored no span); LlamaIndex (OpenInference, or its own package); the Claude Agent SDK.
 - A busy server's `429` (`BUSY`) reaches its client over HTTP: the refused body is read and dropped (at most `--max-body-bytes`, within `--body-timeout`), so the client gets the `429` and not a broken connection.
-- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on MinIO and on real Amazon S3: the S3 tests on a real bucket, and one EC2 machine run as a company runs it (`docs/FINDINGS.md`, F94 and F95). The faults of a real service (an answer that is lost after the write, `503`, a slow bucket) are also made on purpose in the tests. The status says how far the bucket is behind the local store and counts every request to the service; an error of the service shows its kind, status and code, never a URL or a key id. What to set up on AWS: `docs/S3.md`, section 7.
+- S3 mode: a writer uploads its commits; read-only servers read through a local cache.
+  - Tested on MinIO and on real Amazon S3: the S3 tests on a real bucket, and one EC2 machine run as a company runs it (`docs/FINDINGS.md`, F94 and F95).
+  - The faults of a real service (an answer that is lost after the write, `503`, a slow bucket) are also made on purpose in the tests.
+  - The status says how far the bucket is behind the local store and counts every request to the service.
+  - An error of the service shows its kind, status and code, never a URL or a key id.
+  - What to set up on AWS: [`docs/S3.md`](docs/S3.md), section 7.
 
 ### Docs
 

@@ -819,7 +819,9 @@ curl localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}' -o t2.ndjson
 
 ## When a query is wrong
 
-A query with an unknown field, or a value of the wrong type, gets `400`. It is never read as "match everything". The message gives the place and what was expected. It never quotes the request (a prompt can be private), so the server cuts the value out and gives a short hash and a length. The answer to this query has status `400`:
+A query with an unknown field, or a value of the wrong type, gets `400`. It is never read as "match everything".
+
+The message gives the place and what was expected. It never quotes the request, because a prompt can be private: the server cuts the value out and gives a short hash and a length. The answer to this query has status `400`:
 
 ```sh
 curl localhost:4318/v1/count -d '{"filter": {"text": {"word": "refund"}}}'
