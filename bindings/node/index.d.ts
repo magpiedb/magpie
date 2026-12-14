@@ -1097,7 +1097,8 @@ export interface Options {
    * A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side (2 to
    * 7 times as fast), until the first pause. For the most speed write in batches and call `commit()` once, at the end.
    *
-   * In a bulk load a write is in a commit (and searchable) after 10 seconds at the latest, not after `commitInterval`.
+   * In a bulk load the timer of `commitInterval` waits for a pause, 10 seconds at most: then the writes are searchable.
+   * With no timer (`commitInterval: null`), only `commit()` and the size of the load count.
    */
   loadMemoryBytes?: number
   /** Open without a writer. Many read-only processes can open one store. Default false. */

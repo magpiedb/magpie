@@ -119,7 +119,7 @@ A store that takes 32 MB of spans with no commit in between builds its files on 
 | | During a load |
 |---|---|
 | Memory | A quarter of the memory of the machine or of its container, at most 2 GiB. Another limit: `loadMemoryBytes` (`load_memory_bytes`). `0`: one thread, as for small writes. |
-| When a span can be found | After 10 seconds at the latest, not after `commitInterval`. The store commits after 10 seconds, or after 700 MB of text at the latest (with a limit of 2 GiB; 1 GB at most). |
+| When a span can be found | After 10 seconds at the latest, not after `commitInterval` (with the timer off, only your own `commit()` and the size below count). The store commits after 10 seconds, or after 700 MB of text at the latest (with a limit of 2 GiB; 1 GB at most). |
 | A crash | With a write log (`'os'`, `'disk'`), every write that returned is there after the next open. With `'none'`, the writes after the last commit are gone: load them again. |
 | After it | The store joins its files in the background, from 1 second after the load. A store that is only read after the load keeps its many files, and short questions take longer there. |
 

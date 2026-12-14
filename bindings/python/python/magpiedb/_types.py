@@ -1179,7 +1179,8 @@ class Options(TypedDict, total=False):
     #: A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side (2 to
     #: 7 times as fast), until the first pause. For the most speed write in batches and call `commit()` once, at the end.
     #:
-    #: In a bulk load a write is in a commit (and searchable) after 10 seconds at the latest, not after `commit_interval`.
+    #: In a bulk load the timer of `commit_interval` waits for a pause, 10 seconds at most: then the writes are
+    #: searchable. With no timer (`commit_interval=None`), only `commit()` and the size of the load count.
     load_memory_bytes: int
     #: Open without a writer. Many read-only processes can open one store. Default False.
     read_only: bool
