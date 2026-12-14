@@ -475,7 +475,7 @@ Into the store of one tenant: `--tenants-dir tenants --tenant acme` in the place
 
 **Time order.** A store is fast when each of its files holds one stretch of time: lists stop early, a time filter skips files, and old data goes as whole files (FINDINGS F28, F29). So the import writes the spans in the order of their start times, whatever the order in the files. It reads every line once and sorts the spans in pieces that fit the memory limit, each piece in a temporary file; then it merges the pieces and writes them to the store. Inside one minute the spans of one trace follow each other, so a short trace is written whole. A trace that is longer than a minute comes in pieces, as in live traffic, and is one trace with the right totals at the end.
 
-**Safe to run again.** Every span is written with `upsert`: it replaces the stored span with the same trace id and span id. A score replaces the one with the same trace, span, name and source. So:
+**Safe to run again.** Every span is written with `upsert`: it replaces the stored span with the same trace id and span id. A score replaces the one with the same target, name, source, author and eval id. So:
 - An import that stopped (a crash, Ctrl-C, a full disk) is run again with the same command. Nothing is stored twice. It starts from the first line again: there is no resume.
 - A file with spans that the store already has (from live traffic, or from an earlier import) replaces them.
 - The same span twice in the input: the copy with the later start time stays; of copies with one start time, the later one in the input.

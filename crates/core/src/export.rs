@@ -298,8 +298,8 @@ impl Store {
     /// So the lines load back into a store with `write`, and the loaded store gives the same answers. Scores are not in
     /// it: `export_scores`.
     ///
-    /// The result is an iterator of chunks of text. Each chunk is a number of whole lines, each ended by `\n`, at most
-    /// a few MB. Write the chunks to a file or a socket one after the other; the export does the work of a chunk when
+    /// The result is an iterator of chunks of text. Each chunk is a number of whole lines, each ended by `\n`: at
+    /// most 4 MiB plus one line. Write the chunks to a file or a socket one after the other; the export does the work of a chunk when
     /// it is asked for it.
     ///
     /// **One line per span.** A line has no line break but the `\n` at its end: JSON writes the control characters in
@@ -312,10 +312,12 @@ impl Store {
     /// **Memory** does not grow with the store, when its segments follow time. The export holds:
     ///
     /// - Per open segment: 16 bytes for each matching span of the segment, and one unpacked block of stored spans
-    ///   (`Options::docstore_block_bytes`, or one span when a span is bigger).
+    ///   (`Options::docstore_block_bytes` plus at most one span).
     /// - Per chunk: its lines, at most 4 MiB plus one span, and for a moment the same bytes again as the chunk itself.
     /// - One span while it becomes a line: its block, its document and its JSON. With the chunk, that is about 4 times
     ///   the size of the largest span.
+    /// - In a store with pointers (`Options::pieces`): also up to 64 MiB of pieces, and the blocks and lists that find
+    ///   them.
     ///
     /// A segment is opened when the export reaches the earliest start in it, and dropped after its last span. With
     /// segments in time order, only the few segments that hold the current time are open. A store whose segments all
@@ -347,7 +349,7 @@ impl Store {
     /// Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `write_scores` takes.
     ///
     /// Scores of traces that have no span are in it too. The lines are in no promised order. That does not matter when
-    /// they are loaded: a score replaces the one with the same trace, span, name and source.
+    /// they are loaded: a score replaces the one with the same target, name, source, author and eval id.
     ///
     /// Chunks, lines, the commit it reads and the disk it holds: as `export`. Memory: one segment of the traces index
     /// at a time, 16 bytes per score of that segment, and one chunk.

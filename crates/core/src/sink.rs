@@ -118,7 +118,7 @@ pub trait LogSink: Send + Sync {
     ///
     /// - The copy is AHEAD of the store's log: it holds a record that the log does not (the machine lost the end of its
     ///   log). Restore the store from the copy first.
-    /// - The copy ends before the oldest record that the log still has: a gap that nothing can fill.
+    /// - The log no longer has the next record that the copy needs: a gap that nothing can fill.
     fn start(&self) -> std::io::Result<SinkHolds>;
 
     /// Keep these records: `first_seq` to `last_seq`, every number between them, in order.

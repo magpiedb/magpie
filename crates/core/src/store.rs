@@ -136,9 +136,9 @@ pub struct Options {
     /// Measured (`docs/FINDINGS.md` F50): the default with zstd level 9 takes 9 to 42% less disk than 16,384 with zstd
     /// 3, at the same write speed. A read of one whole trace takes 0.3 to 0.5 ms; with 16,384 it took 0.005 to 0.14 ms.
     ///
-    /// This value and the level of `compression` are for the stored spans only. The traces index (summaries with the
-    /// previews of their traces, scores, session rows) always has small blocks, so a list with previews never unpacks a
-    /// big block.
+    /// This value and the level of `compression` are for the stored spans only. The traces index (summaries, scores,
+    /// session rows) always has small blocks. The previews of a trace list (up to 200 characters) and of a session list
+    /// come from there. The previews of a span search read the stored spans.
     // 16,384 is Tantivy's default. The blocks and the level of the traces index: `TRACES_DOC_STORE`.
     pub docstore_block_bytes: usize,
     /// Keep every segment sorted by trace, so the spans of a trace sit together on disk even when many traces
@@ -221,7 +221,8 @@ pub struct Options {
     ///
     /// A text that has at least 1 KB, and at least a sixteenth of its bytes, in common with other texts of the same
     /// trace and hour is cut into pieces of about 1 KB. A piece that an earlier span of them holds is stored once.
-    /// Every other text is written as without this option.
+    ///
+    /// The writer may also cut a new text of a kind that often repeats. The other texts are written whole.
     ///
     /// Every read gives the whole text back. Not a part of the file format: a store opens with either value, and the
     /// pointers it already has are read either way.
@@ -6193,10 +6194,11 @@ impl Store {
         self.front.as_ref().map_or(0, |f| f.space.refused())
     }
 
-    /// Adds spans. When this returns, they are in the write log (see `Durability`).
+    /// Adds spans. With `Durability::Os` or `Disk` they are in the write log when this returns; with `None` there is
+    /// no log.
     ///
-    /// They become searchable at the next commit: on the commit timer, or when `commit` is called. A batch with one
-    /// invalid span is refused whole.
+    /// They become searchable at the next commit: on the commit timer, at `Options::max_queued_bytes`, or when `commit`
+    /// is called. A batch with one invalid span is refused whole.
     ///
     /// The cost of a span is settled here, once: a `cost` that was not given is the sum of its given parts, or comes
     /// from the price table (`Options::prices`).
