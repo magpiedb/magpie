@@ -176,6 +176,7 @@ For an alert on runs:
 | Stats split by name (Cost by agent) | 10 names by default, at most 100; one request per name. The names with the most runs, chosen before the model and search filters: an agent with a high cost and few runs can be missing, and with a model filter the table can be empty |
 | Spans in the trace view | 5000 with text and attributes; above that, spans without them, at most 50,000 |
 | Buckets of a Metrics query | at most 11,000 in the range |
+| Values of a variable | 1000 by default |
 | Series of a split | 10 by default, at most 100. In an alert rule the same: the 10 largest series only (Error rate: the 10 with the most failed spans) |
 | Failed step in the Traces table | from at most 20,000 failed spans of the traces of the table, with no notice above that |
 | Split or variable by service or environment | not possible yet |
