@@ -11076,3 +11076,31 @@ The fix costs 800 to 1,800 instructions for each search of a word in one segment
 **Limit.** The lists of all searches of one call that run at one time must fit in 16 MiB, with what else the call holds. A segment whose lists do not fit gets the query of before: a right answer, at the price of before.
 
 **Not measured:** time, a cold disk, S3, stores with deleted spans (their answers are tested). The research before it: `docs/plans/WORD-PIECES.md`.
+
+## F176. After a load one merge takes up to 32 segments, not 8: real chats with pieces are 1.4% smaller than without, not 0.35% larger
+
+**Status: MEASURED in bytes and instructions, one load of each side. The time of the queries is OPEN (below).** Date: 2026-12-15. Machine: a Mac with 10 CPUs and 24 GB, shared. Files: `results/join-after-load/`. Decision: D693.
+
+**The fault.** After a load the store joins the segments that it left (D606): one round, at most 8 in a merge. Nothing joins the results later. `real-wildchat` with pieces has 28 segments after its load, and 7 stayed. Without pieces 2 stayed. So pieces looked larger there, by 0.35%. With one segment on both sides they are 1.8% smaller.
+
+**Now** a merge after a load takes up to 32 neighbours. The same seven data sets:
+
+| data set | on / off before | on / off now | bytes now: off, on | segments off | segments on |
+|---|---:|---:|---:|---:|---:|
+| `real-lmcache-new` | 0.910 | 0.910 | 54,727,627, 49,789,074 | 1 to 1 | 1 to 1 |
+| `real-lmcache` | 0.216 | 0.216 | 391,403,954, 84,403,806 | 4 to 2 | 2 to 2 |
+| `real-swe-smith` | 0.877 | 0.875 | 331,018,011, 289,641,554 | 3 to 1 | 3 to 1 |
+| `real-wildchat` | 1.003 | **0.986** | 512,156,114, 504,739,844 | 2 to 1 | 7 to 1 |
+| `small` | 0.985 | 0.984 | 450,851,631, 443,751,056 | 3 to 1 | 3 to 1 |
+| `heavy` | 0.602 | 0.601 | 1,621,309,019, 974,531,925 | 4 to 3 | 4 to 3 |
+| `real-swe-smith-full-history` | 0.265 | 0.264 | 1,877,593,438, 496,529,012 | 10 to 6 | 7 to 6 |
+
+- **A store without pieces gains too:** up to 0.9% smaller (`real-wildchat`, `real-swe-smith`). `real-lmcache` is 0.2% larger.
+- The work of the merges: 0.54 to 1.05 times that of before without pieces, 0.70 to 1.11 times with them. `heavy` needs 30% fewer instructions on both sides.
+- The exports are equal on both sides, before and now.
+
+**Why 32 and not more.** A merge reads two packed files of each segment, and its thread keeps one unpacked block for each of 64 files. With no limit, one merge of `heavy` with pieces read more files than that. Each read unpacked its block again: 414 billion instructions in place of 181, and 23 s in place of 8.
+
+**After a review by another model.** The first version left segments apart that merges of 8 had joined: a large one next to many small ones, segments of few documents, and a disk with little room. Now the merges of 8 stay wherever one of 32 does not pay, leaves more segments or has no room. 12,000 random lists: never more segments than before, and fewer in more than 3,000 (a test).
+
+**OPEN.** Fewer segments mean fewer threads for one query. The times of the queries on the store before and now are not measured yet. Seen in the review and older than this change: a merge of the normal rule can start between two looks of the join. Tantivy then throws one of the two away; nothing is lost but its work.
