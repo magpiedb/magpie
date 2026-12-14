@@ -479,3 +479,175 @@ fn the_stores_of_before() {
     println!("{stores} old stores, {found} spans found");
     assert!(stores >= 8 && found > 10_000, "{stores} {found}");
 }
+
+fn word(w: &str) -> Filter {
+    Filter { text: Some(Text::words(w)), ..Default::default() }
+}
+
+/// The count and the spans of a filter, or why it was refused.
+fn ask(st: &Store, f: &Filter) -> (std::result::Result<u64, String>, std::result::Result<Vec<String>, String>) {
+    (st.count(f).map_err(|e| e.to_string()), st.search(f, Sort::Newest, 10).map(|l| l.into_iter().map(|s| s.span_id).collect()).map_err(|e| e.to_string()))
+}
+
+/// A condition next to words keeps its place: what the query of before answers, the pass answers. A key that is not
+/// there, or a time range with no span, ends the work before a nested condition is opened, here one that a search
+/// refuses (a `contains` whose first piece is the end of more than 16,384 words).
+#[test]
+fn a_nested_condition_is_opened_after_the_keys_and_the_range() {
+    for pieces in [false, true] {
+        let d = dir(&format!("nested-{pieces}"));
+        let st = Store::open(&d, opts(pieces)).unwrap();
+        let mut s = Span::new("a", "s", "llm", 100);
+        s.input = (0..17_000).map(|i| format!("k{i}x ")).collect::<String>() + "stop";
+        st.write(vec![s]).unwrap();
+        st.commit().unwrap();
+        let broad = Filter { text: Some(Text::contains("x stop")), ..Default::default() };
+        let (mut refused, mut empty) = (0, 0);
+        for level in [
+            word("stop"),
+            word("stop k1x stop"),
+            word("nowhere"),
+            Filter { trace_id: Some("missing".into()), ..word("stop") },
+            Filter { user_id: Some("missing".into()), ..word("stop k1x") },
+            Filter { trace_id: Some("a".into()), ..word("stop") },
+            Filter { from: Some(101), ..word("stop") },
+            Filter { to: Some(100), ..word("stop") },
+            Filter { trace_id: Some("a".into()), from: Some(100), to: Some(101), ..word("stop") },
+        ] {
+            for f in [
+                Filter { and: vec![broad.clone()], ..level.clone() },
+                Filter { or: Some(vec![word("stop"), broad.clone()]), ..level.clone() },
+                Filter { not: Some(Box::new(broad.clone())), ..level.clone() },
+                Filter { and: vec![level.clone(), broad.clone()], ..Default::default() },
+                Filter { and: vec![broad.clone(), level.clone()], ..Default::default() },
+                level.clone(),
+            ] {
+                testing::one_pass(&st, false);
+                let before = ask(&st, &f);
+                testing::one_pass(&st, true);
+                assert_eq!(ask(&st, &f), before, "pieces {pieces}: {f:?}");
+                refused += usize::from(before.0.is_err());
+                empty += usize::from(before == (Ok(0), Ok(vec![])));
+            }
+        }
+        assert!(refused > 20 && empty > 20, "{refused} {empty}");
+        st.close().unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// A search with scores (the store asks for none) gives those of the query of before, to the last bit: the same tree of
+/// conditions in a flat level, next to a phrase and next to nested conditions, with keys and with none.
+#[test]
+fn scores_are_those_of_the_query_of_before() {
+    let d = dir("scores");
+    let st = Store::open(&d, opts(true)).unwrap();
+    let mut rng = Rng(23);
+    let mut spans: Vec<Span> = (0..40).flat_map(|i| load(&mut rng, &format!("t{i:03}"), i * HOUR / 4)).collect();
+    let mut long = Span::new("t000", "long", "llm", 100);
+    long.input = "unique token ".repeat(500);
+    spans.extend([long.clone(), Span { span_id: "long2".into(), ..long }]);
+    st.write(spans).unwrap();
+    st.commit().unwrap();
+    let s = internals::searcher(&internals::open_index(testing::live(&d)).unwrap()).unwrap();
+    let scores = |f: &Filter, pass| {
+        testing::one_pass(&st, pass);
+        let w = testing::query(&st, f).unwrap().weight(tantivy::query::EnableScoring::enabled_from_searcher(&s)).unwrap();
+        let mut out = vec![];
+        for (i, seg) in s.segment_readers().iter().enumerate() {
+            w.for_each(seg, &mut |doc, score| out.push((i, doc, score.to_bits()))).unwrap();
+        }
+        out
+    };
+    let mut seen = BTreeSet::new();
+    for text in ["unique", "many0", "many0 many1 some2", "some1 some1"] {
+        for key in [Filter::default(), Filter { trace_id: Some("t000".into()), ..Default::default() }, Filter { kind: Some("llm".into()), from: Some(0), to: Some(6 * HOUR), ..Default::default() }] {
+            for nested in [
+                Filter::default(),
+                Filter { and: vec![word("many1")], ..Default::default() },
+                Filter { and: vec![Filter { kind: Some("llm".into()), ..word("many2 many0") }], ..Default::default() },
+                Filter { or: Some(vec![word("token"), word("some2")]), ..Default::default() },
+                Filter { not: Some(Box::new(word("some3"))), ..Default::default() },
+            ] {
+                let f = Filter { text: Some(Text::words(text)), and: nested.and, or: nested.or, not: nested.not, ..key.clone() };
+                let before = scores(&f, false);
+                assert_eq!(scores(&f, true), before, "{f:?}");
+                seen.extend(before.into_iter().map(|r| r.2));
+            }
+        }
+    }
+    assert!(seen.len() > 20, "{} different scores", seen.len());
+    drop(s);
+    st.close().unwrap();
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Copies of one span id with other texts, over the border of a page: the same rows and cursors as the query of before.
+/// And a reader of a folder gives the spans of its commit until it is told to look again.
+#[test]
+fn copies_and_a_reader_of_before() {
+    let d = dir("copies");
+    let st = Store::open(&d, opts(true)).unwrap();
+    let mut rng = Rng(29);
+    let mut spans: Vec<Span> = (0..1_100).map(|i| {
+        let mut s = Span::new(format!("t{}", i / 16), format!("s{i:04}"), rng.pick(&["llm", "tool"]), i / 3);
+        (s.input, s.output) = (message(&mut rng, "in", 8), message(&mut rng, "out", 4));
+        s
+    }).collect();
+    for text in ["many0 zed", "many0 alpha", "many0 delta", "many0 alpha"] {
+        spans.push(Span { input: text.into(), ..spans[512].clone() });
+    }
+    st.write(spans).unwrap();
+    st.commit().unwrap();
+    let filters = [
+        word("many0"),
+        Filter { trace_id: Some("t32".into()), ..word("many0") },
+        Filter { from: Some(169), to: Some(172), ..word("many0") },
+        Filter { not: Some(Box::new(word("some1 many1"))), ..word("many0") },
+        Filter { or: Some(vec![word("zed"), word("alpha"), word("some3")]), kind: Some("tool".into()), ..Default::default() },
+    ];
+    let rows = |st: &Store| {
+        let mut all = vec![];
+        for f in &filters {
+            for (sort, limit) in [(Sort::Newest, 1), (Sort::Oldest, 1), (Sort::Newest, 67)] {
+                let mut q = SearchQuery { filter: f.clone(), sort, limit, preview_chars: Some(20), ..Default::default() };
+                let mut page = st.search_query(&q).unwrap();
+                for _ in 0..30 {
+                    all.extend(page.spans.iter().map(|s| format!("{} {} {} {:?}", s.started_at, s.trace_id, s.span_id, s.input_preview)));
+                    all.push(format!("{:?}", page.next_cursor));
+                    if page.next_cursor.is_none() {
+                        break;
+                    }
+                    q.cursor = page.next_cursor;
+                    page = st.search_query(&q).unwrap();
+                }
+            }
+            all.push(format!("{} of {f:?}", st.count(f).unwrap()));
+        }
+        all
+    };
+    let both = |st: &Store| {
+        testing::one_pass(st, false);
+        let before = rows(st);
+        testing::one_pass(st, true);
+        assert_eq!(rows(st), before);
+        before
+    };
+    let first = both(&st);
+    assert!(["zed", "alpha", "delta"].iter().all(|w| first.iter().any(|r| r.contains(w))) && first.len() > 200, "{}", first.len());
+    use tantivy::directory::MmapDirectory;
+    let live = testing::live(&d);
+    let reader = Store::open_on(MmapDirectory::open(&live).unwrap(), MmapDirectory::open(live.join("traces")).unwrap()).unwrap();
+    assert_eq!(both(&reader), first);
+    st.delete_trace("t32").unwrap();
+    st.write(vec![Span { input: "many0 new".into(), ..Span::new("t99", "new", "llm", 9_000) }]).unwrap();
+    st.commit().unwrap();
+    let second = both(&st);
+    assert_ne!(second, first);
+    assert_eq!(both(&reader), first, "the commit that it opened");
+    reader.refresh().unwrap();
+    assert_eq!(both(&reader), second);
+    drop(reader);
+    st.close().unwrap();
+    std::fs::remove_dir_all(d).unwrap();
+}

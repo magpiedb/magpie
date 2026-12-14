@@ -218,6 +218,25 @@ mod tests {
         assert!(n[0] > 100_000 && n[1] > 100_000, "keys that are not there, keys that are: {n:?}");
     }
 
+    /// The longest key that an index takes (65,530 bytes), alone and next to the empty key.
+    #[test]
+    fn the_longest_keys() {
+        let [t, last] = [b't', 255].map(|b| vec![b; 65_530]);
+        for keys in [vec![t.clone()], vec![vec![], vec![0], t.clone(), last.clone()]] {
+            let mut b = tantivy_fst::MapBuilder::memory();
+            for (k, v) in keys.iter().zip(1..) {
+                b.insert(k, v).unwrap();
+            }
+            let bytes = b.into_inner().unwrap();
+            let fst = Fst::new(&bytes[..]).unwrap();
+            for k in keys.iter().chain(&[vec![], vec![0], t.clone(), t[1..].to_vec(), last.clone(), [&last[..], &[255]].concat()]) {
+                let want = fst.get(k).map(|o| o.value());
+                assert_eq!(want.is_some(), keys.contains(k));
+                assert_eq!(get(&bytes, fst.root().addr(), k), want, "{} bytes", k.len());
+            }
+        }
+    }
+
     /// Words as a store has them, with long common starts and ends.
     #[test]
     fn words_are_found() {

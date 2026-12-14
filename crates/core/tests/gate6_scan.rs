@@ -1351,7 +1351,6 @@ fn the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer() {
     store.commit().unwrap();
     testing::BY_HAND.with_borrow_mut(|m| m.clear());
     assert_eq!(store.segments().unwrap().iter().filter(|s| s.index == "spans").count(), 1, "one segment");
-    testing::one_pass(&store, false); // a word that has one list needs no room (word.rs)
     testing::state_budget(&store, 1); // the fast search has no room: the scan answers
     let ws = testing::scan_workspace(&store);
     let name = |n: &str| NAMES.iter().position(|x| *x == n).unwrap();

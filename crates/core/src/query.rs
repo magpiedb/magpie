@@ -1495,13 +1495,19 @@ impl Store {
         let mut keys: Vec<Term> = Vec::new();
         // The text parts of `text` for the direct path: one word or a phrase each (None: a `contains` or `prefix`).
         let mut nparts: Option<Vec<std::sync::Arc<crate::fast::Part>>> = fl.text.as_ref().map(|_| Vec::new());
-        // The words of `text` when every part of it is one word: the level is one pass over word lists (word.rs,
-        // D686), with its keys and its time range. None: a part is something else.
-        let mut ones: Option<Vec<String>> = (fl.text.is_some() && crate::word::on(&self.scan)).then(Vec::new);
+        // Text, keys and a time range, and nothing else.
+        let flat = fl.error_text.is_none() && fl.and.is_empty() && fl.or.is_none() && fl.not.is_none();
+        // The words of `text` when every part of it is one word and the level is FLAT: the level is one pass over word
+        // lists (word.rs, D686), with its keys and its time range. None: a part is something else, or a condition is
+        // nested. Such a level keeps its order (a key with no document, then an empty range, ends the work before a
+        // nested condition is opened) and its tree of scores: only each word in it is a pass of its own.
+        let mut ones: Option<Vec<String>> = (flat && fl.text.is_some() && crate::word::on(&self.scan)).then(Vec::new);
         // The text conditions go LAST in the AND (docs/DESIGN-PIECES.md 6.1): Tantivy does not ask a later query
         // for a segment where an earlier one has no document (F51), so a segment that the other conditions rule
         // out costs no text search, and no part of the reader state of the fast search.
         let mut texts: Vec<Box<dyn Query>> = Vec::new();
+        let range = (fl.from, fl.to);
+        let words_of = |words, keys, range| crate::word::Words::new(words, keys, range, *fs, self.scan.clone(), ask.clone());
         for (text, fields) in [(&fl.text, &[fs.input, fs.output][..]), (&fl.error_text, &[fs.error][..])] {
             let Some(text) = text else { continue };
             // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
@@ -1548,12 +1554,10 @@ impl Store {
                 found += 1;
                 let one = fields.len() == 2 && inside.is_none() && words.len() == 1 && crate::word::on(&self.scan);
                 let (q, fast) = match one {
-                    // One word next to a phrase: its lists in one pass; the key and the range stay with the level.
-                    true => {
-                        let q = crate::word::Words { words: vec![words[0].1.clone()], keys: vec![], range: (None, None), fields: *fs, state: self.scan.clone(), ask: ask.clone() };
-                        (Box::new(q) as Box<dyn Query>, crate::fast::Part::new(&words, inside, ask.clone()).map(Arc::new))
-                    }
-                    false => text_part(fs, &self.scan, &ask, (fl.from, fl.to), fields, &words, inside, scan)?,
+                    // One word next to a phrase or a nested condition: its lists in one pass; the keys and the range
+                    // stay with the level.
+                    true => (Box::new(words_of(vec![words[0].1.clone()], vec![], (None, None))) as Box<dyn Query>, crate::fast::Part::new(&words, inside, ask.clone()).map(Arc::new)),
+                    false => text_part(fs, &self.scan, &ask, range, fields, &words, inside, scan)?,
                 };
                 // `text` (two fields): one word or a phrase can take the direct path; a `contains` or `prefix` cannot.
                 if fields.len() == 2 {
@@ -1612,10 +1616,9 @@ impl Store {
         if fl.root_only {
             keys.push(Term::from_field_bool(fs.is_root, true));
         }
-        let range = (fl.from, fl.to);
         match ones {
-            // It looks at its keys first, so it goes last, as the text conditions do.
-            Some(words) => texts.push(Box::new(crate::word::Words { words, keys: std::mem::take(&mut keys), range, fields: *fs, state: self.scan.clone(), ask: ask.clone() })),
+            // The whole level: it looks at its keys first.
+            Some(words) => texts.push(Box::new(words_of(words, std::mem::take(&mut keys), range))),
             None => must.extend(terms_and_range(fs, &keys, range)),
         }
         for c in &fl.and {
@@ -1630,10 +1633,9 @@ impl Store {
         let whole = all_of(must, not.into_iter().collect(), Box::new(AllQuery));
         // Gate 4b (D188): a FLAT level with a text of one word or a phrase and a key is narrowed; every other shape,
         // and the test switch of the scan (the reference), is today's query.
-        let flat = fl.error_text.is_none() && fl.and.is_empty() && fl.or.is_none() && fl.not.is_none();
         match nparts {
             Some(parts) if flat && !scan && !keys.is_empty() && !parts.is_empty() => {
-                Ok(Box::new(crate::narrow::Narrow { keys, range: (fl.from, fl.to), parts, whole, fields: *fs, state: self.scan.clone(), ask }))
+                Ok(Box::new(crate::narrow::Narrow { keys, range, parts, whole, fields: *fs, state: self.scan.clone(), ask }))
             }
             _ => Ok(whole),
         }

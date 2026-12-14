@@ -1,7 +1,9 @@
 //! The search of words in one pass over their lists (ANU-72; docs/plans/WORD-PIECES.md; D686 to D692, F175).
 //!
-//! A level of a filter whose `text` is words, each a part of its own (`"refund order"`), with the keys (trace, user,
-//! kind, ...) and the time range of the same level, is ONE query: `Words`. Before, each word was an OR of two queries
+//! A FLAT level of a filter (nothing nested in it, no `errorText`) whose `text` is words, each a part of its own
+//! (`"refund order"`), with the keys (trace, user, kind, ...) and the time range of the level, is ONE query: `Words`. In
+//! every other level each such word is a `Words` of its own, with no key and no range, in the place of the query of
+//! before: the level keeps its order and its scores. Before, each word was an OR of two queries
 //! (the input, the output), and with pieces each of those was an OR again (the text field, the words field W): an
 //! inner union gave its documents one by one to an outer one, 2.5 to 3.4 times the instructions of a store with no
 //! pieces.
@@ -21,8 +23,9 @@
 //! 3. A count of one word with no deleted document opens as little as it can: one text field: the lengths of its
 //!    lists; both: the lengths less the documents that are in both (a `Pass` of the two fields).
 //!
-//! The bits and the cursors are reserved in the search budget of the call before they are made (`fast::call_grow`).
-//! No room: the query that this one took the place of answers the segment (`Words::old`): no document went out yet.
+//! What `look` keeps of each side, the bits, the cursors and the bytes of the lists are reserved in the search budget
+//! of the call before they are made (`fast::call_grow`), also for one list alone. No room: the query that this one took
+//! the place of answers the segment (`Words::old`): no document went out yet.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -128,14 +131,18 @@ pub(crate) fn on(state: &ScanState) -> bool {
     !state.on.load(Relaxed) && !state.words.off.load(Relaxed) && state.reader.no_policy()
 }
 
+/// `from <= started_at < to`.
+type Period = (Option<i64>, Option<i64>);
+
 /// The text of a level (one word or more, each a part of its own), its keys and its time range: the documents that
 /// have every word in the input or in the output, and every key, and a time in the range.
 #[derive(Clone)]
 pub(crate) struct Words {
     pub words: Vec<String>,
+    /// The places in `words` of those that are asked: a word that is there twice is one side.
+    once: Vec<u32>,
     pub keys: Vec<Term>,
-    /// `from <= started_at < to`.
-    pub range: (Option<i64>, Option<i64>),
+    pub range: Period,
     pub fields: Fields,
     pub state: Arc<ScanState>,
     pub ask: Arc<Ask>,
@@ -161,6 +168,14 @@ impl Query for Words {
 }
 
 impl Words {
+    pub(crate) fn new(words: Vec<String>, keys: Vec<Term>, range: Period, fields: Fields, state: Arc<ScanState>, ask: Arc<Ask>) -> Words {
+        // In the order of the words, not a look at all of them for each one: a text can have thousands.
+        let mut once: Vec<u32> = (0..words.len() as u32).collect();
+        once.sort_unstable_by_key(|i| &words[*i as usize]);
+        once.dedup_by_key(|i| &words[*i as usize]);
+        Words { words, once, keys, range, fields, state, ask }
+    }
+
     /// The query that this one takes the place of: each word an OR of the input and the output (scan.rs), the keys
     /// and the range next to them, inside `Narrow` when there is a key (gate 4b).
     pub(crate) fn old(&self) -> tantivy::Result<Box<dyn Query>> {
@@ -239,22 +254,33 @@ impl Words {
         Ok(out)
     }
 
-    /// The word lists of a segment: what it has of each key and of each word. Nothing else is read.
-    pub(crate) fn look(&self, seg: &SegmentReader) -> tantivy::Result<Look> {
+    /// The word lists of a segment: what it has of each key and of each word. Nothing else is read. None: no room.
+    pub(crate) fn look(&self, seg: &SegmentReader) -> tantivy::Result<Option<Look>> {
+        let reader = &self.state.reader;
         let mut sides = Vec::new(); // no memory for a segment that has not all of them
+        let mut lease = crate::fast::call_lease(reader, &self.ask);
+        let mut add = |side| {
+            if sides.len() == sides.capacity() {
+                // All of the new memory, while the old one is still there.
+                let most = (sides.len() * 2).max(4).min(self.keys.len() + self.once.len());
+                if !crate::fast::call_grow(reader, &self.ask, &mut lease, most * std::mem::size_of::<Side>()) {
+                    return false;
+                }
+                sides.reserve_exact(most - sides.len());
+            }
+            sides.push(side);
+            true
+        };
         for key in &self.keys {
             let inv = seg.inverted_index(key.field())?;
-            let Some(info) = inv.terms().get(key.serialized_value_bytes())? else { return Ok(Look::none()) };
-            if info.doc_freq < seg.max_doc() {
-                let n = info.doc_freq;
-                sides.push(Side { lists: [Some((inv, info)), None, None, None], of: [n, 0] });
+            let Some(info) = inv.terms().get(key.serialized_value_bytes())? else { return Ok(Some(Look::none())) };
+            let n = info.doc_freq;
+            if n < seg.max_doc() && !add(Side { lists: [Some((inv, info)), None, None, None], of: [n, 0] }) {
+                return Ok(None);
             }
         }
         let invs = self.lists(seg)?;
-        for (i, w) in self.words.iter().enumerate() {
-            if self.words[..i].contains(w) {
-                continue;
-            }
+        for w in self.once.iter().map(|i| &self.words[*i as usize]) {
             let (mut lists, mut of) = ([const { None }; 4], [0u32; 2]);
             for (slot, inv) in invs.iter().enumerate() {
                 let Some(inv) = inv else { continue };
@@ -264,23 +290,23 @@ impl Words {
                 }
             }
             if of == [0, 0] {
-                return Ok(Look::none());
+                return Ok(Some(Look::none()));
             }
             // The two lists of one field have no document together (I2): a sum of every document is every document.
-            if of[0] < seg.max_doc() && of[1] < seg.max_doc() {
-                sides.push(Side { lists, of });
+            if of[0] < seg.max_doc() && of[1] < seg.max_doc() && !add(Side { lists, of }) {
+                return Ok(None);
             }
         }
         sides.sort_by_key(Side::cost);
         let pieces = [&invs[1], &invs[3]].into_iter().flatten().count() * self.words.len();
-        Ok(Look { sides: Some(sides), pieces: pieces as u64 })
+        Ok(Some(Look { sides: Some(sides), pieces: pieces as u64, _lease: Some(lease) }))
     }
 
     /// For a list of the newest or the oldest spans: what every segment has, when the index is small and its word lists
     /// are in memory (the bounds of `ShortList`, D553). Then a segment with no document is left out before its
     /// columns are opened and before a thread is woken. None: the segments are visited in the order of their times,
     /// as before: a look at every segment would wait for a cold disk or a bucket one segment after the other, and
-    /// the newest segments may be all that the list needs.
+    /// the newest segments may be all that the list needs. The same with no room for the looks.
     pub(crate) fn few(&self, s: &Searcher, files: Option<&Terms>, most: &ShortList) -> tantivy::Result<Option<Vec<(SegmentOrdinal, Look)>>> {
         let (Some(files), segs) = (files, s.segment_readers()) else { return Ok(None) };
         if segs.len() > most.segments || s.num_docs() > most.index || !segs.iter().all(|seg| files.there(seg)) {
@@ -288,7 +314,7 @@ impl Words {
         }
         let mut with = Vec::with_capacity(segs.len());
         for (ord, seg) in (0..).zip(segs) {
-            let look = self.look(seg)?;
+            let Some(look) = self.look(seg)? else { return Ok(None) };
             if look.sides.is_some() {
                 with.push((ord, look));
             }
@@ -338,11 +364,12 @@ pub(crate) struct Look {
     sides: Option<Vec<Side>>,
     /// The text parts of which some span has a pointer in the field (`FAST_WORD` counts them).
     pieces: u64,
+    _lease: Option<Lease>,
 }
 
 impl Look {
     fn none() -> Look {
-        Look { sides: None, pieces: 0 }
+        Look { sides: None, pieces: 0, _lease: None }
     }
 
     /// The most documents of the segment that a pass starts from. None: no document can match.
@@ -367,7 +394,7 @@ enum Answer {
     All,
     /// One list alone. It is asked one document at a time by an AND or an OR: through the bits of a pass that was 1.2
     /// times the work of main (a user next to an OR of two words).
-    One(SegmentPostings),
+    One(One),
     Pass(Pass),
     /// A range alone, or the query of before (no room).
     Other(Box<dyn Scorer>),
@@ -390,19 +417,25 @@ impl WordsWeight {
         &self.q.state.words
     }
 
-    /// Calls `f` with what the segment has.
-    fn with_look<T>(&self, seg: &SegmentReader, f: impl FnOnce(&Look) -> tantivy::Result<T>) -> tantivy::Result<T> {
+    /// The query of before, for a segment with no room.
+    fn no_room(&self) -> tantivy::Result<&dyn Weight> {
+        self.counts().add(NO_ROOM, 1);
+        self.old()
+    }
+
+    /// Calls `f` with what the segment has. None: no room for it.
+    fn with_look<T>(&self, seg: &SegmentReader, f: impl FnOnce(Option<&Look>) -> tantivy::Result<T>) -> tantivy::Result<T> {
         self.counts().add(ASKED, 1);
         let look;
         let look = match self.looked.iter().find(|(id, _)| *id == seg.segment_id()) {
-            Some((_, look)) => look,
+            Some((_, look)) => Some(look),
             None => {
                 look = self.q.look(seg)?;
-                &look
+                look.as_ref()
             }
         };
-        if look.pieces > 0 {
-            self.q.state.reader.count(crate::fast::FAST_WORD, look.pieces);
+        if let Some(Look { pieces: n @ 1.., .. }) = look {
+            self.q.state.reader.count(crate::fast::FAST_WORD, *n);
         }
         f(look)
     }
@@ -458,7 +491,8 @@ impl WordsWeight {
         Ok(None)
     }
 
-    fn answer(&self, seg: &SegmentReader, look: &Look, boost: tantivy::Score) -> tantivy::Result<Answer> {
+    fn answer(&self, seg: &SegmentReader, look: Option<&Look>, boost: tantivy::Score) -> tantivy::Result<Answer> {
+        let Some(look) = look else { return Ok(Answer::Other(self.no_room()?.scorer(seg, boost)?)) };
         let Some((sides, within)) = self.asked(seg, look)? else { return Ok(Answer::None) };
         self.answer_of(seg, sides, within, boost)
     }
@@ -473,28 +507,30 @@ impl WordsWeight {
         if let (None, [side]) = (&within, sides) {
             let mut lists = side.lists.iter().flatten();
             if let (Some((inv, info)), None) = (lists.next(), lists.next()) {
+                let Some(lease) = self.room(room_of(info)) else { return Ok(Answer::Other(self.no_room()?.scorer(seg, boost)?)) };
                 self.counts().add(PASS, 1);
                 self.counts().add(OPENED, 1);
-                return Ok(Answer::One(inv.read_postings_from_terminfo(info, IndexRecordOption::Basic)?));
+                return Ok(Answer::One(One { list: inv.read_postings_from_terminfo(info, IndexRecordOption::Basic)?, _lease: lease }));
             }
         }
         Ok(match self.pass(seg, sides.iter().map(|s| (&s.lists[..], s.cost(), s.apart())), within)? {
             Some(pass) => Answer::Pass(pass),
-            None => Answer::Other(self.old()?.scorer(seg, boost)?),
+            None => Answer::Other(self.no_room()?.scorer(seg, boost)?),
         })
+    }
+
+    /// A lease of `n` bytes in the search budget of the call. None: no room.
+    fn room(&self, n: usize) -> Option<Lease> {
+        let reader = &self.q.state.reader;
+        let mut lease = crate::fast::call_lease(reader, &self.q.ask);
+        crate::fast::call_grow(reader, &self.q.ask, &mut lease, n).then_some(lease)
     }
 
     /// Opens the lists of a pass, after their room is reserved. None: no room.
     fn pass<'a>(&self, seg: &SegmentReader, sides: impl Iterator<Item = Part<'a>> + Clone, within: Option<Within>) -> tantivy::Result<Option<Pass>> {
-        let reader = &self.q.state.reader;
-        let lists = sides.clone().map(|s| s.0.iter().flatten().count()).sum();
-        let mut lease = crate::fast::call_lease(reader, &self.q.ask);
-        if !crate::fast::call_grow(reader, &self.q.ask, &mut lease, room(lists)) {
-            self.counts().add(NO_ROOM, 1);
-            return Ok(None);
-        }
+        let lists: usize = sides.clone().flat_map(|s| s.0.iter().flatten()).map(|(_, info)| room_of(info)).sum();
+        let Some(lease) = self.room(std::mem::size_of::<Sheets>() + lists) else { return Ok(None) };
         self.counts().add(PASS, 1);
-        self.counts().add(OPENED, lists as u64);
         let mut desk = Desk::take();
         for (lists, cost, apart) in sides {
             let from = desk.open;
@@ -508,12 +544,14 @@ impl WordsWeight {
             let lists = from..desk.open;
             desk.sides.push(Open { lists, cost, apart });
         }
-        crate::fast::hold(reader);
+        self.counts().add(OPENED, desk.open as u64);
+        crate::fast::hold(&self.q.state.reader);
         Ok(Some(Pass { desk, max_doc: seg.max_doc(), within, start: 0, end: 0, size: SMALL as u32 * 64, word: 0, base: 0, left: 0..0, floor: 0, asked: 0, doc: 0, _lease: lease }))
     }
 
     /// The count of a segment with no deleted document.
-    fn count_all(&self, seg: &SegmentReader, look: &Look) -> tantivy::Result<u32> {
+    fn count_all(&self, seg: &SegmentReader, look: Option<&Look>) -> tantivy::Result<u32> {
+        let Some(look) = look else { return self.no_room()?.count(seg) };
         let Some((sides, within)) = self.asked(seg, look)? else { return Ok(0) };
         if let ([side], None) = (sides, &within) {
             // One word or one key alone: the lengths of its lists, less the documents that are in both text fields.
@@ -526,7 +564,7 @@ impl WordsWeight {
             both.sort_by_key(|s| s.1);
             return match self.pass(seg, both.into_iter(), None)? {
                 Some(mut pass) => Ok((side.cost() - pass.count_all()) as u32),
-                None => self.old()?.count(seg),
+                None => self.no_room()?.count(seg),
             };
         }
         Ok(match self.answer_of(seg, sides, within, 1.0)? {
@@ -603,9 +641,37 @@ impl Weight for WordsWeight {
 
 type Bits = [u64; WIDE];
 
-/// The bytes of a pass: its desk with the cursors of its lists.
-fn room(lists: usize) -> usize {
-    std::mem::size_of::<Sheets>() + lists * crate::fast::CURSOR_BYTES
+/// The bytes of an open list: its cursor, and its own bytes, which a read over more than one packed block copies
+/// (packed.rs). A list inside one block is a slice of it, and the budget of the cache counts that block.
+fn room_of(info: &TermInfo) -> usize {
+    crate::fast::CURSOR_BYTES + info.postings_range.len()
+}
+
+/// One list alone, with its room.
+struct One {
+    list: SegmentPostings,
+    _lease: Lease,
+}
+
+impl DocSet for One {
+    #[inline]
+    fn advance(&mut self) -> DocId {
+        self.list.advance()
+    }
+
+    #[inline]
+    fn seek(&mut self, target: DocId) -> DocId {
+        self.list.seek(target)
+    }
+
+    #[inline]
+    fn doc(&self) -> DocId {
+        self.list.doc()
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.list.size_hint()
+    }
 }
 
 /// What a pass works with: its windows and its cursors.
@@ -622,7 +688,8 @@ struct Sheets {
 
 /// The sheets of one pass. They are used again by a later one: a search of a rare word took as long to make them new
 /// for each segment (16 KB of zeros, a KB for each list) as to read its lists (F175). At most `DESKS` lie idle in
-/// the process, each with at most `LISTS` cursors (0.6 MB in all), and they hold no bytes of a file.
+/// the process, each with room for at most `LISTS` cursors (0.6 MB in all: what a search of many words needed more goes
+/// back), and they hold no bytes of a file.
 struct Desk(Option<Box<Sheets>>);
 
 const DESKS: usize = 16;
@@ -656,7 +723,9 @@ impl Drop for Desk {
     fn drop(&mut self) {
         let Some(mut s) = self.0.take() else { return };
         s.sides.clear();
+        s.sides.shrink_to(LISTS);
         s.lists.truncate(LISTS);
+        s.lists.shrink_to(LISTS);
         // Closed: no cursor keeps the bytes of a file. After an error or a panic too.
         for c in s.lists.iter_mut().take(s.open) {
             c.list.close();
@@ -1241,7 +1310,7 @@ mod tests {
             let mut keys: Vec<Term> = user.iter().map(|u| Term::from_field_text(self.fs.user_id, u)).collect();
             keys.extend(kind.iter().map(|k| Term::from_field_text(self.fs.kind, k)));
             let (_scope, ask) = crate::fast::ask_scope(&self.state.reader);
-            Words { words: words.iter().map(|w| w.to_string()).collect(), keys, range, fields: self.fs, state: self.state.clone(), ask }
+            Words::new(words.iter().map(|w| w.to_string()).collect(), keys, range, self.fs, self.state.clone(), ask)
         }
 
         /// The documents of segment `i` that a query means, the dead ones too: read from the rows, with no index.
@@ -1505,15 +1574,27 @@ mod tests {
         let weight = ask(&w).weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap();
         let mut s = weight.scorer(w.searcher.segment_reader(0), 1.0).unwrap();
         s.advance();
-        assert!(used(&w) >= kept + room(5), "a pass holds its room: {} of {}", used(&w) - kept, room(5));
+        let least = std::mem::size_of::<Sheets>() + 5 * crate::fast::CURSOR_BYTES;
+        assert!(used(&w) >= kept + least, "a pass holds its room: {} of {least}", used(&w) - kept);
         drop(s);
         assert_eq!(used(&w), kept);
-        assert_eq!(counts(&w)[NO_ROOM], 0);
+        // A key alone is one list, and holds the room of its cursor and its bytes.
+        let one = w.ask(&[], Some("u1"), None, (None, None));
+        let s = one.weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap().scorer(w.searcher.segment_reader(0), 1.0).unwrap();
+        let list = w.searcher.segment_reader(0).inverted_index(w.fs.user_id).unwrap().get_term_info(&one.keys[0]).unwrap().unwrap();
+        assert!(list.postings_range.len() > 50 && s.doc() != TERMINATED);
+        assert_eq!(used(&w), kept + room_of(&list));
+        drop(s);
+        assert_eq!((used(&w), counts(&w)[NO_ROOM]), (kept, 0));
         // The room of one call, and the room of the store.
-        w.state.reader.search_budget.store(1_000, Relaxed);
-        check(&w, &ask(&w), &mut rng);
+        for (room, q) in [(1_000, ask(&w)), (1_000, w.ask(&["inonly"], Some("u1"), None, (None, None))), (1, w.ask(&["some"], None, None, (None, None)))] {
+            w.state.reader.search_budget.store(room, Relaxed);
+            let before = counts(&w);
+            check(&w, &q, &mut rng);
+            let now = counts(&w);
+            assert!(now[NO_ROOM] > before[NO_ROOM] && now[PASS] == before[PASS] && now[LENGTHS] == before[LENGTHS], "{room}: {now:?}");
+        }
         let refused = counts(&w)[NO_ROOM];
-        assert!(refused > 0);
         w.state.reader.search_budget.store(0, Relaxed);
         w.state.reader.budget.store(1_000, Relaxed);
         check(&w, &ask(&w), &mut rng);
@@ -1526,20 +1607,55 @@ mod tests {
         assert_eq!(counts(&w)[NO_ROOM], before[NO_ROOM], "room again");
     }
 
-    /// The idle desks: not more than their number, none with a list open or more cursors than it may keep.
+    /// The idle desks: not more than their number, none with a list open or room for more cursors than it may keep,
+    /// also after a search of many words.
     #[test]
     fn idle_desks_hold_no_list() {
         let mut rng = Rng(9);
-        let w = World::new(vec![rows(6_000, &mut rng, true, 0)]);
-        let q = w.ask(&["full", "many", "some", "few", "inonly", "ponly"], None, Some("llm"), (None, None));
-        let weight = q.weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap();
-        let held: Vec<_> = (0..DESKS + 9).map(|_| weight.scorer(w.searcher.segment_reader(0), 1.0).unwrap()).collect();
-        drop(held);
+        let mut all = rows(6_000, &mut rng, true, 0);
+        let more: Vec<String> = (0..60).map(|i| format!("word{i}")).collect();
+        all[17].lists[0].extend(more.clone());
+        all[17].kind = Some("llm");
+        let w = World::new(vec![all]);
+        for words in [vec!["full", "many", "some", "few", "inonly", "ponly"], more.iter().map(String::as_str).collect()] {
+            let q = w.ask(&words, None, Some("llm"), (None, None));
+            let weight = q.weight(EnableScoring::disabled_from_searcher(&w.searcher)).unwrap();
+            let held: Vec<_> = (0..DESKS + 9).map(|_| weight.scorer(w.searcher.segment_reader(0), 1.0).unwrap()).collect();
+            assert!(counts(&w)[OPENED] >= (held.len() * words.len()) as u64);
+            drop(held);
+        }
         let idle = IDLE.lock().unwrap();
         assert!(!idle.is_empty() && idle.len() <= DESKS, "{}", idle.len());
         for s in idle.iter() {
-            assert!(s.open == 0 && s.sides.is_empty() && s.lists.len() <= LISTS);
+            assert!(s.open == 0 && s.sides.is_empty() && s.lists.capacity() <= LISTS && s.sides.capacity() <= LISTS, "{} {}", s.lists.capacity(), s.sides.capacity());
             assert!(s.lists.iter().all(|c| c.list.doc_freq() == 0 && c.list.docs().is_empty()));
         }
+    }
+
+    /// A word that is there twice is one side, and to find that out is no work of each word with each other one: eight
+    /// times the words are about eight times the work (it was sixty times and more).
+    #[test]
+    fn thousands_of_words() {
+        let all: Vec<String> = (0..40_000).map(|i| format!("w{i:05}")).collect();
+        let mut row = Row { kind: Some("llm"), ..Default::default() };
+        row.lists[0].extend(all.clone());
+        let w = World::new(vec![vec![row]]);
+        let seg = w.searcher.segment_reader(0);
+        let ask = |n: usize| {
+            let words: Vec<&str> = all[..n].iter().map(String::as_str).collect();
+            (0..5)
+                .map(|_| {
+                    let at = std::time::Instant::now();
+                    // The one document has every word: no side is kept, so it is the look alone.
+                    assert_eq!(w.ask(&words, None, None, (None, None)).look(seg).unwrap().unwrap().sides.unwrap().len(), 0);
+                    at.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (few, many) = (ask(5_000), ask(40_000));
+        assert!(many < few * 25, "5,000 words {few:?}, 40,000 words {many:?}");
+        let twice = w.ask(&["some", "few", "some", "some", "few"], None, None, (None, None));
+        assert_eq!((twice.words.len(), twice.once), (5, vec![1, 0]));
     }
 }
