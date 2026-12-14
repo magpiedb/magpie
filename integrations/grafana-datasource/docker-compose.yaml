@@ -3,7 +3,7 @@
 # then open http://localhost:3000/dashboards (no login)
 services:
   magpie:
-    image: ghcr.io/magpiedb/magpie-server:0.2.0
+    image: ghcr.io/magpiedb/magpie-server:0.2.1
     command: [demo, --allowed-host, magpie]
 
   grafana:

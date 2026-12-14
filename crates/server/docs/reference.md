@@ -101,7 +101,7 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--cache-block-kb` | `256` | Read-only: the bucket is read in blocks of this size. |
 | `--s3-refresh` | `5s` | Read-only: how often the server looks for a newer manifest. At most half of the writer's `--s3-gc-grace`. |
 
-`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.2.0 (store format 14, GenAI mapping v4)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
+`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.2.1 (store format 14, GenAI mapping v4)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
 
 New spans are searchable after the next commit. The store commits 0.5 s after the first write that waits for a commit (`Options::commit_interval` in magpiedb), and the commit itself takes time (with `--durability disk`, a full flush of the disk) before a query sees it. A later write can join the same commit and wait less than 0.5 s. A busy machine can take longer (`tests/searchable.rs`, F90).
 SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit). A slow client cannot hold that wait for long: its request ends at `--header-timeout` or `--body-timeout` (an export to a slow reader still has no limit, see "Limits").
@@ -384,10 +384,10 @@ magpie-server doctor --url https://magpie-host:4318 --ca ca.pem --json
 ```
 
 ```text
-magpie-server doctor 0.2.0: http://127.0.0.1:4318
+magpie-server doctor 0.2.1: http://127.0.0.1:4318
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server takes requests with no API key
-PASS  version  0.2.0, the same as this doctor (store format 14, GenAI mapping v4)
+PASS  version  0.2.1, the same as this doctor (store format 14, GenAI mapping v4)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
@@ -682,7 +682,7 @@ Since 0.2.0: `GET /v1/openapi.json` serves an OpenAPI 3.1 document of every rout
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
 | `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
-| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.2.0", "storeFormat": 14, "genaiMapping": 4}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
+| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.2.1", "storeFormat": 14, "genaiMapping": 4}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
 | `GET /v1/openapi.json` | | The OpenAPI 3.1 document of the HTTP API (see above). With keys it needs the `read` right. Since 0.2.0 |
 | `GET /healthz` | | `200` `ok` while the server takes writes. `503` with one line of text while it refuses them: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` (section "A full disk"). Queries can still answer then. While a server with `--upgrade auto` upgrades its store: `503` and how far it is (section "Upgrade a store in place"). A server that is read-only by its flags says `ok`. |
 
@@ -1021,7 +1021,7 @@ docker run --rm \
   -p 127.0.0.1:4318:4318 \
   -p 127.0.0.1:4317:4317 \
   -v magpie-data:/data \
-  ghcr.io/magpiedb/magpie-server:0.2.0
+  ghcr.io/magpiedb/magpie-server:0.2.1
 ```
 
 The `Dockerfile` in the repo root builds the same image from the sources (some minutes): `docker build -t magpie-server .`, then use `magpie-server` as the image name.
@@ -1034,7 +1034,7 @@ Make a key. It prints the key, only this once:
 
 ```sh
 mkdir magpie-config
-docker run --rm ghcr.io/magpiedb/magpie-server:0.2.0 \
+docker run --rm ghcr.io/magpiedb/magpie-server:0.2.1 \
   keygen --rights read,write >> magpie-config/keys.jsonl
 ```
 
@@ -1046,7 +1046,7 @@ docker run --rm \
   -p 4317:4317 \
   -v magpie-data:/data \
   -v "$PWD/magpie-config:/config:ro" \
-  ghcr.io/magpiedb/magpie-server:0.2.0 \
+  ghcr.io/magpiedb/magpie-server:0.2.1 \
   --auth keys --keys-file /config/keys.jsonl \
   --tls-cert /config/cert.pem --tls-key /config/key.pem
 ```
@@ -1066,7 +1066,7 @@ Compose, with no keys (an app in the same file sends to the service name `magpie
 ```yaml
 services:
   magpie:
-    image: ghcr.io/magpiedb/magpie-server:0.2.0   # or: build: . (from this repo)
+    image: ghcr.io/magpiedb/magpie-server:0.2.1   # or: build: . (from this repo)
     command: ["--allowed-host", "magpie"]   # added to the image's own flags
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
@@ -1107,7 +1107,7 @@ spec:
       securityContext: {runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: magpie
-          image: ghcr.io/magpiedb/magpie-server:0.2.0
+          image: ghcr.io/magpiedb/magpie-server:0.2.1
           args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
                  "--allowed-host", "magpie.observability.svc.cluster.local"]
           ports: [{containerPort: 4318}, {containerPort: 4317}]
