@@ -232,12 +232,21 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `docs/D
 
 ## Many open traces, many stores (step C, F173.1 to F173.6, D676 to D681)
 
-- What a SMALL trace costs decides how many traces the writer can know. Keep it small: a table with 5 pieces is 320 bytes (`the_layout_of_a_table`), 1,000 traces with one or two pieces take 256 bytes each (`w_counts_what_the_tables_of_a_small_trace_hold`), chats with 8 to 9 pieces 632 (`the_tables_of_thousands_of_open_traces_fit`). A trace of `small` takes about 610 bytes in all (F173.1); with three hash maps it took about 2,500. Nothing that only the batch in work needs goes into a table (`Places` has it).
-- W full: `evict_for_room` lets only the TABLES of the traces go that were not used for the longest time (`FactCache::forget_tables`). The facts are not in W, and without them the next commit of each such trace reads all its spans. So a cached trace can have facts and no tables at any time; `testing::PUSH_OUT` makes this state after every n-th batch, and `model_cut` and `model_seen` run with it in half of their seeds.
-- The loads live on a PURSE (`load::Purse`, D678): each byte of text that the store takes adds a quarter byte, never more than 4 MiB; a load takes what it cost (`Work::cost`: the segments, the blocks of documents that it unpacked, the bytes hashed, the spans visited, each as bytes of text that the index takes in with about the same work), less the cut text that it was made for. A load that costs more makes a debt. All of it is counted, no clock: the same writes make the same store on every machine. With `testing::CUT_ALL` every load is paid for.
+- What a SMALL trace costs decides how many traces the writer can know.
+  - A table with 5 pieces is 320 bytes (`the_layout_of_a_table`). 1,000 traces with one or two pieces take 256 bytes each (`w_counts_what_the_tables_of_a_small_trace_hold`), chats with 8 to 9 pieces 632 (`the_tables_of_thousands_of_open_traces_fit`).
+  - A trace of `small` takes about 610 bytes in all (F173.1); with three hash maps it took about 2,500.
+  - Nothing that only the batch in work needs goes into a table (`Places` has it).
+- W full: `evict_for_room` lets only the TABLES of the traces go that were not used for the longest time (`FactCache::forget_tables`). The facts are not in W, and without them the next commit of each such trace reads all its spans.
+  - So a cached trace can have facts and no tables at any time. `testing::PUSH_OUT` makes this state after every n-th batch, and `model_cut` and `model_seen` run with it in half of their seeds.
+- The loads live on a PURSE (`load::Purse`, D678): each byte of text that the store takes adds a quarter byte, never more than 4 MiB.
+  - A load takes what it cost, less the cut text that it was made for. A load that costs more makes a debt.
+  - `Work::cost` counts the segments, the blocks of documents that were unpacked, the bytes hashed and the spans visited, each as bytes of text that the index takes in with about the same work.
+  - All of it is counted, no clock: the same writes make the same store on every machine. With `testing::CUT_ALL` every load is paid for.
 - Old versions in `traces/`: `docs/agent-storage.md`, "Merges". A commit writes the summary of each trace that it touched again, so many open traces with many commits make more old versions than anything else in the store.
-- The texts that were seen (`seen.rs`, D680): one account for all stores of the process (`ALL`, 64 MiB), an equal share for each store that holds something, and a floor of 64 KB a store. A map that cannot grow turns over at its present size: the store forgets earlier, and loses some cuts. A test that needs its own process limit makes it with `Seen::of`.
-- A quiet store (`Writer::rest`): no write for 1 minute and the account over half full, its texts go; no write for 15 minutes, its texts and all its tables go. Then a store with pieces holds what one without pieces holds (`tests/tenant_memory.rs`; `testing::REST_MINUTE_MS` is the minute). No answer and no stored byte depends on the clock, but which texts are cut after a pause does.
+- The texts that were seen (`seen.rs`, D680): one account for all stores of the process (`ALL`, 64 MiB), an equal share for each store that holds something, and a floor of 64 KB a store.
+  - A map that cannot grow turns over at its present size: the store forgets earlier, and loses some cuts. A test that needs its own process limit makes it with `Seen::of`.
+- A quiet store (`Writer::rest`): no write for 1 minute and the account over half full, its texts go; no write for 15 minutes, its texts and all its tables go.
+  - Then a store with pieces holds what one without pieces holds (`tests/tenant_memory.rs`; `testing::REST_MINUTE_MS` is the minute). No answer and no stored byte depends on the clock, but which texts are cut after a pause does.
 - The facts of a trace and its tables leave the cache together when `trace_cache_spans` is passed (`FactCache::shrink`): more spans in open traces than that limit means whole texts for a part of the writes. With facts gone, tables alone would be wrong (an `upsert` needs the piece part of the old version): do not keep them.
 - The planted bugs: `python3 results/anu72-pieces-open-traces/scripts/plants-c.py` in a scratch worktree.
 
