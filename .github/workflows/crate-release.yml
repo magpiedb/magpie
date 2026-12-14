@@ -1,0 +1,50 @@
+name: crate-release
+# The crates `magpiedb-tantivy` (our copy of Tantivy) and `magpiedb`, in this order. Manual runs only.
+# publish=false (the default) is a dry run from any branch. publish=true, only from the release tag: the same job puts
+# them on crates.io with trusted publishing (a token of 30 minutes, none in the repo), after an approval of the
+# environment `crates-io` (docs/RELEASE.md, step 0).
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to crates.io: only from the release tag v<version> (docs/RELEASE.md)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  # Builds both crates from their packages, as a user of crates.io does. Nothing goes up.
+  dry_run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: inputs.publish
+        run: .github/release-ref.sh "$GITHUB_REF"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - run: cargo publish --dry-run -p magpiedb-tantivy -p magpiedb
+  publish:
+    if: inputs.publish
+    needs: dry_run
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write # trusted publishing: crates.io checks this workflow's identity, no token
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - run: .github/release-ref.sh "$GITHUB_REF"
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # `dry_run` built this commit. A second run skips the crate that crates.io has already.
+      - env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          version=$(.github/release-ref.sh --version)
+          for crate in magpiedb-tantivy magpiedb; do
+            if curl -fsS "https://index.crates.io/ma/gp/$crate" | grep -q "\"vers\":\"$version\""; then
+              echo "$crate $version is on crates.io already: skipped"
+            else
+              cargo publish --no-verify -p "$crate"
+            fi
+          done
