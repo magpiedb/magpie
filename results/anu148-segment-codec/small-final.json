@@ -1,0 +1,69 @@
+{
+  "dataset": "small",
+  "sha": "b3385c4a689d708362161cc3f8d4e18b50f03cc4add4205a3c267a11f6716089",
+  "base": 443745054,
+  "raw": 1132541551,
+  "index_baseline": 7346521,
+  "index_saved": 2884814,
+  "pool_baseline": 163474774,
+  "pool_saved": -1007368,
+  "selective_saved": 2884846,
+  "segments": [
+    {
+      "input": {
+        "cold_pages_max": 46,
+        "cold_pages_p50": 14,
+        "cold_pages_p95": 36,
+        "distinct": 109004,
+        "hybrid_direct_terms": 53362,
+        "hybrid_max_pages": 8,
+        "hybrid_max_word_page_bytes": 131680,
+        "hybrid_word_bytes": 7268393,
+        "positions": 3269120,
+        "seams": 204320,
+        "terms": 60013,
+        "use_bytes": 408400,
+        "word_bytes": 4053275
+      },
+      "output": {
+        "cold_pages_max": 0,
+        "cold_pages_p50": 0,
+        "cold_pages_p95": 0,
+        "distinct": 0,
+        "hybrid_direct_terms": 0,
+        "hybrid_max_pages": 0,
+        "hybrid_max_word_page_bytes": 0,
+        "hybrid_word_bytes": 16,
+        "positions": 0,
+        "seams": 0,
+        "terms": 0,
+        "use_bytes": 16,
+        "word_bytes": 16
+      },
+      "pool": {
+        "bytes": 164482142,
+        "choose_per_group": 162480496,
+        "cold_bytes_p95": 211735,
+        "docs": 809982,
+        "groups": 13,
+        "pages_max": 1,
+        "pages_p50": 1,
+        "pages_p95": 1,
+        "payload_bytes": 208,
+        "raw_reused": 0,
+        "refs": 0,
+        "repacked": 162480496
+      },
+      "original": {
+        "input": 7346521,
+        "output": 0,
+        "pool": 163474774
+      },
+      "proposed": {
+        "input": 4461675,
+        "output": 32,
+        "pool": 164482142
+      }
+    }
+  ]
+}

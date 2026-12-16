@@ -11104,3 +11104,49 @@ The fix costs 800 to 1,800 instructions for each search of a word in one segment
 **After a review by another model.** The first version left segments apart that merges of 8 had joined: a large one next to many small ones, segments of few documents, and a disk with little room. Now the merges of 8 stay wherever one of 32 does not pay, leaves more segments or has no room. 12,000 random lists: never more segments than before, and fewer in more than 3,000 (a test).
 
 **OPEN.** Fewer segments mean fewer threads for one query. The times of the queries on the store before and now are not measured yet. Seen in the review and older than this change: a merge of the normal rule can start between two looks of the join. Tantivy then throws one of the two away; nothing is lost but its work.
+
+## F177. Repeated phrase boundaries dominate the savings on two agent histories (ANU-148)
+
+**Measured on 2026-12-16.** Apple M5 laptop, local disk. [Results](../results/anu148-segment-codec/README.md), [encoder and checks](../bench/magpie/examples/segment_codec/README.md). Scratch codecs only. The cost of a complete store in the new layout is a projection. The on and off sizes are real stores of F176.
+
+### Existing compression
+
+One fresh load per side per dataset, same executable, pieces on and off. Live segment files and folder lengths both shrank on all seven. Every export agreed by line count and multiset hash. All 84 query checks passed on each side, including a second on load with the newly generated full-history references. These were answer checks, outside Gate 6.
+
+### Where the next bytes come from
+
+We encoded 2,169,737 physical span documents and 99,143,247 boundary positions. Every document decoded byte for byte. Both index layouts reproduced every term's ordered document and position list. These are payload tests on closed segments. No reader in the released engine uses these layouts.
+
+Decimal MB. The first two columns after the name are total live file sizes. The remaining columns are component bytes saved relative to pieces on. A negative value costs space. The last column includes the effect of recompression.
+
+| Data | Off | On | Shared boundaries | Hybrid boundaries | Shared documents |
+|---|---:|---:|---:|---:|---:|
+| real-swe-smith-full-history | 1877.593 | 496.529 | 94.492 | 51.335 | 3.957 |
+| real-lmcache | 391.404 | 84.404 | 12.890 | 7.363 | 1.748 |
+| real-swe-smith | 331.016 | 289.641 | 1.778 | 0.530 | 6.064 |
+| real-lmcache-new | 54.728 | 49.789 | 0.148 | 0.140 | 1.526 |
+| real-wildchat | 512.144 | 504.725 | 0.058 | 0.051 | 0.762 |
+| heavy | 1621.309 | 974.532 | 19.681 | 2.275 | -0.361 |
+| small | 450.851 | 443.745 | 2.885 | -0.330 | -1.007 |
+
+Full history had 4,516,397 boundary occurrences but just 169,333 distinct sequences across the separate segment and field dictionaries. Storing each sequence once saved 94.49 MB. A common term needed up to 112 pages. Direct lists for terms needing eight or more location pages brought this to eight pages total, saving 51.33 MB.
+
+A page ends on a record boundary. The hybrid's largest compressed word page in full history was 117,003 bytes. Eight pages is a fan-out bound for this layout, not a bound of eight times 16 KiB on bytes.
+
+Pooling shared bytes saved 3.96 MB on full history and 1.75 MB on LMCache. It lost 1.01 MB on small and 0.36 MB on heavy. Neither synthetic set reused a single chunk across traces. Choosing the smaller of the two encodings per group recovered those losses. On those two, the gain came entirely from repacking.
+
+### Lookup work
+
+The optional macOS process counter includes its own overhead. Three rotations per sampled lookup, checking the output of each. A term sample contains up to 16 frequent terms by document count or up to 64 spread over each field's dictionary. Documents are sampled up to 16 per group. Each ratio below divides the sum of instructions by the current path's sum.
+
+| Profile | Frequent terms, compact | Frequent terms, hybrid | Spread, hybrid | Plain repack reads | Shared reads |
+|---|---:|---:|---:|---:|---:|
+| Full history | 3.183 | 0.621 | 0.502 | 1.437 | 1.408 |
+| LMCache | 4.871 | 0.959 | 0.834 | 1.517 | 1.525 |
+| LMCache new | 1.059 | 1.059 | 0.713 | 1.514 | 1.462 |
+
+The term trial favors the prototypes. They start with decoded tables. The current reader uses its usual packed-file cache. Each reconstructs one complete list. The samples do not cover the full query path. In particular, a larger warm table can lose on a cold read.
+
+The shared document reader used 1.16 to 1.53 times the instructions of the current reader across the seven profiles. Plain repacking was also expensive. Profile the checksums, page traversal and allocation before attributing the difference to sharing. Do not enable this reader by default.
+
+**Open.** End-to-end latency, decoded memory under concurrency, writing and publishing new files, and S3 reads. This does not pass Gate 6.

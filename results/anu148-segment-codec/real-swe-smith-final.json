@@ -1,0 +1,69 @@
+{
+  "dataset": "real-swe-smith",
+  "sha": "b3385c4a689d708362161cc3f8d4e18b50f03cc4add4205a3c267a11f6716089",
+  "base": 289641165,
+  "raw": 1195328057,
+  "index_baseline": 3155720,
+  "index_saved": 1778237,
+  "pool_baseline": 96379077,
+  "pool_saved": 6063827,
+  "selective_saved": 7842064,
+  "segments": [
+    {
+      "input": {
+        "cold_pages_max": 19,
+        "cold_pages_p50": 2,
+        "cold_pages_p95": 16,
+        "distinct": 37286,
+        "hybrid_direct_terms": 3462,
+        "hybrid_max_pages": 8,
+        "hybrid_max_word_page_bytes": 33673,
+        "hybrid_word_bytes": 2216182,
+        "positions": 1158769,
+        "seams": 72322,
+        "terms": 25022,
+        "use_bytes": 192765,
+        "word_bytes": 974855
+      },
+      "output": {
+        "cold_pages_max": 5,
+        "cold_pages_p50": 2,
+        "cold_pages_p95": 4,
+        "distinct": 6863,
+        "hybrid_direct_terms": 0,
+        "hybrid_max_pages": 5,
+        "hybrid_max_word_page_bytes": 15359,
+        "hybrid_word_bytes": 184532,
+        "positions": 224294,
+        "seams": 14017,
+        "terms": 9520,
+        "use_bytes": 31890,
+        "word_bytes": 177973
+      },
+      "pool": {
+        "bytes": 90315250,
+        "choose_per_group": 90315250,
+        "cold_bytes_p95": 154243,
+        "docs": 341370,
+        "groups": 12,
+        "pages_max": 5,
+        "pages_p50": 1,
+        "pages_p95": 2,
+        "payload_bytes": 6013435,
+        "raw_reused": 53374811,
+        "refs": 77625,
+        "repacked": 96190616
+      },
+      "original": {
+        "input": 2711784,
+        "output": 443936,
+        "pool": 96379077
+      },
+      "proposed": {
+        "input": 1167620,
+        "output": 209863,
+        "pool": 90315250
+      }
+    }
+  ]
+}

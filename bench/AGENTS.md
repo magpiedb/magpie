@@ -71,6 +71,7 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 
 ## Disk measurements
 
+- To compare repeated boundaries with actual packed files, use `bench/magpie/examples/segment_codec/` on a closed benchmark store with no deleted span documents. Count only complete blocks belonging to one field. The example measures scratch encodings. Only a real store earns a storage or latency claim.
 - `disk::recompress` predicts the doc store of a setting from a store on disk: its try with the store's own setting was within 0.07% of the span `.store` files (F71); the summaries of a real load were up to 1.6% larger than their try. A real load with a block size over 1 MiB can be a little larger: a merge stacks the blocks of its segments and never packs them again (Tantivy 0.27 `store/plugin.rs`).
 - zstd dictionaries (the size that pays, levels, `dict_levels.py`): `bench/docs/agent-disk.md`.
 - Three byte counts of a store are not one number: live segment files, every file of the folder (Magpie's `disk_bytes` with no write log), and allocated bytes (`du`): the fields `published_file_bytes`, `folder_file_bytes`, `folder_allocated_bytes` of the fair harnesses. On this Mac (APFS) `du` of a finished Magpie store is 5.8% to 7.4% over its file lengths (F73 note 2); Quickwit's old 477.1 MB on `small` is `du` of its index folder. Compare engines only at the same count.

@@ -1,0 +1,181 @@
+{
+  "dataset": "heavy",
+  "sha": "b3385c4a689d708362161cc3f8d4e18b50f03cc4add4205a3c267a11f6716089",
+  "base": 974531864,
+  "raw": 4757883053,
+  "index_baseline": 28306092,
+  "index_saved": 19681033,
+  "pool_baseline": 401687716,
+  "pool_saved": -361149,
+  "selective_saved": 19681129,
+  "segments": [
+    {
+      "input": {
+        "cold_pages_max": 54,
+        "cold_pages_p50": 12,
+        "cold_pages_p95": 35,
+        "distinct": 85290,
+        "hybrid_direct_terms": 46655,
+        "hybrid_max_pages": 8,
+        "hybrid_max_word_page_bytes": 114059,
+        "hybrid_word_bytes": 11398960,
+        "positions": 5053120,
+        "seams": 315820,
+        "terms": 60005,
+        "use_bytes": 550599,
+        "word_bytes": 3237829
+      },
+      "output": {
+        "cold_pages_max": 0,
+        "cold_pages_p50": 0,
+        "cold_pages_p95": 0,
+        "distinct": 0,
+        "hybrid_direct_terms": 0,
+        "hybrid_max_pages": 0,
+        "hybrid_max_word_page_bytes": 0,
+        "hybrid_word_bytes": 16,
+        "positions": 0,
+        "seams": 0,
+        "terms": 0,
+        "use_bytes": 16,
+        "word_bytes": 16
+      },
+      "pool": {
+        "bytes": 177862312,
+        "choose_per_group": 177626136,
+        "cold_bytes_p95": 340577,
+        "docs": 55997,
+        "groups": 9,
+        "pages_max": 1,
+        "pages_p50": 1,
+        "pages_p95": 1,
+        "payload_bytes": 144,
+        "raw_reused": 0,
+        "refs": 0,
+        "repacked": 177626136
+      },
+      "original": {
+        "input": 12480810,
+        "output": 0,
+        "pool": 177717065
+      },
+      "proposed": {
+        "input": 3788428,
+        "output": 32,
+        "pool": 177862312
+      }
+    },
+    {
+      "input": {
+        "cold_pages_max": 53,
+        "cold_pages_p50": 12,
+        "cold_pages_p95": 35,
+        "distinct": 83480,
+        "hybrid_direct_terms": 45866,
+        "hybrid_max_pages": 8,
+        "hybrid_max_word_page_bytes": 111548,
+        "hybrid_word_bytes": 11197564,
+        "positions": 4988976,
+        "seams": 311811,
+        "terms": 60003,
+        "use_bytes": 543579,
+        "word_bytes": 3170493
+      },
+      "output": {
+        "cold_pages_max": 0,
+        "cold_pages_p50": 0,
+        "cold_pages_p95": 0,
+        "distinct": 0,
+        "hybrid_direct_terms": 0,
+        "hybrid_max_pages": 0,
+        "hybrid_max_word_page_bytes": 0,
+        "hybrid_word_bytes": 16,
+        "positions": 0,
+        "seams": 0,
+        "terms": 0,
+        "use_bytes": 16,
+        "word_bytes": 16
+      },
+      "pool": {
+        "bytes": 173531681,
+        "choose_per_group": 173289584,
+        "cold_bytes_p95": 340047,
+        "docs": 54506,
+        "groups": 9,
+        "pages_max": 1,
+        "pages_p50": 1,
+        "pages_p95": 1,
+        "payload_bytes": 144,
+        "raw_reused": 0,
+        "refs": 0,
+        "repacked": 173289584
+      },
+      "original": {
+        "input": 12285800,
+        "output": 0,
+        "pool": 173371885
+      },
+      "proposed": {
+        "input": 3714072,
+        "output": 32,
+        "pool": 173531681
+      }
+    },
+    {
+      "input": {
+        "cold_pages_max": 15,
+        "cold_pages_p50": 4,
+        "cold_pages_p95": 11,
+        "distinct": 24408,
+        "hybrid_direct_terms": 6258,
+        "hybrid_max_pages": 8,
+        "hybrid_max_word_page_bytes": 32729,
+        "hybrid_word_bytes": 2166897,
+        "positions": 1432592,
+        "seams": 89537,
+        "terms": 57229,
+        "use_bytes": 173779,
+        "word_bytes": 948684
+      },
+      "output": {
+        "cold_pages_max": 0,
+        "cold_pages_p50": 0,
+        "cold_pages_p95": 0,
+        "distinct": 0,
+        "hybrid_direct_terms": 0,
+        "hybrid_max_pages": 0,
+        "hybrid_max_word_page_bytes": 0,
+        "hybrid_word_bytes": 16,
+        "positions": 0,
+        "seams": 0,
+        "terms": 0,
+        "use_bytes": 16,
+        "word_bytes": 16
+      },
+      "pool": {
+        "bytes": 50654872,
+        "choose_per_group": 50582139,
+        "cold_bytes_p95": 340424,
+        "docs": 15999,
+        "groups": 3,
+        "pages_max": 1,
+        "pages_p50": 1,
+        "pages_p95": 1,
+        "payload_bytes": 48,
+        "raw_reused": 0,
+        "refs": 0,
+        "repacked": 50582139
+      },
+      "original": {
+        "input": 3539482,
+        "output": 0,
+        "pool": 50598766
+      },
+      "proposed": {
+        "input": 1122463,
+        "output": 32,
+        "pool": 50654872
+      }
+    }
+  ]
+}

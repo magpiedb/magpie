@@ -1054,3 +1054,11 @@ The line: with `Options::pieces` on, a word search costs at most 1.10 times the 
 | D693 | BUILT. The merges after a load (D606) take up to 32 neighbours, half of the 64 files whose blocks a merge thread keeps, and they double their largest segment at least. The merges of at most 8 stay where one of 32 does not pay, where it leaves more segments, and where it has no room on the disk. The summaries keep their limit of 1,048,576 documents. Numbers: F176. |
 
 Tried and left out, because each gained under 4%: a faster read of short numbers, a skip over whole blocks of a list, a skip to the next document of a longer side, columns of a list opened late, an own `fill_buffer`, a window for each size of list.
+
+## Repeated search entries and stored data (ANU-148, 2026-12-16)
+
+| Decision | What | Why |
+|---|---|---|
+| D694 | Experiment. Keep logical piece ownership within the trace and hour. In a new immutable segment, group identical phrase-boundary slots by field. Compare a shared map with direct postings for widely scattered words. | A later span must never depend on the first span keeping a word alive. F177 checks all postings. |
+| D695 | Experiment. Inside one closed segment, share a stored chunk only after an exact match in two traces. Keep plain groups where pooling loses. | Both layouts read back every serialized document. Some workloads lose space. Compare with plain recompression as well as the current store. |
+| D696 | Retain the current format and release default. The next test is a bounded, lazy hybrid cursor under the actual query engine. | Check latency, memory and refusals, merge work, upgrade, crash recovery, deletion, retention and S3 before adopting a layout. Compare end-to-end speed on one frozen candidate. |
