@@ -116,7 +116,7 @@ Node.js takes an options object, Python takes keyword arguments, Rust takes the 
 | `compression` | `compression` | `{ zstd: 9 }` | `'lz4'` or `{ zstd: level }`, level 1 to 22. Node.js and Python refuse another level when the store opens; Rust does not check it. For the files this writer writes; old files stay readable. |
 | `docstoreBlockBytes` | `docstore_block_bytes` | 1048576 | Stored spans are compressed in blocks of about this size. A bigger block makes the store smaller; a read of one span decompresses its whole block. A new value is for new files; summaries and scores always have small blocks. |
 | `pieces` | `pieces` | `false` | Store a piece (about 1 KB) once when long texts of the same trace and hour share it. For a text that repeats at least 1 KB and 1/16 of its length. A store opens with either value. With durability `none`, a big load then needs about 1 GB more disk until its next commit. It also takes [memory](/operations/errors-memory#write-memory). |
-| `maxQueuedBytes` | `max_queued_bytes` | 256 MiB | `write` waits when this many bytes are accepted but not yet indexed. |
+| `maxQueuedBytes` | `max_queued_bytes` | 256 MiB | `write` waits when this many bytes are accepted but not yet indexed ([write memory](/operations/errors-memory#write-memory)). |
 | `writerHeapBytes` | `writer_heap_bytes` | 256 MiB | Memory the writer may use before it flushes a segment. |
 | `indexingThreads` | `indexing_threads` | 1 | Threads that build the index. |
 | `clusterByTrace` | `cluster_by_trace` | `false` | Keep every segment sorted by trace. Chosen when the store is made. |

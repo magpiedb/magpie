@@ -11150,3 +11150,44 @@ The term trial favors the prototypes. They start with decoded tables. The curren
 The shared document reader used 1.16 to 1.53 times the instructions of the current reader across the seven profiles. Plain repacking was also expensive. Profile the checksums, page traversal and allocation before attributing the difference to sharing. Do not enable this reader by default.
 
 **Open.** End-to-end latency, decoded memory under concurrency, writing and publishing new files, and S3 reads. This does not pass Gate 6.
+
+## F178. The write path keeps its memory bound: an error text counts for the commit, and the open after a hard stop no longer holds its whole log (ANU-77)
+
+**Status: MEASURED in bytes, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Files: `results/anu77-write-memory/` (`run.sh before|after`; each file starts with its commit). Test: `crates/core/tests/write_memory.rs`. Decision: D697.
+
+**How it is measured.** Each case runs in a child process of its own. "Counted" is the most bytes that Rust had allocated at one time (a counting allocator). "Footprint" is the most `phys_footprint` of the child, as macOS counts it. Every store here has no commit timer, a writer heap of 16 MiB and no merges.
+
+**Hole 1: the error text.** The queue counted the input, the output and the error of a span. The count of a commit had only the input and the output. The field `error` is indexed and stored as the input is. So a span with only an error counted 512 bytes there, and a store with no timer never committed such spans by size.
+
+| a limit of 2 MiB, spans of 32 KiB | before | after |
+|---|---:|---:|
+| 16 MiB of error text: spans committed, of 512 | 0 | 512 |
+| what the count said waits | 262,144 bytes | 0 |
+| 64 MiB of error text: counted | 79.3 MiB | 57.5 MiB |
+| 64 MiB of input text: counted | 55.5 MiB | 58.0 MiB |
+
+**Hole 2: the open after a hard stop.** `Wal::open` read every record of the log into one list. The open then applied all of them, and committed once at the end. A log of 8 MiB and one of 32 MiB, both in no commit, opened with a limit of 4 MiB:
+
+| | 8 MiB of log | 32 MiB of log | more for 24 MiB |
+|---|---:|---:|---:|
+| before: counted | 45.5 MiB | 69.8 MiB | +24.2 |
+| after: counted | 44.6 MiB | 48.3 MiB | +3.8 |
+| before: footprint | 68.0 MiB | 125.3 MiB | +57.3 |
+| after: footprint | 82.4 MiB | 85.1 MiB | +2.7 |
+| before, `MallocLargeCache=0`: footprint | 41.3 MiB | 47.9 MiB | +6.6 |
+| after, `MallocLargeCache=0`: footprint | 43.1 MiB | 41.9 MiB | -1.1 |
+
+- With `MallocLargeCache=0` the allocator of macOS keeps no freed large block (F64). The footprint then stays flat after the fix.
+- Without it, the footprint after the fix still grows a little (2.7 MiB). The likely cause is the freed large blocks that the allocator keeps; not checked.
+- In some runs the footprint is below the counted bytes. Why was not checked.
+
+**What changed.** One function gives the texts of a span (input, output, error) to the queue and to the count of a commit (`span_texts`). The open reads and decodes the whole log once, keeps nothing, and stops on a record it cannot read before anything changes. A thread then reads the records again, one at a time (at most two in memory). After each record the open asks the rule of the writer thread (`Writer::commit_due`).
+
+**The bound, said plainly.** About 2 to 3 times `max_queued_bytes` plus `writer_heap_bytes`. One write larger than the limit is taken whole, alone in the queue. With such writes the bound is about 3 times the largest write, plus the heap. This is a rule of the code, not a measured peak. The open after a hard stop has the same bound now.
+
+**Limits.**
+- Not counted, as before: the attributes and the events of a span (ANU-81). Spans with very large attributes can hold more than the bound.
+- The open decodes each record of the log twice: once to check, once to apply. Its time was not measured.
+- An open of a log larger than the limit now makes more than one commit, as the writer thread does. In a store that rebuilds hours, an hour can then be rebuilt more than once at the open (`tests/rebuild.rs`, `a_rebuild_fails`: with a queue of one byte, 2 rebuilds and 1 copy, before 1 and 0).
+- A bulk load counts its error texts now, so a load of spans with errors commits a little earlier. Not measured.
+- One run of each case, on one machine. Text made by a program, from 50,000 words.

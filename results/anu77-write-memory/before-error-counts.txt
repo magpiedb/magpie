@@ -1,0 +1,17 @@
+# 2d1101a883f8ebb7120de29ed58ce8ff3242bbf1 clean; Now drawing from 'Battery Power'
+
+running 1 test
+test an_error_text_counts_for_the_commit_by_size ... {"committed_spans":0,"peak_counted_mb":23.69486904144287,"phys_footprint_lifetime_max_mb":45.17228698730469,"phys_footprint_mb":45.17228698730469,"queued_bytes":0,"text":"error","waiting_bytes":262144,"written_mb":16}
+
+thread 'an_error_text_counts_for_the_commit_by_size' (23508185) panicked at crates/core/tests/write_memory.rs:180:5:
+0 of 512 spans are committed: {"committed_spans":0,"peak_counted_mb":23.69486904144287,"phys_footprint_lifetime_max_mb":45.17228698730469,"phys_footprint_mb":45.17228698730469,"queued_bytes":0,"text":"error","waiting_bytes":262144,"written_mb":16}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    an_error_text_counts_for_the_commit_by_size
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 3.02s
+

@@ -1,0 +1,20 @@
+# 2d1101a883f8ebb7120de29ed58ce8ff3242bbf1 clean; Now drawing from 'Battery Power'
+
+running 1 test
+test an_error_text_takes_the_memory_of_an_input ... {"committed_spans":2048,"peak_counted_mb":55.51615905761719,"phys_footprint_lifetime_max_mb":40.594207763671875,"phys_footprint_mb":16.60980987548828,"queued_bytes":0,"text":"input","waiting_bytes":0,"written_mb":64}
+{"committed_spans":0,"peak_counted_mb":79.33362770080566,"phys_footprint_lifetime_max_mb":105.32855987548828,"phys_footprint_mb":105.32855987548828,"queued_bytes":0,"text":"error","waiting_bytes":1048576,"written_mb":64}
+
+thread 'an_error_text_takes_the_memory_of_an_input' (23519722) panicked at crates/core/tests/write_memory.rs:193:9:
+assertion `left == right` failed: {"committed_spans":0,"peak_counted_mb":79.33362770080566,"phys_footprint_lifetime_max_mb":105.32855987548828,"phys_footprint_mb":105.32855987548828,"queued_bytes":0,"text":"error","waiting_bytes":1048576,"written_mb":64}
+  left: Some(0)
+ right: Some(2048)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    an_error_text_takes_the_memory_of_an_input
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 14.93s
+

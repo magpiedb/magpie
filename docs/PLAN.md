@@ -1062,3 +1062,9 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | D694 | Experiment. Keep logical piece ownership within the trace and hour. In a new immutable segment, group identical phrase-boundary slots by field. Compare a shared map with direct postings for widely scattered words. | A later span must never depend on the first span keeping a word alive. F177 checks all postings. |
 | D695 | Experiment. Inside one closed segment, share a stored chunk only after an exact match in two traces. Keep plain groups where pooling loses. | Both layouts read back every serialized document. Some workloads lose space. Compare with plain recompression as well as the current store. |
 | D696 | Retain the current format and release default. The next test is a bounded, lazy hybrid cursor under the actual query engine. | Check latency, memory and refusals, merge work, upgrade, crash recovery, deletion, retention and S3 before adopting a layout. Compare end-to-end speed on one frozen candidate. |
+
+## The memory of the write path (ANU-77, 2026-12-20)
+
+| id | decision |
+|---|---|
+| D697 | BUILT. The error text of a span counts for the commit by size, as it counts in the queue: ONE function gives the texts of a span (input, output, error) to both (`span_texts`). The open after a hard stop applies the write log one record after the other: `Wal::open` reads and decodes the whole tail once and keeps none, so a record that cannot be read still stops the open before anything changes; a thread reads the records again and gives them one at a time (`wal::Replay`, at most two in memory); after each the open asks the rule of the writer thread (`Writer::commit_due`) and commits when it says so. Before, the open held the whole tail and its index until one commit at the end. The cost: each record of the tail is decoded twice (time not measured). Attributes and events stay out of both counts (ANU-81). Numbers: F178. |
