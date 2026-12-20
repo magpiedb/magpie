@@ -2063,6 +2063,11 @@ pub mod testing {
         /// The next opens for writing on this thread, this many, get no thread for the writer of the store: the
         /// open fails with the error of the system (`EAGAIN`), after it made the files of a new store. (ANU-88)
         pub static NO_THREAD_AT_OPEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The next open for writing on this thread decides this many deletes of its replay that have no outcome in
+        /// the log (a process that stopped before the outcome) as refused at their turn, as `refuse_deletes` does
+        /// for the writer thread: a decision that a later replay with no switch would not make (the real limit
+        /// needs a segment that changes). The open takes the whole count. (ANU-149)
+        pub static REFUSE_AT_OPEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
         /// Where a thread waits on a `Hold`, once. Place 1: the writer thread of the next store that this thread
         /// opens, at the start of its next commit that a caller asked for or the timer started. Place 2: this
         /// thread, in its next write, after its first look at the failed state of the store and before it takes
@@ -2533,6 +2538,9 @@ struct Writer {
     read_back: Arc<[std::sync::atomic::AtomicU64; 6]>,
     /// `Store::open` applies the write log again.
     replaying: bool,
+    /// The last record that `Store::open` appended: the outcome of a delete that it decided (`Writer::outcome`,
+    /// ANU-149). 0: none. The commit at the end of the replay holds it.
+    opened_to: u64,
     /// `testing::HOLD`, place 1.
     hold: Option<Arc<testing::Hold>>,
     /// `testing::FAIL_APPLY`.
@@ -3015,8 +3023,9 @@ impl Writer {
     /// come back, and the summaries and saved sums it changed are computed again from the spans. Then commit the
     /// traces index alone, so both indexes hold the same commit. The write log (if on) applies it again after.
     /// A drop or a delete of traces is not taken back but finished (`finish_drop`, `finish_delete`); `trace_seq` is
-    /// the number of the traces index's commit.
-    fn repair(&mut self, trace_seq: u64) -> Result<()> {
+    /// the number of the traces index's commit. `log_ran`: for a delete, the log has no outcome of it
+    /// (`finish_delete`).
+    fn repair(&mut self, trace_seq: u64, log_ran: bool) -> Result<()> {
         let s = self.treader.searcher();
         let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT), IndexRecordOption::Basic);
         for addr in s.search(&q, &DocSetCollector)? {
@@ -3027,7 +3036,7 @@ impl Writer {
                 return self.finish_drop(cutoff, trace_seq);
             }
             if undo.delete {
-                return self.finish_delete(trace_seq);
+                return self.finish_delete(trace_seq, log_ran);
             }
             for k in &undo.score_keys {
                 self.traces.delete_term(Term::from_field_text(self.fields.sc_key, k));
@@ -4278,7 +4287,7 @@ impl Writer {
                                 (false, true) => delete::Hook::FailRead,
                                 (false, false) => delete::Hook::None,
                             };
-                            match self.delete_traces(&what, seq, hook, false) {
+                            match self.delete_traces(&what, seq, hook, None) {
                                 Ok((delete::Deleted::Done(report), last)) => (Ok(report), last),
                                 // The query of the delete was refused (D322): the answer of this call, and no
                                 // failure of the store. A commit already holds the number of its record.
@@ -5922,6 +5931,7 @@ impl Store {
                 kept: HashMap::new(),
                 read_back: read_back.clone(),
                 replaying: true,
+                opened_to: 0,
                 hold: None,
                 fail_apply: false,
                 shared: shared.clone(),
@@ -5964,7 +5974,8 @@ impl Store {
             // format version goes on disk (new store), and what the log holds beyond the last commit is applied
             // again (after a crash).
             if trace_seq > span_seq {
-                w.repair(trace_seq)?;
+                // A delete between its two commits whose outcome is not in the log: the open adds it (ANU-149).
+                w.repair(trace_seq, apply_log && !replay.logged(trace_seq))?;
             }
             // `repair_only`: the records stay in their files (`Wal::open` keeps a file whose records no commit
             // holds), and this store ends with no commit.
@@ -5977,6 +5988,7 @@ impl Store {
             let mut done = 0;
             // Not when `repair` has committed every record of the log already: its commit removed their files.
             let mut records = if replayed && replay.last_seq() > w.committed_seq { Some(replay.read()?) } else { None };
+            let mut refuse_at_open = testing::REFUSE_AT_OPEN.replace(0);
             for r in records.iter_mut().flatten() {
                 let Replayed { seq, op, file, at, spans: places } = r?;
                 if seq <= w.committed_seq {
@@ -6002,9 +6014,16 @@ impl Store {
                         // Done, or refused (D322): a refused record changed nothing and a commit holds its
                         // number. Never an error of this open: the replay goes on with the next record. A delete
                         // that ran in its first run runs with no word limit: on other segments it must find the
-                        // same traces, and it cannot be refused (ANU-149).
-                        let ran = replay.outcome(seq) == Some(true);
-                        let (delete::Deleted::Done(_) | delete::Deleted::Refused(_), _) = w.delete_traces(&what, seq, delete::Hook::None, ran)?;
+                        // same traces, and it cannot be refused. One with no outcome in the log is decided here,
+                        // and this open appends its outcome (ANU-149).
+                        let logged = replay.outcome(seq);
+                        let hook = if logged.is_none() && refuse_at_open > 0 {
+                            refuse_at_open -= 1;
+                            delete::Hook::Refuse
+                        } else {
+                            delete::Hook::None
+                        };
+                        let (delete::Deleted::Done(_) | delete::Deleted::Refused(_), _) = w.delete_traces(&what, seq, hook, logged)?;
                         continue;
                     }
                 };
@@ -6021,7 +6040,14 @@ impl Store {
                 }
             }
             drop(records);
-            if (fresh || replayed) && apply_log {
+            // The outcomes that this open appended (`opened_to`) come after the last record of the log, and nothing
+            // else appends before the writer thread starts: every record before them is applied now (an error of
+            // one stops the open above). They change nothing, so this commit holds them too.
+            let appended = w.opened_to > w.applied_seq;
+            if appended {
+                w.applied_seq = w.opened_to;
+            }
+            if (fresh || replayed || appended) && apply_log {
                 w.commit_now(true)?;
             }
             w.replaying = false;

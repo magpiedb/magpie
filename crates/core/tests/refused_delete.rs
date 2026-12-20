@@ -657,6 +657,54 @@ fn a_restore_gives_the_decision_of_an_open() -> Result<()> {
     Ok(())
 }
 
+/// A stop of an open after it appended the outcome of a delete that it decided, and before its commit (the review
+/// of ANU-149): the next open must make the same decision. The first run: the search of the delete fails
+/// (`testing::fail_deletes`), so its record is in the log with no outcome, as after a stop. Open 1 decides it as
+/// refused (`testing::REFUSE_AT_OPEN`) and appends the outcome: the sink has it when the open returns, before the
+/// write that comes next. The disk after a stop of open 1 before its commit: the folder of before open 1, with that
+/// outcome in its log. Two opens of it with no switch (a replay with no switch runs the delete) keep the trace, as
+/// two opens in a row that each stop before their commit would.
+#[test]
+fn an_open_after_a_stop_gives_the_decision_of_the_open_before() -> Result<()> {
+    let _one = one();
+    let (d, stopped, again) = (dir("open-stops"), dir("open-stops-stopped"), dir("open-stops-again"));
+    let opts = Options { durability: Durability::Disk, ..manual() };
+    let sink = Arc::new(CopyLog::default());
+    let with = Options { log_sink: Some(sink.clone()), ..opts.clone() };
+    let st = Store::open(&d, with.clone())?;
+    st.write(vec![sp("a", "s1", 1_000, "ann", "hello", "bye"), sp("b", "s2", 2_000, "bob", "hello", "bye")])?;
+    st.commit()?;
+    assert_eq!(testing::fail_deletes(&st, 1), 0);
+    assert!(st.delete_user("ann").is_err(), "testing::fail_deletes did not fail the delete");
+    let _ = st.close(); // the store failed: its close gives that error
+    let delete = *log_records(&d).last().expect("the record of the delete");
+    assert!(commit_seqs(&d).0 < delete, "the delete must be in the tail of the log");
+    copy_dir(&d, &stopped);
+    testing::REFUSE_AT_OPEN.set(1);
+    let st = Store::open(&d, with.clone())?;
+    assert_eq!(testing::REFUSE_AT_OPEN.replace(0), 0, "the open did not decide the delete");
+    let outcome = delete + 1;
+    assert_eq!(sink.0.lock().unwrap().len() as u64, outcome, "the sink must have the outcome of the open when the open returns");
+    st.write(vec![sp("c", "s3", 3_000, "cy", "hello", "bye")])?;
+    assert_eq!(sink.0.lock().unwrap().len() as u64, outcome + 1, "the write after the open must come after the outcome");
+    st.commit()?;
+    assert_eq!(ids(&st)?, ["a", "b", "c"], "the open refused the delete");
+    st.close()?;
+    let bytes = sink.0.lock().unwrap()[outcome as usize - 1].clone();
+    std::fs::write(testing::live(&stopped).join("wal").join(format!("{outcome:020}.log")), bytes)?;
+    for i in 0..2 {
+        let _ = std::fs::remove_dir_all(&again);
+        copy_dir(&stopped, &again);
+        let st = Store::open(&again, opts.clone())?;
+        assert_eq!(ids(&st)?, ["a", "b"], "open {i} after a stop of the open before: the log says the delete was refused");
+        st.close()?;
+    }
+    for f in [&d, &stopped, &again] {
+        std::fs::remove_dir_all(f)?;
+    }
+    Ok(())
+}
+
 /// A number of a delete filter that is not finite (the review of ANU-149). `serde_json` writes infinity and NaN as
 /// `null`, and the log record then reads back as "no bound": the first store deleted nothing, and an open or a
 /// restore that applies the record deleted the trace and its score. Such a delete is refused at the call, with

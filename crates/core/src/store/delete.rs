@@ -391,29 +391,32 @@ impl Writer {
     /// Returns the number of the outcome record too: the last record that the caller waits for (`seq` with no log).
     ///
     /// `Store::open` calls this too, for a record that it applies again: a refused record changes nothing there,
-    /// and the open goes on. It appends no outcome. `ran`: the log says that this delete ran in its first run (its
-    /// search has no word limit). `hook`: a test switch (`Hook`).
-    pub(super) fn delete_traces(&mut self, what: &DeleteTraces, seq: u64, hook: Hook, ran: bool) -> Result<(Deleted, u64)> {
+    /// and the open goes on. `logged`: the outcome that the log holds for this delete (`Replay::outcome`; None for a
+    /// call). With one, the delete gives that outcome and appends none: "ran" searches with no word limit, "refused"
+    /// changes nothing. With none, this decides, and appends the outcome before the commit of either answer, in an
+    /// open too (`outcome`): every decision is in the log before a commit holds it. `hook`: a test switch (`Hook`).
+    pub(super) fn delete_traces(&mut self, what: &DeleteTraces, seq: u64, hook: Hook, logged: Option<bool>) -> Result<(Deleted, u64)> {
         if self.dirty {
             self.commit()?;
         }
         (self.applied_seq, self.dirty) = (seq, true); // with nothing to delete, the next commit holds the record
-        let found = match ran {
+        let found = match logged {
+            None => self.find(what, hook),
             // The same traces as in the first run: the same documents (every record before it is applied), and no
             // refusal by the segments of this replay. The limit bounds the memory of one query (contains.rs): the
             // first run kept it, on its own segments.
-            true => {
+            Some(true) => {
                 self.view.word_limit = u32::MAX;
                 let found = self.find(what, hook);
                 self.view.word_limit = crate::contains::MAX_WORDS;
                 found
             }
-            false => self.find(what, hook),
+            Some(false) => Err(Error::InvalidQuery("the write log says that this delete was refused in its first run".into())),
         };
         let nums = match found {
             Ok(nums) => nums,
             Err(why @ Error::InvalidQuery(_)) => {
-                let last = self.outcome(seq, false)?;
+                let last = if logged.is_none() { self.outcome(seq, false)? } else { seq };
                 // Nothing changed since the commit above. The number of this commit is the one of the record, or of
                 // its outcome (`applied_seq`), and it is higher than the one of the last commit, as `repair` needs it.
                 self.commit()?;
@@ -421,7 +424,7 @@ impl Writer {
             }
             Err(e) => return Err(e),
         };
-        let last = self.outcome(seq, true)?;
+        let last = if logged.is_none() { self.outcome(seq, true)? } else { seq };
         let res = self.delete_inner(what, nums);
         if res.is_err() {
             self.forget();
@@ -431,8 +434,14 @@ impl Writer {
 
     /// Appends the outcome of the delete of record `of` to the log (`Op::DeleteOutcome`). The locks in the order of
     /// the callers, as the retention timer (`retention_tick`). An append that fails fails the store under the lock of
-    /// the log (`Front::append`). Not in a replay (an open appends nothing before it has applied its log), and not
-    /// with no log. Returns its number (`of`: no record).
+    /// the log (`Front::append`). Not with no log. Returns its number (`of`: no record).
+    ///
+    /// In an open (the review of ANU-149): the open decided a delete that has no outcome in the log (its process
+    /// stopped before the outcome), or finishes one (`finish_delete`). The outcome gets the next number, after the
+    /// last record of the log (`Wal::append_at_open`: on the disk, and to the log sink with the records that it lacks
+    /// after the replay, before anything else can append). `opened_to` keeps its number: the commit at the end of
+    /// the replay holds it (`Store::open`). Without it, a copy of the log decided again on its own segments, and a
+    /// later delete with an outcome "ran" took a span that the store had accepted after the open.
     ///
     /// The commit of the delete holds the outcome too when it comes right after the delete (no caller appended
     /// between the two: the usual case): `applied_seq` is its number. So the log file of the delete is covered
@@ -440,10 +449,18 @@ impl Writer {
     /// the outcome goes into the queue of this thread behind the records before it, as a record that changes
     /// nothing, and a later commit holds it: a commit holds a number only when it holds every record before it.
     fn outcome(&mut self, of: u64, ran: bool) -> Result<u64> {
-        if self.replaying || self.opts.durability == Durability::None {
+        if self.opts.durability == Durability::None {
             return Ok(of);
         }
         let record = Wal::encode(&OpRef::DeleteOutcome { of, ran }, false)?;
+        if self.replaying {
+            let at = self.wal.lock().unwrap().append_at_open(record)?;
+            self.opened_to = at.seq;
+            if at.seq == of + 1 {
+                self.applied_seq = at.seq; // the delete is the last record of the log: its commit holds both
+            }
+            return Ok(at.seq);
+        }
         let mut wal = self.wal.lock().unwrap();
         let tx = self.tx.lock().unwrap();
         let at = wal.append(Some(record)).inspect_err(|e| {
@@ -581,7 +598,15 @@ impl Writer {
     /// the deleted traces. Finish it. The delete was a commit of its own and every span has a summary with its
     /// trace number at every whole commit, so the spans to delete are exactly those whose number has no summary
     /// now. One bit per trace, no list in the commit record.
-    pub(super) fn finish_delete(&mut self, seq: u64) -> Result<()> {
+    ///
+    /// `log_ran`: the log has no outcome for it (a log of an older build, or one that lost the outcome with the
+    /// machine). The first run decided "ran" (the traces index has the delete): that goes into the log before the
+    /// commit that finishes it (`outcome`), so that a copy of the log gives it too (ANU-149).
+    pub(super) fn finish_delete(&mut self, seq: u64, log_ran: bool) -> Result<()> {
+        if log_ran {
+            self.wal.lock().unwrap().used_up_to(seq); // after the delete, also when the log lost its record
+            self.outcome(seq, true)?;
+        }
         let mut live = NumSet::default();
         for seg in self.treader.searcher().segment_readers() {
             let num = seg.fast_fields().u64(f::TRACE_NUM)?;

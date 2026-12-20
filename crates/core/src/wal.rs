@@ -586,9 +586,10 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool, str
 pub(crate) struct Replay {
     /// How many records the open applies.
     records: u64,
-    /// The outcome records among them (`Op::DeleteOutcome`): the number of a delete -> it ran. One entry for each
-    /// delete of traces in the tail, read in the first read: a delete comes before its outcome in the log.
-    outcomes: std::collections::HashMap<u64, bool>,
+    /// The outcome records among them (`Op::DeleteOutcome`): the number of a delete -> (the number of its outcome
+    /// record, it ran). One entry for each outcome in the tail, read in the first read: a delete comes before its
+    /// outcome in the log. (Small: a delete commits before its caller has the answer, so a tail has few.)
+    outcomes: std::collections::HashMap<u64, (u64, bool)>,
     /// What `read_files` reads again: the files of `Wal::open` but its new file (empty), and its arguments.
     dir: PathBuf,
     files: Vec<PathBuf>,
@@ -614,7 +615,13 @@ impl Replay {
     /// `Some(false)` its query was refused. None: no outcome record (a log of an older build, or a stop before the
     /// writer had decided).
     pub fn outcome(&self, seq: u64) -> Option<bool> {
-        self.outcomes.get(&seq).copied()
+        self.outcomes.get(&seq).map(|&(_, ran)| ran)
+    }
+    /// Does the log hold the outcome of the delete whose commit has number `seq` (`Store::open`, a delete that
+    /// stopped between its two commits): the outcome of record `seq`, or the outcome record `seq` itself (the commit
+    /// of a delete holds its outcome when that is the next record).
+    pub fn logged(&self, seq: u64) -> bool {
+        self.outcomes.contains_key(&seq) || self.outcomes.values().any(|&(at, _)| at == seq)
     }
     /// The records in order. The thread that reads them waits for the open to take each one (a channel of no room).
     pub fn read(&self) -> Result<Records> {
@@ -917,7 +924,7 @@ impl Wal {
             read_files(&dir, &files, committed_seq, refs, strict, |r| {
                 records += 1;
                 if let Op::DeleteOutcome { of, ran } = r.op {
-                    outcomes.entry(of).or_insert(ran); // the first: the writer appends one for each delete
+                    outcomes.entry(of).or_insert((r.seq, ran)); // the first: one is appended for each decision
                 }
                 Ok(true)
             })
@@ -1040,6 +1047,23 @@ impl Wal {
         }
         self.next_seq += 1;
         Ok(place)
+    }
+
+    /// An append of `Store::open` itself, before the writer thread and before any caller: the outcome of a delete
+    /// that the replay decides, or finishes (ANU-149). Not to the queue of the log sink: after its replay the open
+    /// gives the sink every record that it lacks from the files (`give_to_sink`), in order, this one too, and only
+    /// then can anything else append. On the disk when it returns, with `Durability::Disk`: before a commit holds
+    /// the effect of its delete.
+    pub fn append_at_open(&mut self, record: Record) -> Result<Appended> {
+        let sink = self.sink.take();
+        let at = self.append(Some(record));
+        self.sink = sink;
+        let at = at?;
+        if self.sync {
+            self.file.sync_data()?;
+            self.flusher.mark(at.seq);
+        }
+        Ok(at)
     }
 
     /// The number of the next record.
