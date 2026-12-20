@@ -3901,13 +3901,16 @@ struct CopySink {
     linger: Duration,
     /// The end of the last call (with a linger).
     last: std::sync::Mutex<Option<Instant>>,
+    /// A backup of the store of the case right after its open (`wal_seq` 0), for a restore from it and this copy
+    /// alone at each crash check (ANU-149). Only in the cases of `model_refused_deletes`.
+    first: std::sync::Mutex<Option<TempDir>>,
 }
 
 impl CopySink {
     fn new(tag: &str, linger: Duration) -> std::sync::Arc<CopySink> {
         let dir = TempDir::new(tag);
         std::fs::create_dir_all(&dir.0).unwrap();
-        std::sync::Arc::new(CopySink { dir, next: std::sync::Mutex::new(0), wrong: std::sync::Mutex::new(None), linger, last: std::sync::Mutex::new(None) })
+        std::sync::Arc::new(CopySink { dir, next: std::sync::Mutex::new(0), wrong: std::sync::Mutex::new(None), linger, last: std::sync::Mutex::new(None), first: std::sync::Mutex::new(None) })
     }
 
     fn check(&self, ctx: &str) {
@@ -4023,6 +4026,8 @@ fn sink_records_of(dir: &Path) -> Vec<(u64, Vec<u8>)> {
 /// to the sinks, records of a crash copy's log compared byte for byte with the sink's, restores after a normal open
 /// with a sink that lacked the records of the local log, `keep` calls of sinks with a rate limit (`ready_at`, H7).
 static SINK_COUNTS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+/// ANU-149: restores from the first backup of a case and the copy of its log sink alone (`CopySink::first`).
+static FIRST_RESTORES: AtomicUsize = AtomicUsize::new(0);
 
 fn opts_for(seed: u64) -> Options {
     let threads = if seed % 4 == 1 { 4 } else { 1 };
@@ -4243,6 +4248,19 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
             verify(&format!("{ctx} restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write)"), &r, all, &tids, &[]);
             r.close().unwrap();
             SINK_COUNTS[3].fetch_add(1, Ordering::Relaxed);
+        }
+        // ANU-149: a restore from the backup made right after the open of the case and the copy of the log alone. Its
+        // replay runs the whole log on segments of its own, and with no test switch: a delete that the writer refused
+        // at its turn (`testing::refuse_deletes`) would pass there and delete. It must give every accepted write and
+        // the outcome of every delete: the log holds the outcome.
+        if let Some(first) = sink.first.lock().unwrap().as_ref() {
+            let r = TempDir::new("first-restore");
+            copy_dir(&first.0, &r.0);
+            sink.put_log(&r.0);
+            let c = Store::open(&r.0, Options { strict_log: true, ..manual.clone() }).unwrap_or_else(|e| panic!("{ctx}: a restore from the first backup and the copy of the log sink does not open: {e}"));
+            verify(&format!("{ctx} restore from the first backup and the copy of the log sink alone (every accepted write, the outcome of every delete)"), &c, all, &tids, &[]);
+            c.close().unwrap();
+            FIRST_RESTORES.fetch_add(1, Ordering::Relaxed);
         }
     }
     let torn = TempDir::new("torn");
@@ -4564,6 +4582,14 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     let sink = (opts.durability != Durability::None).then(|| CopySink::new(&format!("{seed}-sink"), linger));
     let sinked = |o: Options| Options { log_sink: sink.clone().map(|s| s as std::sync::Arc<dyn LogSink>), ..o };
     let mut st = Store::open(&dir.0, sinked(opts.clone())).unwrap();
+    // The cases of deletes refused at their turn: a backup of the new store, for a restore from it and the copy of the
+    // log alone at each crash check (ANU-149).
+    if let (Some(sink), true) = (&sink, cfg.refuse_pct > 0) {
+        let first = TempDir::new(&format!("{seed}-first"));
+        assert_eq!(st.backup(&first.0).unwrap().wal_seq, 0, "the first backup of a new store");
+        std::fs::create_dir_all(testing::live(&first.0).join("wal")).unwrap(); // a backup has no log folder
+        *sink.first.lock().unwrap() = Some(first);
+    }
     // A reopen comes with other doc store settings: they hold for new files only, and no answer may change.
     let reopen = Options {
         compression: if seed % 5 == 0 { Compression::Zstd(9) } else { Compression::Lz4 },
@@ -5758,6 +5784,10 @@ fn model_refused_deletes() {
             few = too_few();
         }
         assert!(few.is_none(), "too few deletes were refused at their turn: {few:?}");
+        // The cases with a log: 3 seeds in 4 (`opts_for`), at least 1 crash check each.
+        let restores = FIRST_RESTORES.load(Ordering::Relaxed);
+        eprintln!("model_refused_deletes: restores from the first backup and the copy of the log sink: {restores}");
+        assert!(restores >= 8, "too few restores from the first backup and the copy of the log: {restores}");
     }
 }
 

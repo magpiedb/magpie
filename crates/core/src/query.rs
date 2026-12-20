@@ -1557,7 +1557,7 @@ impl Store {
                     // One word next to a phrase or a nested condition: its lists in one pass; the keys and the range
                     // stay with the level.
                     true => (Box::new(words_of(vec![words[0].1.clone()], vec![], (None, None))) as Box<dyn Query>, crate::fast::Part::new(&words, inside, ask.clone()).map(Arc::new)),
-                    false => text_part(fs, &self.scan, &ask, range, fields, &words, inside, scan)?,
+                    false => text_part(fs, &self.scan, &ask, range, fields, &words, inside, scan, self.word_limit)?,
                 };
                 // `text` (two fields): one word or a phrase can take the direct path; a `contains` or `prefix` cannot.
                 if fields.len() == 2 {
@@ -1687,6 +1687,7 @@ pub(crate) fn tokenize(text: &str) -> Vec<(usize, String)> {
 
 /// The query of one part of a text condition on `fields` (today's query of each field, behind a `Scan` for the input
 /// and the output), and the part for the fast search. `every`: the test switch of the scan. `words`: not empty.
+/// `limit`: the word limit of a `contains` or `prefix` of several pieces (`contains::query`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn text_part(
     fs: &Fields,
@@ -1697,11 +1698,12 @@ pub(crate) fn text_part(
     words: &[(usize, String)],
     inside: Option<bool>,
     every: bool,
+    limit: u32,
 ) -> Result<(Box<dyn Query>, Option<Arc<crate::fast::Part>>)> {
     // Today's query of this part on one field.
     let today = |fld: Field| -> Result<Box<dyn Query>> {
         Ok(match (words, inside) {
-            (_, Some(inside)) => crate::contains::query(fld, words, inside)?,
+            (_, Some(inside)) => crate::contains::query(fld, words, inside, limit)?,
             ([(_, w)], None) => term(fld, w),
             ([(first, _), ..], None) => Box::new(PhraseQuery::new_with_offset(words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect())),
             ([], None) => Box::new(EmptyQuery), // not reached: a part with no word is left out before
@@ -1725,7 +1727,7 @@ pub(crate) fn text_part(
                 // A `contains` or `prefix` of several pieces: its requirements, for the word limit and the kept words
                 // (gate 5, expand.rs).
                 let pattern = match (today.downcast_ref::<tantivy::query::RegexPhraseQuery>(), inside) {
-                    (Some(q), Some(inside)) => Some(Arc::new(crate::expand::Pattern::new(words, inside, q).map_err(Error::Index)?)),
+                    (Some(q), Some(inside)) => Some(Arc::new(crate::expand::Pattern::new(words, inside, q, limit).map_err(Error::Index)?)),
                     _ => None,
                 };
                 let cells = pattern.is_some().then(|| cells.clone());

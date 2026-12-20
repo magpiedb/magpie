@@ -221,10 +221,14 @@ impl Store {
             tx.send(Msg::Delete { seq, what: what.clone(), ack }).map_err(|_| refuse("the store's writer has stopped".into()))?;
             seq
         };
-        let report = answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))??;
-        // After its commit, and after the log sink (`Options::log_sink`) has its record.
-        f.kept(seq)?;
-        Ok(report)
+        let (report, last) = answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?;
+        // After its commit, and after the log sink (`Options::log_sink`) has its record and the record of its outcome
+        // (`last`, ANU-149): also for a refusal, so that a copy of the log never runs what the caller was told is
+        // refused. A failure of the writer is the answer at once.
+        if matches!(report, Ok(_) | Err(Error::InvalidQuery(_))) {
+            f.kept(last.max(seq))?;
+        }
+        report
     }
 
     /// Deletes all data of one user: `delete_traces` with `DeleteTraces::UserId`.
@@ -379,28 +383,80 @@ impl Writer {
     /// Part 2 changes both indexes and commits (`delete_inner`). `Err`: a failure of the writer, of either part
     /// (D68); the next open applies the record again.
     ///
+    /// The outcome (ANU-149, D699): once part 1 has decided, and before the commit of either answer, the writer
+    /// appends a record that says it (`Op::DeleteOutcome`): every kind of delete, as the rule of D322 holds for every
+    /// kind. A log sink gets it as every record, and the caller is answered only when the sink has it
+    /// (`Store::delete_traces`). So a restore from a copy of the log gives the outcome of the first run, on other
+    /// segments: a replay skips a delete that the log says was refused, and runs one that ran with no word limit.
+    /// Returns the number of the outcome record too: the last record that the caller waits for (`seq` with no log).
+    ///
     /// `Store::open` calls this too, for a record that it applies again: a refused record changes nothing there,
-    /// and the open goes on. `hook`: a test switch (`Hook`).
-    pub(super) fn delete_traces(&mut self, what: &DeleteTraces, seq: u64, hook: Hook) -> Result<Deleted> {
+    /// and the open goes on. It appends no outcome. `ran`: the log says that this delete ran in its first run (its
+    /// search has no word limit). `hook`: a test switch (`Hook`).
+    pub(super) fn delete_traces(&mut self, what: &DeleteTraces, seq: u64, hook: Hook, ran: bool) -> Result<(Deleted, u64)> {
         if self.dirty {
             self.commit()?;
         }
         (self.applied_seq, self.dirty) = (seq, true); // with nothing to delete, the next commit holds the record
-        let nums = match self.find(what, hook) {
+        let found = match ran {
+            // The same traces as in the first run: the same documents (every record before it is applied), and no
+            // refusal by the segments of this replay. The limit bounds the memory of one query (contains.rs): the
+            // first run kept it, on its own segments.
+            true => {
+                self.view.word_limit = u32::MAX;
+                let found = self.find(what, hook);
+                self.view.word_limit = crate::contains::MAX_WORDS;
+                found
+            }
+            false => self.find(what, hook),
+        };
+        let nums = match found {
             Ok(nums) => nums,
             Err(why @ Error::InvalidQuery(_)) => {
-                // Nothing changed since the commit above. The number of this commit is the one of the record
-                // (`applied_seq`), and it is higher than the one of the last commit, as `repair` needs it.
+                let last = self.outcome(seq, false)?;
+                // Nothing changed since the commit above. The number of this commit is the one of the record, or of
+                // its outcome (`applied_seq`), and it is higher than the one of the last commit, as `repair` needs it.
                 self.commit()?;
-                return Ok(Deleted::Refused(why));
+                return Ok((Deleted::Refused(why), last));
             }
             Err(e) => return Err(e),
         };
+        let last = self.outcome(seq, true)?;
         let res = self.delete_inner(what, nums);
         if res.is_err() {
             self.forget();
         }
-        res.map(Deleted::Done)
+        res.map(|report| (Deleted::Done(report), last))
+    }
+
+    /// Appends the outcome of the delete of record `of` to the log (`Op::DeleteOutcome`). The locks in the order of
+    /// the callers, as the retention timer (`retention_tick`). An append that fails fails the store under the lock of
+    /// the log (`Front::append`). Not in a replay (an open appends nothing before it has applied its log), and not
+    /// with no log. Returns its number (`of`: no record).
+    ///
+    /// The commit of the delete holds the outcome too when it comes right after the delete (no caller appended
+    /// between the two: the usual case): `applied_seq` is its number. So the log file of the delete is covered
+    /// when the call returns, and goes, with the deleted text in it (the promise of `Store::delete_traces`). Else
+    /// the outcome goes into the queue of this thread behind the records before it, as a record that changes
+    /// nothing, and a later commit holds it: a commit holds a number only when it holds every record before it.
+    fn outcome(&mut self, of: u64, ran: bool) -> Result<u64> {
+        if self.replaying || self.opts.durability == Durability::None {
+            return Ok(of);
+        }
+        let record = Wal::encode(&OpRef::DeleteOutcome { of, ran }, false)?;
+        let mut wal = self.wal.lock().unwrap();
+        let tx = self.tx.lock().unwrap();
+        let at = wal.append(Some(record)).inspect_err(|e| {
+            self.shared.failed.lock().unwrap().get_or_insert_with(|| e.to_string());
+        })?;
+        if at.seq == of + 1 {
+            self.applied_seq = at.seq;
+        } else if let Some(tx) = tx.as_ref() {
+            let _ = tx.send(Msg::Op { at, bytes: 0, op: Prepared::Nothing });
+        }
+        // (No queue: the store is closing. The record stays in the log, and the next open applies it: it changes
+        // nothing.)
+        Ok(at.seq)
     }
 
     /// Part 1 of a delete: the numbers of its traces, at the last commit. It reads only.

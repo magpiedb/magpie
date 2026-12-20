@@ -2341,6 +2341,9 @@ enum Prepared {
     /// The key and the document of each score, and the bytes that the scores count until their commit (`score_bytes`).
     Scores(Vec<(Term, TantivyDocument)>, usize),
     DeleteTrace(String),
+    /// A record that changes nothing: the outcome of a delete (`Op::DeleteOutcome`, ANU-149), or a delete that was
+    /// refused in its first run. Only its number counts: the next commit holds it.
+    Nothing,
 }
 
 /// A write between its two halves (`Store::prepare`, `Store::put`).
@@ -2362,8 +2365,9 @@ enum Msg {
     ReadBack(mpsc::SyncSender<Result<Vec<Span>>>),
     /// `Store::drop_before`, or the retention timer (no answer). `cutoff` is a whole hour.
     Drop { seq: u64, cutoff: i64, ack: Option<mpsc::SyncSender<Result<DropReport>>> },
-    /// `Store::delete_traces`: commit everything before this message, then the delete, then answer.
-    Delete { seq: u64, what: DeleteTraces, ack: mpsc::SyncSender<Result<DeleteReport>> },
+    /// `Store::delete_traces`: commit everything before this message, then the delete, then answer, with the number
+    /// of the last record of the delete (its outcome, ANU-149).
+    Delete { seq: u64, what: DeleteTraces, ack: mpsc::SyncSender<(Result<DeleteReport>, u64)> },
     /// One round of `Store::purge_deleted` (`Writer::purge_round`).
     Purge { first: bool, clean: HashSet<SegmentId>, ack: mpsc::SyncSender<Result<Vec<delete::Rewrite>>> },
     /// The end of `Store::purge_deleted` (`Writer::purge_end`).
@@ -2991,6 +2995,7 @@ impl Writer {
                 // Until the commit: the index holds them, and their commit still needs room (`Shared::indexed`).
                 self.uncommitted_bytes += bytes;
             }
+            Prepared::Nothing => {}
             Prepared::DeleteTrace(trace_id) => {
                 // spans in one index; summary and scores in the other
                 let query = || -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)) };
@@ -4261,7 +4266,7 @@ impl Writer {
                 }
                 Some(Msg::Delete { seq, what, ack }) => {
                     let res = match failed(&shared) {
-                        Some(e) => Err(e),
+                        Some(e) => (Err(e), seq),
                         None => {
                             // `testing::refuse_deletes`, `testing::fail_deletes`: one of the count, if one is set.
                             let take = |count: &std::sync::atomic::AtomicU64| {
@@ -4273,12 +4278,12 @@ impl Writer {
                                 (false, true) => delete::Hook::FailRead,
                                 (false, false) => delete::Hook::None,
                             };
-                            match self.delete_traces(&what, seq, hook) {
-                                Ok(delete::Deleted::Done(report)) => Ok(report),
+                            match self.delete_traces(&what, seq, hook, false) {
+                                Ok((delete::Deleted::Done(report), last)) => (Ok(report), last),
                                 // The query of the delete was refused (D322): the answer of this call, and no
                                 // failure of the store. A commit already holds the number of its record.
-                                Ok(delete::Deleted::Refused(why)) => Err(why),
-                                Err(e) => Err(e).inspect_err(|e| fail(&shared, e)),
+                                Ok((delete::Deleted::Refused(why), last)) => (Err(why), last),
+                                Err(e) => (Err(e).inspect_err(|e| fail(&shared, e)), seq),
                             }
                         }
                     };
@@ -5197,6 +5202,9 @@ pub struct Store {
     pub(crate) term_files: Option<Arc<crate::termfile::TermFiles>>,
     /// The same of the span index, for a list of spans with words (word.rs `few`).
     pub(crate) span_files: Option<Arc<crate::termfile::TermFiles>>,
+    /// The word limit of a `contains` or `prefix` of several pieces (`contains::MAX_WORDS`). `u32::MAX` only in the
+    /// writer's view, for the time of the search of a delete that the log says ran in its first run (ANU-149).
+    pub(crate) word_limit: u32,
 }
 
 /// The scan search of one store (scan.rs, scan_stream.rs): if its test switch is on (`testing::SCAN_SEARCH`), its
@@ -5906,6 +5914,7 @@ impl Store {
                     packed: packed.clone(),
                     term_files: None, // the writer asks for no list
                     span_files: None,
+                    word_limit: crate::contains::MAX_WORDS,
                 },
                 opts: opts.clone(),
                 back,
@@ -5984,10 +5993,18 @@ impl Store {
                         w.drop_old(cutoff, seq)?;
                         continue;
                     }
+                    // Its delete read it already (below): it changes nothing.
+                    Op::DeleteOutcome { .. } => Prepared::Nothing,
+                    // The log says that its query was refused in its first run (ANU-149): it changes nothing here,
+                    // also where the segments of this replay would let it pass (a restore from a copy of the log).
+                    Op::Delete(_) if replay.outcome(seq) == Some(false) => Prepared::Nothing,
                     Op::Delete(what) => {
                         // Done, or refused (D322): a refused record changed nothing and a commit holds its
-                        // number. Never an error of this open: the replay goes on with the next record.
-                        let (delete::Deleted::Done(_) | delete::Deleted::Refused(_)) = w.delete_traces(&what, seq, delete::Hook::None)?;
+                        // number. Never an error of this open: the replay goes on with the next record. A delete
+                        // that ran in its first run runs with no word limit: on other segments it must find the
+                        // same traces, and it cannot be refused (ANU-149).
+                        let ran = replay.outcome(seq) == Some(true);
+                        let (delete::Deleted::Done(_) | delete::Deleted::Refused(_), _) = w.delete_traces(&what, seq, delete::Hook::None, ran)?;
                         continue;
                     }
                 };
@@ -6074,6 +6091,7 @@ impl Store {
             follow: None,
             term_files: Some(term_files),
             span_files: Some(span_files),
+            word_limit: crate::contains::MAX_WORDS,
             _watches: vec![],
             snap,
             executor,
@@ -6160,6 +6178,7 @@ impl Store {
             tindex: follow.indexes[1].clone(),
             term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1], false)),
             span_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[0], true)),
+            word_limit: crate::contains::MAX_WORDS,
             fields: Fields::new(&follow.indexes[0].schema())?,
             front: None,
             commits: None,

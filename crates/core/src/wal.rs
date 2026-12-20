@@ -34,6 +34,11 @@ pub(crate) enum Op {
     DropBefore(i64),
     /// `Store::delete_traces`: every trace that this matches when the record's turn comes goes whole.
     Delete(DeleteTraces),
+    /// The outcome of the delete of traces of record `of` (ANU-149, D699): it ran (`ran`), or its query was refused at
+    /// its turn. The writer appends it when it has decided, before the commit of the delete: a log sink gets it as
+    /// every record, so a restore from a copy of the log gives the outcome of the first run, on other segments. It
+    /// changes nothing when it is applied: the replay of record `of` reads it (`Replay::outcome`).
+    DeleteOutcome { of: u64, ran: bool },
 }
 
 /// Borrowed form of `Op`, to write a record without cloning the spans. Must serialize exactly like `Op`.
@@ -44,6 +49,7 @@ pub(crate) enum OpRef<'a> {
     DeleteTrace(&'a str),
     DropBefore(i64),
     Delete(&'a DeleteTraces),
+    DeleteOutcome { of: u64, ran: bool },
 }
 
 /// One disk flush for all callers that arrive together.
@@ -580,6 +586,9 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool, str
 pub(crate) struct Replay {
     /// How many records the open applies.
     records: u64,
+    /// The outcome records among them (`Op::DeleteOutcome`): the number of a delete -> it ran. One entry for each
+    /// delete of traces in the tail, read in the first read: a delete comes before its outcome in the log.
+    outcomes: std::collections::HashMap<u64, bool>,
     /// What `read_files` reads again: the files of `Wal::open` but its new file (empty), and its arguments.
     dir: PathBuf,
     files: Vec<PathBuf>,
@@ -601,9 +610,15 @@ impl Replay {
     pub fn last_seq(&self) -> u64 {
         self.committed_seq + self.records
     }
+    /// The outcome of the delete of record `seq` in the first run, when the log has it (ANU-149): `Some(true)` it ran,
+    /// `Some(false)` its query was refused. None: no outcome record (a log of an older build, or a stop before the
+    /// writer had decided).
+    pub fn outcome(&self, seq: u64) -> Option<bool> {
+        self.outcomes.get(&seq).copied()
+    }
     /// The records in order. The thread that reads them waits for the open to take each one (a channel of no room).
-    pub fn read(self) -> Result<Records> {
-        let Replay { records, dir, files, committed_seq, refs, strict } = self;
+    pub fn read(&self) -> Result<Records> {
+        let (records, dir, files, committed_seq, refs, strict) = (self.records, self.dir.clone(), self.files.clone(), self.committed_seq, self.refs, self.strict);
         let (tx, rx) = std::sync::mpsc::sync_channel(0);
         let reader = move || {
             let mut sent = 0;
@@ -817,6 +832,8 @@ pub(crate) fn rewrite_tail(store_dir: &Path, committed_seq: u64, strict: bool, t
             Op::Scores(scores) => OpRef::Scores(scores),
             Op::DeleteTrace(id) => OpRef::DeleteTrace(id),
             Op::DropBefore(t) => OpRef::DropBefore(*t),
+            // Its delete is not carried (below): the outcome stays, and it changes nothing (`Op::DeleteOutcome`).
+            Op::DeleteOutcome { of, ran } => OpRef::DeleteOutcome { of: *of, ran: *ran },
             Op::Delete(_) => {
                 not_run += 1;
                 OpRef::Delete(&nothing)
@@ -895,10 +912,13 @@ impl Wal {
         files.sort();
         // The records are read on a thread with a stack of a known size (`REPLAY_STACK`), and each is decoded: one that
         // cannot be read stops the open here, before anything changes. None is kept (`Replay`).
-        let mut records = 0;
+        let (mut records, mut outcomes) = (0, std::collections::HashMap::new());
         let (last_seq, oldest) = on_stack(REPLAY_STACK, || {
-            read_files(&dir, &files, committed_seq, refs, strict, |_| {
+            read_files(&dir, &files, committed_seq, refs, strict, |r| {
                 records += 1;
+                if let Op::DeleteOutcome { of, ran } = r.op {
+                    outcomes.entry(of).or_insert(ran); // the first: the writer appends one for each delete
+                }
                 Ok(true)
             })
         })??;
@@ -918,7 +938,7 @@ impl Wal {
         let file = Arc::new(new_file(&current)?);
         let flusher = Arc::new(Flusher::default());
         flusher.mark(last_seq); // everything read back from the files is on disk
-        let replay = Replay { records, dir: dir.clone(), files: files.iter().filter(|p| **p != current).cloned().collect(), committed_seq, refs, strict };
+        let replay = Replay { records, outcomes, dir: dir.clone(), files: files.iter().filter(|p| **p != current).cloned().collect(), committed_seq, refs, strict };
         let mut sealed = Vec::new();
         for p in files.into_iter().filter(|p| *p != current) {
             if records == 0 && sink.is_none() {

@@ -346,8 +346,9 @@ fn the_tail_is_applied_as_an_open_applies_it() -> Result<()> {
             _ => crashed_with("tail-ids", DeleteTraces::TraceIds(vec!["no-such-trace".into()]))?,
         };
         let (report, want) = same_as_open(&crash, case)?;
-        // The delete, two records of spans, the scores, the delete of a trace. Not the cut record.
-        assert!(report.tail_records == 5 && report.deletes_by_filter == filters && report.tail_bytes > 0 && report.apart.is_none(), "{case}: {report:?}");
+        // The delete and its outcome (ANU-149), two records of spans, the scores, the delete of a trace. Not the cut
+        // record.
+        assert!(report.tail_records == 6 && report.deletes_by_filter == filters && report.tail_bytes > 0 && report.apart.is_none(), "{case}: {report:?}");
         // The writes of the tail are in the answers, and the cut record is not.
         assert!(want.contains("t0020") && want.contains("t0021") && !want.contains("t0022") && !want.contains("t0004"), "{case}: the tail of the test is not what it says");
         assert!(want.contains("0.99"));

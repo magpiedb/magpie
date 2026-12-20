@@ -32,7 +32,7 @@ use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, InvertedIndexReader};
 use tantivy_fst::Regex;
 
-use crate::contains::{MAX_WORDS, TANTIVY_LIMIT};
+use crate::contains::TANTIVY_LIMIT;
 use crate::fast::{Ask, Lease, ReaderState};
 
 /// The counts of `testing::walks` (one set for each store).
@@ -208,11 +208,13 @@ pub(crate) struct Pattern {
     pub(crate) groups: usize,
     /// Positions from the first requirement to the last.
     pub(crate) len: u32,
+    /// The word limit of the query (`contains::query`): `MAX_WORDS`, or none for the replay of a delete that ran.
+    pub(crate) limit: u32,
 }
 
 impl Pattern {
-    /// `words` and `inside` as `contains::query`, which made `q` from them.
-    pub(crate) fn new(words: &[(usize, String)], inside: bool, q: &RegexPhraseQuery) -> tantivy::Result<Pattern> {
+    /// `words`, `inside` and `limit` as `contains::query`, which made `q` from them.
+    pub(crate) fn new(words: &[(usize, String)], inside: bool, q: &RegexPhraseQuery, limit: u32) -> tantivy::Result<Pattern> {
         let first = words.iter().map(|w| w.0).min().unwrap_or(0);
         let last = words.iter().map(|w| w.0).max().unwrap_or(0);
         let mut reqs: Vec<(u32, String)> = words.iter().map(|(p, w)| ((p - first) as u32, crate::contains::pattern(w, inside && *p == first, *p == last))).collect();
@@ -233,7 +235,7 @@ impl Pattern {
             })
             .collect();
         let len = reqs.iter().map(|r| r.0).max().unwrap_or(0) + 1;
-        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), len })
+        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), len, limit })
     }
 }
 
@@ -289,7 +291,7 @@ pub(crate) enum Walk {
 /// one text field of one segment (D320): its own word list `own` and its words field `w` together. For each
 /// requirement, in order: the DIFFERENT words of the two lists that its pattern takes (a word in both is one word);
 /// none: `Empty`; else added to the sum, never taken out because an earlier requirement had them too (a pattern that
-/// comes again is not walked again: its count is the same, D323); a sum over `MAX_WORDS`: Tantivy's error, which
+/// comes again is not walked again: its count is the same, D323); a sum over the limit of the pattern (`MAX_WORDS`): Tantivy's error, which
 /// `contains::limit_error` gives the public message. The count of one requirement stops at the first word over the
 /// limit (the error's number is a lower bound; the public message has none).
 ///
@@ -320,7 +322,7 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                 n
             }
             None => {
-                let room = u64::from(MAX_WORDS) - sum;
+                let room = u64::from(p.limit) - sum;
                 walks.add(OWN, 1);
                 // An owner field with no recipe has no W: nothing is walked there.
                 walks.add(W, u64::from(w.terms().num_terms() > 0));
@@ -393,7 +395,7 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
             return Ok(Walk::Empty);
         }
         sum += n;
-        if sum > u64::from(MAX_WORDS) {
+        if sum > u64::from(p.limit) {
             return Err(tantivy::TantivyError::InvalidArgument(format!("{TANTIVY_LIMIT} {sum}")));
         }
     }

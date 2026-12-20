@@ -200,8 +200,10 @@ fn a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit() -> Result<
         let got = st.delete_traces(&too_wide());
         assert_eq!(got.map_err(|e| e.to_string()), Err(limit()), "{ctx}");
         let (copy, seq) = stopped_now(&d, "at-its-turn-copy");
-        // Two records since the first commit: the span, then the delete. The commit holds the number of the delete.
-        assert_eq!(seq, first + 2, "{ctx}: the delete did not reach the writer, or its record is not committed past");
+        // Three records since the first commit: the span, the delete and its outcome (ANU-149; with no log, no
+        // outcome). The commit holds the number of the outcome: it came right after the delete.
+        let records = if durability == Durability::None { 2 } else { 3 };
+        assert_eq!(seq, first + records, "{ctx}: the delete did not reach the writer, or its record is not committed past");
         assert_eq!((st.span_count(), ids(&st)?), (2, vec!["keep".to_string(), "t".to_string()]), "{ctx}: the refused delete changed something");
         st.write(vec![sp("t2", "s", 2_000, "u", "hello", "bye")])?;
         st.commit()?;
@@ -685,11 +687,11 @@ fn a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delet
     Ok(())
 }
 
-/// A stop after the writer refused the delete and BEFORE the commit past its record: no caller has an answer yet, so
-/// nothing is promised yet. The writer thread is held at that commit, and a copy of the folder at that moment holds
-/// the record in its tail. An open of the copy applies the record as a first run: nothing refuses it there, and the
-/// trace goes whole. The first run goes on: its caller gets the error, and its store keeps the trace. The two
-/// stores differ and both are right: the answer is durable before the caller has it, and not before.
+/// A stop after the writer refused the delete and BEFORE the commit past its record: no caller has an answer yet. The
+/// writer thread is held at that commit, and a copy of the folder at that moment holds the record and its outcome
+/// in its tail (ANU-149: the outcome comes before that commit). An open of the copy reads the outcome and does not
+/// run the delete, also where nothing refuses it: the copy keeps the trace, as the first run does. (Before ANU-149
+/// the copy ran the delete as a first run, and the two stores differed.)
 #[test]
 fn a_stop_before_the_commit_past_a_refused_delete() -> Result<()> {
     let _one = one();
@@ -716,10 +718,10 @@ fn a_stop_before_the_commit_past_a_refused_delete() -> Result<()> {
     st.close()?;
     let _ = std::fs::remove_file(copy.join(".magpie-writer.lock"));
     let records = log_records(&copy);
-    assert!(records.len() == 1 && records[0] > commit_seqs(&copy).0, "the copy must hold the record of the delete in its tail: {records:?}, commit {:?}", commit_seqs(&copy));
+    assert!(records.len() == 2 && records[0] > commit_seqs(&copy).0, "the copy must hold the record of the delete and its outcome in its tail: {records:?}, commit {:?}", commit_seqs(&copy));
     for open in 0..2 {
         let c = Store::open(&copy, opts.clone())?;
-        assert_eq!((ids(&c)?, c.get_trace("a")?.len(), c.get_scores("a")?.len()), (vec!["b".to_string()], 0, 0), "the copy, open {open}");
+        assert_eq!((ids(&c)?, c.get_trace("a")?.len(), c.get_scores("a")?.len()), (vec!["a".to_string(), "b".to_string()], 1, 1), "the copy, open {open}");
         c.close()?;
     }
     std::fs::remove_dir_all(&copy)?;
@@ -746,9 +748,10 @@ fn stopped_inside_the_commit_past_child() -> Result<()> {
 }
 
 /// A stop between the two commits of the commit past a refused delete: the traces index holds the number of the
-/// record, the span index does not, and no caller has an answer. The open takes the half commit back (`repair`)
-/// and applies the record as a first run: with a log the delete runs (nothing refuses it here) and the trace goes
-/// WHOLE, spans, summary and score; with no log there is no record, and the store is as it was before the call.
+/// outcome of the record (ANU-149), the span index does not, and no caller has an answer. The open takes the half
+/// commit back (`repair`) and applies the record: with a log the outcome says "refused", and the delete does not run
+/// (nothing refuses it here; before ANU-149 it ran, and the trace went); with no log there is no record. Either way
+/// the store is as it was before the call.
 #[test]
 fn a_stop_inside_the_commit_past_a_refused_delete() -> Result<()> {
     let _one = one();
@@ -770,12 +773,14 @@ fn a_stop_inside_the_commit_past_a_refused_delete() -> Result<()> {
             .output()?;
         assert!(!out.status.success(), "{durability}: the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
         let (spans, traces) = commit_seqs(&d);
-        assert_eq!(traces, spans + 1, "{durability}: the child must stop between the two commits; its output: {}", String::from_utf8_lossy(&out.stderr));
+        // The record of the delete, and with a log its outcome.
+        let held = if durability == "none" { 1 } else { 2 };
+        assert_eq!(traces, spans + held, "{durability}: the child must stop between the two commits; its output: {}", String::from_utf8_lossy(&out.stderr));
         for open in 0..2 {
             let st = Store::open(&d, opts.clone()).unwrap_or_else(|e| panic!("{durability}: open {open} failed: {e}"));
-            let want = if durability == "none" { (vec!["a".to_string(), "b".to_string()], 1, 1, 2) } else { (vec!["b".to_string()], 0, 0, 1) };
+            let want = (vec!["a".to_string(), "b".to_string()], 1, 1, 2);
             assert_eq!((ids(&st)?, st.get_trace("a")?.len(), st.get_scores("a")?.len(), st.span_count()), want, "{durability}: open {open}");
-            assert_eq!(st.find_sessions(&SessionQuery { limit: 10, ..Default::default() })?.sessions.len(), usize::from(durability == "none"), "{durability}: open {open}");
+            assert_eq!(st.find_sessions(&SessionQuery { limit: 10, ..Default::default() })?.sessions.len(), 1, "{durability}: open {open}");
             st.close()?;
         }
         std::fs::remove_dir_all(&d)?;

@@ -438,9 +438,9 @@ pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
         _ => return Err(crate::Error::InvalidQuery("limit_cost: a `contains` or a `prefix`".into())),
     };
     let words = crate::query::tokenize(t);
-    let q = crate::contains::query(store.fields.input, &words, inside)?;
+    let q = crate::contains::query(store.fields.input, &words, inside, crate::contains::MAX_WORDS)?;
     let Some(q) = q.downcast_ref::<RegexPhraseQuery>() else { return Ok([0; 5]) };
-    let p = crate::expand::Pattern::new(&words, inside, q)?;
+    let p = crate::expand::Pattern::new(&words, inside, q, crate::contains::MAX_WORDS)?;
     let mut out = [0u64; 5];
     for seg in store.searcher().segment_readers() {
         for which in 0..2 {
