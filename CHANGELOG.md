@@ -18,6 +18,7 @@ Every store:
 - When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
 - **Writes stay in their memory limit.** The error text of a span now counts for the commit, as its input does. Before, a store with no commit timer could hold any amount of error text: [F178](docs/FINDINGS.md).
 - **The open after a crash stays in the limit too.** It applies the write log one record at a time and commits as it goes. Before, it held the whole log at once.
+- **Deletes of traces count for the commit.** Before, a store with no commit timer held about 3.5 KB for each `delete_trace` until a commit came from something else.
 
 ## 0.2.1 (2026-12-14)
 

@@ -11181,13 +11181,29 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - Without it, the footprint after the fix still grows a little (2.7 MiB). The likely cause is the freed large blocks that the allocator keeps; not checked.
 - In some runs the footprint is below the counted bytes. Why was not checked.
 
+**Hole 3: deletes of traces (found by the review).** A `delete_trace` holds memory until its commit: its entry of the pending traces and its delete in both indexes. The count of a commit had nothing for it. Now each counts 4 KB (`TRACE_DELETE_BYTES`). Test: `a_delete_of_a_trace_counts_for_the_commit_by_size`. Not in `results/`: the numbers are the output of the test and of a review probe, one run each.
+
+| a store with no commit timer | before | after |
+|---|---:|---:|
+| 4,096 deletes, a limit of 2 MiB: commits | 0 | 8 |
+| the same: bytes held at the end | 14.4 MB | 5.8 MB |
+| 32,768 deletes, a limit of 1 MiB: commits | 0 | 128 |
+| the same: bytes held at the end | 113.9 MB | 40.6 MB |
+| the open after a hard stop, 1,024 deletes: counted | 26.8 MB | 6.4 MB |
+| the open after a hard stop, 32,768 deletes: counted | 156.9 MB | 6.4 MB |
+
+- After the fix the bytes held grow with the number of commits (about 0.3 MB for each), not with the deletes. The likely cause is the small segment of each commit, before a merge joins them; not checked.
+- After the fix the open had nothing to apply: the writer had committed every delete. Before, its log held all of them.
+
 **What changed.** One function gives the texts of a span (input, output, error) to the queue and to the count of a commit (`span_texts`). The open reads and decodes the whole log once, keeps nothing, and stops on a record it cannot read before anything changes. A thread then reads the records again, one at a time (at most two in memory). After each record the open asks the rule of the writer thread (`Writer::commit_due`).
 
-**The bound, said plainly.** About 2 to 3 times `max_queued_bytes` plus `writer_heap_bytes`. One write larger than the limit is taken whole, alone in the queue. With such writes the bound is about 3 times the largest write, plus the heap. This is a rule of the code, not a measured peak. The open after a hard stop has the same bound now.
+**The bound, said plainly.** About 2 to 3 times `max_queued_bytes` plus `writer_heap_bytes`. One write larger than the limit is taken whole, alone in the queue. With such writes the bound is about 3 times the largest write, plus the heap. This is a rule of the code, not a measured peak. The open after a hard stop has the same bound now. The rule is for ordinary writes: a bulk load commits by its own budget (`Options::load_memory_bytes`), and more than `max_queued_bytes` can wait for a commit then (the review: 128 MiB counted with a queue of 32 MiB).
 
 **Limits.**
 - Not counted, as before: the attributes and the events of a span (ANU-81). Spans with very large attributes can hold more than the bound.
 - The open decodes each record of the log twice: once to check, once to apply. Its time was not measured.
 - An open of a log larger than the limit now makes more than one commit, as the writer thread does. In a store that rebuilds hours, an hour can then be rebuilt more than once at the open (`tests/rebuild.rs`, `a_rebuild_fails`: with a queue of one byte, 2 rebuilds and 1 copy, before 1 and 0).
 - A bulk load counts its error texts now, so a load of spans with errors commits a little earlier. Not measured.
+- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149.
+- A log file that a person named with the number of the next record is emptied by the open (no build makes such a file). In a bulk load with low disk space, the open makes fewer segments than the first store did; no span is lost. Both: ANU-81.
 - One run of each case, on one machine. Text made by a program, from 50,000 words.
