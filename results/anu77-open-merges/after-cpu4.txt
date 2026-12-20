@@ -1,0 +1,31 @@
+# HEAD 957ba95adc40fe0b4915271a359c6b53fc583221 test e5ed6cfa7d3bd22c6d6dadb8828c53ae1905ffdf src clean; taskset -c 0-3 (4 CPUs of 4)
+run 1 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.03152656555176,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.890621185302734,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 2 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":43.64266395568848,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":47.400437355041504,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 3 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.812028884887695,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.3181848526001,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 4 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.03125190734863,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":47.603376388549805,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 5 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":45.19052982330322,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":47.52729415893555,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 6 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":43.64245796203613,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.92591381072998,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 7 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.484745025634766,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.890719413757324,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 8 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.807562828063965,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.61796474456787,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 9 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.794864654541016,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.924747467041016,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 10 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.794795989990234,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":47.76814270019531,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}

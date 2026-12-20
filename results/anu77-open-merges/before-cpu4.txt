@@ -1,0 +1,21 @@
+# HEAD 957ba95adc40fe0b4915271a359c6b53fc583221 test 95670b67e2bd3dfb0ba603306b8ff8f0fa1c03ee src clean; taskset -c 0-3 (4 CPUs of 4)
+run 1 rc=101
+log of 8 MiB: {"peak_counted_mb":44.899537086486816,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":52.944586753845215,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 44.899537086486816 MiB, of 32 MiB 52.944586753845215 MiB
+run 2 rc=101
+log of 8 MiB: {"peak_counted_mb":44.90053749084473,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":55.376394271850586,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 44.90053749084473 MiB, of 32 MiB 55.376394271850586 MiB
+run 3 rc=101
+log of 8 MiB: {"peak_counted_mb":44.89907932281494,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":53.494317054748535,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 44.89907932281494 MiB, of 32 MiB 53.494317054748535 MiB
+run 4 rc=101
+log of 8 MiB: {"peak_counted_mb":44.90024662017822,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":53.548476219177246,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 44.90024662017822 MiB, of 32 MiB 53.548476219177246 MiB
+run 5 rc=101
+log of 8 MiB: {"peak_counted_mb":45.97159004211426,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":52.83124828338623,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 45.97159004211426 MiB, of 32 MiB 52.83124828338623 MiB
