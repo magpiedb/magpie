@@ -20,6 +20,7 @@ Every store:
 - **The open after a crash stays in the limit too.** It applies the write log one record at a time and commits as it goes. Before, it held the whole log at once.
 - **Deletes of traces count for the commit.** Before, a store with no commit timer held about 3.5 KB for each `delete_trace` until a commit came from something else.
 - **A restore gives the outcome of each delete.** The word limit can refuse a delete by a `contains` or `prefix` filter, by the parts of a store. The log now holds the outcome of each delete, also when an open decides it after a crash. A restore from a copy of the log sink gives the first answer: [F181](docs/FINDINGS.md).
+- **A restore takes the log sink in its open.** The open of a restore can now write the outcome of a delete. Open it with `strict_log` and the same sink ([guide](docs/guide/log-sink.md#get-the-writes-back)). A restore opened with no sink that wrote an outcome cannot take the old sink later: the open refuses it, and no write is lost.
 - **A delete with a score bound that is not finite is refused.** Infinity or NaN in `ScoreFilter` `min` or `max` went into the log as "no bound". The call deleted nothing, and an open after a crash or a restore deleted the trace.
 - **The way back to 0.2.1.** 0.2.1 refuses to open a store whose log has the new record after its last commit: after a crash, or a restore not yet opened. It applies no record and does not change the log, but it can delete files that no commit uses. Open and close the store once with the new build first.
 

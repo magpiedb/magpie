@@ -11363,6 +11363,13 @@ Its conclusion holds. A child that keeps the log took +25.8 to +28.6 MiB more at
 - A strict open (a restore) is a writer: it decides a delete with no outcome and gives the outcome to the sink (`a_strict_open_gives_the_outcome_of_its_decision_to_the_sink`).
 - A copy that ends before an outcome: the restore decided that delete the other way. It differed in the traces of that delete only and kept every span written after the request (`stopped_after_commit_before_keep`).
 
+**The crash test (`magpie-stress crash --sink --durability disk --n 20`, `results/anu149-crash-sink/`).** Its odd kills put the copy in place of the store's log and opened the store with the strict log and no sink; the child then opened with the sink.
+
+- **Before:** the run stopped at kill 8 of 20. The restore after kill 7 decided a delete that was in flight, wrote its outcome as record 147 and committed. The copy ended at 146, so the child's open was refused ("no longer has record 147"). 0 of 140 acknowledged writes lost.
+- **The rule (D700):** the open of a restore gets the sink. The crash test and the guide follow it.
+- **After, 3 runs:** 60 kills, 15 with a delete in flight. 0 of 968 acknowledged writes lost, and 60 of 60 restores from the first backup and the copy equal to the store.
+- The run on `8ab45e5b` with the old flow passed (20 kills): the fault needs a delete in flight at an odd kill.
+
 **Limits.**
 - A copy that an older build made has no outcomes: a restore from it decides each delete again on its own segments, as before. It can then differ from the first store, also in spans written after such a delete.
 - An older build refuses a store whose log has an outcome after the last commit: after a crash, or a restore not yet opened. A store closed by the new build has none. The way back from a new release is narrower than F146 says for 0.1.0 and 0.2.0.
@@ -11371,9 +11378,9 @@ Its conclusion holds. A child that keeps the log took +25.8 to +28.6 MiB more at
 - The outcome record is not counted in the room of the log sink (`max_sink_bytes`): `the_sink_limit_also_applies_to_outcomes` (`delete_outcome.rs`, ignored) fails. In the backlog.
 - **Two folders, one sink (found by the second review, on the list ANU-81).** An open stopped after its commit and before the sink had its two outcomes. A restore into another folder, with the same sink, gave the sink other outcomes under the same numbers. The old folder then opened with that sink: the open compares the last number of the copy, not its records.
 - After that, a later restore from the copy lost a span that the old folder had accepted (`strict_restore_can_replace_local_decision_and_lose_accepted_writes`, ignored: it fails). It needs the stop at that moment, a delete that the two folders decide in two ways, and the way back to the old folder. The guide now forbids that way back.
-- A restore opened with no sink that decides a delete cannot take the old sink later: the open refuses it ("no longer has record"). The guide says to give the sink to the open of the restore.
+- A restore opened with no sink that decides a delete cannot take the old sink later: the open refuses it ("no longer has record"). No write is lost. The rule is now that the open of a restore gets the sink (D700, "The crash test" above).
 - A rebuild in place (a hidden helper) that fails before it publishes has given the outcome of a waiting delete to the sink; the old folder then refuses that sink. No write is lost (`rebuild_failure_before_publish_allows_reopen`, ignored; ANU-81).
-- The crash test of `stress/` was not changed: its delete is refused in every layout.
+- The delete of the crash test of `stress/` is refused in every layout, so the crash test does not make two folders decide one delete in two ways.
 - One machine. One run of each test and of each planted bug.
 
 ## F182. The open of a log of 1 GiB took 78 MiB on a busy machine, with merges on (ANU-77)

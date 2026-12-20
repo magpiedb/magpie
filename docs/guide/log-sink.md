@@ -80,7 +80,7 @@ The open checks the answer of `start` against its write log before it changes an
 
 - It happens with `Durability::Os` after the machine stopped: the copy got records that the store's disk then lost.
 - With `Durability::Disk` it can happen too, when `keep` returned before the store's disk flush and the power went.
-- Do not open the store on its own disk. Restore it from the copy first ([Get the writes back](#get-the-writes-back), with the store folder as it is in step 1). Then open it with the same sink again.
+- Do not open the store on its own disk. Restore it from the copy, with the same sink ([Get the writes back](#get-the-writes-back), with the store folder as it is in step 1).
 
 **The copy has a gap.** The copy ends before the oldest record that the store's log still has.
 
@@ -192,11 +192,12 @@ A test shows it, on a clock that the test moves: 8 writes came during one wait o
 
 1. Take the last backup of the store (`Store::backup` or `magpiedb::backup`; `BackupReport::wal_seq` is the last record it holds). Or take the store folder as it is.
 2. Put the `*.log` files of the copy into its `wal/` folder, in place of the files there. Only the `*.log` files (the example's file `last` stays out).
-3. Open it with `Options { strict_log: true, .. }`. You can give it the same sink: the copy then goes on from its last record.
+3. Open it with `Options { strict_log: true, .. }` and the same sink. The copy then goes on from its last record.
 
-**One sink, one folder.** The open of a restore can write (the outcome of a delete, below). So:
+**One sink, one folder.** The open of a restore can write: the outcome of a delete that had none (below). So:
 
-- To go on with the sink, give it to this open, not to a later one. A later open with the old sink can be refused: the sink lacks a record.
+- To go on with the sink, give it to the open of step 3, not to a later one. Before 0.3.0 a later open worked too.
+- A later open with the old sink is refused when the restore wrote such an outcome: the copy lacks that record. Then make a new backup and start a new copy. No write is lost.
 - After a restore took the sink, never open the old folder with that sink again. The copy would hold records of two stores.
 - For a test of your restore, give no sink, or a copy of the copy.
 
