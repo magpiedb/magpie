@@ -68,7 +68,7 @@ Measured on one AWS machine with release 0.1.0. Every answer was checked.
 
 - [Run it in production](https://docs.magpiedb.com/operations/overview): keys, TLS, tenants, backups.
 - [Limits](https://docs.magpiedb.com/limits): one writer for each store, no automatic failover. Read them before production.
-- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md).
+- [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md) and [security](SECURITY.md).
 
 ## License
 
