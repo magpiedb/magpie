@@ -592,6 +592,71 @@ fn a_restore_runs_a_delete_that_the_store_ran() -> Result<()> {
     Ok(())
 }
 
+/// The traces of a store, each with the ids of its spans.
+fn spans_of(st: &Store) -> Result<Vec<(String, Vec<String>)>> {
+    ids(st)?.into_iter().map(|t| Ok((t.clone(), st.get_trace(&t)?.into_iter().map(|s| s.span_id).collect()))).collect()
+}
+
+/// The decision of an open (the review of ANU-149). The process stops after the record of a delete and before its
+/// outcome: here the writer waits at the commit before the delete (`testing::HOLD`), and the test copies the folder
+/// and the log sink there. The open of that copy decides the delete: its replay commits the span before it, so `a`
+/// and `b` are in two segments, and the delete runs. Then a new span of trace `a`, and the same delete again: it
+/// matches nothing (an answer, and an outcome "ran"). A restore from the first backup and the copy of the log has
+/// both halves in one segment. With no outcome of the open in the log, it refused the first delete and then ran
+/// the second one with no word limit: the whole trace `a` went, with the new span that the store had accepted.
+#[test]
+fn a_restore_gives_the_decision_of_an_open() -> Result<()> {
+    let _one = one();
+    for pieces in [false, true] {
+        let ctx = format!("pieces {pieces}");
+        let (d, stopped, base) = (dir("open-decides"), dir("open-decides-stopped"), dir("open-decides-base"));
+        let opts = Options { durability: Durability::Disk, ..by_size(1 << 20, pieces) };
+        let with = |s: &Arc<CopyLog>| Options { log_sink: Some(s.clone()), ..opts.clone() };
+        let sink = Arc::new(CopyLog::default());
+        let st = Store::open(&d, with(&sink))?;
+        assert_eq!(st.backup(&base)?.wal_seq, 0, "{ctx}");
+        st.write(vec![half("a", 1_000)])?;
+        st.close()?;
+        let hold = Arc::new(testing::Hold::default());
+        testing::HOLD.set(Some((1, hold.clone())));
+        let st = Store::open(&d, with(&sink))?;
+        st.write(vec![half("b", 2_000)])?;
+        let copy = std::thread::scope(|s| -> Result<CopyLog> {
+            let go = LetGo(hold.clone());
+            let call = s.spawn(|| st.delete_traces(&too_wide()));
+            wait_for(&hold, &ctx);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while sink.0.lock().unwrap().len() < 3 {
+                assert!(std::time::Instant::now() < until, "{ctx}: the sink did not get the record of the delete");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert_eq!(commit_seqs(&d), (1, 1), "{ctx}: the writer must wait before the commit of `b`");
+            copy_dir(&d, &stopped);
+            let copy = CopyLog(std::sync::Mutex::new(sink.0.lock().unwrap().clone()));
+            drop(go);
+            assert_eq!(call.join().unwrap()?.traces_deleted, 2, "{ctx}: the first store runs the delete");
+            Ok(copy)
+        })?;
+        st.close()?;
+        let copy = Arc::new(copy);
+        let r = Store::open(&stopped, with(&copy))?;
+        assert_eq!(r.span_count(), 0, "{ctx}: the open of the stopped copy runs the delete");
+        r.write(vec![sp("a", "fresh", 3_000, "u", "hello again", "bye")])?;
+        assert_eq!(r.delete_traces(&too_wide())?.traces_deleted, 0, "{ctx}");
+        let want = spans_of(&r)?;
+        assert_eq!(want, [("a".to_string(), vec!["fresh".to_string()])], "{ctx}");
+        r.close()?;
+        let restored = copy.restore(&base, &opts)?;
+        let got = spans_of(&restored)?;
+        restored.close()?;
+        assert_eq!(got, want, "{ctx}: a restore from the first backup and the copy of the log must give the store, with the span that it accepted after the open");
+        for f in [&d, &stopped, &base] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
 /// Not a test: leaves a restore whose log has an outcome record (`Op::DeleteOutcome`) after its commit, not opened:
 /// `REFUSED_DELETE_MAKE=<a new folder> cargo test --release -p magpiedb --test refused_delete
 /// leave_a_restore_with_an_outcome -- --ignored --nocapture`. A build before ANU-149 must refuse to open it and
