@@ -11235,3 +11235,68 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - One data set (`small`, made by a program), one load of each side.
 - The export still has no fixed order for ties. A user who compares two exports must sort the lines first. Not planned.
 - The dry runs did not show it: their copies of `dev` have 20,000 spans and one segment after the load.
+
+## F180. The flaky open test of ANU-77: merges ran next to the replay, and they made the larger open take more memory
+
+**Status: MEASURED in bytes, no time.** Date: 2026-12-20. Base: `957ba95a`. Machine: a Linux cloud VM, 4 CPUs, 15 GiB, one test at a time. Files: `results/anu77-open-merges/` (`run.sh <label> <n>`; each file starts with HEAD and the git blob of the test file; `summary.txt`). Test: `crates/core/tests/write_memory.rs`.
+
+**What failed.** `the_open_after_a_hard_stop_does_not_hold_the_whole_log` opens a store with 8 MiB of write log and one with 32 MiB, each in a child process. The two counted peaks must be less than 6.0 MiB apart. On `main` it failed on 4 and 2 CPUs and passed on 1:
+
+| `main`, the test as it is | 4 CPUs | 2 CPUs | 1 CPU |
+|---|---:|---:|---:|
+| runs passed | 0 of 5 | 0 of 5 | 5 of 5 |
+| 32 MiB minus 8 MiB, counted | +6.86 to +10.48 MiB | +7.36 to +10.67 MiB | +2.18 to +3.49 MiB |
+
+**Why.** The options of the test set `final_segment_bytes: 1`, and their comment said that no merge runs. Merges ran:
+
+- The span index counts a segment as done only from 1,000 documents on, and caps a merge at twice that (`update_merge_policy`).
+- The traces index caps a merge by a share of its documents (`Cap::Share(8)`, at least 50,000).
+- Both merge 8 neighbours (`MERGE_FACTOR`).
+- A merge holds memory on threads of its own while the open goes on.
+
+The same code with `diag.diff` (the child reports its counts, nothing else changes):
+
+| `main` with `diag.diff` | 4 CPUs | 2 CPUs | 1 CPU |
+|---|---:|---:|---:|
+| runs passed | 0 of 5 | 1 of 5 | 5 of 5 |
+| 32 MiB minus 8 MiB, counted | +7.97 to +10.62 MiB | +3.46 to +9.02 MiB | +2.26 to +4.67 MiB |
+| merges started at 8 MiB: spans, traces | 2, 0 | 2, 0 | 2, 0 |
+| merges started at 32 MiB: spans, traces | 8 or 9, 1 | 8 or 9, 1 | 9, 1 |
+| commits of the open, 8 / 32 MiB | 3 / 9 | 3 / 9 | 3 / 9 |
+
+- The merges start on 1 CPU too. The peaks there were closer; why was not checked.
+- The replay kept its bound: it committed 9 times for 32 MiB. The test measured the merges next to it as well.
+
+**What changed: the test only.** `open_child` opens the store with no room for a merge: `testing::FREE_BYTES` is `Some(0)` for that one open, set back before its result is looked at. `min_free_bytes: Some(1)` keeps the reserve whatever the volume reports. A merge starts only with room (`merge_room`). The open still applies the log and commits, as in `tests/disk_space.rs`.
+
+- `load_memory_bytes: Some(0)` says that no bulk load runs. These options give none anyway (160 MiB of memory is under the base of a load).
+- The child asserts 0 merges started in both indexes (`testing::commit_times()` 38 and 39).
+- It asserts at least 2 commits for 8 MiB and 8 for 32 MiB (`commit_times()` 0): the replay commits by size before its end.
+- The 6.0 MiB guard, the sizes, the limit of 4 MiB and the second open did not change. `crates/core/src/` did not change.
+
+**After the change.**
+
+| the test of this change | 4 CPUs | 2 CPUs | 1 CPU |
+|---|---:|---:|---:|
+| runs passed | 10 of 10 | 10 of 10 | 10 of 10 |
+| 32 MiB minus 8 MiB, counted | +1.51 to +3.76 MiB | +2.08 to +3.38 MiB | +2.10 to +4.21 MiB |
+| merges started, both opens | 0, 0 | 0, 0 | 0, 0 |
+| commits of the open, 8 / 32 MiB | 3 / 9 | 3 / 9 | 3 / 9 |
+
+**The controls.** Each is a diff on the test of this change, and each must fail. All did, on all three CPU counts:
+
+| diff | runs passed | how it failed |
+|---|---:|---|
+| `raw-wal.diff`: the child holds the bytes of the write log over the open | 0 of 9 | the 6.0 MiB guard: +25.82 to +28.58 MiB |
+| `plant-merges.diff`: no `FREE_BYTES` | 0 of 6 | the child: merges started `[2, 0]` at 8 MiB |
+| `plant-commits.diff`: a limit of 64 MiB in the child | 0 of 6 | the child: 1 commit |
+
+**F178, corrected.** F178 says that every store of the test has no merges. That was wrong: the options of its runs allowed merges. The Mac runs of F178 had no count of merges, so whether its numbers of hole 2 (+24.2 MiB before the fix, +3.8 after) have merges in them is not known.
+
+Its conclusion holds. A child that keeps the log took +25.8 to +28.6 MiB more at 32 MiB; one that does not, +1.5 to +4.2.
+
+**Limits.**
+- One Linux VM. The Mac of F178 was not run. `phys_footprint` is 0 on Linux: counted bytes only.
+- What merges add to the memory of an open is no longer in this test. It was not measured for a store with the default options.
+- On 1 CPU the largest difference was +4.21 MiB, 1.8 MiB under the guard. Why 1 CPU gives more was not checked.
+- Text made by a program, from 50,000 words.

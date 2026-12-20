@@ -58,7 +58,9 @@ const MB: usize = 1 << 20;
 const HEAP: usize = 16 * MB;
 
 /// The options of every store here: no timer (only the size makes a commit), a small queue and a small index heap, and
-/// no merge (every segment is final): a merge takes memory of its own, which grows with the count of commits. Each
+/// the smallest merge cap. That does NOT stop merges: the span index counts a segment as done only from 1,000
+/// documents on, with a cap of twice that (`update_merge_policy`), the traces index caps by a share of its documents
+/// (`Cap::Share(8)`, at least 50,000), and both merge 8 neighbours (`MERGE_FACTOR`). `open_child` stops them. Each
 /// commit flushes the drive: few of them, so that the tests take seconds on a busy machine.
 fn opts(durability: Durability, queue: usize) -> Options {
     Options { commit_interval: None, durability, max_queued_bytes: queue, writer_heap_bytes: HEAP, pieces: false, final_segment_bytes: 1, ..Default::default() }
@@ -274,9 +276,21 @@ fn open_child() -> Result<()> {
         return Ok(());
     }
     let d = PathBuf::from(std::env::var("MAGPIE_DIR").unwrap());
+    let mb = std::env::var("MAGPIE_LOG_MB").unwrap().parse::<usize>().unwrap();
     PEAK.store(LIVE.load(Relaxed), Relaxed);
-    let st = Store::open(&d, opts(Durability::Os, OPEN_QUEUE))?;
-    report(serde_json::json!({"spans": st.span_count()}));
+    // No merge may start: a merge thread holds memory of its own, and a longer log starts more of them. Before F180
+    // the open of 8 MiB started 2 merges of spans, of 32 MiB 8 or 9 and 1 of traces, and on 2 and 4 CPUs the two peaks
+    // were 6.86 to 10.67 MiB apart (`results/anu77-open-merges/`). `opts` does not stop them; a volume with no room does
+    // (`merge_room`), and the open still applies the log and commits (`tests/disk_space.rs`).
+    let free = testing::FREE_BYTES.replace(Some(0));
+    let opened = Store::open(&d, Options { min_free_bytes: Some(1), load_memory_bytes: Some(0), ..opts(Durability::Os, OPEN_QUEUE) });
+    testing::FREE_BYTES.set(free);
+    let st = opened?;
+    // A fresh process: the counts are of this open only.
+    let t = testing::commit_times();
+    report(serde_json::json!({"spans": st.span_count(), "commits": t[0], "merges_started": [t[38], t[39]]}));
+    assert_eq!([t[38], t[39]], [0, 0], "merges started (span index, traces index)");
+    assert!(t[0] >= (mb * MB / OPEN_QUEUE) as u64, "{} commits: the replay commits by size, before its end", t[0]);
     st.close()
 }
 
@@ -290,7 +304,7 @@ fn the_open_after_a_hard_stop_does_not_hold_the_whole_log() -> Result<()> {
     for mb in [8, 32] {
         let d = dir(&format!("open-{mb}"));
         store_with_log(&d, mb)?;
-        let m = child("open_child", &[("MAGPIE_DIR", d.display().to_string())]);
+        let m = child("open_child", &[("MAGPIE_DIR", d.display().to_string()), ("MAGPIE_LOG_MB", mb.to_string())]);
         eprintln!("log of {mb} MiB: {m}");
         assert_eq!(m["spans"].as_u64(), Some(1 + 16 * mb as u64), "{mb} MiB: every span of the log is in the store");
         // Opened again: nothing is applied twice.
@@ -300,7 +314,9 @@ fn the_open_after_a_hard_stop_does_not_hold_the_whole_log() -> Result<()> {
         std::fs::remove_dir_all(&d)?;
         got.push(m["peak_counted_mb"].as_f64().unwrap());
     }
-    // 24 MiB more log: at most a few MiB more memory (the allocator's rounding, the commit record).
+    // 24 MiB more log: at most a few MiB more memory. What can still grow: the readers of more segments (more commits,
+    // and no merge joins their segments), the cache of facts of more traces (bound by `trace_cache_spans`), and the records of the replay that wait
+    // while a commit runs (at most two, `wal::Replay`). Holding the whole log would be 24 MiB more.
     assert!(got[1] - got[0] < 6.0, "the open of 8 MiB of log took {} MiB, of 32 MiB {} MiB", got[0], got[1]);
     Ok(())
 }

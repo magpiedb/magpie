@@ -1,0 +1,16 @@
+# HEAD 957ba95adc40fe0b4915271a359c6b53fc583221 test 95670b67e2bd3dfb0ba603306b8ff8f0fa1c03ee src clean; taskset -c 0 (1 CPUs of 4)
+run 1 rc=0
+log of 8 MiB: {"peak_counted_mb":45.99494552612305,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":48.71437644958496,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 2 rc=0
+log of 8 MiB: {"peak_counted_mb":46.34778594970703,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":48.53196048736572,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 3 rc=0
+log of 8 MiB: {"peak_counted_mb":46.00385570526123,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":49.491482734680176,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 4 rc=0
+log of 8 MiB: {"peak_counted_mb":45.44602870941162,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":48.10181713104248,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 5 rc=0
+log of 8 MiB: {"peak_counted_mb":45.799954414367676,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"peak_counted_mb":49.06075954437256,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
