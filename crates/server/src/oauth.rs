@@ -70,7 +70,7 @@ const CODE_TTL: Duration = Duration::from_secs(120);
 /// A consent page is answered within this time.
 const PENDING_TTL: Duration = Duration::from_secs(600);
 /// Wrong keys or codes on one consent page before it ends.
-const TRIES: u32 = 5;
+pub(crate) const TRIES: u32 = 5;
 /// A refresh token rotated less than this long ago, sent again: refused, and its login kept (two refreshes of one
 /// agent at once). Later: the login ends (a stolen refresh token, RFC 9700 §4.14.2).
 pub const REUSE_GRACE_MS: i64 = 30_000;
