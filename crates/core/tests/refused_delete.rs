@@ -462,6 +462,134 @@ fn a_store_of_another_build_with_such_a_record_opens() -> Result<()> {
     Store::open(&d, opts)?.close()
 }
 
+// ------------------------------------------------------------ a restore from a copy of the log (ANU-149)
+//
+// A log sink (`Options::log_sink`) gets the record of a delete before the writer knows its outcome. A restore runs
+// the log of the copy on the segments of ITS replay, and the word limit depends on the segments: so the record alone
+// can give the other outcome (the review of ANU-77, section 5). Both directions, with the real limit.
+
+/// A log sink that keeps every record in memory (its bytes, in order).
+#[derive(Default)]
+struct CopyLog(std::sync::Mutex<Vec<Vec<u8>>>);
+
+impl LogSink for CopyLog {
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        Ok(match self.0.lock().unwrap().len() {
+            0 => SinkHolds::Nothing,
+            n => SinkHolds::UpTo(n as u64),
+        })
+    }
+    fn keep(&self, _: u64, _: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        let mut copy = self.0.lock().unwrap();
+        for r in records.iter() {
+            assert_eq!(r.seq(), copy.len() as u64 + 1, "the sink got a record out of order");
+            copy.push(r.blocks().flatten().copied().collect());
+        }
+        Ok(())
+    }
+}
+
+impl CopyLog {
+    /// "Get the writes back" (docs/guide/log-sink.md): the records of the copy as the log files of the store `d` (a
+    /// backup), then the open of a restore.
+    fn restore(&self, d: &Path, opts: &Options) -> Result<Store> {
+        let wal = testing::live(d).join("wal");
+        std::fs::create_dir_all(&wal)?;
+        for (n, bytes) in self.0.lock().unwrap().iter().enumerate() {
+            std::fs::write(wal.join(format!("{:020}.log", n + 1)), bytes)?;
+        }
+        Store::open(d, Options { strict_log: true, ..opts.clone() })
+    }
+}
+
+/// The options of a store whose commits come only from the size of what waits (`max_queued_bytes`) and from the
+/// calls: so the segments of a replay follow the queue, not the commits of the first run.
+fn by_size(queue: usize, pieces: bool) -> Options {
+    Options { durability: Durability::Os, max_queued_bytes: queue, pieces, ..manual() }
+}
+
+/// A span with 8,500 different words that end in `x`, then `stop`: under the limit of `too_wide` alone, over it
+/// with a second one in the same segment.
+fn half(trace: &str, at: i64) -> Span {
+    sp(trace, "s", at, "u", &format!("{}stop", family(trace, 8_500, "x")), "bye")
+}
+
+/// What the store shows: the number of spans, and the traces.
+fn shown(st: &Store) -> Result<(u64, Vec<String>)> {
+    Ok((st.span_count(), ids(st)?))
+}
+
+/// Refused, then run. The store gets the two halves with no commit between them, so the commit before the delete
+/// puts both in one segment, and the delete is refused at its turn. A restore from the backup made before them and
+/// the copy of the log: its replay commits by size after `a` (the long span before it fills the queue), so `a` and
+/// `b` are in two segments, and the same record passes there. It must not: the caller was told the traces stay.
+/// With a queue of 1 MiB the replay puts all three in one segment, and the record is refused again (the control).
+#[test]
+fn a_restore_does_not_run_a_delete_that_the_store_refused() -> Result<()> {
+    let _one = one();
+    for pieces in [false, true] {
+        let ctx = format!("pieces {pieces}");
+        const QUEUE: usize = 150 << 10;
+        let (d, big, same) = (dir("restore-refused"), dir("restore-refused-big"), dir("restore-refused-same"));
+        let sink = Arc::new(CopyLog::default());
+        let st = Store::open(&d, Options { log_sink: Some(sink.clone()), ..by_size(QUEUE, pieces) })?;
+        assert_eq!(st.backup(&big)?.wal_seq, 0, "{ctx}");
+        assert_eq!(st.backup(&same)?.wal_seq, 0, "{ctx}");
+        st.write(vec![sp("lead", "s", 500, "u", &"lead ".repeat(21_000), "bye")])?;
+        st.commit()?;
+        st.write(vec![half("a", 1_000)])?;
+        st.write(vec![half("b", 2_000)])?;
+        assert_eq!(st.delete_traces(&too_wide()).map_err(|e| e.to_string()), Err(limit()), "{ctx}: the store must refuse the delete at its turn");
+        let want = shown(&st)?;
+        assert_eq!(want.0, 3, "{ctx}");
+        st.close()?;
+        for (restore, queue) in [(&same, QUEUE), (&big, 1 << 20)] {
+            let r = sink.restore(restore, &by_size(queue, pieces))?;
+            let got = shown(&r)?;
+            r.close()?;
+            assert_eq!(got, want, "{ctx}, a restore with a queue of {queue} bytes: the store refused the delete, and the restore ran it");
+        }
+        for f in [&d, &big, &same] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
+/// Run, then refused. The store commits after `a`, so the two halves are in two segments when the delete comes, and
+/// it deletes both. A restore from the backup and the copy of the log: its replay commits only at the delete (the
+/// queue of 1 MiB holds both), so the two are in one segment, and the same record is refused there. It must not
+/// be: the caller was told the traces are gone.
+#[test]
+fn a_restore_runs_a_delete_that_the_store_ran() -> Result<()> {
+    let _one = one();
+    for pieces in [false, true] {
+        let ctx = format!("pieces {pieces}");
+        let (d, base) = (dir("restore-ran"), dir("restore-ran-base"));
+        let sink = Arc::new(CopyLog::default());
+        let opts = by_size(1 << 20, pieces);
+        let st = Store::open(&d, Options { log_sink: Some(sink.clone()), ..opts.clone() })?;
+        assert_eq!(st.backup(&base)?.wal_seq, 0, "{ctx}");
+        st.write(vec![sp("keep", "s", 500, "u", "hello", "bye")])?;
+        st.write(vec![half("a", 1_000)])?;
+        st.commit()?;
+        st.write(vec![half("b", 2_000)])?;
+        let report = st.delete_traces(&too_wide()).unwrap_or_else(|e| panic!("{ctx}: the store must run the delete: {e}"));
+        assert_eq!(report.traces_deleted, 2, "{ctx}");
+        let want = shown(&st)?;
+        assert_eq!(want, (1, vec!["keep".to_string()]), "{ctx}");
+        st.close()?;
+        let r = sink.restore(&base, &opts)?;
+        let got = shown(&r)?;
+        r.close()?;
+        assert_eq!(got, want, "{ctx}: the store ran the delete, and the restore did not");
+        for f in [&d, &base] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------------------------------- the test switch
 //
 // `testing::refuse_deletes`: the writer refuses a delete at its turn, as the word limit does, for a delete whose
