@@ -1,0 +1,12 @@
+--- a/crates/core/tests/write_memory.rs
++++ b/crates/core/tests/write_memory.rs
+@@ -276,7 +276,8 @@
+     let d = PathBuf::from(std::env::var("MAGPIE_DIR").unwrap());
+     PEAK.store(LIVE.load(Relaxed), Relaxed);
+     let st = Store::open(&d, opts(Durability::Os, OPEN_QUEUE))?;
+-    report(serde_json::json!({"spans": st.span_count()}));
++    let t = testing::commit_times();
++    report(serde_json::json!({"spans": st.span_count(), "commits": t[0], "merges_started": [t[38], t[39]]}));
+     st.close()
+ }
+ 

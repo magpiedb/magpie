@@ -1,0 +1,19 @@
+--- a/crates/core/tests/write_memory.rs
++++ b/crates/core/tests/write_memory.rs
+@@ -281,6 +281,8 @@
+     // the open of 8 MiB started 2 merges of spans, of 32 MiB 8 or 9 and 1 of traces, and the two peaks were 6.6 to
+     // 10.8 MiB apart. `opts` does not stop them; a volume with no room does (`merge_room`), and the open still applies
+     // the log and commits (`tests/disk_space.rs`).
++    // The control: the bytes of the write log held over the open. The guard of the parent must fail.
++    let raw: Vec<Vec<u8>> = std::fs::read_dir(testing::live(&d).join("wal"))?.flatten().map(|e| std::fs::read(e.path()).unwrap()).collect();
+     let free = testing::FREE_BYTES.replace(Some(0));
+     let opened = Store::open(&d, Options { min_free_bytes: Some(1), load_memory_bytes: Some(0), ..opts(Durability::Os, OPEN_QUEUE) });
+     testing::FREE_BYTES.set(free);
+@@ -290,6 +292,7 @@
+     report(serde_json::json!({"spans": st.span_count(), "commits": t[0], "merges_started": [t[38], t[39]]}));
+     assert_eq!([t[38], t[39]], [0, 0], "merges started (span index, traces index)");
+     assert!(t[0] >= (mb * MB / OPEN_QUEUE) as u64, "{} commits: the replay commits by size, before its end", t[0]);
++    drop(raw);
+     st.close()
+ }
+ 

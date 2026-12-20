@@ -1,7 +1,7 @@
 //! The outcome record of a delete of traces when an open writes it (ANU-149, D699): the cases of the second review,
 //! kept as tests. Stops at each point of an open that decides a delete, the numbers of the records after it, the
 //! opens that must not write, and the numbers and texts that a delete request takes. The two ignored cases are limits
-//! on the list (ANU-81, F180). The helpers are those of `delete_outcome.rs`.
+//! on the list (ANU-81, F181). The helpers are those of `delete_outcome.rs`.
 mod folder;
 use magpiedb::*;
 use std::{

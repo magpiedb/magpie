@@ -1,0 +1,18 @@
+after-cpu1.txt: 10 of 10 passed; 32 MiB minus 8 MiB: +2.10 to +4.21 MiB; merges [8, 32]: [[0, 0], [0, 0]]; commits [8, 32]: [3, 9]
+after-cpu2.txt: 10 of 10 passed; 32 MiB minus 8 MiB: +2.08 to +3.38 MiB; merges [8, 32]: [[0, 0], [0, 0]]; commits [8, 32]: [3, 9]
+after-cpu4.txt: 10 of 10 passed; 32 MiB minus 8 MiB: +1.51 to +3.76 MiB; merges [8, 32]: [[0, 0], [0, 0]]; commits [8, 32]: [3, 9]
+before-cpu1.txt: 5 of 5 passed; 32 MiB minus 8 MiB: +2.18 to +3.49 MiB; merges [8, 32]: [null, null]; commits [8, 32]: [null, null]
+before-cpu2.txt: 0 of 5 passed; 32 MiB minus 8 MiB: +7.36 to +10.67 MiB; merges [8, 32]: [null, null]; commits [8, 32]: [null, null]
+before-cpu4.txt: 0 of 5 passed; 32 MiB minus 8 MiB: +6.86 to +10.48 MiB; merges [8, 32]: [null, null]; commits [8, 32]: [null, null]
+before-diag-cpu1.txt: 5 of 5 passed; 32 MiB minus 8 MiB: +2.26 to +4.67 MiB; merges [8, 32]: [[2, 0], [9, 1]]; commits [8, 32]: [3, 9]
+before-diag-cpu2.txt: 1 of 5 passed; 32 MiB minus 8 MiB: +3.46 to +9.02 MiB; merges [8, 32]: [[2, 0], [8, 1]] [[2, 0], [9, 1]]; commits [8, 32]: [3, 9]
+before-diag-cpu4.txt: 0 of 5 passed; 32 MiB minus 8 MiB: +7.97 to +10.62 MiB; merges [8, 32]: [[2, 0], [8, 1]] [[2, 0], [9, 1]]; commits [8, 32]: [3, 9]
+control-raw-wal-cpu1.txt: 0 of 3 passed; 32 MiB minus 8 MiB: +27.14 to +28.58 MiB; merges [8, 32]: [[0, 0], [0, 0]]; commits [8, 32]: [3, 9]
+control-raw-wal-cpu2.txt: 0 of 3 passed; 32 MiB minus 8 MiB: +26.20 to +26.22 MiB; merges [8, 32]: [[0, 0], [0, 0]]; commits [8, 32]: [3, 9]
+control-raw-wal-cpu4.txt: 0 of 3 passed; 32 MiB minus 8 MiB: +25.82 to +27.14 MiB; merges [8, 32]: [[0, 0], [0, 0]]; commits [8, 32]: [3, 9]
+plant-commits-cpu1.txt: 0 of 2 passed; 32 MiB minus 8 MiB: none MiB; merges [8, 32]: ; commits [8, 32]: 
+plant-commits-cpu2.txt: 0 of 2 passed; 32 MiB minus 8 MiB: none MiB; merges [8, 32]: ; commits [8, 32]: 
+plant-commits-cpu4.txt: 0 of 2 passed; 32 MiB minus 8 MiB: none MiB; merges [8, 32]: ; commits [8, 32]: 
+plant-merges-cpu1.txt: 0 of 2 passed; 32 MiB minus 8 MiB: none MiB; merges [8, 32]: ; commits [8, 32]: 
+plant-merges-cpu2.txt: 0 of 2 passed; 32 MiB minus 8 MiB: none MiB; merges [8, 32]: ; commits [8, 32]: 
+plant-merges-cpu4.txt: 0 of 2 passed; 32 MiB minus 8 MiB: none MiB; merges [8, 32]: ; commits [8, 32]: 

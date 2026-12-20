@@ -1,0 +1,5 @@
+# HEAD 957ba95adc40fe0b4915271a359c6b53fc583221 test 00355ba74bca7e54b445c0447105af5bea0d3bff src clean; taskset -c 0-3 (4 CPUs of 4)
+run 1 rc=101
+1 commits: the replay commits by size, before its end
+run 2 rc=101
+1 commits: the replay commits by size, before its end
