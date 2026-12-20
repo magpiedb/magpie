@@ -170,6 +170,9 @@ func mostExpensive(ctx context.Context, c *Client, body map[string]any, limit in
 		l, err := from(min, 0)
 		return l.Count, err
 	}
+	if limit < 1 {
+		limit = 1 // the caller clamps it (clampLimit); a count is never negative
+	}
 	want := uint64(limit)
 	// lo: a cost that more than slowestRead traces reach (loCount); hi: one that fewer than `limit` reach.
 	lo, hi, loCount := uint64(0), uint64(1_000_000), all.Count

@@ -13,9 +13,9 @@ provisioning/   the provisioning examples (data source, dashboard)
 
 ## Verified facts (2026-12-11)
 
-- Scaffold: `@grafana/create-plugin` 10.2.2. Builds: webpack with `.config/` (`npm run build`), mage with the SDK's targets (`mage -v`: every platform; `mage build:linuxARM64` for Docker on this Mac). Go: Homebrew's go 1.27.3, the same as the `go` line of `go.mod`. `grafana-plugin-sdk-go` v0.303.3. `@grafana/*` 13.2.4, React 19.
+- Scaffold: `@grafana/create-plugin` 10.2.2. Builds: webpack with `.config/` (`npm run build`), mage with the SDK's targets (`mage -v`: every platform; `mage build:linuxARM64` for Docker on this Mac). Go: the `toolchain` line of `go.mod` (1.27.5) builds the package; an older `go` on the PATH gets it by itself (`GOTOOLCHAIN=auto`). The `go` line (1.27.3) is the oldest Go that may read the source: Grafana's catalog check runs with `GOTOOLCHAIN=local` on its own Go (1.27.4 on 2026-12-20) and fails the submission when the `go` line is newer (0.1.1 asked for 1.27.5: "govulncheck source scan failed"). Raise the `toolchain` line for a fix of Go, never the `go` line. `grafana-plugin-sdk-go` v0.303.3. `@grafana/*` 13.2.4, React 19.
 - `grafanaDependency` is `>=12.3.0`: the bundle leaves `react/jsx-runtime` to Grafana (`.config/bundler/externals.ts`), which Grafana gives plugins since 12.3 (Tempo declares `>=12.3.0-0` too). `e2e/run.sh` tests 12.3.0 and 13.4.0.
-- The plugin version (`package.json`, 0.1.0) is its own: not the one version line of `docs/RELEASE.md`.
+- The plugin version (`package.json`, 0.1.2) is its own: not the one version line of `docs/RELEASE.md`.
 - The backend sends only what `magpie-server` 0.1.0 reads: times as ms numbers, raw fields (`costNanos`, `startedAt`). Only the search words (`q`) need 0.2.0; a 400 "unknown field" on a query with `q` gets a hint (`withQHint`). Filters are strict JSON on the server: an unknown field is a 400.
 - `Query` in `pkg/plugin/query.go` and `MagpieQuery` in `src/types.ts` are one shape: change both. A list field takes one value or a list (`StrList`); a list is an `or`.
 - `magpie-server` cannot group by `service` or `environment` (not in `StrField`, `crates/core/src/query.rs`): no split and no variable by them. The trace summary has no service or model: the Traces table adds them with an export of the root spans and one sum per model (2 + M requests).
