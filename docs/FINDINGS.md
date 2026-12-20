@@ -11238,7 +11238,7 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 
 ## F180. A restore from a copy of the log gives the outcome of each delete of the first store (ANU-149)
 
-**Status: TESTED, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Tests: `crates/core/tests/refused_delete.rs` (the section "a restore from a copy of the log"), `model_refused_deletes` of `crates/core/tests/model.rs`. Decision: D699.
+**Status: TESTED, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Tests: `crates/core/tests/refused_delete.rs` (the section "a restore from a copy of the log"), `crates/core/tests/delete_outcome.rs`, `model_refused_deletes` of `crates/core/tests/model.rs`. Decision: D699.
 
 **What was wrong.** A delete by a filter with `contains` or `prefix` is refused when the filter matches more than 16,384 words in one segment (`MAX_WORDS`, `crates/core/src/contains.rs`). The log held the request of a delete, not its outcome. A restore runs the log on its own segments, so it could give the other outcome (F178, limits).
 
@@ -11257,25 +11257,45 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - Every kind of delete gets an outcome, as the rule of D322 holds for every kind. A delete by id, user or session cannot be refused in the product.
 - The commit of a delete holds its outcome when no other record came between the two. So the log file with the deleted text still goes before the call returns.
 
-**The model test.** `model_refused_deletes` now also restores, after each stop, from a backup made at the start and the copy of the sink. It checks every accepted write and every delete against the model: 15 such restores in one run (the test needs 8). Planted bugs, each taken back after its run:
+**The review: the decision of an open.** The first fix wrote an outcome only on the writer thread. The process stops before the outcome of a delete. The next open decides it, on its own segments, and wrote no outcome. The store then takes a new span of the same trace, and the same delete again, with an outcome "ran".
+
+- A restore from the copy decided the first delete again, on one segment: refused. The second delete then ran with no word limit and took the whole trace, with the new span.
+- `a_restore_gives_the_decision_of_an_open` (pieces off and on), before the fix (commit `a386d405`): `left: []`, `right: [("a", ["fresh"])]`. After: passes.
+
+**The rule now.** Every decision of a delete is in the log before a commit holds it, also when an open makes it.
+
+- A replay that decides a delete with no outcome appends one, after the last record of the log (`Wal::append_at_open`). It is on the disk before the commit of the delete. The sink gets it with the records that it lacks, before the open returns and before any new write.
+- `finish_delete` (a delete between its two commits, with no outcome in the log: a log of an older build) appends "ran".
+- The commit at the end of the open holds the appended numbers (`Writer::opened_to`). Only those outcomes come after the last record of the log, and every record before them is applied.
+- `an_open_after_a_stop_gives_the_decision_of_the_open_before`: an open that stops after it appended the outcome and before its commit. Two later opens read the outcome and give the same decision.
+
+**The model test.** `model_refused_deletes` now also restores, after each stop, from a backup made at the start and the copy of the sink. It also opens a store whose delete has no outcome, decides it as refused (`testing::REFUSE_AT_OPEN`; a replay with no switch runs it), writes more, and restores. One run: 16 restores of each kind; 12 of the 16 decided deletes had something to delete (the test needs 8 and 4). Planted bugs, each taken back after its run:
 
 | planted bug | failed |
 |---|---|
 | the open ignores an outcome "refused" | `model_refused_deletes`: 4 seeds |
 | the writer appends no outcome | `model_refused_deletes` (4 seeds) and both tests above |
 | a delete that ran keeps the word limit at the open | `a_restore_runs_a_delete_that_the_store_ran` |
+| the open appends no outcome for a delete that it decides | `a_restore_gives_the_decision_of_an_open`, `an_open_after_a_stop_gives_the_decision_of_the_open_before`, `model_refused_deletes` (seeds 3101, 3102, 3103, 3105: the restore after an open that decided) |
+
+**A number that is not finite (found by the review, older than ANU-149).** `serde_json` writes infinity and NaN as `null`. A delete with `ScoreFilter` `min` of infinity deleted nothing, and its record read back as "no bound". A restore then deleted the trace and its score: `(0, 0)`, not `(1, 1)`.
+
+- Now `Store::delete_traces` writes the request as the log does and reads it back. A request that does not come back the same is refused, before anything goes to the log. With `float_roundtrip` every finite number comes back the same, so this refuses exactly such numbers, in every field.
+- Test: `a_delete_with_a_number_that_is_not_finite_is_refused` (commit `97c4f3cc` fails, then passes).
+- No other record holds such a number: span costs are checked (`Span::rules`), and a score is made finite before its record (`Score::normalized`).
 
 **An older build.** The ignored helper `leave_a_restore_with_an_outcome` (`refused_delete.rs`) leaves a restore folder: commit 0, and records 1 to 3 (a span, a delete by user, its outcome). The build of tag `v0.2.1` (`a_store_of_another_build_with_such_a_record_opens`, `REFUSED_DELETE_STORE=<folder>`):
 
 - It refuses the folder: "record 3 is whole but cannot be read (unknown variant `DeleteOutcome`, ...); the store does not open, so that no accepted write is lost" (D25).
-- Every file of the folder kept its bytes (a SHA-1 of each, before and after). Three empty lock files are new.
+- In this folder (no commit or merge had stopped in it), every file kept its bytes (a SHA-1 of each, before and after). Three empty lock files are new.
 - The way back: a copy that this build opened and closed once (commits 3, no record in the log) opens with v0.2.1, with 1 span.
+- From the source of v0.2.1 (`wal.rs`, `store.rs`, not run): it refuses such a record with `strict_log` off too. Before it reads the log, its open for writing deletes files that no commit uses (an unfinished commit, merge or upgrade). It does not read a record after a cut record or a gap.
 
 **Limits.**
-- No outcome in the copy: the restore decides again on its own segments, as before. That is the case for a copy that an older build made, and for a delete whose process stopped before its outcome (no caller had an answer).
-- An open that applies a delete with no outcome appends none. A later restore from the copy decides again for that delete.
+- A copy that an older build made has no outcomes: a restore from it decides each delete again on its own segments, as before. It can then differ from the first store, also in spans written after such a delete.
 - An older build refuses a store whose log has an outcome after the last commit: after a crash, or a restore not yet opened. A store closed by the new build has none. The way back from a new release is narrower than F146 says for 0.1.0 and 0.2.0.
 - A delete that ran searches with no word limit at an open, so one search can hold the postings of more than 16,384 words. Not measured.
 - Each delete writes one more record. Its time and its bytes were not measured. `Durability::None` has no log and writes no outcome.
+- The outcome record is not counted in the room of the log sink (`max_sink_bytes`): `the_sink_limit_also_applies_to_outcomes` (`delete_outcome.rs`, ignored) fails. In the backlog.
 - The crash test of `stress/` was not changed: its delete is refused in every layout.
 - One machine. One run of each test and of each planted bug.

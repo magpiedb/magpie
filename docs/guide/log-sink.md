@@ -203,8 +203,11 @@ A test shows it, on a clock that the test moves: 8 writes came during one wait o
 - A delete by a filter with `contains` or `prefix` is refused when the filter matches too many words in one part of the store. The parts are not the same after a restore.
 - So after the record of a delete, the store writes a record with its outcome: refused or ran. The caller gets the answer only when the sink has both.
 - A restore skips a delete that was refused. It runs one that ran with no word limit, so it finds the same traces.
-- **No outcome in the copy:** the restore decides again on its own parts, as before. That is the case for a copy that an older build made, and for a delete whose process stopped before its outcome. In the second case no caller had an answer.
-- **An older build** cannot read the outcome record. It refuses to open a folder whose log holds one after the last commit, and changes nothing. Open and close the folder once with the new build first.
+- **A stop before the outcome:** no caller had an answer. The next open decides the delete and writes its outcome, before it takes a new write. The sink gets it with the records that it lacks.
+- A copy that ends before such an outcome holds no write after it. A restore from it decides that delete itself.
+- **A copy that an older build made has no outcomes.** A restore from it decides each delete again on its own parts. It can keep traces that the first store deleted, or delete traces that it kept, also spans written later. After you update, make a new backup and use the copy from there on.
+- **An older build (0.2.1) cannot read the outcome record.** Its open for writing refuses a folder whose log has one after the last commit. It applies no record and does not change the log first. It can still delete files that no commit uses, and make its lock files.
+- It reads no record after a cut record or a gap, as after a crash. A store that the new build closed has no outcome after its last commit: open and close it once with the new build before you go back.
 - A delete that ran searches with no word limit at a restore, so that one search can take more memory than a normal call. Not measured.
 
 ### What `strict_log` does
