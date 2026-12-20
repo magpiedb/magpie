@@ -11204,6 +11204,50 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - The open decodes each record of the log twice: once to check, once to apply. Its time was not measured.
 - An open of a log larger than the limit now makes more than one commit, as the writer thread does. In a store that rebuilds hours, an hour can then be rebuilt more than once at the open (`tests/rebuild.rs`, `a_rebuild_fails`: with a queue of one byte, 2 rebuilds and 1 copy, before 1 and 0).
 - A bulk load counts its error texts now, so a load of spans with errors commits a little earlier. Not measured.
-- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149.
+- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149. Closed in F179.
 - A log file that a person named with the number of the next record is emptied by the open (no build makes such a file). In a bulk load with low disk space, the open makes fewer segments than the first store did; no span is lost. Both: ANU-81.
 - One run of each case, on one machine. Text made by a program, from 50,000 words.
+
+## F179. A restore from a copy of the log gives the outcome of each delete of the first store (ANU-149)
+
+**Status: TESTED, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Tests: `crates/core/tests/refused_delete.rs` (the section "a restore from a copy of the log"), `model_refused_deletes` of `crates/core/tests/model.rs`. Decision: D699.
+
+**What was wrong.** A delete by a filter with `contains` or `prefix` is refused when the filter matches more than 16,384 words in one segment (`MAX_WORDS`, `crates/core/src/contains.rs`). The log held the request of a delete, not its outcome. A restore runs the log on its own segments, so it could give the other outcome (F178, limits).
+
+**The tests.** Each restores from a backup made before any write, with the copy of a log sink, and runs with pieces off and on. Both failed before the fix (commit `2f33eab4`) and pass after it:
+
+| test | the first store | the restore, before | after |
+|---|---|---|---|
+| `a_restore_does_not_run_a_delete_that_the_store_refused` | refused: 3 spans | ran: 1 span | 3 spans |
+| `a_restore_runs_a_delete_that_the_store_ran` | ran: 1 span | refused: 3 spans | 1 span |
+
+- The first test commits by size with a queue of 150 KiB, so the restore puts the two traces in two segments. With a queue of 1 MiB it refuses the delete again, before and after (the control).
+- The command: `cargo test --release -p magpiedb --test refused_delete a_restore`.
+
+**What changed.** When part 1 of a delete has decided, the writer appends a record of its outcome (`Op::DeleteOutcome { of, ran }`), before the commit of either answer. The caller gets the answer only when the sink has that record too. The open collects the outcomes first. A refused delete then changes nothing. A delete that ran searches with no word limit, so it finds the same traces.
+
+- Every kind of delete gets an outcome, as the rule of D322 holds for every kind. A delete by id, user or session cannot be refused in the product.
+- The commit of a delete holds its outcome when no other record came between the two. So the log file with the deleted text still goes before the call returns.
+
+**The model test.** `model_refused_deletes` now also restores, after each stop, from a backup made at the start and the copy of the sink. It checks every accepted write and every delete against the model: 15 such restores in one run (the test needs 8). Planted bugs, each taken back after its run:
+
+| planted bug | failed |
+|---|---|
+| the open ignores an outcome "refused" | `model_refused_deletes`: 4 seeds |
+| the writer appends no outcome | `model_refused_deletes` (4 seeds) and both tests above |
+| a delete that ran keeps the word limit at the open | `a_restore_runs_a_delete_that_the_store_ran` |
+
+**An older build.** The ignored helper `leave_a_restore_with_an_outcome` (`refused_delete.rs`) leaves a restore folder: commit 0, and records 1 to 3 (a span, a delete by user, its outcome). The build of tag `v0.2.1` (`a_store_of_another_build_with_such_a_record_opens`, `REFUSED_DELETE_STORE=<folder>`):
+
+- It refuses the folder: "record 3 is whole but cannot be read (unknown variant `DeleteOutcome`, ...); the store does not open, so that no accepted write is lost" (D25).
+- Every file of the folder kept its bytes (a SHA-1 of each, before and after). Three empty lock files are new.
+- The way back: a copy that this build opened and closed once (commits 3, no record in the log) opens with v0.2.1, with 1 span.
+
+**Limits.**
+- No outcome in the copy: the restore decides again on its own segments, as before. That is the case for a copy that an older build made, and for a delete whose process stopped before its outcome (no caller had an answer).
+- An open that applies a delete with no outcome appends none. A later restore from the copy decides again for that delete.
+- An older build refuses a store whose log has an outcome after the last commit: after a crash, or a restore not yet opened. A store closed by the new build has none. The way back from a new release is narrower than F146 says for 0.1.0 and 0.2.0.
+- A delete that ran searches with no word limit at an open, so one search can hold the postings of more than 16,384 words. Not measured.
+- Each delete writes one more record. Its time and its bytes were not measured. `Durability::None` has no log and writes no outcome.
+- The crash test of `stress/` was not changed: its delete is refused in every layout.
+- One machine. One run of each test and of each planted bug.

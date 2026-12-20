@@ -19,6 +19,8 @@ Every store:
 - **Writes stay in their memory limit.** The error text of a span now counts for the commit, as its input does. Before, a store with no commit timer could hold any amount of error text: [F178](docs/FINDINGS.md).
 - **The open after a crash stays in the limit too.** It applies the write log one record at a time and commits as it goes. Before, it held the whole log at once.
 - **Deletes of traces count for the commit.** Before, a store with no commit timer held about 3.5 KB for each `delete_trace` until a commit came from something else.
+- **A restore gives the outcome of each delete.** A delete by a `contains` or `prefix` filter can be refused by the word limit, which depends on the parts of a store. The log now holds the outcome too, so a restore from a copy of the log sink gives the answer of the first store: [F179](docs/FINDINGS.md).
+- **The way back to 0.2.1.** 0.2.1 refuses to open a store whose log has that new record after its last commit (after a crash, or a restore not yet opened), and changes nothing. Open and close the store once with the new build first.
 
 ## 0.2.1 (2026-12-14)
 

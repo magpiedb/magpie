@@ -198,11 +198,14 @@ A test shows it, on a clock that the test moves: 8 writes came during one wait o
 
 **A new copy** starts with the oldest record that the store's log still has. Take a backup after you start a new copy, and use that backup or a later one with it.
 
-**A limit: deletes by a text filter.** The copy holds the request of a delete, not its outcome. OPEN: ANU-149.
+**Deletes by a text filter.** The copy holds the outcome of each delete too: a restore gives the answer that the caller got.
 
-- A delete by a filter with `contains` or `prefix` is refused when the filter matches too many words in one part of the store.
-- The parts are not the same after a restore. So the restore can run a delete that the first store refused, or refuse one that it ran.
-- Deletes by id are not affected.
+- A delete by a filter with `contains` or `prefix` is refused when the filter matches too many words in one part of the store. The parts are not the same after a restore.
+- So after the record of a delete, the store writes a record with its outcome: refused or ran. The caller gets the answer only when the sink has both.
+- A restore skips a delete that was refused. It runs one that ran with no word limit, so it finds the same traces.
+- **No outcome in the copy:** the restore decides again on its own parts, as before. That is the case for a copy that an older build made, and for a delete whose process stopped before its outcome. In the second case no caller had an answer.
+- **An older build** cannot read the outcome record. It refuses to open a folder whose log holds one after the last commit, and changes nothing. Open and close the folder once with the new build first.
+- A delete that ran searches with no word limit at a restore, so that one search can take more memory than a normal call. Not measured.
 
 ### What `strict_log` does
 

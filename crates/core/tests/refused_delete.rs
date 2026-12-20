@@ -592,6 +592,40 @@ fn a_restore_runs_a_delete_that_the_store_ran() -> Result<()> {
     Ok(())
 }
 
+/// Not a test: leaves a restore whose log has an outcome record (`Op::DeleteOutcome`) after its commit, not opened:
+/// `REFUSED_DELETE_MAKE=<a new folder> cargo test --release -p magpiedb --test refused_delete
+/// leave_a_restore_with_an_outcome -- --ignored --nocapture`. A build before ANU-149 must refuse to open it and
+/// change no byte (D25). With `REFUSED_DELETE_OPENED=<a new folder>` too: a copy that this build opens and closes
+/// once (the way back), which such a build must open. F179 has the run with v0.2.1.
+#[test]
+#[ignore]
+fn leave_a_restore_with_an_outcome() -> Result<()> {
+    let to = PathBuf::from(std::env::var("REFUSED_DELETE_MAKE").expect("REFUSED_DELETE_MAKE=<a new folder>"));
+    let d = dir("leave-outcome");
+    let sink = Arc::new(CopyLog::default());
+    let st = Store::open(&d, Options { log_sink: Some(sink.clone()), pieces: false, durability: Durability::Disk, ..manual() })?;
+    assert_eq!(st.backup(&to)?.wal_seq, 0);
+    st.write(vec![sp("keep", "s", 500, "u", "hello", "bye"), sp("gone", "s", 600, "v", "hello", "bye")])?;
+    assert_eq!(st.delete_user("v")?.traces_deleted, 1);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    let wal = testing::live(&to).join("wal");
+    std::fs::create_dir_all(&wal)?;
+    for (n, bytes) in sink.0.lock().unwrap().iter().enumerate() {
+        std::fs::write(wal.join(format!("{:020}.log", n + 1)), bytes)?;
+    }
+    println!("commits {:?}, records in the log {:?}", commit_seqs(&to), log_records(&to));
+    if let Ok(opened) = std::env::var("REFUSED_DELETE_OPENED") {
+        let opened = PathBuf::from(opened);
+        copy_dir(&to, &opened);
+        let st = Store::open(&opened, Options { strict_log: true, pieces: false, durability: Durability::Disk, ..manual() })?;
+        println!("opened by this build: {} spans, traces {:?}", st.span_count(), ids(&st)?);
+        st.close()?;
+        println!("after its close: commits {:?}, records in the log {:?}", commit_seqs(&opened), log_records(&opened));
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------------------------------- the test switch
 //
 // `testing::refuse_deletes`: the writer refuses a delete at its turn, as the word limit does, for a delete whose
