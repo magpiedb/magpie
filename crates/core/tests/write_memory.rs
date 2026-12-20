@@ -167,6 +167,40 @@ fn write(text: &str, mb: usize) -> serde_json::Value {
     m
 }
 
+/// The child half of `a_delete_of_a_trace_counts_for_the_commit_by_size`: `MAGPIE_DELETES` calls of `delete_trace`, each
+/// for a trace of its own, to a store with no commit timer and a limit of 2 MiB.
+#[test]
+fn delete_child() -> Result<()> {
+    if std::env::var("MAGPIE_WRITE_MEMORY").is_err() {
+        return Ok(());
+    }
+    let d = PathBuf::from(std::env::var("MAGPIE_DIR").unwrap());
+    let n = std::env::var("MAGPIE_DELETES").unwrap().parse::<usize>().unwrap();
+    let st = Store::open(&d, opts(Durability::None, WRITE_QUEUE))?;
+    let (held, commits) = (LIVE.load(Relaxed), testing::commit_times()[0]);
+    PEAK.store(held, Relaxed);
+    for i in 0..n {
+        st.delete_trace(&format!("{i:032x}"))?;
+    }
+    let _ = testing::read_back(&st); // the writer thread has every delete when it answers
+    let [_, waiting, ..] = testing::pending_bytes(&st);
+    report(serde_json::json!({"deletes": n, "commits": testing::commit_times()[0] - commits, "waiting_bytes": waiting, "held_bytes": LIVE.load(Relaxed).saturating_sub(held)}));
+    st.close()
+}
+
+/// A delete of a trace holds memory until its commit, as a span does (its entry of the pending traces, its delete in
+/// both indexes). The count of a commit had nothing for it: a store with no commit timer made no commit for any number
+/// of them, and held about 3.5 KB for each (F178: 32,768 deletes, 113.9 MB). Now each counts `DELETE_BYTES`.
+#[test]
+fn a_delete_of_a_trace_counts_for_the_commit_by_size() {
+    let d = dir("deletes");
+    let m = child("delete_child", &[("MAGPIE_DIR", d.display().to_string()), ("MAGPIE_DELETES", "4096".into())]);
+    eprintln!("{m}");
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(m["commits"].as_u64().unwrap() >= 4, "4096 deletes count 16 MiB and the limit is 2 MiB: commits by size are due: {m}");
+    assert!(m["waiting_bytes"].as_u64().unwrap() < WRITE_QUEUE as u64, "what waits for a commit is under the limit: {m}");
+}
+
 /// Hole 1 of ANU-77. 16 MiB of error text, in spans with nothing else, to a store with no commit timer and a limit of 2
 /// MiB. The error is a text of the index as the input is (the field `error` is indexed and stored), and the store holds
 /// it until the commit: it commits by size, as the input does. Before the fix (F178): no span was committed, and the
