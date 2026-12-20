@@ -129,20 +129,22 @@ pub struct Limits {
 /// each connection ends after its request in progress, and this returns when all have ended. HTTP/1.1, with hyper's
 /// header deadline `limits.header_timeout` (also the most an idle keep-alive connection waits for its next request).
 /// A body that nobody read to its end is read and dropped after the answer, within the body limit and the body
-/// deadline (`Watched`, D424): the client still sending it then gets its answer, not a reset.
-pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, limits: Limits, stop: impl std::future::Future<Output = ()>) {
+/// deadline (`Watched`, D424): the client still sending it then gets its answer, not a reset. Every request carries
+/// the peer of its connection (`axum::extract::ConnectInfo<SocketAddr>`): the caller of the MCP login's limits.
+pub async fn http<L: axum::serve::Listener<Addr = SocketAddr>>(mut listener: L, router: Router, limits: Limits, stop: impl std::future::Future<Output = ()>) {
     let (stop_tx, stop_rx) = watch::channel(false);
     let (done_tx, done_rx) = watch::channel(()); // each connection holds a receiver: `closed` waits for all of them
     tokio::pin!(stop);
     loop {
-        let (io, _) = tokio::select! {
+        let (io, peer) = tokio::select! {
             c = listener.accept() => c,
             () = &mut stop => break,
         };
         let svc = {
             let inner = hyper_util::service::TowerToHyperService::new(router.clone());
             let stop = stop_rx.clone();
-            hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+            hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                req.extensions_mut().insert(axum::extract::ConnectInfo(peer));
                 hyper::service::Service::call(&inner, Watched::request(req, limits, stop.clone()))
             })
         };

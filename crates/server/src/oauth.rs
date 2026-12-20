@@ -32,20 +32,23 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use ring::digest::{digest, SHA256};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::{now_ms, same, sha256_hex, Keys, DEFAULT_TENANT};
 use crate::oauth_book::{self, Approver, Book, Login, Token};
+use crate::oauth_caller::{self, Caller, Proxies};
 use crate::oauth_page as page;
 use crate::tenants::TENANT_HEADER;
 use crate::{Failure, Server};
+
+pub use crate::oauth_caller::{TrustedProxy, BAD_TRUSTED_PROXY};
 
 /// The paths in the metadata (`routes` writes them as text: `openapi.rs` reads the routes from the source).
 pub(crate) const PRM_MCP: &str = "/.well-known/oauth-protected-resource/mcp";
@@ -74,16 +77,22 @@ pub const REUSE_GRACE_MS: i64 = 30_000;
 /// Consent pages and codes held in memory at once (the oldest goes).
 const MAX_PENDING: usize = 1_000;
 const MAX_GRANTS: usize = 1_000;
-/// Rate limits, per minute, for the whole server (the HTTP port does not read the client's address; behind a proxy
-/// it would be the proxy's): app registrations, consent pages opened, wrong login codes. Not wrong API keys or
-/// tokens (256 random bits each): a count of those let anyone stop every login (review of ANU-116).
-const REGISTER_PER_MIN: u32 = 60;
+/// Rate limits per minute (D697, ANU-117): app registrations, consent pages opened, wrong login codes. Each has a
+/// count per caller (`oauth_caller.rs`: an IPv4 address or an IPv6 /64), so one caller cannot use up the minute of
+/// the others, and a count for the whole server (`_PER_MIN`), which bounds a caller with many addresses. Not wrong
+/// API keys or tokens (256 random bits each): a count of those let anyone stop every login (review of ANU-116).
+pub(crate) const REGISTER_PER_CALLER: u32 = 10;
+pub(crate) const REGISTER_PER_MIN: u32 = 60;
+pub(crate) const PAGES_PER_CALLER: u32 = 30;
+pub(crate) const PAGES_PER_MIN: u32 = 300;
+pub(crate) const WRONG_APPROVALS_PER_CALLER: u32 = 5;
+pub(crate) const WRONG_APPROVALS_PER_MIN: u32 = 30;
+/// The window of the rate limits: fixed, it starts again a minute after it started.
+const WINDOW: Duration = Duration::from_secs(60);
 /// A registration: at most this many redirect URIs, each of at most `MAX_REDIRECT_LEN` characters (Claude Code,
 /// Codex and Cursor register one, VS Code two; each well under 255).
 const MAX_REDIRECTS: usize = 8;
 const MAX_REDIRECT_LEN: usize = 255;
-const PAGES_PER_MIN: u32 = 300;
-const WRONG_APPROVALS_PER_MIN: u32 = 30;
 /// The largest bodies: a form or a registration is small.
 const FORM_BODY: usize = 16 << 10;
 /// A login's last use is written to the file at most this often (it changes at every request).
@@ -175,37 +184,84 @@ fn loopback_same(registered: &str, asked: &str) -> bool {
         && a.password().is_none()
 }
 
-/// A count per minute.
+/// The counts of one minute: of the whole server and of each caller. Only a counted event adds a caller, so the map
+/// holds at most `total` callers: no caller is kept past its minute, and a refused request adds nothing.
+struct Window {
+    start: Instant,
+    total: u32,
+    by_caller: HashMap<Caller, u32>,
+}
+
+impl Window {
+    fn roll(&mut self, now: Instant) {
+        if now.saturating_duration_since(self.start) >= WINDOW {
+            self.start = now;
+            self.total = 0;
+            self.by_caller.clear();
+        }
+    }
+}
+
+/// A count per minute, per caller and for the whole server, under one lock.
 struct Limiter {
-    limit: u32,
-    window: Mutex<(Instant, u32)>,
+    per_caller: u32,
+    total: u32,
+    window: Mutex<Window>,
 }
 
 impl Limiter {
-    fn new(limit: u32) -> Limiter {
-        Limiter { limit, window: Mutex::new((Instant::now(), 0)) }
+    fn new(per_caller: u32, total: u32) -> Limiter {
+        Limiter::starting(per_caller, total, Instant::now())
     }
 
-    fn roll(&self) -> std::sync::MutexGuard<'_, (Instant, u32)> {
+    fn starting(per_caller: u32, total: u32, start: Instant) -> Limiter {
+        Limiter { per_caller, total, window: Mutex::new(Window { start, total: 0, by_caller: HashMap::new() }) }
+    }
+
+    /// The window at `now` (taken under the lock, so a later `now` never rolls back an earlier one), and whether
+    /// `caller` may have one more: both counts under their limits.
+    fn at(&self, caller: Caller, now: impl FnOnce() -> Instant) -> (std::sync::MutexGuard<'_, Window>, bool) {
         let mut w = self.window.lock().unwrap();
-        if w.0.elapsed() >= Duration::from_secs(60) {
-            *w = (Instant::now(), 0);
-        }
-        w
+        w.roll(now());
+        let allowed = w.total < self.total && w.by_caller.get(&caller).is_none_or(|n| *n < self.per_caller);
+        (w, allowed)
     }
 
-    /// Counts one; false when the minute's count is used up.
-    fn hit(&self) -> bool {
-        let mut w = self.roll();
-        if w.1 >= self.limit {
-            return false;
-        }
-        w.1 += 1;
-        true
+    fn charge(w: &mut Window, caller: Caller) {
+        w.total += 1;
+        *w.by_caller.entry(caller).or_insert(0) += 1;
     }
 
-    fn over(&self) -> bool {
-        self.roll().1 >= self.limit
+    /// Counts one for `caller`; false (and nothing counted) when either count of the minute is used up.
+    fn hit(&self, caller: Caller) -> bool {
+        self.hit_at(caller, Instant::now)
+    }
+
+    fn hit_at(&self, caller: Caller, now: impl FnOnce() -> Instant) -> bool {
+        let (mut w, allowed) = self.at(caller, now);
+        if allowed {
+            Limiter::charge(&mut w, caller);
+        }
+        allowed
+    }
+
+    /// `check` if `caller` may have one more, and one counted only when it fails, all under the lock: two checks at
+    /// once cannot both take the last place. None: a count is used up, and `check` was not run. `check` must not
+    /// wait (no I/O, no await): every check of this limiter waits for it.
+    fn count_failure<T, E>(&self, caller: Caller, check: impl FnOnce() -> Result<T, E>) -> Option<Result<T, E>> {
+        self.count_failure_at(caller, Instant::now, check)
+    }
+
+    fn count_failure_at<T, E>(&self, caller: Caller, now: impl FnOnce() -> Instant, check: impl FnOnce() -> Result<T, E>) -> Option<Result<T, E>> {
+        let (mut w, allowed) = self.at(caller, now);
+        if !allowed {
+            return None;
+        }
+        let r = check();
+        if r.is_err() {
+            Limiter::charge(&mut w, caller);
+        }
+        Some(r)
     }
 }
 
@@ -273,6 +329,8 @@ pub struct OAuth {
     registrations: Limiter,
     pages: Limiter,
     wrong_approvals: Limiter,
+    /// `--trusted-proxy`: the peers whose forwarding headers name the caller (`oauth_caller.rs`).
+    proxies: Proxies,
     /// The last error of `reload`, reported once.
     reload_error: Mutex<Option<String>>,
 }
@@ -298,11 +356,26 @@ impl OAuth {
             flushed: Mutex::new(Instant::now()),
             pending: Mutex::new(HashMap::new()),
             grants: Mutex::new(HashMap::new()),
-            registrations: Limiter::new(REGISTER_PER_MIN),
-            pages: Limiter::new(PAGES_PER_MIN),
-            wrong_approvals: Limiter::new(WRONG_APPROVALS_PER_MIN),
+            registrations: Limiter::new(REGISTER_PER_CALLER, REGISTER_PER_MIN),
+            pages: Limiter::new(PAGES_PER_CALLER, PAGES_PER_MIN),
+            wrong_approvals: Limiter::new(WRONG_APPROVALS_PER_CALLER, WRONG_APPROVALS_PER_MIN),
+            proxies: Proxies::default(),
             reload_error: Mutex::new(None),
         })
+    }
+
+    /// The proxies in front of the server (`--trusted-proxy`) whose `X-Forwarded-For` and `Forwarded` name the caller
+    /// of the limits. None by default: the caller is the peer of the connection, as `serve::http` gives it in
+    /// `ConnectInfo`. A router served another way gives none (`into_make_service_with_connect_info::<SocketAddr>()`
+    /// does): then every request is one caller, and only the counts of the whole server hold.
+    pub fn with_trusted_proxies(mut self, list: Vec<TrustedProxy>) -> OAuth {
+        self.proxies = Proxies::new(list);
+        self
+    }
+
+    /// The number of `--trusted-proxy` values.
+    pub fn trusted_proxies(&self) -> usize {
+        self.proxies.len()
     }
 
     /// The public URL (canonical) and the login file.
@@ -477,6 +550,20 @@ fn oauth_of(srv: &Server) -> Result<Arc<OAuth>, Response> {
     srv.oauth.clone().ok_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
+/// The peer of the connection, as `serve::http` puts it on each request.
+type Peer = Option<Extension<ConnectInfo<std::net::SocketAddr>>>;
+
+fn caller_of(o: &OAuth, peer: Peer, h: &HeaderMap) -> Result<Caller, oauth_caller::BadForwarding> {
+    oauth_caller::caller(peer.map(|Extension(ConnectInfo(a))| a), h, &o.proxies)
+}
+
+/// The answers to a trusted proxy whose forwarding headers name no caller. They quote no header.
+const BAD_FORWARDING: &str = "the forwarding headers of the proxy in front of this server cannot be read";
+
+fn bad_forwarding_page() -> Response {
+    page::message(StatusCode::BAD_REQUEST, "This request cannot be read", "The proxy in front of this server sent forwarding headers that cannot be read. Ask your admin to check the proxy.")
+}
+
 /// A JSON answer that no cache keeps (RFC 6749 §5.1).
 fn no_store(status: StatusCode, body: serde_json::Value) -> Response {
     let mut r = (status, [(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response();
@@ -585,7 +672,7 @@ fn content_type_is(h: &HeaderMap, want: &str) -> bool {
 
 /// `POST /oauth/register`: Dynamic Client Registration (RFC 7591). Public: any program may register; the consent
 /// page is where a person decides.
-async fn register(State(srv): State<Server>, h: HeaderMap, body: Body) -> Response {
+async fn register(State(srv): State<Server>, peer: Peer, h: HeaderMap, body: Body) -> Response {
     let o = match oauth_of(&srv) {
         Ok(o) => o,
         Err(r) => return r,
@@ -593,7 +680,11 @@ async fn register(State(srv): State<Server>, h: HeaderMap, body: Body) -> Respon
     if !content_type_is(&h, "application/json") {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "invalid_client_metadata", "the body must be application/json (RFC 7591)");
     }
-    if !o.registrations.hit() {
+    // Counted before the body is read: a body that is not a registration counts too.
+    let Ok(caller) = caller_of(&o, peer, &h) else {
+        return error(StatusCode::BAD_REQUEST, "invalid_request", BAD_FORWARDING);
+    };
+    if !o.registrations.hit(caller) {
         return error(StatusCode::TOO_MANY_REQUESTS, "temporarily_unavailable", "too many apps registered in the last minute: try again in a minute");
     }
     let body = match srv.body_at_most(&h, body, FORM_BODY).await {
@@ -754,7 +845,7 @@ fn bad_link(why: &str) -> Response {
 /// `GET /oauth/authorize`: checks the request and shows the consent page. Every error is shown on a page and never
 /// redirected to: anyone can register a redirect URI, so a redirect before the person acts would make this server an
 /// open redirect (RFC 9700 §4.11.2; review of ANU-116). After the person acts ("Deny"), the answer goes to the app.
-async fn authorize_page(State(srv): State<Server>, uri: Uri) -> Response {
+async fn authorize_page(State(srv): State<Server>, peer: Peer, h: HeaderMap, uri: Uri) -> Response {
     let o = match oauth_of(&srv) {
         Ok(o) => o,
         Err(r) => return r,
@@ -792,8 +883,9 @@ async fn authorize_page(State(srv): State<Server>, uri: Uri) -> Response {
         return bad_link("Its resource is not this server's MCP endpoint.");
     }
     // Only a valid link of a registered app counts: made-up links use up no page (re-check of the review of ANU-116).
-    if !o.pages.hit() {
-        return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many logins at once", "Too many login pages were opened on this server in the last minute. Wait a minute, then start the login again from your AI agent.");
+    let Ok(caller) = caller_of(&o, peer, &h) else { return bad_forwarding_page() };
+    if !o.pages.hit(caller) {
+        return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many logins at once", "Too many login pages were opened in the last minute. Wait a minute, then start the login again from your AI agent.");
     }
     // The scope asked for is not needed: a login reads, and nothing else (RFC 6749 §3.3: the server may ignore it).
     let (request, csrf, cookie) = match (oauth_book::random_hex(32), oauth_book::random_hex(32), oauth_book::random_hex(32)) {
@@ -841,7 +933,7 @@ fn cookie<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 /// `POST /oauth/authorize`: the consent form. `action` `check` (the key or code: then the page asks for the tenant),
 /// `allow` or `deny`. The form must carry the page's CSRF token and come with the page's cookie.
-async fn authorize_form(State(srv): State<Server>, h: HeaderMap, body: Body) -> Response {
+async fn authorize_form(State(srv): State<Server>, peer: Peer, h: HeaderMap, body: Body) -> Response {
     let o = match oauth_of(&srv) {
         Ok(o) => o,
         Err(r) => return r,
@@ -860,6 +952,8 @@ async fn authorize_form(State(srv): State<Server>, h: HeaderMap, body: Body) -> 
     let get = |k: &str| f.get(k).map(String::as_str);
     let key = sha256_hex(get("request").unwrap_or(""));
     let ended = || page::message(StatusCode::BAD_REQUEST, "This login page has ended", "A login page works for 10 minutes and once. Start the login again from your AI agent.");
+    // Read before the lock of the map, used only by the check of a login code.
+    let who = caller_of(&o, peer, &h);
     // The map is held only in this block (no await in it): an approval takes its page out of the map.
     let allowed = {
         let mut pending = o.pending.lock().unwrap();
@@ -878,23 +972,27 @@ async fn authorize_form(State(srv): State<Server>, h: HeaderMap, body: Body) -> 
                 return back_error(&o, &p.redirect_uri, p.state.as_deref(), "access_denied", "the person did not allow the login");
             }
             Some("check") => {
-                // Wrong login codes are counted for the whole server (a code is short); wrong API keys are not (a key
-                // is 256 random bits), so made-up keys stop no one with a good key (review of ANU-116).
+                // Wrong login codes are counted per caller and for the whole server (a code is short); wrong API keys
+                // are not (a key is 256 random bits), so made-up keys stop no one with a good key (review of ANU-116).
+                // A refused check is no try of the page.
                 let credential = get("credential").unwrap_or("").trim();
                 let code = !credential.starts_with("mgp_");
-                if code && o.wrong_approvals.over() {
-                    return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many wrong login codes", "This server took too many wrong login codes in the last minute. Wait a minute and try again, or use an API key with the read right.");
-                }
+                let checked = if code {
+                    let Ok(caller) = who else { return bad_forwarding_page() };
+                    match o.wrong_approvals.count_failure(caller, || approver(&o, &keys, credential)) {
+                        Some(r) => r,
+                        None => return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many wrong login codes", "Too many wrong login codes were sent in the last minute. Wait a minute and try again, or use an API key with the read right."),
+                    }
+                } else {
+                    approver(&o, &keys, credential)
+                };
                 let request = get("request").unwrap_or("");
-                return match approver(&o, &keys, credential) {
+                return match checked {
                     Ok((a, tenant)) => {
                         p.approved = Some((a, tenant.clone()));
                         page::confirm(&page::Ask { client: &p.client_name, server: &o.public, redirect: &p.redirect_uri, request, csrf: &p.csrf, error: None }, &tenant, if code { "code" } else { "key" })
                     }
                     Err(()) => {
-                        if code {
-                            o.wrong_approvals.hit();
-                        }
                         p.tries += 1;
                         if p.tries >= TRIES {
                             pending.remove(&key);
@@ -1319,11 +1417,104 @@ mod tests {
         assert_eq!(clean_name(Some(&"x".repeat(200))).len(), 80);
     }
 
+    fn v4(n: u32) -> Caller {
+        Caller::V4(n)
+    }
+
     #[test]
-    fn a_limiter_counts_per_minute() {
-        let l = Limiter::new(2);
-        assert!(l.hit() && l.hit() && !l.hit() && l.over());
-        l.window.lock().unwrap().0 -= Duration::from_secs(61);
-        assert!(!l.over() && l.hit());
+    fn a_limiter_counts_per_caller_and_for_the_whole_server() {
+        let t0 = Instant::now();
+        let l = Limiter::starting(2, 5, t0);
+        let at = |c: u32| l.hit_at(v4(c), || t0);
+        assert!(at(1) && at(1) && !at(1), "the third of one caller");
+        assert!(at(2) && at(2), "another caller is not held up");
+        // Refusals of a caller count nothing: the whole server has 4 of 5.
+        for _ in 0..10 {
+            assert!(!at(1));
+        }
+        assert_eq!(l.window.lock().unwrap().total, 4);
+        assert!(at(3) && !at(4), "the fifth of the server, then none, also for a new caller");
+        assert!(!l.window.lock().unwrap().by_caller.contains_key(&v4(4)), "a refused caller is not kept");
+        // Unknown (no peer) is one caller like any other.
+        let u = Limiter::starting(2, 5, t0);
+        assert!(u.hit_at(Caller::Unknown, || t0) && u.hit_at(Caller::Unknown, || t0) && !u.hit_at(Caller::Unknown, || t0));
+    }
+
+    #[test]
+    fn a_limiter_starts_again_exactly_a_minute_after_its_start() {
+        let t0 = Instant::now();
+        let l = Limiter::starting(1, 1, t0);
+        assert!(l.hit_at(v4(1), || t0));
+        assert!(!l.hit_at(v4(2), || t0 + WINDOW - Duration::from_millis(1)), "59.999 s: the same minute");
+        assert!(l.hit_at(v4(2), || t0 + WINDOW), "60 s: a new minute");
+        let w = l.window.lock().unwrap();
+        assert_eq!((w.start, w.total, w.by_caller.len()), (t0 + WINDOW, 1, 1), "both counts start again together");
+        drop(w);
+        // A time before the start (sampled before another request took the lock) rolls nothing back.
+        assert!(!l.hit_at(v4(3), || t0));
+    }
+
+    #[test]
+    fn a_limiter_keeps_at_most_one_entry_per_counted_event() {
+        let t0 = Instant::now();
+        let l = Limiter::starting(PAGES_PER_CALLER, PAGES_PER_MIN, t0);
+        // A caller with a new address every request: the map grows only with counted ones.
+        let mut ok = 0;
+        for i in 0..10_000 {
+            ok += u32::from(l.hit_at(v4(i), || t0));
+        }
+        let w = l.window.lock().unwrap();
+        assert_eq!((ok, w.total, w.by_caller.len()), (PAGES_PER_MIN, PAGES_PER_MIN, PAGES_PER_MIN as usize));
+        drop(w);
+        // All three limiters together: at most 390 callers in memory.
+        assert_eq!(REGISTER_PER_MIN + PAGES_PER_MIN + WRONG_APPROVALS_PER_MIN, 390);
+        assert!(REGISTER_PER_CALLER < REGISTER_PER_MIN && PAGES_PER_CALLER < PAGES_PER_MIN && WRONG_APPROVALS_PER_CALLER < WRONG_APPROVALS_PER_MIN);
+        assert_eq!(WRONG_APPROVALS_PER_CALLER, TRIES, "one caller ends one page before its count is used up");
+    }
+
+    #[test]
+    fn a_failure_is_counted_only_when_it_fails_and_only_when_allowed() {
+        let t0 = Instant::now();
+        let l = Limiter::starting(2, 3, t0);
+        let check = |c: u32, r: Result<(), ()>| {
+            let mut ran = false;
+            let out = l.count_failure_at(v4(c), || t0, || {
+                ran = true;
+                r
+            });
+            (out, ran)
+        };
+        assert_eq!(check(1, Ok(())), (Some(Ok(())), true), "a good one counts nothing");
+        assert_eq!(check(1, Err(())), (Some(Err(())), true));
+        assert_eq!(check(1, Err(())), (Some(Err(())), true));
+        assert_eq!(check(1, Ok(())), (None, false), "used up: not even a good one is checked");
+        assert_eq!(check(2, Ok(())), (Some(Ok(())), true), "another caller");
+        assert_eq!(check(2, Err(())), (Some(Err(())), true));
+        assert_eq!(check(3, Ok(())), (None, false), "the whole server is used up");
+        assert_eq!(l.window.lock().unwrap().total, 3);
+    }
+
+    #[test]
+    fn two_requests_at_once_cannot_both_take_the_last_place() {
+        for _ in 0..50 {
+            let l = Arc::new(Limiter::new(1, 100));
+            let go = Arc::new(std::sync::Barrier::new(8));
+            let hits: Vec<_> = (0..8)
+                .map(|i| {
+                    let (l, go) = (l.clone(), go.clone());
+                    std::thread::spawn(move || {
+                        go.wait();
+                        if i % 2 == 0 {
+                            l.hit(Caller::Unknown)
+                        } else {
+                            l.count_failure(Caller::Unknown, || Err::<(), ()>(())).is_some()
+                        }
+                    })
+                })
+                .collect();
+            let won = hits.into_iter().map(|h| h.join().unwrap()).filter(|w| *w).count();
+            assert_eq!(won, 1);
+            assert_eq!(l.window.lock().unwrap().total, 1);
+        }
     }
 }

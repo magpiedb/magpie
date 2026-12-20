@@ -18,6 +18,7 @@ mod mcp_prompts;
 pub mod oauth;
 pub mod oauth_book;
 pub mod oauth_cli;
+mod oauth_caller;
 mod oauth_page;
 pub mod budget;
 pub mod demo;
