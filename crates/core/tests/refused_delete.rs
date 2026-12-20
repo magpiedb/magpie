@@ -657,6 +657,39 @@ fn a_restore_gives_the_decision_of_an_open() -> Result<()> {
     Ok(())
 }
 
+/// A number of a delete filter that is not finite (the review of ANU-149). `serde_json` writes infinity and NaN as
+/// `null`, and the log record then reads back as "no bound": the first store deleted nothing, and an open or a
+/// restore that applies the record deleted the trace and its score. Such a delete is refused at the call, with
+/// nothing in the log.
+#[test]
+fn a_delete_with_a_number_that_is_not_finite_is_refused() -> Result<()> {
+    let _one = one();
+    for (min, max) in [(Some(f64::INFINITY), None), (None, Some(f64::NEG_INFINITY)), (Some(f64::NAN), None), (None, Some(f64::NAN))] {
+        let ctx = format!("min {min:?}, max {max:?}");
+        let (d, base) = (dir("not-finite"), dir("not-finite-base"));
+        let opts = Options { durability: Durability::Disk, ..manual() };
+        let sink = Arc::new(CopyLog::default());
+        let st = Store::open(&d, Options { log_sink: Some(sink.clone()), ..opts.clone() })?;
+        st.backup(&base)?;
+        st.write(vec![sp("a", "s", 1_000, "u", "hello", "bye")])?;
+        st.write_scores([Score::new("a", "quality", 0.5, 1_001)])?;
+        let what = DeleteTraces::Filter(TraceFilter { any_score: vec![ScoreFilter { name: "quality".into(), min, max, ..Default::default() }], ..Default::default() });
+        let records = sink.0.lock().unwrap().len();
+        let got = st.delete_traces(&what);
+        assert!(matches!(got, Err(Error::InvalidQuery(_))), "{ctx}: the delete must be refused at the call, got {got:?}");
+        assert_eq!(sink.0.lock().unwrap().len(), records, "{ctx}: the refused delete has a record in the log");
+        st.close()?;
+        let r = sink.restore(&base, &opts)?;
+        let got = (r.span_count(), r.get_scores("a")?.len());
+        r.close()?;
+        assert_eq!(got, (1, 1), "{ctx}: a restore lost the trace or its score");
+        for f in [&d, &base] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
 /// Not a test: leaves a restore whose log has an outcome record (`Op::DeleteOutcome`) after its commit, not opened:
 /// `REFUSED_DELETE_MAKE=<a new folder> cargo test --release -p magpiedb --test refused_delete
 /// leave_a_restore_with_an_outcome -- --ignored --nocapture`. A build before ANU-149 must refuse to open it and
