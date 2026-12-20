@@ -1,0 +1,20 @@
+# HEAD 957ba95adc40fe0b4915271a359c6b53fc583221 test ffb981279f2e7a58f9196597d61baa4a0c11ed05 src clean; taskset -c 0-1 (2 CPUs of 4)
+run 1 rc=0
+log of 8 MiB: {"commits":3,"merges_started":[2,0],"peak_counted_mb":46.37255573272705,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[8,1],"peak_counted_mb":49.830360412597656,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+run 2 rc=101
+log of 8 MiB: {"commits":3,"merges_started":[2,0],"peak_counted_mb":44.784223556518555,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[8,1],"peak_counted_mb":53.80648994445801,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 44.784223556518555 MiB, of 32 MiB 53.80648994445801 MiB
+run 3 rc=101
+log of 8 MiB: {"commits":3,"merges_started":[2,0],"peak_counted_mb":46.34893035888672,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[8,1],"peak_counted_mb":53.104498863220215,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 46.34893035888672 MiB, of 32 MiB 53.104498863220215 MiB
+run 4 rc=101
+log of 8 MiB: {"commits":3,"merges_started":[2,0],"peak_counted_mb":44.89435386657715,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[9,1],"peak_counted_mb":52.83891582489014,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 44.89435386657715 MiB, of 32 MiB 52.83891582489014 MiB
+run 5 rc=101
+log of 8 MiB: {"commits":3,"merges_started":[2,0],"peak_counted_mb":46.0459098815918,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[9,1],"peak_counted_mb":53.402164459228516,"phys_footprint_lifetime_max_mb":0.0,"phys_footprint_mb":0.0,"spans":513}
+the open of 8 MiB of log took 46.0459098815918 MiB, of 32 MiB 53.402164459228516 MiB

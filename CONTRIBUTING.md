@@ -2,6 +2,8 @@
 
 Thank you for your interest. Bug reports, small fixes and documentation changes are welcome.
 
+Everyone who takes part in Magpie follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Report a bug
 
 Open an issue with the bug form. Include the version or commit, your OS, what you expected, what happened, and the smallest steps that show it. Use made-up data: never paste real prompts, keys or customer text.

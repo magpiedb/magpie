@@ -1,0 +1,7 @@
+# HEAD 957ba95adc40fe0b4915271a359c6b53fc583221 test c15ce268f266701c6f7eacd344f22b16f23ff367 src clean; taskset -c 0 (1 CPUs of 4)
+run 1 rc=101
+merges started (span index, traces index)
+left: [2, 0]
+run 2 rc=101
+merges started (span index, traces index)
+left: [2, 0]

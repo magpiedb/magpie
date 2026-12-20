@@ -1,0 +1,11 @@
+--- a/crates/core/tests/write_memory.rs
++++ b/crates/core/tests/write_memory.rs
+@@ -282,7 +282,7 @@
+     // 10.8 MiB apart. `opts` does not stop them; a volume with no room does (`merge_room`), and the open still applies
+     // the log and commits (`tests/disk_space.rs`).
+     let free = testing::FREE_BYTES.replace(Some(0));
+-    let opened = Store::open(&d, Options { min_free_bytes: Some(1), load_memory_bytes: Some(0), ..opts(Durability::Os, OPEN_QUEUE) });
++    let opened = Store::open(&d, Options { min_free_bytes: Some(1), load_memory_bytes: Some(0), ..opts(Durability::Os, 64 * MB) });
+     testing::FREE_BYTES.set(free);
+     let st = opened?;
+     // A fresh process: the counts are of this open only.
