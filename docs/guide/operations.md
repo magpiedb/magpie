@@ -664,6 +664,10 @@ The limit is:
 ### Write memory
 
 - **One store:** a writer heap of 256 MB and a write queue of 256 MB. The store keeps its write memory to about 2 to 3 times the queue plus the heap. That is a rule of the code, not a measured peak.
+  - One write larger than the queue is taken whole, alone in the queue. With such writes the limit is about 3 times the largest write, plus the heap.
+  - A bulk load has its own budget (`load_memory_bytes`). While it runs, more than the queue can wait for a commit.
+  - The open after a hard stop has the same limit: it applies the write log one record after the other and commits as it goes (`docs/FINDINGS.md` F178).
+  - The queue counts the input, the output and the error of each span, plus about 4 KB. Not its attributes and events: spans with very large attributes can take more.
 - **A tenant store:** 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured).
 - **A store with `--pieces`:** up to 128 MiB more, for the traces that are open. And the memory of the texts it has seen (`docs/FINDINGS.md` F168, F173):
   - In 0.2.0: up to 13 MB more for each store.

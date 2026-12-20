@@ -104,13 +104,28 @@ pub struct Options {
     /// A commit is also made when this many bytes are handed to the index but not yet committed. Together the two bound
     /// the memory of the write path to about 2 to 3 times this value plus `writer_heap_bytes`.
     ///
+    /// One write larger than this value is taken whole: it waits until the queue is empty and goes in alone. With such
+    /// writes the bound is about 3 times the larger of this value and the largest write, plus `writer_heap_bytes`.
+    ///
+    /// The open after a hard stop applies the write log one record after the other and commits by the same rule, so it
+    /// has the same bound.
+    ///
     /// What counts:
     ///
-    /// - A queued span: its text plus 4 KB.
-    /// - A span that waits for its commit: its text, 512 bytes, and the first 200 characters of its input and of its
-    ///   output, which the writer holds until the commit.
+    /// - A queued span: its input, its output and its error, plus 4 KB.
+    /// - A span that waits for its commit: the same three texts, 512 bytes, and the first 200 characters of its input
+    ///   and of its output, which the writer holds until the commit.
     /// - A score, in both: its texts plus 256 bytes. So `write_scores` waits as `write` does.
-    // 512 bytes: `FACT_BYTES`; 200 characters: `KEPT_PREVIEW_CHARS`; a score: `SCORE_BYTES`.
+    /// - A `delete_trace` that waits for its commit: 4 KB. Nothing in the queue.
+    ///
+    /// Not counted: the attributes and the events of a span.
+    ///
+    /// A bulk load has its own budget, `load_memory_bytes`: while a load runs the store commits by that budget, and
+    /// more than this value can wait for a commit.
+    // 512 bytes: `FACT_BYTES`; 200 characters: `KEPT_PREVIEW_CHARS`; a score: `SCORE_BYTES`; the three texts:
+    // `span_texts`; a delete: `TRACE_DELETE_BYTES`. The bound with a large write: the queue holds at most the larger of the two, and what waits for a
+    // commit is under this value plus one write (the commit comes after the write that reaches it). ANU-77, F178.
+    // Attributes and events: ANU-81.
     pub max_queued_bytes: usize,
     /// Memory the writer may use before it flushes a segment. Not a hard cap on process memory (F9).
     pub writer_heap_bytes: usize,
@@ -750,6 +765,10 @@ const FACT_BYTES: usize = 512;
 /// What one score counts besides its texts (`score_bytes`): its numbers, and the names of the fields in its record
 /// and in its document.
 const SCORE_BYTES: usize = 256;
+/// What one `delete_trace` counts for the commit by size: its entry of the pending traces and its delete in both
+/// indexes, which stay until the commit. Measured: about 3.5 KB for each (`tests/write_memory.rs`, F178). The count had
+/// nothing for it, so a store with no commit timer held any number of them in no commit (ANU-77).
+const TRACE_DELETE_BYTES: usize = 4096;
 
 /// The bytes of one score: its texts and `SCORE_BYTES`. A score counts them (or the bytes of its record in the
 /// write log, when those are more) for the reserve of free space (`Store::room`), in the queue to the writer thread,
@@ -759,6 +778,14 @@ const SCORE_BYTES: usize = 256;
 fn score_bytes(s: &Score) -> usize {
     let texts = [&s.span_id, &s.session_id, &s.label, &s.source, &s.comment, &s.author_id, &s.eval_id];
     SCORE_BYTES + s.trace_id.len() + s.name.len() + texts.iter().map(|t| t.as_ref().map_or(0, String::len)).sum::<usize>()
+}
+/// The bytes of the texts of a span that the index holds until its commit: its input, its output and its error (three
+/// text fields, indexed and stored). The queue to the writer thread and the count of what waits for a commit
+/// (`Writer::uncommitted_bytes`) both count them, from here. (The count of a commit had no error: a store with no commit
+/// timer held any amount of error text in no commit, and its memory grew with it. ANU-77, F178.) Not its attributes
+/// and events: neither count has them (ANU-81).
+fn span_texts(s: &Span) -> usize {
+    s.input.len() + s.output.len() + s.error.as_ref().map_or(0, String::len)
 }
 /// What the reference of a pending span holds until the commit (`SpanFact::at`): 24 bytes, in a block of its own.
 /// Only for a store that keeps references (docs/DESIGN-PIECES.md 3.10).
@@ -2287,6 +2314,8 @@ struct Item {
     fact: SpanFact,
     /// The bytes of its input and its output.
     text: u64,
+    /// The bytes of its texts (`span_texts`): what the queue to the writer thread and the count of a commit hold of it.
+    texts: usize,
     /// Its document, without the texts in `cuts`, and the memory that it holds, with these texts.
     doc: TantivyDocument,
     held: usize,
@@ -2455,9 +2484,9 @@ struct Writer {
     committed_seq: u64,
     last_opstamp: u64,
     dirty: bool,
-    /// Bytes of spans handed to the index since the last commit: text plus `FACT_BYTES` per span.
+    /// Bytes of spans handed to the index since the last commit: their texts (`span_texts`) plus `FACT_BYTES` per span.
     uncommitted_bytes: usize,
-    /// Of `uncommitted_bytes`: the inputs and outputs.
+    /// Of `uncommitted_bytes`: the texts.
     uncommitted_text: usize,
     /// What the documents of these spans held in memory (`Item::held`).
     uncommitted_held: usize,
@@ -2644,7 +2673,7 @@ impl Writer {
                 }
                 let (mut batch_text, mut batch_held) = (0, 0);
                 for (k, item) in items.into_iter().enumerate() {
-                    let Item { trace_id, mut fact, text, doc, held, mut cuts, kept, at_least } = item;
+                    let Item { trace_id, mut fact, text, texts, doc, held, mut cuts, kept, at_least } = item;
                     // What the group gets: less text and other bytes when the writer plans a text of the span (below).
                     let (mut group_text, mut group_held) = (text as usize, held);
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
@@ -2665,8 +2694,8 @@ impl Writer {
                     self.spans += 1;
                     // Until the commit, the fact also holds the start of the span's input and output: the summary of
                     // its trace may need them, and the index cannot give them back before the commit.
-                    self.uncommitted_bytes += text as usize + FACT_BYTES + fact.text_bytes();
-                    self.uncommitted_text += text as usize;
+                    self.uncommitted_bytes += texts + FACT_BYTES + fact.text_bytes();
+                    self.uncommitted_text += texts;
                     self.uncommitted_held += held;
                     let forced = self.forced();
                     let hour = fact.started_at.div_euclid(HOUR_MS);
@@ -2970,6 +2999,7 @@ impl Writer {
                 self.bulk.remove(&self.index, &trace_id, ids, waiting.map_or(0, |p| p.facts.len), true, query)?;
                 self.traces.delete_term(Term::from_field_text(self.fields.trace_id, &trace_id));
                 self.pending.insert(trace_id, PendingTrace { reset: true, ..Default::default() });
+                self.uncommitted_bytes += TRACE_DELETE_BYTES;
             }
         }
         Ok(())
@@ -3955,6 +3985,22 @@ impl Writer {
         Ok(out)
     }
 
+    /// After a write: is a commit due for the memory that the writer holds since the last one? ONE rule, asked by the
+    /// writer thread after each write and by the replay of the log at an open after each record (ANU-77: the replay
+    /// applied a whole log and committed once, at its end, so its memory grew with the log).
+    fn commit_due(&mut self) -> bool {
+        // Gate 6 (D-g6w-6): W holds three quarters or more: committed tables go first, and when the pending ones hold
+        // it, a commit (between two operations, never inside one).
+        let room = self.batch_words.budget().pressed() && {
+            self.evict_for_room();
+            self.batch_words.budget().pressed() && self.dirty
+        };
+        if room {
+            self.batch_words.budget().count(9, 1);
+        }
+        room || self.full()
+    }
+
     /// Is it time for a commit, for what the store holds in memory since the last one?
     fn full(&self) -> bool {
         let Some(l) = self.bulk.limits.filter(|_| self.bulk.on()) else { return self.uncommitted_bytes >= self.opts.max_queued_bytes };
@@ -4156,20 +4202,12 @@ impl Writer {
                     // the index queues documents by count, not by bytes, and only a commit drains it. While
                     // the commit runs, the queue fills and `write` waits. That is the memory bound.
                     let due = deadline.is_some_and(|d| Instant::now() >= d);
-                    // Gate 6 (D-g6w-6): W holds three quarters or more: committed tables go first, and when the
-                    // pending ones hold it, a commit (between two operations, never inside one).
-                    let room = self.batch_words.budget().pressed() && {
-                        self.evict_for_room();
-                        self.batch_words.budget().pressed() && self.dirty
-                    };
+                    let full = self.commit_due();
                     if self.push_out > 0 && self.batch % self.push_out == 0 {
                         let pending = &self.pending;
                         testing::PUSHED_OUT.fetch_add(self.cache.forget_tables(|id, _| !pending.contains_key(id)), Relaxed);
                     }
-                    if room {
-                        self.batch_words.budget().count(9, 1);
-                    }
-                    if (due || room || self.full()) && shared.failed.lock().unwrap().is_none() {
+                    if (due || full) && shared.failed.lock().unwrap().is_none() {
                         if let Err(e) = self.commit_now(false) {
                             fail(&shared, &e);
                         }
@@ -5921,13 +5959,17 @@ impl Store {
             }
             // `repair_only`: the records stay in their files (`Wal::open` keeps a file whose records no commit
             // holds), and this store ends with no commit.
-            let replay = if apply_log { replay } else { Vec::new() };
-            let replayed = !replay.is_empty();
-            // The records are all in memory here, and what this loop makes of them comes next to them: with no more
-            // than this the allocator keeps the memory of the records that are done (`give_back`, F156).
+            let replayed = apply_log && !replay.is_empty();
+            // The records come one after the other from the reader of the log (`wal::Replay`: at most two in memory),
+            // and the writer commits by its own rule while it applies them (`commit_due`): the memory of the open does
+            // not grow with the log (ANU-77, F178; before, it read every record first and committed all of them at the
+            // end). The allocator keeps the memory of the records that are done, up to this much (`give_back`, F156).
             const GIVE_BACK_EVERY: usize = 64 << 20;
             let mut done = 0;
-            for Replayed { seq, op, file, at, spans: places } in replay {
+            // Not when `repair` has committed every record of the log already: its commit removed their files.
+            let mut records = if replayed && replay.last_seq() > w.committed_seq { Some(replay.read()?) } else { None };
+            for r in records.iter_mut().flatten() {
+                let Replayed { seq, op, file, at, spans: places } = r?;
                 if seq <= w.committed_seq {
                     continue; // the record of a drop or a delete that `repair` finished
                 }
@@ -5953,11 +5995,15 @@ impl Store {
                 w.apply(op, Appended { seq, file, at }, false)?;
                 w.applied_seq = seq;
                 done += w.uncommitted_held.saturating_sub(bytes);
+                if w.commit_due() {
+                    w.commit_now(false)?;
+                }
                 if done >= GIVE_BACK_EVERY {
                     crate::bulk::give_back();
                     done = 0;
                 }
             }
+            drop(records);
             if (fresh || replayed) && apply_log {
                 w.commit_now(true)?;
             }
@@ -6697,25 +6743,25 @@ fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, seen: Opt
         .into_iter()
         .map(|s| {
             let marks = marks.next().unwrap_or_default();
-            let text = (s.input.len() + s.output.len()) as u64;
-            // What one queued span holds in memory: its text once (in the document, or cut), plus the document's
+            let (text, texts) = ((s.input.len() + s.output.len()) as u64, span_texts(&s));
+            // What one queued span holds in memory: its texts once (in the document, or cut), plus the document's
             // own structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`). What a
             // cut text holds next to its text (its pieces and their identities) is counted below.
-            bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096;
+            bytes += texts + 4096;
             let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
             let kept = keep.then(|| Box::new(s.clone()));
             #[cfg(any(test, feature = "test-pieces-by-hand"))]
             if let Some(layout) = testing::by_hand(&s.trace_id, &s.span_id) {
-                let texts = [s.input.clone(), s.output.clone()];
+                let both = [s.input.clone(), s.output.clone()];
                 let (doc, _) = fields.to_doc(s, [None, None])?;
-                let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
-                return Ok(Item { trace_id, fact, text, held: doc.held_bytes(), doc, cuts: [None, None], kept, at_least });
+                let (doc, at_least) = crate::hand::lay_out(fields, doc, &both, &layout)?;
+                return Ok(Item { trace_id, fact, text, texts, held: doc.held_bytes(), doc, cuts: [None, None], kept, at_least });
             }
             let (doc, cuts) = if rules { fields.to_doc(s, marks)? } else { fields.to_doc_as_it_is(s, marks)? };
             bytes += cuts.iter().flatten().map(|c| c.side_bytes()).sum::<usize>();
             // As a store with no pieces counts it: the two start and end a load at the same writes.
             let held = doc.held_bytes() + cuts.iter().flatten().map(|c| c.text.len()).sum::<usize>();
-            Ok(Item { trace_id, fact, text, held, doc, cuts, kept, at_least: 0 })
+            Ok(Item { trace_id, fact, text, texts, held, doc, cuts, kept, at_least: 0 })
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((bytes, Prepared::Spans { replace, items, places }))

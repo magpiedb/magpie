@@ -1,0 +1,9 @@
+# 907fe5afd43ef33d4a157d6ddebfcd5eef53d982 clean; Now drawing from 'Battery Power'
+
+running 1 test
+test an_error_text_takes_the_memory_of_an_input ... {"committed_spans":2048,"peak_counted_mb":57.976362228393555,"phys_footprint_lifetime_max_mb":51.17230987548828,"phys_footprint_mb":16.35980987548828,"queued_bytes":0,"text":"input","waiting_bytes":0,"written_mb":64}
+{"committed_spans":2048,"peak_counted_mb":57.49166393280029,"phys_footprint_lifetime_max_mb":50.89105987548828,"phys_footprint_mb":16.14105987548828,"queued_bytes":0,"text":"error","waiting_bytes":0,"written_mb":64}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 8.15s
+

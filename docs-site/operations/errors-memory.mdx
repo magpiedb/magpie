@@ -53,6 +53,10 @@ On a small machine (or a container with 1 GB of memory), lower the SDK's batch (
 | part | limit |
 |---|---|
 | one store | A writer heap of 256 MB and a write queue of 256 MB. The store keeps its write memory to about 2 to 3 times the queue plus the heap: a rule of the code, not a measured peak. |
+| one write larger than the queue | It is taken whole, alone in the queue. With such writes the limit is about 3 times the largest write, plus the heap (a rule of the code). |
+| a bulk load | It has its own budget (`load_memory_bytes`). While it runs, more than the queue can wait for a commit. |
+| the open after a hard stop | The same limit. The store applies its write log one record after the other and commits as it goes ([`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F178). |
+| what the queue counts | The input, the output and the error of each span, plus about 4 KB. Not its attributes and events: spans with very large attributes can take more. |
 | one tenant store | 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured). |
 | one store with `--pieces` | Up to 128 MiB more, for the traces that are open. From the next release, about 610 bytes for a trace of 9 spans in our test (F173). |
 | all stores with `--pieces` | In 0.2.0, up to 13 MB for each store, to know the texts it has seen. From the next release, at most 64 MiB for all stores together, plus 64 KB for each open store (100 stores: 70.4 MiB). Nothing after 15 minutes with no write ([`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F173). |

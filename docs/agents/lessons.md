@@ -88,6 +88,7 @@ From Rule 1 of the root `AGENTS.md`: no claim without proof. Each line is a mist
 - A planted bug that no test finds can have a second check behind it (the field of a text was in its hash and compared again, ANU-140). Plant the bug in both places before you call the test weak.
 - Main had no CI run for one commit (79466ff6, 2026-12-13): a new `run:` line in `ci.yml` held `postings:: positions::`, and `: ` in a plain YAML value is an error. Every test was green, because no test reads the workflow files. After a change there: `for f in .github/workflows/*.yml; do ruby -ryaml -e 'YAML.load_file(ARGV[0])' $f || echo "BAD $f"; done`, and a command with a colon goes into a `run: |` block.
 - A core test failed once on GitHub with "Directory not empty" when it removed its folder (2026-12-13). Not the engine: the TEST read the index with `Index::reader()`, whose thread looks at the folder and makes a lock file there after the reader is gone (1 of 3,000 removes failed in a loop; 0 of 3,000 with `ReloadPolicy::Manual`). In a test on a folder: `magpiedb::internals::searcher(&index)`.
+- The first replay that read the write log a second time, record by record (ANU-77), read files that were gone: at an open, `repair` finishes a half-done delete, and its commit can hold every record of the log and remove the log files. The old replay had read all records before that. A reader that comes back to files later must ask what can remove them in between (`Replay::last_seq`). `crash_between_the_two_commits_of_a_delete` found it.
 
 ## The launch proof campaign
 

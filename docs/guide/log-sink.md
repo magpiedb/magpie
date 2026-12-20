@@ -198,6 +198,12 @@ A test shows it, on a clock that the test moves: 8 writes came during one wait o
 
 **A new copy** starts with the oldest record that the store's log still has. Take a backup after you start a new copy, and use that backup or a later one with it.
 
+**A limit: deletes by a text filter.** The copy holds the request of a delete, not its outcome. OPEN: ANU-149.
+
+- A delete by a filter with `contains` or `prefix` is refused when the filter matches too many words in one part of the store.
+- The parts are not the same after a restore. So the restore can run a delete that the first store refused, or refuse one that it ran.
+- Deletes by id are not affected.
+
 ### What `strict_log` does
 
 `strict_log` (off by default) makes the open refuse a log it would cut short. The error names the file, and the open changes nothing. It refuses:

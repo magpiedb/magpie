@@ -464,7 +464,12 @@ fn finish(out: &Path, mut v: Value) -> R<()> {
 
 fn record(key: String, kind: &str, times: Vec<f64>, answer: Value, same: bool, oracle: &Option<HashMap<String, Value>>) -> Value {
     let want = oracle.as_ref().map(|o| o.get(&key).cloned().unwrap_or(Value::Null));
-    let ok = same && want.as_ref().is_none_or(|w| *w == answer);
+    // An export promises no order for spans with one start time (`Store::export`), and two stores with the same spans
+    // in other segments give them in another order (G6-D27: 45 of 809,982 lines of `small`, pieces off against on).
+    // So an export equals its oracle by its bytes, its lines and its multiset digest, as `g6-digest` compares it; the
+    // sha256 of the stream in order stays in the answer, for the record.
+    let same_lines = |w: &Value| kind == "export" && ["bytes", "lines", "multiset"].iter().all(|k| !w[*k].is_null() && w[*k] == answer[*k]);
+    let ok = same && want.as_ref().is_none_or(|w| *w == answer || same_lines(w));
     let why = if !same { "UNSTABLE" } else if !ok { if want == Some(Value::Null) { "NOT_IN_ORACLE" } else { "ORACLE_MISMATCH" } } else { "OK" };
     json!({"key": key, "kind": kind, "cold_ms": times.first(), "warm_ms": times.get(1..).unwrap_or(&[]), "answer": answer, "ok": ok, "code": why,
         "checked_against": if oracle.is_some() { "oracle" } else { "none (this file is an oracle)" }})
@@ -1147,4 +1152,23 @@ fn readers(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], 
         "reader_state_bytes": {"warm": used_warm, "after_eviction": used_evicted, "after_the_calls_after_eviction": used_after},
         "first_after_merge": merge, "budget": budget,
         "results": results}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// G6-D27: an export equals its oracle when it has the same lines in another order, and only then.
+    #[test]
+    fn an_export_is_compared_by_its_lines_not_by_their_order() {
+        let export = |sha: &str, multiset: &str, lines: u64| json!({"bytes": 100, "lines": lines, "sha256": sha, "multiset": multiset});
+        let oracle = Some(HashMap::from([("export".to_string(), export("aa", "m1", 5)), ("page".to_string(), json!({"rows_sha256": "aa"}))]));
+        let code = |key: &str, kind: &str, answer: Value| record(key.into(), kind, vec![1.0], answer, true, &oracle)["code"].as_str().unwrap().to_string();
+        assert_eq!(code("export", "export", export("aa", "m1", 5)), "OK");
+        assert_eq!(code("export", "export", export("bb", "m1", 5)), "OK", "the same lines in another order");
+        assert_eq!(code("export", "export", export("bb", "m2", 5)), "ORACLE_MISMATCH", "other lines");
+        assert_eq!(code("export", "export", export("bb", "m1", 6)), "ORACLE_MISMATCH", "another number of lines");
+        assert_eq!(code("export", "export", json!({"error": "x"})), "ORACLE_MISMATCH", "an error is not an export");
+        assert_eq!(code("page", "page50_previews", json!({"rows_sha256": "bb"})), "ORACLE_MISMATCH", "every other answer is exact");
+    }
 }

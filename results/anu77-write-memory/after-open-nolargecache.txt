@@ -1,0 +1,9 @@
+# 907fe5afd43ef33d4a157d6ddebfcd5eef53d982 clean; Now drawing from 'Battery Power'
+
+running 1 test
+test the_open_after_a_hard_stop_does_not_hold_the_whole_log ... log of 8 MiB: {"peak_counted_mb":44.842753410339355,"phys_footprint_lifetime_max_mb":43.062889099121094,"phys_footprint_mb":10.203514099121094,"spans":129}
+log of 32 MiB: {"peak_counted_mb":48.34656047821045,"phys_footprint_lifetime_max_mb":41.937889099121094,"phys_footprint_mb":13.359786987304688,"spans":513}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 3.06s
+

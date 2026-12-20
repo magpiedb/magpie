@@ -11151,9 +11151,94 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 
 **Open.** End-to-end latency, decoded memory under concurrency, writing and publishing new files, and S3 reads. This does not pass Gate 6.
 
-## F178. One caller can no longer use up the MCP login of others (ANU-117): limits per caller and for the whole server, and `--trusted-proxy`
+## F178. The write path keeps its memory bound: an error text counts for the commit, and the open after a hard stop no longer holds its whole log (ANU-77)
 
-**In plain words.** Before, the three limits of the MCP login counted only the whole server (F128, its limits line): one caller with 300 valid login pages in a minute made every other caller wait a minute. Now each caller has its own count next to the count of the server (D697): 10 and 60 registrations, 30 and 300 login pages, 5 and 30 wrong login codes a minute. A caller is an IPv4 address or an IPv6 /64. Behind a proxy, `--trusted-proxy` names the proxy whose `X-Forwarded-For` or `Forwarded` names the caller; from any other peer those headers change nothing.
+**Status: MEASURED in bytes, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Files: `results/anu77-write-memory/` (`run.sh before|after`; each file starts with its commit). Test: `crates/core/tests/write_memory.rs`. Decision: D697.
+
+**How it is measured.** Each case runs in a child process of its own. "Counted" is the most bytes that Rust had allocated at one time (a counting allocator). "Footprint" is the most `phys_footprint` of the child, as macOS counts it. Every store here has no commit timer, a writer heap of 16 MiB and no merges.
+
+**Hole 1: the error text.** The queue counted the input, the output and the error of a span. The count of a commit had only the input and the output. The field `error` is indexed and stored as the input is. So a span with only an error counted 512 bytes there, and a store with no timer never committed such spans by size.
+
+| a limit of 2 MiB, spans of 32 KiB | before | after |
+|---|---:|---:|
+| 16 MiB of error text: spans committed, of 512 | 0 | 512 |
+| what the count said waits | 262,144 bytes | 0 |
+| 64 MiB of error text: counted | 79.3 MiB | 57.5 MiB |
+| 64 MiB of input text: counted | 55.5 MiB | 58.0 MiB |
+
+**Hole 2: the open after a hard stop.** `Wal::open` read every record of the log into one list. The open then applied all of them, and committed once at the end. A log of 8 MiB and one of 32 MiB, both in no commit, opened with a limit of 4 MiB:
+
+| | 8 MiB of log | 32 MiB of log | more for 24 MiB |
+|---|---:|---:|---:|
+| before: counted | 45.5 MiB | 69.8 MiB | +24.2 |
+| after: counted | 44.6 MiB | 48.3 MiB | +3.8 |
+| before: footprint | 68.0 MiB | 125.3 MiB | +57.3 |
+| after: footprint | 82.4 MiB | 85.1 MiB | +2.7 |
+| before, `MallocLargeCache=0`: footprint | 41.3 MiB | 47.9 MiB | +6.6 |
+| after, `MallocLargeCache=0`: footprint | 43.1 MiB | 41.9 MiB | -1.1 |
+
+- With `MallocLargeCache=0` the allocator of macOS keeps no freed large block (F64). The footprint then stays flat after the fix.
+- Without it, the footprint after the fix still grows a little (2.7 MiB). The likely cause is the freed large blocks that the allocator keeps; not checked.
+- In some runs the footprint is below the counted bytes. Why was not checked.
+
+**Hole 3: deletes of traces (found by the review).** A `delete_trace` holds memory until its commit: its entry of the pending traces and its delete in both indexes. The count of a commit had nothing for it. Now each counts 4 KB (`TRACE_DELETE_BYTES`). Test: `a_delete_of_a_trace_counts_for_the_commit_by_size`. Not in `results/`: the numbers are the output of the test and of a review probe, one run each.
+
+| a store with no commit timer | before | after |
+|---|---:|---:|
+| 4,096 deletes, a limit of 2 MiB: commits | 0 | 8 |
+| the same: bytes held at the end | 14.4 MB | 5.8 MB |
+| 32,768 deletes, a limit of 1 MiB: commits | 0 | 128 |
+| the same: bytes held at the end | 113.9 MB | 40.6 MB |
+| the open after a hard stop, 1,024 deletes: counted | 26.8 MB | 6.4 MB |
+| the open after a hard stop, 32,768 deletes: counted | 156.9 MB | 6.4 MB |
+
+- After the fix the bytes held grow with the number of commits (about 0.3 MB for each), not with the deletes. The likely cause is the small segment of each commit, before a merge joins them; not checked.
+- After the fix the open had nothing to apply: the writer had committed every delete. Before, its log held all of them.
+
+**What changed.** One function gives the texts of a span (input, output, error) to the queue and to the count of a commit (`span_texts`). The open reads and decodes the whole log once, keeps nothing, and stops on a record it cannot read before anything changes. A thread then reads the records again, one at a time (at most two in memory). After each record the open asks the rule of the writer thread (`Writer::commit_due`).
+
+**The bound, said plainly.** About 2 to 3 times `max_queued_bytes` plus `writer_heap_bytes`. One write larger than the limit is taken whole, alone in the queue. With such writes the bound is about 3 times the largest write, plus the heap. This is a rule of the code, not a measured peak. The open after a hard stop has the same bound now. The rule is for ordinary writes: a bulk load commits by its own budget (`Options::load_memory_bytes`), and more than `max_queued_bytes` can wait for a commit then (the review: 128 MiB counted with a queue of 32 MiB).
+
+**Limits.**
+- Not counted, as before: the attributes and the events of a span (ANU-81). Spans with very large attributes can hold more than the bound.
+- The open decodes each record of the log twice: once to check, once to apply. Its time was not measured.
+- An open of a log larger than the limit now makes more than one commit, as the writer thread does. In a store that rebuilds hours, an hour can then be rebuilt more than once at the open (`tests/rebuild.rs`, `a_rebuild_fails`: with a queue of one byte, 2 rebuilds and 1 copy, before 1 and 0).
+- A bulk load counts its error texts now, so a load of spans with errors commits a little earlier. Not measured.
+- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149.
+- A log file that a person named with the number of the next record is emptied by the open (no build makes such a file). In a bulk load with low disk space, the open makes fewer segments than the first store did; no span is lost. Both: ANU-81.
+- One run of each case, on one machine. Text made by a program, from 50,000 words.
+
+## F179. Gate 6 `verify` stopped on the order of an export: the same lines, 45 of 809,982 in another place, all among spans with one start time (G6-D27)
+
+**Status: MEASURED in counts, no time.** Date: 2026-12-20. Commit `8a18bb82`. Machine: the laptop, busy, on battery. File: `results/gate6-export-order/small.json` (with `compare.py`; the tool is `bench/magpie/examples/export_order.rs`).
+
+**What happened.** The first `verify` of gate 6 on the real size of `small` after D693 failed at `g6-reads`, side on, call `export`: ORACLE_MISMATCH. Both exports had the same bytes (1,228,119,427), the same lines (809,982) and the same multiset digest. Only the sha256 of the stream in order was another.
+
+**The proof that it is only the order of ties.** `small` loaded two times (pieces off, pieces on), the order of each export written out, the two compared:
+
+| | value |
+|---|---:|
+| lines, each side | 809,982 |
+| time goes back in an export | never, on both sides |
+| the sequence of start times | the same |
+| start times | 719,882 |
+| start times with more than one span | 90,069 |
+| start times whose set of spans differs | 0 |
+| lines in another place | 45 |
+| start times where the order differs | 19, each with more than one span |
+
+**Why.** `Store::export` promises no order for spans with one start time. The order of such spans follows the segments, and since D693 (F176) the two stores join other segments after a load.
+
+**What changed.** The harness, not the product: `g6-reads` compares an export by its bytes, lines and multiset digest, as `g6-digest` already does (G6-D27). The sha256 in order stays in the record.
+
+**Limits.**
+- One data set (`small`, made by a program), one load of each side.
+- The export still has no fixed order for ties. A user who compares two exports must sort the lines first. Not planned.
+- The dry runs did not show it: their copies of `dev` have 20,000 spans and one segment after the load.
+
+## F180. One caller can no longer use up the MCP login of others (ANU-117): limits per caller and for the whole server, and `--trusted-proxy`
+
+**In plain words.** Before, the three limits of the MCP login counted only the whole server (F128, its limits line): one caller with 300 valid login pages in a minute made every other caller wait a minute. Now each caller has its own count next to the count of the server (D699): 10 and 60 registrations, 30 and 300 login pages, 5 and 30 wrong login codes a minute. A caller is an IPv4 address or an IPv6 /64. Behind a proxy, `--trusted-proxy` names the proxy whose `X-Forwarded-For` or `Forwarded` names the caller; from any other peer those headers change nothing.
 
 **What was run** (Linux VM of a Cursor cloud agent, 2026-12-20; answer checks, no timings):
 - Before the fix: four new tests of `crates/server/tests/oauth.rs` on the server code of `main` all failed for the defect (`results/anu117-login-limits/before-the-fix.txt`): caller B got no page after 300 pages of caller A; the 31st page of one address with forged headers got 200; the 11th registration of one caller got 201; after 5 wrong codes of one caller its next code check got 200.
