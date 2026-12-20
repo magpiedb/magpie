@@ -11208,6 +11208,34 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - A log file that a person named with the number of the next record is emptied by the open (no build makes such a file). In a bulk load with low disk space, the open makes fewer segments than the first store did; no span is lost. Both: ANU-81.
 - One run of each case, on one machine. Text made by a program, from 50,000 words.
 
+## F179. Gate 6 `verify` stopped on the order of an export: the same lines, 45 of 809,982 in another place, all among spans with one start time (G6-D27)
+
+**Status: MEASURED in counts, no time.** Date: 2026-12-20. Commit `8a18bb82`. Machine: the laptop, busy, on battery. File: `results/gate6-export-order/small.json` (with `compare.py`; the tool is `bench/magpie/examples/export_order.rs`).
+
+**What happened.** The first `verify` of gate 6 on the real size of `small` after D693 failed at `g6-reads`, side on, call `export`: ORACLE_MISMATCH. Both exports had the same bytes (1,228,119,427), the same lines (809,982) and the same multiset digest. Only the sha256 of the stream in order was another.
+
+**The proof that it is only the order of ties.** `small` loaded two times (pieces off, pieces on), the order of each export written out, the two compared:
+
+| | value |
+|---|---:|
+| lines, each side | 809,982 |
+| time goes back in an export | never, on both sides |
+| the sequence of start times | the same |
+| start times | 719,882 |
+| start times with more than one span | 90,069 |
+| start times whose set of spans differs | 0 |
+| lines in another place | 45 |
+| start times where the order differs | 19, each with more than one span |
+
+**Why.** `Store::export` promises no order for spans with one start time. The order of such spans follows the segments, and since D693 (F176) the two stores join other segments after a load.
+
+**What changed.** The harness, not the product: `g6-reads` compares an export by its bytes, lines and multiset digest, as `g6-digest` already does (G6-D27). The sha256 in order stays in the record.
+
+**Limits.**
+- One data set (`small`, made by a program), one load of each side.
+- The export still has no fixed order for ties. A user who compares two exports must sort the lines first. Not planned.
+- The dry runs did not show it: their copies of `dev` have 20,000 spans and one segment after the load.
+
 ## F180. A restore from a copy of the log gives the outcome of each delete of the first store (ANU-149)
 
 **Status: TESTED, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Tests: `crates/core/tests/refused_delete.rs` (the section "a restore from a copy of the log"), `model_refused_deletes` of `crates/core/tests/model.rs`. Decision: D699.

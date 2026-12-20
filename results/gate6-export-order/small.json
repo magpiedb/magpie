@@ -1,0 +1,38 @@
+{
+ "what": "The export of `small` (synthetic) from two stores of commit 8a18bb82, zstd9-b1048576, loaded by `magpie-bench ingest`: pieces off (MAGPIE_BENCH_PIECES=0) and on (1). Counts and hashes only.",
+ "date": "2026-12-20",
+ "machine": "the laptop, busy, on battery: no time here is a result",
+ "verify_of_gate6": {
+  "off": {
+   "bytes": 1228119427,
+   "lines": 809982,
+   "multiset": "a5f384da0c38e4af3362714e66569d07",
+   "sha256": "2a23fcb7cdc6b31a23566ba29dbe6e924f542c7f6a89f8b16fb46310dd908ca6"
+  },
+  "on": {
+   "bytes": 1228119427,
+   "lines": 809982,
+   "multiset": "a5f384da0c38e4af3362714e66569d07",
+   "sha256": "708009dd07a9c7dfcb062e522adcbd036f4644ff9216abee136cbf7a529b9984"
+  },
+  "code_on": "ORACLE_MISMATCH (before G6-D27)"
+ },
+ "order": {
+  "lines": [
+   809982,
+   809982
+  ],
+  "time_never_goes_back": [
+   true,
+   true
+  ],
+  "same_sequence_of_start_times": true,
+  "start_times": 719882,
+  "start_times_with_more_than_one_span": 90069,
+  "start_times_whose_set_of_spans_differs": 0,
+  "positions_with_another_span": 45,
+  "start_times_where_the_order_differs": 19,
+  "each_of_them_has_more_than_one_span": true
+ },
+ "how": "bench/magpie/examples/export_order.rs on each store, then results/gate6-export-order/compare.py <off.tsv> <on.tsv>"
+}
