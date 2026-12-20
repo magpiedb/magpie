@@ -207,7 +207,7 @@ impl Text {
 /// `and`, `or` and `not` hold filters of the same shape, so a filter is a tree. They are conditions like the
 /// others: `{"kind": "tool_call", "or": [{"name": "a"}, {"name": "b"}], "not": {"hasError": true}}` is a tool call
 /// named a or b that did not fail.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Filter {
     pub text: Option<Text>,
@@ -323,7 +323,7 @@ pub struct NumRange {
 ///
 /// `and`, `or` and `not` hold filters of the same shape (a tree), as in `Filter`:
 /// `{"or": [{"hasError": true}, {"costNanos": {"min": 1000000000}}]}` is the traces that failed or cost a dollar.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct TraceFilter {
     pub trace_id: Option<String>,
@@ -375,7 +375,7 @@ pub struct TraceFilter {
 ///
 /// In a trace query (`any_score`): on the scores of a trace (on the trace itself or on one of its spans). In
 /// `Store::aggregate_scores`: on the scores that are summed.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScoreFilter {
     pub name: String,

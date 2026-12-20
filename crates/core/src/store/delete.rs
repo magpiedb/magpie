@@ -34,7 +34,7 @@ use crate::TraceFilter;
 
 /// Which traces `Store::delete_traces` removes. JSON: `{"userId": "u1"}`, `{"sessionId": "s1"}`,
 /// `{"traceIds": ["a", "b"]}`, `{"filter": {"service": "checkout", "to": 1700000000000}}`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum DeleteTraces {
     /// Every trace that has a span with this `user_id`. (`TraceFilter::user_id` is less: the one user that the
@@ -189,6 +189,13 @@ impl Store {
         // again.)
         if let DeleteTraces::Filter(tf) = what {
             tf.check_depth("delete: ")?;
+        }
+        // Its record must read back as the request (the review of ANU-149). `serde_json` writes a number that is not
+        // finite (infinity, NaN: a bound of `ScoreFilter`) as `null`, which reads back as "no bound": the first run
+        // deleted nothing, and an open or a restore deleted the trace. Every finite number reads back the same
+        // (`float_roundtrip`), so this refuses exactly such numbers, in every field, also in one that comes later.
+        if serde_json::to_vec(what).ok().and_then(|b| serde_json::from_slice::<DeleteTraces>(&b).ok()).as_ref() != Some(what) {
+            return Err(Error::InvalidQuery("delete: a number of the filter is not finite (infinity or NaN), and the write log cannot hold it".into()));
         }
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         match what {
