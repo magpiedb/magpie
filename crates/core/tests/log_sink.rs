@@ -364,7 +364,8 @@ fn every_record_reaches_the_sink_once_in_order_with_the_bytes_of_the_log() -> Re
     st.drop_before(OLD)?;
     st.write(vec![span("after", "s", now_ms())])?;
     let kept = sink.records.lock().unwrap().clone();
-    assert_eq!(kept.len(), 403);
+    // The delete and its outcome (ANU-149), the drop, the write.
+    assert_eq!(kept.len(), 404);
     for (seq, bytes) in &log_records(&dir.0) {
         assert_eq!(kept.get(seq), Some(bytes), "record {seq} after the commits: not the sink's bytes");
     }
@@ -374,7 +375,7 @@ fn every_record_reaches_the_sink_once_in_order_with_the_bytes_of_the_log() -> Re
         assert_eq!((*first, last + 1 - first), (next, *n as u64), "the calls: {:?}", sink.calls.lock().unwrap());
         next = last + 1;
     }
-    assert_eq!(next, 404);
+    assert_eq!(next, 405);
     st.close()
 }
 

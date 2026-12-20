@@ -11204,7 +11204,7 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - The open decodes each record of the log twice: once to check, once to apply. Its time was not measured.
 - An open of a log larger than the limit now makes more than one commit, as the writer thread does. In a store that rebuilds hours, an hour can then be rebuilt more than once at the open (`tests/rebuild.rs`, `a_rebuild_fails`: with a queue of one byte, 2 rebuilds and 1 copy, before 1 and 0).
 - A bulk load counts its error texts now, so a load of spans with errors commits a little earlier. Not measured.
-- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149.
+- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149. Closed in F180.
 - A log file that a person named with the number of the next record is emptied by the open (no build makes such a file). In a bulk load with low disk space, the open makes fewer segments than the first store did; no span is lost. Both: ANU-81.
 - One run of each case, on one machine. Text made by a program, from 50,000 words.
 
@@ -11301,9 +11301,107 @@ Its conclusion holds. A child that keeps the log took +25.8 to +28.6 MiB more at
 - On 1 CPU the largest difference was +4.21 MiB, 1.8 MiB under the guard. Why 1 CPU gives more was not checked.
 - Text made by a program, from 50,000 words.
 
-## F181. One caller can no longer use up the MCP login of others (ANU-117): limits per caller and for the whole server, and `--trusted-proxy`
+## F181. A restore from a copy of the log gives the outcome of each delete of the first store (ANU-149)
 
-**In plain words.** Before, the three limits of the MCP login counted only the whole server (F128, its limits line): one caller with 300 valid login pages in a minute made every other caller wait a minute. Now each caller has its own count next to the count of the server (D699): 10 and 60 registrations, 30 and 300 login pages, 5 and 30 wrong login codes a minute. A caller is an IPv4 address or an IPv6 /64. Behind a proxy, `--trusted-proxy` names the proxy whose `X-Forwarded-For` or `Forwarded` names the caller; from any other peer those headers change nothing.
+**Status: TESTED, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Tests: `crates/core/tests/refused_delete.rs` (the section "a restore from a copy of the log"), `crates/core/tests/delete_outcome.rs`, `model_refused_deletes` of `crates/core/tests/model.rs`. Decision: D699.
+
+**What was wrong.** A delete by a filter with `contains` or `prefix` is refused when the filter matches more than 16,384 words in one segment (`MAX_WORDS`, `crates/core/src/contains.rs`). The log held the request of a delete, not its outcome. A restore runs the log on its own segments, so it could give the other outcome (F178, limits).
+
+**The tests.** Each restores from a backup made before any write, with the copy of a log sink, and runs with pieces off and on. Both failed before the fix (commit `2f33eab4`) and pass after it:
+
+| test | the first store | the restore, before | after |
+|---|---|---|---|
+| `a_restore_does_not_run_a_delete_that_the_store_refused` | refused: 3 spans | ran: 1 span | 3 spans |
+| `a_restore_runs_a_delete_that_the_store_ran` | ran: 1 span | refused: 3 spans | 1 span |
+
+- The first test commits by size with a queue of 150 KiB, so the restore puts the two traces in two segments. With a queue of 1 MiB it refuses the delete again, before and after (the control).
+- The command: `cargo test --release -p magpiedb --test refused_delete a_restore`.
+
+**What changed.** When part 1 of a delete has decided, the writer appends a record of its outcome (`Op::DeleteOutcome { of, ran }`), before the commit of either answer. The caller gets the answer only when the sink has that record too. The open collects the outcomes first. A refused delete then changes nothing. A delete that ran searches with no word limit, so it finds the same traces.
+
+- Every kind of delete gets an outcome, as the rule of D322 holds for every kind. A delete by id, user or session cannot be refused in the product.
+- The commit of a delete holds its outcome when no other record came between the two. So the log file with the deleted text still goes before the call returns.
+
+**The review: the decision of an open.** The first fix wrote an outcome only on the writer thread. The process stops before the outcome of a delete. The next open decides it, on its own segments, and wrote no outcome. The store then takes a new span of the same trace, and the same delete again, with an outcome "ran".
+
+- A restore from the copy decided the first delete again, on one segment: refused. The second delete then ran with no word limit and took the whole trace, with the new span.
+- `a_restore_gives_the_decision_of_an_open` (pieces off and on), before the fix (commit `a386d405`): `left: []`, `right: [("a", ["fresh"])]`. After: passes.
+
+**The rule now.** Every decision of a delete is in the log before a commit holds it, also when an open makes it.
+
+- A replay that decides a delete with no outcome appends one, after the last record of the log (`Wal::append_at_open`). It is on the disk before the commit of the delete. The sink gets it with the records that it lacks, before the open returns and before any new write.
+- `finish_delete` (a delete between its two commits, with no outcome in the log: a log of an older build) appends "ran".
+- The commit at the end of the open holds the appended numbers (`Writer::opened_to`). Only those outcomes come after the last record of the log, and every record before them is applied.
+- `an_open_after_a_stop_gives_the_decision_of_the_open_before`: an open that stops after it appended the outcome and before its commit. Two later opens read the outcome and give the same decision.
+
+**The model test.** `model_refused_deletes` now also restores, after each stop, from a backup made at the start and the copy of the sink. It also opens a store whose delete has no outcome, decides it as refused (`testing::REFUSE_AT_OPEN`; a replay with no switch runs it), writes more, and restores. One run: 16 restores of each kind; 12 of the 16 decided deletes had something to delete (the test needs 8 and 4). Planted bugs, each taken back after its run:
+
+| planted bug | failed |
+|---|---|
+| the open ignores an outcome "refused" | `model_refused_deletes`: 4 seeds |
+| the writer appends no outcome | `model_refused_deletes` (4 seeds) and both tests above |
+| a delete that ran keeps the word limit at the open | `a_restore_runs_a_delete_that_the_store_ran` |
+| the open appends no outcome for a delete that it decides | `a_restore_gives_the_decision_of_an_open`, `an_open_after_a_stop_gives_the_decision_of_the_open_before`, `model_refused_deletes` (seeds 3101, 3102, 3103, 3105: the restore after an open that decided) |
+
+**A number that is not finite (found by the review, older than ANU-149).** `serde_json` writes infinity and NaN as `null`. A delete with `ScoreFilter` `min` of infinity deleted nothing, and its record read back as "no bound". A restore then deleted the trace and its score: `(0, 0)`, not `(1, 1)`.
+
+- Now `Store::delete_traces` writes the request as the log does and reads it back. A request that does not come back the same is refused, before anything goes to the log. With `float_roundtrip` every finite number comes back the same, so this refuses exactly such numbers, in every field.
+- Test: `a_delete_with_a_number_that_is_not_finite_is_refused` (commit `97c4f3cc` fails, then passes).
+- No other record holds such a number: span costs are checked (`Span::rules`), and a score is made finite before its record (`Score::normalized`).
+
+**An older build.** The ignored helper `leave_a_restore_with_an_outcome` (`refused_delete.rs`) leaves a restore folder: commit 0, and records 1 to 3 (a span, a delete by user, its outcome). The build of tag `v0.2.1` (`a_store_of_another_build_with_such_a_record_opens`, `REFUSED_DELETE_STORE=<folder>`):
+
+- It refuses the folder: "record 3 is whole but cannot be read (unknown variant `DeleteOutcome`, ...); the store does not open, so that no accepted write is lost" (D25).
+- In this folder (no commit or merge had stopped in it), every file kept its bytes (a SHA-1 of each, before and after). Three empty lock files are new.
+- The way back: a copy that this build opened and closed once (commits 3, no record in the log) opens with v0.2.1, with 1 span.
+- From the source of v0.2.1 (`wal.rs`, `store.rs`, not run): it refuses such a record with `strict_log` off too. Before it reads the log, its open for writing deletes files that no commit uses (an unfinished commit, merge or upgrade). It does not read a record after a cut record or a gap.
+
+**The second review (GPT 6.3 Astra, of the open that appends).** It stopped before its report; its notes and its 12 tests are the record. The tests are now `crates/core/tests/delete_outcome_stops.rs`: 10 pass, 2 are ignored (the two limits below).
+
+- Passed: the numbers after an open that appended (no gap, also with a commit for each record and after a rotation), a stop inside a delete in a child process, a delete between its two commits with and without an outcome, a cut append at an open.
+- Passed: a read-only open and a refused strict open change no byte. Finite numbers (0.1, 1e300, both zeros, the smallest and largest), `u64::MAX` and unusual text are accepted; a nested NaN or infinity is refused with no record.
+- A strict open (a restore) is a writer: it decides a delete with no outcome and gives the outcome to the sink (`a_strict_open_gives_the_outcome_of_its_decision_to_the_sink`).
+- A copy that ends before an outcome: the restore decided that delete the other way. It differed in the traces of that delete only and kept every span written after the request (`stopped_after_commit_before_keep`).
+
+**The crash test (`magpie-stress crash --sink --durability disk --n 20`, `results/anu149-crash-sink/`).** Its odd kills put the copy in place of the store's log and opened the store with the strict log and no sink; the child then opened with the sink.
+
+- **Before:** the run stopped at kill 8 of 20. The restore after kill 7 decided a delete that was in flight, wrote its outcome as record 147 and committed. The copy ended at 146, so the child's open was refused ("no longer has record 147"). 0 of 140 acknowledged writes lost.
+- **The rule (D700):** the open of a restore gets the sink. The crash test and the guide follow it.
+- **After, 3 runs:** 60 kills, 15 with a delete in flight. 0 of 968 acknowledged writes lost, and 60 of 60 restores from the first backup and the copy equal to the store.
+- The run on `8ab45e5b` with the old flow passed (20 kills): the fault needs a delete in flight at an odd kill.
+
+**Limits.**
+- A copy that an older build made has no outcomes: a restore from it decides each delete again on its own segments, as before. It can then differ from the first store, also in spans written after such a delete.
+- An older build refuses a store whose log has an outcome after the last commit: after a crash, or a restore not yet opened. A store closed by the new build has none. The way back from a new release is narrower than F146 says for 0.1.0 and 0.2.0.
+- A delete that ran searches with no word limit at an open, so one search can hold the postings of more than 16,384 words. Not measured.
+- Each delete writes one more record. Its time and its bytes were not measured. `Durability::None` has no log and writes no outcome.
+- The outcome record is not counted in the room of the log sink (`max_sink_bytes`): `the_sink_limit_also_applies_to_outcomes` (`delete_outcome.rs`, ignored) fails. In the backlog.
+- **Two folders, one sink (found by the second review, on the list ANU-81).** An open stopped after its commit and before the sink had its two outcomes. A restore into another folder, with the same sink, gave the sink other outcomes under the same numbers. The old folder then opened with that sink: the open compares the last number of the copy, not its records.
+- After that, a later restore from the copy lost a span that the old folder had accepted (`strict_restore_can_replace_local_decision_and_lose_accepted_writes`, ignored: it fails). It needs the stop at that moment, a delete that the two folders decide in two ways, and the way back to the old folder. The guide now forbids that way back.
+- A restore opened with no sink that decides a delete cannot take the old sink later: the open refuses it ("no longer has record"). No write is lost. The rule is now that the open of a restore gets the sink (D700, "The crash test" above).
+- A rebuild in place (a hidden helper) that fails before it publishes has given the outcome of a waiting delete to the sink; the old folder then refuses that sink. No write is lost (`rebuild_failure_before_publish_allows_reopen`, ignored; ANU-81).
+- The delete of the crash test of `stress/` is refused in every layout, so the crash test does not make two folders decide one delete in two ways.
+- One machine. One run of each test and of each planted bug.
+
+## F182. The open of a log of 1 GiB took 78 MiB on a busy machine, with merges on (ANU-77)
+
+A measurement next to F180, on a Mac: `main` (`957ba95a`), on battery, another job running (load about 10). The open test of `write_memory.rs` as it was before F180 (merges ran), with more sizes of the log. One run (`results/anu77-write-memory/open-busy-2026-12-20.txt`).
+
+| log, MiB | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1,024 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| counted peak, MiB | 44.8 | 51.6 | 52.1 | 62.0 | 66.2 | 69.0 | 70.5 | 78.2 |
+
+- **The open does not hold the log.** 1,016 MiB more log took 33.4 MiB more memory, with the merges that F180 found.
+- **The engine code before F178 does.** With `crates/core/src` of `2d1101a8`: 109.7 MiB more for 120 MiB more log (8 and 128 MiB, one run).
+- **The test of F180 on this Mac**, on AC power with two other jobs running: 5 of 5 runs passed, 0.8 to 3.1 MiB more for 32 MiB than for 8 MiB, 0 merges started (`results/anu77-write-memory/open-f180-mac-2026-12-20.txt`).
+
+**Limits.**
+- The file also holds 3 runs of a variant of the test (8 and 128 MiB, a limit of 40 MiB). The variant was not kept: F180 repaired the test at its cause.
+- One machine, one run of the series.
+
+## F183. One caller can no longer use up the MCP login of others (ANU-117): limits per caller and for the whole server, and `--trusted-proxy`
+
+**In plain words.** Before, the three limits of the MCP login counted only the whole server (F128, its limits line): one caller with 300 valid login pages in a minute made every other caller wait a minute. Now each caller has its own count next to the count of the server (D701): 10 and 60 registrations, 30 and 300 login pages, 5 and 30 wrong login codes a minute. A caller is an IPv4 address or an IPv6 /64. Behind a proxy, `--trusted-proxy` names the proxy whose `X-Forwarded-For` or `Forwarded` names the caller; from any other peer those headers change nothing.
 
 **What was run** (Linux VM of a Cursor cloud agent, 2026-12-20; answer checks, no timings):
 - Before the fix: four new tests of `crates/server/tests/oauth.rs` on the server code of `main` all failed for the defect (`results/anu117-login-limits/before-the-fix.txt`): caller B got no page after 300 pages of caller A; the 31st page of one address with forged headers got 200; the 11th registration of one caller got 201; after 5 wrong codes of one caller its next code check got 200.

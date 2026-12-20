@@ -257,7 +257,8 @@ fn child_flags() -> Vec<String> {
 /// each `keep` call as a log file into a second folder (`<store>/.log-copy`, so the run deletes it with the store).
 /// The copy holds the whole run. After each kill the parent compares the records of the store's log with the copy
 /// (byte for byte), then opens the store in one of two ways. Odd kills: the copy in place of the store's log
-/// (`wal/`), opened with the strict log (a machine that took over with only the copy). Even kills (whose child had a
+/// (`wal/`), opened with the strict log and the same sink (a machine that took over with only the copy; the open of
+/// a restore can write the outcome of a delete, which the copy must get: D700, F181). Even kills (whose child had a
 /// slow `keep`, so the kill comes while it waits): the normal open with a sink on the same copy, the local log as it
 /// is (the review of H1: the copy must get every record that the local log has and the copy lacks). After every
 /// kill: a restore from the first backup of the store (`.base`) and the copy alone must be the state of the store.
@@ -1805,13 +1806,16 @@ fn crash(a: &[String]) -> R<()> {
         }
         let t = Instant::now();
         testing::BULK.set((r.range(0, 2) == 0).then(|| groups(r.next() | 1)));
-        let opened = if normal_reopen {
-            // The normal open, with a sink on the same copy: the local log as the kill left it.
-            sunk[3] += 1;
+        let opened = if sink() {
+            // With a sink on the same copy. Even kills: the normal open, the local log as the kill left it. Odd kills:
+            // the restore (the strict log). It gets the sink too (D700): the open decides a delete that was in flight
+            // at the kill and writes its outcome, and with no sink the copy lacked that record, so the child's open
+            // with the sink was refused ("no longer has record", kill 7 of F181).
+            sunk[3] += normal_reopen as u64;
             let log_sink = std::sync::Arc::new(DirSink::new(sink_dir(&dir), Duration::ZERO, Duration::ZERO)) as std::sync::Arc<dyn LogSink>;
-            Store::open(&dir, Options { log_sink: Some(log_sink), ..base_opts() })
+            Store::open(&dir, Options { log_sink: Some(log_sink), strict_log: !normal_reopen, ..base_opts() })
         } else {
-            Store::open(&dir, Options { strict_log: sink(), ..base_opts() })
+            Store::open(&dir, base_opts())
         };
         testing::BULK.set(None);
         let st = match opened {
@@ -2004,7 +2008,7 @@ fn crash(a: &[String]) -> R<()> {
             "removed_by_a_delete_of_their_session": model.on_sessions[1], "removed_by_a_delete_of_the_last_trace_of_their_session": model.on_sessions[2],
             "removed_by_a_drop_of_the_last_trace_of_their_session": model.on_sessions[3]},
         "kills_that_lost_acknowledged_writes": lost_kills, "acknowledged_writes_lost": lost_total,
-        "log_sink": if sink() { json!({"on": true, "what": "odd kills: the store's log replaced by the copy of the log sink, opened with the strict log; even kills (a slow keep in the child): the normal open with a sink on the same copy; after every kill a restore from the first backup and the copy alone must be the state of the store", "records_of_the_log_equal_to_the_copy": sunk[0], "files_of_the_copy_put_in_place_of_the_log": sunk[1], "kills_where_the_in_flight_write_was_in_the_store": sunk[2], "kills_opened_the_normal_way_with_the_same_copy": sunk[3], "of_them_with_records_in_the_local_log_that_the_copy_lacked": sunk[4], "restores_from_the_backup_and_the_copy_equal_to_the_store": sunk[5], "kills_whose_child_sink_had_a_rate_limit_of_30_ms": sunk[6]}) } else { json!({"on": false}) },
+        "log_sink": if sink() { json!({"on": true, "what": "odd kills: the store's log replaced by the copy of the log sink, opened with the strict log and the same sink; even kills (a slow keep in the child): the normal open with a sink on the same copy; after every kill a restore from the first backup and the copy alone must be the state of the store", "records_of_the_log_equal_to_the_copy": sunk[0], "files_of_the_copy_put_in_place_of_the_log": sunk[1], "kills_where_the_in_flight_write_was_in_the_store": sunk[2], "kills_opened_the_normal_way_with_the_same_copy": sunk[3], "of_them_with_records_in_the_local_log_that_the_copy_lacked": sunk[4], "restores_from_the_backup_and_the_copy_equal_to_the_store": sunk[5], "kills_whose_child_sink_had_a_rate_limit_of_30_ms": sunk[6]}) } else { json!({"on": false}) },
         "max_reopen_ms": max_open_ms, "max_verify_ms": max_verify_ms, "failures": fails, "iterations": iters});
     finish(&name, v, &dir)
 }

@@ -80,7 +80,7 @@ The open checks the answer of `start` against its write log before it changes an
 
 - It happens with `Durability::Os` after the machine stopped: the copy got records that the store's disk then lost.
 - With `Durability::Disk` it can happen too, when `keep` returned before the store's disk flush and the power went.
-- Do not open the store on its own disk. Restore it from the copy first ([Get the writes back](#get-the-writes-back), with the store folder as it is in step 1). Then open it with the same sink again.
+- Do not open the store on its own disk. Restore it from the copy, with the same sink ([Get the writes back](#get-the-writes-back), with the store folder as it is in step 1).
 
 **The copy has a gap.** The copy ends before the oldest record that the store's log still has.
 
@@ -192,17 +192,30 @@ A test shows it, on a clock that the test moves: 8 writes came during one wait o
 
 1. Take the last backup of the store (`Store::backup` or `magpiedb::backup`; `BackupReport::wal_seq` is the last record it holds). Or take the store folder as it is.
 2. Put the `*.log` files of the copy into its `wal/` folder, in place of the files there. Only the `*.log` files (the example's file `last` stays out).
-3. Open it with `Options { strict_log: true, .. }`. You can give it the same sink: the copy then goes on from its last record.
+3. Open it with `Options { strict_log: true, .. }` and the same sink. The copy then goes on from its last record.
+
+**One sink, one folder.** The open of a restore can write: the outcome of a delete that had none (below). So:
+
+- To go on with the sink, give it to the open of step 3, not to a later one. Before 0.3.0 a later open worked too.
+- A later open with the old sink is refused when the restore wrote such an outcome: the copy lacks that record. Then make a new backup and start a new copy. No write is lost.
+- After a restore took the sink, never open the old folder with that sink again. The copy would hold records of two stores.
+- For a test of your restore, give no sink, or a copy of the copy.
 
 **Which files of the copy you need.** The copy must hold every record after the commit of the folder (after `wal_seq` of the backup). So delete a file of the copy only when a backup holds all its records.
 
 **A new copy** starts with the oldest record that the store's log still has. Take a backup after you start a new copy, and use that backup or a later one with it.
 
-**A limit: deletes by a text filter.** The copy holds the request of a delete, not its outcome. OPEN: ANU-149.
+**Deletes by a text filter.** The copy holds the outcome of each delete too: a restore gives the answer that the caller got.
 
-- A delete by a filter with `contains` or `prefix` is refused when the filter matches too many words in one part of the store.
-- The parts are not the same after a restore. So the restore can run a delete that the first store refused, or refuse one that it ran.
-- Deletes by id are not affected.
+- A delete by a filter with `contains` or `prefix` is refused when the filter matches too many words in one part of the store. The parts are not the same after a restore.
+- So after the record of a delete, the store writes a record with its outcome: refused or ran. The caller gets the answer only when the sink has both.
+- A restore skips a delete that was refused. It runs one that ran with no word limit, so it finds the same traces.
+- **A stop before the outcome:** no caller had an answer. The next open decides the delete and writes its outcome, before it takes a new write. The sink gets it with the records that it lacks.
+- A copy that ends before such an outcome holds no write after it. A restore from it decides that delete itself.
+- **A copy that an older build made has no outcomes.** A restore from it decides each delete again on its own parts. It can keep traces that the first store deleted, or delete traces that it kept, also spans written later. After you update, make a new backup and use the copy from there on.
+- **An older build (0.2.1) cannot read the outcome record.** Its open for writing refuses a folder whose log has one after the last commit. It applies no record and does not change the log first. It can still delete files that no commit uses, and make its lock files.
+- After a cut record it reads no more of that file, and after a gap in the numbers it reads no more records, as after a crash. A store that the new build closed has no outcome after its last commit: open and close it once with the new build before you go back.
+- A delete that ran searches with no word limit at a restore, so that one search can take more memory than a normal call. Not measured.
 
 ### What `strict_log` does
 

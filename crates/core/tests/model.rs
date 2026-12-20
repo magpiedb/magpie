@@ -3901,13 +3901,16 @@ struct CopySink {
     linger: Duration,
     /// The end of the last call (with a linger).
     last: std::sync::Mutex<Option<Instant>>,
+    /// A backup of the store of the case right after its open (`wal_seq` 0), for a restore from it and this copy
+    /// alone at each crash check (ANU-149). Only in the cases of `model_refused_deletes`.
+    first: std::sync::Mutex<Option<TempDir>>,
 }
 
 impl CopySink {
     fn new(tag: &str, linger: Duration) -> std::sync::Arc<CopySink> {
         let dir = TempDir::new(tag);
         std::fs::create_dir_all(&dir.0).unwrap();
-        std::sync::Arc::new(CopySink { dir, next: std::sync::Mutex::new(0), wrong: std::sync::Mutex::new(None), linger, last: std::sync::Mutex::new(None) })
+        std::sync::Arc::new(CopySink { dir, next: std::sync::Mutex::new(0), wrong: std::sync::Mutex::new(None), linger, last: std::sync::Mutex::new(None), first: std::sync::Mutex::new(None) })
     }
 
     fn check(&self, ctx: &str) {
@@ -4023,6 +4026,11 @@ fn sink_records_of(dir: &Path) -> Vec<(u64, Vec<u8>)> {
 /// to the sinks, records of a crash copy's log compared byte for byte with the sink's, restores after a normal open
 /// with a sink that lacked the records of the local log, `keep` calls of sinks with a rate limit (`ready_at`, H7).
 static SINK_COUNTS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+/// ANU-149: restores from the first backup of a case and the copy of its log sink alone (`CopySink::first`).
+static FIRST_RESTORES: AtomicUsize = AtomicUsize::new(0);
+/// ANU-149, the review: opens that decided a delete with no outcome in the log, then more writes and a restore
+/// (`crash_checks`): all, and those whose delete would have removed a trace or a score if it had run.
+static OPEN_DECIDES: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 fn opts_for(seed: u64) -> Options {
     let threads = if seed % 4 == 1 { 4 } else { 1 };
@@ -4243,6 +4251,53 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
             verify(&format!("{ctx} restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write)"), &r, all, &tids, &[]);
             r.close().unwrap();
             SINK_COUNTS[3].fetch_add(1, Ordering::Relaxed);
+        }
+        // ANU-149: a restore from the backup made right after the open of the case and the copy of the log alone. Its
+        // replay runs the whole log on segments of its own, and with no test switch: a delete that the writer refused
+        // at its turn (`testing::refuse_deletes`) would pass there and delete. It must give every accepted write and
+        // the outcome of every delete: the log holds the outcome.
+        if let Some(first) = sink.first.lock().unwrap().as_ref() {
+            let r = TempDir::new("first-restore");
+            copy_dir(&first.0, &r.0);
+            sink.put_log(&r.0);
+            let c = Store::open(&r.0, Options { strict_log: true, ..manual.clone() }).unwrap_or_else(|e| panic!("{ctx}: a restore from the first backup and the copy of the log sink does not open: {e}"));
+            verify(&format!("{ctx} restore from the first backup and the copy of the log sink alone (every accepted write, the outcome of every delete)"), &c, all, &tids, &[]);
+            c.close().unwrap();
+            FIRST_RESTORES.fetch_add(1, Ordering::Relaxed);
+        }
+        // The review of ANU-149: an open that decides a delete puts its decision in the log. A delete with no outcome
+        // (its search fails, `testing::fail_deletes`: as a process that stops before the outcome), an open that
+        // decides it as refused (`testing::REFUSE_AT_OPEN`; a replay with no switch runs it), more writes, then a
+        // restore from the first backup and the copy of the log alone. It must give the store.
+        if let Some(first) = sink.first.lock().unwrap().as_ref() {
+            let (restart, restore) = (TempDir::new("open-decides"), TempDir::new("open-decides-restore"));
+            copy_dir(&copy.0, &restart.0);
+            let again = CopySink::new("open-decides-sink", Duration::ZERO);
+            again.fill(&kept.iter().map(|(q, b)| (*q, b.clone())).collect::<Vec<_>>());
+            let with = Options { log_sink: Some(again.clone()), ..manual.clone() };
+            let what = DeleteTraces::TraceIds(vec![g.r.pick(&tids).clone()]);
+            let c = Store::open(&restart.0, with.clone()).unwrap_or_else(|e| panic!("{ctx}: the crash copy with a copy of its log sink does not open: {e}"));
+            testing::fail_deletes(&c, 1);
+            assert!(c.delete_traces(&what).is_err(), "{ctx}: testing::fail_deletes did not fail the delete");
+            let _ = c.close(); // the store failed: its close gives that error
+            testing::REFUSE_AT_OPEN.set(1);
+            let c = Store::open(&restart.0, with).unwrap_or_else(|e| panic!("{ctx}: the store whose delete failed does not open: {e}"));
+            assert_eq!(testing::REFUSE_AT_OPEN.replace(0), 0, "{ctx}: the open did not decide the delete");
+            let mut m = all.clone();
+            verify(&format!("{ctx} open that refused a delete with no outcome"), &c, &m, &tids, &[]);
+            for _ in 0..1 + g.r.below(4) {
+                apply_random_op(g, &c, None, &mut m);
+            }
+            c.close().unwrap();
+            again.check(ctx);
+            copy_dir(&first.0, &restore.0);
+            again.put_log(&restore.0);
+            let c = Store::open(&restore.0, Options { strict_log: true, ..manual.clone() }).unwrap_or_else(|e| panic!("{ctx}: a restore after an open that decided a delete does not open: {e}"));
+            verify(&format!("{ctx} restore from the first backup and the copy of the log after an open that decided a delete (the decision of the open, every accepted write)"), &c, &m, &tids, &[]);
+            c.close().unwrap();
+            let would = all.clone().delete_traces(&what);
+            OPEN_DECIDES[0].fetch_add(1, Ordering::Relaxed);
+            OPEN_DECIDES[1].fetch_add(usize::from(would.0 > 0 || would.2 > 0), Ordering::Relaxed);
         }
     }
     let torn = TempDir::new("torn");
@@ -4564,6 +4619,14 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     let sink = (opts.durability != Durability::None).then(|| CopySink::new(&format!("{seed}-sink"), linger));
     let sinked = |o: Options| Options { log_sink: sink.clone().map(|s| s as std::sync::Arc<dyn LogSink>), ..o };
     let mut st = Store::open(&dir.0, sinked(opts.clone())).unwrap();
+    // The cases of deletes refused at their turn: a backup of the new store, for a restore from it and the copy of the
+    // log alone at each crash check (ANU-149).
+    if let (Some(sink), true) = (&sink, cfg.refuse_pct > 0) {
+        let first = TempDir::new(&format!("{seed}-first"));
+        assert_eq!(st.backup(&first.0).unwrap().wal_seq, 0, "the first backup of a new store");
+        std::fs::create_dir_all(testing::live(&first.0).join("wal")).unwrap(); // a backup has no log folder
+        *sink.first.lock().unwrap() = Some(first);
+    }
     // A reopen comes with other doc store settings: they hold for new files only, and no answer may change.
     let reopen = Options {
         compression: if seed % 5 == 0 { Compression::Zstd(9) } else { Compression::Lz4 },
@@ -5758,6 +5821,13 @@ fn model_refused_deletes() {
             few = too_few();
         }
         assert!(few.is_none(), "too few deletes were refused at their turn: {few:?}");
+        // The cases with a log: 3 seeds in 4 (`opts_for`), at least 1 crash check each.
+        let restores = FIRST_RESTORES.load(Ordering::Relaxed);
+        eprintln!("model_refused_deletes: restores from the first backup and the copy of the log sink: {restores}");
+        assert!(restores >= 8, "too few restores from the first backup and the copy of the log: {restores}");
+        let [decided, hit] = [0, 1].map(|i| OPEN_DECIDES[i].load(Ordering::Relaxed));
+        eprintln!("model_refused_deletes: opens that decided a delete with no outcome, then a restore: {decided}, {hit} of them with something to delete");
+        assert!(decided >= 8 && hit >= 4, "too few opens that decided a delete: {decided}, {hit} with something to delete");
     }
 }
 

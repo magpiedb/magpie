@@ -1,0 +1,18 @@
+# The open test of write_memory.rs as F180 left it (no merge starts), on a Mac. The ANU-149 branch with main fc8fea98 merged in.
+# 2026-12-20 23:09 IST; Now drawing from 'AC Power'; load { 12.41 15.31 15.15 }; other jobs ran (a full test run, gate 6 verify).
+# command, 5 times: cargo test --release -p magpiedb --test write_memory the_open_after_a_hard_stop -- --nocapture
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.06684112548828,"phys_footprint_lifetime_max_mb":69.04733276367188,"phys_footprint_mb":69.04733276367188,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.94345951080322,"phys_footprint_lifetime_max_mb":82.68800354003906,"phys_footprint_mb":74.31300354003906,"spans":513}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 3.13s
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":43.677772521972656,"phys_footprint_lifetime_max_mb":73.14110565185547,"phys_footprint_mb":73.14108276367188,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.56508541107178,"phys_footprint_lifetime_max_mb":73.82858276367188,"phys_footprint_mb":73.82858276367188,"spans":513}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.67s
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.829978942871094,"phys_footprint_lifetime_max_mb":65.04733276367188,"phys_footprint_mb":65.04733276367188,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":45.667083740234375,"phys_footprint_lifetime_max_mb":80.07862854003906,"phys_footprint_mb":80.07862854003906,"spans":513}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.97s
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":44.82473945617676,"phys_footprint_lifetime_max_mb":69.10985565185547,"phys_footprint_mb":69.10985565185547,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.944162368774414,"phys_footprint_lifetime_max_mb":74.98485565185547,"phys_footprint_mb":74.98485565185547,"spans":513}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.77s
+log of 8 MiB: {"commits":3,"merges_started":[0,0],"peak_counted_mb":43.67674255371094,"phys_footprint_lifetime_max_mb":62.70360565185547,"phys_footprint_mb":62.70360565185547,"spans":129}
+log of 32 MiB: {"commits":9,"merges_started":[0,0],"peak_counted_mb":46.754380226135254,"phys_footprint_lifetime_max_mb":71.14110565185547,"phys_footprint_mb":71.14110565185547,"spans":513}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.48s

@@ -182,7 +182,7 @@ impl Words {
         let fs = &self.fields;
         let (mut texts, mut parts) = (Vec::with_capacity(self.words.len()), Vec::with_capacity(self.words.len()));
         for w in &self.words {
-            let (q, part) = crate::query::text_part(fs, &self.state, &self.ask, self.range, &[fs.input, fs.output], &[(0, w.clone())], None, false)
+            let (q, part) = crate::query::text_part(fs, &self.state, &self.ask, self.range, &[fs.input, fs.output], &[(0, w.clone())], None, false, crate::contains::MAX_WORDS)
                 .map_err(|e| tantivy::TantivyError::InternalError(format!("the query of one word: {e}")))?;
             texts.push(q);
             parts.extend(part);

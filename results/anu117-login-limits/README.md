@@ -7,4 +7,4 @@ Linux VM (Cursor cloud agent), 2026-12-20. No timings: these are answer checks. 
 | `before-the-fix.txt` | The four new tests on the server code before the fix: each failed. |
 | `planted-bugs.txt` | Six bugs planted one at a time in the fixed code, and the tests that failed for each. One was missed at first; the tests were made stronger. |
 
-The test run of the fixed code is in `docs/FINDINGS.md`, F181.
+The test run of the fixed code is in `docs/FINDINGS.md`, F183.

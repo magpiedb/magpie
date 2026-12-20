@@ -200,8 +200,10 @@ fn a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit() -> Result<
         let got = st.delete_traces(&too_wide());
         assert_eq!(got.map_err(|e| e.to_string()), Err(limit()), "{ctx}");
         let (copy, seq) = stopped_now(&d, "at-its-turn-copy");
-        // Two records since the first commit: the span, then the delete. The commit holds the number of the delete.
-        assert_eq!(seq, first + 2, "{ctx}: the delete did not reach the writer, or its record is not committed past");
+        // Three records since the first commit: the span, the delete and its outcome (ANU-149; with no log, no
+        // outcome). The commit holds the number of the outcome: it came right after the delete.
+        let records = if durability == Durability::None { 2 } else { 3 };
+        assert_eq!(seq, first + records, "{ctx}: the delete did not reach the writer, or its record is not committed past");
         assert_eq!((st.span_count(), ids(&st)?), (2, vec!["keep".to_string(), "t".to_string()]), "{ctx}: the refused delete changed something");
         st.write(vec![sp("t2", "s", 2_000, "u", "hello", "bye")])?;
         st.commit()?;
@@ -462,6 +464,314 @@ fn a_store_of_another_build_with_such_a_record_opens() -> Result<()> {
     Store::open(&d, opts)?.close()
 }
 
+// ------------------------------------------------------------ a restore from a copy of the log (ANU-149)
+//
+// A log sink (`Options::log_sink`) gets the record of a delete before the writer knows its outcome. A restore runs
+// the log of the copy on the segments of ITS replay, and the word limit depends on the segments: so the record alone
+// can give the other outcome (the review of ANU-77, section 5). Both directions, with the real limit.
+
+/// A log sink that keeps every record in memory (its bytes, in order).
+#[derive(Default)]
+struct CopyLog(std::sync::Mutex<Vec<Vec<u8>>>);
+
+impl LogSink for CopyLog {
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        Ok(match self.0.lock().unwrap().len() {
+            0 => SinkHolds::Nothing,
+            n => SinkHolds::UpTo(n as u64),
+        })
+    }
+    fn keep(&self, _: u64, _: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        let mut copy = self.0.lock().unwrap();
+        for r in records.iter() {
+            assert_eq!(r.seq(), copy.len() as u64 + 1, "the sink got a record out of order");
+            copy.push(r.blocks().flatten().copied().collect());
+        }
+        Ok(())
+    }
+}
+
+impl CopyLog {
+    /// "Get the writes back" (docs/guide/log-sink.md): the records of the copy as the log files of the store `d` (a
+    /// backup), then the open of a restore.
+    fn restore(&self, d: &Path, opts: &Options) -> Result<Store> {
+        let wal = testing::live(d).join("wal");
+        std::fs::create_dir_all(&wal)?;
+        for (n, bytes) in self.0.lock().unwrap().iter().enumerate() {
+            std::fs::write(wal.join(format!("{:020}.log", n + 1)), bytes)?;
+        }
+        Store::open(d, Options { strict_log: true, ..opts.clone() })
+    }
+}
+
+/// The options of a store whose commits come only from the size of what waits (`max_queued_bytes`) and from the
+/// calls: so the segments of a replay follow the queue, not the commits of the first run.
+fn by_size(queue: usize, pieces: bool) -> Options {
+    Options { durability: Durability::Os, max_queued_bytes: queue, pieces, ..manual() }
+}
+
+/// A span with 8,500 different words that end in `x`, then `stop`: under the limit of `too_wide` alone, over it
+/// with a second one in the same segment.
+fn half(trace: &str, at: i64) -> Span {
+    sp(trace, "s", at, "u", &format!("{}stop", family(trace, 8_500, "x")), "bye")
+}
+
+/// What the store shows: the number of spans, and the traces.
+fn shown(st: &Store) -> Result<(u64, Vec<String>)> {
+    Ok((st.span_count(), ids(st)?))
+}
+
+/// Refused, then run. The store gets the two halves with no commit between them, so the commit before the delete
+/// puts both in one segment, and the delete is refused at its turn. A restore from the backup made before them and
+/// the copy of the log: its replay commits by size after `a` (the long span before it fills the queue), so `a` and
+/// `b` are in two segments, and the same record passes there. It must not: the caller was told the traces stay.
+/// With a queue of 1 MiB the replay puts all three in one segment, and the record is refused again (the control).
+#[test]
+fn a_restore_does_not_run_a_delete_that_the_store_refused() -> Result<()> {
+    let _one = one();
+    for pieces in [false, true] {
+        let ctx = format!("pieces {pieces}");
+        const QUEUE: usize = 150 << 10;
+        let (d, big, same) = (dir("restore-refused"), dir("restore-refused-big"), dir("restore-refused-same"));
+        let sink = Arc::new(CopyLog::default());
+        let st = Store::open(&d, Options { log_sink: Some(sink.clone()), ..by_size(QUEUE, pieces) })?;
+        assert_eq!(st.backup(&big)?.wal_seq, 0, "{ctx}");
+        assert_eq!(st.backup(&same)?.wal_seq, 0, "{ctx}");
+        st.write(vec![sp("lead", "s", 500, "u", &"lead ".repeat(21_000), "bye")])?;
+        st.commit()?;
+        st.write(vec![half("a", 1_000)])?;
+        st.write(vec![half("b", 2_000)])?;
+        assert_eq!(st.delete_traces(&too_wide()).map_err(|e| e.to_string()), Err(limit()), "{ctx}: the store must refuse the delete at its turn");
+        let want = shown(&st)?;
+        assert_eq!(want.0, 3, "{ctx}");
+        st.close()?;
+        for (restore, queue) in [(&same, QUEUE), (&big, 1 << 20)] {
+            let r = sink.restore(restore, &by_size(queue, pieces))?;
+            let got = shown(&r)?;
+            r.close()?;
+            assert_eq!(got, want, "{ctx}, a restore with a queue of {queue} bytes: the store refused the delete, and the restore ran it");
+        }
+        for f in [&d, &big, &same] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
+/// Run, then refused. The store commits after `a`, so the two halves are in two segments when the delete comes, and
+/// it deletes both. A restore from the backup and the copy of the log: its replay commits only at the delete (the
+/// queue of 1 MiB holds both), so the two are in one segment, and the same record is refused there. It must not
+/// be: the caller was told the traces are gone.
+#[test]
+fn a_restore_runs_a_delete_that_the_store_ran() -> Result<()> {
+    let _one = one();
+    for pieces in [false, true] {
+        let ctx = format!("pieces {pieces}");
+        let (d, base) = (dir("restore-ran"), dir("restore-ran-base"));
+        let sink = Arc::new(CopyLog::default());
+        let opts = by_size(1 << 20, pieces);
+        let st = Store::open(&d, Options { log_sink: Some(sink.clone()), ..opts.clone() })?;
+        assert_eq!(st.backup(&base)?.wal_seq, 0, "{ctx}");
+        st.write(vec![sp("keep", "s", 500, "u", "hello", "bye")])?;
+        st.write(vec![half("a", 1_000)])?;
+        st.commit()?;
+        st.write(vec![half("b", 2_000)])?;
+        let report = st.delete_traces(&too_wide()).unwrap_or_else(|e| panic!("{ctx}: the store must run the delete: {e}"));
+        assert_eq!(report.traces_deleted, 2, "{ctx}");
+        let want = shown(&st)?;
+        assert_eq!(want, (1, vec!["keep".to_string()]), "{ctx}");
+        st.close()?;
+        let r = sink.restore(&base, &opts)?;
+        let got = shown(&r)?;
+        r.close()?;
+        assert_eq!(got, want, "{ctx}: the store ran the delete, and the restore did not");
+        for f in [&d, &base] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
+/// The traces of a store, each with the ids of its spans.
+fn spans_of(st: &Store) -> Result<Vec<(String, Vec<String>)>> {
+    ids(st)?.into_iter().map(|t| Ok((t.clone(), st.get_trace(&t)?.into_iter().map(|s| s.span_id).collect()))).collect()
+}
+
+/// The decision of an open (the review of ANU-149). The process stops after the record of a delete and before its
+/// outcome: here the writer waits at the commit before the delete (`testing::HOLD`), and the test copies the folder
+/// and the log sink there. The open of that copy decides the delete: its replay commits the span before it, so `a`
+/// and `b` are in two segments, and the delete runs. Then a new span of trace `a`, and the same delete again: it
+/// matches nothing (an answer, and an outcome "ran"). A restore from the first backup and the copy of the log has
+/// both halves in one segment. With no outcome of the open in the log, it refused the first delete and then ran
+/// the second one with no word limit: the whole trace `a` went, with the new span that the store had accepted.
+#[test]
+fn a_restore_gives_the_decision_of_an_open() -> Result<()> {
+    let _one = one();
+    for pieces in [false, true] {
+        let ctx = format!("pieces {pieces}");
+        let (d, stopped, base) = (dir("open-decides"), dir("open-decides-stopped"), dir("open-decides-base"));
+        let opts = Options { durability: Durability::Disk, ..by_size(1 << 20, pieces) };
+        let with = |s: &Arc<CopyLog>| Options { log_sink: Some(s.clone()), ..opts.clone() };
+        let sink = Arc::new(CopyLog::default());
+        let st = Store::open(&d, with(&sink))?;
+        assert_eq!(st.backup(&base)?.wal_seq, 0, "{ctx}");
+        st.write(vec![half("a", 1_000)])?;
+        st.close()?;
+        let hold = Arc::new(testing::Hold::default());
+        testing::HOLD.set(Some((1, hold.clone())));
+        let st = Store::open(&d, with(&sink))?;
+        st.write(vec![half("b", 2_000)])?;
+        let copy = std::thread::scope(|s| -> Result<CopyLog> {
+            let go = LetGo(hold.clone());
+            let call = s.spawn(|| st.delete_traces(&too_wide()));
+            wait_for(&hold, &ctx);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while sink.0.lock().unwrap().len() < 3 {
+                assert!(std::time::Instant::now() < until, "{ctx}: the sink did not get the record of the delete");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert_eq!(commit_seqs(&d), (1, 1), "{ctx}: the writer must wait before the commit of `b`");
+            copy_dir(&d, &stopped);
+            let copy = CopyLog(std::sync::Mutex::new(sink.0.lock().unwrap().clone()));
+            drop(go);
+            assert_eq!(call.join().unwrap()?.traces_deleted, 2, "{ctx}: the first store runs the delete");
+            Ok(copy)
+        })?;
+        st.close()?;
+        let copy = Arc::new(copy);
+        let r = Store::open(&stopped, with(&copy))?;
+        assert_eq!(r.span_count(), 0, "{ctx}: the open of the stopped copy runs the delete");
+        r.write(vec![sp("a", "fresh", 3_000, "u", "hello again", "bye")])?;
+        assert_eq!(r.delete_traces(&too_wide())?.traces_deleted, 0, "{ctx}");
+        let want = spans_of(&r)?;
+        assert_eq!(want, [("a".to_string(), vec!["fresh".to_string()])], "{ctx}");
+        r.close()?;
+        let restored = copy.restore(&base, &opts)?;
+        let got = spans_of(&restored)?;
+        restored.close()?;
+        assert_eq!(got, want, "{ctx}: a restore from the first backup and the copy of the log must give the store, with the span that it accepted after the open");
+        for f in [&d, &stopped, &base] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
+/// A stop of an open after it appended the outcome of a delete that it decided, and before its commit (the review
+/// of ANU-149): the next open must make the same decision. The first run: the search of the delete fails
+/// (`testing::fail_deletes`), so its record is in the log with no outcome, as after a stop. Open 1 decides it as
+/// refused (`testing::REFUSE_AT_OPEN`) and appends the outcome: the sink has it when the open returns, before the
+/// write that comes next. The disk after a stop of open 1 before its commit: the folder of before open 1, with that
+/// outcome in its log. Two opens of it with no switch (a replay with no switch runs the delete) keep the trace, as
+/// two opens in a row that each stop before their commit would.
+#[test]
+fn an_open_after_a_stop_gives_the_decision_of_the_open_before() -> Result<()> {
+    let _one = one();
+    let (d, stopped, again) = (dir("open-stops"), dir("open-stops-stopped"), dir("open-stops-again"));
+    let opts = Options { durability: Durability::Disk, ..manual() };
+    let sink = Arc::new(CopyLog::default());
+    let with = Options { log_sink: Some(sink.clone()), ..opts.clone() };
+    let st = Store::open(&d, with.clone())?;
+    st.write(vec![sp("a", "s1", 1_000, "ann", "hello", "bye"), sp("b", "s2", 2_000, "bob", "hello", "bye")])?;
+    st.commit()?;
+    assert_eq!(testing::fail_deletes(&st, 1), 0);
+    assert!(st.delete_user("ann").is_err(), "testing::fail_deletes did not fail the delete");
+    let _ = st.close(); // the store failed: its close gives that error
+    let delete = *log_records(&d).last().expect("the record of the delete");
+    assert!(commit_seqs(&d).0 < delete, "the delete must be in the tail of the log");
+    copy_dir(&d, &stopped);
+    testing::REFUSE_AT_OPEN.set(1);
+    let st = Store::open(&d, with.clone())?;
+    assert_eq!(testing::REFUSE_AT_OPEN.replace(0), 0, "the open did not decide the delete");
+    let outcome = delete + 1;
+    assert_eq!(sink.0.lock().unwrap().len() as u64, outcome, "the sink must have the outcome of the open when the open returns");
+    st.write(vec![sp("c", "s3", 3_000, "cy", "hello", "bye")])?;
+    assert_eq!(sink.0.lock().unwrap().len() as u64, outcome + 1, "the write after the open must come after the outcome");
+    st.commit()?;
+    assert_eq!(ids(&st)?, ["a", "b", "c"], "the open refused the delete");
+    st.close()?;
+    let bytes = sink.0.lock().unwrap()[outcome as usize - 1].clone();
+    std::fs::write(testing::live(&stopped).join("wal").join(format!("{outcome:020}.log")), bytes)?;
+    for i in 0..2 {
+        let _ = std::fs::remove_dir_all(&again);
+        copy_dir(&stopped, &again);
+        let st = Store::open(&again, opts.clone())?;
+        assert_eq!(ids(&st)?, ["a", "b"], "open {i} after a stop of the open before: the log says the delete was refused");
+        st.close()?;
+    }
+    for f in [&d, &stopped, &again] {
+        std::fs::remove_dir_all(f)?;
+    }
+    Ok(())
+}
+
+/// A number of a delete filter that is not finite (the review of ANU-149). `serde_json` writes infinity and NaN as
+/// `null`, and the log record then reads back as "no bound": the first store deleted nothing, and an open or a
+/// restore that applies the record deleted the trace and its score. Such a delete is refused at the call, with
+/// nothing in the log.
+#[test]
+fn a_delete_with_a_number_that_is_not_finite_is_refused() -> Result<()> {
+    let _one = one();
+    for (min, max) in [(Some(f64::INFINITY), None), (None, Some(f64::NEG_INFINITY)), (Some(f64::NAN), None), (None, Some(f64::NAN))] {
+        let ctx = format!("min {min:?}, max {max:?}");
+        let (d, base) = (dir("not-finite"), dir("not-finite-base"));
+        let opts = Options { durability: Durability::Disk, ..manual() };
+        let sink = Arc::new(CopyLog::default());
+        let st = Store::open(&d, Options { log_sink: Some(sink.clone()), ..opts.clone() })?;
+        st.backup(&base)?;
+        st.write(vec![sp("a", "s", 1_000, "u", "hello", "bye")])?;
+        st.write_scores([Score::new("a", "quality", 0.5, 1_001)])?;
+        let what = DeleteTraces::Filter(TraceFilter { any_score: vec![ScoreFilter { name: "quality".into(), min, max, ..Default::default() }], ..Default::default() });
+        let records = sink.0.lock().unwrap().len();
+        let got = st.delete_traces(&what);
+        assert!(matches!(got, Err(Error::InvalidQuery(_))), "{ctx}: the delete must be refused at the call, got {got:?}");
+        assert_eq!(sink.0.lock().unwrap().len(), records, "{ctx}: the refused delete has a record in the log");
+        st.close()?;
+        let r = sink.restore(&base, &opts)?;
+        let got = (r.span_count(), r.get_scores("a")?.len());
+        r.close()?;
+        assert_eq!(got, (1, 1), "{ctx}: a restore lost the trace or its score");
+        for f in [&d, &base] {
+            std::fs::remove_dir_all(f)?;
+        }
+    }
+    Ok(())
+}
+
+/// Not a test: leaves a restore whose log has an outcome record (`Op::DeleteOutcome`) after its commit, not opened:
+/// `REFUSED_DELETE_MAKE=<a new folder> cargo test --release -p magpiedb --test refused_delete
+/// leave_a_restore_with_an_outcome -- --ignored --nocapture`. A build before ANU-149 must refuse to open it and
+/// change no byte (D25). With `REFUSED_DELETE_OPENED=<a new folder>` too: a copy that this build opens and closes
+/// once (the way back), which such a build must open. F181 has the run with v0.2.1.
+#[test]
+#[ignore]
+fn leave_a_restore_with_an_outcome() -> Result<()> {
+    let to = PathBuf::from(std::env::var("REFUSED_DELETE_MAKE").expect("REFUSED_DELETE_MAKE=<a new folder>"));
+    let d = dir("leave-outcome");
+    let sink = Arc::new(CopyLog::default());
+    let st = Store::open(&d, Options { log_sink: Some(sink.clone()), pieces: false, durability: Durability::Disk, ..manual() })?;
+    assert_eq!(st.backup(&to)?.wal_seq, 0);
+    st.write(vec![sp("keep", "s", 500, "u", "hello", "bye"), sp("gone", "s", 600, "v", "hello", "bye")])?;
+    assert_eq!(st.delete_user("v")?.traces_deleted, 1);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    let wal = testing::live(&to).join("wal");
+    std::fs::create_dir_all(&wal)?;
+    for (n, bytes) in sink.0.lock().unwrap().iter().enumerate() {
+        std::fs::write(wal.join(format!("{:020}.log", n + 1)), bytes)?;
+    }
+    println!("commits {:?}, records in the log {:?}", commit_seqs(&to), log_records(&to));
+    if let Ok(opened) = std::env::var("REFUSED_DELETE_OPENED") {
+        let opened = PathBuf::from(opened);
+        copy_dir(&to, &opened);
+        let st = Store::open(&opened, Options { strict_log: true, pieces: false, durability: Durability::Disk, ..manual() })?;
+        println!("opened by this build: {} spans, traces {:?}", st.span_count(), ids(&st)?);
+        st.close()?;
+        println!("after its close: commits {:?}, records in the log {:?}", commit_seqs(&opened), log_records(&opened));
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------------------------------- the test switch
 //
 // `testing::refuse_deletes`: the writer refuses a delete at its turn, as the word limit does, for a delete whose
@@ -557,11 +867,11 @@ fn a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delet
     Ok(())
 }
 
-/// A stop after the writer refused the delete and BEFORE the commit past its record: no caller has an answer yet, so
-/// nothing is promised yet. The writer thread is held at that commit, and a copy of the folder at that moment holds
-/// the record in its tail. An open of the copy applies the record as a first run: nothing refuses it there, and the
-/// trace goes whole. The first run goes on: its caller gets the error, and its store keeps the trace. The two
-/// stores differ and both are right: the answer is durable before the caller has it, and not before.
+/// A stop after the writer refused the delete and BEFORE the commit past its record: no caller has an answer yet. The
+/// writer thread is held at that commit, and a copy of the folder at that moment holds the record and its outcome
+/// in its tail (ANU-149: the outcome comes before that commit). An open of the copy reads the outcome and does not
+/// run the delete, also where nothing refuses it: the copy keeps the trace, as the first run does. (Before ANU-149
+/// the copy ran the delete as a first run, and the two stores differed.)
 #[test]
 fn a_stop_before_the_commit_past_a_refused_delete() -> Result<()> {
     let _one = one();
@@ -588,10 +898,10 @@ fn a_stop_before_the_commit_past_a_refused_delete() -> Result<()> {
     st.close()?;
     let _ = std::fs::remove_file(copy.join(".magpie-writer.lock"));
     let records = log_records(&copy);
-    assert!(records.len() == 1 && records[0] > commit_seqs(&copy).0, "the copy must hold the record of the delete in its tail: {records:?}, commit {:?}", commit_seqs(&copy));
+    assert!(records.len() == 2 && records[0] > commit_seqs(&copy).0, "the copy must hold the record of the delete and its outcome in its tail: {records:?}, commit {:?}", commit_seqs(&copy));
     for open in 0..2 {
         let c = Store::open(&copy, opts.clone())?;
-        assert_eq!((ids(&c)?, c.get_trace("a")?.len(), c.get_scores("a")?.len()), (vec!["b".to_string()], 0, 0), "the copy, open {open}");
+        assert_eq!((ids(&c)?, c.get_trace("a")?.len(), c.get_scores("a")?.len()), (vec!["a".to_string(), "b".to_string()], 1, 1), "the copy, open {open}");
         c.close()?;
     }
     std::fs::remove_dir_all(&copy)?;
@@ -618,9 +928,10 @@ fn stopped_inside_the_commit_past_child() -> Result<()> {
 }
 
 /// A stop between the two commits of the commit past a refused delete: the traces index holds the number of the
-/// record, the span index does not, and no caller has an answer. The open takes the half commit back (`repair`)
-/// and applies the record as a first run: with a log the delete runs (nothing refuses it here) and the trace goes
-/// WHOLE, spans, summary and score; with no log there is no record, and the store is as it was before the call.
+/// outcome of the record (ANU-149), the span index does not, and no caller has an answer. The open takes the half
+/// commit back (`repair`) and applies the record: with a log the outcome says "refused", and the delete does not run
+/// (nothing refuses it here; before ANU-149 it ran, and the trace went); with no log there is no record. Either way
+/// the store is as it was before the call.
 #[test]
 fn a_stop_inside_the_commit_past_a_refused_delete() -> Result<()> {
     let _one = one();
@@ -642,12 +953,14 @@ fn a_stop_inside_the_commit_past_a_refused_delete() -> Result<()> {
             .output()?;
         assert!(!out.status.success(), "{durability}: the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
         let (spans, traces) = commit_seqs(&d);
-        assert_eq!(traces, spans + 1, "{durability}: the child must stop between the two commits; its output: {}", String::from_utf8_lossy(&out.stderr));
+        // The record of the delete, and with a log its outcome.
+        let held = if durability == "none" { 1 } else { 2 };
+        assert_eq!(traces, spans + held, "{durability}: the child must stop between the two commits; its output: {}", String::from_utf8_lossy(&out.stderr));
         for open in 0..2 {
             let st = Store::open(&d, opts.clone()).unwrap_or_else(|e| panic!("{durability}: open {open} failed: {e}"));
-            let want = if durability == "none" { (vec!["a".to_string(), "b".to_string()], 1, 1, 2) } else { (vec!["b".to_string()], 0, 0, 1) };
+            let want = (vec!["a".to_string(), "b".to_string()], 1, 1, 2);
             assert_eq!((ids(&st)?, st.get_trace("a")?.len(), st.get_scores("a")?.len(), st.span_count()), want, "{durability}: open {open}");
-            assert_eq!(st.find_sessions(&SessionQuery { limit: 10, ..Default::default() })?.sessions.len(), usize::from(durability == "none"), "{durability}: open {open}");
+            assert_eq!(st.find_sessions(&SessionQuery { limit: 10, ..Default::default() })?.sessions.len(), 1, "{durability}: open {open}");
             st.close()?;
         }
         std::fs::remove_dir_all(&d)?;

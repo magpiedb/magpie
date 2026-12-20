@@ -1239,7 +1239,7 @@ pub mod testing {
             // as the query that the scan holds.
             let field = [scan.fields.input, scan.fields.output][scan.which];
             let today: Box<dyn Query> = match (&words[..], inside) {
-                (_, Some(inside)) => crate::contains::query(field, &words, inside)?,
+                (_, Some(inside)) => crate::contains::query(field, &words, inside, crate::contains::MAX_WORDS)?,
                 ([(_, w)], None) => crate::query::term(field, w),
                 ([(first, _), ..], None) => Box::new(PhraseQuery::new_with_offset(words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(field, w))).collect())),
                 ([], None) => return Err(mismatch()),

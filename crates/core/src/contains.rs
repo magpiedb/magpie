@@ -59,7 +59,9 @@ pub(crate) fn pattern(word: &str, before: bool, after: bool) -> String {
 /// The query for `words` ((position, word), as the tokenizer makes them from the text; not empty) in one field.
 /// A word of the first position may be the end of a longer word (only with `inside`), a word of the last position
 /// may be the start of one. The words between are whole words. All at their positions, as in a phrase.
-pub(crate) fn query(field: Field, words: &[(usize, String)], inside: bool) -> Result<Box<dyn Query>> {
+/// `limit`: the words of one segment that several pieces may match (`MAX_WORDS`; `u32::MAX` only for the replay of
+/// a delete that ran in its first run, ANU-149: `Store::word_limit`).
+pub(crate) fn query(field: Field, words: &[(usize, String)], inside: bool, limit: u32) -> Result<Box<dyn Query>> {
     let first = words.iter().map(|w| w.0).min().unwrap_or(0);
     let last = words.iter().map(|w| w.0).max().unwrap_or(0);
     let pattern = |(pos, word): &(usize, String)| pattern(word, inside && *pos == first, *pos == last);
@@ -68,7 +70,7 @@ pub(crate) fn query(field: Field, words: &[(usize, String)], inside: bool) -> Re
         return Ok(Box::new(RegexQuery::from_pattern(&pattern(one), field).map_err(bad)?));
     }
     let mut q = RegexPhraseQuery::new_with_offset(field, words.iter().map(|w| (w.0 - first, pattern(w))).collect());
-    q.set_max_expansions(MAX_WORDS);
+    q.set_max_expansions(limit);
     q.regexes().map_err(bad)?; // a pattern that cannot be built fails here, not in the search
     Ok(Box::new(q))
 }

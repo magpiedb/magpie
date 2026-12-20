@@ -1,0 +1,26 @@
+# The open after a hard stop: the counted peak by the size of the log. main 957ba95a, the open test as it was before F180 (merges ran). Finding F182.
+# 2026-12-20 22:20 IST; Now drawing from 'Battery Power'; load { 10.53 10.67 9.92 }; another job ran (gate 6 verify).
+# command: cargo test --release -p magpiedb --test write_memory the_open_after_a_hard_stop -- --nocapture
+## series (a scratch change of the list of sizes: 8, 16, 32, 64, 128, 256, 512, 1024)
+log of 8 MiB: {"peak_counted_mb":44.84610176086426,"phys_footprint_lifetime_max_mb":78.56295776367188,"phys_footprint_mb":78.56295776367188,"spans":129}
+log of 16 MiB: {"peak_counted_mb":51.57007122039795,"phys_footprint_lifetime_max_mb":85.12545776367188,"phys_footprint_mb":85.12545776367188,"spans":257}
+log of 32 MiB: {"peak_counted_mb":52.10801887512207,"phys_footprint_lifetime_max_mb":90.79737854003906,"phys_footprint_mb":90.79737854003906,"spans":513}
+log of 64 MiB: {"peak_counted_mb":61.97089099884033,"phys_footprint_lifetime_max_mb":118.25052642822266,"phys_footprint_mb":118.21927642822266,"spans":1025}
+log of 128 MiB: {"peak_counted_mb":66.24160957336426,"phys_footprint_lifetime_max_mb":124.56309509277344,"phys_footprint_mb":124.46932220458984,"spans":2049}
+log of 256 MiB: {"peak_counted_mb":68.97439479827881,"phys_footprint_lifetime_max_mb":126.07876586914062,"phys_footprint_mb":126.00064086914062,"spans":4097}
+log of 512 MiB: {"peak_counted_mb":70.52842617034912,"phys_footprint_lifetime_max_mb":133.5319366455078,"phys_footprint_mb":124.735107421875,"spans":8193}
+log of 1024 MiB: {"peak_counted_mb":78.24032402038574,"phys_footprint_lifetime_max_mb":148.26658630371094,"phys_footprint_mb":148.14158630371094,"spans":16385}
+## a variant of the test that was not kept (8 and 128 MiB, a limit of 40 MiB), 3 runs
+log of 8 MiB: {"peak_counted_mb":44.06656360626221,"phys_footprint_lifetime_max_mb":73.40670776367188,"phys_footprint_mb":73.40670776367188,"spans":129}
+log of 128 MiB: {"peak_counted_mb":65.6803970336914,"phys_footprint_lifetime_max_mb":120.87559509277344,"phys_footprint_mb":120.79744720458984,"spans":2049}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 8.27s
+log of 8 MiB: {"peak_counted_mb":44.82560634613037,"phys_footprint_lifetime_max_mb":77.54733276367188,"phys_footprint_mb":77.54733276367188,"spans":129}
+log of 128 MiB: {"peak_counted_mb":65.6602668762207,"phys_footprint_lifetime_max_mb":123.01622009277344,"phys_footprint_mb":122.92244720458984,"spans":2049}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 8.70s
+log of 8 MiB: {"peak_counted_mb":44.06663227081299,"phys_footprint_lifetime_max_mb":76.70355987548828,"phys_footprint_mb":76.70355987548828,"spans":129}
+log of 128 MiB: {"peak_counted_mb":65.04389095306396,"phys_footprint_lifetime_max_mb":120.51622009277344,"phys_footprint_mb":120.46932220458984,"spans":2049}
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 8.66s
+## that variant on the engine code before the fix (crates/core/src of 2d1101a8), 1 run: it fails
+log of 8 MiB: {"peak_counted_mb":45.73904609680176,"phys_footprint_lifetime_max_mb":82.65675354003906,"phys_footprint_mb":82.65675354003906,"spans":129}
+log of 128 MiB: {"peak_counted_mb":155.3960361480713,"phys_footprint_lifetime_max_mb":257.6881408691406,"phys_footprint_mb":257.6881408691406,"spans":2049}
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 6.60s

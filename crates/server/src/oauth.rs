@@ -77,7 +77,7 @@ pub const REUSE_GRACE_MS: i64 = 30_000;
 /// Consent pages and codes held in memory at once (the oldest goes).
 const MAX_PENDING: usize = 1_000;
 const MAX_GRANTS: usize = 1_000;
-/// Rate limits per minute (D699, ANU-117): app registrations, consent pages opened, wrong login codes. Each has a
+/// Rate limits per minute (D701, ANU-117): app registrations, consent pages opened, wrong login codes. Each has a
 /// count per caller (`oauth_caller.rs`: an IPv4 address or an IPv6 /64), so one caller cannot use up the minute of
 /// the others, and a count for the whole server (`_PER_MIN`), which bounds a caller with many addresses. Not wrong
 /// API keys or tokens (256 random bits each): a count of those let anyone stop every login (review of ANU-116).
