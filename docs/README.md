@@ -22,7 +22,7 @@
 
 ## Contribute
 
-- [CONTRIBUTING.md](../CONTRIBUTING.md) and the area rules in [AGENTS.md](../AGENTS.md)
+- [CONTRIBUTING.md](../CONTRIBUTING.md), the [Code of Conduct](../CODE_OF_CONDUCT.md) and the area rules in [AGENTS.md](../AGENTS.md)
 - [A 10-minute demo](DEMO.md), for a call with a company
 - [Commands](agents/commands.md) and [lessons](agents/lessons.md)
 - [Releases](RELEASE.md) (maintainer only)
