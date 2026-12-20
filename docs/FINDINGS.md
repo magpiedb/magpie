@@ -11247,7 +11247,12 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 | runs passed | 0 of 5 | 0 of 5 | 5 of 5 |
 | 32 MiB minus 8 MiB, counted | +6.86 to +10.48 MiB | +7.36 to +10.67 MiB | +2.18 to +3.49 MiB |
 
-**Why.** The options of the test set `final_segment_bytes: 1`, and their comment said that no merge runs. Merges ran. The span index turns that limit into a cap of at least 1,000 documents (`update_merge_policy`). The traces index merges 8 neighbours by its own rule (`Cap::Share(8)`). A merge holds memory on threads of its own while the open goes on.
+**Why.** The options of the test set `final_segment_bytes: 1`, and their comment said that no merge runs. Merges ran:
+
+- The span index counts a segment as done only from 1,000 documents on, and caps a merge at twice that (`update_merge_policy`).
+- The traces index caps a merge by a share of its documents (`Cap::Share(8)`, at least 50,000).
+- Both merge 8 neighbours (`MERGE_FACTOR`).
+- A merge holds memory on threads of its own while the open goes on.
 
 The same code with `diag.diff` (the child reports its counts, nothing else changes):
 
@@ -11286,7 +11291,7 @@ The same code with `diag.diff` (the child reports its counts, nothing else chang
 | `plant-merges.diff`: no `FREE_BYTES` | 0 of 6 | the child: merges started `[2, 0]` at 8 MiB |
 | `plant-commits.diff`: a limit of 64 MiB in the child | 0 of 6 | the child: 1 commit |
 
-**F178, corrected.** F178 says that every store of the test has no merges. That was wrong: its number of hole 2 after the fix (+3.8 MiB) has merges in it. Whether its number before the fix (+24.2) had any was not checked.
+**F178, corrected.** F178 says that every store of the test has no merges. That was wrong: the options of its runs allowed merges. The Mac runs of F178 had no count of merges, so whether its numbers of hole 2 (+24.2 MiB before the fix, +3.8 after) have merges in them is not known.
 
 Its conclusion holds. A child that keeps the log took +25.8 to +28.6 MiB more at 32 MiB; one that does not, +1.5 to +4.2.
 
