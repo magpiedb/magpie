@@ -11158,6 +11158,7 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 **What was run** (Linux VM of a Cursor cloud agent, 2026-12-20; answer checks, no timings):
 - Before the fix: four new tests of `crates/server/tests/oauth.rs` on the server code of `main` all failed for the defect (`results/anu117-login-limits/before-the-fix.txt`): caller B got no page after 300 pages of caller A; the 31st page of one address with forged headers got 200; the 11th registration of one caller got 201; after 5 wrong codes of one caller its next code check got 200.
 - After the fix: `cargo test --release -p magpie-server`: 514 passed, 0 failed, 3 ignored (timed or heavy, as before); the 82 S3 tests were skipped (no MinIO binary on the VM). Of these, `tests/oauth.rs` 24 (9 new), `tests/openapi.rs` 7 (1 new), `tests/tls.rs` 6 (1 new), and the unit tests of `oauth.rs` (5 new) and `oauth_caller.rs` (8 new).
+- The engine, unchanged by this work: `cargo test --release -p magpiedb -- --test-threads=4`: 936 passed, 0 failed, 42 ignored. `cargo check --workspace --all-targets`: no error.
 - Planted bugs, one at a time in the fixed code (`results/anu117-login-limits/planted-bugs.txt`): headers read from any peer, no count per caller, a good code counted, the walk from the left, a `429` that takes a try of the page, a `400` of a trusted proxy that takes a try. The tests failed for each. The fifth was missed at first: the tests were made stronger, then they failed for it.
 
 **What the tests prove:**
