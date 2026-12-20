@@ -472,15 +472,15 @@ fn on_stack<T: Send>(bytes: usize, f: impl FnOnce() -> T + Send) -> std::io::Res
     })
 }
 
-/// The records of the log files that the last commit (`committed_seq`) does not hold, in order, and the number of
-/// the last one. Runs on the thread of `REPLAY_STACK`.
+/// The records of the log files that the last commit (`committed_seq`) does not hold, in order, each given to `each`
+/// and to nothing else (`each` says false: stop here). Returns the number of the last one. Runs on the thread of
+/// `REPLAY_STACK`. No caller holds every record at once: a log can be larger than the memory (ANU-77, F178).
 ///
 /// `strict` (`Options::strict_log`): every record must be whole with a good checksum, and above the commit the
 /// numbers must go on by exactly 1, from file to file too; anything else is an error of the open, which names the
 /// file. Without it a damaged record ends its file and a number out of order ends the replay, in silence: the rule
 /// for the torn tail of a crash (agent-storage.md, `Wal::open`).
-fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool, strict: bool) -> Result<(Vec<Replayed>, u64, Option<u64>)> {
-    let mut replay = Vec::new();
+fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool, strict: bool, mut each: impl FnMut(Replayed) -> Result<bool>) -> Result<(u64, Option<u64>)> {
     let mut last_seq = committed_seq;
     // The run of whole records that go on by 1 in the order of the files, also those of the commit (first, last):
     // what the files can give a log sink (`open`).
@@ -555,8 +555,11 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool, str
                         format!("write log {}: record {seq} is whole but cannot be read ({e}); the store does not open, so that no accepted write is lost", path.display()),
                     )
                 })?;
-                replay.push(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans });
+                drop(body); // `each` may wait (the replay of an open): not with the bytes too
                 last_seq = seq;
+                if !each(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans })? {
+                    break 'files;
+                }
             }
             run = match run {
                 Some((first, last)) if seq == last + 1 => Some((first, seq)),
@@ -566,7 +569,93 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool, str
     }
     // The oldest record from which the files hold every record up to the last one (none: they hold no such run).
     let oldest = run.filter(|(_, last)| *last == last_seq).map(|(first, _)| first);
-    Ok((replay, last_seq, oldest))
+    Ok((last_seq, oldest))
+}
+
+/// The records of the log that the last commit does not hold, for the open to apply again (`Wal::open`). `Wal::open`
+/// has read and decoded each of them once and kept none: a whole record that cannot be read stops the open before
+/// anything changes, as ever. `read` reads them again, one after the other, on a thread of its own (the stack of
+/// `REPLAY_STACK`), while the open applies the ones before: at most two are in memory at once. Before (ANU-77, F178)
+/// `Wal::open` gave every record of the log in one list, and an open held all of them before it applied the first.
+pub(crate) struct Replay {
+    /// How many records the open applies.
+    records: u64,
+    /// What `read_files` reads again: the files of `Wal::open` but its new file (empty), and its arguments.
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+    committed_seq: u64,
+    refs: bool,
+    strict: bool,
+}
+
+impl Replay {
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.records as usize
+    }
+    pub fn is_empty(&self) -> bool {
+        self.records == 0
+    }
+    /// The number of the last record. The files stay until a commit holds it (`Wal::committed`): every file that
+    /// `Wal::open` keeps is sealed with this number.
+    pub fn last_seq(&self) -> u64 {
+        self.committed_seq + self.records
+    }
+    /// The records in order. The thread that reads them waits for the open to take each one (a channel of no room).
+    pub fn read(self) -> Result<Records> {
+        let Replay { records, dir, files, committed_seq, refs, strict } = self;
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        let reader = move || {
+            let mut sent = 0;
+            read_files(&dir, &files, committed_seq, refs, strict, |r| {
+                sent += 1;
+                Ok(tx.send(r).is_ok() && sent < records)
+            })?;
+            Ok(sent)
+        };
+        let thread = std::thread::Builder::new().name("magpie-replay".into()).stack_size(REPLAY_STACK).spawn(reader)?;
+        Ok(Records { rx: Some(rx), thread: Some(thread), left: records })
+    }
+}
+
+/// The records of `Replay::read`, one after the other. An error of the reader comes as the last item.
+pub(crate) struct Records {
+    rx: Option<std::sync::mpsc::Receiver<Replayed>>,
+    thread: Option<std::thread::JoinHandle<Result<u64>>>,
+    left: u64,
+}
+
+impl Iterator for Records {
+    type Item = Result<Replayed>;
+    fn next(&mut self) -> Option<Result<Replayed>> {
+        if self.left == 0 {
+            return None;
+        }
+        match self.rx.as_ref()?.recv() {
+            Ok(r) => {
+                self.left -= 1;
+                Some(Ok(r))
+            }
+            // The reader ended before the last record: its error, its panic, or a log that is not what it was.
+            Err(_) => {
+                let left = std::mem::take(&mut self.left);
+                let ended = self.thread.take().map(|t| t.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+                Some(Err(match ended {
+                    Some(Err(e)) => e,
+                    _ => refuse(format!("the write log changed while the open applied it: {left} of its records were not there at the second read")),
+                }))
+            }
+        }
+    }
+}
+
+impl Drop for Records {
+    fn drop(&mut self) {
+        drop(self.rx.take()); // a reader that waits to give a record stops
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 /// How many records of the log of `store_dir` the commit `committed_seq` does not hold: the whole records (length
@@ -691,9 +780,15 @@ pub(crate) fn tail(store_dir: &Path, committed_seq: u64, strict: bool) -> Result
     for f in &files {
         bytes += fs::metadata(f)?.len();
     }
-    let (replay, last_seq, oldest) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false, strict))??;
-    let deletes_by_filter = replay.iter().filter(|r| matches!(r.op, Op::Delete(DeleteTraces::Filter(_)))).count() as u64;
-    Ok(Tail { files, bytes, records: replay.len() as u64, deletes_by_filter, last_seq, oldest })
+    let (mut records, mut deletes_by_filter) = (0, 0);
+    let (last_seq, oldest) = on_stack(REPLAY_STACK, || {
+        read_files(&dir, &files, committed_seq, false, strict, |r| {
+            records += 1;
+            deletes_by_filter += matches!(r.op, Op::Delete(DeleteTraces::Filter(_))) as u64;
+            Ok(true)
+        })
+    })??;
+    Ok(Tail { files, bytes, records, deletes_by_filter, last_seq, oldest })
 }
 
 /// The tail of a store, WRITTEN AGAIN for an upgrade whose step changes what a query means (docs/DESIGN-UPGRADE.md
@@ -711,12 +806,12 @@ pub(crate) fn rewrite_tail(store_dir: &Path, committed_seq: u64, strict: bool, t
         Err(e) => return Err(e.into()),
     };
     files.sort();
-    let (replay, _, _) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false, strict))??;
     let out_dir = to.join("wal");
     fs::create_dir_all(&out_dir)?;
     let nothing = DeleteTraces::TraceIds(Vec::new());
     let (mut not_run, mut out) = (0, None);
-    for r in &replay {
+    // Record by record, as they are read: never the whole tail in memory.
+    let mut write = |r: Replayed| -> Result<bool> {
         let op = match &r.op {
             Op::Spans { replace, spans } => OpRef::Spans { replace: *replace, spans },
             Op::Scores(scores) => OpRef::Scores(scores),
@@ -737,7 +832,9 @@ pub(crate) fn rewrite_tail(store_dir: &Path, committed_seq: u64, strict: bool, t
             }
         };
         record.bytes.blocks().try_for_each(|block| file.write_all(block))?;
-    }
+        Ok(true)
+    };
+    on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false, strict, &mut write))??;
     Ok(match out {
         Some((file, path)) => {
             file.sync_all()?;
@@ -777,7 +874,8 @@ pub(crate) fn sink_from(store_dir: &Path, sink: Option<crate::SinkHolds>, last_s
 }
 
 impl Wal {
-    /// Opens the log. Returns it with the records that the last commit (`committed_seq`) does not hold, in order.
+    /// Opens the log. Returns it with the records that the last commit (`committed_seq`) does not hold, to read in order
+    /// (`Replay`).
     /// `refs`: the store keeps references, so each record of spans comes with the places of its spans. `spool`: new
     /// records go to files in `spool/` (a store with no log that keeps references). A writer `open` only, with the
     /// writer lock held: it empties the spool and makes a new file.
@@ -787,7 +885,7 @@ impl Wal {
     /// before the oldest record of the files (a gap), refuses the open. With a sink no file is deleted here: each
     /// stays until the sink and a commit hold its records (`committed`). `sink_from` then says where the sink's
     /// records stop (`give_to_sink`).
-    pub fn open(store_dir: &Path, committed_seq: u64, sync: bool, refs: bool, spool: bool, strict: bool, sink: Option<crate::SinkHolds>) -> Result<(Wal, Vec<Replayed>)> {
+    pub fn open(store_dir: &Path, committed_seq: u64, sync: bool, refs: bool, spool: bool, strict: bool, sink: Option<crate::SinkHolds>) -> Result<(Wal, Replay)> {
         refuse_damaged(store_dir)?;
         refuse_other_forms(store_dir)?;
         let dir = store_dir.join("wal");
@@ -795,8 +893,15 @@ impl Wal {
         let mut files: Vec<PathBuf> =
             fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
         files.sort();
-        // The records are read on a thread with a stack of a known size (`REPLAY_STACK`).
-        let (replay, last_seq, oldest) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, refs, strict))??;
+        // The records are read on a thread with a stack of a known size (`REPLAY_STACK`), and each is decoded: one that
+        // cannot be read stops the open here, before anything changes. None is kept (`Replay`).
+        let mut records = 0;
+        let (last_seq, oldest) = on_stack(REPLAY_STACK, || {
+            read_files(&dir, &files, committed_seq, refs, strict, |_| {
+                records += 1;
+                Ok(true)
+            })
+        })??;
         let sink_from = sink_from(store_dir, sink, last_seq, oldest, committed_seq)?;
         // The spool of the last run: never read, never applied again. What it held was not committed, and a store
         // with no log promises nothing of that over a restart. (`Store::open` has emptied it already, before it
@@ -813,9 +918,10 @@ impl Wal {
         let file = Arc::new(new_file(&current)?);
         let flusher = Arc::new(Flusher::default());
         flusher.mark(last_seq); // everything read back from the files is on disk
+        let replay = Replay { records, dir: dir.clone(), files: files.iter().filter(|p| **p != current).cloned().collect(), committed_seq, refs, strict };
         let mut sealed = Vec::new();
         for p in files.into_iter().filter(|p| *p != current) {
-            if replay.is_empty() && sink.is_none() {
+            if records == 0 && sink.is_none() {
                 // Everything in it is in the last commit, or is damage. It holds text: a file that stays is an error.
                 remove(&p).map_err(|e| refuse(format!("{}: this file of the write log cannot be removed ({e}); the last commit holds its records. The store does not open", p.display())))?;
             } else {
@@ -1770,7 +1876,7 @@ mod tests {
         // The same from a replay: the places of `Wal::open` are the places of `append`.
         drop(wal);
         let (wal, replay) = Wal::open(&dir, 1, false, true, false, false, None).unwrap();
-        let again: Vec<Ref> = replay.iter().flat_map(|r| r.spans.iter().map(|p| p.in_file(r.file, r.at))).collect();
+        let again: Vec<Ref> = replay.read().unwrap().map(Result::unwrap).flat_map(|r| r.spans.into_iter().map(move |p| p.in_file(r.file, r.at))).collect();
         assert_eq!(again, refs[3..].iter().map(|(r, _)| *r).collect::<Vec<_>>());
         let mut back = wal.read_back();
         // One read call fails: the second try gives the span. Two fail: no span, and not `Bad::Bytes`.
@@ -1961,6 +2067,7 @@ mod tests {
             drop(wal);
             let (_, replay) = Wal::open(&dir, 0, false, true, false, false, None).unwrap();
             assert_eq!(replay.len(), 3);
+            let replay: Vec<Replayed> = replay.read().unwrap().map(Result::unwrap).collect();
             let Op::Spans { replace: false, spans: read } = &replay[1].op else { panic!("not spans") };
             assert!((read, &replay[1].spans, replay[1].at) == (&spans, &places, at.at), "blocks of {size}: the replay");
             assert!(matches!(&replay[2].op, Op::DeleteTrace(t) if t == "last") && replay[2].at == next.at);

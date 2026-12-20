@@ -107,8 +107,9 @@ pub struct Limits {
     pub commit_text: usize,
     /// .. or when the facts of the spans that no commit holds take this much ..
     pub commit_facts: usize,
-    /// .. or, in a store with a write log, when the two together take this much: the open after a hard stop has every
-    /// span of the log in memory at once, and a small span is there three times its text.
+    /// .. or, in a store with a write log, when the two together take this much: what an open after a hard stop applies
+    /// again. (It had every span of the log in memory at once, a small span three times its text; since ANU-77 it reads
+    /// the records one after the other and commits by `full` as it goes, F178.)
     pub commit_log: usize,
     /// A write of a load is in a commit after this time at the latest (ms), and after `commit_interval` when no other
     /// write follows it. (A commit every half second would cut every group short.)
@@ -124,8 +125,8 @@ pub struct Limits {
 ///
 /// The memory is shared out from the top: what the store holds anyway (the traces index, its cache of facts), the facts
 /// of the spans since the last commit (a quarter), what waits in the queue of the callers, and the rest for the groups.
-/// An open that applies the write log again has no queue, but it holds all of its records at the start: its groups come
-/// out of these records, and `commit_text` and `commit_log` keep the two together within the limit. With W workers,
+/// An open that applies the write log again has no queue: it reads one record after the other (at most two in memory,
+/// `wal::Replay`), its groups come out of these records, and it commits by the same limits as the load. With W workers,
 /// W + 2 groups can be there at once: one at each worker, one that waits, one that is collected. A worker lets go of
 /// each document when it is in the index of the segment, so a group and its index together take about as much as the
 /// larger of the two (`tests/load_memory.rs` measures it).

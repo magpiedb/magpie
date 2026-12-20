@@ -182,9 +182,8 @@ fn an_error_text_counts_for_the_commit_by_size() {
 }
 
 /// Hole 1 of ANU-77, the memory: 64 MiB of text as the input of the spans, and as their error. The error takes the
-/// memory of the input. Before the fix (F178) the error took 82 MiB and the input 58 (counted), and the error grew with
-/// what was written: 31 MiB after 8 MiB (the input 46). Each child commits 32 times: about a minute on a busy machine,
-/// so not in the normal run (`docs/agents/commands.md`).
+/// memory of the input. Before the fix (F178) the error took 79.3 MiB and the input 55.5 (counted). Each child commits
+/// 32 times: up to a minute on a busy machine, so not in the normal run (`docs/agents/commands.md`).
 #[test]
 #[ignore]
 fn an_error_text_takes_the_memory_of_an_input() {

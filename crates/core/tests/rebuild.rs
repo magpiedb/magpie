@@ -724,7 +724,9 @@ fn a_rebuild_fails(tag: &str, panic: bool) -> Result<()> {
     let st = open_forced(&dirs[0], &o, true, 1)?;
     control.write(vec![first, second])?;
     control.commit()?;
-    assert_eq!(testing::rebuild_counts(&st)[1..4], [1, 0, 2], "the replay: trace hours rebuilt, copies, pending spans");
+    // The queue of one byte: the replay commits after each record, as the writer does (D697, F178). So hour 0 is
+    // rebuilt two times, and the second rebuild copies the first span, which the first commit holds.
+    assert_eq!(testing::rebuild_counts(&st)[1..4], [2, 1, 2], "the replay: trace hours rebuilt, copies, pending spans");
     assert_eq!(same_as("after the reopen", &st, &dirs[0], &control, &dirs[1])?, [2, 0]);
     st.close()?;
     control.close()?;
