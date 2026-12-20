@@ -182,10 +182,10 @@ The design, written before the code (2026-12-04). The decisions are D-322a to D-
 - The commit of the delete holds the outcome when it is the next record (`applied_seq` = its number): so the log file with the deleted text is covered and goes before the call returns. Else it goes into the queue as `Prepared::Nothing`, and a later commit holds it.
 - The open. `Wal::open` collects the outcomes in its first read (`Replay::outcome`, the first one of a number counts). The replay: an outcome changes nothing; a delete with "refused" changes nothing; a delete with "ran" searches with `Store::word_limit = u32::MAX` (only the writer's view, only for that search); no outcome: as before, and no outcome is appended.
 - The cases. A stop before the outcome: no caller had an answer, the open decides. A stop inside the delete's commit: `finish_delete` takes the number of the outcome. A copy that starts in the middle (`sink_from`) can hold an outcome without its delete (the delete is under the commit: nothing). `rewrite_tail` (upgrade) keeps an outcome as it is; its delete is then a list of no ids.
-- An older build refuses a tail with the record (D25, "unknown variant"), before it changes a byte. The door does not read records, so `SCHEMA_VERSION` stays; the way back after a crash is the cost (F179).
+- An older build refuses a tail with the record (D25, "unknown variant"), before it changes a byte. The door does not read records, so `SCHEMA_VERSION` stays; the way back after a crash is the cost (F180).
 - The word limit goes through `contains::query` and `expand::Pattern::new` (a `limit` argument); a new path to `set_max_expansions` or to `expand::walk` must take `Store::word_limit` or `MAX_WORDS`.
 - The references: `tests/refused_delete.rs` (section "a restore from a copy of the log", and `leave_a_restore_with_an_outcome` for an older build); `model_refused_deletes` of `tests/model.rs` (a restore from the first backup after each stop, `FIRST_RESTORES`). `stress/src/main.rs` needs no change: its delete is refused in every layout.
-- After a change of `Writer::outcome`, `Writer::delete_traces` or the replay of `Op::Delete`, plant the three bugs of F179 again.
+- After a change of `Writer::outcome`, `Writer::delete_traces` or the replay of `Op::Delete`, plant the three bugs of F180 again.
 
 ## Doc store
 

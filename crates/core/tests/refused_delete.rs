@@ -596,7 +596,7 @@ fn a_restore_runs_a_delete_that_the_store_ran() -> Result<()> {
 /// `REFUSED_DELETE_MAKE=<a new folder> cargo test --release -p magpiedb --test refused_delete
 /// leave_a_restore_with_an_outcome -- --ignored --nocapture`. A build before ANU-149 must refuse to open it and
 /// change no byte (D25). With `REFUSED_DELETE_OPENED=<a new folder>` too: a copy that this build opens and closes
-/// once (the way back), which such a build must open. F179 has the run with v0.2.1.
+/// once (the way back), which such a build must open. F180 has the run with v0.2.1.
 #[test]
 #[ignore]
 fn leave_a_restore_with_an_outcome() -> Result<()> {

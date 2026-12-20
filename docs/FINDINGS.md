@@ -11204,11 +11204,11 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - The open decodes each record of the log twice: once to check, once to apply. Its time was not measured.
 - An open of a log larger than the limit now makes more than one commit, as the writer thread does. In a store that rebuilds hours, an hour can then be rebuilt more than once at the open (`tests/rebuild.rs`, `a_rebuild_fails`: with a queue of one byte, 2 rebuilds and 1 copy, before 1 and 0).
 - A bulk load counts its error texts now, so a load of spans with errors commits a little earlier. Not measured.
-- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149. Closed in F179.
+- A restore from a copy of the log (`docs/guide/log-sink.md`) can give another answer than the first store for a delete by a filter with `contains` or `prefix`: the copy holds the request, not its outcome, and the word limit of such a filter depends on the segments. The review made it fail: a delete that the first store refused ran at the restore (3 spans there, 1 after the restore, with a queue of 150 KiB). The fault is older than this change, which only moves where the commits of an open fall. OPEN: ANU-149. Closed in F180.
 - A log file that a person named with the number of the next record is emptied by the open (no build makes such a file). In a bulk load with low disk space, the open makes fewer segments than the first store did; no span is lost. Both: ANU-81.
 - One run of each case, on one machine. Text made by a program, from 50,000 words.
 
-## F179. A restore from a copy of the log gives the outcome of each delete of the first store (ANU-149)
+## F180. A restore from a copy of the log gives the outcome of each delete of the first store (ANU-149)
 
 **Status: TESTED, no time.** Date: 2026-12-20. Machine: a Mac with 10 CPUs and 24 GB, shared with other work, on battery. Tests: `crates/core/tests/refused_delete.rs` (the section "a restore from a copy of the log"), `model_refused_deletes` of `crates/core/tests/model.rs`. Decision: D699.
 
