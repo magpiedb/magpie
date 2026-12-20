@@ -656,6 +656,7 @@ async fn the_limits_of_the_mcp_login_answer_as_the_document_says() {
         assert_eq!(go("POST", "/oauth/register".into(), "203.0.113.1", json_h(), reg()).await.0, StatusCode::CREATED);
     }
     assert_eq!(go("POST", "/oauth/register".into(), "203.0.113.1", json_h(), reg()).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(go("POST", "/oauth/register".into(), "203.0.113.3", json_h(), reg()).await.0, StatusCode::CREATED, "another caller");
 
     let authorize = format!("/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcb&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256");
     assert_eq!(go("GET", authorize.clone(), "nonsense", vec![], None).await.0, StatusCode::BAD_REQUEST);
@@ -663,27 +664,33 @@ async fn the_limits_of_the_mcp_login_answer_as_the_document_says() {
         assert_eq!(go("GET", authorize.clone(), "203.0.113.1", vec![], None).await.0, StatusCode::OK);
     }
     assert_eq!(go("GET", authorize.clone(), "203.0.113.1", vec![], None).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(go("GET", authorize.clone(), "203.0.113.3", vec![], None).await.0, StatusCode::OK, "another caller");
 
-    // The form: a code with headers that name no caller (400), 5 wrong codes (the fifth ends the page), then 429.
+    // The form: a code with headers that name no caller (400), 5 wrong codes (the fifth ends the page), then 429;
+    // another caller through the same proxy still has its tries.
     let wrong = |xff: &'static str, page: &(String, String, String)| {
         let h = vec![("content-type", "application/x-www-form-urlencoded".to_string()), ("cookie", page.2.clone())];
         go("POST", "/oauth/authorize".into(), xff, h, Some(format!("request={}&csrf={}&action=check&credential=ABCD-EFGH-JKMN", page.0, page.1)))
     };
-    let open = || async {
-        let (status, h, page) = go("GET", authorize.clone(), "203.0.113.2", vec![], None).await;
-        assert_eq!(status, StatusCode::OK);
-        let field = |name: &str| {
-            let at = page.find(&format!("name=\"{name}\" value=\"")).unwrap() + name.len() + 15;
-            page[at..at + page[at..].find('"').unwrap()].to_string()
-        };
-        (field("request"), field("csrf"), h["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string())
+    let open = |xff: &'static str| {
+        let (go, authorize) = (&go, authorize.clone());
+        async move {
+            let (status, h, page) = go("GET", authorize, xff, vec![], None).await;
+            assert_eq!(status, StatusCode::OK);
+            let field = |name: &str| {
+                let at = page.find(&format!("name=\"{name}\" value=\"")).unwrap() + name.len() + 15;
+                page[at..at + page[at..].find('"').unwrap()].to_string()
+            };
+            (field("request"), field("csrf"), h["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string())
+        }
     };
-    let page = open().await;
+    let page = open("203.0.113.2").await;
     assert_eq!(wrong("nonsense", &page).await.0, StatusCode::BAD_REQUEST);
     for i in 1..=5 {
         assert_eq!(wrong("203.0.113.2", &page).await.0, if i == 5 { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED });
     }
-    assert_eq!(wrong("203.0.113.2", &open().await).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(wrong("203.0.113.2", &open("203.0.113.2").await).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(wrong("203.0.113.3", &open("203.0.113.3").await).await.0, StatusCode::UNAUTHORIZED, "another caller");
     drop(app);
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
 }

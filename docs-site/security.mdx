@@ -72,7 +72,9 @@ Behind a proxy, every request comes from the proxy's address, so all callers sha
 - From a peer that is not named, both headers are ignored. Nothing is trusted by default, not even `127.0.0.1`.
 - The proxy at the edge must remove both headers as the client sent them, and write the address it saw.
 - A trusted proxy inside adds the address it got the request from, removes the header it does not use, and keeps `Host`.
+- A trusted proxy that sends neither header is the caller itself: all its requests share one count.
 - Headers of a trusted proxy that cannot be read, that name only trusted proxies, or whose two headers name two addresses get `400`. Nothing is counted then.
+- That `400` stops only the counted steps: a registration, opening a login page, and checking a login code. An API key still works on a login page that is already open.
 
 Callers behind one NAT share one count: an office may be one caller. The counts are kept by each server process: two servers behind one load balancer count apart.
 

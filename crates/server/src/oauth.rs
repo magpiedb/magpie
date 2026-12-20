@@ -367,7 +367,8 @@ impl OAuth {
     /// The proxies in front of the server (`--trusted-proxy`) whose `X-Forwarded-For` and `Forwarded` name the caller
     /// of the limits. None by default: the caller is the peer of the connection, as `serve::http` gives it in
     /// `ConnectInfo`. A router served another way gives none (`into_make_service_with_connect_info::<SocketAddr>()`
-    /// does): then every request is one caller, and only the counts of the whole server hold.
+    /// does): then every request is one caller, `Caller::Unknown`, whose count is full at the smaller limit of one
+    /// caller.
     pub fn with_trusted_proxies(mut self, list: Vec<TrustedProxy>) -> OAuth {
         self.proxies = Proxies::new(list);
         self
@@ -1443,12 +1444,14 @@ mod tests {
     #[test]
     fn a_limiter_starts_again_exactly_a_minute_after_its_start() {
         let t0 = Instant::now();
+        let minute = Duration::from_secs(60);
+        assert_eq!(WINDOW, minute, "the docs and `Retry-After` say 60");
         let l = Limiter::starting(1, 1, t0);
         assert!(l.hit_at(v4(1), || t0));
-        assert!(!l.hit_at(v4(2), || t0 + WINDOW - Duration::from_millis(1)), "59.999 s: the same minute");
-        assert!(l.hit_at(v4(2), || t0 + WINDOW), "60 s: a new minute");
+        assert!(!l.hit_at(v4(2), || t0 + minute - Duration::from_millis(1)), "59.999 s: the same minute");
+        assert!(l.hit_at(v4(2), || t0 + minute), "60 s: a new minute");
         let w = l.window.lock().unwrap();
-        assert_eq!((w.start, w.total, w.by_caller.len()), (t0 + WINDOW, 1, 1), "both counts start again together");
+        assert_eq!((w.start, w.total, w.by_caller.len()), (t0 + minute, 1, 1), "both counts start again together");
         drop(w);
         // A time before the start (sampled before another request took the lock) rolls nothing back.
         assert!(!l.hit_at(v4(3), || t0));
