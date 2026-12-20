@@ -123,7 +123,7 @@
 <script type="application/json" id="proof">[
   {"v": "0.216× the bytes", "s": "F176 · real-lmcache", "d": "With pieces: 391 MB → 84 MB; real-wildchat 0.986× (one load each, shared Mac)"},
   {"v": "128 / 64 / 64 MiB", "s": "F102", "d": "Fixed pieces memory budgets: writer, scan, reader"},
-  {"v": "1 segment, not 2", "s": "F176 · main", "d": "A load of real chats ends in one segment and 0.9% less disk"},
+  {"v": "1 segment, not 2", "s": "F176 · real-wildchat", "d": "Without pieces the chat load ends in one segment. With pieces the store is 1.4% smaller"},
   {"v": "Old hours leave as files", "s": "store.rs drop_before", "d": "Only the segment across the cutoff keeps dead rows (D41)"}
 ]</script>
 <script type="application/json" id="edges">[
