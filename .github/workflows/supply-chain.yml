@@ -1,0 +1,43 @@
+name: supply-chain
+# The Rust dependencies against deny.toml (cargo-deny): licenses, sources and bans block a merge; the advisory audit
+# reports. The weekly run finds a new RustSec advisory on a week with no push.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # Monday 06:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  cargo_deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The release binary, checked by its SHA-256 before it runs. Not EmbarkStudios/cargo-deny-action: its image
+      # downloads an older cargo-deny with no checksum.
+      CARGO_DENY_VERSION: "0.22.3"
+      CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: |
+          name="cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl -fsSLo "$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$name.tar.gz"
+          echo "$CARGO_DENY_SHA256  $name.tar.gz" | sha256sum -c -
+          tar -xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - run: cargo --version && cargo-deny --version
+      # The gate: a license outside the list, a crate from another registry or git, or a wildcard version fails it.
+      - run: cargo-deny --locked --workspace --all-features check licenses sources bans
+      # A report, not yet a gate: Cargo.lock has serde_json 1.0.154 (RUSTSEC-2026-0649, -0650, -0659) and the yanked
+      # serde, serde_core and serde_derive 1.0.229. Their update is its own change. When it is on main, remove
+      # `continue-on-error` so a new advisory blocks the merge.
+      - continue-on-error: true
+        run: cargo-deny --locked --workspace --all-features check -W unmaintained advisories

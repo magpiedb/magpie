@@ -1,0 +1,46 @@
+# The supply-chain policy of the Rust workspace, checked by cargo-deny 0.22.3 (.github/workflows/supply-chain.yml).
+# Run it as CI does:
+#   cargo-deny --locked --workspace --all-features check licenses sources bans
+#   cargo-deny --locked --workspace --all-features check -W unmaintained advisories
+# An unknown key here is an error of cargo-deny, so a typo fails the check instead of turning a rule off.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every finding is fixed by an update or a replacement; an exception goes here only with its reason and a ticket.
+ignore = []
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[bans]
+multiple-versions = "warn"
+multiple-versions-include-dev = true
+wildcards = "deny"
+# A `path` dependency of the workspace has no version; `publish = false` crates may keep it so.
+allow-wildcard-paths = true
+
+[licenses]
+# Dev-dependencies too: a test or benchmark dependency still ships in the source tree and the lock file.
+include-dev = true
+confidence-threshold = 0.93
+# Permissive licenses that fit Magpie's Apache-2.0. A new license needs a decision, not a quiet line here.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
