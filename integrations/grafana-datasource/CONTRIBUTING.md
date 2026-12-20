@@ -13,6 +13,15 @@ npm run build                                          # the frontend
 e2e/run.sh                                             # end to end: magpie-server + Grafana 13.4.0 and 12.3.0 in Docker
 ```
 
+Before a package goes to Grafana, the two checks their catalog runs on it (0.1.0 got warnings from both):
+
+```sh
+go run github.com/securego/gosec/v2/cmd/gosec@latest -quiet -severity high ./pkg/...
+GOTOOLCHAIN=go$(go mod edit -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Go"])') go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+```
+
+`govulncheck` must be built with the Go of `go.mod` (the second line does it): built with an older Go it cannot read the packages.
+
 `e2e/run.sh` builds `magpie-server` from this checkout and the plugin, sends made-up traces, and starts Grafana in Docker with the plugin loaded unsigned. Then it checks:
 
 - every query type, through `/api/ds/query`, against the Magpie API
