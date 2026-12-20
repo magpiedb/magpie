@@ -36,9 +36,9 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement through GitHub's private report, as below. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement through GitHub's private report. All complaints will be reviewed and investigated promptly and fairly.
 
-To report, open a [private report](https://github.com/magpiedb/magpie/security/advisories/new) in this repository, the same form that [SECURITY.md](SECURITY.md) uses. Start its title with "Code of Conduct" and say what happened, where and when. Only you and the maintainers can read it. Do not open a public issue.
+To report, open a [private report](https://github.com/magpiedb/magpie/security/advisories/new) in this repository, the same form that [SECURITY.md](SECURITY.md) uses. Start its title with "Code of Conduct" and say what happened, where and when. Reports are private by default. Do not open a public issue.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
