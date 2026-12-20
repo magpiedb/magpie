@@ -1,0 +1,273 @@
+//! The memory of the write path is bound (ANU-77): by `max_queued_bytes` and `writer_heap_bytes`, never by what the
+//! spans carry or by the size of the write log.
+//!
+//! 1. The error text of a span is a text of the index, as its input is: it counts for the commit by size. A span with
+//!    only an error counted 512 bytes there, so a store with no commit timer held any amount of error text in its index
+//!    and in no commit.
+//! 2. The open after a hard stop applies the write log in steps: it never holds every record of the log at once, and it
+//!    commits by the rule of the writer thread while it applies them. Its memory does not grow with the log.
+//!
+//! An allocator counts the bytes of the whole process, so each measurement runs in a child process of its own: this
+//! binary again, with one test named and `MAGPIE_WRITE_MEMORY` set. The child prints what it counted (the most bytes
+//! that Rust had allocated at one time) and its `phys_footprint` (macOS; 0 elsewhere). The counted peak is the check;
+//! the footprint is the evidence of the system, with the allocator's own loss in it.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+use magpiedb::*;
+
+struct Counting;
+
+/// The bytes that are allocated now, and the most at one time since `PEAK` was set.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn up(n: usize) {
+    PEAK.fetch_max(LIVE.fetch_add(n, Relaxed) + n, Relaxed);
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(layout) };
+        if !p.is_null() {
+            up(layout.size());
+        }
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) };
+        LIVE.fetch_sub(layout.size(), Relaxed);
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let p = unsafe { System.realloc(ptr, layout, new_size) };
+        if !p.is_null() {
+            // The old block and the new one can both be there while the bytes move.
+            up(new_size);
+            LIVE.fetch_sub(layout.size(), Relaxed);
+        }
+        p
+    }
+}
+
+#[global_allocator]
+static A: Counting = Counting;
+
+const MB: usize = 1 << 20;
+const HEAP: usize = 16 * MB;
+
+/// The options of every store here: no timer (only the size makes a commit), a small queue and a small index heap, and
+/// no merge (every segment is final): a merge takes memory of its own, which grows with the count of commits. Each
+/// commit flushes the drive: few of them, so that the tests take seconds on a busy machine.
+fn opts(durability: Durability, queue: usize) -> Options {
+    Options { commit_interval: None, durability, max_queued_bytes: queue, writer_heap_bytes: HEAP, pieces: false, final_segment_bytes: 1, ..Default::default() }
+}
+
+fn dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("magpie-write-memory-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+/// `bytes` of words of a vocabulary of 50,000.
+fn text(bytes: usize, next: &mut u64) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(bytes + 16);
+    while s.len() < bytes {
+        *next = next.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let _ = write!(s, "word{} ", (*next >> 33) % 50_000);
+    }
+    s.truncate(bytes);
+    s
+}
+
+/// The process's `phys_footprint` now and its most since the process started (macOS; 0 elsewhere).
+fn footprint() -> (u64, u64) {
+    #[cfg(target_os = "macos")]
+    {
+        let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
+        if rc == 0 {
+            return (info.ri_phys_footprint, info.ri_lifetime_max_phys_footprint);
+        }
+    }
+    (0, 0)
+}
+
+/// Runs the test `name` of this binary in a child process with `env`, and gives back the line it measured.
+fn child(name: &str, env: &[(&str, String)]) -> serde_json::Value {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env("MAGPIE_WRITE_MEMORY", "1")
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "the child {name} failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    let line = stdout.lines().find_map(|l| l.split_once("MEASURED ").map(|(_, m)| m)).unwrap_or_else(|| panic!("the child {name} measured nothing:\n{stdout}"));
+    serde_json::from_str(line).unwrap()
+}
+
+/// The end of a child: what it counted, as one line for its parent.
+fn report(mut v: serde_json::Value) {
+    let (now, most) = footprint();
+    v["peak_counted_mb"] = serde_json::json!(PEAK.load(Relaxed) as f64 / MB as f64);
+    v["phys_footprint_mb"] = serde_json::json!(now as f64 / MB as f64);
+    v["phys_footprint_lifetime_max_mb"] = serde_json::json!(most as f64 / MB as f64);
+    println!("MEASURED {v}");
+}
+
+/// Spans of 32 KiB of text, in batches of 4, as their input or as their error, to a store with a limit of 2 MiB.
+const SPAN_TEXT: usize = 32 << 10;
+const WRITE_QUEUE: usize = 2 * MB;
+
+/// The child half of the tests of hole 1: `MAGPIE_WRITTEN_MB` of text, as the input (`MAGPIE_TEXT=input`) or the error.
+#[test]
+fn write_child() -> Result<()> {
+    if std::env::var("MAGPIE_WRITE_MEMORY").is_err() {
+        return Ok(());
+    }
+    let (d, error) = (PathBuf::from(std::env::var("MAGPIE_DIR").unwrap()), std::env::var("MAGPIE_TEXT").unwrap() == "error");
+    let written = std::env::var("MAGPIE_WRITTEN_MB").unwrap().parse::<usize>().unwrap() * MB;
+    // No write log: what is measured is the queue and the index, not the records.
+    let st = Store::open(&d, opts(Durability::None, WRITE_QUEUE))?;
+    // The texts are made first: a caller that writes faster than the index takes the spans (most do).
+    let mut next = 1;
+    let texts: Vec<String> = (0..64).map(|_| text(SPAN_TEXT, &mut next)).collect();
+    PEAK.store(LIVE.load(Relaxed), Relaxed);
+    for b in 0..written / SPAN_TEXT / 4 {
+        let spans: Vec<Span> = (0..4)
+            .map(|i| {
+                let mut s = Span::new(format!("t{b}"), format!("s{i}"), "tool_call", 1_760_000_000_000 + b as i64);
+                let t = texts[(4 * b + i) % texts.len()].clone();
+                match error {
+                    true => (s.status, s.error) = (Status::Error, Some(t)),
+                    false => s.input = t,
+                }
+                s
+            })
+            .collect();
+        st.write(spans)?;
+    }
+    // The writer thread has every batch when it answers (and it commits after a batch, before the next message).
+    let _ = testing::read_back(&st);
+    let [queued, waiting, ..] = testing::pending_bytes(&st);
+    let committed = st.span_count();
+    report(serde_json::json!({"text": if error { "error" } else { "input" }, "written_mb": written / MB, "queued_bytes": queued, "waiting_bytes": waiting, "committed_spans": committed}));
+    st.close()
+}
+
+/// Runs `write_child` with `mb` MiB of `text` in a store of its own.
+fn write(text: &str, mb: usize) -> serde_json::Value {
+    let d = dir(&format!("write-{text}-{mb}"));
+    let m = child("write_child", &[("MAGPIE_DIR", d.display().to_string()), ("MAGPIE_TEXT", text.into()), ("MAGPIE_WRITTEN_MB", mb.to_string())]);
+    eprintln!("{m}");
+    let _ = std::fs::remove_dir_all(&d);
+    m
+}
+
+/// Hole 1 of ANU-77. 16 MiB of error text, in spans with nothing else, to a store with no commit timer and a limit of 2
+/// MiB. The error is a text of the index as the input is (the field `error` is indexed and stored), and the store holds
+/// it until the commit: it commits by size, as the input does. Before the fix (F178): no span was committed, and the
+/// count said 256 KiB (512 bytes for each span) while 16 MiB of error text waited.
+#[test]
+fn an_error_text_counts_for_the_commit_by_size() {
+    let m = write("error", 16);
+    let spans = (16 * MB / SPAN_TEXT) as u64;
+    // A commit came by size: most of the spans are in one, and what waits is under the limit and one batch.
+    let (committed, waiting) = (m["committed_spans"].as_u64().unwrap(), m["waiting_bytes"].as_u64().unwrap());
+    assert!(committed >= spans - (2 * WRITE_QUEUE / SPAN_TEXT) as u64, "{committed} of {spans} spans are committed: {m}");
+    assert!(waiting < (WRITE_QUEUE + 4 * SPAN_TEXT + 4 * 4096) as u64, "{waiting} bytes wait for a commit: {m}");
+}
+
+/// Hole 1 of ANU-77, the memory: 64 MiB of text as the input of the spans, and as their error. The error takes the
+/// memory of the input. Before the fix (F178) the error took 82 MiB and the input 58 (counted), and the error grew with
+/// what was written: 31 MiB after 8 MiB (the input 46). Each child commits 32 times: about a minute on a busy machine,
+/// so not in the normal run (`docs/agents/commands.md`).
+#[test]
+#[ignore]
+fn an_error_text_takes_the_memory_of_an_input() {
+    let (input, error) = (write("input", 64), write("error", 64));
+    for m in [&input, &error] {
+        assert_eq!(m["committed_spans"].as_u64(), Some((64 * MB / SPAN_TEXT) as u64), "{m}");
+    }
+    let peak = |m: &serde_json::Value| m["peak_counted_mb"].as_f64().unwrap();
+    assert!(peak(&error) < peak(&input) + 8.0, "the error took {} MiB, the input {} MiB", peak(&error), peak(&input));
+}
+
+/// The limit of the stores of hole 2.
+const OPEN_QUEUE: usize = 4 * MB;
+
+/// A record of the write log: its header (length, checksum, number) and its JSON.
+fn log_record(seq: u64, json: &str) -> Vec<u8> {
+    let mut rec = Vec::new();
+    rec.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    rec.extend_from_slice(&crc32fast::hash(json.as_bytes()).to_le_bytes());
+    rec.extend_from_slice(&seq.to_le_bytes());
+    rec.extend_from_slice(json.as_bytes());
+    rec
+}
+
+/// A store with one committed span and, after it, `mb` records of 16 spans of 64 KiB in its write log and in no commit:
+/// what a hard stop leaves when the store took that much with no commit (a store opened with a larger
+/// `max_queued_bytes`, or a batch larger than the limit). Made by hand: the store does not index it first.
+fn store_with_log(d: &Path, mb: usize) -> Result<()> {
+    let st = Store::open(d, opts(Durability::Os, OPEN_QUEUE))?;
+    st.write(vec![Span::new("before", "s", "tool_call", 1)])?;
+    st.commit()?;
+    st.close()?;
+    let log = std::fs::read_dir(testing::live(d).join("wal"))?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "log")).expect("the store left no log file");
+    let mut next = 7;
+    let mut bytes = Vec::new();
+    for r in 0..mb {
+        let spans: Vec<String> = (0..16)
+            .map(|i| {
+                let mut s = Span::new(format!("t{r}"), format!("s{i}"), "tool_call", 1_760_000_000_000 + r as i64);
+                s.input = text(64 << 10, &mut next);
+                serde_json::to_string(&s).unwrap()
+            })
+            .collect();
+        bytes.extend(log_record(2 + r as u64, &format!(r#"{{"Spans":{{"replace":false,"spans":[{}]}}}}"#, spans.join(","))));
+    }
+    std::fs::write(log, bytes)?;
+    Ok(())
+}
+
+/// The child half of `the_open_after_a_hard_stop_does_not_hold_the_whole_log`.
+#[test]
+fn open_child() -> Result<()> {
+    if std::env::var("MAGPIE_WRITE_MEMORY").is_err() {
+        return Ok(());
+    }
+    let d = PathBuf::from(std::env::var("MAGPIE_DIR").unwrap());
+    PEAK.store(LIVE.load(Relaxed), Relaxed);
+    let st = Store::open(&d, opts(Durability::Os, OPEN_QUEUE))?;
+    report(serde_json::json!({"spans": st.span_count()}));
+    st.close()
+}
+
+/// Hole 2 of ANU-77. A store whose write log holds 8 MiB of spans in no commit, and one with 32 MiB, each opened with a
+/// limit of 4 MiB. The open applies the log and commits it, with the same answers as ever; the most memory that it takes
+/// must not grow with the log: it was the whole log, read before the first record was applied, and the index of all of
+/// it in one commit.
+#[test]
+fn the_open_after_a_hard_stop_does_not_hold_the_whole_log() -> Result<()> {
+    let mut got = Vec::new();
+    for mb in [8, 32] {
+        let d = dir(&format!("open-{mb}"));
+        store_with_log(&d, mb)?;
+        let m = child("open_child", &[("MAGPIE_DIR", d.display().to_string())]);
+        eprintln!("log of {mb} MiB: {m}");
+        assert_eq!(m["spans"].as_u64(), Some(1 + 16 * mb as u64), "{mb} MiB: every span of the log is in the store");
+        // Opened again: nothing is applied twice.
+        let st = Store::open(&d, opts(Durability::Os, OPEN_QUEUE))?;
+        assert_eq!((st.span_count(), st.trace_count()), (1 + 16 * mb as u64, 1 + mb as u64));
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+        got.push(m["peak_counted_mb"].as_f64().unwrap());
+    }
+    // 24 MiB more log: at most a few MiB more memory (the allocator's rounding, the commit record).
+    assert!(got[1] - got[0] < 6.0, "the open of 8 MiB of log took {} MiB, of 32 MiB {} MiB", got[0], got[1]);
+    Ok(())
+}
