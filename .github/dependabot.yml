@@ -1,0 +1,51 @@
+# Version updates, once a week, at most 5 open pull requests per folder.
+# Not here on purpose: the benchmark folders (`/`, `/bench/real`, `/bench/lanes/latest`) pin the versions that their
+# results were measured with, and the excluded Rust harnesses (`bench/tantivy`, `bench/tantivy-deep`) keep their own locks.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  # Every `uses:` is a full commit SHA with its version as a comment (AGENTS.md). Before a merge, check that the new
+  # SHA is the commit of the tag in the comment: `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /bindings/node
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  # The built viewer is committed with a stamp of these sources (web/viewer/AGENTS.md): before a merge, run
+  # `pnpm --dir web/viewer build` with Node 24 on the branch and commit `crates/server/viewer/` and
+  # `crates/server/viewer.stamp`, or `cargo test -p magpie-server` fails.
+  - package-ecosystem: npm
+    directory: /web/viewer
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /crates/server/e2e
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /crates/server/e2e/sdk
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /integrations/grafana-datasource
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
