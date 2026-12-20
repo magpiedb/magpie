@@ -632,7 +632,7 @@ fn the_deepest_record_child() -> Result<()> {
 /// THE BOUND, on the files of a store: no record that the store writes is deeper than 100 levels of JSON, and
 /// each of the deepest is applied again after a crash. For every kind of record (`Spans` by `write` and by
 /// `upsert`, `Scores`, `DeleteTrace`, `DropBefore`, `Delete` by a user, a session, a list of ids, and by a filter
-/// of each kind of nesting), with the deepest value that the depth rule lets in, with `Durability::Disk`, with
+/// of each kind of nesting, and the outcome of each delete, `DeleteOutcome`), with the deepest value that the depth rule lets in, with `Durability::Disk`, with
 /// pieces off and on:
 /// - the JSON depth of every record in the log files is measured with a loop over its bytes;
 /// - the store is stopped (a copy of its folder as a crash leaves it; for a delete by filter and a drop, which
@@ -651,7 +651,7 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
     let mut measure = |d: &Path, sub: &str| {
         let records = records(d, sub);
         for r in &records {
-            let kind = ["Spans", "Scores", "DeleteTrace", "DropBefore", "Delete"].into_iter().find(|k| r.starts_with(format!("{{\"{k}\":").as_bytes())).expect("a record of a kind that the test does not know");
+            let kind = ["Spans", "Scores", "DeleteTrace", "DropBefore", "Delete", "DeleteOutcome"].into_iter().find(|k| r.starts_with(format!("{{\"{k}\":").as_bytes())).expect("a record of a kind that the test does not know");
             let depth = json_depth(r);
             assert!(depth <= BOUND, "a record of {kind} is {depth} levels deep");
             let e = deepest.entry(kind).or_default();
@@ -719,14 +719,16 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
             }
             let _together = together();
             let what = if case == "drop" { "a drop by time".to_string() } else { format!("a delete by {}", deepest_filters()[case.parse::<usize>().unwrap()].0) };
-            assert_eq!(measure(&d, "wal"), 1, "cut {cut}, {what}: the child left no record of it in the log: the filter was refused");
+            // A delete and its outcome (ANU-149: the writer appends it before the first commit); a drop alone.
+            let records = if case == "drop" { 1 } else { 2 };
+            assert_eq!(measure(&d, "wal"), records, "cut {cut}, {what}: the child left no record of it in the log: the filter was refused");
             // a. A crash BEFORE the first commit of the delete: the two indexes as they were before it (the copy
             // that the child made), with the log of the stopped child. No commit knows the record: the open
             // reads the filter from the log and DOES the delete. (The fifth review: the test once had case b
             // only, where the open finishes a delete that is half committed and passes its record by.)
             std::fs::remove_dir_all(magpiedb::testing::live(&before).join("wal"))?;
             copy_dir(&magpiedb::testing::live(&d).join("wal"), &magpiedb::testing::live(&before).join("wal"));
-            assert_eq!(measure(&before, "wal"), 1, "cut {cut}, {what}: the copy has not the record");
+            assert_eq!(measure(&before, "wal"), records, "cut {cut}, {what}: the copy has not the record");
             // b. The crash of the child: between the two commits of the delete. The open finishes it.
             for (dir, crash) in [(&before, "before its first commit"), (&d, "between its two commits")] {
                 let st = open_small(dir, Options { durability: Durability::Disk, ..opts() }, cut).map_err(|e| Error::InvalidQuery(format!("cut {cut}, {what}: it was taken, and the store does not open after a crash {crash}: {e}")))?;
@@ -758,7 +760,7 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
         std::fs::remove_dir_all(&d)?;
     }
     // What was measured (F62): the deepest record of each kind.
-    assert_eq!(deepest.into_iter().collect::<Vec<_>>(), [("Delete", 69), ("DeleteTrace", 1), ("DropBefore", 1), ("Scores", 3), ("Spans", 68)]);
+    assert_eq!(deepest.into_iter().collect::<Vec<_>>(), [("Delete", 69), ("DeleteOutcome", 2), ("DeleteTrace", 1), ("DropBefore", 1), ("Scores", 3), ("Spans", 68)]);
     Ok(())
 }
 

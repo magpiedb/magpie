@@ -605,6 +605,7 @@ The tail of the source is the log files of its `wal/` that hold a record above t
 | a delete of one trace (`DeleteTrace`) | written again | the writer takes it by the id, with no query of a caller |
 | a delete by user id, session id or trace ids | **not run** (as a delete by filter) | `matching` (`store/delete.rs`) runs a term query for each: a step that changes the terms of these fields changes what they match. Version 3 said "the same in every build"; that is true only while `queries_change` is false |
 | **a delete by filter** | **not run.** A record that does nothing takes its number (a delete of an empty list of trace ids), so that the numbers have no gap. The report counts it | below |
+| the outcome of a delete (`DeleteOutcome`, D699) | written again, with its number | it changes nothing. Its delete is written as the record that does nothing, so an outcome "ran" finds no trace (`wal::rewrite_tail`) |
 
 That a delete of an empty list of ids is applied as "nothing" by the replay (`Op::Delete`, `Writer::delete_traces`): **not checked**; it is the first test of this rule in gate N. If it is not so, the record that does nothing is an empty record of spans.
 
