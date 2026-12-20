@@ -116,10 +116,14 @@ pub struct Options {
     /// - A span that waits for its commit: the same three texts, 512 bytes, and the first 200 characters of its input
     ///   and of its output, which the writer holds until the commit.
     /// - A score, in both: its texts plus 256 bytes. So `write_scores` waits as `write` does.
+    /// - A `delete_trace` that waits for its commit: 4 KB. Nothing in the queue.
     ///
     /// Not counted: the attributes and the events of a span.
+    ///
+    /// A bulk load has its own budget, `load_memory_bytes`: while a load runs the store commits by that budget, and
+    /// more than this value can wait for a commit.
     // 512 bytes: `FACT_BYTES`; 200 characters: `KEPT_PREVIEW_CHARS`; a score: `SCORE_BYTES`; the three texts:
-    // `span_texts`. The bound with a large write: the queue holds at most the larger of the two, and what waits for a
+    // `span_texts`; a delete: `TRACE_DELETE_BYTES`. The bound with a large write: the queue holds at most the larger of the two, and what waits for a
     // commit is under this value plus one write (the commit comes after the write that reaches it). ANU-77, F178.
     // Attributes and events: ANU-81.
     pub max_queued_bytes: usize,
@@ -761,6 +765,10 @@ const FACT_BYTES: usize = 512;
 /// What one score counts besides its texts (`score_bytes`): its numbers, and the names of the fields in its record
 /// and in its document.
 const SCORE_BYTES: usize = 256;
+/// What one `delete_trace` counts for the commit by size: its entry of the pending traces and its delete in both
+/// indexes, which stay until the commit. Measured: about 3.5 KB for each (`tests/write_memory.rs`, F178). The count had
+/// nothing for it, so a store with no commit timer held any number of them in no commit (ANU-77).
+const TRACE_DELETE_BYTES: usize = 4096;
 
 /// The bytes of one score: its texts and `SCORE_BYTES`. A score counts them (or the bytes of its record in the
 /// write log, when those are more) for the reserve of free space (`Store::room`), in the queue to the writer thread,
@@ -2991,6 +2999,7 @@ impl Writer {
                 self.bulk.remove(&self.index, &trace_id, ids, waiting.map_or(0, |p| p.facts.len), true, query)?;
                 self.traces.delete_term(Term::from_field_text(self.fields.trace_id, &trace_id));
                 self.pending.insert(trace_id, PendingTrace { reset: true, ..Default::default() });
+                self.uncommitted_bytes += TRACE_DELETE_BYTES;
             }
         }
         Ok(())
