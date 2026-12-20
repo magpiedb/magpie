@@ -11291,11 +11291,41 @@ The shared document reader used 1.16 to 1.53 times the instructions of the curre
 - The way back: a copy that this build opened and closed once (commits 3, no record in the log) opens with v0.2.1, with 1 span.
 - From the source of v0.2.1 (`wal.rs`, `store.rs`, not run): it refuses such a record with `strict_log` off too. Before it reads the log, its open for writing deletes files that no commit uses (an unfinished commit, merge or upgrade). It does not read a record after a cut record or a gap.
 
+**The second review (GPT 6.3 Astra, of the open that appends).** It stopped before its report; its notes and its 12 tests are the record. The tests are now `crates/core/tests/delete_outcome_stops.rs`: 10 pass, 2 are ignored (the two limits below).
+
+- Passed: the numbers after an open that appended (no gap, also with a commit for each record and after a rotation), a stop inside a delete in a child process, a delete between its two commits with and without an outcome, a cut append at an open.
+- Passed: a read-only open and a refused strict open change no byte. Finite numbers (0.1, 1e300, both zeros, the smallest and largest), `u64::MAX` and unusual text are accepted; a nested NaN or infinity is refused with no record.
+- A strict open (a restore) is a writer: it decides a delete with no outcome and gives the outcome to the sink (`a_strict_open_gives_the_outcome_of_its_decision_to_the_sink`).
+- A copy that ends before an outcome: the restore decided that delete the other way. It differed in the traces of that delete only and kept every span written after the request (`stopped_after_commit_before_keep`).
+
 **Limits.**
 - A copy that an older build made has no outcomes: a restore from it decides each delete again on its own segments, as before. It can then differ from the first store, also in spans written after such a delete.
 - An older build refuses a store whose log has an outcome after the last commit: after a crash, or a restore not yet opened. A store closed by the new build has none. The way back from a new release is narrower than F146 says for 0.1.0 and 0.2.0.
 - A delete that ran searches with no word limit at an open, so one search can hold the postings of more than 16,384 words. Not measured.
 - Each delete writes one more record. Its time and its bytes were not measured. `Durability::None` has no log and writes no outcome.
 - The outcome record is not counted in the room of the log sink (`max_sink_bytes`): `the_sink_limit_also_applies_to_outcomes` (`delete_outcome.rs`, ignored) fails. In the backlog.
+- **Two folders, one sink (found by the second review, on the list ANU-81).** An open stopped after its commit and before the sink had its two outcomes. A restore into another folder, with the same sink, gave the sink other outcomes under the same numbers. The old folder then opened with that sink: the open compares the last number of the copy, not its records.
+- After that, a later restore from the copy lost a span that the old folder had accepted (`strict_restore_can_replace_local_decision_and_lose_accepted_writes`, ignored: it fails). It needs the stop at that moment, a delete that the two folders decide in two ways, and the way back to the old folder. The guide now forbids that way back.
+- A restore opened with no sink that decides a delete cannot take the old sink later: the open refuses it ("no longer has record"). The guide says to give the sink to the open of the restore.
+- A rebuild in place (a hidden helper) that fails before it publishes has given the outcome of a waiting delete to the sink; the old folder then refuses that sink. No write is lost (`rebuild_failure_before_publish_allows_reopen`, ignored; ANU-81).
 - The crash test of `stress/` was not changed: its delete is refused in every layout.
 - One machine. One run of each test and of each planted bug.
+
+## F181. The memory test of the open failed on a busy machine: its limit was too tight, the open does not hold the log (ANU-77)
+
+`the_open_after_a_hard_stop_does_not_hold_the_whole_log` (`write_memory.rs`) compared a log of 8 MiB with one of 32 MiB and took at most 6 MiB more. On 2026-12-20 it failed on `main` (`957ba95a`), 3 of 3 runs: 7.7, 8.8 and 9.1 MiB more. The laptop was on battery and another job ran (load about 10). On a quiet machine it was 3.8 (F178).
+
+The counted peak of the open by the size of the log, same machine state, one run (`results/anu77-write-memory/open-busy-2026-12-20.txt`):
+
+| log, MiB | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1,024 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| peak, MiB | 44.8 | 51.6 | 52.1 | 62.0 | 66.2 | 69.0 | 70.5 | 78.2 |
+
+- **The open does not hold the log.** 1,016 MiB more log took 33.4 MiB more memory. The open before F178 took 24.2 MiB more for 24 MiB more log.
+- **The test now compares 8 MiB with 128 MiB** and takes less than 40 MiB more, a third of the added log. Three runs in the same state: 21.6, 20.8 and 21.0 MiB more.
+- **The test fails on the old code.** With `crates/core/src` of `2d1101a8` (before the fix): 109.7 MiB more for the 120 MiB, one run.
+
+**Limits.**
+- Why the first 128 MiB take about 21 MiB more on a busy machine, and less on a quiet one: not found. OPEN.
+- The stores of the test make no merge, so each commit leaves a segment. A store with merges was not measured here.
+- One machine, one run of the series.
