@@ -1,6 +1,8 @@
 module github.com/magpiedb/magpie/integrations/grafana-datasource
 
-go 1.27.5
+go 1.27.3
+
+toolchain go1.27.5
 
 require github.com/grafana/grafana-plugin-sdk-go v0.303.3
 

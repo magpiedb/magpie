@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 (2026-12-20)
+
+No change for a user. The programs are the ones of 0.1.1, built with Go 1.27.5.
+
+- `go.mod` asks for Go 1.27.3 again and names 1.27.5 as the Go to build with (`toolchain`). Grafana's catalog check runs Go 1.27.4 and could not read the source of 0.1.1, which asked for 1.27.5.
+
 ## 0.1.1 (2026-12-20)
 
 No change for a user. For the checks of Grafana's catalog:

@@ -17,10 +17,12 @@ Before a package goes to Grafana, the two checks their catalog runs on it (0.1.0
 
 ```sh
 go run github.com/securego/gosec/v2/cmd/gosec@latest -quiet -severity high ./pkg/...
-GOTOOLCHAIN=go$(go mod edit -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Go"])') go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+GOTOOLCHAIN=$(go mod edit -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Toolchain"])') go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-`govulncheck` must be built with the Go of `go.mod` (the second line does it): built with an older Go it cannot read the packages.
+`govulncheck` must be built with the Go of the `toolchain` line of `go.mod` (the second line does it): built with an older Go it cannot read the packages.
+
+Grafana runs its scan with its own Go and `GOTOOLCHAIN=local`. The `go` line of `go.mod` must not be newer than that Go, or the submission fails. A newer Go for the build goes in the `toolchain` line (`go mod edit -toolchain=go1.27.5`).
 
 `e2e/run.sh` builds `magpie-server` from this checkout and the plugin, sends made-up traces, and starts Grafana in Docker with the plugin loaded unsigned. Then it checks:
 
