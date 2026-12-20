@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>01 · Magpie system overview</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s1 { display: grid; grid-template-columns: 580px 1fr; grid-template-rows: 1fr auto auto; gap: 42px 36px; height: 100%; min-height: 0; }
+  .s1 .wide { grid-column: 1 / -1; }
+  #modeA, #modeB { display: flex; flex-direction: column; }
+  #modeA .col { gap: 14px; flex: 1; }
+  #modeA .col .card { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  #modeA .card, #modeB .card { padding: 12px 18px; }
+  #modeA .card p, #modeB .card p { margin-top: 6px; }
+  #modeB .grid { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 16px; }
+  #modeB .card { display: flex; flex-direction: column; justify-content: center; }
+  #core .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  #store .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 28px; }
+  .s1 .card .hd .pill { margin-left: auto; }
+  .zone .note { margin-top: 12px; }
+</style>
+</head>
+<body>
+<div id="slide" data-n="01"
+  data-title="Magpie System Overview: One Rust Engine, Two Entry Modes"
+  data-subtitle="Embedded in-process library or standalone OTLP server — both write the same store format (Schema 14)">
+<main class="s1">
+
+  <section class="zone" id="modeA">
+    <div class="zl">Entry mode A · Embedded in-process <span class="zr"><span class="pill on">zero daemon</span></span></div>
+    <div class="col">
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">Rs</span><div class="grow"><h3>Rust · <code>magpiedb</code> crate</h3></div></div>
+        <p>The <code>Store</code> API, linked into your process</p>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">JS</span><div class="grow"><h3>Node.js · <code>magpiedb</code> on npm</h3></div></div>
+        <p>N-API; each call runs on a blocking pool · JSON in and out</p>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">Py</span><div class="grow"><h3>Python · <code>magpiedb</code> on PyPI</h3></div></div>
+        <p>PyO3; the GIL is released while the engine works</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="zone" id="modeB">
+    <div class="zl">Entry mode B · magpie-server
+      <span class="zr"><span class="tag">:4318 HTTP</span><span class="tag">:4317 gRPC</span><span class="tag">127.0.0.1 by default</span></span>
+    </div>
+    <div class="grid">
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">in</span><h3>OTLP ingest</h3><span class="pill on">on</span></div>
+        <p>Traces and GenAI log events · HTTP JSON / protobuf, gRPC</p>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">{}</span><h3>Query API</h3><span class="pill on">on</span></div>
+        <p>REST <code>/v1/*</code> with an <code>openapi.json</code></p>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">UI</span><h3>Web viewer</h3><span class="pill on">on</span></div>
+        <p>Read-only React viewer at <code>/</code> · <code>--no-ui</code> turns it off</p>
+      </div>
+      <div class="card violet">
+        <div class="hd"><span class="ico violet">AI</span><h3>MCP server</h3><span class="pill on">on</span></div>
+        <p><code>POST /mcp</code> · 9 read-only tools + 3 prompts</p>
+      </div>
+      <div class="card">
+        <div class="hd"><span class="ico">Gf</span><h3>Grafana data source</h3></div>
+        <p>Separate plugin 0.1.2 · React + Go backend</p>
+      </div>
+      <div class="card">
+        <div class="hd"><span class="ico">Ops</span><h3>Operations</h3></div>
+        <p><code>/metrics</code>, Helm chart, <code>magpie-server doctor</code></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="zone cobalt wide" id="core">
+    <div class="zl">Shared core · magpiedb (crates/core) on our copy of Tantivy 0.27.0
+      <span class="zr"><span class="tag cobalt">Schema 14</span><span class="tag cobalt">Durability::Disk by default</span></span>
+    </div>
+    <div class="grid">
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">1</span><h3>Store: one folder, one writer</h3></div>
+        <p>An OS lock refuses a second writer; read-only opens are fine</p>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">2</span><h3>Write log</h3><span class="pill opt">mask · opt</span></div>
+        <p>Every write is a log record first; masking runs before it</p>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">3</span><h3>Two indexes, one commit</h3></div>
+        <p>Span index (full text) + <code>traces/</code> (summaries, sessions, hourly sums)</p>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="ico cobalt">4</span><h3>One query engine</h3></div>
+        <p><code>search</code> <code>find_traces</code> <code>aggregate</code> <code>diff</code> <code>why</code> <code>export</code></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="zone cyan wide" id="store">
+    <div class="zl">Storage &amp; scale</div>
+    <div class="grid">
+      <div class="card cyan" id="disk">
+        <div class="hd"><span class="ico cyan">▤</span><h3>Local disk folder</h3><span class="pill on">default</span></div>
+        <p>Upgrades in place, behind the compatibility door</p>
+      </div>
+      <div class="card cyan" id="ro">
+        <div class="hd"><span class="ico cyan">⧉</span><h3>Many read-only processes</h3></div>
+        <p>Each reads one paired commit of both indexes</p>
+      </div>
+      <div class="card amber" id="s3">
+        <div class="hd"><span class="ico amber">S3</span><h3>S3 sync &amp; read replicas</h3><span class="pill opt">opt · off by default</span></div>
+        <p><code>crates/s3</code>: a writer uploads commits, replicas read</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "Schema 14 · mapping v4", "s": "span.rs · genai.rs", "d": "One file format behind every entry point"},
+  {"v": "1,000,000,000 spans", "s": "F137 · c6gd.8xlarge", "d": "86.5M traces; <b>17 of 17</b> checked queries right in all 8 runs (synthetic, one load)"},
+  {"v": "4 doors, 1 engine", "s": "testdata/query-examples.json", "d": "Rust, Node, Python and the server run the same query examples"},
+  {"v": "One binary", "s": "crates/server", "d": "No JVM, ClickHouse, Kafka or external database to operate"}
+]</script>
+<script type="application/json" id="edges">[
+  {"from": "#modeA", "to": "#core", "fs": "b", "ts": "t", "tone": "ink", "label": "in-process call · JSON"},
+  {"from": "#modeB", "to": "#core", "fs": "b", "ts": "t", "tone": "ink", "label": "HTTP / gRPC → the same Store API"},
+  {"from": "#core", "to": "#disk", "fs": "b", "ts": "t", "tone": "cobalt", "label": "commit"},
+  {"from": "#core", "to": "#ro", "fs": "b", "ts": "t", "tone": "cobalt", "label": "paired snapshot"},
+  {"from": "#core", "to": "#s3", "fs": "b", "ts": "t", "tone": "amber", "dashed": true, "label": "upload commits"}
+]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>09 · Deployment topologies</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s9 { display: grid; grid-template-rows: 1fr auto; gap: 28px; height: 100%; min-height: 0; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; min-height: 0; }
+  .cards .zone { display: flex; flex-direction: column; gap: 14px; }
+  .cards .card { flex: 1; padding: 16px 18px; }
+  .cards h3 { font-size: 18px; }
+  .cards p, .cards li { font-size: 14.5px; }
+  .ops { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; }
+  .ops .card { padding: 12px 12px; }
+  .ops h3 { font-size: 15px; }
+  .ops p { font-size: 12.5px; margin-top: 5px; }
+  .note { margin-top: 12px; font: 600 14px/1.35 var(--sans); color: var(--ink); }
+</style>
+</head>
+<body>
+<div id="slide" data-n="09"
+  data-title="Embed It, Serve It, or Scale the Reads"
+  data-subtitle="Three ways to run the same engine. Each card is a separate deployment.">
+<main class="s9">
+
+  <div class="cards">
+    <section class="zone cobalt" id="embed">
+      <div class="zl">Inside the application</div>
+      <div class="card cobalt">
+        <div class="kick">Process</div>
+        <h3>Your application</h3>
+        <p>The database lives in the same process. No Magpie daemon.</p>
+      </div>
+      <div class="card cobalt">
+        <div class="kick">Library</div>
+        <h3>Rust, Node, or Python</h3>
+        <p>Rust calls the store directly. Node and Python pass JSON across the binding, not over the network.</p>
+      </div>
+      <div class="card cobalt">
+        <div class="kick">Store</div>
+        <h3>One local folder</h3>
+        <p>One writer. A second writer is refused. Other processes may open the folder read-only.</p>
+        <div class="tags"><span class="tag">magpiedb</span><span class="tag">schema 14</span></div>
+      </div>
+    </section>
+
+    <section class="zone emerald" id="server">
+      <div class="zl">One server, many apps</div>
+      <div class="card emerald">
+        <div class="kick">Ingest</div>
+        <h3>OTLP on 4318 and 4317</h3>
+        <p>HTTP and gRPC. The binary also serves the viewer and MCP unless those are turned off.</p>
+      </div>
+      <div class="card emerald">
+        <div class="kick">Server</div>
+        <h3><code>magpie-server</code></h3>
+        <p>Binary, container, or the Helm chart. The chart is a StatefulSet of one replica, because one process writes the store.</p>
+      </div>
+      <div class="card emerald">
+        <div class="kick">Data</div>
+        <h3>One folder, or one per tenant</h3>
+        <p><code>--dir</code> or <code>--tenants-dir</code>. Keys, TLS, and retention are flags. Health is <code>/healthz</code>; metrics are <code>/metrics</code>.</p>
+      </div>
+    </section>
+
+    <section class="zone amber" id="s3">
+      <div class="zl">One writer, read-only servers <span class="zr"><span class="pill opt">--s3</span></span></div>
+      <div class="card amber">
+        <div class="kick">Writer</div>
+        <h3>All writes stay here</h3>
+        <p><code>--dir</code> and <code>--s3</code>. Commits are uploaded. The write log stays on the writer's disk.</p>
+      </div>
+      <div class="card amber">
+        <div class="kick">Readers</div>
+        <h3>Follow the bucket</h3>
+        <p>Each read-only server needs <code>--s3</code>, <code>--read-only</code>, and <code>--cache-dir</code>. A full local copy is optional.</p>
+      </div>
+      <div class="card amber">
+        <div class="kick">Limits</div>
+        <h3>Reads scale, writes do not</h3>
+        <p>S3 cannot be combined with tenants. A read-only server refuses writes with 405. There is no automatic promotion.</p>
+      </div>
+    </section>
+  </div>
+
+  <section class="zone" id="ops">
+    <div class="zl">Operator commands</div>
+    <div class="ops">
+      <div class="card"><h3><code>demo</code></h3><p>Sample agent runs, then the server</p></div>
+      <div class="card"><h3><code>doctor</code></h3><p>Answers, key, version, send one span, find it</p></div>
+      <div class="card"><h3><code>query</code></h3><p>Search a running server</p></div>
+      <div class="card"><h3><code>import</code></h3><p>Load Magpie, OTLP, or LangSmith files</p></div>
+      <div class="card"><h3><code>backup</code></h3><p>Copy one committed local snapshot</p></div>
+      <div class="card"><h3><code>upgrade</code></h3><p>Check, upgrade, finish, or undo</p></div>
+      <div class="card"><h3><code>mask-test</code></h3><p>Try a masking policy on one text</p></div>
+    </div>
+    <div class="note">A backup is the last commit, not a copy of the write log. Masking is a policy on write, not encryption of the disk.</div>
+  </section>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "Helm on kind, doctor 5 of 5", "s": "F120", "d": "One node, Kubernetes kind, macOS. Default chart, and keys with TLS and tenants"},
+  {"v": "Backup stopped at 10 moments", "s": "F127", "d": "SIGKILL left no copy that opens. One Mac. Speed was not measured"},
+  {"v": "809,982 spans on a follower", "s": "F95", "d": "Same EC2 run as the writer. Read-only server, empty cache, answers checked"},
+  {"v": "One writer replica", "s": "Helm chart", "d": "A second writer on the same folder is refused. The chart does not raise replicas"}
+]</script>
+<script type="application/json" id="edges">[]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>03 · Server platform, tenants and MCP OAuth 2.1</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s3 { display: grid; grid-template-columns: 250px 500px 1fr 1fr; gap: 56px; height: 100%; min-height: 0; }
+  .s3 > .zone, .s3 > .col { display: flex; flex-direction: column; gap: 14px; }
+  .s3 .callers { justify-content: space-around; gap: 0; }
+  .s3 .callers .card { padding: 16px 16px; }
+  .s3 .callers h3 { font-size: 17px; }
+  .s3 .callers p { font-size: 14px; margin-top: 4px; }
+  .s3 .zone .card { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 14px 18px; }
+  .s3 .zone .card h3 { font-size: 18px; }
+  .s3 .zone .card li { font-size: 14.5px; margin-top: 4px; }
+  .s3 .zone .card ul { margin-top: 6px; }
+  .s3 .hd .pill, .s3 .hd .tag { margin-left: auto; }
+  .s3 .tags { margin-top: 8px; }
+  #mcp { flex: 2.1 !important; }
+  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+  .tools .tag { justify-content: flex-start; }
+  .sect { margin-top: 12px; font: 600 11px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--violet-700); }
+</style>
+</head>
+<body>
+<div id="slide" data-n="03"
+  data-title="Server Platform, Multi-Tenant Isolation &amp; MCP OAuth 2.1"
+  data-subtitle="Production ingress, key and tenant boundaries, and how AI coding assistants safely query live traces over MCP">
+<main class="s3">
+
+  <div class="col callers">
+    <div class="card" id="c1">
+      <div class="kick">Caller</div>
+      <h3>OTel SDKs &amp; Collectors</h3>
+      <p>Write key · OTLP</p>
+    </div>
+    <div class="card" id="c2">
+      <div class="kick">Caller</div>
+      <h3>Apps, Grafana, scripts</h3>
+      <p>Read key · REST</p>
+    </div>
+    <div class="card violet" id="c3">
+      <div class="kick">Caller</div>
+      <h3>AI coding agents</h3>
+      <p>Codex, Claude Code · MCP</p>
+    </div>
+  </div>
+
+  <section class="zone amber" id="trust">
+    <div class="zl">Trust boundary <span class="zr"><span class="pill opt">opt-in for production</span></span></div>
+    <div class="card emerald">
+      <div class="hd"><span class="ico emerald">lo</span><h3>Loopback by default</h3><span class="pill on">default</span></div>
+      <ul><li><code>127.0.0.1:4318</code> and <code>:4317</code>; no keys, no TLS</li><li>Answers only localhost and IP Host names</li></ul>
+    </div>
+    <div class="card amber">
+      <div class="hd"><span class="ico amber">key</span><h3>API keys · <code>--auth keys</code></h3></div>
+      <ul><li>Bearer key → its tenant + rights <code>read</code> / <code>write</code></li><li>File holds SHA-256 only; re-read every 2 s</li></ul>
+      <div class="tags"><span class="tag rose">401 bad key</span><span class="tag rose">403 wrong right</span></div>
+    </div>
+    <div class="card amber">
+      <div class="hd"><span class="ico amber">tls</span><h3>TLS &amp; CORS</h3></div>
+      <ul><li>One certificate on both ports</li><li>CORS needs keys; exact origins, never <code>*</code></li></ul>
+    </div>
+    <div class="card violet">
+      <div class="hd"><span class="ico violet">2.1</span><h3>MCP browser login</h3><span class="tag amber">--public-url</span></div>
+      <ul><li>Auth code + PKCE <code>S256</code> only + dynamic registration</li><li>Per minute: 60 registrations · 300 pages · 30 wrong approvals</li><li>Token: one tenant, <code>/mcp</code> only · 1 h, refresh 30 d</li></ul>
+    </div>
+  </section>
+
+  <section class="zone cobalt" id="adm">
+    <div class="zl">Admission &amp; tenants</div>
+    <div class="card cobalt">
+      <div class="hd"><span class="ico cobalt">in</span><h3>Ingest admission</h3></div>
+      <ul><li>16 writes run at once, 64 wait</li><li>Decodes share a 512 MiB budget</li><li>Body ≤ 64 MiB · ≤ 100,000 spans</li></ul>
+      <div class="tags"><span class="tag rose">429 queue full</span><span class="tag rose">413 too large</span></div>
+    </div>
+    <div class="card cobalt">
+      <div class="hd"><span class="ico cobalt">t</span><h3>Tenant router</h3><span class="tag amber">--tenants-dir</span></div>
+      <ul><li>The key decides the tenant, never the caller</li><li>One store folder per tenant; ≤ 100 open</li><li>Not combined with <code>--s3</code></li></ul>
+      <div class="tags"><span class="tag rose">404 another tenant's trace</span></div>
+    </div>
+    <div class="card violet">
+      <div class="hd"><span class="ico violet">4</span><h3>MCP call slots</h3></div>
+      <ul><li>4 tool calls run at once</li><li>A call waits ≤ 10 s for its turn</li><li>Answers ≤ 40,000 characters</li></ul>
+    </div>
+  </section>
+
+  <section class="zone" id="surf">
+    <div class="zl">Surfaces on the HTTP port</div>
+    <div class="card cobalt">
+      <div class="hd"><span class="ico cobalt">in</span><h3>OTLP ingest</h3><span class="pill on">on</span></div>
+      <ul><li><code>POST /v1/traces</code>, logs, gRPC · write right</li></ul>
+    </div>
+    <div class="card cobalt">
+      <div class="hd"><span class="ico cobalt">{}</span><h3>Query API</h3><span class="pill on">on</span></div>
+      <ul><li><code>/v1/*</code> + <code>openapi.json</code> · read right</li></ul>
+    </div>
+    <div class="card cobalt">
+      <div class="hd"><span class="ico cobalt">UI</span><h3>Web viewer</h3><span class="pill on">on</span></div>
+      <ul><li>Read-only, at <code>/</code></li></ul>
+    </div>
+    <div class="card violet" id="mcp">
+      <div class="hd"><span class="ico violet">AI</span><h3>MCP · <code>POST /mcp</code></h3><span class="pill on">on</span></div>
+      <div class="sect">9 read-only tools</div>
+      <div class="tools">
+        <span class="tag violet">find_traces</span><span class="tag violet">search_spans</span>
+        <span class="tag violet">get_trace</span><span class="tag violet">get_span</span>
+        <span class="tag violet">diff_traces</span><span class="tag violet">why_traces</span>
+        <span class="tag violet">find_sessions</span><span class="tag violet">aggregate</span>
+        <span class="tag violet">query</span>
+      </div>
+      <div class="sect">3 prompts</div>
+      <div class="tags" style="margin-top:8px"><span class="tag">why_did_this_run_fail</span><span class="tag">find_silent_failures</span><span class="tag">cost_spikes</span></div>
+    </div>
+  </section>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "/mcp 200 · /v1/count 401", "s": "F128 · Codex CLI 0.164.0", "d": "A real Codex login; after revoke, <b>/mcp 401</b> within 3 s"},
+  {"v": "Another tenant → 404", "s": "F120 · Helm on kind", "d": "Tenant globex asked for a trace of tenant acme"},
+  {"v": "4 of 4 planted bugs caught", "s": "F128", "d": "PKCE, CSRF, the /mcp-only rule and the redirect check, each broken once"},
+  {"v": "9 tools · 3 prompts", "s": "mcp.rs · mcp_prompts.rs", "d": "Every tool is read-only; 4 calls at once, a 10 s wait at most"}
+]</script>
+<script type="application/json" id="edges">[
+  {"from": "#c1", "to": "#trust", "fs": "r", "ts": "l", "tone": "ink"},
+  {"from": "#c2", "to": "#trust", "fs": "r", "ts": "l", "tone": "ink"},
+  {"from": "#c3", "to": "#trust", "fs": "r", "ts": "l", "tone": "violet"},
+  {"from": "#trust", "to": "#adm", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#adm", "to": "#surf", "fs": "r", "ts": "l", "tone": "cobalt"}
+]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

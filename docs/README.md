@@ -13,7 +13,7 @@
 - [Pieces](DESIGN-PIECES.md): repeated text stored once
 - [S3](S3.md): the design and how it is tested
 - [Text store](DESIGN-TEXTSTORE.md) and [upgrades](DESIGN-UPGRADE.md)
-- Diagrams: [overview](img/overview.svg), [engine](img/engine.svg)
+- Diagrams: [overview](img/overview.svg), [engine](img/engine.svg), [architecture pack](architecture/README.md)
 
 ## Measurements
 

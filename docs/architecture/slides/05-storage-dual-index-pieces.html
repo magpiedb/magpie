@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>05 · On-disk storage</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s5 { display: grid; grid-template-rows: 1fr auto; gap: 34px; height: 100%; min-height: 0; }
+  .top5 { display: grid; grid-template-columns: 1fr 470px 1fr; gap: 64px; min-height: 0; }
+  .top5 > .col { justify-content: space-between; gap: 20px; }
+  .top5 .col .card { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 16px 20px; }
+  .top5 .card li { font-size: 15px; margin-top: 5px; }
+  .top5 .hd .pill, .top5 .hd .tag { margin-left: auto; }
+
+  .tree { padding: 18px 20px; display: flex; flex-direction: column; justify-content: center; }
+  .tree .t { display: flex; align-items: center; height: 40px; padding: 0 10px; border-radius: 7px; font: 500 14.5px/1 var(--mono); color: var(--ink); white-space: nowrap; }
+  .tree .t .g { color: var(--faint); width: 26px; flex: none; }
+  .tree .t .d { margin-left: auto; font: 400 13px/1 var(--sans); color: var(--meta); }
+  .tree .t.root { font-weight: 700; font-size: 15.5px; }
+  .tree .t.in2 .g { width: 52px; }
+  .tree .t.hl-c { background: var(--cobalt-50); }
+  .tree .t.hl-v { background: var(--wash); }
+
+  .tl { display: grid; grid-template-columns: 1fr 520px; gap: 28px; }
+  .axis5 { position: relative; height: 150px; margin-top: 4px; }
+  .axis5 .line { position: absolute; left: 0; right: 0; top: 108px; height: 1.5px; background: var(--line); }
+  .axis5 .tk { position: absolute; top: 118px; font: 500 12px/1 var(--mono); color: var(--meta); transform: translateX(-50%); }
+  .seg { position: absolute; top: 30px; height: 64px; border-radius: 9px; border: 1.5px solid var(--cobalt-200); background: #fff; display: grid; place-items: center; font: 600 12.5px/1.2 var(--mono); color: var(--cobalt-700); box-shadow: var(--shadow); }
+  .seg.gone { border: 1.5px dashed var(--rose-200); background: var(--rose-50); color: var(--rose-700); box-shadow: none; opacity: 0.9; }
+  .seg.cross { border-color: #F5C451; background: var(--amber-50); color: var(--amber-700); }
+  .cut { position: absolute; top: 6px; bottom: 30px; width: 0; border-left: 2px solid var(--rose); }
+  .cut span { position: absolute; top: -2px; left: 8px; font: 650 11px/1 var(--mono); letter-spacing: 0.06em; color: var(--rose-700); white-space: nowrap; text-transform: uppercase; }
+  .tlc li { font-size: 15px; }
+</style>
+</head>
+<body>
+<div id="slide" data-n="05"
+  data-title="On-Disk Storage: Two Tantivy Indexes, Pieces &amp; Retention"
+  data-subtitle="One folder holds full-text span search, exact trace and session summaries, hourly sums and optional dedup of repeated text">
+<main class="s5">
+
+  <div class="top5">
+    <div class="col">
+      <div class="card cobalt" id="k-log">
+        <div class="hd"><span class="ico cobalt">{}</span><h3><code>store.json</code> + <code>wal/</code></h3></div>
+        <ul>
+          <li><code>{"format":"magpie-store","compat":14}</code>, written once</li>
+          <li>Log files <code>&lt;20 digits&gt;.log</code>: JSON records with checksums</li>
+          <li>An OS lock file keeps one writer per folder</li>
+        </ul>
+      </div>
+      <div class="card cobalt" id="k-span">
+        <div class="hd"><span class="ico cobalt">Aa</span><h3>Span index · the folder root</h3></div>
+        <ul>
+          <li>One document per span; words with positions for phrases</li>
+          <li>Columns: time, kind, model, user, session, tokens, cost</li>
+          <li>The whole span in a zstd 9 doc store; <code>.idx</code> <code>.pos</code> packed</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card tree" id="tree">
+      <div class="t root"><span class="g">▾</span>store/</div>
+      <div class="t" id="t-json"><span class="g">├</span>store.json<span class="d">format record</span></div>
+      <div class="t" id="t-lock"><span class="g">├</span>.magpie-writer.lock<span class="d">one writer</span></div>
+      <div class="t" id="t-wal"><span class="g">├</span>wal/<span class="d">write log</span></div>
+      <div class="t hl-c" id="t-meta"><span class="g">├</span>meta.json<span class="d">span commit</span></div>
+      <div class="t hl-c" id="t-seg"><span class="g">├</span>&lt;seg&gt;.idx .pos .term<span class="d">words</span></div>
+      <div class="t hl-c" id="t-seg2"><span class="g">├</span>&lt;seg&gt;.fast .store .del<span class="d">columns, docs</span></div>
+      <div class="t hl-v" id="t-traces"><span class="g">└</span>traces/<span class="d">second index</span></div>
+      <div class="t in2 hl-v"><span class="g">├</span>meta.json<span class="d">traces commit</span></div>
+      <div class="t in2 hl-v"><span class="g">└</span>&lt;seg&gt;.*<span class="d">same schema</span></div>
+    </div>
+
+    <div class="col">
+      <div class="card cobalt" id="k-traces">
+        <div class="hd"><span class="ico cobalt">tr</span><h3><code>traces/</code> · committed first</h3></div>
+        <ul>
+          <li>One summary row per trace, one row per session</li>
+          <li>Eval scores; sums per (hour, kind, model)</li>
+          <li>One commit record: what to undo after a crash</li>
+        </ul>
+      </div>
+      <div class="card amber" id="k-pieces">
+        <div class="hd"><span class="ico amber">⧉</span><h3>Pieces</h3><span class="pill opt">opt · off by default</span></div>
+        <ul>
+          <li>A text that repeats ≥ 1,024 B in its trace and hour is cut</li>
+          <li>Gear hash, pieces of about 1,024 B, never inside a word</li>
+          <li>Stored once; budgets 128 MiB write, 64 scan, 64 read</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <section class="zone tl">
+    <div class="zl">Time-ordered merges &amp; retention · merge.rs, store.rs
+      <span class="zr"><span class="pill on">merges · on</span><span class="pill opt">retention · off by default</span></span>
+    </div>
+    <div class="axis5">
+      <div class="seg gone" style="left:0%;width:15%">dropped whole</div>
+      <div class="seg gone" style="left:16%;width:13%">dropped whole</div>
+      <div class="seg cross" style="left:30%;width:17%">dead rows kept</div>
+      <div class="seg" style="left:48%;width:20%">merged neighbours</div>
+      <div class="seg" style="left:69%;width:14%">segment</div>
+      <div class="seg" style="left:84%;width:9%">new</div>
+      <div class="seg" style="left:94%;width:6%">new</div>
+      <div class="cut" style="left:32.5%"><span>retention cutoff</span></div>
+      <div class="line"></div>
+      <span class="tk" style="left:2%">older</span>
+      <span class="tk" style="left:32.5%">now − 30d</span>
+      <span class="tk" style="left:97%">now</span>
+    </div>
+    <div class="card cobalt tlc">
+      <ul style="margin-top:0">
+        <li>Merges join neighbours in time only: no two segments cover one moment (D35)</li>
+        <li>After a load, one merge takes up to 32 segments <span class="pill main">main</span></li>
+        <li>A drop is its own commit, on a whole hour (<code>--retention</code>)</li>
+      </ul>
+    </div>
+  </section>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "0.216× the bytes", "s": "F176 · real-lmcache", "d": "With pieces: 391 MB → 84 MB; real-wildchat 0.986× (one load each, shared Mac)"},
+  {"v": "128 / 64 / 64 MiB", "s": "F102", "d": "Fixed pieces memory budgets: writer, scan, reader"},
+  {"v": "1 segment, not 2", "s": "F176 · main", "d": "A load of real chats ends in one segment and 0.9% less disk"},
+  {"v": "Old hours leave as files", "s": "store.rs drop_before", "d": "Only the segment across the cutoff keeps dead rows (D41)"}
+]</script>
+<script type="application/json" id="edges">[
+  {"from": "#t-wal", "to": "#k-log", "fs": "l", "ts": "r", "tone": "cobalt", "fromEdge": "#tree", "ft": 0.5, "tt": 0.5},
+  {"from": "#t-seg", "to": "#k-span", "fs": "l", "ts": "r", "tone": "cobalt", "fromEdge": "#tree", "ft": 0.5, "tt": 0.5},
+  {"from": "#t-traces", "to": "#k-traces", "fs": "r", "ts": "l", "tone": "cobalt", "fromEdge": "#tree", "ft": 0.5, "tt": 0.5},
+  {"from": "#t-seg2", "to": "#k-pieces", "fs": "r", "ts": "l", "tone": "amber", "fromEdge": "#tree", "dashed": true, "ft": 0.5, "tt": 0.5}
+]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

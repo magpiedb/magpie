@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>02 · End-to-end trace lifecycle</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s2 { display: grid; grid-template-rows: auto 1fr; gap: 52px; height: 100%; min-height: 0; }
+  .stages { display: grid; grid-template-columns: repeat(6, 1fr); gap: 40px; }
+  .stages .card { display: flex; flex-direction: column; padding: 18px 18px 16px; }
+  .stages .kick { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .stages h3 { font-size: 20px; }
+  .stages ul { flex: 1; margin-top: 8px; }
+  .stages li { font-size: 16px; margin-top: 9px; }
+  .stages ul { margin-bottom: 14px; }
+  .stages .tags { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--soft); }
+
+  .example { display: grid; grid-template-columns: 1.55fr 1fr; gap: 28px; }
+  .wf, .sum { display: flex; flex-direction: column; justify-content: center; }
+  .wf { padding: 18px 22px 16px; }
+  .wf .axis, .wf .r { display: grid; grid-template-columns: 330px 1fr; align-items: center; }
+  .wf .axis { font: 500 12px/1 var(--mono); color: var(--meta); padding-bottom: 8px; border-bottom: 1px solid var(--soft); }
+  .wf .axis .ticks { display: flex; justify-content: space-between; }
+  .wf .r { height: 60px; border-bottom: 1px dashed var(--soft); }
+  .wf .r:last-child { border-bottom: 0; }
+  .wf .nm { display: flex; align-items: center; gap: 8px; font: 500 14.5px/1.2 var(--mono); color: var(--ink); white-space: nowrap; }
+  .wf .nm.c1 { padding-left: 22px; }
+  .wf .track { position: relative; height: 30px; }
+  .wf .bar { position: absolute; top: 0; height: 30px; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font: 500 12px/1 var(--mono); white-space: nowrap; }
+  .bar.agent { background: var(--cobalt-50); border: 1.5px solid var(--cobalt-200); color: var(--cobalt-700); }
+  .bar.llm { background: var(--violet-50); border: 1.5px solid var(--violet-200); color: var(--violet-700); }
+  .bar.err { background: var(--rose-50); border: 1.5px solid var(--rose-200); color: var(--rose-700); }
+  .sum dl { margin: 18px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 14px 18px; }
+  .sum dt { font: 500 14px/1.3 var(--mono); color: var(--meta); }
+  .sum dd { margin: 0; font: 500 15px/1.3 var(--sans); color: var(--ink); }
+  .sum .hd .pill { margin-left: auto; }
+</style>
+</head>
+<body>
+<div id="slide" data-n="02"
+  data-title="End-to-End Trace Lifecycle: From Agent Span to Root-Cause View"
+  data-subtitle="How one multi-step agent run flows through OTLP ingest, GenAI mapping, the write log, the paired commit and live queries">
+<main class="s2">
+
+  <div class="stages">
+    <div class="card violet" id="st1">
+      <div class="kick"><span class="step violet">1</span>Emit</div>
+      <h3>Agent sends OTLP</h3>
+      <ul>
+        <li>HTTP <code>:4318</code>, JSON or protobuf</li>
+        <li>gRPC <code>:4317</code></li>
+        <li>Body ≤ 64 MiB; decodes share a 512 MiB budget</li>
+      </ul>
+      <div class="tags"><span class="tag">lib.rs</span><span class="tag">send-trace.sh</span></div>
+    </div>
+    <div class="card cobalt" id="st2">
+      <div class="kick"><span class="step cobalt">2</span>Map</div>
+      <h3>GenAI mapping v4</h3>
+      <ul>
+        <li>Kind, model, tokens: in, out, cache, reasoning</li>
+        <li>Cost, time to first token, tool errors</li>
+        <li>GenAI log events → a <code>gen_ai.events</code> child; evals → scores</li>
+      </ul>
+      <div class="tags"><span class="tag">genai.rs</span><span class="tag">logs.rs</span></div>
+    </div>
+    <div class="card cobalt" id="st3">
+      <div class="kick"><span class="step cobalt">3</span>Accept</div>
+      <h3>Write gate</h3>
+      <ul>
+        <li>Normalize, then cost from the price table</li>
+        <li>Mask private data <span class="pill opt">opt</span> before the log record</li>
+        <li>Free-disk reserve, else <code>503</code>; append to <code>wal/</code> → <b>ACK</b></li>
+      </ul>
+      <div class="tags"><span class="tag">store.rs</span><span class="tag">mask.rs</span></div>
+    </div>
+    <div class="card cobalt" id="st4">
+      <div class="kick"><span class="step cobalt">4</span>Index</div>
+      <h3>One writer, two commits</h3>
+      <ul>
+        <li>A bounded queue feeds one writer thread</li>
+        <li>Commit 1: <code>traces/</code> summary, session, hourly sums</li>
+        <li>Commit 2: span index, full text + columns</li>
+      </ul>
+      <div class="tags"><span class="tag">store.rs</span><span class="tag">rollup.rs</span></div>
+    </div>
+    <div class="card cobalt" id="st5">
+      <div class="kick"><span class="step cobalt">5</span>Read</div>
+      <h3>Paired snapshot</h3>
+      <ul>
+        <li><code>Store::both()</code> takes spans + traces together</li>
+        <li>Readers take both at one <code>wal_seq</code></li>
+        <li>No torn view of text vs summaries</li>
+      </ul>
+      <div class="tags"><span class="tag">store.rs</span><span class="tag">query.rs</span></div>
+    </div>
+    <div class="card violet" id="st6">
+      <div class="kick"><span class="step violet">6</span>Answer</div>
+      <h3>Surfaces</h3>
+      <ul>
+        <li>Web viewer waterfall</li>
+        <li>REST <code>/v1/*</code> and Grafana</li>
+        <li>AI coding agents over MCP</li>
+      </ul>
+      <div class="tags"><span class="tag">ui.rs</span><span class="tag">mcp.rs</span></div>
+    </div>
+  </div>
+
+  <section class="zone example" id="ex">
+    <div class="zl">Example · one run of scripts/send-trace.sh --fail
+      <span class="zr"><span class="tag">service.name = support-bot</span></span>
+    </div>
+    <div class="card wf" id="wf">
+      <div class="axis"><span>span · kind after mapping</span><div class="ticks"><span>0 s</span><span>0.6</span><span>1.2</span><span>1.8</span><span>2.4 s</span></div></div>
+      <div class="r">
+        <div class="nm">invoke_agent support-bot</div>
+        <div class="track"><div class="bar agent" style="left:0;width:100%">agent_run · 2.4 s</div></div>
+      </div>
+      <div class="r">
+        <div class="nm c1">└ chat made-up-large</div>
+        <div class="track"><div class="bar llm" style="left:4.17%;width:58.33%">model_generation · tokens in / out</div></div>
+      </div>
+      <div class="r">
+        <div class="nm c1">└ execute_tool lookup_order</div>
+        <div class="track"><div class="bar err" style="left:66.67%;width:29.17%">tool_call · error</div></div>
+      </div>
+      <p class="note" style="margin-top:10px">Tool status: <code>lookup_order: timeout after 5000 ms</code> — the failure a <code>why</code> or <code>steps</code> query finds later</p>
+    </div>
+    <div class="card cobalt sum" id="sum">
+      <div class="hd"><span class="ico cobalt">tr</span><h3>What commit 1 writes in <code>traces/</code></h3></div>
+      <dl>
+        <dt>summary</dt><dd>1 row: 3 spans, 1 failed, tokens, cost, root name</dd>
+        <dt>hourly sums</dt><dd>1 row per (hour, kind, model)</dd>
+        <dt>session</dt><dd>1 row per session id, when the run has one</dd>
+        <dt>record</dt><dd>What to undo if commit 2 never lands</dd>
+      </dl>
+    </div>
+  </section>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "809,982 spans · 0 refused", "s": "F95 · AWS m7gd.2xlarge", "d": "Sent by the OTel JS SDK over protobuf, JSON and gRPC; every span came back equal"},
+  {"v": "ACK ≠ search commit", "s": "agent-storage.md", "d": "A write returns once its log record is flushed; the index commit follows"},
+  {"v": "Mask before the log", "s": "D77 · store.rs", "d": "The log, both indexes and exports only ever hold masked text"},
+  {"v": "512 × 50 KB batch", "s": "F99", "d": "An SDK's full default batch is accepted with the default flags"}
+]</script>
+<script type="application/json" id="edges">[
+  {"from": "#st1", "to": "#st2", "fs": "r", "ts": "l", "tone": "violet"},
+  {"from": "#st2", "to": "#st3", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#st3", "to": "#st4", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#st4", "to": "#st5", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#st5", "to": "#st6", "fs": "r", "ts": "l", "tone": "violet"},
+  {"from": "#st1", "to": "#ex", "fs": "b", "ts": "t", "tone": "slate", "dashed": true, "label": "sent as"},
+  {"from": "#st4", "to": "#sum", "fs": "b", "ts": "t", "tone": "cobalt", "dashed": true, "label": "commit 1", "lp": 0.27}
+]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

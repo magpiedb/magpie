@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>04 · Write path, write log and crash recovery</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s4 { display: grid; grid-template-rows: auto 1fr; gap: 40px; height: 100%; min-height: 0; }
+  .s4 .card h3 { font-size: 17.5px; }
+  .s4 .card p { font-size: 14.5px; margin-top: 6px; }
+  .s4 .card li { font-size: 14.5px; margin-top: 4px; }
+  .s4 .kick { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .s4 .step { width: 24px; height: 24px; font-size: 12px; }
+
+  .wpath { display: grid; grid-template-columns: repeat(6, 1fr) 1.95fr; gap: 34px; align-items: stretch; }
+  .wpath .card { padding: 16px 16px; }
+  .wpath .tags { margin-top: 10px; }
+  .commit2 { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .chip { padding: 9px 12px; border-radius: 9px; font: 600 13.5px/1.2 var(--mono); white-space: nowrap; border: 1.5px solid; }
+  .chip.c { background: var(--cobalt-50); border-color: var(--cobalt-200); color: var(--cobalt-700); }
+  .chip.e { background: var(--emerald-50); border-color: var(--emerald-200); color: var(--emerald-700); }
+  .commit2 .arr { color: var(--faint); font: 600 16px/1 var(--sans); }
+  .kill { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font: 600 12.5px/1.2 var(--sans); color: var(--rose-700); }
+  .kill i { width: 10px; height: 10px; border-radius: 50%; background: var(--rose); box-shadow: 0 0 0 3px var(--rose-50), 0 0 0 4px var(--rose-200); }
+
+  .reopen { display: grid; grid-template-columns: 290px 270px 420px 330px 1fr; gap: 56px; }
+  .reopen > .card { align-self: center; }
+  .outcomes { display: flex; flex-direction: column; gap: 18px; justify-content: center; }
+  .outcomes .card { padding: 14px 18px; }
+  .outcomes .kick { margin-bottom: 4px; font-family: var(--mono); letter-spacing: 0.02em; text-transform: none; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div id="slide" data-n="04"
+  data-title="Write Path, Write-Ahead Log Durability &amp; Crash Recovery"
+  data-subtitle="Why an accepted write survives SIGKILL — and how the two index commits repair themselves when the store opens again">
+<main class="s4">
+
+  <section class="zone cobalt">
+    <div class="zl">Write path · crates/core/src/store.rs <span class="zr"><span class="tag cobalt">write · upsert · write_scores · delete_traces · drop_before</span></span></div>
+    <div class="wpath">
+      <div class="card cobalt" id="w1">
+        <div class="kick"><span class="step cobalt">1</span>Check</div>
+        <h3>Depth + normalize</h3>
+        <p>Spans of more than 64 levels are refused first</p>
+      </div>
+      <div class="card cobalt" id="w2">
+        <div class="kick"><span class="step cobalt">2</span>Prepare</div>
+        <h3>Cost, then mask</h3>
+        <p>Price table, then masking <span class="pill opt">opt</span></p>
+      </div>
+      <div class="card rose" id="w3">
+        <div class="kick"><span class="step rose">3</span>Reserve</div>
+        <h3>Free-disk room</h3>
+        <p>Under the reserve: refused before its record</p>
+      </div>
+      <div class="card cobalt" id="w4">
+        <div class="kick"><span class="step cobalt">4</span>Log</div>
+        <h3>Append to <code>wal/</code></h3>
+        <p>Checksummed record; a log sink copy <span class="pill opt">opt</span></p>
+      </div>
+      <div class="card cobalt" id="w5">
+        <div class="kick"><span class="step cobalt">5</span>Sync</div>
+        <h3>Group flush</h3>
+        <p><code>Disk</code> (default), <code>Os</code> or <code>None</code></p>
+      </div>
+      <div class="card emerald" id="w6">
+        <div class="kick"><span class="step emerald">6</span>Accept</div>
+        <h3>ACK to caller</h3>
+        <p>Before the index commit: no wait on merges</p>
+      </div>
+      <div class="card cobalt" id="w7">
+        <div class="kick"><span class="step cobalt">7</span>Index · one writer thread</div>
+        <h3>Queue → two commits → paired snapshot</h3>
+        <div class="commit2">
+          <span class="chip c">1 · traces/</span><span class="arr">→</span><span class="chip c">2 · spans</span><span class="arr">→</span><span class="chip e">pair</span>
+        </div>
+        <div class="kill"><i></i>A kill between 1 and 2 leaves traces/ ahead</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="zone" id="rz">
+    <div class="zl">Reopen &amp; repair · Store::open · door.rs, store.rs</div>
+    <div class="reopen">
+      <div class="card cobalt" id="r1">
+        <div class="kick"><span class="step cobalt">1</span>Lock + door</div>
+        <h3>Writer lock, then the compatibility door</h3>
+        <ul><li>Reads <code>store.json</code> and both commit payloads</li><li>Another format: refused before one byte changes</li></ul>
+      </div>
+      <div class="card cobalt" id="r2">
+        <div class="kick"><span class="step cobalt">2</span>Inspect</div>
+        <h3>Compare the two commit numbers</h3>
+        <p>Of <code>traces/</code> and of the span index</p>
+      </div>
+      <div class="outcomes">
+        <div class="card emerald" id="o1">
+          <div class="kick">traces = spans</div>
+          <h3>Clean open</h3>
+          <p>Both indexes hold the same commit</p>
+        </div>
+        <div class="card cobalt" id="o2">
+          <div class="kick">traces ahead of spans</div>
+          <h3>Repair</h3>
+          <p>Undo the traces commit, or finish a pending drop or delete</p>
+        </div>
+        <div class="card rose" id="o3">
+          <div class="kick">traces behind spans</div>
+          <h3>Refuse to open</h3>
+          <p>A state the engine never writes</p>
+        </div>
+      </div>
+      <div class="card cobalt" id="r3">
+        <div class="kick"><span class="step cobalt">3</span>Replay</div>
+        <h3>Apply the write log</h3>
+        <ul><li>A torn or bad-checksum tail ends its file</li><li>Record by record, committing as it goes <span class="pill main">main</span></li></ul>
+      </div>
+      <div class="card emerald" id="r4">
+        <div class="kick"><span class="step emerald">4</span>Ready</div>
+        <h3>Commit, then serve</h3>
+        <p>Replayed writes are on disk when <code>open</code> returns</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "0 of 968 writes lost", "s": "F181 · 60 SIGKILLs", "d": "Crash test with a log sink, Disk durability; 60 of 60 restores equal the store"},
+  {"v": "78.2 MiB peak", "s": "F182 · one run, busy Mac", "d": "Counted memory to open a 1 GiB write log, merges on"},
+  {"v": "0 bytes changed", "s": "tests/compat.rs", "d": "Every file is hashed before and after each refused open"},
+  {"v": "Kill between commits", "s": "crash_between_the_two_commits", "d": "A child process aborts there; the next open takes the traces commit back"}
+]</script>
+<script type="application/json" id="edges">[
+  {"from": "#w1", "to": "#w2", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#w2", "to": "#w3", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#w3", "to": "#w4", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#w4", "to": "#w5", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#w5", "to": "#w6", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#w6", "to": "#w7", "fs": "r", "ts": "l", "tone": "emerald"},
+  {"from": "#r1", "to": "#r2", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#r2", "to": "#o1", "fs": "r", "ts": "l", "tone": "emerald", "tt": 0.5, "ft": 0.5},
+  {"from": "#r2", "to": "#o2", "fs": "r", "ts": "l", "tone": "cobalt", "tt": 0.5, "ft": 0.5},
+  {"from": "#r2", "to": "#o3", "fs": "r", "ts": "l", "tone": "rose", "tt": 0.5, "ft": 0.5},
+  {"from": "#o1", "to": "#r3", "fs": "r", "ts": "l", "tone": "emerald", "tt": 0.5, "ft": 0.5},
+  {"from": "#o2", "to": "#r3", "fs": "r", "ts": "l", "tone": "cobalt", "tt": 0.5, "ft": 0.5},
+  {"from": "#r3", "to": "#r4", "fs": "r", "ts": "l", "tone": "cobalt"}
+]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

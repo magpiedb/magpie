@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>06 · Our copy of Tantivy 0.27.0</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s6 { display: grid; grid-template-columns: 1fr 440px; gap: 40px; height: 100%; min-height: 0; }
+  .grid9 { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 18px; }
+  .grid9 .card { display: flex; flex-direction: column; padding: 16px 18px 14px; }
+  .grid9 .hd { align-items: flex-start; }
+  .grid9 .num { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; font: 700 15px/1 var(--mono); }
+  .grid9 h3 { font-size: 17.5px; }
+  .grid9 .kick { margin: 2px 0 5px; }
+  .grid9 p { flex: 1; font-size: 15px; margin-top: 8px; }
+  .grid9 .tags { margin-top: 10px; }
+  .why { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--soft); font: 400 14px/1.4 var(--sans); color: var(--meta); }
+  .why span { display: block; margin-bottom: 3px; font: 650 10.5px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+  .grid9 .hd .pill { margin-left: auto; }
+  .n-c { background: var(--cobalt-50); color: var(--cobalt-700); border: 1px solid var(--cobalt-200); }
+  .n-s { background: var(--wash); color: var(--slate); border: 1px solid var(--line); }
+  .n-e { background: var(--emerald-50); color: var(--emerald-700); border: 1px solid var(--emerald-200); }
+  .n-v { background: var(--cyan-50); color: var(--cyan-700); border: 1px solid var(--cyan-200); }
+  .side { display: flex; flex-direction: column; gap: 18px; }
+  .side .card { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  .side li { font-size: 15px; }
+  .groups { display: flex; gap: 8px; margin-bottom: 14px; }
+</style>
+</head>
+<body>
+<div id="slide" data-n="06"
+  data-title="Why Magpie Owns Its Copy of Tantivy 0.27.0"
+  data-subtitle="Nine documented changes (#0–#8) inside the writer and reader of the search library — with the same index files, byte for byte">
+<main class="s6">
+
+  <div style="display:flex;flex-direction:column;min-height:0">
+    <div class="groups">
+      <span class="tag cobalt">Indexing speed · #2 #3 #5 #6</span>
+      <span class="tag emerald">Merges · #1</span>
+      <span class="tag cyan">Read path · #7 #8</span>
+      <span class="tag">Package &amp; tests · #0 #4</span>
+    </div>
+    <div class="grid9" style="flex:1">
+      <div class="card">
+        <div class="hd"><span class="num n-s">#0</span><div class="grow"><div class="kick">Package</div><h3>Our own crate name</h3></div></div>
+        <p><code>magpiedb-tantivy</code>; no <code>jitexpr</code> feature, benches, examples, book or CI files</p>
+        <div class="why"><span>Why</span>The name <code>tantivy</code> is taken on crates.io</div>
+        <div class="tags"><span class="tag">Cargo.toml</span></div>
+      </div>
+      <div class="card emerald">
+        <div class="hd"><span class="num n-e">#1</span><div class="grow"><div class="kick">Merges</div><h3>A merge copies whole lists</h3></div></div>
+        <p>A segment with no deletes keeps its order: positions are copied as packed blocks, not unpacked and packed again</p>
+        <div class="why"><span>Why</span>Tantivy unpacks and packs every position in every merge</div>
+        <div class="tags"><span class="tag">positions/serializer.rs</span></div>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="num n-c">#2</span><div class="grow"><div class="kick">Indexing</div><h3>The same words are not read again</h3></div></div>
+        <p>A text that starts like an earlier one of its field and segment takes those words; only the rest is read</p>
+        <div class="why"><span>Why</span>Each step of an agent run holds the whole chat until then</div>
+        <div class="tags"><span class="tag">postings/repeats.rs</span></div>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="num n-c">#3</span><div class="grow"><div class="kick">Indexing</div><h3>32 words at a time</h3></div></div>
+        <p>Words enter the term table 32 at a time, so the waits for memory overlap (<code>look_ahead</code>)</p>
+        <div class="why"><span>Why</span>Most writer time was one memory load after another</div>
+        <div class="tags"><span class="tag">postings/term_table.rs</span></div>
+      </div>
+      <div class="card">
+        <div class="hd"><span class="num n-s">#4</span><div class="grow"><div class="kick">Tests</div><h3>Four counters</h3></div></div>
+        <p>Positions merged and copied, documents and bytes taken from an earlier text: a test sees the new path ran</p>
+        <div class="why"><span>Why</span>A test must see that the new way ran</div>
+        <div class="tags"><span class="tag">postings/counts.rs</span></div>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="num n-c">#5</span><div class="grow"><div class="kick">Indexing</div><h3>A document that knows its room</h3></div></div>
+        <p><code>CompactDoc::with_room</code> never grows; cut words are plain bytes. That JSON was 15% of a pieces load (F167)</p>
+        <div class="why"><span>Why</span>The documents of a load must be counted before they are made</div>
+        <div class="tags"><span class="tag">default_document.rs</span></div>
+      </div>
+      <div class="card cobalt">
+        <div class="hd"><span class="num n-c">#6</span><div class="grow"><div class="kick">Indexing</div><h3>Whitespace split, 8 bytes at a time</h3></div></div>
+        <p>The same words as before, read eight bytes at a time instead of one character</p>
+        <div class="why"><span>Why</span>Every text with pointers goes through this tokenizer</div>
+        <div class="tags"><span class="tag">whitespace_tokenizer.rs</span></div>
+      </div>
+      <div class="card cyan">
+        <div class="hd"><span class="num n-v">#7</span><div class="grow"><div class="kick">Read path</div><h3>Open a list cursor again</h3></div><span class="pill main">after v0.2.1</span></div>
+        <p><code>read_block_postings_again</code> reuses a cursor's memory: a cursor costs 1 KB to make (D692)</p>
+        <div class="why"><span>Why</span>With pieces a word has up to four short lists per segment</div>
+        <div class="tags"><span class="tag">inverted_index_reader.rs</span></div>
+      </div>
+      <div class="card cyan">
+        <div class="hd"><span class="num n-v">#8</span><div class="grow"><div class="kick">Read path</div><h3>One-word FST lookup</h3></div><span class="pill main">after v0.2.1</span></div>
+        <p>Reads only the FST bytes each step needs; the same answer from the same bytes</p>
+        <div class="why"><span>Why</span>A search asks each word of up to four fields per segment</div>
+        <div class="tags"><span class="tag">fst_termdict/lookup.rs</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="card ink">
+      <div class="kick" style="color:#93C5FD">Why a copy</div>
+      <h3>The writer needed two hooks Tantivy has no place for</h3>
+      <p style="color:#CBD5E1">Decisions D612–D614. A crate on crates.io cannot ship a <code>[patch]</code>, so the copy is published first with each release.</p>
+    </div>
+    <div class="card emerald">
+      <div class="hd"><span class="ico emerald">=</span><h3>The format contract</h3></div>
+      <ul>
+        <li>Same index files as Tantivy 0.27.0, byte for byte</li>
+        <li>Index format 7: each reads the other's stores</li>
+        <li>Every upstream test runs: <code>upstream.sh test</code></li>
+      </ul>
+    </div>
+    <div class="card cobalt">
+      <div class="hd"><span class="ico cobalt">+</span><h3>Magpie's layers, outside the copy</h3></div>
+      <ul>
+        <li>Packed <code>.idx</code> / <code>.pos</code> files, Schema 14 (<code>packed.rs</code>)</li>
+        <li>Merge rule by time neighbours (<code>merge.rs</code>)</li>
+        <li>Multi-script word rules (<code>tokenizer.rs</code>)</li>
+      </ul>
+    </div>
+  </div>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "7.2 s → 4.2 s", "s": "F160 · m7gd.4xlarge", "d": "real-lmcache load, median, no write log; changes #1–#3; every answer checked"},
+  {"v": "17.8 s → 10.1 s", "s": "F160", "d": "<b>−43%</b> on heavy, made-up long agent runs; disk after merges unchanged"},
+  {"v": "Byte-identical files", "s": "tests/magpie_changes.rs", "d": "Each test index is written by both crates and every file compared"},
+  {"v": "9 changes, all on paper", "s": "CHANGES-FROM-TANTIVY.md", "d": "Each row names its files, its reason and the tests that cover it"}
+]</script>
+<script type="application/json" id="edges">[]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

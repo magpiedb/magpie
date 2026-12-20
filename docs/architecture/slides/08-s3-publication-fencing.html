@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>08 · S3 publication and writer fencing</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s8 { display: grid; grid-template-rows: auto 1fr; gap: 22px; height: 100%; min-height: 0; }
+  .path { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; }
+  .path .card { padding: 14px 16px; min-height: 168px; }
+  .path h3 { font-size: 17px; }
+  .path p { font-size: 14px; margin-top: 6px; }
+  .lower { display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; min-height: 0; }
+  .lower .zone { display: flex; flex-direction: column; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; flex: 1; }
+  .pair .card { padding: 14px 16px; }
+  .pair h3 { font-size: 16.5px; }
+  .pair p, .steps p { font-size: 13.5px; }
+  .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: 1; }
+  .steps .card { padding: 10px 12px; }
+  .steps h3 { font-size: 15px; }
+  .n { font: 700 12px/1 var(--mono); color: var(--rose-700); }
+  .warn { margin-top: 12px; padding: 9px 12px; border-radius: 9px; background: #fff; border: 1px solid var(--rose-200); color: var(--rose-700); font: 600 13px/1.35 var(--sans); }
+</style>
+</head>
+<body>
+<div id="slide" data-n="08"
+  data-title="Publish Immutable Snapshots, Fence a Stale Writer"
+  data-subtitle="One writer uploads committed files. A cut-off writer can still take local writes until it learns it lost the store.">
+<main class="s8">
+
+  <section class="zone cobalt" id="path">
+    <div class="zl">Normal path <span class="zr"><span class="pill opt">--s3 · off by default</span></span></div>
+    <div class="path">
+      <div class="card cobalt" id="local">
+        <div class="kick">1 · Writer disk</div>
+        <h3>Store and write log</h3>
+        <p>The write log stays here. The bucket never holds it. A lost disk loses writes after the last upload.</p>
+        <div class="tags"><span class="tag">--dir</span></div>
+      </div>
+      <div class="card cobalt" id="upload">
+        <div class="kick">2 · Upload</div>
+        <h3>Newest commit only</h3>
+        <p>At most one upload every 10 s. Files go up first. Then the next manifest number is created.</p>
+        <div class="tags"><span class="tag">If-None-Match: *</span></div>
+      </div>
+      <div class="card cyan" id="bucket">
+        <div class="kick">3 · Bucket</div>
+        <h3>Files, then manifest</h3>
+        <p>Segment files are immutable. The highest 20-digit manifest is current. Lease default is 60 s; an idle writer renews every 30 s.</p>
+        <div class="tags"><span class="tag">seg/</span><span class="tag">manifest/</span></div>
+      </div>
+      <div class="card emerald" id="follow">
+        <div class="kick">4 · Readers</div>
+        <h3>Read-only followers</h3>
+        <p>Refresh every 5 s. Cache 1024 MiB in 256 KiB blocks. Writes get 405. A full local copy is optional.</p>
+        <div class="tags"><span class="tag">--read-only</span><span class="tag">--copy-dir</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="lower">
+    <section class="zone rose" id="fence">
+      <div class="zl">When a writer is replaced</div>
+      <div class="steps">
+        <div class="card"><div class="n">1</div><h3>Publishing</h3><p>Manifest N, epoch E.</p></div>
+        <div class="card"><div class="n">2</div><h3>Cut off</h3><p>Local writes may still be accepted. The manifest ages.</p></div>
+        <div class="card"><div class="n">3</div><h3>Takeover</h3><p>A new writer claims epoch E+1. Manual, or <code>--s3-take-over</code>.</p></div>
+        <div class="card"><div class="n">4</div><h3>Cleanup</h3><p>Old manifest numbers can become free again.</p></div>
+        <div class="card"><div class="n">5</div><h3>Old writer returns</h3><p>It checks the newest manifest after its create, not before.</p></div>
+        <div class="card rose"><div class="n">6</div><h3>Fenced</h3><p>New writes get 503. No automatic failover.</p></div>
+      </div>
+      <div class="warn">Not synchronous replication. <code>--s3</code> works with one store, not with <code>--tenants-dir</code>.</div>
+    </section>
+
+    <section class="zone amber" id="limits">
+      <div class="zl">What this mode does not do</div>
+      <div class="pair">
+        <div class="card amber">
+          <h3>The log stays local</h3>
+          <p>Publication copies committed index files. It does not copy the write log, and it does not wait for a follower.</p>
+        </div>
+        <div class="card amber">
+          <h3>A follower is not a standby</h3>
+          <p>A read-only server never becomes the writer by itself. Someone starts a new writer.</p>
+        </div>
+        <div class="card amber">
+          <h3>10 s is a default</h3>
+          <p>The upload interval is the usual delay, not a promised maximum loss window.</p>
+        </div>
+        <div class="card amber">
+          <h3>Queries stay up</h3>
+          <p>A fenced writer refuses new writes with 503. Its queries can still answer from the local store.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "809,982 spans read back", "s": "F95", "d": "One m7gd.2xlarge. Writer, restart, read-only follower, and a new writer from the bucket. 2,727 answers right, 0 wrong"},
+  {"v": "6,595 writes lost with the disk", "s": "F95", "d": "20 kills on that EC2 run. Accepted writes after the last upload, as designed"},
+  {"v": "20 of 20 fencing rounds", "s": "F166", "d": "MinIO, cleanup grace 0. The writer looks again after the create"},
+  {"v": "8 questions, 0 bucket reads", "s": "F169", "d": "Full local copy on MinIO, 60,000 synthetic spans. Not timed, not run on Amazon S3"}
+]</script>
+<script type="application/json" id="edges">[
+  {"from": "#local", "to": "#upload", "fs": "r", "ts": "l", "tone": "cobalt"},
+  {"from": "#upload", "to": "#bucket", "fs": "r", "ts": "l", "tone": "cyan"},
+  {"from": "#bucket", "to": "#follow", "fs": "r", "ts": "l", "tone": "emerald"}
+]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>

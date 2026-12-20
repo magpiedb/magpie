@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>07 · Query and agent diagnostics engine</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .s7 { display: grid; grid-template-rows: auto 1fr; gap: 56px; height: 100%; min-height: 0; }
+  .snap { display: flex; align-items: center; gap: 22px; padding: 18px 26px; }
+  .snap h3 { font-size: 20px; }
+  .snap .grow p { margin-top: 4px; color: #CBD5E1; }
+  .snap .pair { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+  .snap .ix { padding: 10px 14px; border-radius: 9px; font: 600 14px/1 var(--mono); background: #1E293B; color: #E2E8F0; border: 1px solid #334155; white-space: nowrap; }
+  .snap .eq { font: 600 13px/1 var(--mono); color: #93C5FD; white-space: nowrap; }
+  .groups7 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; }
+  .groups7 .zone { display: flex; flex-direction: column; gap: 18px; }
+  .groups7 .card { flex: 1; display: flex; flex-direction: column; padding: 18px 20px; }
+  .groups7 .calls { display: flex; flex-wrap: wrap; gap: 6px; }
+  .groups7 .calls code { font-size: 15px; padding: 4px 8px; }
+  .groups7 li { font-size: 15.5px; margin-top: 7px; }
+  .groups7 ul { margin-top: 12px; }
+  .groups7 .tags { margin-top: auto; padding-top: 12px; }
+  .snip { margin: 14px 0 0; padding: 11px 13px; border-radius: 9px; background: var(--bg); border: 1px solid var(--soft); font: 500 12.5px/1.5 var(--mono); color: var(--ink); white-space: pre; }
+  .violet .snip { background: #FBFAFF; border-color: #EDE9FE; }
+  .cobalt .snip { background: #F8FBFF; border-color: #DBEAFE; }
+</style>
+</head>
+<body>
+<div id="slide" data-n="07"
+  data-title="Unified Query &amp; AI Agent Diagnostics Engine"
+  data-subtitle="Eleven query calls in three families on one paired commit, from word search to the facts that set two groups of runs apart">
+<main class="s7">
+
+  <div class="card ink snap" id="snap">
+    <span class="ico ink" style="background:#1E293B;border-color:#334155">⇄</span>
+    <div class="grow">
+      <h3>One paired commit per answer</h3>
+      <p>Writers read through <code>Store::both()</code>; read-only processes take both indexes only at one <code>wal_seq</code></p>
+    </div>
+    <div class="pair"><span class="ix">span index</span><span class="eq">= same commit =</span><span class="ix">traces/</span></div>
+  </div>
+
+  <div class="groups7">
+    <section class="zone cobalt" id="g1">
+      <div class="zl">1 · Full text &amp; retrieval</div>
+      <div class="card cobalt">
+        <div class="calls"><code>search</code><code>count</code><code>export</code></div>
+        <ul>
+          <li>Words and phrases, AND / OR / NOT, on a multi-script tokenizer</li>
+          <li>Newest first, paged by cursor; export writes JSON lines</li>
+        </ul>
+        <pre class="snip">search({&quot;filter&quot;: {&quot;text&quot;: {&quot;phrase&quot;: &quot;refund policy&quot;}},
+        &quot;limit&quot;: 10})</pre>
+        <div class="tags"><span class="tag">query.rs</span><span class="tag">tokenizer.rs</span><span class="tag">export.rs</span></div>
+      </div>
+      <div class="card cobalt">
+        <div class="calls"><code>get_trace</code><code>trace_spans</code></div>
+        <ul>
+          <li>The whole span tree of one run</li>
+          <li>Or a light, paged list for very large traces</li>
+        </ul>
+        <pre class="snip">traceSpans({&quot;traceId&quot;: &quot;t1&quot;, &quot;limit&quot;: 2})</pre>
+        <div class="tags"><span class="tag">trace.rs</span><span class="tag">export.rs</span></div>
+      </div>
+    </section>
+
+    <section class="zone cobalt" id="g2">
+      <div class="zl">2 · Structure &amp; behaviour</div>
+      <div class="card cobalt">
+        <div class="calls"><code>find_traces</code><code>steps</code></div>
+        <ul>
+          <li>Order <code>after</code> <code>before</code>; tree <code>childOf</code> <code>descendantOf</code></li>
+          <li><code>count</code>, <code>none</code>, <code>same</code>; trace totals of cost, time, tokens</li>
+        </ul>
+        <pre class="snip">{&quot;steps&quot;: [
+  {&quot;as&quot;: &quot;fail&quot;, &quot;span&quot;: {&quot;kind&quot;: &quot;tool_call&quot;, &quot;hasError&quot;: true}},
+  {&quot;span&quot;: {&quot;kind&quot;: &quot;tool_call&quot;}, &quot;after&quot;: &quot;fail&quot;,
+   &quot;same&quot;: [&quot;name&quot;], &quot;none&quot;: true}]}</pre>
+        <div class="tags"><span class="tag">steps.rs</span><span class="tag">query.rs</span></div>
+      </div>
+      <div class="card cobalt">
+        <div class="calls"><code>find_sessions</code></div>
+        <ul>
+          <li>Totals across every trace of a conversation</li>
+          <li>One session row per id, kept by the writer</li>
+        </ul>
+        <pre class="snip">findSessions({&quot;filter&quot;: {&quot;userId&quot;: &quot;u2&quot;}})</pre>
+        <div class="tags"><span class="tag">session.rs</span></div>
+      </div>
+    </section>
+
+    <section class="zone violet" id="g3">
+      <div class="zl">3 · Sums, regressions &amp; why</div>
+      <div class="card violet">
+        <div class="calls"><code>aggregate</code><code>aggregate_scores</code></div>
+        <ul>
+          <li>Whole hours from saved rows in <code>traces/</code>; edge hours from spans</li>
+          <li>Tokens, cost, time, percentiles; eval scores by group</li>
+        </ul>
+        <pre class="snip">aggregate({&quot;groupBy&quot;: {&quot;field&quot;: &quot;model&quot;},
+           &quot;metrics&quot;: [&quot;totalTokens&quot;]})</pre>
+        <div class="tags"><span class="tag">rollup.rs</span><span class="tag">edge.rs</span><span class="tag">score_agg.rs</span></div>
+      </div>
+      <div class="card violet">
+        <div class="calls"><code>diff_traces</code><code>why_traces</code></div>
+        <ul>
+          <li><code>diff</code>: two runs lined up step by step, first difference</li>
+          <li><code>why</code>: two groups of runs → the facts that set them apart</li>
+        </ul>
+        <pre class="snip">whyTraces({&quot;a&quot;: {&quot;filter&quot;: {&quot;hasError&quot;: true,
+                         &quot;from&quot;: 100000}}})</pre>
+        <div class="tags"><span class="tag">diff.rs</span><span class="tag">why.rs</span></div>
+      </div>
+    </section>
+  </div>
+
+</main>
+<script type="application/json" id="proof">[
+  {"v": "1,440 step queries", "s": "F114", "d": "Random, checked against a brute-force reference; 14 of 14 planted bugs caught"},
+  {"v": "0 of 720 random splits", "s": "F150", "d": "<b>why</b> told no story about groups made by chance (design bar 5%)"},
+  {"v": "Saved hourly rows", "s": "D607 · edge.rs", "d": "For kind and model filters, only the part-hours at each end read spans"},
+  {"v": "280 shared examples", "s": "testdata/query-examples.json", "d": "The same JSON answers in Rust, Node, Python and the server"}
+]</script>
+<script type="application/json" id="edges">[
+  {"from": "#snap", "to": "#g1", "fs": "b", "ts": "t", "tone": "cobalt"},
+  {"from": "#snap", "to": "#g2", "fs": "b", "ts": "t", "tone": "cobalt"},
+  {"from": "#snap", "to": "#g3", "fs": "b", "ts": "t", "tone": "violet"}
+]</script>
+</div>
+<script src="slide.js"></script>
+</body>
+</html>
