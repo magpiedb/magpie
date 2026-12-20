@@ -1075,7 +1075,9 @@ async fn unreadable_forwarding_of_a_trusted_proxy_is_refused_and_counts_nothing(
         let r = proxy.send("POST", "/oauth/authorize", &headers(&bad[i % 5]), body("ABCD-EFGH-JKMN")).await;
         quiet(&r);
     }
-    // A key does not need the caller: it is checked whatever the headers.
+    // A key does not need the caller: it is checked whatever the headers. A wrong one is the first try of the page.
+    let r = proxy.send("POST", "/oauth/authorize", &headers(&bad[0]), body(&format!("mgp_madeup{:040}", 3))).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.body);
     let r = proxy.send("POST", "/oauth/authorize", &headers(&bad[0]), body(&s.acme)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let r = proxy.send("POST", "/oauth/authorize", &headers(&via("198.51.100.6")), body(code.trim())).await;
@@ -1167,11 +1169,13 @@ async fn only_wrong_login_codes_count() {
         let r = post_form(&a, &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await;
         assert_eq!(r.status, if i == 5 { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED }, "{i}: {}", r.body);
     }
-    // A 429 is no try: 10 of them on a fresh page, then the good key approves on it.
+    // A 429 is no try: 10 of them on a fresh page, then a wrong key is its first try (not the 11th: the page goes
+    // on), and the good key approves on it.
     let p = page(&a, &client_id, &pkce().1).await;
     for _ in 0..10 {
         limited(&post_form(&a, &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await, &["192.0.2.1"]);
     }
+    assert_eq!(post_form(&a, &p, &[("action", "check"), ("credential", &format!("mgp_madeup{:040}", 2))]).await.status, StatusCode::UNAUTHORIZED);
     let r = post_form(&a, &p, &[("action", "check"), ("credential", &s.acme)]).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(code_of(&post_form(&a, &p, &[("action", "allow")]).await).len(), 69);

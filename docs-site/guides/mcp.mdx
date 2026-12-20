@@ -226,10 +226,12 @@ magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl
   <Accordion title="Rules of the browser login">
     - Only with `--auth keys`. With no keys nothing changes. With `--auth trusted-header`, the proxy in front of Magpie must log the agents in: `--public-url` does not start there.
     - `--public-url` must be `https://`, or `http://` for `127.0.0.1`, `[::1]` or `localhost` only. No path. Behind a proxy it is the proxy's address, and the proxy must keep the `Host` header.
+    - Behind a proxy, also give `--trusted-proxy` with its address. Otherwise all agents share the limits of one caller ([Behind a proxy](/security#behind-a-proxy)).
     - A token of this login only reads, and only on `/mcp`. Other routes answer `401`. A token of tenant `acme` never reads another tenant.
     - The redirect address must be one the agent registered (a loopback address on any port). PKCE is required. The page has no script, a CSRF token and `frame-ancestors 'none'`.
     - A code works once. A refresh token that was replaced and is used again ends its login.
-    - Wrong keys, codes and token requests are limited for the whole server (`429`). Tokens, codes and keys are never logged.
+    - App registrations, login pages and wrong login codes are limited for each caller and for the whole server (`429`, [the limits](/security#ai-agents-that-log-in-from-the-browser)). Wrong API keys count only on their page: 5 end it. Token requests are not counted.
+    - Tokens, codes and keys are never logged.
     - Tested with the official MCP TypeScript client and a real Chromium on the page. Not tested with a real Claude Code, Codex, Cursor or VS Code.
   </Accordion>
 </AccordionGroup>
