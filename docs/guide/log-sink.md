@@ -194,6 +194,12 @@ A test shows it, on a clock that the test moves: 8 writes came during one wait o
 2. Put the `*.log` files of the copy into its `wal/` folder, in place of the files there. Only the `*.log` files (the example's file `last` stays out).
 3. Open it with `Options { strict_log: true, .. }`. You can give it the same sink: the copy then goes on from its last record.
 
+**One sink, one folder.** The open of a restore can write (the outcome of a delete, below). So:
+
+- To go on with the sink, give it to this open, not to a later one. A later open with the old sink can be refused: the sink lacks a record.
+- After a restore took the sink, never open the old folder with that sink again. The copy would hold records of two stores.
+- For a test of your restore, give no sink, or a copy of the copy.
+
 **Which files of the copy you need.** The copy must hold every record after the commit of the folder (after `wal_seq` of the backup). So delete a file of the copy only when a backup holds all its records.
 
 **A new copy** starts with the oldest record that the store's log still has. Take a backup after you start a new copy, and use that backup or a later one with it.
@@ -207,7 +213,7 @@ A test shows it, on a clock that the test moves: 8 writes came during one wait o
 - A copy that ends before such an outcome holds no write after it. A restore from it decides that delete itself.
 - **A copy that an older build made has no outcomes.** A restore from it decides each delete again on its own parts. It can keep traces that the first store deleted, or delete traces that it kept, also spans written later. After you update, make a new backup and use the copy from there on.
 - **An older build (0.2.1) cannot read the outcome record.** Its open for writing refuses a folder whose log has one after the last commit. It applies no record and does not change the log first. It can still delete files that no commit uses, and make its lock files.
-- It reads no record after a cut record or a gap, as after a crash. A store that the new build closed has no outcome after its last commit: open and close it once with the new build before you go back.
+- After a cut record it reads no more of that file, and after a gap in the numbers it reads no more records, as after a crash. A store that the new build closed has no outcome after its last commit: open and close it once with the new build before you go back.
 - A delete that ran searches with no word limit at a restore, so that one search can take more memory than a normal call. Not measured.
 
 ### What `strict_log` does
