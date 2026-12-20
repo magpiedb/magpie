@@ -8,11 +8,13 @@
 mod common;
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::Router;
 use magpiedb::{Durability, Options, Span, Store};
@@ -68,15 +70,38 @@ struct Oneshot(Router);
 
 impl Http for Oneshot {
     async fn send(&self, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
-        let mut req = Request::builder().method(method).uri(path);
-        for (k, v) in headers {
-            req = req.header(*k, v);
-        }
-        let resp = self.0.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
-        let (status, headers) = (resp.status(), resp.headers().clone());
-        let body = String::from_utf8(axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
-        Resp { status, headers, body }
+        oneshot(&self.0, None, method, path, headers, body).await
     }
+}
+
+impl Oneshot {
+    /// The router as a connection from `addr` reaches it: `serve::http` gives each request its `ConnectInfo`.
+    fn from(&self, addr: &str) -> From {
+        From(self.0.clone(), addr.parse().unwrap())
+    }
+}
+
+/// The router, reached from one address (`ConnectInfo`).
+struct From(Router, SocketAddr);
+
+impl Http for From {
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
+        oneshot(&self.0, Some(self.1), method, path, headers, body).await
+    }
+}
+
+async fn oneshot(app: &Router, peer: Option<SocketAddr>, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
+    let mut req = Request::builder().method(method).uri(path);
+    for (k, v) in headers {
+        req = req.header(*k, v);
+    }
+    if let Some(p) = peer {
+        req = req.extension(ConnectInfo(p));
+    }
+    let resp = app.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    let body = String::from_utf8(axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    Resp { status, headers, body }
 }
 
 struct Binary {
@@ -707,6 +732,111 @@ async fn with_no_keys_or_no_public_url_nothing_changes() {
     let client_id = client(h).await;
     let p = page(h, &client_id, &pkce().1).await;
     assert_eq!(post_form(h, &p, &[("action", "check"), ("credential", code.trim())]).await.status, StatusCode::UNAUTHORIZED);
+}
+
+// Limits per caller (ANU-117): one caller (an IPv4 address, or the /64 of an IPv6 one) cannot use up the minute of
+// the others. The four tests below failed on the code with only the limits of the whole server.
+
+/// `GET` of a valid login link of `client_id`: its status, and whether it set the page's cookie.
+async fn open_page<H: Http>(h: &H, client_id: &str, extra: &[(&str, String)]) -> Resp {
+    let (_, challenge) = pkce();
+    h.send("GET", &authorize_path(client_id, REDIRECT, &challenge, "st-1"), extra, String::new()).await
+}
+
+fn has_page(r: &Resp) -> bool {
+    r.status == StatusCode::OK && r.header("set-cookie").contains("mgp_login_")
+}
+
+/// The answer of a limit: static, no address, nothing to follow, and the minute to wait.
+fn limited(r: &Resp, never: &[&str]) {
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
+    assert_eq!((r.header("retry-after"), r.header("cache-control")), ("60", "no-store"));
+    assert!(r.headers.get("location").is_none() && r.headers.get("set-cookie").is_none(), "{:?}", r.headers);
+    for n in never {
+        assert!(!r.body.contains(n), "the answer names {n}: {}", r.body);
+    }
+}
+
+#[tokio::test]
+async fn one_caller_cannot_use_up_the_login_pages_of_others() {
+    let s = setup();
+    let client_id = client(&s.app.from("192.0.2.200:5000")).await;
+    let (a, b) = (s.app.from("192.0.2.1:40000"), s.app.from("198.51.100.7:40000"));
+    let mut answers = Vec::new();
+    for _ in 0..300 {
+        answers.push(open_page(&a, &client_id, &[]).await);
+    }
+    // B first: a page with its cookie, after all 300 of A.
+    assert!(has_page(&open_page(&b, &client_id, &[]).await), "another caller got no login page");
+    assert_eq!(answers.iter().take(30).filter(|r| has_page(r)).count(), 30);
+    for r in &answers[30..] {
+        limited(r, &["192.0.2.1", "198.51.100.7"]);
+    }
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing() {
+    let s = setup();
+    let client_id = client(&s.app.from("192.0.2.200:5000")).await;
+    let forged = |i: usize| -> Vec<(&'static str, String)> {
+        match i % 5 {
+            0 => vec![("x-forwarded-for", format!("203.0.113.{i}"))],
+            1 => vec![("forwarded", format!("for=198.51.100.{i}"))],
+            2 => vec![("x-forwarded-for", format!("203.0.113.{i}")), ("forwarded", format!("for=\"[2001:db8::{i:x}]:443\""))],
+            3 => vec![("x-forwarded-for", "not an address,,".into()), ("forwarded", "for=unknown;for=\"[::1".into())],
+            _ => vec![("x-forwarded-for", format!("10.0.0.{i}, 203.0.113.{i}")), ("x-forwarded-for", format!("[2001:db8::{i:x}]:80"))],
+        }
+    };
+    // One address, another source port and other headers each time: still one caller.
+    for i in 0..30 {
+        let r = open_page(&s.app.from(&format!("192.0.2.1:{}", 40000 + i)), &client_id, &forged(i)).await;
+        assert!(has_page(&r), "{i}: {} {}", r.status, r.body);
+    }
+    limited(&open_page(&s.app.from("192.0.2.1:41000"), &client_id, &forged(7)).await, &["203.0.113", "192.0.2.1"]);
+    assert!(has_page(&open_page(&s.app.from("192.0.2.2:41000"), &client_id, &forged(7)).await), "another caller");
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn one_caller_cannot_use_up_the_registrations_of_others() {
+    let s = setup();
+    let a = s.app.from("192.0.2.1:40000");
+    for i in 0..10 {
+        assert_eq!(register(&a, &[CALLBACK]).await.status, StatusCode::CREATED, "{i}");
+    }
+    let r = register(&a, &[CALLBACK]).await;
+    limited(&r, &["192.0.2.1"]);
+    assert_eq!(r.json()["error"], "temporarily_unavailable");
+    assert_eq!(register(&s.app.from("198.51.100.7:40000"), &[CALLBACK]).await.status, StatusCode::CREATED, "another caller");
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn one_caller_cannot_use_up_the_wrong_login_codes_of_others() {
+    let s = setup();
+    let file = s.dir.path().join("mcp-logins.json");
+    let (code, _) = run_cli("login-code", &["--tenant", "acme", "--logins-file", file.to_str().unwrap()]);
+    s.oauth.reload().unwrap();
+    let (a, b) = (s.app.from("192.0.2.1:40000"), s.app.from("198.51.100.7:40000"));
+    let client_id = client(&a).await;
+    // 5 wrong codes of A: 4 answers 401, and the fifth ends the page.
+    let p = page(&a, &client_id, &pkce().1).await;
+    for i in 1..=5 {
+        let r = post_form(&a, &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await;
+        assert_eq!(r.status, if i == 5 { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED }, "{i}: {}", r.body);
+    }
+    // A fresh page of A: a code is not even looked at now, a good one neither; the page is not used up by it.
+    let p = page(&a, &client_id, &pkce().1).await;
+    for _ in 0..6 {
+        limited(&post_form(&a, &p, &[("action", "check"), ("credential", code.trim())]).await, &["192.0.2.1", code.trim()]);
+    }
+    // A good API key still works there, and B logs in with the code.
+    assert_eq!(post_form(&a, &p, &[("action", "check"), ("credential", &s.acme)]).await.status, StatusCode::OK);
+    let p = page(&b, &client_id, &pkce().1).await;
+    let r = post_form(&b, &p, &[("action", "check"), ("credential", code.trim())]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(s.tenants.close_all());
 }
 
 fn binary_cmd(dir: &Path, public: &str) -> Command {
