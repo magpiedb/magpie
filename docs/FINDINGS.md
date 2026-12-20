@@ -11150,3 +11150,34 @@ The term trial favors the prototypes. They start with decoded tables. The curren
 The shared document reader used 1.16 to 1.53 times the instructions of the current reader across the seven profiles. Plain repacking was also expensive. Profile the checksums, page traversal and allocation before attributing the difference to sharing. Do not enable this reader by default.
 
 **Open.** End-to-end latency, decoded memory under concurrency, writing and publishing new files, and S3 reads. This does not pass Gate 6.
+
+## F178. One caller can no longer use up the MCP login of others (ANU-117): limits per caller and for the whole server, and `--trusted-proxy`
+
+**In plain words.** Before, the three limits of the MCP login counted only the whole server (F128, its limits line): one caller with 300 valid login pages in a minute made every other caller wait a minute. Now each caller has its own count next to the count of the server (D697): 10 and 60 registrations, 30 and 300 login pages, 5 and 30 wrong login codes a minute. A caller is an IPv4 address or an IPv6 /64. Behind a proxy, `--trusted-proxy` names the proxy whose `X-Forwarded-For` or `Forwarded` names the caller; from any other peer those headers change nothing.
+
+**What was run** (Linux VM of a Cursor cloud agent, 2026-12-20; answer checks, no timings):
+- Before the fix: four new tests of `crates/server/tests/oauth.rs` on the server code of `main` all failed for the defect (`results/anu117-login-limits/before-the-fix.txt`): caller B got no page after 300 pages of caller A; the 31st page of one address with forged headers got 200; the 11th registration of one caller got 201; after 5 wrong codes of one caller its next code check got 200.
+- After the fix: `cargo test --release -p magpie-server`: 514 passed, 0 failed, 3 ignored (timed or heavy, as before); the 82 S3 tests were skipped (no MinIO binary on the VM). Of these, `tests/oauth.rs` 24 (9 new), `tests/openapi.rs` 7 (1 new), `tests/tls.rs` 6 (1 new), and the unit tests of `oauth.rs` (5 new) and `oauth_caller.rs` (8 new).
+- Planted bugs, one at a time in the fixed code (`results/anu117-login-limits/planted-bugs.txt`): headers read from any peer, no count per caller, a good code counted, the walk from the left, a `429` that takes a try of the page, a `400` of a trusted proxy that takes a try. The tests failed for each. The fifth was missed at first: the tests were made stronger, then they failed for it.
+
+**What the tests prove:**
+
+| case | result (test) |
+|---|---|
+| 300 valid pages of caller A in a minute | A: 30 pages, 270 `429`; caller B still gets a page and its cookie (`one_caller_cannot_use_up_the_login_pages_of_others`) |
+| forged `X-Forwarded-For` and `Forwarded` (also bad ones) from a peer that is not trusted, with no `--trusted-proxy` and with one of other addresses | one caller, the peer: its 31st page `429`, the next address a page (`forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing`) |
+| 11 registrations of one caller; 5 wrong codes of one caller | the 11th registration `429`, caller B `201`; after the 5 wrong codes even a good code `429` on a new page, a good key `200` there, caller B with the code `200` |
+| many callers | 60 registrations of 6 callers, 300 pages of 10, 30 wrong codes of 6: the next caller `429` (`the_whole_server_still_bounds_many_callers`); a refusal of one caller is not counted for the server |
+| through a trusted proxy | each forwarded caller its own count, by either header and both; a forged left part is ignored; one IPv6 /64 is one caller (`a_trusted_proxy_names_the_caller`) |
+| headers of a trusted proxy that name no caller (unreadable, only trusted hops, two addresses, over 4,096 bytes) | a static `400` on all three routes; 70 registrations and 310 pages of them count nothing; no try of the page; a key still works (`unreadable_forwarding_of_a_trusted_proxy_is_refused_and_counts_nothing`) |
+| only wrong login codes count | good codes, forged forms, wrong keys and token requests leave all 5 (`only_wrong_login_codes_count`) |
+| the binary, one keep-alive connection, `--trusted-proxy` given 3 times | per-request callers on one connection; the start row "MCP proxies 3 trusted"; no forwarded address in the log or the logins file; with no flag, no row and all one caller (`the_binary_reads_forwarding_headers_only_from_a_trusted_proxy`) |
+| behind TLS | two forwarded callers on one TLS connection, 30 pages each (`behind_tls_each_forwarded_caller_has_its_own_login_pages`) |
+| the answers | `429` with `Retry-After: 60` and `no-store`, no `Location` or `Set-Cookie`, no address; as `openapi.json` says, whose numbers a test keeps equal to the code |
+| the limiter | the boundary at exactly 60 s, 8 threads at once for the last place (50 rounds): one gets it, 10,000 callers of new addresses keep 300 entries |
+
+**Limits** (Linear ANU-81):
+- Not run behind a real proxy (nginx, Envoy, a cloud load balancer): their headers were written by the tests as the docs say a proxy must.
+- Callers behind one NAT share one count; one caller with many IPv4 addresses or many /64s is bounded only by the count of the server.
+- The counts are kept by each process: servers behind one load balancer count apart. A restart starts the counts again.
+- Linux only; nothing was run on macOS. The S3 tests were not run.
