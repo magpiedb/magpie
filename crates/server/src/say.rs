@@ -132,6 +132,11 @@ pub fn addresses(http: SocketAddr, grpc: SocketAddr, tls: bool, read_only: bool)
     (name, format!("{scheme}://{} ({what}), {} (OTLP/gRPC{secure})", reach(http), reach(grpc)))
 }
 
+/// The row of `--trusted-proxy`, when it is given: only how many (the addresses are in the admin's own command line).
+pub fn mcp_proxies(n: usize) -> Option<(&'static str, String)> {
+    (n > 0).then(|| ("MCP proxies", format!("{n} trusted (--trusted-proxy); the MCP login limits count the caller that their forwarding headers name")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +198,7 @@ mod tests {
         assert_eq!(addresses(a("192.168.1.20:80"), a("[::1]:4317"), false, true), ("Queries", "http://192.168.1.20:80 (read-only: it takes no traces), [::1]:4317 (OTLP/gRPC)".into()));
         let text = started(&[("Viewer", "http://127.0.0.1:4318/".into()), ("Data", "/x (0 spans)".into())]);
         assert_eq!(text, format!("magpie-server {} is running. Stop it with Ctrl-C.\n  Viewer       http://127.0.0.1:4318/\n  Data         /x (0 spans)\n\n", env!("CARGO_PKG_VERSION")));
+        assert_eq!(mcp_proxies(0), None);
+        assert_eq!(mcp_proxies(2).unwrap().1, "2 trusted (--trusted-proxy); the MCP login limits count the caller that their forwarding headers name");
     }
 }
