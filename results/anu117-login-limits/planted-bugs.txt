@@ -1,0 +1,14 @@
+ANU-117 planted bugs: each applied alone to the fixed code, then cargo test --release -p magpie-server --test oauth --test openapi (Linux VM, 2026-12-20).
+
+Run 1 (tests of commit 90d55c52 plus the OpenAPI tests):
+headers read from any peer: built=True failed=2 ['forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing', 'the_binary_reads_forwarding_headers_only_from_a_trusted_proxy']
+no count per caller: built=True failed=8 ['a_trusted_proxy_names_the_caller', 'forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing', 'one_caller_cannot_use_up_the_login_pages_of_others', 'one_caller_cannot_use_up_the_registrations_of_others', 'one_caller_cannot_use_up_the_wrong_login_codes_of_others', 'only_wrong_login_codes_count', 'the_binary_reads_forwarding_headers_only_from_a_trusted_proxy', 'the_whole_server_still_bounds_many_callers']
+a good login code counts too: built=True failed=1 ['only_wrong_login_codes_count']
+a 429 is a try of the page: built=True failed=0 []
+the walk takes the leftmost address: built=True failed=1 ['a_trusted_proxy_names_the_caller']
+
+The 4th was not caught: a high count of tries shows only at the next wrong credential. The tests were made stronger (a wrong API key after the 429s, and after the 400s of a trusted proxy, must still be 401).
+
+Run 2 (the stronger tests; the 4th again, and one more):
+a 429 is a try of the page: built=True failed=1 ['only_wrong_login_codes_count']
+a 400 of bad forwarding is a try of the page: built=True failed=1 ['unreadable_forwarding_of_a_trusted_proxy_is_refused_and_counts_nothing']

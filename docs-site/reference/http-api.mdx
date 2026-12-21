@@ -52,8 +52,8 @@ The server answers in one line; the API pages show it formatted. The answers com
 | `GET` | `/metrics` | `read` | [Prometheus metrics](/operations/metrics). With tenants, only on the separate metrics port, which needs no key. |
 | `GET` | `/healthz` | none | [Health check](/reference/api/storage-health#check-health) |
 | `GET` | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` | none | The metadata of the MCP browser login (RFC 9728, RFC 8414). Only with `--public-url`.  See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
-| `POST` | `/oauth/register` | none | An agent registers itself (RFC 7591). Only with `--public-url`.  |
-| `GET`, `POST` | `/oauth/authorize` | none | The consent page and its form. Only with `--public-url`.  |
+| `POST` | `/oauth/register` | none | An agent registers itself (RFC 7591). Only with `--public-url`. Limited for each caller and for the server ([limits](/security#ai-agents-that-log-in-from-the-browser)). |
+| `GET`, `POST` | `/oauth/authorize` | none | The consent page and its form. Only with `--public-url`. Limited for each caller and for the server ([limits](/security#ai-agents-that-log-in-from-the-browser)). |
 | `POST` | `/oauth/token`, `/oauth/revoke` | none | Tokens for an approved agent, and the end of a login (RFC 6749, RFC 7009). Only with `--public-url`.  |
 
 The rights apply only with API keys (`--auth keys`).

@@ -49,6 +49,8 @@ ring = "0.17"
 # `q` of the query API (src/input.rs): the letters and digits of the viewer's parser (\p{L}, \p{N}). In Cargo.lock for magpiedb.
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# `--trusted-proxy` (src/oauth_caller.rs): an address or a network. Already in Cargo.lock for hyper-util and reqwest.
+ipnet = "2"
 
 [dev-dependencies]
 # The tests write OTLP/JSON bodies with the serde code of the crate (and compare the server's reader with it), and

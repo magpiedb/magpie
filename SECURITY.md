@@ -25,7 +25,8 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - Since 0.2.0, `--auth keys --public-url` turns on the [MCP browser login](https://docs.magpiedb.com/security#ai-agents-that-log-in-from-the-browser). It adds public routes (`/.well-known/oauth-*`, `/oauth/*`) that hold no data.
   - Any program may register as an app. Only a person with a read API key or a one-time login code of the admin can approve it, for that tenant.
   - The token it gets is read-only, works only on `/mcp`, and ends when the approving key leaves the key file.
-  - The login file holds hashes only (mode 600). The rate limits of failed tries are for the whole server, not per client address.
+  - The login file holds hashes only (mode 600).
+  - App registrations, login pages and wrong login codes are limited for each caller (an IPv4 address or an IPv6 /64) and for the whole server. Behind a proxy, name it with `--trusted-proxy`; otherwise all callers share one count.
 - The store is not encrypted on disk. Use an encrypted disk or bucket if you need that.
 - Prompts and replies are stored as they arrive, unless a mask policy (`--mask`) replaces private data first ([Masking](https://docs.magpiedb.com/operations/masking)).
 - A store is one folder. Anyone who can read the folder can read all of its data.

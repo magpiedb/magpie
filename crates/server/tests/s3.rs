@@ -35,7 +35,9 @@
 //! ```
 //!
 //! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
-//! `MAGPIE_OLD_BIN` can be the server of a release of format 14 too.
+//! `MAGPIE_OLD_BIN` must be a build that writes the outcome record of a delete (D699): these tests count two log
+//! records for a delete of either writer. The server of a release before that (0.2.1) writes one, and the waits of
+//! these tests then never end (ANU-152).
 //!
 //! MinIO on localhost says nothing about real S3: these tests check the rules of the code, not a real bucket.
 
@@ -486,14 +488,44 @@ fn http(port: u16, method: &str, path: &str, body: Option<&Value>) -> Res<(u16, 
 
 // ---------- the reference: what the store must hold ----------
 
-/// One accepted write. Each is one request, and one record of the store's write log: write `k` of a store that
-/// started empty is record `k`. (The tests check this where no process is killed: `writer_and_reader_agree`.)
+/// One accepted write: one request. A delete takes two records of the store's write log, every other write one
+/// (`Op::records`): a test counts the records of its writes with `records`, never with the number of writes. (The
+/// tests check this where no process is killed: `writer_and_reader_agree`.)
 #[derive(Clone, Debug)]
 enum Op {
     /// New spans of a trace, or new versions of its spans (the server upserts).
     Put { trace: u64, spans: Vec<(u64, String)> },
     Delete { trace: u64 },
     Score { trace: u64, name: String, value: f64 },
+}
+
+/// The records of the write log that one delete of traces takes: its own, and the one of its outcome (D699, ANU-149).
+const DELETE_RECORDS: u64 = 2;
+
+impl Op {
+    fn records(&self) -> u64 {
+        if let Op::Delete { .. } = self { DELETE_RECORDS } else { 1 }
+    }
+}
+
+/// The log record that the last of `ops` ends at, in a store that started empty: the `walSeq` of a commit of them.
+fn records(ops: &[Op]) -> u64 {
+    ops.iter().map(Op::records).sum()
+}
+
+/// How many of `ops` a store at log record `seq` holds. Err: no write ends at `seq` (a commit point of these tests
+/// always ends a write: the commit of a delete holds its outcome).
+fn writes_at(ops: &[Op], seq: u64) -> Res<usize> {
+    let mut end = 0;
+    for (k, op) in ops.iter().enumerate() {
+        if end >= seq {
+            ensure!(end == seq, "log record {seq} is inside write {k}, which ends at record {end}: no commit of the test is there");
+            return Ok(k);
+        }
+        end += op.records();
+    }
+    ensure!(end == seq, "log record {seq} is not the end of a write: the {} writes end at record {end}", ops.len());
+    Ok(ops.len())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -792,10 +824,10 @@ fn writer_and_reader_agree(env: &Env) -> Res<Value> {
         }
     }
     let st = state(&ops);
-    w.uploaded(ops.len() as u64)?;
-    // Write k is log record k: the newest manifest holds exactly the writes sent.
-    ensure!(w.storage()?["walSeq"] == json!(ops.len()), "{} writes were sent, the manifest holds write {}", ops.len(), w.storage()?["walSeq"]);
-    wait_for("the reader to show the newest manifest", 30, || Ok(r.storage()?["walSeq"] == json!(ops.len())))?;
+    w.uploaded(records(&ops))?;
+    // The newest manifest holds exactly the records of the writes sent.
+    ensure!(w.storage()?["walSeq"] == json!(records(&ops)), "{} writes were sent ({} records), the manifest holds record {}", ops.len(), records(&ops), w.storage()?["walSeq"]);
+    wait_for("the reader to show the newest manifest", 30, || Ok(r.storage()?["walSeq"] == json!(records(&ops))))?;
     stop.store(true, Relaxed);
     audit.join().map_err(|_| "the audit thread panicked")??;
     let checked = check(&w, &st, usize::MAX, "writer")?;
@@ -824,8 +856,8 @@ fn writer_and_reader_agree(env: &Env) -> Res<Value> {
         send(w.port, &op)?;
         ops.push(op);
     }
-    w.uploaded(ops.len() as u64)?;
-    wait_for("the reader to show the newest manifest", 30, || Ok(r.storage()?["walSeq"] == json!(ops.len())))?;
+    w.uploaded(records(&ops))?;
+    wait_for("the reader to show the newest manifest", 30, || Ok(r.storage()?["walSeq"] == json!(records(&ops))))?;
     ensure!(r.storage()?["manifest"].as_u64() > Some(before), "the reader did not move to a newer manifest");
     for (path, rows, page1, cursor, page2) in &pages {
         let q = json!({"limit": 10, "cursor": cursor});
@@ -870,7 +902,8 @@ fn killed_writer_restarts_from_bucket(env: &Env) -> Res<Value> {
         send(w.port, &op)?;
         ops.push(op);
     }
-    w.uploaded(150)?;
+    let first = records(&ops);
+    w.uploaded(first)?;
     // More writes, accepted (HTTP 200), then the kill before the next upload has them all.
     for _ in 0..40 {
         let op = writes.next();
@@ -887,10 +920,11 @@ fn killed_writer_restarts_from_bucket(env: &Env) -> Res<Value> {
     ensure!(refused.contains("another writer may hold") && refused.contains("the lease is") && !refused.contains("--s3-upload-interval must"), "the refusal does not say why: {refused}");
     let w2 = Srv::writer(env, "killed-w2", p, &env.dir("killed-2"), &["--s3-take-over", "--s3-upload-interval", "100ms", "--s3-lease", "4s"])?;
     ensure!(w2.output().contains("was empty: the store is downloaded"), "the new writer did not say that it downloaded the store: {}", w2.output());
-    // S: the write number of the manifest that the new writer started from. (Not read from the bucket right after
-    // the kill: a PUT that the dead writer had sent can still arrive in MinIO a moment later.)
-    let s = w2.storage()?["walSeq"].as_u64().ok_or("no walSeq")? as usize;
-    ensure!(s >= 150 && s as u64 >= reported && s <= ops.len(), "the new writer starts at write {s}; {reported} was reported as uploaded, {} were accepted", ops.len());
+    // The log record of the manifest that the new writer started from, and S, the writes up to it. (Not read from the
+    // bucket right after the kill: a PUT that the dead writer had sent can still arrive in MinIO a moment later.)
+    let at = w2.storage()?["walSeq"].as_u64().ok_or("no walSeq")?;
+    ensure!(at >= first && at >= reported && at <= records(&ops), "the new writer starts at log record {at}; {reported} was reported as uploaded, the {} accepted writes end at {}", ops.len(), records(&ops));
+    let s = writes_at(&ops, at).map_err(|e| format!("the new writer: {e}"))?;
     ensure!(s < ops.len(), "every write was uploaded before the kill: the test lost nothing, so it shows nothing. Make the kill earlier.");
     let bucket = env.bucket(p)?;
     // Exactly the first S writes: nothing after them, nothing less.
@@ -903,11 +937,11 @@ fn killed_writer_restarts_from_bucket(env: &Env) -> Res<Value> {
         send(w2.port, &op)?;
         ops.push(op);
     }
-    w2.uploaded(ops.len() as u64)?;
+    w2.uploaded(records(&ops))?;
     check(&w2, &state(&ops), usize::MAX, "the new writer after more writes")?;
     bucket_is_whole(&bucket, true)?;
     w2.stop()?;
-    Ok(json!({"accepted": 190, "reportedUploadedBeforeKill": reported, "inNewestManifest": s, "lost": 190 - s, "store": checked}))
+    Ok(json!({"accepted": 190, "reportedUploadedBeforeKill": reported, "inNewestManifest": s, "logRecordOfTheNewestManifest": at, "lost": 190 - s, "store": checked}))
 }
 
 /// One writer at a time. A second writer is refused while the first holds the lease, also when the first is
@@ -924,7 +958,7 @@ fn second_writer_is_refused_then_takes_over(env: &Env) -> Res<Value> {
         send(w1.port, &op)?;
         ops.push(op);
     }
-    w1.uploaded(60)?;
+    w1.uploaded(records(&ops))?;
     let refused = Srv::writer(env, "two-w2", p, &env.dir("two-2"), &lease).err().ok_or("a second writer started on the prefix of a live writer")?;
     ensure!(refused.contains("another writer may hold") && refused.contains("--s3-take-over"), "the refusal does not say why: {refused}");
     // Idle for longer than the lease: the first writer keeps its lease fresh.
@@ -958,10 +992,10 @@ fn second_writer_is_refused_then_takes_over(env: &Env) -> Res<Value> {
         send(w2.port, &op)?;
         ops.push(op);
     }
-    w2.uploaded(ops.len() as u64)?;
+    w2.uploaded(records(&ops))?;
     let bucket = env.bucket(p)?;
     let (m, _) = bucket.newest().map_err(|e| e.to_string())?.ok_or("no manifest")?;
-    ensure!(m.writer_epoch == e2 && m.wal_seq == ops.len() as u64, "the newest manifest is of epoch {} with write {}; expected epoch {e2} and write {}", m.writer_epoch, m.wal_seq, ops.len());
+    ensure!(m.writer_epoch == e2 && m.wal_seq == records(&ops), "the newest manifest is of epoch {} with record {}; expected epoch {e2} and record {}", m.writer_epoch, m.wal_seq, records(&ops));
     let manifest_of_fenced = w1.storage()?["manifest"].as_u64().unwrap_or(0);
     pause(2000);
     ensure!(w1.storage()?["manifest"].as_u64() == Some(manifest_of_fenced), "the fenced writer made another manifest");
@@ -1006,7 +1040,7 @@ fn gc_and_a_slow_reader(env: &Env) -> Res<Value> {
     let w = Srv::writer(env, "slow-w0", p, &env.dir("slow-w"), &["--s3-upload-interval", "200ms", "--s3-lease", "2s", "--s3-gc-grace", "2d", "--s3-gc-interval", "300ms"])?;
     let mut writes = Writes::new(41, 2000);
     let mut ops = fill(&w, &mut writes, 500)?;
-    w.uploaded(ops.len() as u64)?;
+    w.uploaded(records(&ops))?;
     let old = state(&ops);
     // A cache of 1 MB and blocks of 16 KB: the reader cannot keep the store, so later queries must fetch.
     let r = Srv::reader(env, "slow-r", p, &env.dir("slow-cache"), &["--s3-refresh", "1d", "--cache-mb", "1", "--cache-block-kb", "16"])?;
@@ -1033,7 +1067,7 @@ fn gc_and_a_slow_reader(env: &Env) -> Res<Value> {
     writes.live.clear();
     ops.extend(fill(&w, &mut writes, 150)?);
     w.post("/v1/purge", &json!({}))?;
-    w.uploaded(ops.len() as u64)?;
+    w.uploaded(records(&ops))?;
     let new = state(&ops);
     // Longer than the grace time: the cleanup deletes what only the old manifests name.
     wait_for("the cleanup to delete the files of the reader's manifest", 60, || {
@@ -1074,7 +1108,7 @@ fn cache_stays_under_its_limit(env: &Env) -> Res<Value> {
     let w = Srv::writer(env, "cache-w", p, &env.dir("cache-w"), &["--s3-upload-interval", "200ms", "--s3-lease", "4s"])?;
     let mut writes = Writes::new(53, 2000);
     let ops = fill(&w, &mut writes, 600)?;
-    w.uploaded(ops.len() as u64)?;
+    w.uploaded(records(&ops))?;
     let st = state(&ops);
     let (limit, block) = (1u64 << 20, 16u64 << 10);
     let cache = env.dir("cache-cache");
@@ -1122,7 +1156,7 @@ fn cold_queries_count_requests(env: &Env) -> Res<Value> {
     let w = Srv::writer(env, "cold-w", p, &env.dir("cold-w"), &["--s3-upload-interval", "200ms", "--s3-lease", "4s", "--s3-gc-grace", "30m"])?;
     let mut writes = Writes::new(97, 2000);
     let ops = fill(&w, &mut writes, 600)?;
-    w.uploaded(ops.len() as u64)?;
+    w.uploaded(records(&ops))?;
     let st = state(&ops);
     w.stop()?; // the last commit and its merges are in the bucket: the store does not change under the counts
     let bucket = env.bucket(p)?;
@@ -1254,13 +1288,13 @@ fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
         send(w.port, &op)?;
         ops.push(op);
     }
-    w.uploaded(40)?;
+    w.uploaded(records(&ops[..40]))?;
     w.kill();
     // The same folder again, at once, with no take-over: it owns the lease. Nothing is lost: the write log is
     // on the disk, and what was not uploaded is uploaded now.
     let w = Srv::writer(env, "folder-w-again", p, &d1, &lease)?;
     check(&w, &state(&ops), usize::MAX, "the same folder after a kill")?;
-    w.uploaded(80)?;
+    w.uploaded(records(&ops))?;
     // A second process on the same folder is refused, and does not fence the first.
     let second = Srv::writer(env, "folder-w-twice", p, &d1, &lease).err().ok_or("two servers ran on one folder")?;
     ensure!(second.contains("another process"), "the refusal does not say why: {second}");
@@ -1274,7 +1308,8 @@ fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
     ensure!(out.contains("the last commit is in the bucket"), "no last upload at the stop: {out}");
     let bucket = env.bucket(p)?;
     let (m, _) = bucket.newest().map_err(|e| e.to_string())?.ok_or("no manifest")?;
-    ensure!(m.wal_seq == 90, "the newest manifest holds write {} after a clean stop; 90 were accepted", m.wal_seq);
+    let stopped = records(&ops);
+    ensure!(m.wal_seq == stopped, "the newest manifest holds log record {} after a clean stop; the {} accepted writes end at record {stopped}", m.wal_seq, ops.len());
     // A folder with a store that never was in this bucket: refused.
     let other = env.dir("folder-other");
     let o = Srv::writer(env, "folder-other", "folder-other-prefix", &other, &lease)?;
@@ -1285,7 +1320,7 @@ fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
     // The disk is put back to an older state: a copy of the folder, made while the writer runs and is idle; the
     // same writer then writes more. On the copy, the newest manifest is by the folder's own writer, but newer.
     let w = Srv::writer(env, "folder-w-3", p, &d1, &lease)?;
-    w.uploaded(90)?;
+    w.uploaded(stopped)?;
     std::thread::sleep(Duration::from_millis(700)); // the commit timer and merges are quiet
     let backup = env.dir("folder-1-backup");
     ensure!(Command::new("cp").arg("-R").arg(&d1).arg(&backup).status().is_ok_and(|s| s.success()), "cp failed");
@@ -1306,7 +1341,7 @@ fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
     own_write(&dirty)?;
     let was = tree(&dirty);
     let old = Srv::writer(env, "folder-backup-dirty", p, &dirty, &[&lease[..], &["--s3-take-over"]].concat()).err().ok_or("a folder that is older than the bucket and has writes of its own became the writer")?;
-    ensure!(old.contains("is older than") && old.contains("cannot catch up: it holds writes after write 90") && old.contains("empty --dir"), "the refusal does not say what to do: {old}");
+    ensure!(old.contains("is older than") && old.contains(&format!("cannot catch up: it holds writes after write {stopped}")) && old.contains("empty --dir"), "the refusal does not say what to do: {old}");
     ensure!(changes(&was, &tree(&dirty)).is_empty(), "a refused folder changed: {:?}", changes(&was, &tree(&dirty)));
     // With nothing of its own: it waits for the lease as an empty folder does (the writer of the first folder could be
     // alive), and then downloads only what is missing.
@@ -1366,26 +1401,28 @@ fn crash_loop(env: &Env) -> Res<Value> {
     for round in 0..=kills {
         let dir = env.dir(&format!("crash-{round}"));
         let w = Srv::writer(env, &format!("crash-w{round}"), p, &dir, &args).map_err(|e| format!("round {round}: the writer did not start from the bucket: {e}"))?;
-        // S: the write number of the manifest that this writer started from. (Not read from the bucket right after
-        // the kill: a PUT that the dead writer had sent can still arrive in MinIO a moment later.)
-        let s = w.storage()?["walSeq"].as_u64().ok_or("no walSeq")? as usize;
+        // The log record of the manifest that this writer started from, and S, the writes up to it. (Not read from the
+        // bucket right after the kill: a PUT that the dead writer had sent can still arrive in MinIO a moment later.)
+        let at = w.storage()?["walSeq"].as_u64().ok_or("no walSeq")?;
         if let Some((accepted, sent, reported)) = open.take() {
             let before = ops.len();
             ops.extend(accepted);
-            ensure!(s as u64 >= reported, "round {round}: the dead writer reported write {reported} as uploaded, the new writer starts at write {s}");
+            ensure!(at >= reported, "round {round}: the dead writer reported log record {reported} as uploaded, the new writer starts at record {at}");
             // A write that was sent and has no answer may be in the store or not.
-            ensure!(s <= ops.len() + usize::from(sent.is_some()), "round {round}: the new writer starts at write {s}, but only {} were sent", ops.len() + usize::from(sent.is_some()));
-            if s > ops.len() {
+            let most = records(&ops) + sent.as_ref().map_or(0, Op::records);
+            ensure!(at <= most, "round {round}: the new writer starts at log record {at}, but the writes sent end at record {most}");
+            if at > records(&ops) {
                 ops.extend(sent);
                 in_flight_kept += 1;
             }
+            let s = writes_at(&ops, at).map_err(|e| format!("round {round}: {e}"))?;
             let lost = ops.len() - s;
             ops.truncate(s);
             lost_total += lost;
             moved += usize::from(s > before);
-            rounds.push(json!({"kill": round, "acceptedBeforeTheKill": s + lost - before, "inTheStoreAfter": s, "reportedUploaded": reported, "acceptedButNotUploaded": lost}));
+            rounds.push(json!({"kill": round, "acceptedBeforeTheKill": s + lost - before, "inTheStoreAfter": s, "logRecord": at, "reportedUploaded": reported, "acceptedButNotUploaded": lost}));
         }
-        ensure!(s == ops.len(), "round {round}: the store starts at write {s}, the reference has {}", ops.len());
+        ensure!(at == records(&ops), "round {round}: the store starts at log record {at}, the reference ends at record {}", records(&ops));
         let st = state(&ops);
         let checked = check(&w, &st, 300, &format!("round {round}, after {round} kills"))?;
         if let Some(last) = rounds.last_mut() {
@@ -1420,7 +1457,7 @@ fn crash_loop(env: &Env) -> Res<Value> {
         // The kill comes at a random time; until then, note what the writer says it has uploaded.
         // Not before some writes are accepted (10 to 70), however slow the machine is; not later than 10 s.
         let (life, at_least) = (Duration::from_millis((150 + rng.below(1400)) * scale()), 10 + rng.below(60) as usize);
-        let (born, mut reported) = (Instant::now(), ops.len() as u64);
+        let (born, mut reported) = (Instant::now(), records(&ops));
         while (born.elapsed() < life || acked.lock().unwrap().0.len() < at_least) && born.elapsed() < Duration::from_secs(10 * scale()) {
             if let Ok(s) = w.storage() {
                 reported = reported.max(s["walSeq"].as_u64().unwrap_or(0));
@@ -1435,7 +1472,7 @@ fn crash_loop(env: &Env) -> Res<Value> {
     }
     ensure!(moved >= kills / 2, "the store grew in only {moved} of {kills} rounds: the kills came too early to test uploads");
     let out = json!({
-        "test": "crash_loop", "what": "kill -9 of the writer server at a random moment, then a new writer on an empty folder from the bucket; its store is compared with the first S accepted writes (S: the write number of the manifest it started from)",
+        "test": "crash_loop", "what": "kill -9 of the writer server at a random moment, then a new writer on an empty folder from the bucket; its store is compared with the first S accepted writes (S: the writes up to the log record of the manifest it started from; a delete takes two records)",
         "service": env.service(), "kills": kills, "writesInTheStoreAtTheEnd": ops.len(),
         "acceptedWritesLostWithTheDisk": lost_total, "roundsWhereTheStoreGrew": moved, "writesWithNoAnswerThatWereInTheStore": in_flight_kept,
         "wrongStores": 0, "kills_detail": rounds,
@@ -1456,10 +1493,11 @@ fn a_download_needs_the_folder(env: &Env) -> Res<Value> {
     let d = env.dir("download-1");
     let w = Srv::writer(env, "download-w", p, &d, &["--s3-upload-interval", "200ms", "--s3-lease", "30s"])?;
     let mut writes = Writes::new(71, 50);
-    for _ in 0..20 {
-        send(w.port, &writes.next())?;
+    let ops: Vec<Op> = (0..20).map(|_| writes.next()).collect();
+    for op in &ops {
+        send(w.port, op)?;
     }
-    w.uploaded(20)?;
+    w.uploaded(records(&ops))?;
     w.stop()?;
     let b = env.bucket(p)?;
     let (m, _) = b.newest().map_err(|e| e.to_string())?.ok_or("the writer left no manifest")?;
@@ -1509,8 +1547,8 @@ fn a_backup_of_the_folder_of_a_writer(env: &Env) -> Res<Value> {
     for op in &ops {
         send(w.port, op)?;
     }
-    // The newest manifest holds write 30: the commit on disk does too, and no write comes before the backup.
-    w.uploaded(30)?;
+    // The newest manifest holds the last write: the commit on disk does too, and no write comes before the backup.
+    w.uploaded(records(&ops))?;
     // Output in files, never pipes (docs/agents/lessons.md, the hang in `Command::output()`).
     let backup = |from: &Path, to: &Path, name: &str| -> Res<(std::process::ExitStatus, String, String)> {
         let (o, e) = (env.dir(&format!("{name}.out")), env.dir(&format!("{name}.err")));
@@ -1526,7 +1564,7 @@ fn a_backup_of_the_folder_of_a_writer(env: &Env) -> Res<Value> {
     let (status, out, err) = backup(&d, &copy, "backup-1")?;
     ensure!(status.success(), "the backup of the writer's folder failed ({status}): {err}");
     let r: Value = serde_json::from_str(out.trim()).map_err(s)?;
-    ensure!(r["walSeq"] == 30, "the copy is not at write 30: {r}");
+    ensure!(r["walSeq"] == records(&ops), "the copy is not at log record {}: {r}", records(&ops));
     // The writer goes on.
     for _ in 0..5 {
         send(w.port, &writes.next())?;
@@ -2201,22 +2239,20 @@ fn a_lost_answer_of_the_same_manifest_is_found(env: &Env) -> Res<Value> {
     let direct = env.bucket(p)?;
     let mut writes = Writes::new(83, 200);
     let mut ops = Vec::new();
-    let mut sent = 0;
     for fault in [Fault::Lose, Fault::done_then_internal_error()] {
         for _ in 0..10 {
             let op = writes.next();
             send(w.port, &op)?;
             ops.push(op);
         }
-        sent += 10;
-        w.uploaded(sent)?;
+        w.uploaded(records(&ops))?;
         let before = direct.manifests().map_err(s)?.len();
         // The first manifest with the next write: made by the service, and its answer is lost.
-        let rule = proxy.add(Rule::on("PUT", MANIFEST, fault).body_has(&seq(sent + 1)).times(1));
         let op = writes.next();
+        let sent = records(&ops) + op.records();
+        let rule = proxy.add(Rule::on("PUT", MANIFEST, fault).body_has(&seq(sent)).times(1));
         send(w.port, &op)?;
         ops.push(op);
-        sent += 1;
         fired(&proxy, rule, "the manifest whose answer is lost")?;
         w.uploaded(sent)?;
         let (stored, n) = in_bucket(&direct)?;
@@ -2251,8 +2287,11 @@ fn a_lost_answer_is_not_an_upload(env: &Env) -> Res<Value> {
         send(w.port, &op)?;
         ops.push(op);
     }
-    w.uploaded(30)?;
-    let (a, b) = (31, 32);
+    let base = records(&ops);
+    w.uploaded(base)?;
+    // Commit A and commit B: the log records of the next two writes.
+    let (op_a, op_b) = (writes.next(), writes.next());
+    let (a, b) = (base + op_a.records(), base + op_a.records() + op_b.records());
     // 1, 2: the manifest with commit A (write 31) is made by the service, and its answer is lost.
     let lost = proxy.add(Rule::on("PUT", MANIFEST, Fault::Lose).body_has(&seq(a)).times(1));
     // Until commit B is on its way, no other manifest gets through: not A again (the writer would find its own
@@ -2261,17 +2300,15 @@ fn a_lost_answer_is_not_an_upload(env: &Env) -> Res<Value> {
     // 4: the first manifest with commit B reaches the service (which says "taken"). Every later one is cut: no
     // later manifest can put B into the bucket and hide a wrong report.
     proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_has(&seq(b)).skip(1));
-    let op = writes.next();
-    send(w.port, &op)?;
-    ops.push(op);
+    send(w.port, &op_a)?;
+    ops.push(op_a);
     fired(&proxy, lost, "manifest n with commit A, whose answer is lost")?;
     let n = in_bucket(&direct)?.1;
     ensure!(in_bucket(&direct)?.0 == a, "the manifest with commit A is not in the bucket");
-    ensure!(w.storage()?["walSeq"] == json!(30), "the writer reports write {} as uploaded; it has no answer for commit A yet", w.storage()?["walSeq"]);
+    ensure!(w.storage()?["walSeq"] == json!(base), "the writer reports log record {} as uploaded; it has no answer for commit A (record {a}) yet", w.storage()?["walSeq"]);
     // 3: commit B.
-    let op = writes.next();
-    send(w.port, &op)?;
-    ops.push(op);
+    send(w.port, &op_b)?;
+    ops.push(op_b);
     // 5, 6: the writer learns that number n is taken, and says what it holds for uploaded.
     wait_for("the writer to find out what manifest n holds", 60, || Ok(w.storage()?["walSeq"].as_u64() >= Some(a)))?;
     ensure!(manifest_puts(&proxy, b, |s| s.passed_on) == 1, "the test needs exactly one manifest with commit B at the service");
@@ -2280,7 +2317,7 @@ fn a_lost_answer_is_not_an_upload(env: &Env) -> Res<Value> {
     // 7: a new writer on an empty folder starts from the newest manifest.
     ensure!(
         reported <= stored,
-        "the writer reports write {reported} as uploaded, but the newest manifest in the bucket ({newest}) holds write {stored}: a writer that starts from the bucket now has lost {} reported write(s)",
+        "the writer reports write {reported} as uploaded, but the newest manifest in the bucket ({newest}) holds write {stored}: a writer that starts from the bucket now is {} log record(s) behind the report",
         reported - stored
     );
     ensure!(reported == a && newest == n && w.storage()?["manifest"] == json!(n), "the writer must hold manifest {n} with write {a} for its own: {}", w.storage()?);
@@ -2521,7 +2558,7 @@ fn a_prefix_with_special_characters(env: &Env) -> Res<Value> {
         send(w.port, &op)?;
         ops.push(op);
     }
-    w.uploaded(40)?;
+    w.uploaded(records(&ops))?;
     let r = Srv::reader(env, "s02-r", p, &env.dir("s02-cache"), &["--s3-refresh", "50ms"]).map_err(|e| format!("a read-only server on {p:?}: {e}"))?;
     check(&r, &state(&ops), usize::MAX, "the read-only server on a prefix with a percent sign")?;
     drop(r);
@@ -2532,7 +2569,7 @@ fn a_prefix_with_special_characters(env: &Env) -> Res<Value> {
         send(w.port, &op)?;
         ops.push(op);
     }
-    w.uploaded(50)?;
+    w.uploaded(records(&ops))?;
     w.stop()?;
     let w2 = Srv::writer(env, "s02-w2", p, &env.dir("s02-w2"), &[&lease[..], &["--s3-take-over"]].concat())?;
     ensure!(w2.output().contains("was empty: the store is downloaded"), "a new writer on an empty folder did not download the store of {p:?}: {}", w2.output());
@@ -2661,9 +2698,10 @@ fn a_writer_cut_off_from_the_bucket(env: &Env) -> Res<Value> {
         send(w1.port, &op)?;
         ops.push(op);
     }
-    w1.uploaded(20)?;
+    let up = records(&ops);
+    w1.uploaded(up)?;
     let s = w1.storage()?;
-    ensure!(s["notUploadedForMs"].is_null() && s["localWalSeq"] == json!(20) && s["lastManifestAgeMs"].as_u64().is_some_and(|ms| ms < 3000 * scale()), "a writer with everything uploaded: {s}");
+    ensure!(s["notUploadedForMs"].is_null() && s["localWalSeq"] == json!(up) && s["lastManifestAgeMs"].as_u64().is_some_and(|ms| ms < 3000 * scale()), "a writer with everything uploaded: {s}");
     // The network to the bucket is gone.
     let cut = proxy.add(Rule::on("", "", Fault::Cut));
     let mut local = ops.clone();
@@ -2681,12 +2719,13 @@ fn a_writer_cut_off_from_the_bucket(env: &Env) -> Res<Value> {
     })?;
     let s = w1.storage()?;
     ensure!(proxy.fired(cut) > 0, "no request was cut: the test tested nothing");
-    ensure!(s["walSeq"] == json!(20) && s["localWalSeq"] == json!(30), "the status must say what is in the bucket (write 20) and what is on the disk (write 30): {s}");
+    let disk = records(&local);
+    ensure!(s["walSeq"] == json!(up) && s["localWalSeq"] == json!(disk), "the status must say what is in the bucket (log record {up}) and what is on the disk (record {disk}): {s}");
     ensure!(s["notUploadedForMs"].as_u64().is_some_and(|ms| ms >= 2000 * scale()) && s["lastManifestAgeMs"].as_u64().is_some_and(|ms| ms >= 3000 * scale()), "the status must say for how long the bucket is behind: {s}");
     ensure!(s["lastError"].as_str().is_some_and(|e| e.contains("S3 request failed")) && s["fenced"].is_null(), "the status must say why: {s}");
     // The lease ended: another writer starts from the bucket, with no take-over flag.
     let w2 = Srv::writer(env, "cut-off-w2", p, &env.dir("cut-off-2"), &lease)?;
-    ensure!(w2.storage()?["walSeq"] == json!(20), "the new writer starts at write {}", w2.storage()?["walSeq"]);
+    ensure!(w2.storage()?["walSeq"] == json!(up), "the new writer starts at log record {}, not {up}", w2.storage()?["walSeq"]);
     check(&w2, &state(&ops), usize::MAX, "the writer that started after the lease")?;
     // The network is back: the first writer finds the next number taken by the other writer.
     proxy.clear();
@@ -2696,10 +2735,10 @@ fn a_writer_cut_off_from_the_bucket(env: &Env) -> Res<Value> {
     // Its ten writes are in its folder, and only there.
     check(&w1, &state(&local), usize::MAX, "the local store of the fenced writer")?;
     let direct = env.bucket(p)?;
-    ensure!(in_bucket(&direct)?.0 == 20, "a write of the fenced writer got into the bucket");
+    ensure!(in_bucket(&direct)?.0 == up, "a write of the fenced writer got into the bucket");
     let s = w1.storage()?;
     w2.stop()?;
-    Ok(json!({"acceptedWhileCutOff": 10, "notUploadedForMs": s["notUploadedForMs"], "inTheBucket": 20}))
+    Ok(json!({"acceptedWhileCutOff": 10, "notUploadedForMs": s["notUploadedForMs"], "logRecordInTheBucket": up}))
 }
 
 /// S15: what an error of the S3 service may say. The proxy answers with errors in the shape of AWS that hold an
@@ -2963,7 +3002,7 @@ fn a_wait_after_a_purge_waits_for_the_purge(env: &Env) -> Res<Value> {
     }
     // A delete for privacy: a commit of its own.
     w.store.delete_traces(&magpiedb::DeleteTraces::TraceIds(vec!["lib-3".into()])).map_err(s)?;
-    w.writes += 1; // the delete is a record of the log
+    w.writes += DELETE_RECORDS;
     let d = w.writes;
     w.uploaded(d)?;
     let (_, before) = in_bucket(&direct)?;
@@ -2972,7 +3011,7 @@ fn a_wait_after_a_purge_waits_for_the_purge(env: &Env) -> Res<Value> {
     let held = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(Duration::from_secs(600))));
     let report = w.store.purge_deleted().map_err(s)?;
     ensure!(report.docs_removed >= 1 && report.segments_with_deleted == 0, "the purge: {report:?}");
-    ensure!(w.status.json()["localWalSeq"] == json!(d), "the purge made a new record: {}", w.status.json()["localWalSeq"]);
+    ensure!(w.status.json()["localWalSeq"] == json!(d), "the purge made a new record: {}, the delete and its outcome end at {d}", w.status.json()["localWalSeq"]);
     let h = waiter(&w.status, 120);
     pause(500);
     ensure!(!h.is_finished(), "the wait after the purge returned while the manifest of the purge was held (manifest {before} of the delete, with write {d} too, has {dead} segments with deleted spans): {:?}", h.join());
@@ -3798,7 +3837,8 @@ fn main() {
             continue;
         }
         let t = Instant::now();
-        let res = test(&env);
+        // A panic is a failure of its test (its message is printed above), and the tests after it still run.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&env))).unwrap_or_else(|_| Err("the test panicked (its message is above)".into()));
         results.push(json!({"test": name, "result": if res.is_ok() { "ok" } else { "FAILED" }, "seconds": t.elapsed().as_secs(), "counts": res.as_ref().ok()}));
         match res {
             Ok(counts) => println!("test {name} ... ok {counts}"),
