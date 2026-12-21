@@ -11430,3 +11430,56 @@ A measurement next to F180, on a Mac: `main` (`957ba95a`), on battery, another j
 - Callers behind one NAT share one count; one caller with many IPv4 addresses or many /64s is bounded only by the count of the server.
 - The counts are kept by each process: servers behind one load balancer count apart. A restart starts the counts again.
 - Linux only; nothing was run on macOS. The S3 tests were not run.
+
+## F184. After ANU-149, 11 S3 tests failed: they counted a delete as one log record (ANU-150)
+
+**Status: TESTED, no time.** Date: 2026-12-21. Machine: a Mac with 10 CPUs and 24 GB, on battery, other work running. MinIO RELEASE.2025-10-15T17-29-55Z (the Homebrew bottle, not installed). Files: `results/anu149-s3-tests/`. No change of the product.
+
+**In plain words.** ANU-149 made each delete write one more record in the write log. The S3 tests counted one record for each write, so 11 of them failed. The product was right; the tests counted wrong. Nobody saw it for a day, because these tests are skipped when no MinIO runs.
+
+**What failed.** Since D699 a delete appends the record of its outcome, so it takes two log numbers. The S3 tests (`crates/server/tests/s3.rs`) took "write k is log record k". 11 of the 82 failed on `11797c61`: the same 11 on Linux CI (pull request 6, GitHub run 50662854925) and on this Mac (`before-11797c61.txt`).
+
+- A 12th test, `sync_finds_lost_and_cut_files`, panicked on a missing key (`sync.rs:498`). The panic ended the run, and the 25 tests after it did not run.
+- No run before saw it: without `MINIO_BIN` each S3 test prints SKIPPED, and SKIPPED is not a pass. The end run of ANU-149 (F181) had the S3 tests as SKIPPED.
+
+**The cause: the tests counted wrong; the product did not.** With the count fixed, all 12 pass with every `==` check as it was. Every manifest, status and backup number is the record count of the test's writes, and every store equals the test's reference.
+
+| test | the line that counted one record for a delete | on `11797c61` (Mac) |
+|---|---|---|
+| `a_backup_of_the_folder_of_a_writer` | `s3.rs:1529` (30) | walSeq 31, not 30 |
+| `writer_and_reader_agree` | `s3.rs:797` | manifest at 401 after 400 writes |
+| `killed_writer_restarts_from_bucket` | `s3.rs:893`, `897` | 279 spans, the reference 331 |
+| `second_writer_is_refused_then_takes_over` | `s3.rs:964` | record 108, not 100 |
+| `a_folder_and_its_bucket` | `s3.rs:1277` | record 96 after 90 writes |
+| `crash_loop` | `s3.rs:1378` to `1388` | 247 spans, the reference 270 |
+| `a_lost_answer_of_the_same_manifest_is_found` | `s3.rs:2215` | the fault rule never fired (60 s) |
+| `a_lost_answer_is_not_an_upload` | `s3.rs:2255` | the fault rule never fired (60 s) |
+| `a_writer_cut_off_from_the_bucket` | `s3.rs:2666` | localWalSeq 23, not 20 |
+| `a_wait_after_a_purge_waits_for_the_purge` | `s3.rs:2966` | localWalSeq 12, the test said 11 |
+| `sync_takes_only_what_is_missing` | `sync.rs:91` | the state of another write |
+| `sync_finds_lost_and_cut_files` | `sync.rs:91`, then `498` | a panic: no state for that record |
+
+**What changed (tests only).**
+
+- One rule, `DELETE_RECORDS` (2), in `Op::records` and `records(ops)`: every wait and every compare of `walSeq` uses it.
+- `writes_at` maps a log record back to the writes it holds. It fails when the record is inside a write.
+- `state_at` makes a missing state a failure with a message.
+- A test that panics is now its own failure, and the tests after it run.
+
+**After the fix (`4ad53688`).**
+
+| run | result | file |
+|---|---|---|
+| the S3 tests | 74 passed, 0 failed, 8 NOT RUN (the upgrade tests) | `after-4ad53688.txt` |
+| the 8 upgrade tests, build with `test-next-format` | 8 passed | `after-4ad53688-upgrade.txt` |
+| `cargo test --release -p magpie-server` | 500 passed, 0 failed, 85 ignored | `server-tests-f297e297.txt` |
+| `cargo check --workspace --all-targets` | exit 0 | `check-workspace-f297e297.txt` |
+
+**A planted bug.** The writer appends no outcome record (a switch in `Writer::outcome`, in a scratch copy, not committed). All 12 tests failed (`planted-no-outcome-4ad53688.txt`): 10 waited 60 s for a record that never came, `crash_loop` had 186 spans for a reference of 170, and `sync_takes_only_what_is_missing` showed another state.
+
+**Limits.**
+
+- One machine, one run of each. The control of the planted bug is the run `after-4ad53688.txt` (the same code, switch off).
+- The upgrade tests use the normal build of this commit as the older build (`MAGPIE_OLD_BIN`), and it also writes two records per delete. A release older than ANU-149 writes one record per delete; the S3 tests do not run such a build.
+- The words "write N" in the server's answers name a log record. After a delete, N is higher than the number of writes. The user pages say that `walSeq` is the last write, which stays true.
+- GitHub CI runs the S3 tests only after pull request 6 is merged.

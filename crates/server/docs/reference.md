@@ -794,7 +794,7 @@ Limits: one span page of the tree is 2,000 spans; a session page draws its first
 
 ## MCP
 
-`POST /mcp` on the HTTP port (also with TLS): an MCP server (the Model Context Protocol), so that an AI agent (Claude Code, Cursor, Codex) can search and read the traces of the store. Eight read-only tools over the query API and three prompts: the same engine, the same API keys and tenants. Nothing it does writes. `--no-mcp` turns it off. Code: `src/mcp.rs`, `src/mcp_prompts.rs`, `src/mcp_configure.rs`; tests: `tests/mcp.rs`, `tests/mcp_ask.rs`.
+`POST /mcp` on the HTTP port (also with TLS): an MCP server (the Model Context Protocol), so that an AI agent (Claude Code, Cursor, Codex) can search and read the traces of the store. Nine read-only tools over the query API and three prompts: the same engine, the same API keys and tenants. Nothing it does writes. `--no-mcp` turns it off. Code: `src/mcp.rs`, `src/mcp_prompts.rs`, `src/mcp_configure.rs`; tests: `tests/mcp.rs`, `tests/mcp_ask.rs`.
 
 `magpie-server mcp configure` writes the MCP server into the user config of each agent it finds (`--client claude-code|codex|cursor` for one; `--key-env NAME` names the variable of a read key, which is never written; `--tenant`, `--url`, `--name`, `--print`): `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`, `mcpServers.magpie` with `"type": "http"` and `"Authorization": "Bearer ${NAME}"`), `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`, the table below) and `~/.cursor/mcp.json` (`${env:NAME}`). Only that entry changes; a file that cannot be read is not changed (the formats were read in each agent's docs on 2026-12-10; not run against a real Claude Code, Codex or Cursor).
 
