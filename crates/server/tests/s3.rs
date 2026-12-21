@@ -3829,6 +3829,7 @@ fn main() {
     // Looked at before each test: the run stops at the first test that starts above it.
     let limit: Option<u64> = std::env::var("S3_TEST_MAX_REQUESTS").ok().and_then(|v| v.parse().ok());
     let (mut failed, mut not_run, mut results) = (Vec::new(), Vec::new(), Vec::new());
+    let mut old_build_unknown = false;
     for (name, test, needs) in &tests {
         if *needs == Needs::OldBuild {
             if let Err(why) = upgrade::can_run(can_proxy) {
@@ -3837,12 +3838,20 @@ fn main() {
                 results.push(json!({"test": name, "result": format!("not run: {why}")}));
                 continue;
             }
-            // Once in a run: the log records of a delete in the older build. An answer that is not 1 or 2 stops the run.
+            // Once in a run: the log records of a delete in the older build. An answer that is not 1 or 2 fails the
+            // first test that needs it; the later ones are NOT RUN (never counted as passed).
+            if old_build_unknown {
+                println!("test {name} ... NOT RUN (the older build could not be asked how it counts a delete)");
+                not_run.push(*name);
+                results.push(json!({"test": name, "result": "not run: the older build could not be asked"}));
+                continue;
+            }
             if let Err(e) = upgrade::old_delete_records(&env) {
-                println!("test {name} ... FAILED\n---- {name} ----\n{e}\nThe run stops: the writes of the older build cannot be counted.\n");
+                println!("test {name} ... FAILED\n---- {name} ----\n{e}\nThe writes of the older build cannot be counted: the other tests that need it are NOT RUN.\n");
                 failed.push(*name);
                 results.push(json!({"test": name, "result": "FAILED: the older build could not be asked"}));
-                break;
+                old_build_unknown = true;
+                continue;
             }
         }
         if *needs == Needs::Proxy && !can_proxy {

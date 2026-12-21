@@ -11524,4 +11524,7 @@ A measurement next to F180, on a Mac: `main` (`957ba95a`), on battery, another j
 - One machine and MinIO, one run of each. 40 random kills (the default), not the long run of 300.
 - Only the macOS arm64 build of 0.2.1 ran; the Linux and x64 builds did not.
 - In the way back, the new build wrote nothing after the upgrade. A way back after deletes of the new build (outcome records that 0.2.1 cannot read) is not tested here.
+- The 0.2.1 writer of the count check stopped cleanly. An open by the new build of a 0.2.1 write log after a hard stop in the middle of a delete is not tested here with the real 0.2.1 server.
+- So the result is: no product fault seen in these eight cases. It is not a proof of every way from 0.2.1.
+- The review (Codex, by reading) found one wrong report, fixed before the merge: when the older build could not be asked, the run said that the other upgrade tests passed. They are NOT RUN now. This path did not run here (both older builds answered).
 - This closes the limit line of F184 that names ANU-153.
