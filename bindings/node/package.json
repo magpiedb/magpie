@@ -28,6 +28,6 @@
     "prepublishOnly": "node -e \"if (!require('./package.json').optionalDependencies) { console.error('magpiedb: publish the tarballs of scripts/pack.mjs (docs/RELEASE.md), not this folder: it has no binary'); process.exit(1) }\""
   },
   "devDependencies": {
-    "@napi-rs/cli": "3.11.1"
+    "@napi-rs/cli": "3.12.0"
   }
 }
