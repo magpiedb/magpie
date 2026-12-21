@@ -12,6 +12,8 @@ on:
         description: "Upload to PyPI: only from the release tag v<version> (docs/RELEASE.md)"
         type: boolean
         default: false
+permissions:
+  contents: read
 jobs:
   # publish=true only from the release tag refs/tags/v<version>, <version> the one of the package: checked here,
   # before any build, and again on the files right before the upload (.github/release-ref.sh).
