@@ -26,7 +26,8 @@
 //! `results/` are made this way).
 //!
 //! **The upgrade of a store in a bucket** (`s3/upgrade.rs`, ANU-118): an old server, its readers and the new server on
-//! one bucket. These tests need a build with the test format, and the server of the normal build next to it:
+//! one bucket. These tests need a build with the test format, and a server of format 14 next to it: the normal build,
+//! or the server of the release 0.2.1 (`gh release download v0.2.1`, check its SHA-256):
 //!
 //! ```sh
 //! cargo build --release -p magpie-server
@@ -35,9 +36,9 @@
 //! ```
 //!
 //! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
-//! `MAGPIE_OLD_BIN` must be a build that writes the outcome record of a delete (D699): these tests count two log
-//! records for a delete of either writer. The server of a release before that (0.2.1) writes one, and the waits of
-//! these tests then never end (ANU-153).
+//! `MAGPIE_OLD_BIN` may be the server of a release (0.2.1, from its GitHub release) or of the normal build: a delete
+//! takes one log record in 0.2.1 and two since D699. The run asks the older server once which it is (ANU-153), and
+//! counts the writes of each server by the rule of its own build.
 //!
 //! MinIO on localhost says nothing about real S3: these tests check the rules of the code, not a real bucket.
 
@@ -316,6 +317,8 @@ struct Srv {
     /// The `wire` of the last status that a test read.
     wire: Mutex<Value>,
     counted: bool,
+    /// The log records of a delete in the build of this server: `DELETE_RECORDS`, or the older build's (`upgrade::old_server`).
+    delete_records: u64,
 }
 
 impl Drop for Srv {
@@ -358,7 +361,7 @@ impl Srv {
             .stderr(out)
             .spawn()
             .map_err(|e| e.to_string())?;
-        Ok(Srv { child, port: 0, log, wire: Mutex::new(Value::Null), counted: false })
+        Ok(Srv { child, port: 0, log, wire: Mutex::new(Value::Null), counted: false, delete_records: DELETE_RECORDS })
     }
 
     /// Waits until the server serves its store. Err: it ended; its output.
@@ -455,6 +458,15 @@ impl Srv {
     fn uploaded(&self, seq: u64) -> Res<()> {
         wait_for(&format!("the upload of write {seq}"), 60, || Ok(self.storage()?["walSeq"].as_u64() >= Some(seq)))
     }
+
+    /// Sends `op`. Returns it as the log of this server holds it: a delete takes the records of this server's build.
+    fn write(&self, mut op: Op) -> Res<Op> {
+        if let Op::Delete { records, .. } = &mut op {
+            *records = self.delete_records;
+        }
+        send(self.port, &op)?;
+        Ok(op)
+    }
 }
 
 /// One HTTP/1.1 request on a new connection. The body of the answer as JSON (`null` if it is not JSON).
@@ -488,23 +500,26 @@ fn http(port: u16, method: &str, path: &str, body: Option<&Value>) -> Res<(u16, 
 
 // ---------- the reference: what the store must hold ----------
 
-/// One accepted write: one request. A delete takes two records of the store's write log, every other write one
-/// (`Op::records`): a test counts the records of its writes with `records`, never with the number of writes. (The
-/// tests check this where no process is killed: `writer_and_reader_agree`.)
+/// One accepted write: one request. A delete takes two records of the store's write log in this build, every other
+/// write one (`Op::records`): a test counts the records of its writes with `records`, never with the number of
+/// writes. (The tests check this where no process is killed: `writer_and_reader_agree`.)
 #[derive(Clone, Debug)]
 enum Op {
     /// New spans of a trace, or new versions of its spans (the server upserts).
     Put { trace: u64, spans: Vec<(u64, String)> },
-    Delete { trace: u64 },
+    /// `records`: what it takes in the log of the server that took it. `DELETE_RECORDS` when it is made; a server of
+    /// the older build sets its own (`Srv::write`, `upgrade::old_delete_records`).
+    Delete { trace: u64, records: u64 },
     Score { trace: u64, name: String, value: f64 },
 }
 
-/// The records of the write log that one delete of traces takes: its own, and the one of its outcome (D699, ANU-149).
+/// The records of the write log that one delete of traces takes in this build: its own, and the one of its outcome
+/// (D699, ANU-149). The older build of the upgrade tests has its own rule: `upgrade::old_delete_records`.
 const DELETE_RECORDS: u64 = 2;
 
 impl Op {
     fn records(&self) -> u64 {
-        if let Op::Delete { .. } = self { DELETE_RECORDS } else { 1 }
+        if let Op::Delete { records, .. } = self { *records } else { 1 }
     }
 }
 
@@ -543,7 +558,7 @@ fn state(ops: &[Op]) -> State {
     for op in ops {
         match op {
             Op::Put { trace, spans } => st.entry(*trace).or_default().spans.extend(spans.iter().cloned()),
-            Op::Delete { trace } => drop(st.remove(trace)),
+            Op::Delete { trace, .. } => drop(st.remove(trace)),
             Op::Score { trace, name, value } => drop(st.entry(*trace).or_default().scores.insert(name.clone(), *value)),
         }
     }
@@ -575,7 +590,7 @@ fn send(port: u16, op: &Op) -> Res<()> {
                 .collect();
             ("/v1/traces", json!({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}))
         }
-        Op::Delete { trace } => ("/v1/traces/delete", json!({"traceIds": [trace_id(*trace)]})),
+        Op::Delete { trace, .. } => ("/v1/traces/delete", json!({"traceIds": [trace_id(*trace)]})),
         Op::Score { trace, name, value } => ("/v1/scores", json!({"scores": [{"traceId": trace_id(*trace), "name": name, "value": value, "at": 1}]})),
     };
     let (code, v) = http(port, "POST", path, Some(&body))?;
@@ -662,7 +677,7 @@ impl Writes {
             }
             Some(t) if roll < 33 => {
                 self.live.remove(&t);
-                Op::Delete { trace: t }
+                Op::Delete { trace: t, records: DELETE_RECORDS }
             }
             Some(t) if roll < 43 => {
                 self.version += 1;
@@ -833,7 +848,7 @@ fn writer_and_reader_agree(env: &Env) -> Res<Value> {
     let checked = check(&w, &st, usize::MAX, "writer")?;
     check(&r, &st, usize::MAX, "read-only server")?;
     let live = *st.iter().find(|(_, t)| t.spans.len() > 2 && !t.scores.is_empty()).ok_or("no trace with a score")?.0;
-    let gone = ops.iter().find_map(|o| if let Op::Delete { trace } = o { Some(*trace) } else { None }).ok_or("no delete was made")?;
+    let gone = ops.iter().find_map(|o| if let Op::Delete { trace, .. } = o { Some(*trace) } else { None }).ok_or("no delete was made")?;
     // A word of the first span of that trace: its needle.
     let word = st[&live].spans[&0].split(' ').next().unwrap_or("").to_string();
     let (a, b) = (answers(&w, live, gone, &word)?, answers(&r, live, gone, &word)?);
@@ -1060,7 +1075,7 @@ fn gc_and_a_slow_reader(env: &Env) -> Res<Value> {
     ensure!(r.storage()?["cache"]["evicted"].as_u64() > Some(0) || r.storage()?["cache"]["bytes"].as_u64() < Some(4 << 20), "the reader's cache is not small");
     // The writer moves on: every old trace is deleted, new ones come, and the bytes of the deleted ones go.
     for t in old.keys() {
-        let op = Op::Delete { trace: *t };
+        let op = Op::Delete { trace: *t, records: DELETE_RECORDS };
         send(w.port, &op)?;
         ops.push(op);
     }
@@ -3677,7 +3692,7 @@ enum Needs {
     Bucket,
     /// A plain `http://` endpoint: the fault proxy stands in front of it.
     Proxy,
-    /// `Proxy`, a build with the test format, and the server of the normal build (`MAGPIE_OLD_BIN`).
+    /// `Proxy`, a build with the test format, and a server of format 14 (`MAGPIE_OLD_BIN`).
     OldBuild,
 }
 
@@ -3821,6 +3836,13 @@ fn main() {
                 not_run.push(*name);
                 results.push(json!({"test": name, "result": format!("not run: {why}")}));
                 continue;
+            }
+            // Once in a run: the log records of a delete in the older build. An answer that is not 1 or 2 stops the run.
+            if let Err(e) = upgrade::old_delete_records(&env) {
+                println!("test {name} ... FAILED\n---- {name} ----\n{e}\nThe run stops: the writes of the older build cannot be counted.\n");
+                failed.push(*name);
+                results.push(json!({"test": name, "result": "FAILED: the older build could not be asked"}));
+                break;
             }
         }
         if *needs == Needs::Proxy && !can_proxy {

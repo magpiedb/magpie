@@ -93,8 +93,9 @@ impl Grower {
         for t in &ids {
             self.deleted.extend(self.live.remove(t).map(|(_, word)| word));
         }
+        let records = if ids.is_empty() { 0 } else { DELETE_RECORDS }; // an empty list is no record (`Store::delete_traces`)
         self.w.store.delete_traces(&DeleteTraces::TraceIds(ids)).map_err(s)?;
-        self.wrote(DELETE_RECORDS);
+        self.wrote(records);
         Ok(())
     }
 

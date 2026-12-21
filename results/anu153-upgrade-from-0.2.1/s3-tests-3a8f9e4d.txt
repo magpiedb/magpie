@@ -1,0 +1,121 @@
+# commit 3a8f9e4d (clean: 0 changed files under crates/); the normal build; MinIO RELEASE.2025-10-15T17-29-55Z; 2026-12-21T06:30:17Z
+    Finished `release` profile [optimized] target(s) in 0.11s
+     Running tests/s3.rs (target/release/deps/s3-7a2d2a9715fdf8e7)
+
+running 82 tests (magpie-server --s3 against a local MinIO)
+test prepare_changes_nothing_for_a_store_it_refuses ... ok {"refused":5}
+test restore_refuses_before_the_first_byte ... ok {}
+test a_reader_keeps_its_manifest_and_says_why ... ok {"spans":3}
+test a_read_only_server_stays_405_with_the_write_door_closed ... ok {"writes":4}
+test a_restore_keeps_its_mark_until_the_store_is_whole ... ok {"steps":12}
+test a_refused_check_before_the_claim_keeps_the_download ... ok {"fetchedAfterTheRefusal":41,"filesInManifest":77,"gets":43}
+test the_check_before_the_claim_sees_the_whole_download ... ok {"asked":[4,5]}
+test a_check_before_the_claim_that_says_ok_changes_nothing ... ok {"asked":[0,1,1]}
+test a_writer_that_comes_back_during_a_download_keeps_the_store ... ok {"epoch":2,"renewal":4}
+test two_takeovers_at_once_with_no_check_before_the_claim ... ok {"epochs":[2,3],"newest":4}
+test two_takeovers_at_once_with_the_check_before_the_claim ... ok {"epoch":2,"newest":3}
+test two_servers_take_over_at_once_with_the_check_before_the_claim ... ok {"epoch":2,"newest":4}
+test a_download_needs_the_folder ... ok {"spans_in_the_download":52}
+test a_backup_of_the_folder_of_a_writer ... ok {"files":29,"spans":61}
+test writer_and_reader_agree ... ok {"cursorPagesChecked":2,"deleteFiles":152,"gcRuns":20,"manifests":41,"manifestsAudited":40,"objectsNamed":704,"readerStatesSeen":15,"store":{"spans":721,"traces":177,"tracesReadWhole":177},"uploads":41,"writes":425}
+test killed_writer_restarts_from_bucket ... ok {"accepted":190,"inNewestManifest":163,"logRecordOfTheNewestManifest":184,"lost":27,"reportedUploadedBeforeKill":184,"store":{"spans":288,"traces":73,"tracesReadWhole":73}}
+test second_writer_is_refused_then_takes_over ... ok {"epochs":[1,2],"leaseRenewalsWhileIdle":3,"writes":100}
+test a_folder_and_its_bucket ... ok {"store":{"spans":196,"traces":49,"tracesReadWhole":49},"writes":120}
+test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":12,"gcDeletedFiles":900,"gcDeletedManifests":106,"heldManifest":2,"manifestsLeft":4,"queries":72,"readerNotFound":1,"readerRetries":1}
+test cache_stays_under_its_limit ... ok {"blockBytes":16384,"evictedBlocks":530,"fetchedBytes":9568916,"limitBytes":1048576,"looksAtTheFolder":6270,"mostBytesInCacheDir":1048627,"searchesCompared":120,"store":{"spans":2072,"traces":600,"tracesReadWhole":600}}
+test cold_queries_count_requests ... ok {"fetchedBytesAtTheEnd":8318596,"open":{"bytes":716420,"requests":14},"queries":10,"requestsOfAllFirstRuns":7,"storeBytes":10732778}
+test the_list_of_one_user_costs_a_reader_no_more_than_before ... ok [{"again":[0,0],"before":[42,2293760,0,0],"block":16384,"first":[42,2293760],"idsOnly":false,"open":[80,381779]},{"again":[0,0],"before":[42,2293760,0,0],"block":16384,"first":[30,1572864],"idsOnly":true,"open":[80,381779]},{"again":[0,0],"before":[27,3407872,0,0],"block":65536,"first":[27,3407872],"idsOnly":false,"open":[79,1807187]},{"again":[0,0],"before":[27,3407872,0,0],"block":65536,"first":[21,2752512],"idsOnly":true,"open":[79,1807187]},{"again":[0,0],"before":[16,4194304,0,0],"block":262144,"first":[16,4194304],"idsOnly":false,"open":[79,6525779]},{"again":[0,0],"before":[16,4194304,0,0],"block":262144,"first":[12,3145728],"idsOnly":true,"open":[79,6525779]}]
+test crash_loop ... ok {"acceptedWritesLostWithTheDisk":258,"kills":20,"roundsWhereTheStoreGrew":20,"writesInTheStoreAtTheEnd":1721}
+test a_prefix_with_special_characters ... ok {"manifestsOfTheFirst":13,"prefixes":["s02/team%prod","s02/with space","s02/café-世界","s02/a#b?c&d=e+f","s02/q[1]{2}~^`|\"<>*\\x","s02/100%25","s02/..x/.y"]}
+test a_reader_that_refreshes_too_slowly_does_not_start ... ok {"refused":1,"saidTooSlow":1}
+test a_big_file_goes_up_in_parts ... ok {"filesAbove10MiB":2,"largestFileBytes":36385403,"spans":512,"storeBytes":78552267,"textMb":32,"writerRequests":{"delete":0,"deleteBatches":1,"failed":1,"get":2,"head":0,"list":3,"multipartCalls":4,"multipartParts":6,"other":0,"put":32}}
+test a_lost_answer_of_the_same_manifest_is_found ... ok {"lostAnswers":2,"writes":22}
+test a_lost_answer_is_not_an_upload ... ok {"manifestOfTheLostAnswer":5,"store":{"spans":66,"traces":19,"tracesReadWhole":19},"writes":32}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test a_lost_renewal_is_not_an_upload ... ok {"manifestOfTheLostRenewal":3}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... ok [{"finish":false,"gate":true,"inTheBucket":2,"reported":2},{"finish":true,"gate":false,"inTheBucket":3,"reported":3}]
+test a_lost_answer_of_the_start_check ... ok [{"case":"first-lost","testObjectsLeft":0},{"case":"first-500","testObjectsLeft":0},{"case":"second-lost","testObjectsLeft":0},{"case":"delete-refused","testObjectsLeft":1},{"case":"claim-0","epoch":2},{"case":"claim-1","epoch":3}]
+test a_slow_bucket_does_not_pile_up_open_files ... ok {"commitsWhileSlow":40,"filesOfTheStore":91,"moreOpenFiles":119}
+test a_writer_cut_off_from_the_bucket ... ok {"acceptedWhileCutOff":10,"logRecordInTheBucket":23,"notUploadedForMs":4119}
+test an_error_of_the_service_shows_no_url_and_no_key_id ... ok {"shown":["S3 request failed (PUT seg): no permission, HTTP 403 SignatureDoesNotMatch","S3 request failed (PUT manifest): an error answer, HTTP 400 ExpiredToken","cleanup: S3 request failed (LIST manifest): no permission, HTTP 403 InvalidAccessKeyId"]}
+test every_request_is_counted ... ok {"delete":0,"deleteBatches":6,"failed":3,"get":5,"head":0,"list":19,"multipartCalls":0,"multipartParts":0,"other":0,"put":80}
+test a_wait_returns_when_the_bucket_has_the_commit ... ok {"answer":3,"readerShows":3,"timedOutWhileHeld":1}
+test a_wait_after_a_purge_waits_for_the_purge ... ok {"deleteManifest":7,"purgeManifest":9,"segmentsWithDeletedSpans":1}
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/wait-fenced with manifest 3. This server (epoch 1) accepts no more writes. Its writes after manifest 2 are on its local disk only, not in the store.
+test a_fenced_writer_says_why_it_cannot_wait ... ok {"fenced":1}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... ok {"answer":4,"manifestOfTheLostAnswer":3}
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok {"answeredBy":4,"skipped":3}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test many_waits_and_waits_during_a_stop ... ok {"manifestsThatAnswered":2,"stopped":1,"waits":32}
+test a_start_waits_seconds_for_a_lost_answer ... ok {"seconds":{"claim":2.372260667,"file":2.164729708,"list":2.179441334,"manifest":2.214835834,"testObject":2.3158995}}
+test an_upload_waits_seconds_for_a_lost_answer ... ok {"seconds":{"delete":2.199250417,"file":2.124016875,"manifest":2.137834208}}
+test a_reader_waits_seconds_for_a_lost_answer ... ok {"seconds":{"block":2.1070695,"list":2.111396542,"manifest":2.11087325}}
+test a_claim_whose_answer_comes_late_is_one_claim ... ok {"seconds":2.190739959}
+test a_conflict_with_its_own_first_try_is_one_claim ... ok {"seconds":{"start":2.465091917,"upload":2.32676075}}
+test two_starts_at_once_with_lost_answers_have_one_writer ... ok [{"case":"lose","refused":"s3://magpie-test/patience-two-lose: the check before the claim refused manifest 3 (writer epoch 2): another writer took the store during this start: manifest 3 has writer epoch 2, and this start saw epoch 1 first. Only one writer can have the store. If it must be this one, stop the other one, then start this one again. Nothing was claimed; /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/patience-two-lose-1 keeps the download, unfinished: the next start fetches only what is new."},{"case":"delay","refused":"s3://magpie-test/patience-two-delay: the check before the claim refused manifest 3 (writer epoch 2): another writer took the store during this start: manifest 3 has writer epoch 2, and this start saw epoch 1 first. Only one writer can have the store. If it must be this one, stop the other one, then start this one again. Nothing was claimed; /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/patience-two-delay-2 keeps the download, unfinished: the next start fetches only what is new."}]
+test a_slow_service_still_works ... ok {"seconds":{"first":{"startOnAnEmptyPrefix":31.32695025},"reader":{"open":13.221469041,"refresh":9.018163416},"writer":{"startFromTheBucket":31.328489041,"stop":0.0003645,"upload":12.022629209}}}
+test a_thin_line_is_not_cut ... ok {"bigFileBytes":30383847,"blocks":12,"openSeconds":4.07401275,"parts":5}
+test a_bucket_that_says_slow_down_gets_no_storm ... ok {"secondsUntilTheError":{"claim":11.829874208,"list":2.26955}}
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/back-late with manifest 5. This server (epoch 1) accepts no more writes. Its writes after manifest 2 are on its local disk only, not in the store.
+test a_writer_that_comes_back_after_the_cleanup_is_fenced ... ok {"itsNextNumber":3,"manifests":[3,5],"newest":5}
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/claim-late with manifest 5. This server (epoch 1) accepts no more writes. Its writes after manifest 4 are on its local disk only, not in the store.
+test a_start_slower_than_the_cleanup_looks_again ... ok {"claimed":5,"rounds":2,"saw":2}
+test sync_takes_only_what_is_missing ... ok {"back":6,"fetched":51,"files":78,"getsOfAWholeDownload":78}
+test sync_never_drops_local_writes ... ok {"cases":8}
+test sync_refuses_another_format ... ok {"refused":4}
+test sync_takes_a_delete_file_by_its_object ... ok {"fetched":8,"kept":12,"sameNames":1}
+test sync_finds_lost_and_cut_files ... ok {"files":39,"lostCutOrNoEnd":"every one found","oneWrongBitInTheMiddle":{"files":6,"foundWithCheckBytes":6,"foundWithoutCheckBytes":0}}
+test sync_needs_room ... ok {"diskFilledDuringTheDownload":true,"refusedBeforeTheFirstByte":2}
+test sync_starts_again_after_a_cleanup ... ok {"askedFor":3,"got":6}
+test sync_keeps_the_generation_of_a_folder ... ok {"stops":3}
+test sync_a_start_of_a_writer_catches_up ... ok {"filesOfTheNewest":78,"getsOfTheFirstStart":55,"getsOfTheSecond":18,"missing":53}
+test sync_killed_at_each_step ... ok {"stops":{"a store":{"steps":63,"stops":13},"a store with another delete file":{"steps":12,"stops":12},"an empty folder":{"steps":90,"stops":15}}}
+test sync_killed_at_any_moment ... ok {"kills":100,"lastStepBeforeTheKill":{"a file":37,"before the first step":27,"delete old files":1,"download files":4,"drop log":5,"flush folder":1,"flush traces/":7,"write meta.json":5,"write note":7,"write record":2,"write traces/meta.json":4},"runsThatEnded":73,"withTheMark":42}
+test sync_an_open_reader_sees_one_manifest ... ok {"looks":{"new":554,"open":11364},"purgedTexts":39,"syncs":50,"syncsWithADeleteFile":38,"syncsWithAMerge":9}
+test copy_a_server_answers_from_its_copy ... ok {"afterAKill":17,"files":53,"writes":380}
+test copy_a_disk_that_is_too_small ... ok {"lastError":"no room for the download into /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-room-copy: it needs 300740 bytes, 943718400000000 bytes must stay free on the volume, and 265393897472 are free. Nothing of the old state was changed. Free 943453006403268 bytes, or give a folder on a larger volume"}
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-behind-d is whole (manifest 2, 143928 bytes): questions run on the local disk now
+magpie-server: the local copy could not follow the bucket (questions go on with the state that the copy has; tried again, at the latest every 1m): /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-behind-d: io: /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-behind-d: another writer has this store open (one store = one writer process)
+magpie-server: the local copy does not answer now, questions go to the bucket: its state is older than 500ms
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-behind-d is whole (manifest 4, 194278 bytes): questions run on the local disk now
+test copy_that_cannot_follow_gives_the_questions_back ... ok {"tries":1}
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-damage-d is whole (manifest 2, 215485 bytes): questions run on the local disk now
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-damage-d is whole (manifest 2, 215485 bytes): questions run on the local disk now
+magpie-server: the local copy does not answer now, questions go to the bucket: a question met an error in the files of the copy; every file is read and checked now: index: An IO error occurred: 'the offset to copy is not contained in the decompressed buffer'
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-damage-d is whole (manifest 2, 215485 bytes): questions run on the local disk now
+test copy_that_is_damaged_is_repaired ... ok {"wrongFiles":1}
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-other-d is whole (manifest 5, 208403 bytes): questions run on the local disk now
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-other-d is whole (manifest 2, 83673 bytes): questions run on the local disk now
+test copy_goes_to_the_store_that_is_there ... ok {"firstStoreWasAtManifest":5,"secondAt":2}
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-back-d is whole (manifest 2, 169256 bytes): questions run on the local disk now
+magpie-server: the local copy does not answer now, questions go to the bucket: its state is older than 100ms
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-back-d is whole (manifest 80, 549877 bytes): questions run on the local disk now
+test copy_answers_never_go_back ... ok {"answers":3638,"onTheBucket":1583,"onTheCopy":2055,"syncs":9}
+magpie-server: the copy in /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-95936-8acf1c7b7ffeb034/copy-busy-d is whole (manifest 2, 169264 bytes): questions run on the local disk now
+test copy_that_is_one_step_behind_keeps_the_questions ... ok {"equalToTheBucket":0,"looks":320,"oldestMs":2608,"onTheBucket":0,"syncs":23}
+test sync_a_name_never_leaves_the_folder ... ok {"names":7,"refused":22}
+test copy_first_questions_with_and_without_a_copy ... ok [{"fromTheBucket":{"bytes":3670016,"gets":13},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"one whole trace by its id"},{"fromTheBucket":{"bytes":42467328,"gets":18},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"count of the spans with a rare word"},{"fromTheBucket":{"bytes":7077888,"gets":3},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"the 50 newest spans with a common word"},{"fromTheBucket":{"bytes":48758784,"gets":42},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"count of an exact phrase"},{"fromTheBucket":{"bytes":0,"gets":0},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"the 50 newest traces of one user"},{"fromTheBucket":{"bytes":0,"gets":0},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"tokens per model, last day"},{"fromTheBucket":{"bytes":0,"gets":0},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"traces where a tool failed and a given model ran"},{"fromTheBucket":{"bytes":42467328,"gets":24},"onTheCopy":{"bytes":0,"gets":0},"open":{"bytes":5791280,"gets":78},"question":"count of the tool calls with a common word, last day"}]
+test a_long_upload_keeps_the_lease ... ok {"manifestsDuringTheUpload":4,"writes":6}
+test upgrade_of_a_writer_and_its_readers ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_and_the_copy_of_a_reader ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_of_an_empty_folder ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_by_the_command_and_back ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_while_another_writer_takes_the_bucket ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_and_a_lost_answer ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_killed_after_each_step ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_killed_at_any_moment ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 42538 billed; {"delete":0,"deleteBatches":355,"failed":500,"get":20000,"head":0,"list":5099,"multipartCalls":8,"multipartParts":11,"other":0,"put":17420}
+
+test result: ok. 74 passed; 0 failed; 8 not run here (the lines NOT RUN say why): upgrade_of_a_writer_and_its_readers, upgrade_and_the_copy_of_a_reader, upgrade_of_an_empty_folder, upgrade_by_the_command_and_back, upgrade_while_another_writer_takes_the_bucket, upgrade_and_a_lost_answer, upgrade_killed_after_each_step, upgrade_killed_at_any_moment
+

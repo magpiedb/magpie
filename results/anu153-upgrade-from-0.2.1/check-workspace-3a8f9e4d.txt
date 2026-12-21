@@ -1,0 +1,144 @@
+# commit 3a8f9e4d; 2026-12-21T06:40:44Z
+$ cargo check --workspace --all-targets
+slot.sh: waiting for a free heavy-job slot (load 2, limit 16, 5 slots)
+warning: use of deprecated struct `libc::mach_timebase_info`: Use the `mach2` crate instead
+   --> bench/launch-proof/src/server.rs:168:24
+    |
+168 |     let mut tb = libc::mach_timebase_info { numer: 0, denom: 0 };
+    |                        ^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated field `libc::mach_timebase_info::numer`: Use the `mach2` crate instead
+   --> bench/launch-proof/src/server.rs:168:45
+    |
+168 |     let mut tb = libc::mach_timebase_info { numer: 0, denom: 0 };
+    |                                             ^^^^^^^^
+
+warning: use of deprecated field `libc::mach_timebase_info::denom`: Use the `mach2` crate instead
+   --> bench/launch-proof/src/server.rs:168:55
+    |
+168 |     let mut tb = libc::mach_timebase_info { numer: 0, denom: 0 };
+    |                                                       ^^^^^^^^
+
+warning: use of deprecated field `libc::mach_timebase_info::numer`: Use the `mach2` crate instead
+   --> bench/launch-proof/src/server.rs:174:18
+    |
+174 |     Some(ticks * tb.numer as f64 / tb.denom.max(1) as f64 / 1e9)
+    |                  ^^^^^^^^
+
+warning: use of deprecated field `libc::mach_timebase_info::denom`: Use the `mach2` crate instead
+   --> bench/launch-proof/src/server.rs:174:36
+    |
+174 |     Some(ticks * tb.numer as f64 / tb.denom.max(1) as f64 / 1e9)
+    |                                    ^^^^^^^^
+
+warning: method `opt` is never used
+  --> bench/launch-proof/src/common.rs:60:12
+   |
+37 | impl Args {
+   | --------- method in this implementation
+...
+60 |     pub fn opt(&self, k: &str) -> Option<String> {
+   |            ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `trace_no` and `span_no` are never read
+  --> bench/launch-proof/src/gen.rs:40:9
+   |
+39 | pub struct SpanV {
+   |            ----- fields in this struct
+40 |     pub trace_no: u64,
+   |         ^^^^^^^^
+41 |     pub span_no: u32,
+   |         ^^^^^^^
+
+warning: fields `args` and `log` are never read
+  --> bench/launch-proof/src/server.rs:22:9
+   |
+14 | pub struct Server {
+   |            ------ fields in this struct
+...
+22 |     pub args: Vec<String>,
+   |         ^^^^
+23 |     pub log: PathBuf,
+   |         ^^^
+
+warning: method `url` is never used
+   --> bench/launch-proof/src/server.rs:125:12
+    |
+ 46 | impl Server {
+    | ----------- method in this implementation
+...
+125 |     pub fn url(&self, path: &str) -> String {
+    |            ^^^
+
+warning: `magpie-proof` (bin "magpie-proof") generated 9 warnings
+warning: `magpie-proof` (bin "magpie-proof" test) generated 9 warnings (9 duplicates)
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/core/src/seen.rs:981:43
+    |
+981 | ...r_each(|i| drop(s.piece(i.wrapping_mul(0x9e37_79b9_7f4a_7c15), 1000, Me { who: 1, sort: 0, write: 0, at: 0 })));
+    |               ^^^^^---------------------------------------------------------------------------------------------^
+    |                    |
+    |                    argument has type `(bool, std::option::Option<u8>, seen::End)`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+    = note: `#[warn(dropping_copy_types)]` on by default
+
+warning: `magpiedb` (lib test) generated 1 warning
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/core/tests/quiet_pieces.rs:254:42
+    |
+254 |                 two.iter().for_each(|st| drop(st.upsert(more(&batch)).unwrap()));
+    |                                          ^^^^^--------------------------------^
+    |                                               |
+    |                                               argument has type `usize`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+    = note: `#[warn(dropping_copy_types)]` on by default
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/core/tests/quiet_pieces.rs:263:54
+    |
+263 |                     [&on, &off].iter().for_each(|st| drop(st.upsert(s.clone()).unwrap()));
+    |                                                      ^^^^^-----------------------------^
+    |                                                           |
+    |                                                           argument has type `usize`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/core/tests/quiet_pieces.rs:265:42
+    |
+265 |                 two.iter().for_each(|st| drop(st.upsert(more(&s)).unwrap()));
+    |                                          ^^^^^----------------------------^
+    |                                               |
+    |                                               argument has type `usize`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/core/tests/quiet_pieces.rs:268:50
+    |
+268 |                 [&on, &off].iter().for_each(|st| drop(st.delete_trace(&trace).unwrap()));
+    |                                                  ^^^^^--------------------------------^
+    |                                                       |
+    |                                                       argument has type `()`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/core/tests/quiet_pieces.rs:294:64
+    |
+294 |             [&on, &off, &two[0], &two[1]].iter().for_each(|st| drop(st.commit().unwrap()));
+    |                                                                ^^^^^--------------------^
+    |                                                                     |
+    |                                                                     argument has type `u64`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+
+warning: `magpiedb` (test "quiet_pieces") generated 5 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 57.68s
+exit 0
