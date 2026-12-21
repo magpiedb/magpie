@@ -8,6 +8,7 @@ mod input;
 pub mod openapi;
 pub mod pricing;
 pub mod query_cli;
+pub mod contract_cli;
 pub mod auth;
 pub mod backup;
 pub mod upgrade;

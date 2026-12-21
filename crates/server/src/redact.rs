@@ -29,6 +29,8 @@ pub(crate) fn json(e: &serde_json::Error) -> String {
         Category::Data if m == WHICH_TRACES => return m,
         // `json.rs` of the engine: a fixed text and a place.
         Category::Data if m.starts_with("recursion limit exceeded at line ") => return m,
+        // A contract read (`contracts.rs`): the path is field names and indexes, the reason is fixed.
+        Category::Data if magpiedb::contracts_refusal(&m) => return m,
         // A message of a `Deserialize` of the engine or of this server: only the known ones, without what follows.
         Category::Data => match KNOWN_CUSTOM.iter().find(|k| m.starts_with(**k)) {
             Some(k) => k,
@@ -44,6 +46,8 @@ pub(crate) fn json(e: &serde_json::Error) -> String {
 const KNOWN_CUSTOM: &[&str] = &[
     "attributes must be an object or an array of [path, value] pairs",
     "scores must be an array of score objects",
+    // `SameField` of a step (`steps.rs`): a fixed text, with no path of the request.
+    "a same field `attributes.<path>` needs a path of 1 to 256 bytes, with no empty part between dots and no backslash or control character",
 ];
 
 /// A delete that does not say which traces (D591, `DeleteTraces::read` of the engine): a fixed text, shown whole.
@@ -164,6 +168,7 @@ const CUT: &[(&str, &str)] = &[
     ("steps: two steps have one name (`as`)", "steps: two steps have one name (`as`)"),
     ("steps: more than ", STEP_TRACES),
     ("steps: a tree relation ", STEP_TREE),
+    ("steps: a same field `attributes.<path>`", "steps: a same field `attributes.<path>` needs a path of 1 to 256 bytes, with no empty part between dots and no backslash or control character"),
 ];
 
 /// How to narrow a step query that is over a bound (the words of the engine, `steps.rs` `NARROW`).
@@ -174,6 +179,13 @@ macro_rules! step_narrow {
 }
 const STEP_TRACES: &str = concat!("steps: more than 50000 traces meet the other conditions and the span conditions of the steps, and each must be checked. ", step_narrow!());
 const STEP_TREE: &str = concat!("steps: a tree relation (childOf, parentOf, descendantOf, ancestorOf) reads the parent of every span of the traces to check, and they have more than 200000 spans. ", step_narrow!());
+/// Fixed messages of `anyOf`. The bounds are `MAX_BRANCHES` and `MAX_BRANCH_STEPS`.
+const STEP_ANY: &[&str] = &[
+    "steps: give `steps` or `anyOf`, not both",
+    "steps: anyOf needs 1 to 8 branches",
+    "steps: a branch of anyOf needs at least one step",
+    "steps: anyOf has at most 64 steps in all its branches",
+];
 
 /// The rules of a span (`Span::rules`, `check_depth`): the rule, then ` (trace "..", span "..")`.
 const SPAN_RULES: &[&str] = &[
@@ -204,7 +216,7 @@ const SCORE_RULES: &[&str] = &[
 
 /// A message of `Error::InvalidQuery` or `Error::InvalidSpan` by its known shape; any other: a fixed reason.
 fn engine(m: &str) -> String {
-    if FIXED.contains(&m) || FIXED_START.iter().any(|s| m.starts_with(s)) {
+    if FIXED.contains(&m) || STEP_ANY.contains(&m) || FIXED_START.iter().any(|s| m.starts_with(s)) || magpiedb::contracts_refusal(m) {
         return m.to_string();
     }
     let shown = if let Some((_, reason)) = CUT.iter().find(|(start, _)| m.starts_with(start)) {
@@ -266,6 +278,8 @@ mod tests {
         assert_eq!(at_most, format!("steps: at most {} steps", magpiedb::MAX_STEPS));
         assert!(STEP_TRACES.starts_with(&format!("steps: more than {} traces ", lim.traces)) && STEP_TRACES.ends_with(step_narrow!()));
         assert!(STEP_TREE.contains(&format!(" more than {} spans. ", lim.tree_spans)) && STEP_TREE.ends_with(step_narrow!()));
+        assert_eq!(STEP_ANY[1], format!("steps: anyOf needs 1 to {} branches", magpiedb::MAX_BRANCHES));
+        assert_eq!(STEP_ANY[3], format!("steps: anyOf has at most {} steps in all its branches", magpiedb::MAX_BRANCH_STEPS));
         let q = |m: &str| error(&Error::InvalidQuery(m.into()));
         let out = q("steps: two steps have one name (`as`): \"secret\"");
         assert!(out.starts_with("invalid query: steps: two steps have one name (`as`) (detail") && !out.contains("secret"), "{out}");

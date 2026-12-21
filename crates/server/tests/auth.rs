@@ -185,8 +185,10 @@ async fn no_key_or_a_wrong_key_is_401_and_a_missing_right_is_403() {
     let app = &e.app;
     let id = hexid(0x11, 16);
     let score = json!({"scores": [{"traceId": id, "name": "x", "value": 1.0}]});
-    let reads: [Route; 14] = [
+    let reads: [Route; 16] = [
         ("POST", "/v1/sessions/find".to_string(), json!({})),
+        ("POST", "/v1/contracts/check".into(), json!({"version": 1, "scope": {}, "mode": "forbid", "predicate": {"steps": [{"span": {"kind": "tool_call"}}]}})),
+        ("POST", "/v1/contracts/verify".into(), json!({"contract": {"version": 1, "scope": {}, "mode": "forbid", "predicate": {"steps": [{"span": {}}]}}, "knownFailures": ["t1"], "knownSuccesses": []})),
         ("GET", "/v1/sessions/s1".into(), Value::Null),
         ("POST", "/v1/search".into(), json!({})),
         ("POST", "/v1/count".into(), json!({})),

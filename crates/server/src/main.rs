@@ -155,6 +155,8 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  copies a store while the server runs on it and takes writes: the last commit, into
                                  a new folder that opens as a store. Reads the folder (no API key); changes nothing
                                  in it. `magpie-server backup --help`: every flag
+   or: magpie-server contract (check|verify) --file <path> (--dir <store> | --url <origin>)
+                                 PASS, FAIL or UNKNOWN of a JSON contract on the traces. `magpie-server contract --help`
    or: magpie-server query [--url http://127.0.0.1:4318] [--from 24h] '<search>'
                                  prints the traces of a running server that match a search in the syntax of the
                                  web viewer (refund model:<m> is:error). `magpie-server query --help`: every flag
@@ -1233,6 +1235,27 @@ async fn main() -> ExitCode {
         }
         if !err.is_empty() {
             eprintln!("magpie-server: {}", err.trim_end());
+        }
+        return ExitCode::from(code);
+    }
+    if std::env::args().nth(1).as_deref() == Some("contract") {
+        let a = match magpie_server::contract_cli::args(std::env::args().skip(2)) {
+            Ok(a) => a,
+            Err(e) if e == magpie_server::contract_cli::USAGE => {
+                println!("{e}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("magpie-server: {e}\nRun `magpie-server contract --help` for every flag.");
+                return ExitCode::from(2);
+            }
+        };
+        let (code, out, err) = magpie_server::contract_cli::run(&a).await;
+        if !out.is_empty() {
+            print!("{out}");
+        }
+        if !err.is_empty() {
+            eprintln!("magpie-server: {err}");
         }
         return ExitCode::from(code);
     }

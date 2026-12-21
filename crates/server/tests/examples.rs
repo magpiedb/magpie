@@ -63,6 +63,8 @@ async fn query_examples() {
             "getSession" => call("GET", format!("/v1/sessions/{}", id()), None).await,
             "diffTraces" => call("POST", "/v1/traces/diff".into(), Some(arg.clone())).await,
             // What it cost (time, memory, threads) is another number on each machine: not in the example.
+            "checkContract" => call("POST", "/v1/contracts/check".into(), Some(arg.clone())).await,
+            "verifyContract" => call("POST", "/v1/contracts/verify".into(), Some(arg.clone())).await,
             "whyTraces" => {
                 let (status, mut r) = call("POST", "/v1/traces/why".into(), Some(arg.clone())).await;
                 assert!(status != StatusCode::OK || r.as_object_mut().unwrap().remove("work").is_some(), "{name}: {r}");

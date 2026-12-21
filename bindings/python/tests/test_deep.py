@@ -54,7 +54,7 @@ def trace_filters(n):
 
 OPS = ["write", "upsert", "write_scores", "delete_trace", "drop_before", "delete_traces", "search", "search_page", "count",
        "get_trace", "get_scores", "get_session_scores", "aggregate_scores", "trace_spans", "get_span", "find_traces",
-       "find_sessions", "get_session", "aggregate", "diff_traces", "why_traces"]
+       "find_sessions", "get_session", "aggregate", "diff_traces", "why_traces", "check_contract", "verify_contract"]
 
 
 def calls(n):

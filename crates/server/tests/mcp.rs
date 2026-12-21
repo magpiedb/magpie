@@ -156,7 +156,7 @@ async fn the_2025_handshake_and_every_tool_on_the_shared_examples() {
     let r = rpc(app, None, "tools/list", json!({})).await;
     let tools = r.body["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "diff_traces", "why_traces", "find_sessions", "aggregate", "query"]);
+    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "diff_traces", "why_traces", "check_contract", "verify_contract", "find_sessions", "aggregate", "query"]);
     for t in tools {
         assert_eq!((&t["inputSchema"]["type"], &t["annotations"]["readOnlyHint"]), (&json!("object"), &json!(true)), "{}", t["name"]);
         let d = t["description"].as_str().unwrap();
@@ -319,7 +319,7 @@ async fn the_2026_protocol_needs_its_metadata_and_headers() {
     assert_eq!((&res["capabilities"]["tools"], &res["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]), (&json!({"listChanged": false}), &json!("magpie-server")));
     assert_eq!(res["capabilities"]["prompts"], json!({"listChanged": false}));
     let r = send(app, "POST", &modern("tools/list", None), body("tools/list", json!({"_meta": meta()}))).await;
-    assert_eq!((&r.body["result"]["resultType"], r.body["result"]["tools"].as_array().unwrap().len()), (&json!("complete"), 9));
+    assert_eq!((&r.body["result"]["resultType"], r.body["result"]["tools"].as_array().unwrap().len()), (&json!("complete"), 11));
     // Both are CacheableResult (schema 2026-07-28): ttlMs and cacheScope are required. Private: the answer is for the
     // key that asked.
     for result in [res, &r.body["result"]] {

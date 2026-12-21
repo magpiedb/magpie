@@ -106,6 +106,7 @@
               "queries/filters",
               "queries/traces",
               "queries/steps",
+              "queries/contracts",
               "queries/diff",
               "queries/why",
               "queries/sums",

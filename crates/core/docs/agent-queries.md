@@ -28,6 +28,13 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - The rules are in two places: `src/steps.rs` and the brute-force `reference` of `tests/steps.rs` (`model_random_small_traces`). Change them together.
 - Bounds (`StepLimits::DEFAULT`): 50,000 candidate traces, 200,000 rows of the steps, 200,000 spans read for the parents, 20,000,000 units of work. Over one: an `InvalidQuery` that says how to narrow, never a part of the answer. Tests set small bounds with `internals::with_step_limits` (thread-local). The bounds are design limits: their time was not measured (F114).
 - The server shows an `InvalidQuery` message only when `crates/server/src/redact.rs` knows its shape: each `steps: ...` message has its start there (a name of a step and a count are cut; the bounds come from `StepLimits::DEFAULT`, unit test `step_messages_name_the_bounds_of_the_engine`). A new or changed `steps:` message changes `redact.rs` in the same change; `crates/server/tests/steps.rs` sends every wrong step and every bound. MCP: `find_traces` lists `steps` (`step_schema` in `mcp.rs`, checked against the fields of `Step`), and `stepSpans` is in `WHOLE` (span ids are never cut).
+- `completedBefore` and `completedAfter` compare an end with a start. An end equal to the next start holds. A span with no end is no match for a query, and `UNKNOWN` for a contract. `same` also takes `attributes.<path>`. `TraceQuery::anyOf` keeps the first branch that holds (`stepBranch`). The old list (`old_find_traces`) follows the same branches.
+
+## Trace contracts (ANU-152, D701)
+
+- The code is `src/contracts.rs`. A check reads one `Store::both` snapshot. Scope picks the traces. The predicate never narrows that scope. A missing attribute, end or cost is `UNKNOWN`.
+- JSON enters through `read_contract` and `read_verify`. A refusal is `contract` or `verify`, a path of field names, and a fixed reason. `redact.rs` shows that message whole (`contracts_refusal`).
+- Tests: `tests/contracts.rs`, `tests/contracts_oracle.rs`, the shared examples, `crates/server/tests/contracts.rs` and `contract_cli.rs`. The bounds are design limits: their time was not measured.
 - `parent_span_id` is stored only (schema 13): the walk reads it with a `DocumentDeserialize` that stops at that field (`ParentId`), as the export does.
 - Copies of one span id (D140) are one span: `count` counts span ids, and the parents of a span are those of all its copies.
 

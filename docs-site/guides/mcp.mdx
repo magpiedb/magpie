@@ -5,7 +5,7 @@ description: "Connect Claude Code, Cursor, Codex or VS Code to magpie-server ove
 icon: "plug"
 ---
 
-`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with nine read-only tools and three prompts. It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
+`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with eleven read-only tools and three prompts. It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
 
 ## Connect your agent
 
@@ -244,6 +244,8 @@ magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl
 | `get_span` | One span, with its full texts read in parts (`textChars`, `textOffset`). | `GET /v1/traces/:id/spans/:spanId` |
 | `diff_traces` |  Two runs lined up step by step: the first step where they differ and why, with both steps, and the rows that differ ([Run diff](/queries/diff)). | `POST /v1/traces/diff` |
 | `why_traces` |  Two groups of runs compared, for example the failed ones and the others: what the first group has and the second does not, with counts and two example runs each ([Why?](/queries/why)). | `POST /v1/traces/why` |
+| `check_contract` | Checks a JSON rule on the traces. The answer is `PASS`, `FAIL` or `UNKNOWN` ([Trace contracts](/queries/contracts)). | `POST /v1/contracts/check` |
+| `verify_contract` | Checks a contract against traces whose verdict is already known. | `POST /v1/contracts/verify` |
 | `find_sessions` | Sessions of a user or a time range. | `POST /v1/sessions/find` |
 | `aggregate` | Sums: tokens, cost, counts, percentiles, by a field. | `POST /v1/aggregate` |
 | `query` |  Any read query as JSON: `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`) and `query`, its body. | the route of the call |

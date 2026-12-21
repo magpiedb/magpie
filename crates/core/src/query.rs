@@ -459,6 +459,12 @@ pub struct TraceQuery {
     /// Up to 200 characters (`KEPT_PREVIEW_CHARS`) come from the trace's summary, and no stored span is read. With
     /// more, the stored span of each longer text is read.
     pub preview_chars: Option<usize>,
+    /// Branches of steps: the trace matches the steps of one branch at least (each as `steps`). The answer is the
+    /// first branch, in list order, that holds (`TraceRef::step_branch`), with the spans of its steps.
+    ///
+    /// 1 to 8 branches, each of 1 to 16 steps, at most 64 steps in all. Not with `steps`. A relation names a step of
+    /// its own branch. The bounds of `steps` are for all branches together.
+    pub any_of: Option<Vec<Vec<crate::steps::Step>>>,
 }
 
 /// Every field empty, and `limit` `DEFAULT_LIMIT`, as the JSON `{}`.
@@ -474,6 +480,7 @@ impl Default for TraceQuery {
             limit: DEFAULT_LIMIT,
             cursor: None,
             preview_chars: None,
+            any_of: None,
         }
     }
 }
@@ -523,6 +530,10 @@ pub struct TraceRef {
     /// JSON otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step_spans: Option<Vec<Vec<String>>>,
+    /// Only when the query has `any_of`: the branch that matched (from 0), whose steps `step_spans` follows. Left out
+    /// of the JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_branch: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1122,9 +1133,14 @@ impl Store {
     fn trace_page(&self, tq: &TraceQuery) -> Result<Option<TracePage>> {
         self.still_live()?;
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
-        let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps));
+        let branch_steps = tq.any_of.iter().flatten().flatten();
+        let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps)).chain(branch_steps.map(|s| &s.span));
         check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
+        if tq.any_of.is_some() && !tq.steps.is_empty() {
+            return Err(Error::InvalidQuery("steps: give `steps` or `anyOf`, not both".into()));
+        }
         let steps = (!tq.steps.is_empty()).then(|| crate::steps::Pattern::new(&tq.steps)).transpose()?;
+        let branches = tq.any_of.as_deref().map(crate::steps::branches).transpose()?;
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
         let (spans, s) = self.both();
@@ -1139,19 +1155,22 @@ impl Store {
         if let Some(p) = &steps {
             self.plan_steps(p, &mut all)?;
         }
+        if let Some(ps) = &branches {
+            self.plan_branches(ps, &mut all)?;
+        }
         let Some(mut q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(None) };
         // Steps: the traces that are left are checked one by one (steps.rs).
-        let found = match &steps {
-            Some(p) => {
-                let found = self.check_steps(&spans, &s, &*q, p)?;
-                if found.is_empty() {
-                    return Ok(None);
-                }
-                q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
-                Some(found)
-            }
-            None => None,
+        let found = match (&steps, &branches) {
+            (Some(p), _) => Some(self.check_steps(&spans, &s, &*q, p)?),
+            (None, Some(ps)) => Some(self.check_branches(&spans, &s, &*q, ps)?),
+            (None, None) => None,
         };
+        if let Some(found) = &found {
+            if found.is_empty() {
+                return Ok(None);
+            }
+            q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
+        }
         let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
         Ok(Some(TracePage { spans, s, count, hits, next_cursor, found }))
     }
@@ -2095,6 +2114,7 @@ impl TraceColumns {
             input_preview: None,
             output_preview: None,
             step_spans: None,
+            step_branch: None,
         })
     }
 }

@@ -148,6 +148,8 @@ fn api_bodies(n: usize) -> Vec<(&'static str, String, String)> {
     }
     for (kind, f) in trace_filters(n) {
         out.push(("/v1/traces/find", kind.to_string(), format!(r#"{{"filter":{f}}}"#)));
+        out.push(("/v1/contracts/check", kind.to_string(), format!(r#"{{"version":1,"scope":{f},"mode":"forbid","predicate":{{"steps":[{{"span":{{}}}}]}}}}"#)));
+        out.push(("/v1/contracts/verify", kind.to_string(), format!(r#"{{"contract":{{"version":1,"scope":{f},"mode":"forbid","predicate":{{"steps":[{{"span":{{}}}}]}}}},"knownFailures":["t"],"knownSuccesses":[]}}"#)));
         out.push(("/v1/traces/delete", kind.to_string(), format!(r#"{{"filter":{f}}}"#)));
         out.push(("/v1/scores/aggregate", kind.to_string(), format!(r#"{{"score":{{"name":"q"}},"traces":{f}}}"#)));
     }

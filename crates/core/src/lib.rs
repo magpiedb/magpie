@@ -31,6 +31,7 @@ compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests o
 
 mod backup;
 mod bulk;
+mod contracts;
 mod contains;
 mod cut;
 mod dir;
@@ -97,7 +98,16 @@ pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
     SpanRef, StrField, Text, TraceFilter, TraceIdList, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
-pub use steps::{SameField, Step, MAX_STEPS};
+/// A refusal of a contract or a verify query: `contract` or `verify`, a path of field names, and a fixed reason.
+pub fn contracts_refusal(m: &str) -> bool {
+    contracts::is_refusal(m)
+}
+pub use contracts::{
+    read_contract, read_verify, Anchor, CheckReport, Contract, ContractLimits, ContractMode, CostAbove, Evidence, EvidenceCode, LimitHit, Predicate,
+    Recall, Verdict, VerifyCase, VerifyQuery, VerifyReport, CONTRACT_VERSION, MAX_CONTRACT_BRANCHES, MAX_CONTRACT_STEPS, MAX_CONTRACTS, MAX_MIN_TRACES, MAX_SAMPLES,
+    MAX_VERIFY_IDS,
+};
+pub use steps::{SameField, Step, MAX_ATTRIBUTE_PATH, MAX_BRANCH_STEPS, MAX_BRANCHES, MAX_STEPS};
 pub use mask::{Mask, MaskCounts, MaskPolicy, MaskRule, MaskRuleCount};
 pub use prices::{Priced, Prices};
 pub use score::{Score, ScoreType};
@@ -132,6 +142,10 @@ pub mod internals {
     pub use crate::tokenizer::{field_analyzer, register as register_tokenizer, END_MARK, GAP, GAP_MARK};
     /// The bounds of a step search, and a run with other bounds on this thread (tests, steps.rs).
     pub use crate::steps::{with_limits as with_step_limits, StepLimits};
+    /// The bounds of a contract check, and a run with other bounds on this thread (tests, contracts.rs).
+    pub use crate::contracts::{with_limits as with_contract_limits, ContractLimits};
+    /// A contract or a verify query, read as the server and the packages read it: objects only, never a list of fields.
+    pub use crate::contracts::{read_contract, read_verify};
     /// A run of a trace diff with another bound of the text read per run on this thread (tests, diff.rs).
     pub use crate::diff::with_text_bytes as with_diff_text_bytes;
     /// The bounds of "why?", and a question with other bounds on this thread (tests, why.rs).

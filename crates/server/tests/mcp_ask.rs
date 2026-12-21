@@ -120,7 +120,7 @@ async fn the_query_tool_answers_every_shared_example() {
     let file = examples();
     let dir = temp("examples");
     let store = Arc::new(Store::open(dir.join("store"), opts()).unwrap());
-    let app = &Server::new(store.clone(), 1 << 20).with_mcp().http();
+    let app = Server::new(store.clone(), 1 << 20).with_mcp().http();
     store.write(serde_json::from_value::<Vec<Span>>(file["spans"].clone()).unwrap()).unwrap();
     store.write_scores(serde_json::from_value::<Vec<Score>>(file["scores"].clone()).unwrap()).unwrap();
     store.commit().unwrap();
@@ -150,7 +150,7 @@ async fn the_query_tool_answers_every_shared_example() {
             // Comparing two runs is its own tool, diff_traces, with a short answer: its first difference (without the two
             // steps it adds) and its counts are those of the example.
             "diffTraces" => {
-                let out = tool(app, "diff_traces", &arg).await;
+                let out = tool(&app, "diff_traces", &arg).await;
                 ran += 1;
                 if let Some(want) = ex["error"].as_str() {
                     let e = out.expect_err(name);
@@ -166,8 +166,22 @@ async fn the_query_tool_answers_every_shared_example() {
                 continue;
             }
             // Two groups of runs: their own tool too, with the whole answer but what it cost.
+            // A contract is its own tool. The answer is the whole report: a verdict is never cut.
+            "checkContract" | "verifyContract" => {
+                let tool_name = if call == "checkContract" { "check_contract" } else { "verify_contract" };
+                let out = tool(&app, tool_name, &arg).await;
+                ran += 1;
+                match ex["error"].as_str() {
+                    Some(want) => {
+                        let e = out.expect_err(name);
+                        assert!(e.contains(want) || served(want).iter().all(|p| e.contains(p.as_str())), "{name}: {e:?} does not hold {want:?}");
+                    }
+                    None => assert_eq!(out.unwrap_or_else(|e| panic!("{name}: {e}")), ex["answer"], "{name}"),
+                }
+                continue;
+            }
             "whyTraces" => {
-                let out = tool(app, "why_traces", &arg).await;
+                let out = tool(&app, "why_traces", &arg).await;
                 ran += 1;
                 match ex["error"].as_str() {
                     Some(want) => {
@@ -184,7 +198,7 @@ async fn the_query_tool_answers_every_shared_example() {
             _ => arg.clone(),
         };
         let call = if call == "searchPage" { "search" } else { call };
-        let out = tool(app, "query", &json!({"call": call, "query": query})).await;
+        let out = tool(&app, "query", &json!({"call": call, "query": query})).await;
         // The limits of MCP (`limit`, `previewChars`) are lower than those of the engine: such an example is refused
         // by them, with an error that names the limit.
         if let Err(e) = &out {
@@ -223,7 +237,8 @@ async fn the_query_tool_answers_every_shared_example() {
         assert_eq!(got, &ex["answer"], "{name}");
     }
     assert!(ran >= 200 && capped == 0, "{ran} examples ran, {capped} over a limit of MCP");
-    drop(store);
+    drop(app);
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -602,7 +617,7 @@ fn the_mcp_demo_finds_the_bad_runs_and_reads_only_those() {
     let (out, err) = (std::fs::read_to_string(out).unwrap(), std::fs::read_to_string(err).unwrap());
     assert!(status.success(), "{out}\n{err}");
     for line in [
-        "tools: find_traces, search_spans, get_trace, get_span, diff_traces, why_traces, find_sessions, aggregate, query",
+        "tools: find_traces, search_spans, get_trace, get_span, diff_traces, why_traces, check_contract, verify_contract, find_sessions, aggregate, query",
         "prompts: why_did_this_run_fail, find_silent_failures, cost_spikes",
         "runs in the store: 17",
         "swallowed tool errors (step 1): run-swallowed",

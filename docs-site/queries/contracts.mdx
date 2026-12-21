@@ -1,0 +1,74 @@
+---
+title: "Trace contracts"
+description: "Check a JSON rule on the traces of a store. The answer is PASS, FAIL or UNKNOWN, with the traces that failed."
+---
+
+A contract is a JSON rule. `POST /v1/contracts/check` reads the store as it is now and answers `PASS`, `FAIL` or `UNKNOWN`. Scope picks the traces. The predicate never narrows that scope.
+
+```sh
+curl localhost:4318/v1/contracts/check -d '{
+  "version": 1,
+  "scope": {},
+  "mode": "forbid",
+  "predicate": {"steps": [{"span": {"kind": "tool_call", "hasError": true}}]}
+}'
+```
+
+On the [sample data](/queries/overview#the-sample-data), `t1` has a failed tool call, so the verdict is `FAIL`. The answer names `t1` and the span `tl1`.
+
+## Forbid and require
+
+`forbid` fails a trace that matches the predicate. `require` fails a trace that does not. A missing value is `UNKNOWN`. An empty scope is `UNKNOWN`.
+
+`steps` and `anyOf` use [step search](/queries/steps). `costAbove` sums `costNanos` of the spans that meet `span`. The sum must be above `nanos`. A cost equal to the budget passes. A span with no cost is `UNKNOWN`.
+
+## Each refund needs its own check
+
+`forEach` asks the predicate once for each span that meets its span. One approved order does not approve another.
+
+```json
+{
+  "version": 1,
+  "scope": {},
+  "mode": "require",
+  "forEach": {"as": "refund", "span": {"kind": "tool_call", "name": "issue_refund"}},
+  "predicate": {
+    "steps": [{
+      "span": {"kind": "tool_call", "name": "check_eligibility", "attributes": {"passed": true}},
+      "completedBefore": "refund",
+      "same": ["attributes.order_id"]
+    }]
+  }
+}
+```
+
+`completedBefore` means the check has ended at or before the refund starts. `same` compares `attributes.order_id`.
+
+## Verify known traces
+
+`POST /v1/contracts/verify` checks the contract, then compares it with traces you already labeled. A verify can `PASS` while the check is `FAIL`: the contract caught the failures you named.
+
+```sh
+magpie-server contract check --file refund.json --dir ./traces
+magpie-server contract verify --file backtest.json --url http://127.0.0.1:4318 --json
+```
+
+`PASS` exits 0, `FAIL` exits 1, `UNKNOWN` or a bad file exits 2, and a store or server that cannot answer exits 3. The local open is read-only. It never creates a folder.
+
+| Limit | Value |
+|---|---|
+| `minTraces` | 1 to 50,000 |
+| Branches of `anyOf` | 1 to 8 |
+| Steps of all branches | 64 |
+| Labels of one verify | 1 to 1,000 |
+
+A check that hits a bound is `UNKNOWN`.
+
+<Columns cols={2}>
+  <Card title="Step search" icon="list" href="/queries/steps">
+    Order, completion, and `attributes.<path>` in `same`.
+  </Card>
+  <Card title="HTTP API" icon="code" href="/reference/http-api">
+    The routes and the right they need.
+  </Card>
+</Columns>

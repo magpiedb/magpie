@@ -77,7 +77,7 @@ const CACHE_MS: u64 = 3_600_000;
 const INSTRUCTIONS: &str = "Magpie stores the traces of AI agents. A trace is one run of an agent; its spans are the steps \
 (agent runs, model calls, tool calls), with input, output, error, tokens and cost. Search first, then read only what the search \
 found: start with find_traces (the newest runs, or the runs that match conditions), search_spans (words in prompts and answers) \
-or query (any query: counts, sums, sessions, scores), then read one run with get_trace and one step with get_span. diff_traces \
+or query (any query: counts, sums, sessions, scores), then read one run with get_trace and one step with get_span. check_contract and verify_contract test a JSON rule on the traces. diff_traces \
 compares a run that failed with one that worked and names the first step where they differ. why_traces compares two groups \
 of runs (the failed ones and the rest, this release and the last one) and lists what the first group has and the second does not. aggregate sums tokens, cost \
 and errors per model, user or time. The prompts why_did_this_run_fail, find_silent_failures and cost_spikes are ready-made plans. Times are Unix milliseconds. costNanos: 1 dollar = 1000000000. Every answer is at most about 40000 \
@@ -315,7 +315,7 @@ fn base64(s: &str) -> Option<Vec<u8>> {
 // ---- the tools ----
 
 /// The names of the tools, in the order of `tools/list`.
-pub(crate) const TOOLS: [&str; 9] = ["find_traces", "search_spans", "get_trace", "get_span", "diff_traces", "why_traces", "find_sessions", "aggregate", "query"];
+pub(crate) const TOOLS: [&str; 11] = ["find_traces", "search_spans", "get_trace", "get_span", "diff_traces", "why_traces", "check_contract", "verify_contract", "find_sessions", "aggregate", "query"];
 /// The calls of the tool `query`: the read queries of the engine, by the names of the shared examples
 /// (`testdata/query-examples.json`) and of the packages. Reading one trace or one span is `get_trace` and `get_span`.
 pub(crate) const CALLS_OF_QUERY: [&str; 9] = ["search", "count", "findTraces", "aggregate", "findSessions", "getSession", "getScores", "getSessionScores", "aggregateScores"];
@@ -382,6 +382,8 @@ enum Tool {
     Span { trace_id: String, span_id: String, text: usize, offset: usize },
     Diff(DiffQuery),
     Why(WhyQuery),
+    Check(magpiedb::Contract),
+    Verify(magpiedb::VerifyQuery),
     Sessions(SessionQuery),
     Sums(AggregateQuery),
     Count(Filter),
@@ -458,6 +460,14 @@ fn parse(name: &str, mut args: Value) -> Result<Tool, String> {
             Tool::Diff(q)
         }
         "why_traces" => Tool::Why(read(&args)?),
+        "check_contract" => {
+            let text = serde_json::to_vec(&args).map_err(|_| "the arguments cannot be read".to_string())?;
+            Tool::Check(magpiedb::read_contract(&text).map_err(|e| format!("bad arguments: {}", crate::redact::json(&e)))?)
+        }
+        "verify_contract" => {
+            let text = serde_json::to_vec(&args).map_err(|_| "the arguments cannot be read".to_string())?;
+            Tool::Verify(magpiedb::read_verify(&text).map_err(|e| format!("bad arguments: {}", crate::redact::json(&e)))?)
+        }
         "find_sessions" => {
             set(&mut args, "limit", ROWS);
             let q: SessionQuery = read(&args)?;
@@ -546,11 +556,13 @@ async fn run(srv: &Server, h: &HeaderMap, tool: Tool) -> Result<String, String> 
         Tool::Span { .. } => "fewer characters (textChars), and read on with textOffset",
         Tool::Diff(_) => "fewer characters (previewChars) or fewer steps (maxSteps)",
         Tool::Why(_) => "fewer facts (limit)",
+        Tool::Check(_) | Tool::Verify(_) => "a narrower scope, or POST /v1/contracts/check",
         Tool::Count(_) => "a narrower filter",
         Tool::ScoreSums(_) => "fewer rows (limit) or a narrower filter",
         Tool::Session(_) => "the traces of the session page by page: findTraces with filter.sessionId, a limit and cursor",
         Tool::Scores(_) | Tool::SessionScores(_) => "sums instead of rows: aggregateScores",
     };
+    let contract_answer = matches!(tool, Tool::Check(_) | Tool::Verify(_));
     let mut answer = match tool {
         Tool::Search(q) => query(srv, tenant, move |s| s.search_query(&q).map(|l| to_value(&l))).await?,
         Tool::Traces(q) => query(srv, tenant, move |s| s.find_traces(&q).map(|l| to_value(&l))).await?,
@@ -605,7 +617,17 @@ async fn run(srv: &Server, h: &HeaderMap, tool: Tool) -> Result<String, String> 
             Ok(Err(e)) => return Err(crate::redact::error(&e)),
             Err((_, m)) => return Err(m),
         },
+        Tool::Check(c) => query(srv, tenant, move |s| s.check_contract(&c).map(|r| to_value(&r))).await?,
+        Tool::Verify(q) => query(srv, tenant, move |s| s.verify_contract(&q).map(|r| to_value(&r))).await?,
     };
+    // A contract answer is evidence: never cut an id or a reason. Over the cap, say so and point at HTTP.
+    if contract_answer {
+        let text = answer.to_string();
+        if text.chars().count() > ANSWER_CHARS {
+            return Err(format!("the answer is longer than {ANSWER_CHARS} characters: ask POST /v1/contracts/check or POST /v1/contracts/verify"));
+        }
+        return Ok(text);
+    }
     match fit(&mut answer, lever) {
         // A span whose attributes or events alone are too long: its texts still come.
         Err(_) if answer.get("attributes").is_some() => {
@@ -772,7 +794,7 @@ const MARK_END: &str = " more characters]";
 
 /// Values that are never cut: an id or a cursor that was cut cannot be used, and the notes say what to do.
 /// `stepSpans` (step search) holds span ids only.
-const WHOLE: [&str; 12] = ["traceId", "spanId", "parentSpanId", "rootSpanId", "sessionId", "userId", "authorId", "evalId", "nextCursor", "note", "cut", "stepSpans"];
+const WHOLE: [&str; 15] = ["traceId", "spanId", "parentSpanId", "rootSpanId", "sessionId", "userId", "authorId", "evalId", "nextCursor", "note", "cut", "stepSpans", "anchorSpanId", "missingSpanId", "costSpanIds"];
 
 /// `s` as its text and the count of the mark at its end (0: no mark).
 fn unmark(s: &str) -> (&str, usize) {
@@ -1007,7 +1029,9 @@ fn step_schema() -> Value {
             "parentOf": step("the span is the parent of that step's span"),
             "descendantOf": step("the span is inside that step's span (a child, a child of a child, ...)"),
             "ancestorOf": step("that step's span is inside the span"),
-            "same": {"type": "array", "items": {"type": "string", "enum": ["name", "kind", "model", "userId", "sessionId", "service", "environment"]}, "description": "these fields have a value, the same as in the span of each step that this step names"},
+            "completedBefore": step("the span has ended, at or before the start of that step's span"),
+            "completedAfter": step("that step's span has ended, at or before the start of the span"),
+            "same": {"type": "array", "items": {"type": "string"}, "description": "these fields have a value, the same as in the span of each step that this step names: name, kind, model, userId, sessionId, service, environment, or attributes.<path>"},
             "count": {"type": "object", "description": "how many different spans meet the step: {\"min\": a, \"max\": b}, each end may be left out", "properties": {"min": {"type": "integer"}, "max": {"type": "integer"}}, "additionalProperties": false},
             "none": {"type": "boolean", "description": "true: no span meets the step (a tool call that failed and no retry after it)"}
         },
@@ -1066,6 +1090,7 @@ pub(crate) fn tools() -> Value {
                 "anySpan": {"type": "array", "items": span_filter(), "description": "for each entry, some span of the trace meets it (different spans may meet different entries)"},
                 "anyScore": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "min": {"type": "number"}, "max": {"type": "number"}, "label": {"type": "string"}, "source": {"type": "string"}}, "required": ["name"]}, "description": "for each entry, some score of the trace meets it"},
                 "steps": {"type": "array", "maxItems": magpiedb::MAX_STEPS, "items": step_schema(), "description": "step search: spans of the trace that meet these steps, in their order and relations"},
+                "anyOf": {"type": "array", "maxItems": magpiedb::MAX_BRANCHES, "items": {"type": "array", "maxItems": magpiedb::MAX_STEPS, "items": step_schema()}, "description": "branches of steps: the trace matches one branch at least; not with steps"},
                 "sort": sort_schema(), "limit": limit_schema(ROWS, MAX_TRACE_ROWS), "cursor": cursor_schema(), "previewChars": preview_schema()
             }, "additionalProperties": false})),
         tool("search_spans", "Search spans", format!(
@@ -1135,6 +1160,28 @@ pub(crate) fn tools() -> Value {
                 "maxRuns": {"type": "integer", "minimum": 10, "maximum": magpiedb::MAX_WHY_RUNS, "description": format!("runs read of each group (of a bigger group a fixed random sample); default {}, at most {}", magpiedb::DEFAULT_WHY_RUNS, magpiedb::MAX_WHY_RUNS)},
                 "timeLimitMs": {"type": "integer", "minimum": 100, "maximum": magpiedb::MAX_WHY_MS, "description": format!("default {}, at most {}", magpiedb::DEFAULT_WHY_MS, magpiedb::MAX_WHY_MS)}
             }, "required": ["a"], "additionalProperties": false})),
+        tool("check_contract", "Check a contract", String::from(
+            "Check a JSON rule on the traces of a store. The answer is PASS, FAIL or UNKNOWN, with the traces that failed. \
+             Scope picks the traces; the predicate never narrows that scope. A missing value is UNKNOWN, not a pass. \
+             Example, no failed tool call: {\"version\": 1, \"scope\": {}, \"mode\": \"forbid\", \"predicate\": {\"steps\": [{\"span\": {\"kind\": \"tool_call\", \"hasError\": true}}]}}."),
+            json!({"type": "object", "properties": {
+                "version": {"type": "integer", "description": "must be 1"},
+                "scope": {"type": "object", "description": "the traces the rule is for; {} is every trace"},
+                "minTraces": {"type": "integer", "minimum": 1, "maximum": magpiedb::MAX_MIN_TRACES, "description": "fewer traces than this: UNKNOWN; default 1"},
+                "mode": {"type": "string", "enum": ["forbid", "require"]},
+                "forEach": {"type": "object", "description": "ask the predicate once for each span that meets this span: {as, span}"},
+                "predicate": {"type": "object", "description": "exactly one of steps, anyOf, costAbove"}
+            }, "required": ["version", "scope", "mode", "predicate"], "additionalProperties": false})),
+        tool("verify_contract", "Verify a contract", String::from(
+            "Check a contract, then say whether it catches the traces you already know failed and leaves the ones you know succeeded. \
+             The answer is PASS, FAIL or UNKNOWN, with recall and the ids that were missed, false positives, missing or out of scope. \
+             knownFailures and knownSuccesses together need 1 to 1000 trace ids."),
+            json!({"type": "object", "properties": {
+                "contract": {"type": "object", "description": "the contract, as check_contract takes it"},
+                "knownFailures": {"type": "array", "items": {"type": "string"}, "description": "trace ids that the contract must FAIL"},
+                "knownSuccesses": {"type": "array", "items": {"type": "string"}, "description": "trace ids that the contract must PASS"},
+                "heldOut": {"type": "object", "description": "an extra trace filter on the population"}
+            }, "required": ["contract", "knownFailures", "knownSuccesses"], "additionalProperties": false})),
         tool("find_sessions", "Find sessions", format!(
             "List sessions (conversations: the traces that share a sessionId), newest first, with their trace count, totals, the first 200 characters \
              of the first input and of the last output. Up to limit (default {ROWS}, at most {MAX_TRACE_ROWS}); nextCursor for the next page. \
@@ -1323,6 +1370,14 @@ mod tests {
             let sample = |k: &str| match k {
                 "call" => json!("count"),
                 "a" if name == "why_traces" => json!({}),
+                "version" => json!(1),
+                "scope" | "heldOut" => json!({}),
+                "predicate" => json!({"steps": [{"span": {}}]}),
+                "forEach" => json!({"as": "a", "span": {}}),
+                "contract" => json!({"version": 1, "scope": {}, "mode": "forbid", "predicate": {"steps": [{"span": {}}]}}),
+                "mode" => json!("forbid"),
+                "minTraces" => json!(1),
+                "knownFailures" | "knownSuccesses" => json!(["t"]),
                 k if required.contains(&k) => json!("x"),
                 _ => Value::Null,
             };

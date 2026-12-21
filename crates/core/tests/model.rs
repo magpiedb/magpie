@@ -616,6 +616,7 @@ fn summarize(trace_id: &str, spans: &[&Span]) -> TraceRef {
         input_preview: None,
         output_preview: None,
         step_spans: None,
+        step_branch: None,
     }
 }
 

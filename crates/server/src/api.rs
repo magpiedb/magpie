@@ -33,6 +33,8 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/traces/stats", post(trace_stats))
         .route("/v1/traces/diff", post(diff_traces))
         .route("/v1/traces/why", post(why_traces))
+        .route("/v1/contracts/check", post(check_contract))
+        .route("/v1/contracts/verify", post(verify_contract))
         .route("/v1/aggregate", post(aggregate))
         .route("/v1/traces/{id}", get(get_trace))
         .route("/v1/traces/{id}/scores", get(get_scores))
@@ -268,6 +270,18 @@ async fn diff_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) 
         Err(Error::InvalidQuery(m)) if m.starts_with("diff: trace ") && m.contains(" not found") => Err(ApiError(StatusCode::NOT_FOUND, crate::redact::error(&Error::InvalidQuery(m)))),
         Err(e) => Err(e.into()),
     }
+}
+
+/// A contract check (`magpiedb::Store::check_contract`). FAIL and UNKNOWN are answers, HTTP 200.
+async fn check_contract(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<magpiedb::CheckReport> {
+    let c = magpiedb::read_contract(&body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))?;
+    Ok(Json(srv.query(tenant(&h)?, move |s| s.check_contract(&c)).await??))
+}
+
+/// A contract verify (`magpiedb::Store::verify_contract`).
+async fn verify_contract(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<magpiedb::VerifyReport> {
+    let q = magpiedb::read_verify(&body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))?;
+    Ok(Json(srv.query(tenant(&h)?, move |s| s.verify_contract(&q)).await??))
 }
 
 /// "Why?" (ANU-135): what the runs of group A have and the runs of group B do not (`magpiedb::Store::why_traces`). In
