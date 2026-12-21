@@ -11528,3 +11528,40 @@ A measurement next to F180, on a Mac: `main` (`957ba95a`), on battery, another j
 - So the result is: no product fault seen in these eight cases. It is not a proof of every way from 0.2.1.
 - The review (Codex, by reading) found one wrong report, fixed before the merge: when the older build could not be asked, the run said that the other upgrade tests passed. They are NOT RUN now. This path did not run here (both older builds answered).
 - This closes the limit line of F184 that names ANU-153.
+
+## F186. Three `serde_json` notices: none reaches a Magpie server; the update is in (ANU-151)
+
+**Status: TESTED, no time.** Date: 2026-12-21. Machine: a Mac with 10 CPUs and 24 GB, other work running. Files: `results/anu151-serde-json-notices/` (the probe, the control, four reports). All data is made up.
+
+**In plain words.** The JSON reader that we use (`serde_json` 1.0.154) got three public notices. One says a bad input can stop a program. We sent that input to every JSON door of the server, also of the real 0.2.1 server. The server never stopped. The update to 1.0.157 is on `main` now.
+
+**The three notices** (all fixed in `serde_json` 1.0.157; the release 0.2.1 has 1.0.154):
+
+| Notice | What it needs | In Magpie |
+|---|---|---|
+| RUSTSEC-2026-0650 | an untrusted text read by the reader of `serde_json::Value`, in a build with `raw_value` (the server has it, through axum) | tested: see below |
+| RUSTSEC-2026-0649 | code that reads a `RawValue` out of a `Map<String, Value>` | no such code: a search of our crates and of the source of all 423 locked crates |
+| RUSTSEC-2026-0659 | a typed read of JSON text into a map with `bool` keys | no such map: the same search |
+
+**The control.** The input of the notice, on the reader of `Value` alone, on a thread with a 2 MiB stack (the size of a server thread): 60 layers are read, and 80, 100 and 400 layers end the process with a stack overflow (`control.txt`). So the input is right.
+
+**The probe (`probe.py`).** It puts the input into every place of a body (each member, each item, a member the door does not know), as JSON and as the text of a string. After each request it checks that the server process is alive.
+
+| Server | Doors | Requests | The server ended |
+|---|---|---|---|
+| release 0.2.1 (the tar file of GitHub, SHA-256 checked) | 17 JSON routes that read a body, no keys; inputs of 2, 400 and 1,000 layers | 2,477 | 0 |
+| release 0.2.1, with keys and `--public-url` | `/mcp`, `/oauth/register`; 2 to 300 layers (under the 1 MiB limit of `/mcp`) | 248 | 0 |
+| build of `03f546f2` | the same two runs | 2,477 and 248 | 0 |
+
+**Why.** No door reads a client's JSON with the reader of `Value`. A typed read goes through `internals::read_json`, and a free value through the reader of `crates/core/src/json.rs`, where the reserved key is a plain key (F62, D130).
+
+**What changed.** Dependabot's PR #38 updated `serde_json` to 1.0.157 and `serde` to 1.0.230 (the yanked 1.0.229 is out). The advisory step of `.github/workflows/supply-chain.yml` said `advisories ok` on that PR, so it now blocks a merge (`continue-on-error` is removed).
+
+**Limits.**
+
+- One run of each, macOS arm64 only.
+- `/oauth/register`: its limit of registrations per minute answered most requests with 429, and its body limit refused the large inputs. 15 (0.2.1) and 3 (`03f546f2`) requests reached its reader. Its type has no free JSON value (`oauth.rs` `Registration`).
+- `/v1/export/scores` and `/v1/traces/stats` answered 400 to every body of the probe: its bodies for these two are not right, so the input reached only the first read there.
+- `/v1/purge` got 225 of the 2,477 requests and reads no body.
+- OTLP over gRPC is protobuf, not JSON: not in the probe. `import` reads files of the operator: not in the probe.
+- The Node and Python packages were not probed. They read through the same reader of the core.

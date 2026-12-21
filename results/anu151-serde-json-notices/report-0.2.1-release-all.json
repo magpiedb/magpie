@@ -1,0 +1,98 @@
+{
+ "server": "magpie-server 0.2.1 (store format 14, GenAI mapping v4)",
+ "serverFlags": [],
+ "layers": [
+  2,
+  400,
+  1000
+ ],
+ "routesOnly": [],
+ "payloadBytes": {
+  "2": 575,
+  "400": 1706801,
+  "1000": 10267001
+ },
+ "requests": 2477,
+ "places": 2868,
+ "serverEnded": 0,
+ "ended": [],
+ "answersByRoute": {
+  "/api/public/otel/v1/traces": {
+   "200": 107,
+   "400": 12
+  },
+  "/mcp": {
+   "400": 3,
+   "413": 44
+  },
+  "/oauth/register": {
+   "404": 27
+  },
+  "/v1/aggregate": {
+   "200": 7,
+   "400": 84
+  },
+  "/v1/count": {
+   "200": 15,
+   "400": 210
+  },
+  "/v1/export": {
+   "200": 15,
+   "400": 210
+  },
+  "/v1/export/scores": {
+   "400": 225
+  },
+  "/v1/logs": {
+   "200": 55,
+   "400": 12
+  },
+  "/v1/metrics": {
+   "200": 27,
+   "400": 11
+  },
+  "/v1/purge": {
+   "200": 225
+  },
+  "/v1/scores": {
+   "200": 4,
+   "400": 32
+  },
+  "/v1/scores/aggregate": {
+   "200": 7,
+   "400": 61
+  },
+  "/v1/search": {
+   "200": 5,
+   "400": 48
+  },
+  "/v1/sessions/find": {
+   "200": 1,
+   "400": 27
+  },
+  "/v1/traces": {
+   "200": 107,
+   "400": 12
+  },
+  "/v1/traces/delete": {
+   "200": 4,
+   "400": 225
+  },
+  "/v1/traces/diff": {
+   "400": 15,
+   "404": 2
+  },
+  "/v1/traces/find": {
+   "200": 21,
+   "400": 356
+  },
+  "/v1/traces/stats": {
+   "400": 225
+  },
+  "/v1/traces/why": {
+   "200": 2,
+   "400": 34
+  }
+ },
+ "aliveAtTheEnd": 200
+}

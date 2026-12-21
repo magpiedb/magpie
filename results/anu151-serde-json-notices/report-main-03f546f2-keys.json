@@ -1,0 +1,43 @@
+{
+ "server": "magpie-server 0.2.1 (store format 14, GenAI mapping v4)",
+ "serverFlags": [
+  "--auth",
+  "keys",
+  "--keys-file",
+  "--public-url",
+  "http://127.0.0.1:9"
+ ],
+ "layers": [
+  2,
+  100,
+  200,
+  300
+ ],
+ "routesOnly": [
+  "/mcp",
+  "/oauth/register"
+ ],
+ "payloadBytes": {
+  "2": 575,
+  "100": 126701,
+  "200": 453401,
+  "300": 980101
+ },
+ "requests": 248,
+ "places": 81,
+ "serverEnded": 0,
+ "ended": [],
+ "answersByRoute": {
+  "/mcp": {
+   "200": 132,
+   "400": 32
+  },
+  "/oauth/register": {
+   "201": 1,
+   "400": 2,
+   "413": 7,
+   "429": 74
+  }
+ },
+ "aliveAtTheEnd": 200
+}

@@ -36,8 +36,6 @@ jobs:
       - run: cargo --version && cargo-deny --version
       # The gate: a license outside the list, a crate from another registry or git, or a wildcard version fails it.
       - run: cargo-deny --locked --workspace --all-features check licenses sources bans
-      # A report, not yet a gate: Cargo.lock has serde_json 1.0.154 (RUSTSEC-2026-0649, -0650, -0659) and the yanked
-      # serde, serde_core and serde_derive 1.0.229. Their update is its own change. When it is on main, remove
-      # `continue-on-error` so a new advisory blocks the merge.
-      - continue-on-error: true
-        run: cargo-deny --locked --workspace --all-features check -W unmaintained advisories
+      # A gate too (ANU-151, F186): a new advisory or a yanked crate in Cargo.lock fails it. A crate with no maintainer
+      # is a warning only (`-W unmaintained`: paste and chrono today).
+      - run: cargo-deny --locked --workspace --all-features check -W unmaintained advisories
