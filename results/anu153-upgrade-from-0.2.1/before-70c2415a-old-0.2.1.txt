@@ -1,0 +1,41 @@
+# commit 70c2415a; MAGPIE_OLD_BIN: the release server 0.2.1 (magpie-server-0.2.1-macos-arm64.tar.gz, sha256 5cc6a9ae527537e0f9ce7791ef6fac76f4daa63bf30e29ae873af5db77bb20c9): magpie-server 0.2.1 (store format 14, GenAI mapping v4); MinIO RELEASE.2025-10-15T17-29-55Z; 2026-12-21T05:59:05Z
+slot.sh: waiting for a free heavy-job slot (load 5, limit 16, 5 slots)
+    Finished `release` profile [optimized] target(s) in 0.29s
+     Running tests/s3.rs (target/test-feature-test-next-format/release/deps/s3-377e8e0866e97ad1)
+
+running 8 tests (magpie-server --s3 against a local MinIO)
+test upgrade_of_a_writer_and_its_readers ... FAILED
+---- upgrade_of_a_writer_and_its_readers ----
+waited 60 s for: the upload of write 224
+
+test upgrade_and_the_copy_of_a_reader ... FAILED
+---- upgrade_and_the_copy_of_a_reader ----
+waited 60 s for: the upload of write 152
+
+test upgrade_of_an_empty_folder ... FAILED
+---- upgrade_of_an_empty_folder ----
+waited 60 s for: the upload of write 150
+
+test upgrade_by_the_command_and_back ... ok {"writes":120}
+test upgrade_while_another_writer_takes_the_bucket ... FAILED
+---- upgrade_while_another_writer_takes_the_bucket ----
+waited 60 s for: the upload of write 74
+
+test upgrade_and_a_lost_answer ... FAILED
+---- upgrade_and_a_lost_answer ----
+waited 60 s for: the upload of write 50
+
+test upgrade_killed_after_each_step ... ok {"kills":34,"startsOfTheOldServerAfterAKill":12}
+test upgrade_killed_at_any_moment ... FAILED
+---- upgrade_killed_at_any_moment ----
+waited 60 s for: the upload of write 36
+
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 10252 billed; {"delete":0,"deleteBatches":134,"failed":103,"get":2905,"head":0,"list":3825,"multipartCalls":0,"multipartParts":0,"other":0,"put":3522}
+
+test result: FAILED. 2 passed; 6 failed: upgrade_of_a_writer_and_its_readers, upgrade_and_the_copy_of_a_reader, upgrade_of_an_empty_folder, upgrade_while_another_writer_takes_the_bucket, upgrade_and_a_lost_answer, upgrade_killed_at_any_moment
+
+error: test failed, to rerun pass `-p magpie-server --test s3`
+
+Caused by:
+  process didn't exit successfully: `/Users/anuragojha/.t3/worktrees/magpie/t3-81dd0580-454d570d9323c4cd/target/test-feature-test-next-format/release/deps/s3-377e8e0866e97ad1 upgrade --test-threads=4` (exit status: 1)

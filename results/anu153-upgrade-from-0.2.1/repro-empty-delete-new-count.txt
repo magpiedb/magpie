@@ -1,0 +1,13 @@
+# REPRO of the review point (sync.rs:97): commit 70c2415a, sync.rs with the NEW count (no record for a delete of an empty list) and the same temporary change of sync_starts_again_after_a_cleanup. Not committed. 2026-12-21T06:14:35Z
+   Compiling magpie-server v0.2.1 (/Users/anuragojha/.t3/worktrees/magpie/t3-81dd0580-454d570d9323c4cd/crates/server)
+    Finished `release` profile [optimized] target(s) in 9.30s
+     Running tests/s3.rs (target/release/deps/s3-7a2d2a9715fdf8e7)
+
+running 1 tests (magpie-server --s3 against a local MinIO)
+REPRO: a put after the empty deletes ends at log record 74, and the test counts it there
+test sync_starts_again_after_a_cleanup ... ok {"askedFor":3,"got":95}
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 1631 billed; {"delete":0,"deleteBatches":176,"failed":4,"get":228,"head":0,"list":433,"multipartCalls":0,"multipartParts":0,"other":0,"put":970}
+
+test result: ok. 1 passed; 0 failed
+
