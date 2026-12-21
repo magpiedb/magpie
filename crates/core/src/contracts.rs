@@ -964,6 +964,60 @@ impl SegmentCollector for NumIdsSeg {
     }
 }
 
+/// Trace ids longer than a term. The scan reads each summary id and keeps only an id that was asked for.
+struct LongIds {
+    want: Arc<HashSet<String>>,
+    read: Budget,
+    kept: Budget,
+}
+struct LongIdsSeg {
+    nums: Column<u64>,
+    ids: Option<StrColumn>,
+    want: Arc<HashSet<String>>,
+    read: Budget,
+    kept: Budget,
+    found: Vec<(u64, String)>,
+}
+
+impl Collector for LongIds {
+    type Fruit = Vec<(u64, String)>;
+    type Child = LongIdsSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<LongIdsSeg> {
+        let ff = seg.fast_fields();
+        Ok(LongIdsSeg { nums: ff.u64(f::TRACE_NUM)?, ids: ff.str(f::TRACE_ID)?, want: self.want.clone(), read: self.read.clone(), kept: self.kept.clone(), found: Vec::new() })
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<Vec<(u64, String)>>) -> tantivy::Result<Vec<(u64, String)>> {
+        Ok(fruits.into_iter().flatten().collect())
+    }
+}
+
+impl SegmentCollector for LongIdsSeg {
+    type Fruit = Vec<(u64, String)>;
+    fn collect(&mut self, doc: DocId, _: tantivy::Score) {
+        if self.read.over() || self.kept.over() {
+            return;
+        }
+        let (Some(n), Some(col)) = (self.nums.first(doc), self.ids.as_ref()) else { return };
+        let Some(ord) = col.term_ords(doc).next() else { return };
+        let mut id = String::new();
+        if col.ord_to_str(ord, &mut id).is_err() {
+            return;
+        }
+        if !self.read.take(id.len() as u64) {
+            return;
+        }
+        if id.len() > TERM_ID && self.want.contains(id.as_str()) && self.kept.take(32 + id.len() as u64) {
+            self.found.push((n, id));
+        }
+    }
+    fn harvest(self) -> Vec<(u64, String)> {
+        self.found
+    }
+}
+
 /// The trace ids no longer than this have a term in the index; a longer id is only in the column.
 const TERM_ID: usize = 65_530;
 
@@ -1016,7 +1070,12 @@ impl Store {
         let ids: HashSet<&str> = v.known_failures.iter().chain(&v.known_successes).map(String::as_str).collect();
         let mut run = self.run_contract(&spans, &s, &v.contract, v.held_out.as_ref(), &ids)?;
         // Where each id is: no summary, or not in the population, or in it.
-        let summaries = self.summaries_of(&s, &ids)?;
+        let (summaries, scan_stopped) = self.summaries_of(&s, &ids)?;
+        if scan_stopped {
+            run.report.truncated = true;
+            run.report.limit_hit = Some(LimitHit::StoredBytes);
+            run.unchecked_labeled = true;
+        }
         let population = self.population(&spans, &s, &v.contract, v.held_out.as_ref())?;
         let nums: NumSet = summaries.values().fold(NumSet::default(), |mut set, n| {
             set.insert(*n);
@@ -1043,6 +1102,10 @@ impl Store {
         let labeled = v.known_failures.iter().map(|id| (id, Verdict::Fail)).chain(v.known_successes.iter().map(|id| (id, Verdict::Pass)));
         for (id, expected) in labeled {
             let (actual, evidence) = match summaries.get(id.as_str()) {
+                None if scan_stopped && id.len() > TERM_ID => {
+                    r.unknown.push(id.clone());
+                    (Some(Verdict::Unknown), vec![Evidence::new(id, EvidenceCode::LimitHit)])
+                }
                 None => {
                     r.missing.push(id.clone());
                     (None, vec![])
@@ -1083,22 +1146,27 @@ impl Store {
         Ok(r)
     }
 
-    /// The trace numbers of the ids that have a summary (not only scores).
-    fn summaries_of(&self, s: &Searcher, ids: &HashSet<&str>) -> Result<HashMap<String, u64>> {
+    /// The trace numbers of the ids that have a summary (not only scores). The flag is true when a long id
+    /// stopped the column scan at `stored_bytes`: an id not found then is not known to be absent.
+    fn summaries_of(&self, s: &Searcher, ids: &HashSet<&str>) -> Result<(HashMap<String, u64>, bool)> {
         let budget = Budget::unbounded();
         let short = TermSetQuery::new(ids.iter().filter(|id| id.len() <= TERM_ID).map(|id| Term::from_field_text(self.fields.tr_id, id)));
         let q = BooleanQuery::intersection(vec![Box::new(short), self.of_type(DOC_TRACE)]);
-        let mut out: HashMap<String, u64> = self.run(s, &q, &NumIds(budget.clone()), true)?.into_iter().map(|(n, id)| (id, n)).collect();
-        // A longer id has no term: its summary is found by the column (every summary is read, only for such an id).
+        let mut out: HashMap<String, u64> = self.run(s, &q, &NumIds(budget), true)?.into_iter().map(|(n, id)| (id, n)).collect();
+        let mut stopped = false;
+        // A longer id has no term: its summary is found by the column. Only the ids asked for are kept.
         if ids.iter().any(|id| id.len() > TERM_ID) {
-            for (n, id) in self.run(s, &*self.of_type(DOC_TRACE), &NumIds(budget), true)? {
-                if id.len() > TERM_ID && ids.contains(id.as_str()) {
-                    out.insert(id, n);
-                }
+            let lim = LIMITS.with(Cell::get);
+            let read = Budget { used: Arc::new(AtomicU64::new(0)), cap: lim.stored_bytes };
+            let kept = Budget { used: Arc::new(AtomicU64::new(0)), cap: lim.retained_bytes };
+            let want = Arc::new(ids.iter().filter(|id| id.len() > TERM_ID).map(|id| (*id).to_string()).collect());
+            for (n, id) in self.run(s, &*self.of_type(DOC_TRACE), &LongIds { want, read: read.clone(), kept: kept.clone() }, true)? {
+                out.insert(id, n);
             }
+            stopped = read.over() || kept.over();
         }
         out.retain(|id, _| ids.contains(id.as_str()));
-        Ok(out)
+        Ok((out, stopped))
     }
 
     /// The summaries of the population of a contract: `scope`, `heldOut`, and a `forEach` span. None: no trace.

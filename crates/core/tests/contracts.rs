@@ -538,6 +538,58 @@ fn work_is_shared_by_the_anchors() {
     assert!(!finishes(&two.st, work), "two anchors finished on the work of one: the budget was reset");
 }
 
+/// An extra span that could take the step, and lacks a value the step needs, is UNKNOWN even when another span matches.
+#[test]
+fn an_incomplete_candidate_is_unknown_even_beside_a_match() {
+    let mut gold = tool("run", "a", "lookup", 10, 20);
+    gold.status = Status::Error;
+    gold.attributes = Some(json!({"tier": "gold"}));
+    let mut bare = tool("run", "b", "lookup", 30, 40);
+    bare.status = Status::Error;
+    let f = Fixture::new("incomplete", vec![gold, bare]);
+    let r = f.check(json!({
+        "version": 1,
+        "scope": {},
+        "mode": "forbid",
+        "predicate": {"steps": [{"span": {"kind": "tool_call", "hasError": true, "attributes": {"tier": "gold"}}}]}
+    }));
+    assert_eq!(r.verdict, Verdict::Unknown, "{r:?}");
+    assert_eq!(r.unknowns[0].code, EvidenceCode::MissingScalar);
+    assert_eq!(r.unknowns[0].missing_span_id.as_deref(), Some("b"));
+}
+
+/// A trace id longer than an index term is found by the column. The scan keeps only the ids asked for, and a bound stops it.
+#[test]
+fn a_long_verify_id_is_found_and_a_small_bound_stops_the_scan() {
+    let long = "L".repeat(65_531);
+    let mut failed = tool(&long, "tl", "lookup", 10, 20);
+    failed.status = Status::Error;
+    let f = Fixture::new("long-id", vec![failed, tool("short", "s", "lookup", 30, 40)]);
+    let query = |id: &str| {
+        read_verify(
+            json!({
+                "contract": {"version": 1, "scope": {}, "mode": "forbid", "predicate": {"steps": [{"span": {"kind": "tool_call", "hasError": true}}]}},
+                "knownFailures": [id],
+                "knownSuccesses": []
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap()
+    };
+    let found = f.st.verify_contract(&query(&long)).unwrap();
+    assert_eq!(found.verdict, Verdict::Pass);
+    assert!(found.caught == [long.clone()]);
+
+    let mut lim = ContractLimits::DEFAULT;
+    lim.stored_bytes = 16;
+    let stopped = internals::with_contract_limits(lim, || f.st.verify_contract(&query(&long)).unwrap());
+    assert_eq!(stopped.verdict, Verdict::Unknown);
+    assert!(stopped.check.truncated);
+    assert_eq!(stopped.check.limit_hit, Some(LimitHit::StoredBytes));
+    assert!(stopped.missing.is_empty());
+}
+
 /// A failed choice of one anchor is not a failed choice of the next.
 /// Require stops at the first miss, so the case that shows a shared memo is forbid:
 /// the first refund has no flag, the second does, and the trace must fail on the second.
