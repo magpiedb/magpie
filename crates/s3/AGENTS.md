@@ -60,6 +60,7 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 - MinIO takes a folder in its data dir as a bucket: `mkdir <data>/<bucket>` before start, no request needed.
 - A PUT that a killed process had sent can still land in MinIO after the kill. Do not read "what was uploaded" from the bucket right after `kill -9`; read it from the next writer's start.
+- `walSeq` is a log record, not a count of writes: a delete takes two (its outcome, D699). The S3 tests count with `records(ops)` and map a record back with `writes_at` (`tests/s3.rs`), never with `ops.len()`.
 
 The tests of an upgrade (`crates/server/tests/s3/upgrade.rs`) need the test format and a server of the normal build: `MAGPIE_OLD_BIN=$PWD/target/release/magpie-server MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade` (`S3_UPGRADE_KILLS=300` for a long kill run). In the normal build they print NOT RUN.
 
