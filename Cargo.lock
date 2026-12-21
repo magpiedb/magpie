@@ -1788,7 +1788,7 @@ dependencies = [
  "postcard",
  "pretty_assertions",
  "proptest",
- "rand 0.9.5",
+ "rand 0.10.4",
  "rand_distr",
  "rayon",
  "regex",
