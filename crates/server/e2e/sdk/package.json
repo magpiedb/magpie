@@ -11,7 +11,7 @@
     "@arizeai/openinference-instrumentation-anthropic": "1.0.9",
     "@arizeai/openinference-instrumentation-openai": "4.7.3",
     "@opentelemetry/exporter-trace-otlp-proto": "0.302.0",
-    "@opentelemetry/sdk-node": "0.302.0",
+    "@opentelemetry/sdk-node": "0.303.0",
     "openai": "7.72.0"
   }
 }
