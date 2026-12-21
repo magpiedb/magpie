@@ -35,7 +35,9 @@
 //! ```
 //!
 //! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
-//! `MAGPIE_OLD_BIN` can be the server of a release of format 14 too.
+//! `MAGPIE_OLD_BIN` must be a build that writes the outcome record of a delete (D699): these tests count two log
+//! records for a delete of either writer. The server of a release before that (0.2.1) writes one, and the waits of
+//! these tests then never end (ANU-152).
 //!
 //! MinIO on localhost says nothing about real S3: these tests check the rules of the code, not a real bucket.
 
@@ -1470,7 +1472,7 @@ fn crash_loop(env: &Env) -> Res<Value> {
     }
     ensure!(moved >= kills / 2, "the store grew in only {moved} of {kills} rounds: the kills came too early to test uploads");
     let out = json!({
-        "test": "crash_loop", "what": "kill -9 of the writer server at a random moment, then a new writer on an empty folder from the bucket; its store is compared with the first S accepted writes (S: the write number of the manifest it started from)",
+        "test": "crash_loop", "what": "kill -9 of the writer server at a random moment, then a new writer on an empty folder from the bucket; its store is compared with the first S accepted writes (S: the writes up to the log record of the manifest it started from; a delete takes two records)",
         "service": env.service(), "kills": kills, "writesInTheStoreAtTheEnd": ops.len(),
         "acceptedWritesLostWithTheDisk": lost_total, "roundsWhereTheStoreGrew": moved, "writesWithNoAnswerThatWereInTheStore": in_flight_kept,
         "wrongStores": 0, "kills_detail": rounds,
@@ -2315,7 +2317,7 @@ fn a_lost_answer_is_not_an_upload(env: &Env) -> Res<Value> {
     // 7: a new writer on an empty folder starts from the newest manifest.
     ensure!(
         reported <= stored,
-        "the writer reports write {reported} as uploaded, but the newest manifest in the bucket ({newest}) holds write {stored}: a writer that starts from the bucket now has lost {} reported write(s)",
+        "the writer reports write {reported} as uploaded, but the newest manifest in the bucket ({newest}) holds write {stored}: a writer that starts from the bucket now is {} log record(s) behind the report",
         reported - stored
     );
     ensure!(reported == a && newest == n && w.storage()?["manifest"] == json!(n), "the writer must hold manifest {n} with write {a} for its own: {}", w.storage()?);
@@ -2736,7 +2738,7 @@ fn a_writer_cut_off_from_the_bucket(env: &Env) -> Res<Value> {
     ensure!(in_bucket(&direct)?.0 == up, "a write of the fenced writer got into the bucket");
     let s = w1.storage()?;
     w2.stop()?;
-    Ok(json!({"acceptedWhileCutOff": 10, "notUploadedForMs": s["notUploadedForMs"], "inTheBucket": up}))
+    Ok(json!({"acceptedWhileCutOff": 10, "notUploadedForMs": s["notUploadedForMs"], "logRecordInTheBucket": up}))
 }
 
 /// S15: what an error of the S3 service may say. The proxy answers with errors in the shape of AWS that hold an

@@ -1,5 +1,5 @@
 //! The upgrade in place of a store in a bucket (ANU-118, gate S; docs/DESIGN-UPGRADE.md B9). The old side is always a
-//! real server of the normal build (format 14, `MAGPIE_OLD_BIN`; the server of a release works too), never this build
+//! real server of the normal build (format 14, `MAGPIE_OLD_BIN`; not yet the server of a release before D699, see `s3.rs`), never this build
 //! pretending. The new side is the server of this build, with the test format 15.
 
 use super::*;
