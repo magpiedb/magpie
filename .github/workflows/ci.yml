@@ -41,7 +41,7 @@ jobs:
       - run: .github/package-check.sh
       # python-release uploads to PyPI only from the tag v<version> of the package (.github/release-ref.sh).
       - run: .github/release-ref.sh --self-test
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - run: uv venv /tmp/tools && uv pip install --python /tmp/tools/bin/python "maturin>=1.9.4,<2" twine && /tmp/tools/bin/maturin sdist --out /tmp/sdist && /tmp/tools/bin/twine check --strict /tmp/sdist/*
@@ -207,7 +207,7 @@ jobs:
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node
       - run: node bench/node/run.mjs dev
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
@@ -244,7 +244,7 @@ jobs:
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node
       - run: node bench/node/run.mjs dev
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
