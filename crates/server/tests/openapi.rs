@@ -614,3 +614,85 @@ async fn the_mcp_login_answers_as_the_document_says() {
     drop(app);
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
 }
+
+/// The answers of the limits of the MCP login and of a trusted proxy whose forwarding headers name no caller
+/// (ANU-117), as the document says, with the `Retry-After` it names.
+#[tokio::test]
+async fn the_limits_of_the_mcp_login_answer_as_the_document_says() {
+    let api = Api::load();
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("store"));
+    let (_, line) = magpie_server::auth::new_key("default", "read").unwrap();
+    std::fs::write(dir.path().join("keys.jsonl"), format!("{line}\n")).unwrap();
+    let keys = Arc::new(magpie_server::auth::Keys::open(dir.path().join("keys.jsonl"), true).unwrap());
+    let proxies = vec!["10.0.0.0/8".parse().unwrap()];
+    let oauth = Arc::new(magpie_server::oauth::OAuth::open("https://magpie.example.com", dir.path().join("mcp-logins.json"), true).unwrap().with_trusted_proxies(proxies));
+    let app = Server::new(store.clone(), 1 << 20).with_keys(keys).with_mcp().with_oauth(oauth).http();
+    // Each request through the proxy 10.0.0.1, for the caller that `xff` names.
+    let go = |method: &'static str, path: String, xff: &'static str, mut headers: Vec<(&'static str, String)>, body: Option<String>| {
+        let (app, api) = (app.clone(), &api);
+        headers.push(("x-forwarded-for", xff.into()));
+        async move {
+            let mut req = Request::builder().method(method).uri(&path).extension(axum::extract::ConnectInfo("10.0.0.1:443".parse::<std::net::SocketAddr>().unwrap()));
+            for (k, v) in &headers {
+                req = req.header(*k, v);
+            }
+            let resp = app.oneshot(req.body(body.map_or(Body::empty(), Body::from)).unwrap()).await.unwrap();
+            let (status, h) = (resp.status(), resp.headers().clone());
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec();
+            let route = path.split('?').next().unwrap().to_string();
+            api.check_answer(method, &route, status, h.get("content-type").map(|v| v.to_str().unwrap()), &bytes);
+            let (_, op) = api.op(method, &route);
+            let retry = &op["responses"][status.as_str()]["headers"]["Retry-After"]["schema"]["const"];
+            assert_eq!(h.get("retry-after").map(|v| v.to_str().unwrap()), retry.as_str(), "{method} {route} {status}");
+            (status, h, String::from_utf8(bytes).unwrap())
+        }
+    };
+    let json_h = || vec![("content-type", "application/json".to_string())];
+    let reg = || Some(json!({"client_name": "Doc", "redirect_uris": ["http://127.0.0.1/cb"]}).to_string());
+    assert_eq!(go("POST", "/oauth/register".into(), "nonsense", json_h(), reg()).await.0, StatusCode::BAD_REQUEST);
+    let (status, _, body) = go("POST", "/oauth/register".into(), "203.0.113.1", json_h(), reg()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let client_id = serde_json::from_str::<Value>(&body).unwrap()["client_id"].as_str().unwrap().to_string();
+    for _ in 1..10 {
+        assert_eq!(go("POST", "/oauth/register".into(), "203.0.113.1", json_h(), reg()).await.0, StatusCode::CREATED);
+    }
+    assert_eq!(go("POST", "/oauth/register".into(), "203.0.113.1", json_h(), reg()).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(go("POST", "/oauth/register".into(), "203.0.113.3", json_h(), reg()).await.0, StatusCode::CREATED, "another caller");
+
+    let authorize = format!("/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcb&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256");
+    assert_eq!(go("GET", authorize.clone(), "nonsense", vec![], None).await.0, StatusCode::BAD_REQUEST);
+    for _ in 0..30 {
+        assert_eq!(go("GET", authorize.clone(), "203.0.113.1", vec![], None).await.0, StatusCode::OK);
+    }
+    assert_eq!(go("GET", authorize.clone(), "203.0.113.1", vec![], None).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(go("GET", authorize.clone(), "203.0.113.3", vec![], None).await.0, StatusCode::OK, "another caller");
+
+    // The form: a code with headers that name no caller (400), 5 wrong codes (the fifth ends the page), then 429;
+    // another caller through the same proxy still has its tries.
+    let wrong = |xff: &'static str, page: &(String, String, String)| {
+        let h = vec![("content-type", "application/x-www-form-urlencoded".to_string()), ("cookie", page.2.clone())];
+        go("POST", "/oauth/authorize".into(), xff, h, Some(format!("request={}&csrf={}&action=check&credential=ABCD-EFGH-JKMN", page.0, page.1)))
+    };
+    let open = |xff: &'static str| {
+        let (go, authorize) = (&go, authorize.clone());
+        async move {
+            let (status, h, page) = go("GET", authorize, xff, vec![], None).await;
+            assert_eq!(status, StatusCode::OK);
+            let field = |name: &str| {
+                let at = page.find(&format!("name=\"{name}\" value=\"")).unwrap() + name.len() + 15;
+                page[at..at + page[at..].find('"').unwrap()].to_string()
+            };
+            (field("request"), field("csrf"), h["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string())
+        }
+    };
+    let page = open("203.0.113.2").await;
+    assert_eq!(wrong("nonsense", &page).await.0, StatusCode::BAD_REQUEST);
+    for i in 1..=5 {
+        assert_eq!(wrong("203.0.113.2", &page).await.0, if i == 5 { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED });
+    }
+    assert_eq!(wrong("203.0.113.2", &open("203.0.113.2").await).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(wrong("203.0.113.3", &open("203.0.113.3").await).await.0, StatusCode::UNAUTHORIZED, "another caller");
+    drop(app);
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+}

@@ -7,7 +7,7 @@ use std::path::Path;
 use magpie_s3::{CopyOptions, CopyStatus, Reader, ReaderOptions};
 use magpiedb::{internals, Filter, Sort, Span, Store, Text};
 
-use super::sync::{shown, Grower, Seen};
+use super::sync::{shown, state_at, Grower, Seen};
 use super::*;
 
 /// Asks `questions` of a server that answers from its copy, and fails when they send a GET. The writer renews its lease
@@ -56,7 +56,7 @@ pub fn a_server_answers_from_its_copy(env: &Env) -> Res<Value> {
             send(w.port, &op)?;
             ops.push(op);
         }
-        w.uploaded(ops.len() as u64)
+        w.uploaded(records(&ops))
     };
     more(200, &mut ops)?;
     let proxy = env.proxy()?;
@@ -72,7 +72,7 @@ pub fn a_server_answers_from_its_copy(env: &Env) -> Res<Value> {
     ensure!(first["copy"]["answers"] == false && spans == state(&ops).values().map(|t| t.spans.len() as u64).sum::<u64>(), "the first answer: {spans} spans, {first}");
     ensure!(r.output().contains(&format!("full copy in {copy_arg}")), "the start message does not name the copy: {}", r.output());
     proxy.clear();
-    let now = copy_at(&r, ops.len() as u64)?;
+    let now = copy_at(&r, records(&ops))?;
     check(&r, &state(&ops), usize::MAX, "the copy")?;
     ensure!(r.output().contains("questions run on the local disk now"), "{}", r.output());
     let c = &now["copy"];
@@ -87,7 +87,7 @@ pub fn a_server_answers_from_its_copy(env: &Env) -> Res<Value> {
     // It follows the writer: new traces, new versions, deletes, scores.
     for round in 0..5 {
         more(30, &mut ops)?;
-        copy_at(&r, ops.len() as u64)?;
+        copy_at(&r, records(&ops))?;
         check(&r, &state(&ops), 40, &format!("the copy after round {round}"))?;
     }
     // A second server has no place in this folder, and a folder of something else is refused: before a byte changes.
@@ -115,18 +115,18 @@ pub fn a_server_answers_from_its_copy(env: &Env) -> Res<Value> {
     proxy.clear();
     wait_for("the refresh to work again", 60, || r.storage().map(|s| s["lastRefreshError"].is_null()))?;
     more(10, &mut ops)?;
-    copy_at(&r, ops.len() as u64)?;
+    copy_at(&r, records(&ops))?;
     r.stop()?;
     // The next start: the folder is the newest state already, so no file comes.
     let r = Srv::reader_at(env, env.endpoint.as_deref(), "copy-r2", p, &cache, &flags)?;
-    let now = copy_at(&r, ops.len() as u64)?;
+    let now = copy_at(&r, records(&ops))?;
     ensure!(now["copy"]["fetchedFiles"] == 0, "a start on a whole copy fetched files: {}", now["copy"]);
     check(&r, &state(&ops), 40, "the copy after a start")?;
     r.kill();
     // Killed, and behind: only what came since.
     more(20, &mut ops)?;
     let r = Srv::reader_at(env, env.endpoint.as_deref(), "copy-r3", p, &cache, &flags)?;
-    let now = copy_at(&r, ops.len() as u64)?;
+    let now = copy_at(&r, records(&ops))?;
     let (n, _) = env.bucket(p)?.newest().map_err(|e| e.to_string())?.ok_or("no manifest")?;
     ensure!(now["copy"]["fetchedFiles"].as_u64() > Some(0) && now["copy"]["fetchedFiles"].as_u64() < Some(n.files.len() as u64), "{} of {} files came", now["copy"]["fetchedFiles"], n.files.len());
     check(&r, &state(&ops), usize::MAX, "the copy after a kill")?;
@@ -141,7 +141,7 @@ pub fn a_disk_that_is_too_small_for_the_copy(env: &Env) -> Res<Value> {
     let w = Srv::writer(env, "copy-room-w", p, &env.dir("copy-room-w"), &["--s3-upload-interval", "200ms", "--s3-lease", "4s"])?;
     let mut writes = Writes::new(146, 500);
     let mut ops = fill(&w, &mut writes, 60)?;
-    w.uploaded(ops.len() as u64)?;
+    w.uploaded(records(&ops))?;
     let copy = env.dir("copy-room-copy");
     let r = Srv::reader(env, "copy-room-r", p, &env.dir("copy-room-cache"), &["--copy-dir", &copy.to_string_lossy(), "--s3-refresh", "200ms", "--min-free-mb", "900000000"])?;
     wait_for("the status to say that there is no room", 30, || r.storage().map(|s| s["copy"]["lastError"].is_string()))?;
@@ -156,8 +156,8 @@ pub fn a_disk_that_is_too_small_for_the_copy(env: &Env) -> Res<Value> {
         send(w.port, &op)?;
         ops.push(op);
     }
-    w.uploaded(ops.len() as u64)?;
-    wait_for("the reader to follow", 30, || r.storage().map(|s| s["walSeq"].as_u64() >= Some(ops.len() as u64)))?;
+    w.uploaded(records(&ops))?;
+    wait_for("the reader to follow", 30, || r.storage().map(|s| s["walSeq"].as_u64() >= Some(records(&ops))))?;
     check(&r, &state(&ops), usize::MAX, "a reader with no room for its copy")?;
     ensure!(metric(&r, "magpie_s3_copy_answers")? == 0.0 && metric(&r, "magpie_s3_copy_errors_total")? > 0.0, "the metrics");
     r.stop()?;
@@ -207,13 +207,13 @@ pub fn a_copy_that_cannot_follow_gives_the_questions_back(env: &Env) -> Res<Valu
     let d = env.dir("copy-behind-d");
     let c = Copied::start(&env.bucket(p)?, &env.dir("copy-behind-cache"), &d)?;
     c.answers("the copy to answer")?;
-    ensure!(c.shown()? == g.at[&g.w.writes], "the copy");
+    ensure!(c.shown()? == *state_at(&g.at, g.w.writes)?, "the copy");
     // Another program holds the folder: no sync can run.
     let lock = internals::writer_lock(&d).map_err(s)?;
-    let old = g.at[&g.w.writes].clone();
+    let old = state_at(&g.at, g.w.writes)?.clone();
     g.put(5)?;
     let m = g.upload()?;
-    let new = g.at[&m.wal_seq].clone();
+    let new = state_at(&g.at, m.wal_seq)?.clone();
     let t = Instant::now();
     c.r.refresh(&c.st).map_err(s)?;
     ensure!(c.shown()? == old && c.copy().answers, "the copy did not answer while it was only a moment behind");
@@ -232,10 +232,10 @@ pub fn a_copy_that_cannot_follow_gives_the_questions_back(env: &Env) -> Res<Valu
     let m = g.upload()?;
     c.answers("the copy to answer again")?;
     let (st, now) = (c.copy(), c.shown()?);
-    ensure!(now == g.at[&m.wal_seq] && st.last_error.is_none(), "the copy after it caught up shows the state before ({}): {st:?}", now == new);
+    ensure!(now == *state_at(&g.at, m.wal_seq)? && st.last_error.is_none(), "the copy after it caught up shows the state before ({}): {st:?}", now == new);
     c.r.stop_copy();
     c.r.refresh(&c.st).map_err(s)?;
-    ensure!(!c.copy().answers && c.shown()? == g.at[&m.wal_seq], "after the copy was stopped the bucket answers");
+    ensure!(!c.copy().answers && c.shown()? == *state_at(&g.at, m.wal_seq)?, "after the copy was stopped the bucket answers");
     g.stop()?;
     Ok(json!({"tries": st.errors}))
 }
@@ -268,7 +268,7 @@ pub fn a_damaged_copy_is_repaired(env: &Env) -> Res<Value> {
     c.answers("the copy to answer after the start")?;
     ensure!(c.copy().fetched_files == 0, "the wrong bytes were found at the start: the docs say that they are not");
     // Every span with its text: this reads every block of every text file.
-    let ids: Vec<String> = g.at[&m.wal_seq].keys().cloned().collect();
+    let ids: Vec<String> = state_at(&g.at, m.wal_seq)?.keys().cloned().collect();
     let texts = |st: &Store| ids.iter().map(|t| st.get_trace(t)).collect::<magpiedb::Result<Vec<Vec<Span>>>>();
     let want = texts(&g.w.store).map_err(s)?;
     ensure!(c.r.query(&c.st, texts).map_err(s)? == want, "the question that met the wrong bytes got another answer");
@@ -308,7 +308,7 @@ pub fn a_copy_goes_to_the_store_that_is_there(env: &Env) -> Res<Value> {
     ensure!(m.n < first.n && m.store_id != first.store_id && m.store_id.is_some(), "the second store is at manifest {}, the first was at {}", m.n, first.n);
     let c = Copied::start(&b, &env.dir("copy-other-cache2"), &d)?;
     c.answers("the copy of the second store")?;
-    ensure!(c.shown()? == g.at[&m.wal_seq], "the copy shows another store");
+    ensure!(c.shown()? == *state_at(&g.at, m.wal_seq)?, "the copy shows another store");
     c.r.stop_copy();
     // But a writer does not start on the copy of the first store, and a store with writes is never a copy.
     g.stop()?;
@@ -372,7 +372,7 @@ pub fn answers_never_go_back(env: &Env) -> Res<Value> {
     })?;
     proxy.clear();
     c.answers("the copy to answer at the end")?;
-    ensure!(c.shown()? == g.at[&g.w.writes], "the copy at the end");
+    ensure!(c.shown()? == *state_at(&g.at, g.w.writes)?, "the copy at the end");
     ensure!(from_copy[0] > 5 && from_copy[1] > 5, "the questions did not go between the two: {from_copy:?} on the bucket and on the copy");
     c.r.stop_copy();
     g.stop()?;
@@ -427,7 +427,7 @@ pub fn a_copy_that_is_one_step_behind_keeps_the_questions(env: &Env) -> Res<Valu
     ensure!(u128::from(seen[3]) < patience.as_millis(), "the age of the copy went to {} ms", seen[3]);
     proxy.clear();
     c.answers("the copy to answer at the end")?;
-    ensure!(c.shown()? == g.at[&g.w.writes], "the copy at the end");
+    ensure!(c.shown()? == *state_at(&g.at, g.w.writes)?, "the copy at the end");
     c.r.stop_copy();
     g.stop()?;
     Ok(json!({"looks": seen[0], "equalToTheBucket": seen[1], "onTheBucket": seen[2], "oldestMs": seen[3], "syncs": syncs}))

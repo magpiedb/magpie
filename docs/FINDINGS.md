@@ -11398,3 +11398,133 @@ A measurement next to F180, on a Mac: `main` (`957ba95a`), on battery, another j
 **Limits.**
 - The file also holds 3 runs of a variant of the test (8 and 128 MiB, a limit of 40 MiB). The variant was not kept: F180 repaired the test at its cause.
 - One machine, one run of the series.
+
+## F183. One caller can no longer use up the MCP login of others (ANU-117): limits per caller and for the whole server, and `--trusted-proxy`
+
+**In plain words.** Before, the three limits of the MCP login counted only the whole server (F128, its limits line): one caller with 300 valid login pages in a minute made every other caller wait a minute. Now each caller has its own count next to the count of the server (D701): 10 and 60 registrations, 30 and 300 login pages, 5 and 30 wrong login codes a minute. A caller is an IPv4 address or an IPv6 /64. Behind a proxy, `--trusted-proxy` names the proxy whose `X-Forwarded-For` or `Forwarded` names the caller; from any other peer those headers change nothing.
+
+**What was run** (Linux VM of a Cursor cloud agent, 2026-12-20; answer checks, no timings):
+- Before the fix: four new tests of `crates/server/tests/oauth.rs` on the server code of `main` all failed for the defect (`results/anu117-login-limits/before-the-fix.txt`): caller B got no page after 300 pages of caller A; the 31st page of one address with forged headers got 200; the 11th registration of one caller got 201; after 5 wrong codes of one caller its next code check got 200.
+- After the fix: `cargo test --release -p magpie-server`: 514 passed, 0 failed, 3 ignored (timed or heavy, as before); the 82 S3 tests were skipped (no MinIO binary on the VM). Of these, `tests/oauth.rs` 24 (9 new), `tests/openapi.rs` 7 (1 new), `tests/tls.rs` 6 (1 new), and the unit tests of `oauth.rs` (5 new) and `oauth_caller.rs` (8 new).
+- The engine, unchanged by this work: `cargo test --release -p magpiedb -- --test-threads=4`: 936 passed, 0 failed, 42 ignored. `cargo check --workspace --all-targets`: no error.
+- Planted bugs, one at a time in the fixed code (`results/anu117-login-limits/planted-bugs.txt`): headers read from any peer, no count per caller, a good code counted, the walk from the left, a `429` that takes a try of the page, a `400` of a trusted proxy that takes a try. The tests failed for each. The fifth was missed at first: the tests were made stronger, then they failed for it.
+
+**What the tests prove:**
+
+| case | result (test) |
+|---|---|
+| 300 valid pages of caller A in a minute | A: 30 pages, 270 `429`; caller B still gets a page and its cookie (`one_caller_cannot_use_up_the_login_pages_of_others`) |
+| forged `X-Forwarded-For` and `Forwarded` (also bad ones) from a peer that is not trusted, with no `--trusted-proxy` and with one of other addresses | one caller, the peer: its 31st page `429`, the next address a page (`forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing`) |
+| 11 registrations of one caller; 5 wrong codes of one caller | the 11th registration `429`, caller B `201`; after the 5 wrong codes even a good code `429` on a new page, a good key `200` there, caller B with the code `200` |
+| many callers | 60 registrations of 6 callers, 300 pages of 10, 30 wrong codes of 6: the next caller `429` (`the_whole_server_still_bounds_many_callers`); a refusal of one caller is not counted for the server |
+| through a trusted proxy | each forwarded caller its own count, by either header and both; a forged left part is ignored; one IPv6 /64 is one caller (`a_trusted_proxy_names_the_caller`) |
+| headers of a trusted proxy that name no caller (unreadable, only trusted hops, two addresses, over 4,096 bytes) | a static `400` on all three routes; 70 registrations and 310 pages of them count nothing; no try of the page; a key still works (`unreadable_forwarding_of_a_trusted_proxy_is_refused_and_counts_nothing`) |
+| only wrong login codes count | good codes, forged forms, wrong keys and token requests leave all 5 (`only_wrong_login_codes_count`) |
+| the binary, one keep-alive connection, `--trusted-proxy` given 3 times | per-request callers on one connection; the start row "MCP proxies 3 trusted"; no forwarded address in the log or the logins file; with no flag, no row and all one caller (`the_binary_reads_forwarding_headers_only_from_a_trusted_proxy`) |
+| behind TLS | two forwarded callers on one TLS connection, 30 pages each (`behind_tls_each_forwarded_caller_has_its_own_login_pages`) |
+| the answers | `429` with `Retry-After: 60` and `no-store`, no `Location` or `Set-Cookie`, no address; as `openapi.json` says, whose numbers a test keeps equal to the code |
+| the limiter | the boundary at exactly 60 s, 8 threads at once for the last place (50 rounds): one gets it, 10,000 callers of new addresses keep 300 entries |
+
+**Limits** (Linear ANU-81):
+- Not run behind a real proxy (nginx, Envoy, a cloud load balancer): their headers were written by the tests as the docs say a proxy must.
+- Callers behind one NAT share one count; one caller with many IPv4 addresses or many /64s is bounded only by the count of the server.
+- The counts are kept by each process: servers behind one load balancer count apart. A restart starts the counts again.
+- Linux only; nothing was run on macOS. The S3 tests were not run.
+
+## F184. After ANU-149, 11 S3 tests failed: they counted a delete as one log record (ANU-150)
+
+**Status: TESTED, no time.** Date: 2026-12-21. Machine: a Mac with 10 CPUs and 24 GB, on battery, other work running. MinIO RELEASE.2025-10-15T17-29-55Z (the Homebrew bottle, not installed). Files: `results/anu149-s3-tests/`. No change of the product.
+
+**In plain words.** ANU-149 made each delete write one more record in the write log. The S3 tests counted one record for each write, so 11 of them failed. The product was right; the tests counted wrong. Nobody saw it for a day, because these tests are skipped when no MinIO runs.
+
+**What failed.** Since D699 a delete appends the record of its outcome, so it takes two log numbers. The S3 tests (`crates/server/tests/s3.rs`) took "write k is log record k". 11 of the 82 failed on `11797c61`: the same 11 on Linux CI (pull request 6, GitHub run 50662854925) and on this Mac (`before-11797c61.txt`).
+
+- A 12th test, `sync_finds_lost_and_cut_files`, panicked on a missing key (`sync.rs:498`). The panic ended the run, and the 25 tests after it did not run.
+- No run before saw it: without `MINIO_BIN` each S3 test prints SKIPPED, and SKIPPED is not a pass. The end run of ANU-149 (F181) had the S3 tests as SKIPPED.
+
+**The cause: the tests counted wrong; the product did not.** With the count fixed, all 12 pass with every `==` check as it was. Every manifest, status and backup number is the record count of the test's writes, and every store equals the test's reference.
+
+| test | the line that counted one record for a delete | on `11797c61` (Mac) |
+|---|---|---|
+| `a_backup_of_the_folder_of_a_writer` | `s3.rs:1529` (30) | walSeq 31, not 30 |
+| `writer_and_reader_agree` | `s3.rs:797` | manifest at 401 after 400 writes |
+| `killed_writer_restarts_from_bucket` | `s3.rs:893`, `897` | 279 spans, the reference 331 |
+| `second_writer_is_refused_then_takes_over` | `s3.rs:964` | record 108, not 100 |
+| `a_folder_and_its_bucket` | `s3.rs:1277` | record 96 after 90 writes |
+| `crash_loop` | `s3.rs:1378` to `1388` | 247 spans, the reference 270 |
+| `a_lost_answer_of_the_same_manifest_is_found` | `s3.rs:2215` | the fault rule never fired (60 s) |
+| `a_lost_answer_is_not_an_upload` | `s3.rs:2255` | the fault rule never fired (60 s) |
+| `a_writer_cut_off_from_the_bucket` | `s3.rs:2666` | localWalSeq 23, not 20 |
+| `a_wait_after_a_purge_waits_for_the_purge` | `s3.rs:2966` | localWalSeq 12, the test said 11 |
+| `sync_takes_only_what_is_missing` | `sync.rs:91` | the state of another write |
+| `sync_finds_lost_and_cut_files` | `sync.rs:91`, then `498` | a panic: no state for that record |
+
+**What changed (tests only).**
+
+- One rule, `DELETE_RECORDS` (2), in `Op::records` and `records(ops)`: every wait and every compare of `walSeq` uses it.
+- `writes_at` maps a log record back to the writes it holds. It fails when the record is inside a write.
+- `state_at` makes a missing state a failure with a message.
+- A test that panics is now its own failure, and the tests after it run.
+
+**After the fix (`4ad53688`).**
+
+| run | result | file |
+|---|---|---|
+| the S3 tests | 74 passed, 0 failed, 8 NOT RUN (the upgrade tests) | `after-4ad53688.txt` |
+| the 8 upgrade tests, build with `test-next-format` | 8 passed | `after-4ad53688-upgrade.txt` |
+| `cargo test --release -p magpie-server` | 500 passed, 0 failed, 85 ignored | `server-tests-f297e297.txt` |
+| `cargo check --workspace --all-targets` | exit 0 | `check-workspace-f297e297.txt` |
+
+**A planted bug.** The writer appends no outcome record (a switch in `Writer::outcome`, in a scratch copy, not committed). All 12 tests failed (`planted-no-outcome-4ad53688.txt`): 10 waited 60 s for a record that never came, `crash_loop` had 186 spans for a reference of 170, and `sync_takes_only_what_is_missing` showed another state.
+
+**Limits.**
+
+- One machine, one run of each. The control of the planted bug is the run `after-4ad53688.txt` (the same code, switch off).
+- The upgrade tests use the normal build of this commit as the older build (`MAGPIE_OLD_BIN`), and it also writes two records per delete. A release older than ANU-149 (0.2.1) writes one record per delete: with it as the older build these tests count wrong and their waits never end (found by the review, by reading; ANU-153, to do before 0.3.0).
+- The words "write N" in the server's answers name a log record. After a delete, N is higher than the number of writes. The user pages say that `walSeq` is the last write, which stays true.
+- GitHub CI runs the S3 tests only after pull request 6 is merged.
+- The review (Codex, by reading, no run) found no check made weaker. Its open points, not fixed here: a test that panics can leave its helper threads running into the next tests; the cleanup of one sync test counts two records for a delete of an empty list, which the engine does not log; and no test stops the writer between the record of a delete and the record of its outcome on purpose (ANU-153, ANU-81).
+
+## F185. The real 0.2.1 server: a store in a bucket upgrades; 8 of 8 tests pass (ANU-153)
+
+**Status: TESTED, no time.** Date: 2026-12-21. Machine: a Mac with 10 CPUs and 24 GB, other work running. MinIO RELEASE.2025-10-15T17-29-55Z (the Homebrew bottle, not installed). The older server: `magpie-server-0.2.1-macos-arm64.tar.gz` of the GitHub release v0.2.1, SHA-256 `5cc6a9ae527537e0f9ce7791ef6fac76f4daa63bf30e29ae873af5db77bb20c9`, as in its `SHA256SUMS`. Files: `results/anu153-upgrade-from-0.2.1/`. No change of the product.
+
+**In plain words.** Before 0.3.0 we must show that a store in a bucket that the real 0.2.1 server made upgrades right. The tests could not show it: they counted two log records for each delete, and 0.2.1 writes one. Now the tests ask the older server how many it writes. All 8 pass with the real 0.2.1 server.
+
+**Before the fix (`70c2415a`).** With 0.2.1 as the older build: 2 passed, 6 failed (`before-70c2415a-old-0.2.1.txt`). Each of the 6 waited 60 s for a log record that a 0.2.1 writer never writes. The 2 that passed count no records: `upgrade_by_the_command_and_back` and `upgrade_killed_after_each_step`.
+
+**What changed (tests only).**
+
+- A delete carries the log records it takes on the server that took it. `Srv::write` sets them from the server's build, and `Op::records` reads them. Every `==` check stays.
+- The run asks the older server once (`upgrade::old_delete_records`): one put and one delete on a prefix of their own, a clean stop, and the log record of the newest manifest. An answer that is not 1 or 2 stops the run. 0.2.1 answered 1; the normal build answered 2.
+- The tests do not use the version text, because this build also says 0.2.1.
+- `sync.rs`: a delete of an empty list writes no log record (`Store::delete_traces`), but the test counted two. A temporary change of the test showed it first: the store was at record 74, the test at 86 (`repro-empty-delete-old-count.txt`, `repro-empty-delete-new-count.txt`).
+
+**After the fix (`3a8f9e4d`).**
+
+| run | result | file |
+|---|---|---|
+| the 8 upgrade tests, older build: the release 0.2.1 | 8 passed | `upgrade-old-0.2.1-3a8f9e4d.txt` |
+| the 8 upgrade tests, older build: the normal build of `3a8f9e4d` | 8 passed | `upgrade-old-normal-build-3a8f9e4d.txt` |
+| all S3 tests, normal build | 74 passed, 0 failed, 8 NOT RUN (the upgrade tests) | `s3-tests-3a8f9e4d.txt` |
+| `cargo check --workspace --all-targets` | exit 0 | `check-workspace-3a8f9e4d.txt` |
+
+**What the product did with 0.2.1.** No check of the 8 tests failed:
+
+- After the upgrade, the new server has every write.
+- An old 0.2.1 reader keeps its answers and says why it refuses format 15. After the cleanup it gave 57 errors, 0 wrong answers.
+- A 0.2.1 writer that takes the bucket during the upgrade keeps it, and the new server refuses the upgraded folder.
+- Lost answers did not lose a write.
+- Kills: 34 after each step, and 40 at random moments that hit all 5 parts of the start.
+- The way back by `upgrade --undo` works: a 0.2.1 server takes the folder on a new prefix.
+
+**Limits.**
+
+- The new side of these tests is the build with the TEST format 15, not a released format: they show the rules of the upgrade code with a real 0.2.1 store, not the upgrade to a real next format.
+- One machine and MinIO, one run of each. 40 random kills (the default), not the long run of 300.
+- Only the macOS arm64 build of 0.2.1 ran; the Linux and x64 builds did not.
+- In the way back, the new build wrote nothing after the upgrade. A way back after deletes of the new build (outcome records that 0.2.1 cannot read) is not tested here.
+- The 0.2.1 writer of the count check stopped cleanly. An open by the new build of a 0.2.1 write log after a hard stop in the middle of a delete is not tested here with the real 0.2.1 server.
+- So the result is: no product fault seen in these eight cases. It is not a proof of every way from 0.2.1.
+- The review (Codex, by reading) found one wrong report, fixed before the merge: when the older build could not be asked, the run said that the other upgrade tests passed. They are NOT RUN now. This path did not run here (both older builds answered).
+- This closes the limit line of F184 that names ANU-153.

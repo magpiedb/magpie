@@ -1,0 +1,106 @@
+# Version updates, once a month, ONE pull request per folder (a group), and only versions that are 7 days old.
+# Why: the first week of this file (weekly, no groups) opened 30 pull requests in a day, and their check runs filled
+# the queue of GitHub's machines for an hour (2026-12-21). Rust major versions come one by one: each needs a look.
+# Security updates are not set here: they are a setting of the repository (Settings, Advanced Security).
+# Not here on purpose: the benchmark folders (`/`, `/bench/real`, `/bench/lanes/latest`) pin the versions that their
+# results were measured with, and the excluded Rust harnesses (`bench/tantivy`, `bench/tantivy-deep`) keep their own locks.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      rust-minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  # Every `uses:` is a full commit SHA with its version as a comment (AGENTS.md). Before a merge, check that the new
+  # SHA is the commit of the tag in the comment: `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /bindings/node
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns:
+          - "*"
+
+  # The built viewer is committed with a stamp of these sources (web/viewer/AGENTS.md): before a merge, run
+  # `pnpm --dir web/viewer build` with Node 24 on the branch and commit `crates/server/viewer/` and
+  # `crates/server/viewer.stamp`, or `cargo test -p magpie-server` fails.
+  - package-ecosystem: npm
+    directory: /web/viewer
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /crates/server/e2e
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /crates/server/e2e/sdk
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /integrations/grafana-datasource
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns:
+          - "*"

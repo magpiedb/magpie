@@ -4,8 +4,8 @@ name: server-release
 # artifacts: the 4 archives (macOS arm64 and x64, Linux x64 and arm64) and the 2 Docker images (amd64, arm64).
 # With "publish" set, and only from the release tag v<version> (checked before any build and again on the files), the
 # last job uploads the archives and SHA256SUMS to the DRAFT GitHub Release of that tag and pushes the image to
-# ghcr.io/magpiedb/magpie-server with the tags <version> and latest. Every step is in .github/server-release.sh,
-# so a person can run it the same way.
+# ghcr.io/magpiedb/magpie-server with the tags <version> and latest, each with a SLSA build provenance attestation.
+# Every other step is in .github/server-release.sh, so a person can run it the same way.
 on:
   workflow_dispatch:
     inputs:
@@ -124,6 +124,8 @@ jobs:
     permissions:
       contents: write # the archives go to the draft GitHub Release
       packages: write # the image goes to ghcr.io
+      id-token: write # the provenance attestations: Sigstore signs with this workflow's identity
+      attestations: write # the provenance attestations are stored with this repository
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -144,6 +146,20 @@ jobs:
       # Again, on what goes up: the run is of the tag v<version>, and the files are the 4 archives of that version.
       - run: .github/server-release.sh sums release && .github/server-release.sh check "$GITHUB_REF" release
       # Only into a draft release, made by hand before this run: the release is public only when Anurag publishes it.
+      # Checked before the attestations, so a run against a missing or public release signs nothing, and again right
+      # before the upload.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft) || { echo "No GitHub Release $GITHUB_REF_NAME: make the draft first (docs/RELEASE.md, step 6)"; exit 1; }
+          [ "$draft" = true ] || { echo "The release $GITHUB_REF_NAME is published already: this run changes only a draft"; exit 1; }
+      # SLSA build provenance of the checked files: this repository, this workflow, this commit, this run.
+      # Check one: `gh attestation verify magpie-server-<version>-<platform>.tar.gz -R magpiedb/magpie`.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/SHA256SUMS
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -151,8 +167,9 @@ jobs:
           [ "$draft" = true ] || { echo "The release $GITHUB_REF_NAME is published already: this run changes only a draft"; exit 1; }
           gh release upload "$GITHUB_REF_NAME" release/*.tar.gz release/SHA256SUMS --clobber
       # The tested images: each must have the layers it had in its test (content hashes, the same in every image
-      # store), then one tag per CPU and the two shared tags.
-      - env:
+      # store), then one tag per CPU and the two shared tags. The digest of the index (both CPUs) is what gets attested.
+      - id: image
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(.github/server-release.sh version)
@@ -166,3 +183,15 @@ jobs:
           done
           docker buildx imagetools create -t "$repo:$v" -t "$repo:latest" "$repo:$v-amd64" "$repo:$v-arm64"
           docker buildx imagetools inspect "$repo:$v"
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$repo:$v" | jq -er .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no index digest for $repo:$v: '$digest'"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # The attestation goes to ghcr.io next to the image (the login above), by digest: a tag can move, a digest
+      # cannot. No storage record: it needs `artifact-metadata: write`, and the attestation does not need it.
+      # Check: `gh attestation verify oci://ghcr.io/magpiedb/magpie-server:<version> -R magpiedb/magpie`.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/magpiedb/magpie-server
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

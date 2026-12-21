@@ -1,0 +1,18 @@
+# REPRO of the review point (sync.rs:97): commit 70c2415a, sync.rs with the OLD count (two records for every delete) and a temporary change of sync_starts_again_after_a_cleanup (the loop runs into deletes of an empty list, then one put, then state_at at the newest record). Not committed. 2026-12-21T06:14:21Z
+    Finished `release` profile [optimized] target(s) in 0.32s
+     Running tests/s3.rs (target/release/deps/s3-7a2d2a9715fdf8e7)
+
+running 1 tests (magpie-server --s3 against a local MinIO)
+test sync_starts_again_after_a_cleanup ... FAILED
+---- sync_starts_again_after_a_cleanup ----
+no write of the test ends at log record 74 (the writes end at records [86, 85, 83, 81, 79]): the test counts the log records wrong
+
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 1191 billed; {"delete":0,"deleteBatches":121,"failed":1,"get":110,"head":0,"list":303,"multipartCalls":0,"multipartParts":0,"other":0,"put":778}
+
+test result: FAILED. 0 passed; 1 failed: sync_starts_again_after_a_cleanup
+
+error: test failed, to rerun pass `-p magpie-server --test s3`
+
+Caused by:
+  process didn't exit successfully: `/Users/anuragojha/.t3/worktrees/magpie/t3-81dd0580-454d570d9323c4cd/target/release/deps/s3-7a2d2a9715fdf8e7 sync_starts_again_after_a_cleanup` (exit status: 1)

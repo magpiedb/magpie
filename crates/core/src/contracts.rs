@@ -1,4 +1,4 @@
-//! Executable trace contracts (D701): a rule that every trace of a scope must keep, checked against the store as it
+//! Executable trace contracts (D702): a rule that every trace of a scope must keep, checked against the store as it
 //! is now, with a verdict that says PASS, FAIL or UNKNOWN and the evidence of each trace that failed.
 //!
 //! A contract is `mode` (`forbid` or `require`) of a predicate: steps (steps.rs), branches of steps (`anyOf`), or a
@@ -327,7 +327,7 @@ pub struct VerifyReport {
     pub cases: Vec<VerifyCase>,
 }
 
-/// The bounds of one contract check (D701). Past one, the check stops with it in `limitHit`.
+/// The bounds of one contract check (D702). Past one, the check stops with it in `limitHit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContractLimits {
     /// Traces in the population (counted in the index first).

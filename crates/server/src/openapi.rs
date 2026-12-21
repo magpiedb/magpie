@@ -162,6 +162,24 @@ mod tests {
         assert_eq!(routed, documented, "routes of src/ (left) and paths of openapi.json (right)");
     }
 
+    /// The limits of the MCP login as the document states them are the limits of the code, with `Retry-After: 60`.
+    #[test]
+    fn the_limits_of_the_mcp_login_are_the_limits_of_the_code() {
+        use crate::oauth::*;
+        let d = doc();
+        let answer = |path: &str, method: &str, status: &str| d["paths"][path][method]["responses"][status].clone();
+        for (method, per_caller, total) in [("register", REGISTER_PER_CALLER, REGISTER_PER_MIN), ("get", PAGES_PER_CALLER, PAGES_PER_MIN), ("post", WRONG_APPROVALS_PER_CALLER, WRONG_APPROVALS_PER_MIN)] {
+            let (path, m) = if method == "register" { ("/oauth/register", "post") } else { ("/oauth/authorize", method) };
+            let r = answer(path, m, "429");
+            let text = r["description"].as_str().unwrap();
+            assert!(text.contains(&format!("{per_caller} of one caller, or {total} of the whole server")), "{m} {path}: {text}");
+            assert_eq!(r["headers"]["Retry-After"]["schema"]["const"], "60", "{m} {path}");
+            assert!(answer(path, m, "400")["description"].as_str().unwrap().contains("`--trusted-proxy` that name no caller"), "{m} {path}");
+        }
+        let consent = d["paths"]["/oauth/authorize"]["post"]["description"].as_str().unwrap();
+        assert!(consent.contains(&format!("{TRIES} wrong keys or codes end the page")), "{consent}");
+    }
+
     /// Each documented method of each path is served (not 404, not 405), and every other method of the path is a
     /// 405: the methods of the document are the methods of the router. On a server with keys, so that a route
     /// missing from `auth::ROUTES` would answer its 500, and with the MCP browser login (its routes are served only

@@ -1,0 +1,408 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.10
+   Compiling shlex v2.0.1
+   Compiling jobserver v0.1.35
+   Compiling find-msvc-tools v0.1.16
+   Compiling cc v1.12.0
+   Compiling memchr v2.8.3
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling once_cell v1.21.4
+   Compiling pkg-config v0.3.34
+   Compiling itoa v1.0.19
+   Compiling serde v1.0.229
+   Compiling futures-sink v0.3.34
+   Compiling errno v0.3.15
+   Compiling stable_deref_trait v1.2.1
+   Compiling smallvec v1.16.6
+   Compiling bytes v1.12.2
+   Compiling allocator-api2 v0.2.22
+   Compiling equivalent v1.0.3
+   Compiling slab v0.4.12
+   Compiling foldhash v0.2.0
+   Compiling futures-channel v0.3.34
+   Compiling hashbrown v0.17.2
+   Compiling syn v2.0.119
+   Compiling synstructure v0.14.0
+   Compiling serde_derive v1.0.229
+   Compiling futures-macro v0.3.34
+   Compiling futures-io v0.3.34
+   Compiling futures-task v0.3.34
+   Compiling socket2 v0.6.5
+   Compiling futures-util v0.3.34
+   Compiling zerofrom-derive v0.1.8
+   Compiling tokio-macros v2.7.2
+   Compiling signal-hook-registry v1.4.8
+   Compiling mio v1.2.5
+   Compiling percent-encoding v2.3.2
+   Compiling tokio v1.54.1
+   Compiling zerofrom v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling cmake v0.1.58
+   Compiling fs_extra v1.3.0
+   Compiling dunce v1.0.5
+   Compiling aws-lc-sys v0.47.0
+   Compiling http v1.5.0
+   Compiling yoke v0.8.4
+   Compiling zmij v1.0.23
+   Compiling zerocopy v0.8.66
+   Compiling tracing-attributes v0.1.31
+   Compiling zerovec-derive v0.11.7
+   Compiling ring v0.17.14
+   Compiling tracing-core v0.1.36
+   Compiling autocfg v1.5.1
+   Compiling fnv v1.0.7
+   Compiling version_check v0.9.5
+   Compiling serde_json v1.0.154
+   Compiling num-traits v0.2.19
+   Compiling tokio-util v0.7.20
+   Compiling tracing v0.1.44
+   Compiling zerovec v0.11.9
+   Compiling http-body v1.1.0
+   Compiling indexmap v2.14.2
+   Compiling displaydoc v0.2.7
+   Compiling getrandom v0.4.3
+   Compiling aws-lc-rs v1.19.0
+   Compiling rand_core v0.10.1
+   Compiling tower-service v0.3.3
+   Compiling log v0.4.35
+   Compiling httparse v1.10.1
+   Compiling zeroize v1.9.2
+   Compiling getrandom v0.2.17
+   Compiling try-lock v0.2.5
+   Compiling untrusted v0.9.0
+   Compiling base64 v0.23.1
+   Compiling atomic-waker v1.1.2
+   Compiling bitflags v2.13.2
+   Compiling h2 v0.4.21
+   Compiling want v0.3.2
+   Compiling rustls-pki-types v1.16.0
+   Compiling tinystr v0.8.5
+   Compiling async-trait v0.1.92
+   Compiling regex-syntax v0.8.12
+   Compiling litemap v0.8.3
+   Compiling typenum v1.20.1
+   Compiling writeable v0.6.4
+   Compiling getrandom v0.3.4
+   Compiling rustls v0.23.46
+   Compiling httpdate v1.0.3
+   Compiling utf_types v1.0.0
+   Compiling utf8_iter v1.1.0
+   Compiling hyper v1.13.0
+   Compiling icu_locale_core v2.4.0
+   Compiling zerotrie v0.2.5
+   Compiling potential_utf v0.1.6
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling sync_wrapper v1.0.2
+   Compiling crossbeam-utils v0.8.23
+   Compiling icu_properties_data v2.4.0
+   Compiling ipnet v2.12.2
+   Compiling tower-layer v0.3.3
+   Compiling subtle v2.6.1
+   Compiling icu_normalizer_data v2.4.0
+   Compiling hyper-util v0.1.21
+   Compiling icu_collections v2.4.0
+   Compiling icu_provider v2.4.0
+   Compiling thiserror v2.0.21
+   Compiling core-foundation-sys v0.8.7
+   Compiling either v1.19.0
+   Compiling crunchy v0.2.4
+   Compiling crc32fast v1.5.6
+   Compiling rand_core v0.9.5
+   Compiling tower v0.5.3
+   Compiling ppv-lite86 v0.2.21
+   Compiling http-body-util v0.1.5
+   Compiling thiserror-impl v2.0.21
+   Compiling deranged v0.5.9
+   Compiling zstd-safe v8.4.0
+   Compiling num-conv v0.2.2
+   Compiling ident_case v1.0.1
+   Compiling crossbeam-epoch v0.9.21
+   Compiling parking_lot_core v0.9.12
+   Compiling time-core v0.1.9
+   Compiling byteorder v1.5.0
+   Compiling strsim v0.11.1
+   Compiling powerfmt v0.2.1
+   Compiling time v0.3.55
+   Compiling darling_core v0.24.1
+   Compiling rand_chacha v0.9.0
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling generic-array v0.14.7
+   Compiling ownedbytes v0.9.0
+   Compiling aho-corasick v1.1.5
+   Compiling crossbeam-deque v0.8.8
+   Compiling scopeguard v1.2.0
+   Compiling rustix v1.1.6
+   Compiling typeid v1.0.3
+   Compiling prettyplease v0.3.0
+   Compiling regex-automata v0.4.19
+   Compiling lock_api v0.4.14
+   Compiling tantivy-common v0.27.0
+   Compiling bitpacking v0.9.3
+   Compiling idna_adapter v1.2.2
+   Compiling rand v0.9.5
+   Compiling darling_macro v0.24.1
+   Compiling hybrid-array v0.4.15
+   Compiling form_urlencoded v1.2.3
+   Compiling rayon-core v1.13.0
+   Compiling erased-serde v0.4.11
+   Compiling rustversion v1.0.23
+   Compiling anyhow v1.0.105
+   Compiling utf8-ranges v1.0.5
+   Compiling tantivy-fst v0.5.0
+   Compiling tantivy-bitpacker v0.27.0
+   Compiling darling v0.24.1
+   Compiling parking_lot v0.12.5
+   Compiling idna v1.1.0
+   Compiling zstd v0.14.5
+   Compiling itertools v0.14.0
+   Compiling security-framework-sys v2.17.0
+   Compiling core-foundation v0.10.1
+   Compiling murmurhash32 v0.4.0
+   Compiling adler2 v2.0.1
+   Compiling typetag v0.2.23
+   Compiling minimal-lexical v0.2.1
+   Compiling cfg_aliases v0.2.2
+   Compiling simd-adler32 v0.3.10
+   Compiling mime v0.3.18
+   Compiling axum-core v0.5.6
+   Compiling miniz_oxide v0.9.1
+   Compiling itertools v0.15.0
+   Compiling nix v0.31.4
+   Compiling tantivy-sstable v0.27.0
+   Compiling nom v7.1.3
+   Compiling tantivy-stacker v0.27.0
+   Compiling security-framework v3.7.0
+   Compiling bon-macros v3.10.3
+   Compiling rustls-webpki v0.103.17
+   Compiling crypto-common v0.1.7
+   Compiling url v2.5.9
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling regex v1.13.2
+   Compiling ordered-float v5.5.1
+   Compiling ahash v0.8.17
+   Compiling futures-executor v0.3.34
+   Compiling pin-project-internal v1.2.0
+   Compiling tokio-rustls v0.26.6
+   Compiling typetag-impl v0.2.23
+   Compiling serde_path_to_error v0.1.20
+   Compiling fastrand v2.5.0
+   Compiling ref-cast v1.0.27
+   Compiling fastdivide v0.4.2
+   Compiling matchit v0.8.4
+   Compiling inventory v0.3.25
+   Compiling downcast-rs v2.0.2
+   Compiling tantivy-columnar v0.27.0
+   Compiling axum v0.8.9
+   Compiling tempfile v3.27.0
+   Compiling pin-project v1.2.0
+   Compiling hyper-rustls v0.27.10
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling tantivy-query-grammar v0.27.0
+   Compiling digest v0.11.3
+   Compiling prost-derive v0.14.6
+   Compiling arc-swap v1.9.5
+   Compiling rayon v1.12.0
+   Compiling tower-http v0.6.11
+   Compiling digest v0.10.7
+   Compiling bon v3.10.3
+   Compiling flate2 v1.1.11
+   Compiling fs4 v0.13.1
+   Compiling crossbeam-channel v0.5.17
+   Compiling iana-time-zone v0.1.65
+   Compiling hyper-timeout v0.5.2
+   Compiling uuid v1.29.3
+   Compiling measure_time v0.9.0
+   Compiling chacha20 v0.10.2
+   Compiling tokio-stream v0.1.19
+   Compiling tantivy-tokenizer-api v0.7.0
+   Compiling sketches-ddsketch v0.4.2
+   Compiling serde-tuple-vec-map v1.0.1
+   Compiling lru v0.18.5
+   Compiling ref-cast-impl v1.0.27
+   Compiling memmap2 v0.9.12
+   Compiling datasketches v0.5.0
+   Compiling base64 v0.22.1
+   Compiling same-file v1.0.6
+   Compiling rustc-hash v2.1.3
+   Compiling frostem v1.20260821.8
+   Compiling spin v0.10.1
+   Compiling htmlescape v0.3.1
+   Compiling magpiedb v0.2.1 (/private/tmp/claude-501/-Users-anuragojha--t3-worktrees-magpie-t3-b035b684-91e8f9d0983d2145/5a1a3f8b-ec4b-4626-818d-cefd4febb05d/scratchpad/base/crates/core)
+   Compiling census v0.4.2
+   Compiling levenshtein_automata v0.2.1
+   Compiling ryu v1.0.23
+   Compiling oneshot v0.1.13
+   Compiling lz4_flex v0.14.2
+   Compiling unwrap-infallible v1.0.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling magpiedb-tantivy v0.2.1 (/private/tmp/claude-501/-Users-anuragojha--t3-worktrees-magpie-t3-b035b684-91e8f9d0983d2145/5a1a3f8b-ec4b-4626-818d-cefd4febb05d/scratchpad/base/crates/tantivy)
+   Compiling crc-fast v1.10.0
+   Compiling walkdir v2.5.1
+   Compiling tonic v0.14.9
+   Compiling rand v0.10.4
+   Compiling chrono v0.4.45
+   Compiling reqwest v0.13.5
+   Compiling prost v0.14.6
+   Compiling md-5 v0.11.0
+   Compiling opentelemetry v0.33.1
+   Compiling quick-xml v0.41.0
+   Compiling jsonschema-value v0.65.0
+   Compiling humantime v2.4.0
+   Compiling borrow-or-share v0.2.4
+   Compiling fluent-uri v0.4.1
+   Compiling object_store v0.14.2
+   Compiling opentelemetry_sdk v0.33.1
+   Compiling tonic-prost v0.14.9
+   Compiling futures v0.3.34
+   Compiling const-hex v1.20.0
+   Compiling unicode-general-category v1.1.0
+   Compiling micromap v0.3.0
+   Compiling magpie-server v0.2.1 (/private/tmp/claude-501/-Users-anuragojha--t3-worktrees-magpie-t3-b035b684-91e8f9d0983d2145/5a1a3f8b-ec4b-4626-818d-cefd4febb05d/scratchpad/base/crates/server)
+   Compiling bytecount v0.6.9
+   Compiling heck v0.5.0
+   Compiling bit-vec v0.8.0
+   Compiling bit-set v0.8.0
+   Compiling strum_macros v0.28.0
+   Compiling referencing v0.65.0
+   Compiling opentelemetry-proto v0.33.1
+   Compiling magpie-s3 v0.2.1 (/private/tmp/claude-501/-Users-anuragojha--t3-worktrees-magpie-t3-b035b684-91e8f9d0983d2145/5a1a3f8b-ec4b-4626-818d-cefd4febb05d/scratchpad/base/crates/s3)
+   Compiling num-integer v0.1.47
+   Compiling vsimd v0.8.0
+   Compiling outref v0.5.2
+   Compiling uuid-simd v0.8.0
+   Compiling num-bigint v0.4.8
+   Compiling jsonschema-graph v0.65.0
+   Compiling strum v0.28.0
+   Compiling fancy-regex v0.20.2
+   Compiling jsonschema-regex v0.65.0
+   Compiling email_address v0.2.10
+   Compiling data-encoding v2.11.1
+   Compiling jsonschema v0.65.0
+   Compiling magpie-s3-fault v0.2.1 (/private/tmp/claude-501/-Users-anuragojha--t3-worktrees-magpie-t3-b035b684-91e8f9d0983d2145/5a1a3f8b-ec4b-4626-818d-cefd4febb05d/scratchpad/base/crates/s3-fault)
+    Finished `release` profile [optimized] target(s) in 2m 01s
+     Running tests/s3.rs (target/release/deps/s3-239aa7ebca3761ef)
+
+running 82 tests (magpie-server --s3 against a local MinIO)
+test prepare_changes_nothing_for_a_store_it_refuses ... ok {"refused":5}
+test restore_refuses_before_the_first_byte ... ok {}
+test a_reader_keeps_its_manifest_and_says_why ... ok {"spans":3}
+test a_read_only_server_stays_405_with_the_write_door_closed ... ok {"writes":4}
+test a_restore_keeps_its_mark_until_the_store_is_whole ... ok {"steps":12}
+test a_refused_check_before_the_claim_keeps_the_download ... ok {"fetchedAfterTheRefusal":41,"filesInManifest":77,"gets":43}
+test the_check_before_the_claim_sees_the_whole_download ... ok {"asked":[4,5]}
+test a_check_before_the_claim_that_says_ok_changes_nothing ... ok {"asked":[0,1,1]}
+test a_writer_that_comes_back_during_a_download_keeps_the_store ... ok {"epoch":2,"renewal":4}
+test two_takeovers_at_once_with_no_check_before_the_claim ... ok {"epochs":[2,3],"newest":4}
+test two_takeovers_at_once_with_the_check_before_the_claim ... ok {"epoch":2,"newest":3}
+test two_servers_take_over_at_once_with_the_check_before_the_claim ... ok {"epoch":2,"newest":4}
+test a_download_needs_the_folder ... ok {"spans_in_the_download":52}
+test a_backup_of_the_folder_of_a_writer ... FAILED
+---- a_backup_of_the_folder_of_a_writer ----
+the copy is not at write 30: {"bytes":95241,"files":29,"from":"/var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-31085-2fb421f6254763f4/backup-w","seconds":0.029,"spans":61,"to":"/var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-31085-2fb421f6254763f4/backup-copy","traces":16,"walSeq":31}
+
+test writer_and_reader_agree ... FAILED
+---- writer_and_reader_agree ----
+400 writes were sent, the manifest holds write 401
+
+test killed_writer_restarts_from_bucket ... FAILED
+---- killed_writer_restarts_from_bucket ----
+the new writer: the span index has 279 spans, the reference has 331
+
+test second_writer_is_refused_then_takes_over ... FAILED
+---- second_writer_is_refused_then_takes_over ----
+the newest manifest is of epoch 2 with write 108; expected epoch 2 and write 100
+
+test a_folder_and_its_bucket ... FAILED
+---- a_folder_and_its_bucket ----
+the newest manifest holds write 96 after a clean stop; 90 were accepted
+
+test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":12,"gcDeletedFiles":866,"gcDeletedManifests":102,"heldManifest":2,"manifestsLeft":3,"queries":72,"readerNotFound":1,"readerRetries":1}
+test cache_stays_under_its_limit ... ok {"blockBytes":16384,"evictedBlocks":530,"fetchedBytes":9568995,"limitBytes":1048576,"looksAtTheFolder":5022,"mostBytesInCacheDir":1048627,"searchesCompared":120,"store":{"spans":2072,"traces":600,"tracesReadWhole":600}}
+test cold_queries_count_requests ... ok {"fetchedBytesAtTheEnd":8318614,"open":{"bytes":716438,"requests":14},"queries":10,"requestsOfAllFirstRuns":7,"storeBytes":10732796}
+test the_list_of_one_user_costs_a_reader_no_more_than_before ... ok [{"again":[0,0],"before":[42,2293760,0,0],"block":16384,"first":[42,2293760],"idsOnly":false,"open":[81,397189]},{"again":[0,0],"before":[42,2293760,0,0],"block":16384,"first":[30,1572864],"idsOnly":true,"open":[81,397189]},{"again":[0,0],"before":[27,3407872,0,0],"block":65536,"first":[27,3407872],"idsOnly":false,"open":[79,1806213]},{"again":[0,0],"before":[27,3407872,0,0],"block":65536,"first":[21,2752512],"idsOnly":true,"open":[79,1806213]},{"again":[0,0],"before":[16,4194304,0,0],"block":262144,"first":[16,4194304],"idsOnly":false,"open":[79,6524805]},{"again":[0,0],"before":[16,4194304,0,0],"block":262144,"first":[12,3145728],"idsOnly":true,"open":[79,6524805]}]
+test crash_loop ... FAILED
+---- crash_loop ----
+round 1, after 1 kills: the span index has 247 spans, the reference has 270
+
+test a_prefix_with_special_characters ... ok {"manifestsOfTheFirst":11,"prefixes":["s02/team%prod","s02/with space","s02/café-世界","s02/a#b?c&d=e+f","s02/q[1]{2}~^`|\"<>*\\x","s02/100%25","s02/..x/.y"]}
+test a_reader_that_refreshes_too_slowly_does_not_start ... ok {"refused":1,"saidTooSlow":1}
+test a_big_file_goes_up_in_parts ... ok {"filesAbove10MiB":2,"largestFileBytes":36385403,"spans":512,"storeBytes":78552271,"textMb":32,"writerRequests":{"delete":0,"deleteBatches":1,"failed":1,"get":2,"head":0,"list":3,"multipartCalls":4,"multipartParts":6,"other":0,"put":32}}
+test a_lost_answer_of_the_same_manifest_is_found ... FAILED
+---- a_lost_answer_of_the_same_manifest_is_found ----
+waited 60 s for: the manifest whose answer is lost
+
+test a_lost_answer_is_not_an_upload ... FAILED
+---- a_lost_answer_is_not_an_upload ----
+waited 60 s for: manifest n with commit A, whose answer is lost
+
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test a_lost_renewal_is_not_an_upload ... ok {"manifestOfTheLostRenewal":3}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... ok [{"finish":false,"gate":true,"inTheBucket":2,"reported":2},{"finish":true,"gate":false,"inTheBucket":3,"reported":3}]
+test a_lost_answer_of_the_start_check ... ok [{"case":"first-lost","testObjectsLeft":0},{"case":"first-500","testObjectsLeft":0},{"case":"second-lost","testObjectsLeft":0},{"case":"delete-refused","testObjectsLeft":1},{"case":"claim-0","epoch":2},{"case":"claim-1","epoch":3}]
+test a_slow_bucket_does_not_pile_up_open_files ... ok {"commitsWhileSlow":40,"filesOfTheStore":91,"moreOpenFiles":103}
+test a_writer_cut_off_from_the_bucket ... FAILED
+---- a_writer_cut_off_from_the_bucket ----
+a writer with everything uploaded: {"diskBytes":125623,"fenced":null,"gc":{"deletedFiles":0,"deletedManifests":0,"runs":0},"lastError":null,"lastManifestAgeMs":8,"leaseRenewals":0,"localWalSeq":23,"manifest":4,"mode":"s3-writer","notUploadedForMs":null,"spans":22,"traces":7,"uploadedBytes":94615,"uploadedFiles":74,"uploads":4,"url":"s3://magpie-test/cut-off","walSeq":23,"wire":{"delete":0,"deleteBatches":1,"failed":1,"get":1,"head":0,"list":2,"multipartCalls":0,"multipartParts":0,"other":0,"put":80},"writerEpoch":1,"writerId":"0c3ee2fc9b01dc85b910e65afcb28a64"}
+
+test an_error_of_the_service_shows_no_url_and_no_key_id ... ok {"shown":["S3 request failed (PUT seg): no permission, HTTP 403 SignatureDoesNotMatch","S3 request failed (PUT manifest): an error answer, HTTP 400 ExpiredToken","cleanup: S3 request failed (LIST manifest): no permission, HTTP 403 InvalidAccessKeyId"]}
+test every_request_is_counted ... ok {"delete":0,"deleteBatches":6,"failed":3,"get":5,"head":0,"list":19,"multipartCalls":0,"multipartParts":0,"other":0,"put":80}
+test a_wait_returns_when_the_bucket_has_the_commit ... ok {"answer":3,"readerShows":3,"timedOutWhileHeld":1}
+test a_wait_after_a_purge_waits_for_the_purge ... FAILED
+---- a_wait_after_a_purge_waits_for_the_purge ----
+the purge made a new record: 12
+
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/wait-fenced with manifest 3. This server (epoch 1) accepts no more writes. Its writes after manifest 2 are on its local disk only, not in the store.
+test a_fenced_writer_says_why_it_cannot_wait ... ok {"fenced":1}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... ok {"answer":4,"manifestOfTheLostAnswer":3}
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok {"answeredBy":4,"skipped":3}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): could not connect, after 10 retries
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): could not connect, after 10 retries
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): the connection broke
+test many_waits_and_waits_during_a_stop ... ok {"manifestsThatAnswered":2,"stopped":1,"waits":32}
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): could not connect, after 10 retries
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): could not connect, after 10 retries
+magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT manifest): could not connect, after 10 retries
+test a_start_waits_seconds_for_a_lost_answer ... ok {"seconds":{"claim":2.3564658339999998,"file":2.176338584,"list":2.199153958,"manifest":2.243181916,"testObject":2.311943458}}
+test an_upload_waits_seconds_for_a_lost_answer ... ok {"seconds":{"delete":2.216262042,"file":2.107871,"manifest":2.113708708}}
+test a_reader_waits_seconds_for_a_lost_answer ... ok {"seconds":{"block":2.1123965,"list":2.116020625,"manifest":2.116331916}}
+test a_claim_whose_answer_comes_late_is_one_claim ... ok {"seconds":2.204025375}
+test a_conflict_with_its_own_first_try_is_one_claim ... ok {"seconds":{"start":2.3861135,"upload":2.338967666}}
+test two_starts_at_once_with_lost_answers_have_one_writer ... ok [{"case":"lose","refused":"s3://magpie-test/patience-two-lose: the check before the claim refused manifest 3 (writer epoch 2): another writer took the store during this start: manifest 3 has writer epoch 2, and this start saw epoch 1 first. Only one writer can have the store. If it must be this one, stop the other one, then start this one again. Nothing was claimed; /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-31085-2fb421f6254763f4/patience-two-lose-1 keeps the download, unfinished: the next start fetches only what is new."},{"case":"delay","refused":"s3://magpie-test/patience-two-delay: the check before the claim refused manifest 3 (writer epoch 2): another writer took the store during this start: manifest 3 has writer epoch 2, and this start saw epoch 1 first. Only one writer can have the store. If it must be this one, stop the other one, then start this one again. Nothing was claimed; /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/magpie-s3-tests-31085-2fb421f6254763f4/patience-two-delay-1 keeps the download, unfinished: the next start fetches only what is new."}]
+test a_slow_service_still_works ... ok {"seconds":{"first":{"startOnAnEmptyPrefix":31.318521459},"reader":{"open":13.226173,"refresh":9.0153475},"writer":{"startFromTheBucket":31.32597625,"stop":0.001716291,"upload":12.026109167}}}
+test a_thin_line_is_not_cut ... ok {"bigFileBytes":30383847,"blocks":12,"openSeconds":4.029352417,"parts":5}
+test a_bucket_that_says_slow_down_gets_no_storm ... ok {"secondsUntilTheError":{"claim":7.521732916,"list":2.4528635}}
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/back-late with manifest 5. This server (epoch 1) accepts no more writes. Its writes after manifest 2 are on its local disk only, not in the store.
+test a_writer_that_comes_back_after_the_cleanup_is_fenced ... ok {"itsNextNumber":3,"manifests":[3,5],"newest":5}
+magpie-server: fenced: another writer (epoch 2) took s3://magpie-test/claim-late with manifest 5. This server (epoch 1) accepts no more writes. Its writes after manifest 4 are on its local disk only, not in the store.
+test a_start_slower_than_the_cleanup_looks_again ... ok {"claimed":5,"rounds":2,"saw":2}
+test sync_takes_only_what_is_missing ... FAILED
+---- sync_takes_only_what_is_missing ----
+the folder at manifest 5 does not show write 36
+
+test sync_never_drops_local_writes ... ok {"cases":8}
+test sync_refuses_another_format ... ok {"refused":4}
+test sync_takes_a_delete_file_by_its_object ... ok {"fetched":8,"kept":12,"sameNames":2}
+
+thread 'main' (34548560) panicked at crates/server/tests/s3/sync.rs:498:53:
+no entry found for key
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+error: test failed, to rerun pass `-p magpie-server --test s3`
+exit 101

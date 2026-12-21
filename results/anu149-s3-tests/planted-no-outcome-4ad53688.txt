@@ -1,0 +1,76 @@
+PLANTED BUG (not committed): crates/core/src/store/delete.rs, Writer::outcome returns at once when PLANT_NO_OUTCOME is set: the writer appends no outcome record, so a delete takes one log record.
+diff --git a/crates/core/src/store/delete.rs b/crates/core/src/store/delete.rs
+index f9d7878a..073432a4 100644
+--- a/crates/core/src/store/delete.rs
++++ b/crates/core/src/store/delete.rs
+@@ -456,7 +456,7 @@ impl Writer {
+     /// the outcome goes into the queue of this thread behind the records before it, as a record that changes
+     /// nothing, and a later commit holds it: a commit holds a number only when it holds every record before it.
+     fn outcome(&mut self, of: u64, ran: bool) -> Result<u64> {
+-        if self.opts.durability == Durability::None {
++        if self.opts.durability == Durability::None || std::env::var_os("PLANT_NO_OUTCOME").is_some() { // PLANTED BUG
+             return Ok(of);
+         }
+         let record = Wal::encode(&OpRef::DeleteOutcome { of, ran }, false)?;
+    Finished `release` profile [optimized] target(s) in 0.28s
+     Running tests/s3.rs (target/release/deps/s3-239aa7ebca3761ef)
+
+running 12 tests (magpie-server --s3 against a local MinIO)
+test a_backup_of_the_folder_of_a_writer ... FAILED
+---- a_backup_of_the_folder_of_a_writer ----
+waited 60 s for: the upload of write 31
+
+test writer_and_reader_agree ... FAILED
+---- writer_and_reader_agree ----
+waited 60 s for: the upload of write 433
+
+test killed_writer_restarts_from_bucket ... FAILED
+---- killed_writer_restarts_from_bucket ----
+waited 60 s for: the upload of write 169
+
+test second_writer_is_refused_then_takes_over ... FAILED
+---- second_writer_is_refused_then_takes_over ----
+waited 60 s for: the upload of write 66
+
+test a_folder_and_its_bucket ... FAILED
+---- a_folder_and_its_bucket ----
+waited 60 s for: the upload of write 86
+
+test crash_loop ... FAILED
+---- crash_loop ----
+round 1, after 1 kills: the span index has 186 spans, the reference has 170
+
+test a_lost_answer_of_the_same_manifest_is_found ... FAILED
+---- a_lost_answer_of_the_same_manifest_is_found ----
+waited 60 s for: the upload of write 12
+
+test a_lost_answer_is_not_an_upload ... FAILED
+---- a_lost_answer_is_not_an_upload ----
+waited 60 s for: the upload of write 31
+
+test a_writer_cut_off_from_the_bucket ... FAILED
+---- a_writer_cut_off_from_the_bucket ----
+waited 60 s for: the upload of write 23
+
+test a_wait_after_a_purge_waits_for_the_purge ... FAILED
+---- a_wait_after_a_purge_waits_for_the_purge ----
+waited 60 s for: the upload of write 12
+
+test sync_takes_only_what_is_missing ... FAILED
+---- sync_takes_only_what_is_missing ----
+the folder at manifest 5 does not show write 34
+
+test sync_finds_lost_and_cut_files ... FAILED
+---- sync_finds_lost_and_cut_files ----
+the store after every repair
+
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 233342 billed; {"delete":0,"deleteBatches":14,"failed":14,"get":1277,"head":0,"list":230024,"multipartCalls":0,"multipartParts":0,"other":0,"put":2041}
+
+test result: FAILED. 0 passed; 12 failed: a_backup_of_the_folder_of_a_writer, writer_and_reader_agree, killed_writer_restarts_from_bucket, second_writer_is_refused_then_takes_over, a_folder_and_its_bucket, crash_loop, a_lost_answer_of_the_same_manifest_is_found, a_lost_answer_is_not_an_upload, a_writer_cut_off_from_the_bucket, a_wait_after_a_purge_waits_for_the_purge, sync_takes_only_what_is_missing, sync_finds_lost_and_cut_files
+
+error: test failed, to rerun pass `-p magpie-server --test s3`
+
+Caused by:
+  process didn't exit successfully: `/private/tmp/claude-501/-Users-anuragojha--t3-worktrees-magpie-t3-b035b684-91e8f9d0983d2145/5a1a3f8b-ec4b-4626-818d-cefd4febb05d/scratchpad/base/target/release/deps/s3-239aa7ebca3761ef a_backup_of_the_folder_of_a_writer writer_and_reader_agree killed_writer_restarts_from_bucket second_writer_is_refused_then_takes_over a_folder_and_its_bucket crash_loop a_lost_answer_of_the_same_manifest_is_found a_lost_answer_is_not_an_upload a_writer_cut_off_from_the_bucket a_wait_after_a_purge_waits_for_the_purge sync_takes_only_what_is_missing sync_finds_lost_and_cut_files` (exit status: 1)
+exit 1

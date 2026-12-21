@@ -51,15 +51,32 @@ With `--auth keys --public-url`, an AI agent connects to `/mcp` by its URL and a
 - The consent page has no script, a CSRF token, `frame-ancestors 'none'`, and redirects only to an address the app registered. PKCE is required.
 - The logins file holds hashes only (mode 600).
 
-Three limits count for the whole server, not per address:
+Three limits count a minute, for each caller and for the whole server:
 
-| What | Limit |
-|---|---|
-| app registrations | 60 a minute, at most 1,000 apps |
-| login pages | 300 a minute. A link of an unknown app or a wrong return address is not counted. |
-| wrong login codes | 30 a minute |
+| What | Per caller | Whole server |
+|---|---|---|
+| app registrations | 10 | 60, and at most 1,000 apps |
+| login pages | 30 | 300. A link of an unknown app or a wrong return address is not counted. |
+| wrong login codes | 5 | 30. Wrong API keys are not counted. |
 
-So many requests from one place can make others wait a minute before they register an app, open a login page or use a code. A person with an API key is not held up. Made-up keys and tokens are answered at once and hold up no one.
+A caller is one IPv4 address, or one IPv6 /64: a device picks the rest of its IPv6 address at will. So one caller cannot make the others wait. Many callers together can still use up the count of the server for a minute.
+
+A person with an API key is not held up. Made-up keys and tokens are answered at once and hold up no one. A page still ends after 5 wrong keys or codes.
+
+The answer of a limit is `429` with `Retry-After: 60`. It does not say which count is full, and never names an address.
+
+### Behind a proxy
+
+Behind a proxy, every request comes from the proxy's address, so all callers share one count. Name the proxy with `--trusted-proxy <IP|CIDR>`, once for each address or network. Then the caller is the address that the proxy's `X-Forwarded-For` or `Forwarded` header names.
+
+- From a peer that is not named, both headers are ignored. Nothing is trusted by default, not even `127.0.0.1`.
+- The proxy at the edge must remove both headers as the client sent them, and write the address it saw.
+- A trusted proxy inside adds the address it got the request from, removes the header it does not use, and keeps `Host`.
+- A trusted proxy that sends neither header is the caller itself: all its requests share one count.
+- Headers of a trusted proxy that cannot be read, that name only trusted proxies, or whose two headers name two addresses get `400`. Nothing is counted then.
+- That `400` stops only the counted steps: a registration, opening a login page, and checking a login code. An API key still works on a login page that is already open.
+
+Callers behind one NAT share one count: an office may be one caller. The counts are kept by each server process: two servers behind one load balancer count apart.
 
 ## Single sign-on through a proxy
 

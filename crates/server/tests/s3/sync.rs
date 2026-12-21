@@ -18,11 +18,17 @@ pub struct Grower {
     rng: Rng,
     live: BTreeMap<String, (u64, String)>,
     next: u64,
-    /// What the store shows after write `n`.
+    /// What the store shows after log record `n`, for each `n` that ends a write (`state_at`).
     pub at: BTreeMap<u64, Seen>,
     /// The texts of the traces that are deleted and not purged yet, and of the ones that are.
     deleted: Vec<String>,
     pub purged: Vec<String>,
+}
+
+/// What the store of a `Grower` shows at log record `seq`. Err: no write of the test ends at `seq` (then the test
+/// counts the records of the log in another way than the store).
+pub fn state_at(at: &BTreeMap<u64, Seen>, seq: u64) -> Res<&Seen> {
+    at.get(&seq).ok_or_else(|| format!("no write of the test ends at log record {seq} (the writes end at records {:?}): the test counts the log records wrong", at.keys().rev().take(5).collect::<Vec<_>>()))
 }
 
 /// 40 letters with no four letters twice: LZ4 keeps such a word as it is, so a raw search finds it in a file.
@@ -87,8 +93,9 @@ impl Grower {
         for t in &ids {
             self.deleted.extend(self.live.remove(t).map(|(_, word)| word));
         }
+        let records = if ids.is_empty() { 0 } else { DELETE_RECORDS }; // an empty list is no record (`Store::delete_traces`)
         self.w.store.delete_traces(&DeleteTraces::TraceIds(ids)).map_err(s)?;
-        self.wrote(1);
+        self.wrote(records);
         Ok(())
     }
 
@@ -277,7 +284,7 @@ pub fn takes_only_what_is_missing(env: &Env) -> Res<Value> {
     let whole = env.bucket(p)?;
     magpie_s3::restore(&whole, &fresh, &nine).map_err(s)?;
     let st = read_only(&d).map_err(s)?;
-    ensure!(shown(&st)? == at[&five.wal_seq], "the folder at manifest 5 does not show write {}", five.wal_seq);
+    ensure!(shown(&st)? == *state_at(&at, five.wal_seq)?, "the folder at manifest 5 does not show write {}", five.wal_seq);
     let some = env.bucket(p)?;
     *magpie_s3::testing::STEPS.lock().unwrap() = Some(Vec::new());
     let done = sync(&some, &d, &nine, &SyncOptions::default());
@@ -294,7 +301,7 @@ pub fn takes_only_what_is_missing(env: &Env) -> Res<Value> {
     let want = ["download files", "begin switch", "drop log", "write traces/meta.json", "write meta.json", "flush traces/", "flush folder", "write note", "end switch", "delete old files"];
     ensure!(steps == want, "the steps: {steps:?}");
     st.refresh().map_err(s)?;
-    ensure!(shown(&st)? == at[&nine.wal_seq], "the open reader does not show write {} after the sync", nine.wal_seq);
+    ensure!(shown(&st)? == *state_at(&at, nine.wal_seq)?, "the open reader does not show write {} after the sync", nine.wal_seq);
     // Nothing to do: no request and no write.
     let (before, sent) = (tree(&d), gets(&some));
     let again = sync(&some, &d, &nine, &SyncOptions::default()).map_err(s)?;
@@ -305,11 +312,11 @@ pub fn takes_only_what_is_missing(env: &Env) -> Res<Value> {
     let back = sync(&some, &d, &five, &drops()).map_err(s)?;
     is_a_restore_of(env, &direct, &d, 5, "back to manifest 5")?;
     st.refresh().map_err(s)?;
-    ensure!(shown(&st)? == at[&five.wal_seq], "the open reader does not show write {} after the way back", five.wal_seq);
+    ensure!(shown(&st)? == *state_at(&at, five.wal_seq)?, "the open reader does not show write {} after the way back", five.wal_seq);
     drop(st);
     // And a writer starts on such a folder, with no more downloads than it needs.
     let w = Grower::start(env, p, &d, quick())?;
-    ensure!(shown(&w.w.store)? == at[&direct.newest().map_err(s)?.ok_or("no manifest")?.0.wal_seq], "the store of a writer on the folder");
+    ensure!(shown(&w.w.store)? == *state_at(&at, direct.newest().map_err(s)?.ok_or("no manifest")?.0.wal_seq)?, "the store of a writer on the folder");
     w.stop()?;
     Ok(json!({"files": nine.files.len(), "fetched": done.fetched_files, "getsOfAWholeDownload": gets(&whole), "back": back.fetched_files}))
 }
@@ -423,7 +430,7 @@ pub fn takes_a_delete_file_by_its_object(env: &Env) -> Res<Value> {
     let mut g = Grower::start(env, p, &env.dir("sync-del-w"), quick())?;
     g.put(40)?;
     let base = g.upload()?;
-    let (direct, all) = (g.direct.clone(), g.at[&base.wal_seq].clone());
+    let (direct, all) = (g.direct.clone(), state_at(&g.at, base.wal_seq)?.clone());
     g.stop()?;
     let base = direct.newest().map_err(s)?.ok_or("no manifest")?.0.n.max(base.n);
     let without = |t: &str| all.iter().filter(|(k, _)| *k != t).map(|(k, n)| (k.clone(), *n)).collect::<Seen>();
@@ -495,7 +502,7 @@ pub fn finds_lost_and_cut_files(env: &Env) -> Res<Value> {
     // This is a limit, and the docs say so: if it changes, change them.
     ensure!(seen_by_its_end == 0 && middle == big.len() as u64, "one wrong bit in the middle: {seen_by_its_end} of {} found by the end, {middle} by reading all", big.len());
     is_a_restore_of(env, &b, &d, m.n, "after every repair")?;
-    ensure!(shown(&read_only(&d).map_err(s)?)? == at[&m.wal_seq], "the store after every repair");
+    ensure!(shown(&read_only(&d).map_err(s)?)? == *state_at(&at, m.wal_seq)?, "the store after every repair");
     Ok(json!({"files": all, "lostCutOrNoEnd": "every one found", "oneWrongBitInTheMiddle": {"files": big.len(), "foundWithoutCheckBytes": 0, "foundWithCheckBytes": middle}}))
 }
 
@@ -555,12 +562,12 @@ pub fn needs_room(env: &Env) -> Res<Value> {
         let e = res.err().ok_or_else(|| format!("the download of {} files ended, with {:?} of other bytes on the volume: the test says nothing", names.len(), std::fs::metadata(&hog).map(|m| m.len())))?;
         ensure!(matches!(e.downcast_ref(), Some(SyncError::NoRoom { .. })), "a full disk is not said: {e}");
         ensure!(filled.load(Relaxed) && changes(&before, &files(&d)).is_empty(), "the old state changed: {:?}", changes(&before, &files(&d)));
-        ensure!(shown(&reader)? == at[&from.wal_seq], "the old state does not answer any more");
+        ensure!(shown(&reader)? == *state_at(&at, from.wal_seq)?, "the old state does not answer any more");
         std::fs::remove_file(&hog).map_err(s)?;
         sync(&b, &d, &to, &opts).map_err(s)?;
         is_a_restore_of(env, &b, &d, to.n, "after there was room again")?;
         reader.refresh().map_err(s)?;
-        ensure!(shown(&reader)? == at[&to.wal_seq], "the new state");
+        ensure!(shown(&reader)? == *state_at(&at, to.wal_seq)?, "the new state");
         drop(reader);
         drop(disk);
     }
@@ -607,7 +614,7 @@ pub fn starts_again_after_a_cleanup(env: &Env) -> Res<Value> {
     let e = sync(&direct, &d, &broken, &SyncOptions::default()).err().ok_or("a store with a lost file was taken")?;
     ensure!(matches!(e.downcast_ref(), Some(SyncError::Lost { file, .. }) if file == name), "{e}");
     let st = read_only(&d).map_err(s)?;
-    ensure!(shown(&st)? == at[&newest.wal_seq], "the folder lost its state");
+    ensure!(shown(&st)? == *state_at(&at, newest.wal_seq)?, "the folder lost its state");
     ensure!(before.iter().all(|(p, b)| files(&d).get(p) == Some(b)), "a file of the old state changed");
     Ok(json!({"askedFor": seen.n, "got": done.manifest}))
 }
@@ -641,13 +648,13 @@ pub fn keeps_the_generation_of_a_folder(env: &Env) -> Res<Value> {
         let names: BTreeSet<String> = files(&d.join("gen-0000000003")).into_iter().filter(|(_, b)| b.is_some()).map(|(p, _)| p.to_string_lossy().into_owned()).collect();
         let want: BTreeSet<String> = to.files.keys().cloned().chain(["meta.json", ".managed.json", "traces/meta.json", "traces/.managed.json"].map(String::from)).collect();
         ensure!(names == want, "{what}: {:?}", names.symmetric_difference(&want).collect::<Vec<_>>());
-        ensure!(shown(&read_only(d).map_err(s)?)? == at[&to.wal_seq], "{what}: the store");
+        ensure!(shown(&read_only(d).map_err(s)?)? == *state_at(&at, to.wal_seq)?, "{what}: the store");
         Ok(())
     };
     let st = read_only(&d).map_err(s)?;
     sync(&b, &d, &to, &SyncOptions::default()).map_err(s)?;
     st.refresh().map_err(s)?;
-    ensure!(shown(&st)? == at[&to.wal_seq], "the open reader of a generation");
+    ensure!(shown(&st)? == *state_at(&at, to.wal_seq)?, "the open reader of a generation");
     drop(st);
     whole(&d, "a sync of a generation")?;
     // Stopped in the middle of the switch: the next call finds the generation again, and does not write into the store
@@ -758,7 +765,7 @@ pub fn killed_at_each_step(env: &Env) -> Res<Value> {
             }
             Ok(d)
         };
-        let old = &at[&if another { to.wal_seq } else { from.wal_seq }];
+        let old = state_at(&at, if another { to.wal_seq } else { from.wal_seq })?;
         // Every step of one whole run. Then a run for each step that ends right after it (of the files: after the first
         // one, one in the middle, the last one).
         let (code, steps) = child(env, env.endpoint.as_deref(), p, &make()?, to.n, 0, &[])?.wait()?;
@@ -779,7 +786,7 @@ pub fn killed_at_each_step(env: &Env) -> Res<Value> {
             ensure!(code == magpie_s3::testing::STOPPED && said.lines().last() == Some(steps[i]), "{when}: it ended with {code}: {said}");
             let whole = |st: &Store, who: &str| -> Res<()> {
                 let s = shown(st).map_err(|e| format!("{when}: {who}: {e}"))?;
-                ensure!(&s == old || s == at[&to.wal_seq], "{when}: {who} shows a state that no manifest has");
+                ensure!(&s == old || s == *state_at(&at, to.wal_seq)?, "{when}: {who} shows a state that no manifest has");
                 Ok(())
             };
             if let Some(st) = &reader {
@@ -795,7 +802,7 @@ pub fn killed_at_each_step(env: &Env) -> Res<Value> {
             is_a_restore_of(env, &b, &d, to.n, &when)?;
             if let Some(st) = &reader {
                 st.refresh().map_err(s)?;
-                ensure!(shown(st)? == at[&to.wal_seq], "{when}: the open reader after the next call");
+                ensure!(shown(st)? == *state_at(&at, to.wal_seq)?, "{when}: the open reader after the next call");
             }
             done += 1;
         }
@@ -872,7 +879,7 @@ pub fn killed_at_any_moment(env: &Env) -> Res<Value> {
             sync(&b, &d, &manifests[target], &drops()).map_err(s)?;
             is_a_restore_of(env, &b, &d, manifests[target].n, &format!("the call after {killed} kills"))?;
             reader.refresh().map_err(s)?;
-            ensure!(shown(&reader)? == at[&manifests[target].wal_seq], "the open reader after {killed} kills");
+            ensure!(shown(&reader)? == *state_at(&at, manifests[target].wal_seq)?, "the open reader after {killed} kills");
             target += 1;
         }
     }

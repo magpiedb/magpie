@@ -1,6 +1,7 @@
 //! The upgrade in place of a store in a bucket (ANU-118, gate S; docs/DESIGN-UPGRADE.md B9). The old side is always a
-//! real server of the normal build (format 14, `MAGPIE_OLD_BIN`; the server of a release works too), never this build
-//! pretending. The new side is the server of this build, with the test format 15.
+//! real server of format 14 (`MAGPIE_OLD_BIN`: the release 0.2.1, or the normal build), never this build pretending.
+//! Its writes are counted by its own rule (`old_delete_records`). The new side is the server of this build, with the
+//! test format 15.
 
 use super::*;
 
@@ -18,7 +19,7 @@ pub fn can_run(can_proxy: bool) -> Result<(), String> {
     let why = match () {
         () if !magpiedb::testing::NEXT_FORMAT => return Err("this build has no older format to upgrade from: --features magpiedb/test-next-format".into()),
         () if !can_proxy => return Err("the fault proxy needs a plain http:// endpoint".into()),
-        () if old_bin().is_none() => "MAGPIE_OLD_BIN names no server of the normal build",
+        () if old_bin().is_none() => "MAGPIE_OLD_BIN names no server of format 14 (the normal build, or the release 0.2.1)",
         () => return Ok(()),
     };
     if std::env::var("S3_TESTS").is_ok_and(|v| v == "require") {
@@ -35,7 +36,29 @@ fn text(p: &Path) -> String {
 /// A server of the old build, up and serving. `at`: `["--dir", ..]` of a writer, or `["--read-only", "--cache-dir", ..]`.
 fn old_server(env: &Env, name: &str, prefix: &str, at: &[&str]) -> Res<Srv> {
     let bin = old_bin().ok_or("no old build")?;
-    Srv::start_bin(env, &bin, env.endpoint.as_deref(), name, prefix, at, &[])?.served(name)
+    let mut srv = Srv::start_bin(env, &bin, env.endpoint.as_deref(), name, prefix, at, &[])?.served(name)?;
+    srv.delete_records = old_delete_records(env)?;
+    Ok(srv)
+}
+
+/// The log records of one delete in the older build: two since D699 (ANU-149), one in a release before it (0.2.1).
+/// Its version text does not tell (this build says 0.2.1 too), so the server is asked, once in a run (ANU-153): a put
+/// and a delete on a prefix of their own, a clean stop (it uploads its last commit), and the log record of the newest
+/// manifest. Err: an answer that is neither 1 nor 2.
+pub fn old_delete_records(env: &Env) -> Res<u64> {
+    static ASKED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    if let Some(n) = ASKED.get() {
+        return Ok(*n);
+    }
+    let (p, bin) = ("old-delete-records", old_bin().ok_or("no old build")?);
+    let w = Srv::start_bin(env, &bin, env.endpoint.as_deref(), p, p, &["--dir", &text(&env.dir(p)), "--durability", "os"], &[])?.served(p)?;
+    send(w.port, &Op::Put { trace: 0, spans: vec![(0, "one span".into())] })?;
+    send(w.port, &Op::Delete { trace: 0, records: 0 })?; // `records` is what this asks
+    w.stop()?;
+    let at = in_bucket(&*env.bucket(p)?)?.0;
+    ensure!(at == 2 || at == 3, "the older build ({}) ends a put and a delete at log record {at}: a delete takes neither 1 nor 2 records", text(&bin));
+    println!("the older build takes {} log record(s) for a delete", at - 1);
+    Ok(*ASKED.get_or_init(|| at - 1))
 }
 
 fn old_writer(env: &Env, name: &str, prefix: &str, dir: &Path, more: &[&str]) -> Res<Srv> {
@@ -123,11 +146,7 @@ fn newest(b: &Bucket) -> Res<(u64, u32)> {
 fn old_store(env: &Env, prefix: &str, dir: &Path, seed: u64, writes: usize, text_bytes: usize) -> Res<(Vec<Op>, Writes)> {
     let w = old_writer(env, &format!("{prefix}-old"), prefix, dir, &[])?;
     let (mut made, mut ops) = (Writes::new(seed, text_bytes), Vec::new());
-    for _ in 0..writes {
-        let op = made.next();
-        send(w.port, &op)?;
-        ops.push(op);
-    }
+    more(&w, &mut made, &mut ops, writes)?;
     w.stop()?;
     Ok((ops, made))
 }
@@ -135,15 +154,14 @@ fn old_store(env: &Env, prefix: &str, dir: &Path, seed: u64, writes: usize, text
 /// A trace that is there with a score, a deleted one, and a word of the first one: the arguments of `answers`.
 fn questions(ops: &[Op], st: &State) -> Res<(u64, u64, String)> {
     let live = *st.iter().find(|(_, t)| t.spans.len() > 1 && !t.scores.is_empty()).ok_or("no trace with a score")?.0;
-    let gone = ops.iter().find_map(|o| if let Op::Delete { trace } = o { Some(*trace) } else { None }).ok_or("no delete was made")?;
+    let gone = ops.iter().find_map(|o| if let Op::Delete { trace, .. } = o { Some(*trace) } else { None }).ok_or("no delete was made")?;
     Ok((live, gone, st[&live].spans[&0].split(' ').next().unwrap_or("").to_string()))
 }
 
+/// `n` more writes to `srv`, each counted by the rule of its build (`Srv::write`).
 fn more(srv: &Srv, made: &mut Writes, ops: &mut Vec<Op>, n: usize) -> Res<()> {
     for _ in 0..n {
-        let op = made.next();
-        send(srv.port, &op)?;
-        ops.push(op);
+        ops.push(srv.write(made.next())?);
     }
     Ok(())
 }
@@ -183,7 +201,7 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     let n = n.served("up-new")?;
     check(&n, &st, usize::MAX, "the new writer after the upgrade")?;
     more(&n, &mut made, &mut ops, 40)?;
-    n.uploaded(ops.len() as u64)?;
+    n.uploaded(records(&ops))?;
     ensure!(newest(&direct)?.1 == NEW, "the newest manifest has format {}", newest(&direct)?.1);
     // Every manifest is whole, and each is of one format: a reader never meets half a store.
     let (manifests, _, _) = bucket_is_whole(&direct, false)?;
@@ -196,7 +214,7 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     ensure!(n.output().contains("still holds the store with format version 14") && n.output().contains("Now upgrade and restart the read-only servers"), "{}", n.output());
     // A new reader.
     let r2 = Srv::reader(env, "up-new-r", p, &env.dir("up-new-r"), &["--s3-refresh", "50ms"])?;
-    wait_for("the new reader to show the newest manifest", 30, || Ok(r2.storage()?["walSeq"] == json!(ops.len())))?;
+    wait_for("the new reader to show the newest manifest", 30, || Ok(r2.storage()?["walSeq"] == json!(records(&ops))))?;
     let st = state(&ops);
     check(&r2, &st, usize::MAX, "the new reader")?;
     let (live, gone, word) = questions(&ops, &st)?;
@@ -260,10 +278,10 @@ pub fn and_the_copy_of_a_reader(env: &Env) -> Res<Value> {
     ensure!(folder_format(&copy) == Some(OLD), "the copy has format {:?}", folder_format(&copy));
     let r = Srv::reader(env, "up-copy-new-r", p, &env.dir("up-copy-new-cache"), &["--s3-refresh", "50ms", "--copy-dir", &copy_dir])?;
     more(&n, &mut made, &mut ops, 20)?;
-    n.uploaded(ops.len() as u64)?;
+    n.uploaded(records(&ops))?;
     wait_for("the copy of the new reader", 60, || {
         let s = r.storage()?;
-        Ok(s["copy"]["answers"] == true && s["walSeq"] == json!(ops.len()))
+        Ok(s["copy"]["answers"] == true && s["walSeq"] == json!(records(&ops)))
     })?;
     check(&r, &state(&ops), usize::MAX, "the copy of the new reader")?;
     ensure!(folder_format(&copy) == Some(NEW), "the copy has format {:?} after it", folder_format(&copy));
@@ -303,7 +321,7 @@ pub fn of_an_empty_folder(env: &Env) -> Res<Value> {
     let n = new_auto(env, env.endpoint.as_deref(), "down-3", p, &d, &["--s3-take-over"], &[])?.served("down-3")?;
     check(&n, &state(&ops), usize::MAX, "the new writer on a download")?;
     more(&n, &mut made, &mut ops, 20)?;
-    n.uploaded(ops.len() as u64)?;
+    n.uploaded(records(&ops))?;
     ensure!(newest(&direct)?.1 == NEW, "the newest manifest is not of the new format");
     n.stop()?;
     // The folder is the writer's own from now on: no flag, no lease.
@@ -377,7 +395,7 @@ pub fn while_another_writer_takes_the_bucket(env: &Env) -> Res<Value> {
         // The other writer, of the old build.
         let w = old_writer(env, &format!("{p}-w2"), &p, &env.dir(&format!("{p}-w2")), &["--s3-take-over"])?;
         more(&w, &mut made, &mut ops, 10)?;
-        w.uploaded(ops.len() as u64)?;
+        w.uploaded(records(&ops))?;
         let ids: BTreeSet<String> = direct.manifests().map_err(s)?.iter().map(|(k, _)| Ok(direct.manifest(*k).map_err(s)?.writer_id)).collect::<Res<_>>()?;
         hold.go()?;
         let e = refused(n)?;
@@ -413,8 +431,8 @@ pub fn and_a_lost_answer(env: &Env) -> Res<Value> {
             fired(&proxy, rule, "the manifest whose answer is lost")?;
             wait_for("the new files in the bucket", 60, || Ok(newest(&direct)?.1 == NEW))?;
             more(&n, &mut made, &mut ops, 5)?;
-            n.uploaded(ops.len() as u64)?;
-            ensure!(in_bucket(&direct)?.0 == ops.len() as u64 && n.storage()?["fenced"].is_null(), "{p}: the report and the bucket differ: {}", n.storage()?);
+            n.uploaded(records(&ops))?;
+            ensure!(in_bucket(&direct)?.0 == records(&ops) && n.storage()?["fenced"].is_null(), "{p}: the report and the bucket differ: {}", n.storage()?);
             ensure!(direct.manifest(n0 + 1).map_err(s)?.number(&p).map_err(s)? == OLD, "{p}: the claim is not the old store");
             bucket_is_whole(&direct, false)?;
             check(&n, &state(&ops), usize::MAX, &p)?;
@@ -524,7 +542,7 @@ pub fn killed_at_any_moment(env: &Env) -> Res<Value> {
         let n = new_auto(env, env.endpoint.as_deref(), &format!("{p}-n"), &p, &dir, &["--s3-take-over"], &[])?.served(&p)?;
         check(&n, &st, usize::MAX, &format!("{p}: the start after the kill"))?;
         more(&n, &mut made, &mut ops, 3)?;
-        n.uploaded(ops.len() as u64)?;
+        n.uploaded(records(&ops))?;
         ensure!(newest(&direct)?.1 == NEW, "{p}: the newest manifest is not of the new format");
         bucket_is_whole(&direct, false)?;
         check(&n, &state(&ops), usize::MAX, &format!("{p}: after more writes"))?;
@@ -547,7 +565,7 @@ pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     let w = Srv::writer_at(env, Some(&proxy.endpoint()), "long-w", p, &env.dir("long-w"), &args)?;
     let mut writes = Writes::new(67, 200);
     let mut ops = fill(&w, &mut writes, 5)?;
-    w.uploaded(ops.len() as u64)?;
+    w.uploaded(records(&ops))?;
     let n0 = w.storage()?["manifest"].as_u64().unwrap_or(0);
     let slow = proxy.add(Rule::on("PUT", "/seg/", Fault::Delay(Duration::from_secs(8 * scale()))));
     ops.extend(fill(&w, &mut writes, 1)?);
@@ -557,7 +575,7 @@ pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     ensure!(e.contains("another writer may hold"), "{e}");
     let renewed = w.storage()?["manifest"].as_u64().unwrap_or(0) - n0;
     ensure!(renewed > 0, "no manifest kept the lease during the upload");
-    w.uploaded(ops.len() as u64)?;
+    w.uploaded(records(&ops))?;
     ensure!(w.storage()?["fenced"].is_null(), "the writer lost the store: {}", w.storage()?);
     check(&w, &state(&ops), usize::MAX, "the writer after the long upload")?;
     w.stop()?;

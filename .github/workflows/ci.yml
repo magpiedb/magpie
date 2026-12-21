@@ -2,6 +2,11 @@ name: ci
 # Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: on a private
 # repo a macOS minute counts as 10 Linux minutes, and one push used to start 4 jobs of 12 minutes (2 systems, the
 # branch and main). Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
+#
+# The Linux tests run as parallel jobs: the tests of magpiedb in three shards (.github/core-tests.py), our Tantivy,
+# the server with every S3 test against MinIO, the viewer, the end-to-end runs, and the bindings with the benchmark
+# checks. Each Rust job keeps its dependencies in a cache (Swatinem/rust-cache, never the crates of this workspace);
+# only a push to main saves one, so pull requests do not push out the caches of main.
 on:
   push:
     branches: [main]
@@ -43,46 +48,202 @@ jobs:
         working-directory: bindings/python
       - run: test "$(node -p 'require("./package.json").private ?? false')" = false && npm pack --dry-run
         working-directory: bindings/node
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+  # load_memory alone: it needs 4 CPUs (GitHub's Linux machines have 4) and says SKIPPED on fewer, which is no pass.
+  core_load_memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      # The three shards build the same thing: one cache, saved by core_rest alone (one writer per key).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: core
+          cache-bin: false
+          save-if: false
+      - shell: bash
+        run: |
+          echo "CPUs: $(nproc)"
+          args=$(.github/core-tests.py load_memory)
+          # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
+          cargo test --release --locked -p magpiedb $args -- --test-threads=4 --show-output 2>&1 | tee "$RUNNER_TEMP/load_memory.log"
+          if grep -q SKIPPED "$RUNNER_TEMP/load_memory.log"; then echo "load_memory was SKIPPED on $(nproc) CPUs: that is no pass"; exit 1; fi
+  # The model test and the scan of gate 6 of magpiedb, apart from the rest.
+  core_heavy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: core
+          cache-bin: false
+          save-if: false
+      - run: |
+          args=$(.github/core-tests.py heavy)
+          # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
+          cargo test --release --locked -p magpiedb $args -- --test-threads=4
+  # Every other test of magpiedb: the unit tests, each test file that the two shards above do not name (a new file
+  # runs here with no change of this workflow), and the doc tests.
+  core_rest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: core
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - run: |
+          args=$(.github/core-tests.py rest)
+          # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
+          cargo test --release --locked -p magpiedb $args -- --test-threads=4
+      - run: cargo test --release --locked -p magpiedb --doc
+  # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
+  tantivy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tantivy
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - run: |
+          cargo test --release --locked -p magpiedb-tantivy --test magpie_changes
+          cargo test --release --locked -p magpiedb-tantivy --lib -- postings:: positions::
+  # magpie-s3 and its fault proxy; magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC,
+  # the query API; and every S3 test of tests/s3.rs against a local MinIO (S3_TESTS=require: a missing MinIO fails).
+  # The 8 tests of an upgrade print NOT RUN in the normal build: they run in the build with the test format, against
+  # the server of the normal build. .github/s3-results.py checks that each test of the list passed in one of the two.
+  server_and_s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      S3_TESTS: require
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: server
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - run: |
+          minio=$(.github/minio.sh "$RUNNER_TEMP/minio")
+          echo "MINIO_BIN=$minio" >> "$GITHUB_ENV"
+      - run: cargo test --release --locked -p magpie-s3 -p magpie-s3-fault
+      # The harness starts its own MinIO on 127.0.0.1:0 only when no bucket is named.
+      - run: |
+          unset S3_TEST_BUCKET S3_TEST_ENDPOINT
+          S3_TEST_RESULT="$RUNNER_TEMP/s3-normal.json" cargo test --release --locked -p magpie-server
+      - run: |
+          unset S3_TEST_BUCKET S3_TEST_ENDPOINT
+          cargo build --release --locked -p magpie-server
+          MAGPIE_OLD_BIN="$PWD/target/release/magpie-server" S3_TEST_RESULT="$RUNNER_TEMP/s3-upgrade.json" cargo test --release --locked -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade
+      - run: .github/s3-results.py "$RUNNER_TEMP/s3-normal.json" "$RUNNER_TEMP/s3-upgrade.json"
+  # The web viewer (web/viewer, D-ui-1; its own pnpm package and lockfile): its types and its tests (Vitest).
+  # `cargo test -p magpie-server` in server_and_s3 fails if the committed build is not the build of these sources
+  # (the stamp, D-ui-2).
+  viewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - run: cargo test --release -p magpiedb -- --test-threads=4
-      # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
-      - run: |
-          cargo test --release -p magpiedb-tantivy --test magpie_changes
-          cargo test --release -p magpiedb-tantivy --lib -- postings:: positions::
-      # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API.
-      - run: cargo test --release -p magpie-server
-      # The web viewer (web/viewer, D-ui-1; its own pnpm package and lockfile): its types and its tests (Vitest).
-      # `cargo test -p magpie-server` above already failed if the committed build is not the build of these sources
-      # (the stamp, D-ui-2).
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10.33.0
       - run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
+  # A standard OpenTelemetry SDK (from npm) sends a fake agent run; the run is found through the HTTP API (run.mjs).
+  # Then the viewer in Chromium, Firefox and WebKit against a server with the demo data: the dev data set and live
+  # runs (viewer.mjs).
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: e2e
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
       # bench/gen.mjs takes its words from the system word list, which a plain Linux runner does not have.
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y wamerican
-      # The 8 benchmark checks on the small dev data set (D12): a wrong answer fails the build.
+      - run: sudo apt-get update && sudo apt-get install -y wamerican
+      - run: cargo build --release --locked -p magpie-server && node bench/gen.mjs dev
+      - run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
+        working-directory: crates/server/e2e
+  # The 8 benchmark checks on the small dev data set (D12): a wrong answer fails the build. Then the Node package
+  # (build, its tests, the same 8 checks through it) and the Python package on the oldest Python of its abi3 wheel
+  # (3.9; setup-python has no 3.9 for macOS arm64, uv has): build with maturin, its tests (with the shared
+  # examples), and the same 8 checks through it.
+  bindings_and_bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: bindings
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y wamerican
       - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
-      # A standard OpenTelemetry SDK (from npm) sends a fake agent run; the run is found through the HTTP API
-      # (run.mjs). Then the viewer in Chromium, Firefox and WebKit against a server with the demo data: the dev data
-      # set and live runs (viewer.mjs).
-      - run: cargo build --release -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
-      # The Node package: build, its tests, and the same 8 checks through it.
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node
       - run: node bench/node/run.mjs dev
-      # The Python package on the oldest Python of its abi3 wheel (3.9; setup-python has no 3.9 for macOS arm64, uv
-      # has): build with maturin, its tests (with the shared examples), and the same 8 checks through it.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
+        working-directory: bindings/python
+      - run: bindings/python/.venv/bin/python bench/python/run.py dev
+  # macOS, only when started by hand: the whole of the Linux tests but the S3 tests, in ONE job (8 macOS jobs would
+  # build the same crates 8 times, at 10 Linux minutes per minute). A run by hand from main saves its cache.
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: cargo test --release --locked -p magpiedb -- --test-threads=4
+      - run: |
+          cargo test --release --locked -p magpiedb-tantivy --test magpie_changes
+          cargo test --release --locked -p magpiedb-tantivy --lib -- postings:: positions::
+      - run: cargo test --release --locked -p magpie-server
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10.33.0
+      - run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
+      - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
+      - run: cargo build --release --locked -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
+      - run: npm ci && npm run build && npm test
+        working-directory: bindings/node
+      - run: node bench/node/run.mjs dev
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false

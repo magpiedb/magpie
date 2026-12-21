@@ -36,6 +36,9 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  browser with a read key or a code of `mcp login-code` (README: MCP)
   [--logins-file <path>]         where the MCP logins are kept (hashes only, mode 600). Default: mcp-logins.json
                                  next to --keys-file; not in the store folder
+  [--trusted-proxy <IP|CIDR>]    with --public-url: a proxy in front of the server (repeat for more). Its
+                                 X-Forwarded-For or Forwarded names the caller that the login limits count; from
+                                 any other peer they are ignored. Default: none, not even 127.0.0.1
   [--tls-cert <pem> --tls-key <pem>]  TLS on both ports. The server's certificate (the first of the file) not valid
                                  now stops the start; one that ends within 30 days (or a third of its time), or
                                  another certificate of the file that is not valid, gets a warning
@@ -301,6 +304,8 @@ struct Args {
     public_url: Option<String>,
     /// `--logins-file`: None, next to the key file.
     logins_file: Option<PathBuf>,
+    /// `--trusted-proxy`: the peers whose forwarding headers name the caller of the MCP login (`oauth_caller.rs`).
+    trusted_proxies: Vec<magpie_server::oauth::TrustedProxy>,
 }
 
 /// What `--http-addr` and `--grpc-addr` take (a host name is not looked up).
@@ -744,6 +749,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         cors_no_keys: false,
         public_url: None,
         logins_file: None,
+        trusted_proxies: Vec::new(),
     };
     let (mut cert, mut key) = (None, None);
     for (flag, value) in flags(std::env::args().skip(if demo { 2 } else { 1 }))? {
@@ -815,6 +821,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--cors-allow-no-keys" => a.cors_no_keys = value == "true",
             "--public-url" => a.public_url = Some(magpie_server::oauth::public_url(&value)?),
             "--logins-file" => a.logins_file = Some(PathBuf::from(&value)),
+            // The message never quotes the value (`bad` does): it may be a network of the admin's own.
+            "--trusted-proxy" => a.trusted_proxies.push(value.parse().map_err(|e: &str| e.to_owned())?),
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -888,6 +896,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         (AuthMode::None, Some(_)) => return Err("--public-url (the MCP browser login) needs --auth keys --keys-file <path>: a person approves an agent with a read key, or with a code of `magpie-server mcp login-code`".into()),
         (_, Some(_)) if !a.mcp => return Err("--public-url is the MCP browser login: it does not work with --no-mcp".into()),
         (_, None) if a.logins_file.is_some() => return Err("--logins-file is for --public-url (the MCP browser login)".into()),
+        (_, None) if !a.trusted_proxies.is_empty() => return Err("--trusted-proxy is for --public-url (the MCP browser login)".into()),
         _ => {}
     }
     // On Linux both would be taken, and the second one fails only when it listens (`Ports::open`). A wildcard address
@@ -1476,7 +1485,7 @@ async fn main() -> ExitCode {
         (Some(url), Some(keys_file)) => {
             let file = a.logins_file.clone().unwrap_or_else(|| magpie_server::oauth_book::default_path(keys_file));
             match magpie_server::oauth::OAuth::open(url, &file, !a.tenants) {
-                Ok(o) => Some(Arc::new(o)),
+                Ok(o) => Some(Arc::new(o.with_trusted_proxies(a.trusted_proxies.clone()))),
                 Err(e) => {
                     eprintln!("magpie-server: the MCP browser login cannot start: {e}. Give --logins-file <path> in a folder this server can write (not the store folder)");
                     return ExitCode::FAILURE;
@@ -1884,6 +1893,7 @@ async fn main() -> ExitCode {
         rows.push(("Listens on", format!("{}, {} (0.0.0.0 or [::]: every network address of this computer)", bound[0], bound[1])));
     }
     rows.push(("Viewer", if a.ui { viewer } else { "off (--no-ui)".into() }));
+    rows.extend(oauth.as_ref().and_then(|o| say::mcp_proxies(o.trusted_proxies())));
     // The last row: a reader that has it has the whole message, and the ports are bound.
     rows.push(say::addresses(bound[0], bound[1], tls.is_some(), a.read_only));
     // Before the start message: a supervisor may stop the server as soon as it reads it, and that stop must be a

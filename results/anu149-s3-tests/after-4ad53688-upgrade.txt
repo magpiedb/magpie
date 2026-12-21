@@ -1,0 +1,19 @@
+slot.sh: waiting for a free heavy-job slot (load 3, limit 16, 5 slots)
+    Finished `release` profile [optimized] target(s) in 0.37s
+     Running tests/s3.rs (target/test-feature-test-next-format/release/deps/s3-e257b7de72913fb2)
+
+running 8 tests (magpie-server --s3 against a local MinIO)
+test upgrade_of_a_writer_and_its_readers ... ok {"formats":[14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15],"manifests":27,"oldReaderAfterTheCleanup":{"errors":57,"right":0,"wrong":0},"writes":120}
+test upgrade_and_the_copy_of_a_reader ... ok {"errorsOfTheNewReader":0}
+test upgrade_of_an_empty_folder ... ok {"writes":140}
+test upgrade_by_the_command_and_back ... ok {"writes":120}
+test upgrade_while_another_writer_takes_the_bucket ... ok {"races":2}
+test upgrade_and_a_lost_answer ... ok {"lostAnswers":4}
+test upgrade_killed_after_each_step ... ok {"kills":34,"startsOfTheOldServerAfterAKill":12}
+test upgrade_killed_at_any_moment ... ok {"answersOfTheOldReader":108851,"hit":{"after the first upload":5,"before the store was in the folder":10,"between the claim and the first upload":5,"between the switch to the new files and the claim":8,"in the upgrade":12},"kills":40,"wrongStores":0}
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 10912 billed; {"delete":0,"deleteBatches":196,"failed":256,"get":1930,"head":0,"list":1108,"multipartCalls":0,"multipartParts":0,"other":0,"put":7874}
+
+test result: ok. 8 passed; 0 failed
+
+exit 0
