@@ -255,3 +255,63 @@ async fn an_expired_extra_certificate_is_a_warning_not_a_stop() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Sends one HTTP/1.1 request on `conn` (kept open) and reads its answer: the status, the head in lower case, the body.
+async fn request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(conn: &mut tokio::io::BufReader<S>, head: &str, body: &str) -> (u16, String, String) {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    conn.get_mut().write_all(format!("{head}content-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    let mut got = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(conn.read_line(&mut line).await.unwrap() > 0, "the server closed the connection");
+        if line == "\r\n" {
+            break;
+        }
+        got += &line.to_ascii_lowercase();
+    }
+    let len: usize = got.lines().find_map(|l| l.strip_prefix("content-length: ")).expect("a content-length").trim().parse().unwrap();
+    let mut b = vec![0; len];
+    conn.read_exact(&mut b).await.unwrap();
+    (got[9..12].parse().unwrap(), got, String::from_utf8(b).unwrap())
+}
+
+/// The MCP login behind a TLS-terminating proxy on loopback (`--trusted-proxy 127.0.0.1`): on one TLS connection,
+/// two forwarded callers have a minute of login pages each (ANU-117).
+#[tokio::test]
+async fn behind_tls_each_forwarded_caller_has_its_own_login_pages() {
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    let dir = temp("proxy");
+    let (pem, key) = cert(&dir, "ok", now() - 86_400, now() + 60 * 86_400);
+    let (_, line) = magpie_server::auth::new_key("default", "read").unwrap();
+    std::fs::write(dir.join("keys.jsonl"), format!("{line}\n")).unwrap();
+    let mut cmd = server();
+    cmd.args(["--dir", dir.join("store").to_str().unwrap(), "--tls-cert", pem.to_str().unwrap(), "--tls-key", key.to_str().unwrap(), "--durability", "none", "--no-ui"]);
+    cmd.args(["--auth", "keys", "--keys-file", dir.join("keys.jsonl").to_str().unwrap(), "--public-url", "https://magpie.example.com", "--trusted-proxy", "127.0.0.1"]);
+    let started = common::start(cmd);
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from_pem_file(dir.join("ca.pem")).unwrap()).unwrap();
+    let tls = tokio_rustls::TlsConnector::from(Arc::new(ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()));
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", started.http)).await.unwrap();
+    let mut conn = tokio::io::BufReader::new(tls.connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap());
+    let host = format!("host: localhost:{}\r\n", started.http);
+    let registration = r#"{"client_name":"Test Agent","redirect_uris":["http://127.0.0.1/callback"]}"#;
+    let (status, _, body) = request(&mut conn, &format!("POST /oauth/register HTTP/1.1\r\n{host}content-type: application/json\r\nx-forwarded-for: 198.51.100.1\r\n"), registration).await;
+    assert_eq!(status, 201, "{body}");
+    let client_id = body.split("\"client_id\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let page = format!("GET /oauth/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A53123%2Fcallback&code_challenge={}&code_challenge_method=S256 HTTP/1.1\r\n{host}", "a".repeat(43));
+    for i in 0..30 {
+        assert_eq!(request(&mut conn, &format!("{page}x-forwarded-for: 203.0.113.1\r\n"), "").await.0, 200, "{i}");
+    }
+    let (status, head, body) = request(&mut conn, &format!("{page}x-forwarded-for: 203.0.113.1\r\n"), "").await;
+    assert!(status == 429 && head.contains("retry-after: 60\r\n") && !body.contains("203.0.113"), "{status} {head}");
+    for i in 0..30 {
+        assert_eq!(request(&mut conn, &format!("{page}forwarded: for=\"[2001:db8::7]:443\";proto=https\r\n"), "").await.0, 200, "the second caller: {i}");
+    }
+    assert_eq!(request(&mut conn, &format!("{page}x-forwarded-for: 2001:db8::8\r\n"), "").await.0, 429, "the same /64");
+    let mut child = started.child;
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let err = started.err.join().unwrap();
+    assert!(err.contains("MCP proxies") && !err.contains("203.0.113") && !err.contains("2001:db8"), "{err}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

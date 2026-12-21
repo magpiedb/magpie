@@ -1,0 +1,14 @@
+ANU-117: the four tests of commit 697d618a on the server code of main (before the fix), Linux VM, 2026-12-20.
+cargo test --release -p magpie-server --test oauth -- one_caller forwarding_headers
+
+test one_caller_cannot_use_up_the_wrong_login_codes_of_others ... FAILED
+test forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing ... FAILED
+test one_caller_cannot_use_up_the_registrations_of_others ... FAILED
+test one_caller_cannot_use_up_the_login_pages_of_others ... FAILED
+
+one_caller_cannot_use_up_the_wrong_login_codes_of_others: panicked at crates/server/tests/oauth.rs:752:5: after 5 wrong codes of one caller, its next code check got 200 (the page 'Allow access'), not 429
+forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing: panicked at crates/server/tests/oauth.rs:752:5: the 31st login page of one address got 200, not 429 (the body is the page 'Log in')
+one_caller_cannot_use_up_the_registrations_of_others: panicked at crates/server/tests/oauth.rs:752:5: the 11th registration of one caller got 201, not 429
+one_caller_cannot_use_up_the_login_pages_of_others: panicked at crates/server/tests/oauth.rs:770:5: caller B got no login page (status 200 with its cookie) after 300 login pages of caller A
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.17s

@@ -68,7 +68,7 @@
     },
     {
       "name": "MCP login",
-      "description": "The MCP browser login (OAuth 2.1): only on a server with `--auth keys` and `--public-url`. An AI agent finds it from the 401 of `/mcp`; a person approves it once in the browser."
+      "description": "The MCP browser login (OAuth 2.1): only on a server with `--auth keys` and `--public-url`. An AI agent finds it from the 401 of `/mcp`; a person approves it once in the browser. Its limits count per minute, for each caller and for the whole server. A caller is an IPv4 address or an IPv6 /64: the peer, or behind `--trusted-proxy` the address its forwarding headers name."
     },
     {
       "name": "Viewer",
@@ -2143,7 +2143,7 @@
             }
           },
           "400": {
-            "description": "A redirect URI that cannot be used (`invalid_redirect_uri`), or a registration that is not one (`invalid_client_metadata`).",
+            "description": "A redirect URI that cannot be used (`invalid_redirect_uri`), a registration that is not one (`invalid_client_metadata`), or forwarding headers of a `--trusted-proxy` that name no caller (`invalid_request`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2193,7 +2193,7 @@
             }
           },
           "429": {
-            "description": "Too many registrations on this server in the last minute.",
+            "description": "Too many registrations in the last minute: 10 of one caller, or 60 of the whole server. The answer does not say which.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2203,8 +2203,10 @@
             },
             "headers": {
               "Retry-After": {
+                "description": "Seconds to wait: always `60`.",
                 "schema": {
-                  "type": "string"
+                  "type": "string",
+                  "const": "60"
                 }
               }
             }
@@ -2231,7 +2233,7 @@
         "summary": "The consent page",
         "x-magpie-right": "public",
         "security": [],
-        "description": "The authorization request (RFC 6749 section 4.1.1, PKCE S256 required, RFC 8707 `resource`). An unknown app or a redirect URI it did not register: a page, never a redirect. Any other error goes back to the app with `error`, `state` and `iss` (RFC 9207).",
+        "description": "The authorization request (RFC 6749 section 4.1.1, PKCE S256 required, RFC 8707 `resource`). Every error of the link is a page, never a redirect: anyone can register a redirect URI (RFC 9700 section 4.11.2). The answer goes back to the app only after the person acts.",
         "parameters": [
           {
             "name": "response_type",
@@ -2318,7 +2320,7 @@
             }
           },
           "400": {
-            "description": "An unknown app, a redirect URI it did not register, or another error of the link (no PKCE with S256, another resource, a response_type that is not code): a page, never a redirect, and nothing is sent to the app.",
+            "description": "An unknown app, a redirect URI it did not register, another error of the link (no PKCE with S256, another resource, a response_type that is not code), or forwarding headers of a `--trusted-proxy` that name no caller: a page, never a redirect, and nothing is sent to the app.",
             "content": {
               "text/html": {
                 "schema": {
@@ -2328,11 +2330,20 @@
             }
           },
           "429": {
-            "description": "Too many login pages on this server in the last minute.",
+            "description": "Too many login pages in the last minute: 30 of one caller, or 300 of the whole server. Only a valid link of a registered app counts.",
             "content": {
               "text/html": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait: always `60`.",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
                 }
               }
             }
@@ -2396,7 +2407,7 @@
             "description": "Back to the app (`Location`): the code, `state` and `iss`, or `error=access_denied`."
           },
           "400": {
-            "description": "The page has ended, was used, or took 5 wrong tries.",
+            "description": "The page has ended, was used, or took 5 wrong tries. Or a login code came with forwarding headers of a `--trusted-proxy` that name no caller: no try of the page.",
             "content": {
               "text/html": {
                 "schema": {
@@ -2461,11 +2472,20 @@
             }
           },
           "429": {
-            "description": "Too many wrong login codes on this server in the last minute (wrong API keys are not counted).",
+            "description": "Too many wrong login codes in the last minute: 5 of one caller, or 30 of the whole server. Wrong API keys are not counted, and this answer is no try of the page.",
             "content": {
               "text/html": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait: always `60`.",
+                "schema": {
+                  "type": "string",
+                  "const": "60"
                 }
               }
             }

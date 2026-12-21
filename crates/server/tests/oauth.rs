@@ -8,11 +8,13 @@
 mod common;
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::Router;
 use magpiedb::{Durability, Options, Span, Store};
@@ -68,15 +70,45 @@ struct Oneshot(Router);
 
 impl Http for Oneshot {
     async fn send(&self, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
-        let mut req = Request::builder().method(method).uri(path);
-        for (k, v) in headers {
-            req = req.header(*k, v);
-        }
-        let resp = self.0.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
-        let (status, headers) = (resp.status(), resp.headers().clone());
-        let body = String::from_utf8(axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
-        Resp { status, headers, body }
+        oneshot(&self.0, None, method, path, headers, body).await
     }
+}
+
+impl Oneshot {
+    /// The router as a connection from `addr` reaches it: `serve::http` gives each request its `ConnectInfo`.
+    fn from(&self, addr: &str) -> From {
+        From(self.0.clone(), addr.parse().unwrap(), Vec::new())
+    }
+}
+
+/// The router, reached from one address (`ConnectInfo`), with these headers on every request.
+struct From(Router, SocketAddr, Vec<(&'static str, String)>);
+
+impl From {
+    fn with(&self, headers: Vec<(&'static str, String)>) -> From {
+        From(self.0.clone(), self.1, headers)
+    }
+}
+
+impl Http for From {
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
+        let all: Vec<(&str, String)> = headers.iter().cloned().chain(self.2.iter().cloned()).collect();
+        oneshot(&self.0, Some(self.1), method, path, &all, body).await
+    }
+}
+
+async fn oneshot(app: &Router, peer: Option<SocketAddr>, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
+    let mut req = Request::builder().method(method).uri(path);
+    for (k, v) in headers {
+        req = req.header(*k, v);
+    }
+    if let Some(p) = peer {
+        req = req.extension(ConnectInfo(p));
+    }
+    let resp = app.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    let body = String::from_utf8(axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    Resp { status, headers, body }
 }
 
 struct Binary {
@@ -263,6 +295,11 @@ struct Setup {
 }
 
 fn setup() -> Setup {
+    setup_trusting(&[])
+}
+
+/// `setup` with `--trusted-proxy` `proxies`.
+fn setup_trusting(proxies: &[&str]) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     two_tenants(dir.path());
     let mut text = String::new();
@@ -276,7 +313,8 @@ fn setup() -> Setup {
     std::fs::write(dir.path().join("keys.jsonl"), &text).unwrap();
     let keys = Arc::new(Keys::open(dir.path().join("keys.jsonl"), false).unwrap());
     let tenants = Arc::new(Tenants::new(dir.path().join("tenants"), opts(), 10).unwrap());
-    let oauth = Arc::new(OAuth::open(PUBLIC, dir.path().join("mcp-logins.json"), false).unwrap());
+    let trusted = proxies.iter().map(|p| p.parse().unwrap()).collect();
+    let oauth = Arc::new(OAuth::open(PUBLIC, dir.path().join("mcp-logins.json"), false).unwrap().with_trusted_proxies(trusted));
     let app = Oneshot(Server::with_tenants(tenants.clone(), 16 << 20).with_keys(keys.clone()).with_mcp().with_oauth(oauth.clone()).http());
     Setup { dir, app, oauth, keys, tenants, acme, acme_write, globex, keys_text: text }
 }
@@ -709,6 +747,117 @@ async fn with_no_keys_or_no_public_url_nothing_changes() {
     assert_eq!(post_form(h, &p, &[("action", "check"), ("credential", code.trim())]).await.status, StatusCode::UNAUTHORIZED);
 }
 
+// Limits per caller (ANU-117): one caller (an IPv4 address, or the /64 of an IPv6 one) cannot use up the minute of
+// the others. The four tests below failed on the code with only the limits of the whole server.
+
+/// `GET` of a valid login link of `client_id`: its status, and whether it set the page's cookie.
+async fn open_page<H: Http>(h: &H, client_id: &str, extra: &[(&str, String)]) -> Resp {
+    let (_, challenge) = pkce();
+    h.send("GET", &authorize_path(client_id, REDIRECT, &challenge, "st-1"), extra, String::new()).await
+}
+
+fn has_page(r: &Resp) -> bool {
+    r.status == StatusCode::OK && r.header("set-cookie").contains("mgp_login_")
+}
+
+/// The answer of a limit: static, no address, nothing to follow, and the minute to wait.
+fn limited(r: &Resp, never: &[&str]) {
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
+    assert_eq!((r.header("retry-after"), r.header("cache-control")), ("60", "no-store"));
+    assert!(r.headers.get("location").is_none() && r.headers.get("set-cookie").is_none(), "{:?}", r.headers);
+    for n in never {
+        assert!(!r.body.contains(n), "the answer names {n}: {}", r.body);
+    }
+}
+
+#[tokio::test]
+async fn one_caller_cannot_use_up_the_login_pages_of_others() {
+    let s = setup();
+    let client_id = client(&s.app.from("192.0.2.200:5000")).await;
+    let (a, b) = (s.app.from("192.0.2.1:40000"), s.app.from("198.51.100.7:40000"));
+    let mut answers = Vec::new();
+    for _ in 0..300 {
+        answers.push(open_page(&a, &client_id, &[]).await);
+    }
+    // B first: a page with its cookie, after all 300 of A.
+    assert!(has_page(&open_page(&b, &client_id, &[]).await), "another caller got no login page");
+    assert_eq!(answers.iter().take(30).filter(|r| has_page(r)).count(), 30);
+    for r in &answers[30..] {
+        limited(r, &["192.0.2.1", "198.51.100.7"]);
+    }
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing() {
+    // No --trusted-proxy, and proxies that are not this peer.
+    for s in [setup(), setup_trusting(&["10.0.0.0/8", "192.0.2.3", "2001:db8::/32"])] {
+        forged_headers_change_nothing(s).await;
+    }
+}
+
+async fn forged_headers_change_nothing(s: Setup) {
+    let client_id = client(&s.app.from("192.0.2.200:5000")).await;
+    let forged = |i: usize| -> Vec<(&'static str, String)> {
+        match i % 5 {
+            0 => vec![("x-forwarded-for", format!("203.0.113.{i}"))],
+            1 => vec![("forwarded", format!("for=198.51.100.{i}"))],
+            2 => vec![("x-forwarded-for", format!("203.0.113.{i}")), ("forwarded", format!("for=\"[2001:db8::{i:x}]:443\""))],
+            3 => vec![("x-forwarded-for", "not an address,,".into()), ("forwarded", "for=unknown;for=\"[::1".into())],
+            _ => vec![("x-forwarded-for", format!("10.0.0.{i}, 203.0.113.{i}")), ("x-forwarded-for", format!("[2001:db8::{i:x}]:80"))],
+        }
+    };
+    // One address, another source port and other headers each time: still one caller.
+    for i in 0..30 {
+        let r = open_page(&s.app.from(&format!("192.0.2.1:{}", 40000 + i)), &client_id, &forged(i)).await;
+        assert!(has_page(&r), "{i}: {} {}", r.status, r.body);
+    }
+    limited(&open_page(&s.app.from("192.0.2.1:41000"), &client_id, &forged(7)).await, &["203.0.113", "192.0.2.1"]);
+    assert!(has_page(&open_page(&s.app.from("192.0.2.2:41000"), &client_id, &forged(7)).await), "another caller");
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn one_caller_cannot_use_up_the_registrations_of_others() {
+    let s = setup();
+    let a = s.app.from("192.0.2.1:40000");
+    for i in 0..10 {
+        assert_eq!(register(&a, &[CALLBACK]).await.status, StatusCode::CREATED, "{i}");
+    }
+    let r = register(&a, &[CALLBACK]).await;
+    limited(&r, &["192.0.2.1"]);
+    assert_eq!(r.json()["error"], "temporarily_unavailable");
+    assert_eq!(register(&s.app.from("198.51.100.7:40000"), &[CALLBACK]).await.status, StatusCode::CREATED, "another caller");
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn one_caller_cannot_use_up_the_wrong_login_codes_of_others() {
+    let s = setup();
+    let file = s.dir.path().join("mcp-logins.json");
+    let (code, _) = run_cli("login-code", &["--tenant", "acme", "--logins-file", file.to_str().unwrap()]);
+    s.oauth.reload().unwrap();
+    let (a, b) = (s.app.from("192.0.2.1:40000"), s.app.from("198.51.100.7:40000"));
+    let client_id = client(&a).await;
+    // 5 wrong codes of A: 4 answers 401, and the fifth ends the page.
+    let p = page(&a, &client_id, &pkce().1).await;
+    for i in 1..=5 {
+        let r = post_form(&a, &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await;
+        assert_eq!(r.status, if i == 5 { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED }, "{i}: {}", r.body);
+    }
+    // A fresh page of A: a code is not even looked at now, a good one neither; the page is not used up by it.
+    let p = page(&a, &client_id, &pkce().1).await;
+    for _ in 0..6 {
+        limited(&post_form(&a, &p, &[("action", "check"), ("credential", code.trim())]).await, &["192.0.2.1", code.trim()]);
+    }
+    // A good API key still works there, and B logs in with the code.
+    assert_eq!(post_form(&a, &p, &[("action", "check"), ("credential", &s.acme)]).await.status, StatusCode::OK);
+    let p = page(&b, &client_id, &pkce().1).await;
+    let r = post_form(&b, &p, &[("action", "check"), ("credential", code.trim())]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(s.tenants.close_all());
+}
+
 fn binary_cmd(dir: &Path, public: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-server"));
     cmd.args(["--tenants-dir", dir.join("tenants").to_str().unwrap(), "--auth", "keys", "--keys-file", dir.join("conf/keys.jsonl").to_str().unwrap(), "--public-url", public, "--durability", "none", "--no-ui"]);
@@ -810,11 +959,24 @@ fn the_flags_of_the_login_are_checked() {
         (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--public-url", "http://magpie.example.com"], "not this computer"),
         (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--public-url", "https://magpie.example.com/magpie"], "has a path"),
         (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--logins-file", "x.json"], "--logins-file is for --public-url"),
+        (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--trusted-proxy", "10.0.0.1"], "--trusted-proxy is for --public-url"),
     ] {
         let (code, err) = run(&args);
         assert_eq!(code, Some(2), "{args:?}: {err}");
         assert!(err.contains(want), "{args:?}: {err}");
     }
+    // A value of --trusted-proxy that is no address or network: one message, which never quotes it.
+    for bad in ["proxy.internal.example", "10.0.0.1/8", "0.0.0.0/0", "[::1]:80", "10.0.0.1,10.0.0.2", ""] {
+        for args in [vec!["--trusted-proxy", bad], vec![]] {
+            let flag = format!("--trusted-proxy={bad}");
+            let args = if args.is_empty() { vec![flag.as_str()] } else { args };
+            let (code, err) = run(&[&["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--public-url", PUBLIC, "--trusted-proxy", "10.0.0.0/8"][..], &args].concat());
+            assert_eq!(code, Some(2), "{args:?}: {err}");
+            assert!(err.contains("--trusted-proxy needs an IP address or a network in CIDR notation"), "{args:?}: {err}");
+            assert!(bad.is_empty() || !err.contains(bad), "the message quotes the value: {err}");
+        }
+    }
+    assert!(!tenants.exists() && !d.join("conf/mcp-logins.json").exists(), "a refused start made no file");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -827,4 +989,274 @@ fn the_flags_of_the_login_are_checked() {
         assert_eq!(code, Some(1), "{err}");
         assert!(err.contains("Give --logins-file <path> in a folder this server can write"), "{err}");
     }
+}
+
+/// A request through a trusted proxy (`10.0.0.1`) for `client`, with `X-Forwarded-For`.
+fn via(xff: &str) -> Vec<(&'static str, String)> {
+    vec![("x-forwarded-for", xff.to_string())]
+}
+
+#[tokio::test]
+async fn a_trusted_proxy_names_the_caller() {
+    let s = setup_trusting(&["10.0.0.0/8", "fd00::/8"]);
+    let proxy = s.app.from("10.0.0.1:40000");
+    let client_id = client(&s.app.from("192.0.2.200:5000")).await;
+    // Each caller behind the proxy has its own 30 pages, by either header.
+    for i in 0..30 {
+        assert!(has_page(&open_page(&proxy, &client_id, &via("203.0.113.9")).await), "{i}");
+    }
+    limited(&open_page(&proxy, &client_id, &via("203.0.113.9")).await, &["203.0.113.9", "10.0.0.1"]);
+    limited(&open_page(&proxy, &client_id, &[("forwarded", "for=203.0.113.9".into())]).await, &["203.0.113.9"]);
+    // A forged left part does not change the caller: the first untrusted from the right is the one.
+    limited(&open_page(&proxy, &client_id, &via("198.51.100.1, 203.0.113.9")).await, &["198.51.100.1"]);
+    limited(&open_page(&proxy, &client_id, &via("203.0.113.9, 10.9.9.9")).await, &[]);
+    assert!(has_page(&open_page(&proxy, &client_id, &via("203.0.113.10")).await));
+    assert!(has_page(&open_page(&proxy, &client_id, &[("forwarded", "for=203.0.113.11;proto=https".into())]).await));
+    assert!(has_page(&open_page(&proxy, &client_id, &[("x-forwarded-for", "203.0.113.12".into()), ("forwarded", "for=\"203.0.113.12:4711\"".into())]).await), "two families, one address");
+    // With no header the proxy itself is the caller; through an IPv6 proxy too.
+    assert!(has_page(&open_page(&proxy, &client_id, &[]).await));
+    assert!(has_page(&open_page(&s.app.from("[fd00::1]:443"), &client_id, &via("203.0.113.13")).await));
+    // IPv6: one /64 is one caller, whatever its host bits; the next /64 is another.
+    for i in 0..30 {
+        assert!(has_page(&open_page(&proxy, &client_id, &via(&format!("2001:db8:1:2::{:x}", i + 1))).await), "{i}");
+    }
+    limited(&open_page(&proxy, &client_id, &via("2001:db8:1:2:ffff::1")).await, &["2001:db8"]);
+    assert!(has_page(&open_page(&proxy, &client_id, &via("[2001:db8:1:3::1]:80")).await));
+    assert!(s.tenants.close_all());
+}
+
+/// Forwarding headers of a trusted proxy that name no caller: a static 400 that counts nothing, on every path.
+#[tokio::test]
+async fn unreadable_forwarding_of_a_trusted_proxy_is_refused_and_counts_nothing() {
+    let s = setup_trusting(&["10.0.0.0/8"]);
+    let proxy = s.app.from("10.0.0.1:40000");
+    let file = s.dir.path().join("mcp-logins.json");
+    let (code, _) = run_cli("login-code", &["--tenant", "acme", "--logins-file", file.to_str().unwrap()]);
+    s.oauth.reload().unwrap();
+    let bad: [Vec<(&'static str, String)>; 5] = [
+        via("nonsense-7f3a"),
+        via("10.0.0.9"),
+        via(""),
+        vec![("x-forwarded-for", "203.0.113.9".into()), ("forwarded", "for=203.0.113.8".into())],
+        vec![("forwarded", format!("for=203.0.113.9;ext=\"{}\"", "x".repeat(4100)))],
+    ];
+    let quiet = |r: &Resp| {
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+        assert!(r.headers.get("retry-after").is_none() && r.headers.get("location").is_none() && r.headers.get("set-cookie").is_none(), "{:?}", r.headers);
+        for n in ["nonsense-7f3a", "203.0.113", "10.0.0", "xxxx"] {
+            assert!(!r.body.contains(n), "the answer names {n}: {}", r.body);
+        }
+    };
+    // Registrations: 70 refused (more than the 60 of the whole server), then a caller still has its 10.
+    for i in 0..70 {
+        let r = register(&proxy.with(bad[i % 5].clone()), &[CALLBACK]).await;
+        quiet(&r);
+        assert_eq!((r.json()["error"].as_str(), r.header("cache-control")), (Some("invalid_request"), "no-store"));
+    }
+    for _ in 0..10 {
+        assert_eq!(register(&proxy.with(via("203.0.113.9")), &[CALLBACK]).await.status, StatusCode::CREATED);
+    }
+    let client_id = client(&proxy).await;
+    // Pages: 310 refused (more than the 300 of the whole server), then a caller still has its 30.
+    for i in 0..310 {
+        let r = open_page(&proxy, &client_id, &bad[i % 5]).await;
+        quiet(&r);
+        assert!(r.body.contains("forwarding headers"), "{}", r.body);
+    }
+    for _ in 0..30 {
+        assert!(has_page(&open_page(&proxy, &client_id, &via("198.51.100.5")).await));
+    }
+    // The login form: refused before the code is looked at, and no try of the page (10 > 5).
+    let r = open_page(&proxy, &client_id, &via("198.51.100.6")).await;
+    let p = Page { request: field(&r.body, "request"), csrf: field(&r.body, "csrf"), cookie: r.header("set-cookie").split(';').next().unwrap().to_string() };
+    let headers = |extra: &[(&'static str, String)]| [vec![("content-type", "application/x-www-form-urlencoded".to_string()), ("cookie", p.cookie.clone())], extra.to_vec()].concat();
+    let body = |credential: &str| form(&[("request", &p.request), ("csrf", &p.csrf), ("action", "check"), ("credential", credential)]);
+    for i in 0..10 {
+        let r = proxy.send("POST", "/oauth/authorize", &headers(&bad[i % 5]), body("ABCD-EFGH-JKMN")).await;
+        quiet(&r);
+    }
+    // A key does not need the caller: it is checked whatever the headers. A wrong one is the first try of the page.
+    let r = proxy.send("POST", "/oauth/authorize", &headers(&bad[0]), body(&format!("mgp_madeup{:040}", 3))).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.body);
+    let r = proxy.send("POST", "/oauth/authorize", &headers(&bad[0]), body(&s.acme)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = proxy.send("POST", "/oauth/authorize", &headers(&via("198.51.100.6")), body(code.trim())).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn the_whole_server_still_bounds_many_callers() {
+    let s = setup();
+    let at = |s: &Setup, i: usize| s.app.from(&format!("192.0.2.{}:40000", i + 1));
+    // Registrations: 15 of caller 0 (5 refused: they count nothing), 10 each of 5 more, then the server is full.
+    for i in 0..15 {
+        let r = register(&at(&s, 0), &[CALLBACK]).await;
+        if i < 10 { assert_eq!(r.status, StatusCode::CREATED) } else { limited(&r, &["192.0.2"]) }
+    }
+    for c in 1..6 {
+        for _ in 0..10 {
+            assert_eq!(register(&at(&s, c), &[CALLBACK]).await.status, StatusCode::CREATED, "{c}");
+        }
+    }
+    limited(&register(&at(&s, 6), &[CALLBACK]).await, &["192.0.2"]);
+    // A body that is no registration counts; a body that is not JSON (415) does not.
+    let s = setup();
+    let a = s.app.from("192.0.2.1:1");
+    for _ in 0..20 {
+        let r = a.send("POST", "/oauth/register", &[("content-type", "text/plain".into())], "{}".into()).await;
+        assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    for _ in 0..10 {
+        let r = a.send("POST", "/oauth/register", &[("content-type", "application/json".into())], "{not json".into()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+    limited(&register(&a, &[CALLBACK]).await, &[]);
+    // Pages: 30 each of 10 callers, then the server is full for an 11th.
+    let client_id = client(&s.app.from("198.51.100.1:1")).await;
+    for c in 0..10 {
+        for _ in 0..30 {
+            assert!(has_page(&open_page(&at(&s, c), &client_id, &[]).await), "{c}");
+        }
+    }
+    limited(&open_page(&at(&s, 10), &client_id, &[]).await, &["192.0.2"]);
+    // Wrong login codes: 5 each of 6 callers, then the server is full for a 7th; its good key still works.
+    let s = setup();
+    let client_id = client(&s.app.from("198.51.100.1:1")).await;
+    for c in 0..6 {
+        let p = page(&at(&s, c), &client_id, &pkce().1).await;
+        for i in 1..=5 {
+            let r = post_form(&at(&s, c), &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await;
+            assert_eq!(r.status, if i == 5 { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED }, "{c} {i}");
+        }
+    }
+    let p = page(&at(&s, 6), &client_id, &pkce().1).await;
+    limited(&post_form(&at(&s, 6), &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await, &["192.0.2"]);
+    assert_eq!(post_form(&at(&s, 6), &p, &[("action", "check"), ("credential", &s.acme)]).await.status, StatusCode::OK);
+    assert!(s.tenants.close_all());
+}
+
+/// Only a wrong login code counts: not a good code, a forged form, a wrong key or a token request.
+#[tokio::test]
+async fn only_wrong_login_codes_count() {
+    let s = setup();
+    let file = s.dir.path().join("mcp-logins.json");
+    let (code, _) = run_cli("login-code", &["--tenant", "acme", "--logins-file", file.to_str().unwrap()]);
+    s.oauth.reload().unwrap();
+    let a = s.app.from("192.0.2.1:40000");
+    let client_id = client(&a).await;
+    let p = page(&a, &client_id, &pkce().1).await;
+    for _ in 0..8 {
+        assert_eq!(post_form(&a, &p, &[("action", "check"), ("credential", code.trim())]).await.status, StatusCode::OK, "a good code");
+    }
+    let p = page(&a, &client_id, &pkce().1).await;
+    let forged = Page { request: p.request.clone(), csrf: "0".repeat(64), cookie: p.cookie.clone() };
+    for _ in 0..8 {
+        assert_eq!(post_form(&a, &forged, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await.status, StatusCode::FORBIDDEN, "a forged form");
+    }
+    for _ in 0..3 {
+        let p = page(&a, &client_id, &pkce().1).await;
+        for _ in 0..4 {
+            assert_eq!(post_form(&a, &p, &[("action", "check"), ("credential", &format!("mgp_madeup{:040}", 1))]).await.status, StatusCode::UNAUTHORIZED, "a wrong key");
+        }
+    }
+    for i in 0..20 {
+        assert_eq!(token(&a, &[("grant_type", "authorization_code"), ("code", &format!("mgpa_{i:064x}")), ("code_verifier", &"v".repeat(43)), ("redirect_uri", REDIRECT), ("client_id", &client_id)]).await.status, StatusCode::BAD_REQUEST);
+    }
+    // All 5 wrong codes of the minute are still there: 4 answers 401 and the fifth ends the page, none 429.
+    let p = page(&a, &client_id, &pkce().1).await;
+    for i in 1..=5 {
+        let r = post_form(&a, &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await;
+        assert_eq!(r.status, if i == 5 { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED }, "{i}: {}", r.body);
+    }
+    // A 429 is no try: 10 of them on a fresh page, then a wrong key is its first try (not the 11th: the page goes
+    // on), and the good key approves on it.
+    let p = page(&a, &client_id, &pkce().1).await;
+    for _ in 0..10 {
+        limited(&post_form(&a, &p, &[("action", "check"), ("credential", "ABCD-EFGH-JKMN")]).await, &["192.0.2.1"]);
+    }
+    assert_eq!(post_form(&a, &p, &[("action", "check"), ("credential", &format!("mgp_madeup{:040}", 2))]).await.status, StatusCode::UNAUTHORIZED);
+    let r = post_form(&a, &p, &[("action", "check"), ("credential", &s.acme)]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(code_of(&post_form(&a, &p, &[("action", "allow")]).await).len(), 69);
+    assert!(s.tenants.close_all());
+}
+
+/// One HTTP/1.1 connection, kept open: every request on it comes from the same peer.
+struct Conn(std::io::BufReader<std::net::TcpStream>, u16);
+
+impl Conn {
+    fn open(port: u16) -> Conn {
+        Conn(std::io::BufReader::new(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()), port)
+    }
+
+    /// `GET path` with `headers`: the status, the head in lower case, and the body.
+    fn get(&mut self, path: &str, headers: &[(&str, &str)]) -> (u16, String, String) {
+        use std::io::{BufRead, Read, Write};
+        let mut req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", self.1);
+        for (k, v) in headers {
+            req += &format!("{k}: {v}\r\n");
+        }
+        self.0.get_mut().write_all(format!("{req}\r\n").as_bytes()).unwrap();
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            assert!(self.0.read_line(&mut line).unwrap() > 0, "the server closed the connection");
+            if line == "\r\n" {
+                break;
+            }
+            head += &line.to_ascii_lowercase();
+        }
+        let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length: ")).expect("a content-length").trim().parse().unwrap();
+        let mut body = vec![0; len];
+        self.0.read_exact(&mut body).unwrap();
+        (head[9..12].parse().unwrap(), head, String::from_utf8(body).unwrap())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_binary_reads_forwarding_headers_only_from_a_trusted_proxy() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    two_tenants(d);
+    std::fs::create_dir_all(d.join("conf")).unwrap();
+    std::fs::write(d.join("conf/keys.jsonl"), format!("{}\n", new_key("acme", "read").unwrap().1)).unwrap();
+    // This test is the proxy, on loopback: three values, in both forms of the flag.
+    let mut cmd = binary_cmd(d, PUBLIC);
+    cmd.args(["--trusted-proxy", "127.0.0.1", "--trusted-proxy=::1", "--trusted-proxy", "10.0.0.0/8"]);
+    let srv = common::start(cmd);
+    let row = srv.line.lines().find(|l| l.trim_start().starts_with("MCP proxies")).unwrap_or_else(|| panic!("no row: {}", srv.line));
+    assert_eq!(row, "  MCP proxies  3 trusted (--trusted-proxy); the MCP login limits count the caller that their forwarding headers name");
+    let client_id = client(&Binary::new(srv.http)).await;
+    let path = || authorize_path(&client_id, REDIRECT, &pkce().1, "st-1");
+    // One connection: each request is resolved by its own headers.
+    let mut conn = Conn::open(srv.http);
+    for i in 0..30 {
+        assert_eq!(conn.get(&path(), &[("x-forwarded-for", "203.0.113.9")]).0, 200, "{i}");
+    }
+    let (status, head, body) = conn.get(&path(), &[("x-forwarded-for", "203.0.113.9")]);
+    assert_eq!(status, 429, "{body}");
+    assert!(head.contains("retry-after: 60\r\n") && head.contains("cache-control: no-store\r\n") && !head.contains("set-cookie") && !head.contains("location"), "{head}");
+    assert!(!body.contains("203.0.113") && !body.contains("127.0.0.1"), "{body}");
+    assert_eq!(conn.get(&path(), &[("forwarded", "for=203.0.113.10")]).0, 200, "another caller on the same connection");
+    assert_eq!(conn.get(&path(), &[]).0, 200, "with no header the proxy is the caller");
+    let (status, head, body) = conn.get(&path(), &[("x-forwarded-for", "nonsense-7f3a")]);
+    assert!(status == 400 && !body.contains("nonsense-7f3a") && !head.contains("retry-after"), "{status} {head} {body}");
+    assert_eq!(conn.get(&path(), &[("x-forwarded-for", "203.0.113.11")]).0, 200, "the connection is still open");
+    let log = stop(srv);
+    let file = std::fs::read_to_string(d.join("conf/mcp-logins.json")).unwrap();
+    for n in ["203.0.113", "nonsense-7f3a", "10.0.0.0"] {
+        assert!(!log.contains(n) && !file.contains(n), "{n} is in the log or the logins file: {log}");
+    }
+
+    // With no --trusted-proxy: no row, and the headers name no one: all is one caller, 127.0.0.1.
+    let srv = common::start(binary_cmd(d, PUBLIC));
+    assert!(!srv.line.contains("MCP proxies"), "{}", srv.line);
+    let mut conn = Conn::open(srv.http);
+    for i in 0..30 {
+        assert_eq!(conn.get(&path(), &[("x-forwarded-for", &format!("203.0.113.{i}"))]).0, 200, "{i}");
+    }
+    assert_eq!(conn.get(&path(), &[("x-forwarded-for", "198.51.100.1")]).0, 429);
+    assert_eq!(conn.get(&path(), &[("x-forwarded-for", "nonsense")]).0, 429, "not read: no 400");
+    stop(srv);
 }

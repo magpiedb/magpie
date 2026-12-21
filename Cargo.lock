@@ -1683,6 +1683,7 @@ dependencies = [
  "flate2",
  "hyper",
  "hyper-util",
+ "ipnet",
  "jsonschema",
  "libc",
  "magpie-s3",
