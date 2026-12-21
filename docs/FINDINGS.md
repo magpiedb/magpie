@@ -11484,3 +11484,44 @@ A measurement next to F180, on a Mac: `main` (`957ba95a`), on battery, another j
 - The words "write N" in the server's answers name a log record. After a delete, N is higher than the number of writes. The user pages say that `walSeq` is the last write, which stays true.
 - GitHub CI runs the S3 tests only after pull request 6 is merged.
 - The review (Codex, by reading, no run) found no check made weaker. Its open points, not fixed here: a test that panics can leave its helper threads running into the next tests; the cleanup of one sync test counts two records for a delete of an empty list, which the engine does not log; and no test stops the writer between the record of a delete and the record of its outcome on purpose (ANU-153, ANU-81).
+
+## F185. The real 0.2.1 server: a store in a bucket upgrades; 8 of 8 tests pass (ANU-153)
+
+**Status: TESTED, no time.** Date: 2026-12-21. Machine: a Mac with 10 CPUs and 24 GB, other work running. MinIO RELEASE.2025-10-15T17-29-55Z (the Homebrew bottle, not installed). The older server: `magpie-server-0.2.1-macos-arm64.tar.gz` of the GitHub release v0.2.1, SHA-256 `5cc6a9ae527537e0f9ce7791ef6fac76f4daa63bf30e29ae873af5db77bb20c9`, as in its `SHA256SUMS`. Files: `results/anu153-upgrade-from-0.2.1/`. No change of the product.
+
+**In plain words.** Before 0.3.0 we must show that a store in a bucket that the real 0.2.1 server made upgrades right. The tests could not show it: they counted two log records for each delete, and 0.2.1 writes one. Now the tests ask the older server how many it writes. All 8 pass with the real 0.2.1 server.
+
+**Before the fix (`70c2415a`).** With 0.2.1 as the older build: 2 passed, 6 failed (`before-70c2415a-old-0.2.1.txt`). Each of the 6 waited 60 s for a log record that a 0.2.1 writer never writes. The 2 that passed count no records: `upgrade_by_the_command_and_back` and `upgrade_killed_after_each_step`.
+
+**What changed (tests only).**
+
+- A delete carries the log records it takes on the server that took it. `Srv::write` sets them from the server's build, and `Op::records` reads them. Every `==` check stays.
+- The run asks the older server once (`upgrade::old_delete_records`): one put and one delete on a prefix of their own, a clean stop, and the log record of the newest manifest. An answer that is not 1 or 2 stops the run. 0.2.1 answered 1; the normal build answered 2.
+- The tests do not use the version text, because this build also says 0.2.1.
+- `sync.rs`: a delete of an empty list writes no log record (`Store::delete_traces`), but the test counted two. A temporary change of the test showed it first: the store was at record 74, the test at 86 (`repro-empty-delete-old-count.txt`, `repro-empty-delete-new-count.txt`).
+
+**After the fix (`3a8f9e4d`).**
+
+| run | result | file |
+|---|---|---|
+| the 8 upgrade tests, older build: the release 0.2.1 | 8 passed | `upgrade-old-0.2.1-3a8f9e4d.txt` |
+| the 8 upgrade tests, older build: the normal build of `3a8f9e4d` | 8 passed | `upgrade-old-normal-build-3a8f9e4d.txt` |
+| all S3 tests, normal build | 74 passed, 0 failed, 8 NOT RUN (the upgrade tests) | `s3-tests-3a8f9e4d.txt` |
+| `cargo check --workspace --all-targets` | exit 0 | `check-workspace-3a8f9e4d.txt` |
+
+**What the product did with 0.2.1.** No check of the 8 tests failed:
+
+- After the upgrade, the new server has every write.
+- An old 0.2.1 reader keeps its answers and says why it refuses format 15. After the cleanup it gave 57 errors, 0 wrong answers.
+- A 0.2.1 writer that takes the bucket during the upgrade keeps it, and the new server refuses the upgraded folder.
+- Lost answers did not lose a write.
+- Kills: 34 after each step, and 40 at random moments that hit all 5 parts of the start.
+- The way back by `upgrade --undo` works: a 0.2.1 server takes the folder on a new prefix.
+
+**Limits.**
+
+- The new side of these tests is the build with the TEST format 15, not a released format: they show the rules of the upgrade code with a real 0.2.1 store, not the upgrade to a real next format.
+- One machine and MinIO, one run of each. 40 random kills (the default), not the long run of 300.
+- Only the macOS arm64 build of 0.2.1 ran; the Linux and x64 builds did not.
+- In the way back, the new build wrote nothing after the upgrade. A way back after deletes of the new build (outcome records that 0.2.1 cannot read) is not tested here.
+- This closes the limit line of F184 that names ANU-153.
