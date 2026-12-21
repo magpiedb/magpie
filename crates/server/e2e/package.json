@@ -12,7 +12,7 @@
     "@opentelemetry/exporter-trace-otlp-grpc": "0.301.2",
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
     "@opentelemetry/exporter-trace-otlp-proto": "0.301.2",
-    "@opentelemetry/resources": "3.1.1",
+    "@opentelemetry/resources": "3.2.0",
     "@opentelemetry/sdk-trace": "3.1.1",
     "playwright": "1.65.2"
   }
