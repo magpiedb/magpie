@@ -37,7 +37,7 @@
 //! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
 //! `MAGPIE_OLD_BIN` must be a build that writes the outcome record of a delete (D699): these tests count two log
 //! records for a delete of either writer. The server of a release before that (0.2.1) writes one, and the waits of
-//! these tests then never end (ANU-152).
+//! these tests then never end (ANU-153).
 //!
 //! MinIO on localhost says nothing about real S3: these tests check the rules of the code, not a real bucket.
 
