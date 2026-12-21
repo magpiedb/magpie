@@ -20,7 +20,7 @@
     "@grafana/plugin-e2e": "^4.1.1",
     "@grafana/sign-plugin": "^4.0.0",
     "@grafana/tsconfig": "^2.2.0",
-    "@playwright/test": "^1.62.1",
+    "@playwright/test": "^1.66.1",
     "@stylistic/eslint-plugin": "^6.0.1",
     "@swc/core": "^1.15.0",
     "@swc/helpers": "^0.5.0",
