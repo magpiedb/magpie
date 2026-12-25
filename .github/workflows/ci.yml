@@ -74,6 +74,7 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/load_memory.log"; then echo "load_memory was SKIPPED on $(nproc) CPUs: that is no pass"; exit 1; fi
   # The other tests of magpiedb: the model test, the scan of gate 6, the slow test files, and `rest`: the unit tests,
   # each test file that no other shard names (a new file runs there with no change of this workflow), the doc tests.
+  # `load_memory` is not on /dev/shm: its stores are several GB, and that memory is what it measures around.
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -92,7 +93,14 @@ jobs:
       - run: |
           args=$(.github/core-tests.py ${{ matrix.shard }})
           # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb $args -- --test-threads=4
+          cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $args --no-run
+          # The stores of the tests in memory (/dev/shm): a sync to the disk of the runner costs more than the test.
+          # shellcheck disable=SC2086
+          TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $args -- --test-threads=4
+      # The unit tests stay on the disk: one asks the system to drop the pages of a file (termfile.rs), and a file in
+      # /dev/shm never leaves the memory, so it would say SKIPPED there.
+      - if: matrix.shard == 'rest'
+        run: cargo test --release --locked -p magpiedb --lib -- --test-threads=4
       - if: matrix.shard == 'rest'
         run: cargo test --release --locked -p magpiedb --doc
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
