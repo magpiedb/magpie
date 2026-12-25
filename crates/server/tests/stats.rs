@@ -484,7 +484,7 @@ fn random_query(r: &mut Rng) -> TraceQuery {
     serde_json::from_value(q).unwrap()
 }
 
-/// F188: the numbers of the columns are those of the pages of `find_traces` that the route read before, in every field,
+/// F194: the numbers of the columns are those of the pages of `find_traces` that the route read before, in every field,
 /// on random stores: starts that are equal across the cap, before 1970 and after now, traces with no end, deletes,
 /// every kind of join, and wrong queries. `MAGPIE_STATS_SEEDS=200` runs more stores.
 #[test]
@@ -541,7 +541,7 @@ fn the_answer_of_random_queries_is_the_one_of_before() {
     assert!(whole > 100 && capped > 100 && tied > 20 && errors > 10, "{whole} {capped} {tied} {errors}");
 }
 
-/// F188: more traces than a page of `find_traces` (10,000), and the answer reads no string of a row. The old route read
+/// F194: more traces than a page of `find_traces` (10,000), and the answer reads no string of a row. The old route read
 /// five a trace: this test fails with it.
 #[test]
 fn many_traces_and_no_string_is_read() {

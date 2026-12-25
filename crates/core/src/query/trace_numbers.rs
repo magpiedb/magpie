@@ -1,6 +1,6 @@
 //! The numbers of many matching traces with no string of a row (`internals::TraceReader`): for a sum over up to 100,000
 //! traces, as `POST /v1/traces/stats` of `magpie-server` makes. `find_traces` gives the same traces, but it reads five
-//! strings a row, each from a dictionary: over 80% of the time of that route (F188).
+//! strings a row, each from a dictionary: over 80% of the time of that route (F194).
 
 use super::*;
 

@@ -800,7 +800,7 @@ fn cold_lists_on_a_local_disk() {
     }
 }
 
-/// `internals::TraceReader` (the numbers of `/v1/traces/stats`, F188) against `find_traces`: the same traces for the
+/// `internals::TraceReader` (the numbers of `/v1/traces/stats`, F194) against `find_traces`: the same traces for the
 /// same query and limit, also when the cut goes through traces that start together, and the same count and error.
 #[test]
 fn the_numbers_are_those_of_the_traces_of_the_list() {
@@ -908,7 +908,7 @@ fn the_reader_of_numbers_stays_at_its_commit() {
 }
 
 /// A store that fetches its files (a bucket): the numbers of its traces ask for no more than the pages of
-/// `find_traces` that `/v1/traces/stats` read before F188.
+/// `find_traces` that `/v1/traces/stats` read before F194.
 #[test]
 fn the_numbers_fetch_no_more_than_the_list() {
     use super::trace_numbers::TraceReader;

@@ -2,7 +2,7 @@
 //! how many failed, the typical and the slow duration, the tokens and the cost, and per time bucket the count of
 //! traces (and of failed ones), their tokens and their cost; and how many match, when all of them were read. Read-only. The
 //! engine has no sum per trace, so this reads the numbers of the newest matching traces, at most `MAX_TRACES`, from
-//! their columns (`internals::TraceReader`): the traces that `Store::find_traces` gives, with no string of a row (F188).
+//! their columns (`internals::TraceReader`): the traces that `Store::find_traces` gives, with no string of a row (F194).
 //! All of one call is of one commit.
 //!
 //! The work is bounded before it runs (D-ui-9): the traces are read newest first in time windows that double

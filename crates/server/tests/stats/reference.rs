@@ -1,4 +1,4 @@
-//! `stats::compute_counted` as it was before F188 (commit d8d33ff), word for word: pages of `find_traces`. Only for the
+//! `stats::compute_counted` as it was before F194 (commit d8d33ff), word for word: pages of `find_traces`. Only for the
 //! tests of `../stats.rs`: the reference that the reader of numbers must equal in every field. Never change it with the
 //! code: when the RULE of the route changes (a decision in docs/PLAN.md), change it here by hand too.
 

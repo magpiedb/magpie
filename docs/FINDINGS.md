@@ -11597,7 +11597,7 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
 
-## F188. The summary strip read five strings for each trace and used none
+## F194. The summary strip read five strings for each trace and used none
 
 **Status: COUNTED (instructions, requests, bytes). Times: by the lead, see the table.** Date: 2026-12-25. Machine: Linux, 4 CPUs, 15 GB, other work running. Files: `results/10wh-stats/`. All data is made up.
 
@@ -11629,8 +11629,12 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 
 | Store | Query | Before | After |
 |---|---|---|---|
-| 90,000 traces | every trace | TIMED-HERE | TIMED-HERE |
-| 400,000 traces | every trace, stops at the cap | TIMED-HERE | TIMED-HERE |
+| 90,000 traces | every trace | 2,631 ms | 23 ms |
+| 90,000 traces | a span condition | 2,978 ms | 106 ms |
+| 400,000 traces | every trace, stops at the cap | 2,955 ms | 34 ms |
+| 400,000 traces | a span condition, stops at the cap | 2,988 ms | 91 ms |
+
+Every row, with the CPU time: `time-quiet.txt`.
 
 **Memory.** Peak memory of the process over its idle state, one run on the busy machine (`busy-machine.txt`). With 90,000 traces: 176 MB before, 11 MB after. With 400,000: 23 and 15 MB.
 
