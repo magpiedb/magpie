@@ -3,7 +3,7 @@ name: ci
 # repo a macOS minute counts as 10 Linux minutes, and one push used to start 4 jobs of 12 minutes (2 systems, the
 # branch and main). Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
 #
-# The Linux tests run as parallel jobs: the tests of magpiedb in five shards (.github/core-tests.py), our Tantivy,
+# The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py), our Tantivy,
 # the server, every S3 test against MinIO, the viewer, the end-to-end runs, and the bindings with the benchmark
 # checks. Each Rust job keeps its dependencies in a cache (Swatinem/rust-cache, never the crates of this workspace);
 # only a push to main saves one, so pull requests do not push out the caches of main.
@@ -81,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [model, scan, slow, rest]
+        shard: [model_1, model_2, scan, slow, rest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
@@ -91,12 +91,25 @@ jobs:
           cache-bin: false
           save-if: ${{ matrix.shard == 'rest' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: |
-          args=$(.github/core-tests.py ${{ matrix.shard }})
-          # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $args --no-run
-          # The stores of the tests in memory (/dev/shm): a sync to the disk of the runner costs more than the test.
-          # shellcheck disable=SC2086
-          TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $args -- --test-threads=4
+          .github/core-tests.py ${{ matrix.shard }} > "$RUNNER_TEMP/processes"
+          targets=$(head -1 "$RUNNER_TEMP/processes" | sed 's/ -- .*//')
+          # shellcheck disable=SC2086 # $targets is the list of --test flags, split on purpose
+          cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
+          # One process for each line, at the same time. The stores of the tests are in memory (/dev/shm): a sync to the
+          # disk of the runner costs more than the test.
+          pids=()
+          while read -r args; do
+            # shellcheck disable=SC2086
+            ( set -o pipefail; TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $args < /dev/null 2>&1 | sed -u "s/^/[$((${#pids[@]} + 1))] /" ) &
+            pids+=($!)
+          done < "$RUNNER_TEMP/processes"
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            [ "$status" = 0 ] || { failed=1; echo "::error::process $((i + 1)) of the shard ${{ matrix.shard }} failed (exit code $status)"; }
+          done
+          exit "$failed"
       # The unit tests stay on the disk: one asks the system to drop the pages of a file (termfile.rs), and a file in
       # /dev/shm never leaves the memory, so it would say SKIPPED there.
       - if: matrix.shard == 'rest'
