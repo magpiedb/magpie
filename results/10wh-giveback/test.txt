@@ -1,0 +1,11 @@
+== the binary before the change
+anonymous memory: 534 MB after the burst, 534 MB after 60.042736313s
+534 MB after the burst, and still 534 MB a minute later
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 65.99s
+== the new binary, 3 runs
+anonymous memory: 601 MB after the burst, 140 MB after 1.500545163s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.89s
+anonymous memory: 585 MB after the burst, 117 MB after 1.500422551s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.91s
+anonymous memory: 645 MB after the burst, 107 MB after 2.000624856s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.80s

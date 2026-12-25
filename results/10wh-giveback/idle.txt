@@ -1,0 +1,4 @@
+old idle for 30 s: cpu 5.79 ms, wake-ups 189
+new idle for 30 s: cpu 7.89 ms, wake-ups 225
+old idle for 30 s: cpu 7.03 ms, wake-ups 225
+new idle for 30 s: cpu 6.76 ms, wake-ups 201
