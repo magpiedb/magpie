@@ -138,9 +138,8 @@ jobs:
       - run: |
           cargo test --release --locked -p magpiedb-tantivy --test magpie_changes
           cargo test --release --locked -p magpiedb-tantivy --lib -- postings:: positions::
-  # magpie-s3 and its fault proxy; magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC,
-  # the query API. No MinIO here, so tests/s3.rs prints SKIPPED: the job `s3` runs it.
-  server:
+  # magpie-s3 and its fault proxy. A job of its own: with other packages in the command cargo builds Tantivy again.
+  s3_crates:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -148,11 +147,33 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: server
+          shared-key: s3-crates
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: cargo test --release --locked -p magpie-s3 -p magpie-s3-fault
-      - run: cargo test --release --locked -p magpie-server
+  # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API. Two machines share
+  # its test files (.github/server-tests.py). tests/s3.rs needs a MinIO: the job `s3` runs it.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: server
+          cache-bin: false
+          save-if: ${{ matrix.part == 1 && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - run: |
+          args=$(.github/server-tests.py ${{ matrix.part }}/${{ strategy.job-total }})
+          # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
+          cargo test --release --locked -p magpie-server $args
+      - if: matrix.part == 1
+        run: cargo test --release --locked -p magpie-server --doc
   # Every S3 test of tests/s3.rs against a local MinIO (S3_TESTS=require: a missing MinIO fails).
   # The 8 tests of an upgrade print NOT RUN in the normal build: they run in the build with the test format, against
   # the server of the normal build. The job `s3_results` checks that each test of the list passed in one of the two.
