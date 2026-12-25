@@ -11565,3 +11565,34 @@ A measurement next to F180, on a Mac: `main` (`957ba95a`), on battery, another j
 - `/v1/purge` got 225 of the 2,477 requests and reads no body.
 - OTLP over gRPC is protobuf, not JSON: not in the probe. `import` reads files of the operator: not in the probe.
 - The Node and Python packages were not probed. They read through the same reader of the core.
+
+## F187. A commit that touches stored traces: 3.0 to 4.9 times as fast. It read each string once per span, now once
+
+**Status: MEASURED.** Date: 2026-12-25. Machine: a cloud VM, Linux x64, 4 CPUs (Intel Xeon 2.80 GHz), 15 GB, nothing else running. Made-up data. Files: `results/commit-strings/` (`old.txt`: `d8d33ff`, `new.txt`: this change).
+
+**In plain words.** A commit makes the summary of each trace that it touches, and the row of each session. For that it reads strings of stored spans: the kind, the name, the model, the ids. It looked up each string alone, and each look-up unpacks a block of a dictionary with a new zstd context. Now it reads all the strings of a segment together.
+
+**The numbers.** 20,000 stored traces of 10 spans, in 4,000 sessions. Each case ran three times for each side, old and new in turn. The table has the middle run; the time is of the writes and their commits.
+
+| Case (`touch_stored`) | Before | Now | Times as fast |
+|---|---|---|---|
+| `append`: 10 commits, each with a new span on 2,000 traces, after the store was opened again | 22.9 s | 4.7 s | 4.9 |
+| `live`: the same, by the writer that loaded the traces | 7.9 s | 2.7 s | 3.0 |
+| `again`: the 200,000 stored spans written again by `upsert`, one commit | 17.7 s | 5.6 s | 3.2 |
+
+Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|live|again`.
+
+**Who gains.** `append`: a writer after a restart, and a trace that fell out of the writer's cache (`trace_cache_spans`). `live`: every writer whose spans have a session. `again`: an import that runs twice.
+
+**What changed.** `trace::Strings` reads the strings of a list of ordinals front to back, each block of the dictionary at most once. `committed_facts` (`trace.rs`) and `session::rebuild` use it. The store format and the answers are the same.
+
+**The tests.**
+
+- `tests/commit_strings.rs` counts the bytes that a commit allocates for each stored span more of its traces: 7,971 before (it fails), 2,311 now.
+- `the_facts_of_many_spans_are_the_fact_of_each` (`trace.rs`) holds the new read to the old one, document by document.
+
+**Limits.**
+
+- One machine, one made-up data set, no write log (`Durability::None`). Not measured: real data, a Mac, a store of many segments.
+- A first load of new traces reads no stored span: it does not gain.
+- With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.

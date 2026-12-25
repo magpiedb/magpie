@@ -1,12 +1,13 @@
-//! What a commit costs when it touches traces that are stored already (F187). Two cases, on made-up spans:
+//! What a commit costs when it touches traces that are stored already (F187). Three cases, on made-up spans:
 //!
 //! - `append`: 20,000 stored traces of 10 spans; 10 commits, each with one new span on 2,000 of them.
+//! - `live`: as `append`, by the writer that loaded the traces: its cache has their facts.
 //! - `again`: 200,000 stored spans written again by `upsert`, 4 writers, one commit (an import that runs twice).
 //!
-//! The store is opened again before the timed part: the writer's cache of facts is empty, as after a restart, or for
+//! In `append` and `again` the store is opened again before the timed part: the writer's cache of facts is empty, as after a restart, or for
 //! a trace that fell out of the cache. Prints the times and the parts of the commits; checks the count of the spans.
 //!
-//!     cargo run --release -p magpie-bench --example touch_stored -- append|again [scratch folder]
+//!     cargo run --release -p magpie-bench --example touch_stored -- append|live|again [scratch folder]
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -38,22 +39,24 @@ fn traces(from: usize, n: usize) -> Vec<Span> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let case = args.first().map(String::as_str).unwrap_or_default();
-    assert!(matches!(case, "append" | "again"), "usage: touch_stored append|again [scratch folder]");
+    assert!(matches!(case, "append" | "live" | "again"), "usage: touch_stored append|live|again [scratch folder]");
     let root = args.get(1).map_or_else(std::env::temp_dir, Into::into);
     let dir = root.join(format!("magpie-touch-stored-{}", std::process::id()));
     let open = || Store::open(&dir, Options { durability: Durability::None, commit_interval: None, ..Default::default() }).unwrap();
-    let st = open();
+    let mut st = open();
     for from in (0..TRACES).step_by(500) {
         st.write(traces(from, 500)).unwrap();
     }
-    st.close().unwrap();
-
-    let st = open();
+    st.commit().unwrap();
+    if case != "live" {
+        st.close().unwrap();
+        st = open();
+    }
     std::thread::sleep(Duration::from_secs(3)); // the merges of the load
     let before = testing::commit_times();
     let mut commits = Vec::new();
     let all = Instant::now();
-    if case == "append" {
+    if case != "again" {
         for c in 0..10 {
             st.write((c..TRACES).step_by(10).map(|t| span(t, SPANS)).collect::<Vec<_>>()).unwrap();
             let t = Instant::now();
@@ -79,7 +82,7 @@ fn main() {
     }
     let all = all.elapsed().as_millis();
     let after = testing::commit_times();
-    let want = TRACES * SPANS + if case == "append" { TRACES } else { 0 };
+    let want = TRACES * SPANS + if case != "again" { TRACES } else { 0 };
     assert_eq!(st.span_count() as usize, want, "a wrong count of spans");
     commits.sort_unstable();
     println!("{case}: {all} ms in all; the commits, sorted: {commits:?} ms");
