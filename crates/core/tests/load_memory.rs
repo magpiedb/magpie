@@ -4,6 +4,7 @@
 //! An allocator counts the bytes of the whole process, so this file has one test only. It counts what the program asked
 //! for. The memory that the system gives the process is some more (the allocator's own loss: measured on AWS, F156),
 //! and mapped files are not in it. `LOAD_MEMORY_MB=4096` runs it with another limit; it prints the peaks.
+//! `LOAD_MEMORY_PART=2/3` runs every third load, from the second one: three machines run all of them (ci.yml).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
@@ -50,6 +51,33 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 const MB: usize = 1 << 20;
+
+/// `LOAD_MEMORY_PART=<part>/<parts>`: the loads are dealt out in turn, so the parts together run each load once.
+/// Without it: every load.
+struct Part {
+    part: usize,
+    parts: usize,
+    next: usize,
+}
+
+impl Part {
+    fn from_env() -> Part {
+        let (part, parts) = match std::env::var("LOAD_MEMORY_PART") {
+            Err(_) => (1, 1),
+            Ok(v) => v.split_once('/').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or_else(|| panic!("LOAD_MEMORY_PART={v}: not <part>/<parts>")),
+        };
+        assert!(1 <= part && part <= parts, "LOAD_MEMORY_PART: no part {part} of {parts}");
+        Part { part, parts, next: 0 }
+    }
+
+    /// Is the next load of this part? Asked once for each load, in the same order in every part.
+    fn has(&mut self, load: &str) -> bool {
+        let here = self.next % self.parts == self.part - 1;
+        println!("load {}: {load}{}", self.next + 1, if here { "" } else { ": in another part" });
+        self.next += 1;
+        here
+    }
+}
 
 /// `bytes` of words: of a vocabulary of this many, or (0) each of them new.
 fn text(bytes: usize, next: &mut u64, vocabulary: u64) -> String {
@@ -146,13 +174,14 @@ fn a_load_stays_in_its_memory() {
     if testing::GEN_LAYOUT.get() == 1 {
         testing::GEN_LAYOUT.set(2);
     }
+    let mut part = Part::from_env();
     for pieces in [false, true] {
         println!("pieces: {pieces}");
-        loads(pieces);
+        loads(pieces, &mut part);
     }
 }
 
-fn loads(pieces: bool) {
+fn loads(pieces: bool, part: &mut Part) {
     let memory = std::env::var("LOAD_MEMORY_MB").map_or(1536, |v| v.parse().unwrap()) * MB;
     let cores = std::thread::available_parallelism().unwrap().get();
     if cores < 4 {
@@ -172,6 +201,9 @@ fn loads(pieces: bool) {
     ];
     let mut over = Vec::new();
     for k in kinds {
+        if !part.has(k.name) {
+            continue;
+        }
         let _ = std::fs::remove_dir_all(&dir);
         let (mut counts, mut pointers) = ([0; 6], 0);
         let took = std::time::Instant::now();
@@ -203,26 +235,28 @@ fn loads(pieces: bool) {
     testing::CUT_ALL.set(pieces);
     // The open after a hard stop applies the write log again: the same limit, one record of the log after the other
     // (`wal::Replay`).
-    let _ = std::fs::remove_dir_all(&dir);
-    let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
-    let k = Kind { name: "the replay of a log", input: 4_000, vocabulary: 50_000, chat: false, attributes: 4, batch: 500, spans: memory * 2 / 7 / 5_000, callers: 1, stands_still_ms: 0 };
-    write_all(&st, &k, false);
     let stopped = dir.with_extension("stopped");
-    let _ = std::fs::remove_dir_all(&stopped);
-    copy(&dir, &stopped);
-    drop(st);
-    let spans = k.spans.div_ceil(k.batch) * k.batch;
-    let mut counts = [0; 6];
-    let peak = peak_of(|| {
-        let st = Store::open(&stopped, opts()).unwrap();
-        assert_eq!(st.span_count() as usize, spans);
-        counts = bulk_counts(&st);
-        st.close().unwrap();
-    });
-    println!("{}: peak {} MB of {} MB; {counts:?}", k.name, peak / MB, memory / MB);
-    assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
-    if peak > memory {
-        over.push((k.name, peak / MB));
+    if part.has("the replay of a log") {
+        let _ = std::fs::remove_dir_all(&dir);
+        let st = Store::open(&dir, Options { durability: Durability::Os, ..opts() }).unwrap();
+        let k = Kind { name: "the replay of a log", input: 4_000, vocabulary: 50_000, chat: false, attributes: 4, batch: 500, spans: memory * 2 / 7 / 5_000, callers: 1, stands_still_ms: 0 };
+        write_all(&st, &k, false);
+        let _ = std::fs::remove_dir_all(&stopped);
+        copy(&dir, &stopped);
+        drop(st);
+        let spans = k.spans.div_ceil(k.batch) * k.batch;
+        let mut counts = [0; 6];
+        let peak = peak_of(|| {
+            let st = Store::open(&stopped, opts()).unwrap();
+            assert_eq!(st.span_count() as usize, spans);
+            counts = bulk_counts(&st);
+            st.close().unwrap();
+        });
+        println!("{}: peak {} MB of {} MB; {counts:?}", k.name, peak / MB, memory / MB);
+        assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
+        if peak > memory {
+            over.push((k.name, peak / MB));
+        }
     }
 
     // The same with small spans and with the longest log that a load leaves: the hard stop comes when the store is about
@@ -233,6 +267,9 @@ fn loads(pieces: bool) {
     for few in [true, false] {
         if few && cores == 4 {
             continue; // the machine itself
+        }
+        if !part.has("the replay of the longest log") {
+            continue;
         }
         testing::BULK_CORES.set(if few { 4 } else { 0 });
         let k = Kind { name: if few { "the replay of the longest log, 4 CPUs" } else { "the replay of the longest log" }, input: 1_100, vocabulary: 50_000, chat: false, attributes: 2, batch: 1000, spans: 2_000_000, callers: 1, stands_still_ms: 0 };
@@ -270,30 +307,35 @@ fn loads(pieces: bool) {
         }
     }
 
+    testing::BULK_CORES.set(0);
+
     // A second load of the same spans into the full store: every span replaces a stored one. Each of these deletes waits
     // in the index until the next commit (one_span.rs).
-    let _ = std::fs::remove_dir_all(&dir);
-    let k = Kind { name: "every span replaces a stored one", input: 300, vocabulary: 50_000, chat: false, attributes: 2, batch: 1000, spans: 800_000, callers: 4, stands_still_ms: 0 };
-    let st = Store::open(&dir, opts()).unwrap();
-    write_all(&st, &k, false);
-    st.close().unwrap();
-    let took = std::time::Instant::now();
-    let peak = peak_of(|| {
+    if part.has("every span replaces a stored one") {
+        let _ = std::fs::remove_dir_all(&dir);
+        let k = Kind { name: "every span replaces a stored one", input: 300, vocabulary: 50_000, chat: false, attributes: 2, batch: 1000, spans: 800_000, callers: 4, stands_still_ms: 0 };
         let st = Store::open(&dir, opts()).unwrap();
-        write_all(&st, &k, true);
-        st.commit().unwrap();
-        assert_eq!(st.span_count() as usize, k.spans);
-        counts = bulk_counts(&st);
+        write_all(&st, &k, false);
         st.close().unwrap();
-    });
-    let mine = k.callers * k.batch * (k.input + k.attributes * 250 + 1000);
-    println!("{}: peak {} MB of {} MB, {} MB of them can be of the callers; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
-    assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
-    if peak > memory + mine {
-        over.push((k.name, peak / MB));
+        let mut counts = [0; 6];
+        let took = std::time::Instant::now();
+        let peak = peak_of(|| {
+            let st = Store::open(&dir, opts()).unwrap();
+            write_all(&st, &k, true);
+            st.commit().unwrap();
+            assert_eq!(st.span_count() as usize, k.spans);
+            counts = bulk_counts(&st);
+            st.close().unwrap();
+        });
+        let mine = k.callers * k.batch * (k.input + k.attributes * 250 + 1000);
+        println!("{}: peak {} MB of {} MB, {} MB of them can be of the callers; {counts:?} in {:.1} s", k.name, peak / MB, memory / MB, mine / MB, took.elapsed().as_secs_f64());
+        assert!(counts[0] >= 2, "{}: no bulk load: {counts:?}", k.name);
+        if peak > memory + mine {
+            over.push((k.name, peak / MB));
+        }
     }
     for d in [&dir, &stopped] {
-        std::fs::remove_dir_all(d).unwrap();
+        let _ = std::fs::remove_dir_all(d); // a part may have made only one of the two
     }
     assert!(over.is_empty(), "pieces {pieces}: over the limit of {} MB: {over:?}", memory / MB);
 }
