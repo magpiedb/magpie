@@ -53,9 +53,16 @@ jobs:
       - run: test "$(node -p 'require("./package.json").private ?? false')" = false && npm pack --dry-run
         working-directory: bindings/node
   # load_memory alone: it needs 4 CPUs (GitHub's Linux machines have 4) and says SKIPPED on fewer, which is no pass.
+  # Three machines share its loads (LOAD_MEMORY_PART deals them out in turn): together they run each load once.
   core_load_memory:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      LOAD_MEMORY_PART: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
