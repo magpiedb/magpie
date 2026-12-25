@@ -11620,7 +11620,7 @@ So 10 of the 235 runs that ran tests failed for no good reason (4.3%). The last 
 
 - Cause, read in the code of Tantivy's merges: the test replaces every span of its first segment while a merge of that segment can still run. The commit removes the empty segment, and the merge that ends after it is thrown away. No write is lost: the segments only stay apart until a later merge.
 - Seen here: 2 of 480 runs failed, 12 at a time on 4 CPUs.
-- Now the test waits for the merge before it replaces the spans: 0 of 1,200 runs failed, in the same way.
+- Now the test closes the store, which waits for the merge, before it replaces the spans (#56): 0 of 1,200 runs failed, in the same way.
 
 **The suite ten times** (`rounds.txt`, on `d8d33ff8`): 10 rounds of the core, server, S3, viewer, Node, Python and browser tests, 0 failures in 1,480 runs of a test program. The browser rounds were `crates/server/e2e`; the Grafana plugin and the doc tests were not in it.
 
