@@ -1,0 +1,4 @@
+old    2000 spans, CPU/1: rows in the page 2000, DOM nodes 22749, rows rendered for 10 ArrowDown 20000 | hints: open 431 ms of work (longest task 185), 10 ArrowDown 306 ms of script (longest task 59)
+new    2000 spans, CPU/1: rows in the page 40, DOM nodes 859, rows rendered for 10 ArrowDown 20 | hints: open 166 ms of work (longest task 0), 10 ArrowDown 35 ms of script (longest task 0)
+old    2000 spans, CPU/6: rows in the page 2000, DOM nodes 22383, rows rendered for 10 ArrowDown 20000 | hints: open 3586 ms of work (longest task 586), 10 ArrowDown 2025 ms of script (longest task 356)
+new    2000 spans, CPU/6: rows in the page 40, DOM nodes 794, rows rendered for 10 ArrowDown 20 | hints: open 1295 ms of work (longest task 208), 10 ArrowDown 459 ms of script (longest task 68)

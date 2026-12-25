@@ -11629,8 +11629,9 @@ DOM nodes include nodes that wait for the garbage collector, so they move by som
 
 | What | Before | After |
 |---|---|---|
-| 2,000 spans, 10 arrow keys, script | TIMED-HERE | TIMED-HERE |
-| 2,000 spans, open, CPU slowed 6 times | TIMED-HERE | TIMED-HERE |
+| 2,000 spans, 10 arrow keys, script | 306 ms | 35 ms |
+| the same, CPU slowed 6 times | 2,025 ms | 459 ms |
+| 2,000 spans, open, CPU slowed 6 times | 3,586 ms | 1,295 ms |
 
 **Same view.** `cmp.mjs` does 97 steps on the old and the new viewer: keys, scroll, links, search, font size, resize, Back, "Show more", a trace that grows. The scroll position, visible rows, selection, focus and pixels (2x) were the same in all 97. With the CPU slowed 6 times: 17 of 17.
 
