@@ -24,10 +24,14 @@ jobs:
   # `.github/package-check.sh` in `packages_pack` is the proof.
   a_release_refuses_the_test_feature:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
-      - run: .github/release-check.sh --self-test
+      - run: .github/release-check.sh --self-test ${{ matrix.part }}
   # The packages of a release still pack (docs/RELEASE.md): the crate builds from its own package (no test file, no
   # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
   # Nothing is published: `--dry-run` stops before the upload.
