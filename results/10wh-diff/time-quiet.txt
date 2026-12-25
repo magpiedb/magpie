@@ -1,0 +1,7 @@
+   old ms    new ms  ratio  answers  case (median of 3 warm calls each, in turns)
+     36.1       4.6    7.9  same     st-big maxSteps 20
+   1041.2      46.1   22.6  same     st-big maxSteps 500
+   2355.5     107.7   21.9  same     st-big maxSteps 2000
+    995.8      54.5   18.3  same     st-long maxSteps 500
+   5555.4     243.2   22.8  same     st-long maxSteps 2000
+    616.9     681.6    0.9  same     st-live maxSteps 500

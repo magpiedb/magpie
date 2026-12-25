@@ -11627,7 +11627,7 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 | `pieces` on, 8 commits, 800 steps a run | 3,136 | 33 | 2.4 MB | 10.2 MB |
 | 60 steps a run, each between 60 spans of other traces | 108 | 108 | 1.1 MB | 2.2 MB |
 
-**Wall time** on a quiet machine, 500 against 500 steps: before TIMED-HERE, after TIMED-HERE.
+**Wall time** on a quiet machine, 500 against 500 steps: before 1,041 ms, after 46 ms. With `maxSteps` 2,000 on two runs of 12,000 spans: 5,555 and 243 ms. The store written live, one block for each step: 617 and 682 ms, so 10% slower (`time-quiet.txt`).
 
 **Tests.**
 
