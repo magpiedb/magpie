@@ -129,7 +129,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - `write_scores` normalizes before the log record: a record never holds a NaN.
 - Sums of scores (D57, D58): the rule is in `score_agg.rs` and in `State::score_groups` of `tests/model.rs`. Change them together. The trace side is a join at query time: never copy trace fields onto a score.
 - See `crates/core/docs/agent-storage.md`: the cascade of session scores.
-- The joins of scores (F189): `scored` starts from all matching scores, `scored_few` from the traces of the narrowest term of the filter (`few_traces`; the bounds are `FEW`, and `FEW_COLD` while a term file is not in memory). `aggregate_scores` does the same. The set of `few_traces` may hold too many traces, never too few: the conditions themselves stay in the query.
+- The joins of scores (F195): `scored` starts from all matching scores, `scored_few` from the traces of the narrowest term of the filter (`few_traces`; the bounds are `FEW`, and `FEW_COLD` while a term file is not in memory). `aggregate_scores` does the same. The set of `few_traces` may hold too many traces, never too few: the conditions themselves stay in the query.
 - With no score in the few traces, a filter with a join that can be refused (`Plan::can_refuse`) asks all scores: the refusal must come, or not, as it always did (`a_refused_join_is_refused_as_before`).
 - `IdSet::scores` checks a score by its columns. It is a copy of the rule of `score_query`: change both, then run `tests/score_joins.rs`.
 - `few_traces` never runs in a store on folders of the caller (`term_files` is None): the trace ids of the traces index are terms that no join read before, and a bucket would fetch them (`a_score_condition_fetches_no_more_than_before`).

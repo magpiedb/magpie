@@ -11597,7 +11597,7 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
 
-## F189. A score condition cost as much as all scores of the store; for one trace or one user it now reads only their scores
+## F195. A score condition cost as much as all scores of the store; for one trace or one user it now reads only their scores
 
 **Status: COUNTED (instructions); times by the lead.** Date: 2026-12-25. Machine: Linux x64, 4 CPUs, 15 GB, other work running. Files: `results/10wh-scores/`. All data is made up.
 
@@ -11628,7 +11628,15 @@ The reference row does no new work: its differences are the noise of the threads
 
 **Each step alone** (`small.txt`, `st400k.txt`): the rows `all` have the first two changes only. One trace: 145 M and 1,795 M. One user: 41 M and 1,266 M.
 
-**Wall times**, quiet machine: TIMED-HERE.
+**Wall times**, quiet machine, median of warm calls, ms (`time-quiet.txt`; the answers are the same):
+
+| Call | `small` before | now | `st400k` before | now |
+|---|---|---|---|---|
+| one trace + a score | 134 | 0.4 | 2,104 | 0.7 |
+| one user + a score of at most 0.3 | 24 | 1.3 | 615 | 6.0 |
+| all traces + a score of at most 0.3 | 25 | 14 | 658 | 134 |
+| sum of the scores of one user | 133 | 5.0 | 2,148 | 19 |
+| sum of all scores by trace name | 180 | 82 | 2,696 | 1,383 |
 
 **The bound.** Few means: traces x (segments + 4) x 10 is at most the matching scores (`FEW`). A look-up is about 1,000 instructions, so this way costs about 100 or less for each score of the store. The other way cost 520 when 1 score of 100 matched.
 

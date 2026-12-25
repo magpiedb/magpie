@@ -635,7 +635,7 @@ fn a_store_that_fetches_its_files_fetches_no_more_than_before() {
     assert!(more.is_empty(), "{} lists fetch more than before:\n{}", more.len(), more.join("\n"));
 }
 
-/// The same for the joins of scores (F189): a store that fetches keeps the way that reads no new term file.
+/// The same for the joins of scores (F195): a store that fetches keeps the way that reads no new term file.
 #[test]
 fn a_score_condition_fetches_no_more_than_before() {
     let dir = Dir::new("fetched-scores");

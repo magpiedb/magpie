@@ -1,4 +1,4 @@
-# python3 time.py <old magpie-server> <new magpie-server> <store>:<score name> ...   Wall and CPU of the calls of F189.
+# python3 time.py <old magpie-server> <new magpie-server> <store>:<score name> ...   Wall and CPU of the calls of F195.
 # Opens a copy of each store with each server, asks each call once to warm it, then 2 or 15 times, and compares the answers.
 import http.client, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 

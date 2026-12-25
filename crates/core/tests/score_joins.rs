@@ -1,4 +1,4 @@
-//! The joins of scores (`any_score` of a trace query, `aggregate_scores` with a side of the traces) after F189 against the
+//! The joins of scores (`any_score` of a trace query, `aggregate_scores` with a side of the traces) after F195 against the
 //! joins before it (`testing::ScoreJoin::Before`), and the work of one trace with a score condition, in counts.
 
 use std::sync::atomic::Ordering::Relaxed;

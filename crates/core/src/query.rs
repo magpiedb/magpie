@@ -2010,10 +2010,10 @@ impl Plan {
 /// Traces are few when the look-ups of their scores (one in each segment, and about 4 more of the same price for the id
 /// and the columns) are at most 1 of so many of the scores (`Store::few_traces`). A look-up is about 1,000 instructions,
 /// so this way costs at most about 100 for each score of the store. The other way cost 520 when 1 score of 100 matched,
-/// and 3,000 or more when all did (F189). It is cheaper only when Tantivy skips the segments: a value that none of them has.
+/// and 3,000 or more when all did (F195). It is cheaper only when Tantivy skips the segments: a value that none of them has.
 const FEW: u64 = 10;
 /// The same while a term file is not in memory: a look-up can then wait for the disk, and the pages that the other way
-/// reads lie next to each other. One user of 800 traces in a cold store waited 402 times, not 218 (F189).
+/// reads lie next to each other. One user of 800 traces in a cold store waited 402 times, not 218 (F195).
 const FEW_COLD: u64 = 100;
 
 /// How the summary answers "the trace has a span that meets this condition".

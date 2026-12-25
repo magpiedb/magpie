@@ -1190,10 +1190,10 @@ pub mod testing {
         Few,
         /// From all scores that match.
         All,
-        /// As before F189: from all scores that match, and an FST of the ids of their traces.
+        /// As before F195: from all scores that match, and an FST of the ids of their traces.
         Before,
     }
-    /// What the joins of scores did in this process, one number per name (F189).
+    /// What the joins of scores did in this process, one number per name (F195).
     pub static SCORE_WORK: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
     pub const SCORE_WORK_NAMES: [&str; 4] = [
         "ids looked up in the dictionary of a segment",

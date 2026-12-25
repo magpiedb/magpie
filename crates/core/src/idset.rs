@@ -1,7 +1,7 @@
 //! The documents of a set of ids, for the joins of scores (query.rs `Store::resolve`, score_agg.rs).
 //!
 //! Tantivy's `TermSetQuery` builds an FST of all ids for one use, then runs it over the term dictionary. With 30,000 ids
-//! that was more than half of a trace list with a score condition (F189). Here a segment is asked for each id, one path of
+//! that was more than half of a trace list with a score condition (F195). Here a segment is asked for each id, one path of
 //! its dictionary, or the dictionary is read once next to the sorted ids when it has fewer terms than there are ids.
 //! Both touch no page of the term file that the FST did not touch, and read the same lists in the same order.
 
@@ -159,7 +159,7 @@ impl Check {
 }
 
 /// A dictionary is read as a whole when there are more than so many ids for each of its terms: the walk to the next term
-/// costs 8,000 to 9,000 instructions, a look-up 600 (no such id) to 1,300 (F189).
+/// costs 8,000 to 9,000 instructions, a look-up 600 (no such id) to 1,300 (F195).
 const WALK: usize = 16;
 
 /// The longest term that Tantivy keeps.
