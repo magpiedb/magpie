@@ -1,0 +1,17 @@
+
+> magpie-viewer@0.0.0 test /home/user/wt/tree/web/viewer
+> vitest run
+
+
+ RUN  v5.1.2 /home/user/wt/tree/web/viewer
+
+
+ Test Files  19 passed (19)
+      Tests  148 passed (148)
+   Start at  08:58:28
+   Duration  29.75s (environment 41%, tests 40%, import 17%, transform 1%, setup 1%)
+
+Environment  jsdom was created 19 times · 31.90s total, 41% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

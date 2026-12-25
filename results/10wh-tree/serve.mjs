@@ -1,0 +1,6 @@
+// serve.mjs <dir of a built viewer> <base of a magpie-server>: that viewer, with the API of the server. Prints its URL.
+import http from 'node:http';import {readFileSync,existsSync} from 'node:fs';import {join,extname} from 'node:path';
+const [dir,base]=process.argv.slice(2);const T={'.js':'text/javascript','.css':'text/css','.html':'text/html; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2','.txt':'text/plain'};
+const csp="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+http.createServer((q,r)=>{const p=q.url.split('?')[0];if(p==='/'||p.startsWith('/ui/')){const f=join(dir,p==='/'?'index.html':p);if(!existsSync(f)){r.writeHead(404);return r.end()}r.writeHead(200,{'content-type':T[extname(f)]??'application/octet-stream','content-security-policy':csp});return r.end(readFileSync(f))}
+ const u=new URL(base);const x=http.request({host:u.hostname,port:u.port,path:q.url,method:q.method,headers:{...q.headers,host:u.host}},a=>{r.writeHead(a.statusCode,a.headers);a.pipe(r)});x.on('error',()=>{r.writeHead(502);r.end()});q.pipe(x)}).listen(0,'127.0.0.1',function(){console.log(`http://127.0.0.1:${this.address().port}`)});

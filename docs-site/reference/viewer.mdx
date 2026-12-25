@@ -93,6 +93,7 @@ The build is committed in `crates/server/viewer/` and put into the binary by `bu
 | limit | value |
 |---|---|
 | one span page of the tree | 2,000 spans |
+| Ctrl+F of the browser in the tree | finds every loaded span up to 500 loaded spans. A longer tree has only the rows near the visible part in the page: use the search of the trace list. |
 | a session page | its first 500 traces |
 | the summary strip | the newest 100,000 matching traces (it says so when there are more) |
 | a client with neither Brotli nor gzip | gets the 463 KB script as it is |

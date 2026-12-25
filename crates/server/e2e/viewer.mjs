@@ -4,7 +4,8 @@
 // against the API. Then a second server with --auth keys: the page asks for a key, refuses a wrong one, takes the
 // right one. And every compressed copy of the built files (D-ui-8) is fetched with br and with gzip and must decode to
 // the file as it is. "Why did it break?" (ANU-135) runs twice: its layout and its keys on a made-up answer
-// (`whyLayout`), and its numbers against `POST /v1/traces/why` of the server (`whyReal`).
+// (`whyLayout`), and its numbers against `POST /v1/traces/why` of the server (`whyReal`). A trace of 1,500 spans
+// (`longTree`): the page holds few rows, the visible ones are those of the API, also while the trace grows.
 //
 //   cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && node viewer.mjs)
 //   node viewer.mjs --browsers chromium        only some engines (default: chromium,firefox,webkit)
@@ -400,6 +401,64 @@ async function whyLayout(base, scheme) {
   await page.done();
 }
 
+const LONG = 'e2e00000000000000000000000001500';
+/** Spans `from` to `to` of the long run: span 0 is the root, `under` the parent of the others. */
+async function longRun(base, from, to, under = 0) {
+  const id = (i) => String(i + 1).padStart(16, '0');
+  const t0 = BigInt(1_796_000_000_000) * 1_000_000n;
+  const spans = [];
+  for (let i = from; i < to; i++) spans.push({ traceId: LONG, spanId: id(i), ...(i && { parentSpanId: id(under) }), name: `step ${i}`, kind: 1, startTimeUnixNano: String(t0 + BigInt(i) * 1_000_000n), endTimeUnixNano: String(t0 + BigInt(i + 5) * 1_000_000n) });
+  const r = await fetch(`${base}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }) });
+  check(r.ok, `the long run: ${r.status} ${await r.text()}`);
+  await waitFor(`${to} spans`, async () => (await api(base, `/v1/traces/${LONG}/spans?limit=1`)).count === to);
+}
+
+/** A long tree draws the rows near the visible part only: what is visible is the same as with every row. */
+async function longTree() {
+  const base = await start(['--dir', join(dir, `long-${engine}`), '--durability', 'none']);
+  await longRun(base, 0, 1500);
+  const page = await newPage('light');
+  await page.goto(`${base}/#/trace/${LONG}`);
+  await page.getByTestId('span-detail').waitFor();
+  const area = page.getByRole('region', { name: 'Span tree' });
+  const scroll = (y) => area.evaluate((a, y) => (a.scrollTop = y), y);
+  /** Waits until every visible place has its row, and gives the first visible row and its place. */
+  const look = (what, want) =>
+    waitFor(what, async () => {
+      const v = await area.evaluate((a) => {
+        const box = a.getBoundingClientRect();
+        const all = [...a.querySelectorAll('[data-testid=span-row]')];
+        const rows = all.map((e) => ({ name: e.querySelector('.truncate').textContent, y: Math.round(e.getBoundingClientRect().top - box.top), selected: e.ariaSelected === 'true' })).filter((r) => r.y > -36 && r.y < box.height);
+        return { drawn: all.length, height: a.scrollHeight, rows, full: rows.every((r, i) => i === 0 || r.y === rows[i - 1].y + 36) && rows.length >= Math.floor((box.height - 100) / 36) };
+      });
+      return v.drawn < 200 && v.full && want(v) && v;
+    });
+  await look('the first rows', (v) => v.rows[0].name === 'step 0' && v.rows[0].selected && v.height > 1500 * 36);
+  await scroll(20_007);
+  // 44 px of header: row (20,007 - 44) / 36 = 554.
+  await look('the rows in the middle', (v) => v.rows[0].name === 'step 554' && v.rows[0].y === -19);
+  await click(page.locator('[data-testid=span-row]', { hasText: /^step 560/ }));
+  await look('the clicked row', (v) => v.rows[0].name === 'step 554' && v.rows.some((r) => r.name === 'step 560' && r.selected));
+  // The trace grows above the visible rows (children of step 3), and the page reads it again: nothing moves.
+  await longRun(base, 1500, 1600, 3);
+  await page.waitForTimeout(5200); // the answers are fresh for 5 s
+  await page.evaluate(() => (window.dispatchEvent(new Event('offline')), window.dispatchEvent(new Event('online'))));
+  await look('the longer tree, with the same rows in view', (v) => v.height > 1600 * 36 && v.rows[0].name === 'step 554' && v.rows[0].y === -19 && v.rows.some((r) => r.name === 'step 560' && r.selected));
+  // An arrow key with the selected row far away: the row after it is selected, and the list keeps the focus. (Not
+  // checked: that the view goes there. The router puts the old scroll position back after most key presses, F191.)
+  await scroll(0);
+  await look('the first rows again', (v) => v.rows[0].name === 'step 0');
+  await page.getByTestId('span-tree').evaluate((e) => e.focus({ preventScroll: true }));
+  await page.keyboard.press('ArrowDown');
+  await waitFor('the span after the selected one', async () => (await text(page, 'span-name')) === 'step 561');
+  check(await page.getByTestId('span-tree').evaluate((e) => e === document.activeElement), 'the list keeps the focus');
+  await scroll(20_007 + 100 * 36); // 100 rows came in above
+  await look('its row', (v) => v.rows[0].name === 'step 554' && v.rows.some((r) => r.name === 'step 561' && r.selected));
+  await scroll(1e9);
+  await look('the last rows', (v) => v.rows.at(-1).name === 'step 1499');
+  await page.done();
+}
+
 /** 240 made-up runs of a support agent, as scripts/why-example.py: 60 fail at `issue_refund`, 45 of them paid with a gift card. */
 async function supportRuns(base) {
   const now = Date.now() - 3_600_000;
@@ -520,6 +579,8 @@ try {
       await whyLayout(base, scheme);
     }
     if (why) await whyReal(why);
+    say(`${engine}: a trace of 1,500 spans`);
+    await longTree();
     say(`${engine}: checks with --auth keys`);
     await keyChecks(keyed);
     await browser.close();
