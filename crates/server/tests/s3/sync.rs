@@ -790,7 +790,10 @@ pub fn killed_at_each_step(env: &Env) -> Res<Value> {
                 Ok(())
             };
             if let Some(st) = &reader {
+                // With the mark there, a refresh waits for the end of the switch, and here none comes: 10 s for nothing.
+                testing::READ_WAIT_MS.store(200, Relaxed);
                 let _ = st.refresh();
+                testing::READ_WAIT_MS.store(10_000, Relaxed);
                 whole(st, "the open reader")?;
             }
             let marked = d.join("s3-restoring").exists();

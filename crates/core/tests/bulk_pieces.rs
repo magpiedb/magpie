@@ -13,6 +13,11 @@ use std::time::Duration;
 use magpiedb::testing::{self, BulkLimits};
 use magpiedb::*;
 
+/// Seeds on four threads.
+#[path = "shared/seeds.rs"]
+mod seeds;
+use seeds::each_seed;
+
 #[path = "shared/invariants.rs"]
 mod invariants;
 
@@ -156,8 +161,8 @@ fn copy(from: &Path, to: &Path) {
 /// hours in the middle of the load too (`testing::DIRTY`), and one in four a store that commits by itself.
 #[test]
 fn a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither() {
-    let (mut groups, mut plans, mut rebuilt, mut seen) = ([0u64; 6], [0u64; 31], 0, [0usize; 10]);
-    for seed in 0..18u64 {
+    let all = each_seed(18, |seed| {
+        let mut seen = [0usize; 10];
         let mut r = Rng(seed * 77 + 5);
         let (a, b) = (Dir::new("with"), Dir::new("without"));
         let opts = Options {
@@ -227,9 +232,7 @@ fn a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither() {
                 }
             }
         }
-        groups.iter_mut().zip(testing::bulk_counts(&with)).for_each(|(s, c)| *s += c);
-        plans.iter_mut().zip(testing::piece_counts(&with)).for_each(|(s, c)| *s += c);
-        rebuilt += testing::rebuild_counts(&with)[1];
+        let counts = (testing::bulk_counts(&with), testing::piece_counts(&with), testing::rebuild_counts(&with)[1]);
         with.close().unwrap();
         without.close().unwrap();
         let (with, without) = (open(&a.0, opts.clone(), None), control(&b.0, &opts));
@@ -237,6 +240,14 @@ fn a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither() {
         check(&format!("seed {seed}, opened again"), &with);
         with.close().unwrap();
         without.close().unwrap();
+        (counts, seen)
+    });
+    let (mut groups, mut plans, mut rebuilt, mut seen) = ([0u64; 6], [0u64; 31], 0, [0usize; 10]);
+    for ((g, p, r), s) in all {
+        groups.iter_mut().zip(g).for_each(|(s, c)| *s += c);
+        plans.iter_mut().zip(p).for_each(|(s, c)| *s += c);
+        rebuilt += r;
+        seen.iter_mut().zip(s).for_each(|(s, c)| *s += c);
     }
     eprintln!("{groups:?} {rebuilt} rebuilt, {seen:?}, {plans:?}");
     // The cases did happen: groups, documents taken out of a group, deletes that waited for a group; pointers and

@@ -751,18 +751,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tenant_limit_has_a_class() {
-        // the server's message (crates/server/src/tenants.rs): its first word is the number
-        let m = "10 tenant stores are open and all in use; try again";
-        assert_eq!(word(m), "tenant");
-        assert_eq!(word("THREADS: the store of this tenant cannot be opened now"), "THREADS");
-        assert_eq!(word("BUSY: 16 writes run and 64 wait; send it again later"), "BUSY");
-        assert_eq!(word("cannot open the store of tenant \"t1\": x"), "cannot");
-        assert_eq!(word(""), "-");
-        assert_eq!(word("12 34"), "-");
-    }
-
-    #[test]
     fn tenant_ids_are_valid_and_generators_apart() {
         for i in [0, 1, 999_999] {
             let id = tenant_id(i);

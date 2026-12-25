@@ -1,0 +1,25 @@
+run	date	kind	cause
+46168129227	2026-11-28	infra	the build machine had no /usr/share/dict/words
+46168130863	2026-11-28	infra	the build machine had no /usr/share/dict/words
+46188664450	2026-11-28	caught	model_small: merges of a dropped store deleted files (F24)
+46201569477	2026-11-28	caught	model_small: the same bug
+46244270122	2026-11-29	infra	apt could not download a package
+46890525341	2026-12-02	flake	a_panic_in_a_rebuild: the test did not join a thread (fixed fa12f0a9)
+46935101850	2026-12-02	flake	the_columns_say_what_the_document_has: no merge ran in time
+47077181440	2026-12-03	flake	the_columns_say_what_the_document_has: the same
+47265854481	2026-12-04	flake	the_columns_say_what_the_document_has: the same (not seen again since)
+47629540077	2026-12-06	caught	a_server_with_no_keys_passes_every_check: no gRPC hint on Linux (fixed e7fd2d89)
+47640463259	2026-12-06	caught	a_server_with_no_keys_passes_every_check: a second error text of the same mistake
+47752650980	2026-12-07	caught	two tests of auth.rs: a closed store kept its lock while a child process started (fixed a7a28b49)
+47777104189	2026-12-07	caught	the_bytes_are_gone_after_a_purge: the same bug
+48854563793	2026-12-11	caught	a_backup_killed_at_any_moment...: a backup gave up on a busy machine (fixed 80bd4f7d)
+49027725778	2026-12-12	caught	a_load_stays_in_its_memory: over the limit with 4 CPUs (F158, fixed ee5f987e)
+49074323666	2026-12-13	flake	schema13_keeps_no_terms...: a watcher thread of the test (fixed 8ac3d27e)
+49097828416	2026-12-13	flake	a_look_at_the_writer_lock_never_stops_a_writer: a thread got no CPU (fixed 0dbd38f8)
+49127251638	2026-12-13	caught	every_setup_is_in_the_docs: a setup was not in the docs
+49347808838	2026-12-14	caught	a_panic_of_a_caller_leaves_the_memory_whole (fixed 17d848cf); check-walls: a block over 60 words
+50628177823	2026-12-20	flake	the_open_after_a_hard_stop...: merges ran in the test (F180, fixed 6de7c855)
+50662854925	2026-12-20	stale	11 S3 tests: log records counted before the change D699; first CI run with MinIO (F184)
+50733700846	2026-12-21	caught	the_built_viewer_is_the_build_of_its_sources: a dependency changed, the build did not
+50733760880	2026-12-21	caught	the_built_viewer_is_the_build_of_its_sources: the same guard, another PR
+50764609570	2026-12-21	caught	rand 0.10 does not compile with our Tantivy copy
