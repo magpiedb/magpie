@@ -1,0 +1,11 @@
+== the change: test result: ok. 34 passed; 0 failed (6 runs of 6)
+== give-up: test a_file_on_its_way_is_not_given_up_when_another_one_fails ... FAILED (6 runs of 6)
+== old-behaviour: test a_file_that_fails_does_not_send_the_others_again ... FAILED;test a_manifest_that_fails_sends_no_file_again ... FAILED;test a_service_with_no_list_still_gets_the_upload ... FAILED;test a_file_on_its_way_is_not_given_up_when_another_one_fails ... FAILED;test delete_files_and_old_files_are_not_kept_in_mind ... FAILED;test result: FAILED. 9 passed; 5 failed; 0 ignored; 0;
+== no-list: test a_file_on_its_way_is_not_given_up_when_another_one_fails ... FAILED;test a_cleanup_during_a_failure_leaves_no_manifest_with_a_missing_file ... FAILED;test random_failures_never_make_a_manifest_that_is_not_whole ... FAILED;test result: FAILED. 11 passed; 3 failed; 0 ignored; 0;
+== no-age: test a_file_that_the_cleanup_may_delete_soon_is_sent_again ... FAILED;test result: FAILED. 13 passed; 1 failed; 0 ignored; 0;
+== no-identity: test a_name_with_other_bytes_is_sent_again ... FAILED;test result: FAILED. 13 passed; 1 failed; 0 ignored; 0;
+== del-too: test delete_files_and_old_files_are_not_kept_in_mind ... FAILED;test result: FAILED. 13 passed; 1 failed; 0 ignored; 0;
+== never-forget: test delete_files_and_old_files_are_not_kept_in_mind ... FAILED;test result: FAILED. 13 passed; 1 failed; 0 ignored; 0;
+== no-clear-in-gc: test a_file_that_the_cleanup_may_delete_soon_is_sent_again ... FAILED;test result: FAILED. 13 passed; 1 failed; 0 ignored; 0;
+== no-403-fallback: test a_file_on_its_way_is_not_given_up_when_another_one_fails ... FAILED;test a_service_with_no_list_still_gets_the_upload ... FAILED;test result: FAILED. 12 passed; 2 failed; 0 ignored; 0;
+== remember-before-answer: test a_cleanup_during_a_failure_leaves_no_manifest_with_a_missing_file ... FAILED;test result: FAILED. 13 passed; 1 failed; 0 ignored; 0;

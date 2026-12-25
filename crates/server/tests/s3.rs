@@ -3603,6 +3603,42 @@ fn a_bucket_that_says_slow_down_gets_no_storm(env: &Env) -> Res<Value> {
     Ok(json!({"secondsUntilTheError": out}))
 }
 
+/// F192: the connection of one file of a commit breaks on every try, for several tries of the upload. The other files
+/// go up once: before, each try sent all of them again.
+fn a_file_that_fails_does_not_send_the_others_again(env: &Env) -> Res<Value> {
+    let p = "one-file-fails";
+    let proxy = env.proxy()?;
+    let dir = env.dir("one-file-fails");
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &dir, quick())?;
+    let first = w.commit()?;
+    w.uploaded(first)?;
+    let before = proxy.seen().len();
+    let cut = proxy.add(Rule::on("PUT", ".pos", Fault::Cut));
+    let n = w.commit()?;
+    wait_for("the first try to fail", 120, || Ok(w.status.last_error.lock().unwrap().is_some()))?;
+    let tries = proxy.fired(cut);
+    wait_for("the second try to fail on its files", 120, || Ok(proxy.fired(cut) > tries))?;
+    pause(1000);
+    ensure!(w.seq() == first, "the status says write {n} is in the bucket, and a file of it is not");
+    let cuts = proxy.fired(cut);
+    proxy.remove(cut);
+    w.uploaded(n)?;
+    let mut took: BTreeMap<String, u64> = BTreeMap::new();
+    for x in proxy.seen().iter().skip(before).filter(|x| x.method == "PUT" && x.target.contains("/seg/") && x.status == Some(200)) {
+        *took.entry(x.target.clone()).or_default() += 1;
+    }
+    ensure!(took.len() > 8, "the commit sent {} files only", took.len());
+    let again: Vec<_> = took.iter().filter(|(file, n)| **n > 1 && !file.ends_with(".del")).collect(); // a delete file always goes again (D62)
+    ensure!(again.is_empty(), "the service had these files already, and got them again: {again:?}");
+    let direct = env.bucket(p)?;
+    bucket_is_whole(&direct, true)?;
+    let (m, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    ensure!(m.wal_seq == n, "the newest manifest holds write {}, not {n}", m.wal_seq);
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"files": took.len(), "cutRequests": cuts}))
+}
+
 /// The options of a writer whose cleanup deletes every older manifest at once.
 fn cleans_at_once() -> magpie_s3::WriterOptions {
     magpie_s3::WriterOptions { gc_interval: Duration::from_millis(50), gc_grace: Duration::ZERO, ..quick() }
@@ -3747,6 +3783,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_slow_service_still_works", a_slow_service_still_works, Needs::Proxy),
     ("a_thin_line_is_not_cut", a_thin_line_is_not_cut, Needs::Proxy),
     ("a_bucket_that_says_slow_down_gets_no_storm", a_bucket_that_says_slow_down_gets_no_storm, Needs::Proxy),
+    ("a_file_that_fails_does_not_send_the_others_again", a_file_that_fails_does_not_send_the_others_again, Needs::Proxy),
     ("a_writer_that_comes_back_after_the_cleanup_is_fenced", a_writer_that_comes_back_after_the_cleanup_is_fenced, Needs::Proxy),
     ("a_start_slower_than_the_cleanup_looks_again", a_start_slower_than_the_cleanup_looks_again, Needs::Bucket),
     ("sync_takes_only_what_is_missing", sync::takes_only_what_is_missing, Needs::Bucket),
