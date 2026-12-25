@@ -2,7 +2,7 @@
 //! servers as processes, one test after another, and talk to them over HTTP as a client does.
 //!
 //! ```sh
-//! MINIO_BIN=<path to the minio binary> cargo test --release -p magpie-server --test s3 [-- <part of a test name>]
+//! MINIO_BIN=<path to the minio binary> cargo test --release -p magpie-server --test s3 [-- <part of a test name>] [--skip <part of a test name>]
 //! ```
 //!
 //! Without a MinIO binary (`MINIO_BIN`, or `minio` on the PATH) every test prints SKIPPED: that is not a pass.
@@ -3785,8 +3785,17 @@ fn main() {
     if std::env::var_os("MAGPIE_S3_SYNC_CHILD").is_some() {
         sync::child_main();
     }
-    let filters: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
-    let tests: Vec<&(&str, Test, Needs)> = TESTS.iter().filter(|(name, _, _)| filters.is_empty() || filters.iter().any(|f| name.contains(f))).collect();
+    // As in the harness of Rust: `<part of a name>` ... are the tests to run, `--skip <part of a name>` ... the ones not to.
+    let (mut filters, mut skips, mut args) = (Vec::new(), Vec::new(), std::env::args().skip(1));
+    while let Some(a) = args.next() {
+        if a == "--skip" {
+            skips.push(args.next().expect("--skip needs a part of a test name"));
+        } else if !a.starts_with('-') {
+            filters.push(a);
+        }
+    }
+    let named = |of: &[String], name: &str| of.iter().any(|f| name.contains(f.as_str()));
+    let tests: Vec<&(&str, Test, Needs)> = TESTS.iter().filter(|(name, _, _)| (filters.is_empty() || named(&filters, name)) && !named(&skips, name)).collect();
     let external = std::env::var("S3_TEST_BUCKET").ok().filter(|b| !b.is_empty());
     println!("\nrunning {} tests (magpie-server --s3 against {})", tests.len(), if external.is_some() { "the bucket of S3_TEST_BUCKET" } else { "a local MinIO" });
     let planted = std::env::var("MAGPIE_S3_PLANT").ok().filter(|b| !b.is_empty());

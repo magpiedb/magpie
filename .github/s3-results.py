@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Every S3 test of magpie-server passed against MinIO, between its two runs (crates/s3/AGENTS.md, "MinIO and tests").
 
-    .github/s3-results.py <normal.json> <upgrade.json>
+    .github/s3-results.py <normal.json> ... <upgrade.json>
 
-<normal.json>: S3_TEST_RESULT of `cargo test -p magpie-server` (the normal build; the tests of an upgrade print
-NOT RUN there). <upgrade.json>: S3_TEST_RESULT of the build with `magpiedb/test-next-format`, `--test s3 -- upgrade`.
+<normal.json> ...: S3_TEST_RESULT of `cargo test -p magpie-server` (the normal build; the tests of an upgrade print
+NOT RUN there), in one file or, when jobs share the tests, one for each job. <upgrade.json>, the last: S3_TEST_RESULT of the build with `magpiedb/test-next-format`, `--test s3 -- upgrade`.
 The list of tests comes from `const TESTS` in crates/server/tests/s3.rs: a test that neither run passed is a failure,
 also a new one. The last line says OK or FAIL; the exit code is 0 or 1.
 """
@@ -50,13 +50,14 @@ def read(path, errors):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         raise SystemExit(__doc__)
     errors = []
     names = listed()
-    normal, upgrade = read(sys.argv[1], errors), read(sys.argv[2], errors)
-    if normal and upgrade:
-        (normal_ok, normal_not_run), (upgrade_ok, upgrade_not_run) = normal, upgrade
+    parts, upgrade = [read(path, errors) for path in sys.argv[1:-1]], read(sys.argv[-1], errors)
+    if all(parts) and upgrade:
+        upgrade_ok, upgrade_not_run = upgrade
+        normal_ok, normal_not_run = (set().union(*sets) for sets in zip(*parts))
         if upgrade_not_run:
             errors.append(f"the run with the test format did not run: {', '.join(sorted(upgrade_not_run))}")
         if not upgrade_ok:
