@@ -1,0 +1,78 @@
+The build with the plants. PLANT=1: each step through get_span (the old read). 2: one copy, no copy order. 3: deleted copies count. 4: the text bound cuts in the order of the store. 5: no copies in other segments. 6: one open block for all copies. 7: the first copy wins, not the latest start.
+=== PLANT=none, tests/diff_work.rs
+running 5 tests
+test a_run_between_thousands_of_others_unpacks_no_block_twice_and_holds_few ... 60 steps a run: 108 blocks unpacked, 2215157 bytes at the most
+ok
+test a_run_past_the_text_bound_reads_at_most_the_bound_twice ... ok
+test a_run_whose_texts_point_to_other_spans_keeps_its_bounds ... 800 steps a run: 33 blocks unpacked, 10204541 bytes at the most
+ok
+test a_run_written_twice_unpacks_each_block_of_both_copies_once ... 1500 steps a run: 8 blocks unpacked, 4302846 bytes at the most
+1500 steps a run: 16 blocks unpacked, 4289350 bytes at the most
+ok
+test the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps ... 50 steps a run: 2 blocks unpacked, 1140850 bytes at the most
+500 steps a run: 2 blocks unpacked, 2082824 bytes at the most
+2000 steps a run: 4 blocks unpacked, 5220090 bytes at the most
+ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.95s
+=== PLANT=1, tests/diff_work.rs
+running 5 tests
+test a_run_between_thousands_of_others_unpacks_no_block_twice_and_holds_few ... 60 steps a run: 108 blocks unpacked, 1149131 bytes at the most
+ok
+test a_run_past_the_text_bound_reads_at_most_the_bound_twice ... ok
+test a_run_whose_texts_point_to_other_spans_keeps_its_bounds ... 800 steps a run: 3136 blocks unpacked, 2417347 bytes at the most
+thread 'a_run_whose_texts_point_to_other_spans_keeps_its_bounds' (31958) panicked at crates/core/tests/diff_work.rs:201:5:
+3136 blocks for about 5 MB of stored text in 8 commits
+FAILED
+test a_run_written_twice_unpacks_each_block_of_both_copies_once ... 1500 steps a run: 3000 blocks unpacked, 2269385 bytes at the most
+thread 'a_run_written_twice_unpacks_each_block_of_both_copies_once' (430) panicked at crates/core/tests/diff_work.rs:156:9:
+one commit false: 3000 blocks for about 6 MB of text
+FAILED
+test the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps ... 50 steps a run: 100 blocks unpacked, 1113992 bytes at the most
+thread 'the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps' (2273) panicked at crates/core/tests/diff_work.rs:138:9:
+50 steps: 100 blocks
+FAILED
+failures:
+failures:
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.04s
+=== PLANT=6, tests/diff_work.rs
+running 5 tests
+test a_run_between_thousands_of_others_unpacks_no_block_twice_and_holds_few ... 60 steps a run: 108 blocks unpacked, 2215158 bytes at the most
+ok
+test a_run_past_the_text_bound_reads_at_most_the_bound_twice ... ok
+test a_run_whose_texts_point_to_other_spans_keeps_its_bounds ... 800 steps a run: 33 blocks unpacked, 10204541 bytes at the most
+ok
+test a_run_written_twice_unpacks_each_block_of_both_copies_once ... 1500 steps a run: 3000 blocks unpacked, 2680282 bytes at the most
+thread 'a_run_written_twice_unpacks_each_block_of_both_copies_once' (3483) panicked at crates/core/tests/diff_work.rs:156:9:
+one commit false: 3000 blocks for about 6 MB of text
+FAILED
+test the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps ... 50 steps a run: 2 blocks unpacked, 1140850 bytes at the most
+500 steps a run: 2 blocks unpacked, 2082824 bytes at the most
+2000 steps a run: 4 blocks unpacked, 5220090 bytes at the most
+ok
+failures:
+failures:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.36s
+=== PLANT=none, the equivalence tests of src/diff.rs
+cut by steps, cut by text, in many segments, copies with one start, owners read: [113, 134, 40, 18, 4160]
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 230 filtered out; finished in 26.53s
+=== PLANT=2, the equivalence tests of src/diff.rs
+thread 'diff::tests::a_run_read_in_store_order_is_the_run_read_span_by_span' (9896) panicked at crates/core/src/diff.rs:1523:13:
+assertion `left == right` failed: seed 2, a, 40 steps, 268435456 bytes: the steps
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 230 filtered out; finished in 1.09s
+=== PLANT=3, the equivalence tests of src/diff.rs
+thread 'diff::tests::a_run_read_in_store_order_is_the_run_read_span_by_span' (10165) panicked at crates/core/src/diff.rs:1520:64:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 230 filtered out; finished in 1.17s
+=== PLANT=4, the equivalence tests of src/diff.rs
+thread 'diff::tests::a_span_id_with_no_term_is_no_step_as_get_span_does_not_find_it' (10383) panicked at crates/core/src/diff.rs:1523:13:
+assertion `left == right` failed: long ids: the steps
+thread 'diff::tests::a_run_read_in_store_order_is_the_run_read_span_by_span' (10382) panicked at crates/core/src/diff.rs:1523:13:
+assertion `left == right` failed: seed 1, a, 7 steps, 1 bytes: the steps
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 230 filtered out; finished in 0.48s
+=== PLANT=5, the equivalence tests of src/diff.rs
+thread 'diff::tests::a_run_read_in_store_order_is_the_run_read_span_by_span' (10517) panicked at crates/core/src/diff.rs:1523:13:
+assertion `left == right` failed: seed 1, a, 1 steps, 1 bytes: the steps
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 230 filtered out; finished in 0.51s
+=== PLANT=7, the equivalence tests of src/diff.rs
+thread 'diff::tests::a_run_read_in_store_order_is_the_run_read_span_by_span' (10661) panicked at crates/core/src/diff.rs:1523:13:
+assertion `left == right` failed: seed 1, a, 1 steps, 1 bytes: the steps
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 230 filtered out; finished in 0.52s

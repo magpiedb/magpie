@@ -11596,3 +11596,57 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - One machine, one made-up data set, no write log (`Durability::None`). Not measured: real data, a Mac, a store of many segments.
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
+
+## F190. The diff of two runs unpacks each block of the document store once, not once for each step
+
+**Status: MEASURED (instructions, blocks, bytes). Times: by the lead.** Date: 2026-12-25. Machine: 4 CPUs, 15 GB, Linux, other builds running. Made-up data. Files: `results/10wh-diff/`.
+
+**Situation.** `POST /v1/traces/diff`, the MCP tool `diff_traces` and `Store::diff_traces` compare a run that worked with one that failed. 500 steps against 500 took 14.6 G instructions.
+
+**Cause.** The diff called `get_span` for each step. Each call opened the document store again, so it unpacked one block (1 MiB) to read one span of a few hundred bytes.
+
+**Change.** One searcher for a run. One pass over the columns of the trace finds the copies of each step. The spans are then read in the order of the document store, by readers that keep at most 4 unpacked blocks together. The text bound still cuts in the order of the start.
+
+**Instructions of one warm call** (callgrind, whole server process, `counts.txt`). The answers of the old and the new server are the same bytes (SHA-256).
+
+| Runs | `maxSteps` | Before | After | Fewer |
+|---|---|---|---|---|
+| 10,000 and 1,000 spans | 500 | 14,617 M | 220 M | 66 times |
+| 10,000 and 1,000 spans | 2,000 | 44,054 M | 760 M | 58 times |
+| 12,000 and 12,000 spans | 500 | 19,669 M | 339 M | 58 times |
+| 12,000 and 12,000 spans | 2,000 | 79,136 M | 1,656 M | 48 times |
+| 300 and 300 spans, about one block for each step | 500 | 11,825 M | 10,871 M | 1.1 times |
+
+**Blocks unpacked and memory** (a counting allocator on the thread that asks, `crates/core/tests/diff_work.rs`; before: `planted.txt`, `old-read-10000.txt`):
+
+| Case | Blocks before | Blocks after | Peak before | Peak after |
+|---|---|---|---|---|
+| 10,000 spans a run, `maxSteps` 500 | 1,000 | 2 | 1.8 MB | 2.1 MB |
+| 10,000 spans a run, `maxSteps` 2,000 | 4,000 | 4 | 4.2 MB | 5.2 MB |
+| each span written twice, two commits | 3,000 | 8 | 2.3 MB | 4.3 MB |
+| `pieces` on, 8 commits, 800 steps a run | 3,136 | 33 | 2.4 MB | 10.2 MB |
+| 60 steps a run, each between 60 spans of other traces | 108 | 108 | 1.1 MB | 2.2 MB |
+
+**Wall time** on a quiet machine, 500 against 500 steps: before TIMED-HERE, after TIMED-HERE.
+
+**Tests.**
+
+- `a_run_read_in_store_order_is_the_run_read_span_by_span` (`src/diff.rs`): the old read against the new one on 24 made-up stores. They have copies with the same and with other starts, `pieces` on and off, many segments, small bounds of text and steps, and deleted copies.
+- Six planted faults each fail a test, and so does the old read (`planted.txt`).
+
+**Limits.**
+
+- No win when each step has a block of its own: a store written live, where thousands of other traces run at the same time.
+- A run over the text bound (256 MiB) whose spans are not stored by start can read up to about twice the bound. The steps in the answer are the same.
+- A span deleted between the list and the read was left out before. Now the whole run is read at one commit, and the span is in it.
+- With `pieces` on, the call keeps one block for each segment that owns a piece it needs, as the export does: the peak grows with those segments.
+- As before, a span whose id is over 65,530 bytes is no step (`get_span` does not find it).
+- Not measured: a store in a bucket, a cold disk, spans of many MB.
+
+**Run it.**
+
+```sh
+cargo test --release -p magpiedb --test diff_work -- --nocapture --test-threads=1
+python3 results/10wh-diff/gen.py long > long.jsonl && magpie-server import --dir st-long --format magpie long.jsonl
+python3 results/10wh-diff/count.py <magpie-server> "$PWD/st-long" a b 500
+```

@@ -51,6 +51,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 
 use serde::{Deserialize, Serialize};
 
+use crate::export::SpanReader;
 use crate::query::{is_zero, term};
 use crate::span::{dollars, f, nanos};
 use crate::{Error, Result, Sort, Span, Store};
@@ -393,7 +394,7 @@ impl Store {
     /// (the last span read can pass it). Memory holds the previews, not the texts, and at most 16 MB for the alignment
     /// of 2,000 and 2,000 steps.
     // The rules are at the top of this file. Per run: one list of the spans by start (columns), then one read of each
-    // span (as `get_span`), whose texts are hashed and dropped. The alignment: at most 4 bytes for each pair of steps
+    // span (the one that `get_span` gives, in the order of the doc store), whose texts are hashed and dropped. The alignment: at most 4 bytes for each pair of steps
     // of two lists lined up.
     pub fn diff_traces(&self, q: &DiffQuery) -> Result<TraceDiff> {
         self.still_live()?;
@@ -418,31 +419,51 @@ impl Store {
 
     /// The steps of one run, in tree order. None: no span has this trace id.
     fn diff_run(&self, trace_id: &str, max_steps: usize, preview: usize, keys: &RandomState) -> Result<Option<Run>> {
-        let (count, hits, next) = {
-            let s = self.searcher();
-            let q = term(self.fields.trace_id, trace_id);
-            self.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None)?
-        };
+        // One searcher for the whole run: its list and its texts are of one commit.
+        let s = self.searcher();
+        let q = term(self.fields.trace_id, trace_id);
+        let (count, mut hits, next) = self.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None)?;
         if count == 0 {
             return Ok(None);
         }
-        let budget = TEXT_BYTES.with(Cell::get);
-        let mut truncated = next.is_some();
         let mut seen = HashSet::new();
+        hits.retain(|h| seen.insert(h.id.clone())); // a copy of a span id listed already is no step
+        let places = self.latest_copies(&s, trace_id, &hits)?;
+        let mut spans = SpanReader::new(self, &s);
+        let mut step = |i: usize| -> Result<(Read, usize)> {
+            let span = spans.span(&places[i])?;
+            let bytes = span.input.len() + span.output.len() + span.error.as_ref().map_or(0, String::len);
+            Ok((Read::of(span, preview, keys), bytes))
+        };
+        let budget = TEXT_BYTES.with(Cell::get);
+        // In the order of the doc store: each block is unpacked once. Up to the budget: past it the run is cut.
+        let mut by_place: Vec<usize> = (0..hits.len()).filter(|i| !places[*i].is_empty()).collect();
+        by_place.sort_unstable_by_key(|i| places[*i][0]);
+        let mut done: Vec<Option<(Read, usize)>> = hits.iter().map(|_| None).collect();
         let mut bytes = 0usize;
-        let mut read = Vec::with_capacity(hits.len());
-        for h in hits {
-            if !seen.insert(h.id.clone()) {
-                continue; // a copy of a span id read already
+        for i in by_place {
+            if bytes >= budget {
+                break;
             }
+            let x = step(i)?;
+            bytes = bytes.saturating_add(x.1);
+            done[i] = Some(x);
+        }
+        // In the order of the start: the budget cuts here. Only a run that is cut has a step to read now.
+        let mut truncated = next.is_some();
+        bytes = 0;
+        let mut read = Vec::with_capacity(hits.len());
+        for (i, done) in done.into_iter().enumerate() {
             if bytes >= budget {
                 truncated = true;
                 break;
             }
-            // Deleted since the list: not a step.
-            let Some(span) = self.get_span(trace_id, &h.id)? else { continue };
-            bytes = bytes.saturating_add(span.input.len() + span.output.len() + span.error.as_ref().map_or(0, String::len));
-            read.push(Read::of(span, preview, keys));
+            if places[i].is_empty() {
+                continue; // `get_span` has no such span (`latest_copies`)
+            }
+            let (r, n) = done.map_or_else(|| step(i), Ok)?;
+            bytes = bytes.saturating_add(n);
+            read.push(r);
         }
         Ok(Some(Run::new(trace_id.to_owned(), count, truncated, read)))
     }
@@ -1442,6 +1463,164 @@ fn compare(a: Run, b: Run, thresholds: DiffThresholds) -> TraceDiff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new empty folder, made at once, deleted at the end.
+    struct Tmp(std::path::PathBuf);
+
+    impl Tmp {
+        fn new() -> Tmp {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let d = std::env::temp_dir().join(format!("magpie-diff-read-{}-{}-{nanos}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+            std::fs::create_dir(&d).expect("a new folder");
+            Tmp(d)
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The old read of a run, the reference: `get_span` for each step, in the order of the start.
+    fn run_by_get_span(st: &Store, trace_id: &str, max_steps: usize, preview: usize, keys: &RandomState) -> Option<Run> {
+        let (count, hits, next) = {
+            let s = st.searcher();
+            let q = term(st.fields.trace_id, trace_id);
+            st.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None).unwrap()
+        };
+        if count == 0 {
+            return None;
+        }
+        let budget = TEXT_BYTES.with(Cell::get);
+        let mut truncated = next.is_some();
+        let mut seen = HashSet::new();
+        let mut bytes = 0usize;
+        let mut read = Vec::new();
+        for h in hits {
+            if !seen.insert(h.id.clone()) {
+                continue;
+            }
+            if bytes >= budget {
+                truncated = true;
+                break;
+            }
+            let Some(span) = st.get_span(trace_id, &h.id).unwrap() else { continue };
+            bytes = bytes.saturating_add(span.input.len() + span.output.len() + span.error.as_ref().map_or(0, String::len));
+            read.push(Read::of(span, preview, keys));
+        }
+        Some(Run::new(trace_id.to_owned(), count, truncated, read))
+    }
+
+    /// The two reads of `trace` give the same steps with the same texts (by their hashes). Returns the run.
+    fn same_read(st: &Store, trace: &str, max_steps: usize, budget: usize, ctx: &str) -> DiffRun {
+        with_text_bytes(budget, || {
+            let keys = RandomState::new();
+            let new = st.diff_run(trace, max_steps, 40, &keys).unwrap().unwrap_or_else(|| panic!("{ctx}: no run"));
+            let old = run_by_get_span(st, trace, max_steps, 40, &keys).unwrap();
+            let d = compare(new, old, DiffThresholds::default().resolved().unwrap());
+            assert_eq!(d.a, d.b, "{ctx}: the steps");
+            assert_eq!((d.counts.same, &d.first_difference), (d.a.step_count, &None), "{ctx}: the texts");
+            assert!(d.alignment.iter().all(|r| r.same_except_ids.is_empty()), "{ctx}: the ids in the texts");
+            d.a
+        })
+    }
+
+    /// The next number of a made-up row (xorshift), below `n`.
+    fn below(x: &mut u64, n: u64) -> u64 {
+        *x ^= *x << 13;
+        *x ^= *x >> 7;
+        *x ^= *x << 17;
+        *x % n
+    }
+
+    fn text(x: &mut u64, words: u64) -> String {
+        (0..words).map(|_| format!("w{} ", below(x, 100_000))).collect()
+    }
+
+    #[test]
+    fn a_run_read_in_store_order_is_the_run_read_span_by_span() {
+        // What the cases had, so that none passes by an empty case: a cut by steps, a cut by text, a run in many
+        // segments, equal starts of copies, owners of pieces.
+        let mut had = [0u64; 5];
+        for seed in 1..=24u64 {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let dir = Tmp::new();
+            let pieces = seed % 2 == 0;
+            let block = [16_384, 1 << 20][(seed / 2 % 2) as usize];
+            let st = Store::open(&dir.0, crate::Options { pieces, docstore_block_bytes: block, durability: crate::Durability::None, commit_interval: None, ..Default::default() }).unwrap();
+            let shared: Vec<String> = (0..4).map(|_| text(&mut x, 900)).collect();
+            let ids = 20 + below(&mut x, 100);
+            let t0 = 1_700_000_000_000i64;
+            for batch in 0..1 + below(&mut x, 14) {
+                let mut spans = Vec::new();
+                for _ in 0..1 + below(&mut x, 60) {
+                    let (id, trace) = (below(&mut x, ids), ["a", "a", "a", "b"][below(&mut x, 4) as usize]);
+                    // Few different starts: copies of one id with one start and with others.
+                    let mut s = Span::new(trace, format!("s{id}"), "tool_call", t0 + (id * 10 + below(&mut x, 3) * 400) as i64);
+                    s.name = format!("n{}", below(&mut x, 3));
+                    s.parent_span_id = (id > 0).then(|| format!("s{}", id / 3));
+                    s.input = match below(&mut x, 3) {
+                        0 => shared[below(&mut x, 4) as usize].clone() + &text(&mut x, 5),
+                        n => text(&mut x, n * 40),
+                    };
+                    s.output = if below(&mut x, 4) == 0 { shared[below(&mut x, 4) as usize].clone() } else { text(&mut x, 8) };
+                    s.error = (below(&mut x, 9) == 0).then(|| text(&mut x, 6));
+                    if below(&mut x, 5) == 0 {
+                        spans.push(s.clone()); // the same line twice
+                    }
+                    spans.push(s);
+                }
+                // An upsert deletes the copies before it; a trace deleted and written again.
+                match below(&mut x, 5) {
+                    0 => {
+                        let mut once = HashSet::new();
+                        spans.retain(|s| once.insert((s.trace_id.clone(), s.span_id.clone())));
+                        st.upsert(spans).unwrap();
+                    }
+                    1 if batch > 3 => {
+                        st.delete_trace("b").unwrap();
+                        st.write(spans).unwrap();
+                    }
+                    _ => {
+                        st.write(spans).unwrap();
+                    }
+                }
+                st.commit().unwrap();
+            }
+            for trace in ["a", "b"] {
+                if st.get_trace(trace).unwrap().is_empty() {
+                    continue;
+                }
+                let s = st.searcher();
+                had[2] += u64::from(s.segment_readers().len() > 3);
+                let hits = st.count_and_page(&s, &*term(st.fields.trace_id, trace), f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, 1, None).unwrap().1;
+                had[3] += u64::from(st.latest_copies(&s, trace, &hits).unwrap()[0].len() > 1);
+                for max_steps in [1, 7, 40, MAX_DIFF_STEPS] {
+                    for budget in [1, 900, 20_000, MAX_DIFF_TEXT_BYTES] {
+                        let run = same_read(&st, trace, max_steps, budget, &format!("seed {seed}, {trace}, {max_steps} steps, {budget} bytes"));
+                        had[0] += u64::from(run.truncated && budget == MAX_DIFF_TEXT_BYTES);
+                        had[1] += u64::from(run.truncated && max_steps == MAX_DIFF_STEPS);
+                    }
+                }
+            }
+            had[4] += crate::store::testing::owner_counts(&st)[3];
+        }
+        println!("cut by steps, cut by text, in many segments, copies with one start, owners read: {had:?}");
+        assert!(had.iter().all(|n| *n > 0), "a case that never came: {had:?}");
+    }
+
+    #[test]
+    fn a_span_id_with_no_term_is_no_step_as_get_span_does_not_find_it() {
+        let dir = Tmp::new();
+        let st = Store::open(&dir.0, crate::Options { durability: crate::Durability::None, commit_interval: None, ..Default::default() }).unwrap();
+        for (i, n) in [3, 65_530, 65_531].into_iter().enumerate() {
+            st.write(vec![Span::new("a", "x".repeat(n), "tool_call", 1000 + i as i64)]).unwrap();
+        }
+        st.commit().unwrap();
+        assert_eq!(same_read(&st, "a", 10, MAX_DIFF_TEXT_BYTES, "long ids").step_count, 2);
+    }
 
     fn h(text: &str) -> (u64, u64) {
         let keys = RandomState::new();
