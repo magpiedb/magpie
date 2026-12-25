@@ -11596,3 +11596,60 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - One machine, one made-up data set, no write log (`Durability::None`). Not measured: real data, a Mac, a store of many segments.
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
+
+## F189. A score condition cost as much as all scores of the store; for one trace or one user it now reads only their scores
+
+**Status: COUNTED (instructions); times by the lead.** Date: 2026-12-25. Machine: Linux x64, 4 CPUs, 15 GB, other work running. Files: `results/10wh-scores/`. All data is made up.
+
+**In plain words.** "This trace, if it has a bad score" read every score of the store. It now looks up the scores of that trace. A question about all traces still reads all scores, for a third to a quarter of the work.
+
+**The cause.** A score condition took the trace id of every matching score as a string, and gave the ids to Tantivy's `TermSetQuery`. That one builds an FST of all ids for one use, and runs it over the dictionary of the trace ids.
+
+**What changed.**
+
+- No FST (`crates/core/src/idset.rs`): each id is looked up in the dictionary of each segment.
+- When the ids are more than 16 times the terms of a segment, its dictionary is read once instead.
+- When a term of the filter (a trace, a user, a session, a name) has few traces, only the scores of these are read, by trace id. `aggregate_scores` with `traces` does the same.
+
+**Instructions of one call** (valgrind, 2 calls less 0 calls). `small`: 26,984 matching scores, 4 segments. `st400k`: 400,000, 10 segments.
+
+| Call | `small` before | `small` now | `st400k` before | `st400k` now |
+|---|---|---|---|---|
+| one trace + a score | 844 M | 0.8 M | 9,264 M | 1.4 M |
+| one user + a score of at most 0.3 | 134 M | 4.3 M | 4,450 M | 16 M |
+| one user + a score of at most 0.0001 | (skipped) | (skipped) | 401 M | 15 M |
+| one user, no score (reference) | 5.1 M | 5.8 M | 5.2 M | 5.9 M |
+| all traces + a score of at most 0.3 | 148 M | 50 M | 4,460 M | 1,281 M |
+| all traces + a score | 977 M | 212 M | 13,021 M | 3,395 M |
+| sum of the scores of one user | 1,016 M | 12 M | 14,109 M | 130 M |
+| sum of all scores by trace name | 1,225 M | 464 M | 16,236 M | 6,611 M |
+
+The reference row does no new work: its differences are the noise of the threads that wait. The term files count as in memory here. The last three rows of `st400k` are of the build before the rule for a cold disk (`st400k-first.txt`), which these calls do not meet.
+
+**Each step alone** (`small.txt`, `st400k.txt`): the rows `all` have the first two changes only. One trace: 145 M and 1,795 M. One user: 41 M and 1,266 M.
+
+**Wall times**, quiet machine: TIMED-HERE.
+
+**The bound.** Few means: traces x (segments + 4) x 10 is at most the matching scores (`FEW`). A look-up is about 1,000 instructions, so this way costs about 100 or less for each score of the store. The other way cost 520 when 1 score of 100 matched.
+
+**The files are not in memory.**
+
+- A bucket: the requests and bytes of six calls are the same as before, at two block sizes (`a_score_condition_fetches_no_more_than_before`). The look-up by trace id never runs there.
+- A cold disk (`cold.txt`): one user of 800 traces waited 402 times by trace id, and 218 times before. So the bound is 100, not 10, while a term file is not in memory (`FEW_COLD`), and this call then reads all scores as before.
+- One trace still goes by trace id on a cold disk: 194 waits against 177, for 18 MB against 23 MB.
+
+**Tests.**
+
+- `tests/score_joins.rs`: random stores (deletes, replaced scores, scores with no trace, sessions, very long ids, up to 8 segments), random filters. Each answer is compared with the old code, which stays behind a test switch.
+- The work for one trace is the same with 300 and 6,000 scored traces, in counts.
+- A condition that is refused while it runs is refused in the same cases.
+- Seven planted bugs (`planted.txt`) each fail a test; the same runner with no bug passes. One of them is the old cost.
+
+**Limits.**
+
+- A value that no score of a segment has was nearly free before, because Tantivy skips the segment. By trace id it costs the look-ups: 3.5 M instructions for one user of `small`, where it was 0.2 M. By the bound it is at most about 100 for each score of the store (calculated).
+- A filter with no narrow term, or with the score inside an `or` or `not` that has none, reads all scores.
+- One user in a store with few scores for its size stays on the general way.
+- The caches of the disk were emptied for one store on one virtual disk.
+
+**Run it.** `cargo test --release -p magpiedb --test score_joins`; counts: `T=<that binary> bash results/10wh-scores/count.sh <store> <score name> <user>`; times: `python3 results/10wh-scores/time.py <old server> <new server> <store>:<score name>`.

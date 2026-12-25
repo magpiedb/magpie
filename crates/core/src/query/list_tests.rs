@@ -635,6 +635,48 @@ fn a_store_that_fetches_its_files_fetches_no_more_than_before() {
     assert!(more.is_empty(), "{} lists fetch more than before:\n{}", more.len(), more.join("\n"));
 }
 
+/// The same for the joins of scores (F189): a store that fetches keeps the way that reads no new term file.
+#[test]
+fn a_score_condition_fetches_no_more_than_before() {
+    let dir = Dir::new("fetched-scores");
+    let (of_user, newest) = six_segments(&dir);
+    let st = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    let every = st.find_trace_ids(&TraceQuery { limit: 100_000, ..Default::default() }).unwrap().trace_ids;
+    for part in every.chunks(12_000) {
+        st.write_scores(part.iter().step_by(2).enumerate().map(|(i, t)| Score::new(t.clone(), "q", (i % 10) as f64, i as i64))).unwrap();
+        st.commit().unwrap();
+    }
+    st.close().unwrap();
+    let q = |max| vec![ScoreFilter { name: "q".into(), max, ..Default::default() }];
+    let one = TraceFilter { trace_id: Some(newest.trace_id), ..Default::default() };
+    let lists = [
+        ("one user", TraceQuery { any_score: q(Some(3.0)), ..of_user.clone() }),
+        ("one trace", TraceQuery { filter: one.clone(), any_score: q(None), ..Default::default() }),
+        ("everybody", TraceQuery { any_score: q(Some(3.0)), ..Default::default() }),
+    ];
+    let sum = |traces, group_by| crate::ScoreAggregateQuery { score: q(None).remove(0), traces, group_by, ..Default::default() };
+    let sums = [
+        ("the scores of one user", sum(Some(of_user.filter), crate::ScoreGroupBy::All)),
+        ("the scores of one trace", sum(Some(one), crate::ScoreGroupBy::All)),
+        ("all scores by name", sum(None, crate::ScoreGroupBy::TraceField(crate::TraceField::Name))),
+    ];
+    type Call<'a> = Box<dyn Fn(&Store) -> String + 'a>;
+    let mut calls: Vec<(&str, Call)> = vec![];
+    calls.extend(lists.iter().map(|(what, q)| (*what, Box::new(move |st: &Store| format!("{:?}", st.find_traces(q).unwrap())) as Call)));
+    calls.extend(sums.iter().map(|(what, q)| (*what, Box::new(move |st: &Store| format!("{:?}", st.aggregate_scores(q).unwrap())) as Call)));
+    for block in [16 << 10, 256 << 10] {
+        for (what, call) in &calls {
+            testing::SCORE_JOIN.set(ScoreJoin::Before);
+            let (old, before) = fetches(&dir.0, block, u64::MAX, call);
+            testing::SCORE_JOIN.set(ScoreJoin::Product);
+            let (new, now) = fetches(&dir.0, block, u64::MAX, call);
+            println!("block {block}, {what}: requests and bytes first, then again: {before:?} before, {now:?} now");
+            assert!(new == old, "{what}");
+            assert!(now.iter().zip(&before).all(|(n, o)| n <= o), "{what}: {before:?} before, {now:?} now");
+        }
+    }
+}
+
 /// A cold disk, as after a start of the machine: every page of the files of the store leaves the page cache of the system.
 #[cfg(target_os = "linux")]
 fn forget(dir: &std::path::Path) {

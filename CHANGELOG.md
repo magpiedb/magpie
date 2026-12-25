@@ -15,6 +15,7 @@ Every store:
 
 - **Commits on stored traces are faster.** New spans on 2,000 stored traces commit 3.0 times as fast, and 4.9 times after a restart. Spans written a second time: 3.2 times. One machine, made-up data: [F187](docs/FINDINGS.md).
 - **Word searches do less work.** Counts of words need 14% to 66% fewer instructions than in 0.2.1, by kind of search. Lists cost about the same or less. No time was measured: [F175](docs/FINDINGS.md).
+- **Score conditions read less.** A trace list or a sum of scores for one trace or one user no longer reads every score of the store. For all traces it does a third to a quarter of the work: [F189](docs/FINDINGS.md).
 - **Fewer files after a large load.** A load of real chats ends in 1 segment, not 2, and takes 0.9% less disk: [F176](docs/FINDINGS.md).
 - When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
 - **Writes stay in their memory limit.** The error text of a span now counts for the commit, as its input does. Before, a store with no commit timer could hold any amount of error text: [F178](docs/FINDINGS.md).
