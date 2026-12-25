@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The test targets of `magpiedb` in the parallel jobs of ci.yml, as arguments of `cargo test -p magpiedb`.
 
-    .github/core-tests.py load_memory | heavy | rest
+    .github/core-tests.py load_memory | model | scan | slow | rest
 
-`load_memory` and `heavy` are named here; `rest` is `--lib` and every other test target that `cargo metadata` lists,
+The first four are named here, so that each job takes about the same time; `rest` is `--lib` and every other test target that `cargo metadata` lists,
 so a new test file runs in `rest` with no change of the workflow. A named target that cargo does not list stops the
 script: no shard may lose a test by a rename. Its doc tests run apart (`cargo test --doc`: cargo does not mix them).
 """
@@ -12,7 +12,13 @@ import json
 import subprocess
 import sys
 
-NAMED = {"load_memory": ["load_memory"], "heavy": ["model", "gate6_scan"]}
+NAMED = {
+    "load_memory": ["load_memory"],
+    "model": ["model"],
+    "scan": ["gate6_scan"],
+    # The other test files that took over 13 s each in CI (run 50763766376, 2026-12-21): about half of the time of `rest` before.
+    "slow": ["bulk", "bulk_pieces", "gate6_load", "gate6_writer", "open_traces", "purge", "quiet_pieces", "repeats", "trace_memory", "why"],
+}
 
 
 def targets():

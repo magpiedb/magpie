@@ -13,6 +13,7 @@ The option `pieces` (still off by default) works for three more cases. One machi
 
 Every store:
 
+- **Commits on stored traces are faster.** New spans on 2,000 stored traces commit 3.0 times as fast, and 4.9 times after a restart. Spans written a second time: 3.2 times. One machine, made-up data: [F187](docs/FINDINGS.md).
 - **Word searches do less work.** Counts of words need 14% to 66% fewer instructions than in 0.2.1, by kind of search. Lists cost about the same or less. No time was measured: [F175](docs/FINDINGS.md).
 - **Fewer files after a large load.** A load of real chats ends in 1 segment, not 2, and takes 0.9% less disk: [F176](docs/FINDINGS.md).
 - When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
