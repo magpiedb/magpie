@@ -111,6 +111,7 @@ MASK=bench/magpie/mask-10-rules.json bench/magpie/run.sh <profile> <variant> [li
 MASK=bench/magpie/mask-10-rules.json RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with a mask policy (ANU-46); read `mask` in the result file before you compare
 printf 'mail bob@example.com\n' | target/release/magpie-server mask-test --mask <policy.json>   # try a mask policy: masked text on stdout, counts on stderr, nothing stored
 python3 scripts/why-example.py target/release/magpie-server   # "why?" (ANU-135) on 600 made-up runs: checks the first fact, the 400 and the MCP tool, prints the answer
+cargo run --release -p magpie-bench --example touch_stored -- append|live|again   # what a commit on stored traces costs, by its parts (F187; quiet machine)
 cargo run --release -p magpie-bench --example why -- --store <dir> --groups <tsv: trace id, tab, A or B> --check --no-text   # "why?" on a store; --check: a slow reader counts each fact again; --shuffles N: random groups; --times N: the clock (quiet machine)
 ```
 

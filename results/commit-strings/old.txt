@@ -1,0 +1,119 @@
+# run 1
+append: 22902 ms in all; the commits, sorted: [1743, 2114, 2150, 2243, 2278, 2321, 2329, 2348, 2410, 2882] ms
+   22663 ms  commit on the writer thread, all of it
+   15295 ms  summaries of the touched traces (their committed facts read from the span index)
+     838 ms  previews read from stored spans
+    5828 ms  session rows
+     342 ms  traces index: prepare_commit
+     197 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     390 ms  span index: prepare_commit (the indexing workers end their segments)
+      30 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      20 ms  span index: reader reload
+      42 ms  after the commits (write log, caches)
+     135 ms  writes applied on the writer thread (apply)
+      41 ms  trace numbers looked up in the traces index during apply
+# run 1
+live: 8064 ms in all; the commits, sorted: [423, 434, 619, 626, 786, 936, 943, 963, 1076, 1119] ms
+    7837 ms  commit on the writer thread, all of it
+     702 ms  summaries of the touched traces (their committed facts read from the span index)
+     398 ms  previews read from stored spans
+    5912 ms  session rows
+     398 ms  traces index: prepare_commit
+     254 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     432 ms  span index: prepare_commit (the indexing workers end their segments)
+      27 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      30 ms  span index: reader reload
+      47 ms  after the commits (write log, caches)
+      79 ms  writes applied on the writer thread (apply)
+# run 1
+again: 17699 ms in all; the commits, sorted: [16639] ms
+   16370 ms  commit on the writer thread, all of it
+   14602 ms  summaries of the touched traces (their committed facts read from the span index)
+     561 ms  previews read from stored spans
+      88 ms  session rows
+     102 ms  traces index: prepare_commit
+      56 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     334 ms  span index: prepare_commit (the indexing workers end their segments)
+     614 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      42 ms  after the commits (write log, caches)
+    1224 ms  writes applied on the writer thread (apply)
+      31 ms  trace numbers looked up in the traces index during apply
+# run 2
+append: 24590 ms in all; the commits, sorted: [1816, 1966, 2099, 2150, 2405, 2503, 2715, 2770, 2865, 3208] ms
+   24355 ms  commit on the writer thread, all of it
+   16349 ms  summaries of the touched traces (their committed facts read from the span index)
+     927 ms  previews read from stored spans
+    6179 ms  session rows
+     446 ms  traces index: prepare_commit
+     244 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     493 ms  span index: prepare_commit (the indexing workers end their segments)
+      37 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      57 ms  after the commits (write log, caches)
+     126 ms  writes applied on the writer thread (apply)
+      34 ms  trace numbers looked up in the traces index during apply
+# run 2
+live: 7930 ms in all; the commits, sorted: [455, 456, 629, 652, 805, 817, 966, 966, 983, 1013] ms
+    7622 ms  commit on the writer thread, all of it
+     743 ms  summaries of the touched traces (their committed facts read from the span index)
+     447 ms  previews read from stored spans
+    5619 ms  session rows
+     379 ms  traces index: prepare_commit
+     254 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     420 ms  span index: prepare_commit (the indexing workers end their segments)
+      38 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      34 ms  span index: reader reload
+      39 ms  after the commits (write log, caches)
+      99 ms  writes applied on the writer thread (apply)
+# run 2
+again: 17659 ms in all; the commits, sorted: [16729] ms
+   16507 ms  commit on the writer thread, all of it
+   14869 ms  summaries of the touched traces (their committed facts read from the span index)
+     519 ms  previews read from stored spans
+      89 ms  session rows
+     100 ms  traces index: prepare_commit
+      59 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     309 ms  span index: prepare_commit (the indexing workers end their segments)
+     547 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      34 ms  after the commits (write log, caches)
+    1080 ms  writes applied on the writer thread (apply)
+      25 ms  trace numbers looked up in the traces index during apply
+# run 3
+append: 22030 ms in all; the commits, sorted: [1706, 1734, 1956, 2093, 2291, 2299, 2303, 2407, 2459, 2699] ms
+   21839 ms  commit on the writer thread, all of it
+   14577 ms  summaries of the touched traces (their committed facts read from the span index)
+     867 ms  previews read from stored spans
+    5711 ms  session rows
+     349 ms  traces index: prepare_commit
+     186 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     385 ms  span index: prepare_commit (the indexing workers end their segments)
+      23 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      22 ms  span index: reader reload
+      46 ms  after the commits (write log, caches)
+     101 ms  writes applied on the writer thread (apply)
+      30 ms  trace numbers looked up in the traces index during apply
+# run 3
+live: 7508 ms in all; the commits, sorted: [406, 420, 587, 589, 765, 822, 917, 936, 943, 970] ms
+    7271 ms  commit on the writer thread, all of it
+     701 ms  summaries of the touched traces (their committed facts read from the span index)
+     390 ms  previews read from stored spans
+    5501 ms  session rows
+     348 ms  traces index: prepare_commit
+     201 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     364 ms  span index: prepare_commit (the indexing workers end their segments)
+      24 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      33 ms  span index: reader reload
+      33 ms  after the commits (write log, caches)
+      68 ms  writes applied on the writer thread (apply)
+# run 3
+again: 17659 ms in all; the commits, sorted: [16721] ms
+   16454 ms  commit on the writer thread, all of it
+   14677 ms  summaries of the touched traces (their committed facts read from the span index)
+     536 ms  previews read from stored spans
+      84 ms  session rows
+      97 ms  traces index: prepare_commit
+     120 ms  traces index: commit (Tantivy: deletes, meta.json, files, merge rule)
+     332 ms  span index: prepare_commit (the indexing workers end their segments)
+     595 ms  span index: commit (Tantivy: deletes, meta.json, files, merge rule)
+      33 ms  after the commits (write log, caches)
+    1120 ms  writes applied on the writer thread (apply)
+      27 ms  trace numbers looked up in the traces index during apply

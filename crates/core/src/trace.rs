@@ -838,9 +838,10 @@ impl FactColumns {
             col.ord_to_str(ord, &mut buf)?;
             Ok(Some(buf.as_str().to_owned()))
         };
-        let (span_id, kind) = (one(&self.span_id)?.unwrap_or_default(), one(&self.kind)?.unwrap_or_default());
-        let (name, model, user_id, session_id) = (one(&self.name)?, one(&self.model)?, one(&self.user_id)?, one(&self.session_id)?);
-        let (service, environment) = (one(&self.service)?, one(&self.environment)?);
+        let mut texts: [Option<String>; 8] = Default::default();
+        for (text, col) in texts.iter_mut().zip(self.texts()) {
+            *text = one(col)?;
+        }
         let mut tags = Vec::new();
         if let Some(col) = &self.tags {
             tags.reserve_exact(col.term_ords(doc).count());
@@ -849,10 +850,21 @@ impl FactColumns {
                 tags.push(buf.as_str().to_owned());
             }
         }
-        Ok(SpanFact {
-            span_id,
+        Ok(self.with_texts(doc, texts, tags))
+    }
+
+    /// The columns of the strings of a fact that a span has at most once, in the order of `with_texts`.
+    fn texts(&self) -> [&Option<StrColumn>; 8] {
+        [&self.span_id, &self.kind, &self.name, &self.model, &self.user_id, &self.session_id, &self.service, &self.environment]
+    }
+
+    /// The fact of a span with these strings (`texts`, in that order) and its numbers from the columns.
+    fn with_texts(&self, doc: DocId, texts: [Option<String>; 8], tags: Vec<String>) -> SpanFact {
+        let [span_id, kind, name, model, user_id, session_id, service, environment] = texts;
+        SpanFact {
+            span_id: span_id.unwrap_or_default(),
             is_root: self.is_root.first(doc).unwrap_or(false),
-            kind,
+            kind: kind.unwrap_or_default(),
             name,
             model,
             user_id,
@@ -873,7 +885,34 @@ impl FactColumns {
             texts: None,
             at: None,
             pieces: None,
-        })
+        }
+    }
+
+    /// `fact` of each of these documents, in their order. The spans of a commit share most of their strings (kind,
+    /// name, model), so each column is read once for all of them (`Strings`).
+    pub(crate) fn facts(&self, docs: &[DocId]) -> std::io::Result<Vec<SpanFact>> {
+        let read = |col: &Option<StrColumn>, ords_of: &dyn Fn(&StrColumn, DocId, &mut Vec<u64>)| -> std::io::Result<Strings> {
+            let Some(col) = col else { return Ok(Strings::default()) };
+            let mut ords = Vec::with_capacity(docs.len());
+            for &doc in docs {
+                ords_of(col, doc, &mut ords);
+            }
+            Strings::read(col, ords)
+        };
+        let cols = self.texts();
+        let mut texts: [Strings; 8] = Default::default();
+        for (t, col) in texts.iter_mut().zip(cols) {
+            *t = read(col, &|c, doc, ords| ords.extend(c.term_ords(doc).last()))?;
+        }
+        let tags = read(&self.tags, &|c, doc, ords| ords.extend(c.term_ords(doc)))?;
+        let of = |doc: DocId| {
+            let one = |i: usize| cols[i].as_ref()?.term_ords(doc).last().map(|ord| texts[i].of(ord).to_owned());
+            // `collect` of a list whose length is not known leaves room to spare: a fact has none.
+            let mut all: Vec<String> = self.tags.iter().flat_map(|c| c.term_ords(doc)).map(|ord| tags.of(ord).to_owned()).collect();
+            all.shrink_to_fit();
+            self.with_texts(doc, std::array::from_fn(one), all)
+        };
+        Ok(docs.iter().map(|&doc| of(doc)).collect())
     }
 
     /// `SpanFact::heap_bytes` of `fact(doc)` (with no piece part), from the columns: each string is read into `buf`
@@ -900,6 +939,38 @@ impl FactColumns {
     }
 }
 
+/// The strings of some ordinals of one column, each read once. A look-up of one string (`StrColumn::ord_to_str`)
+/// unpacks a block of the column's dictionary, with a new zstd context each time: code that needs the strings of many
+/// documents asks for all of them here. The dictionary is then read front to back, each block at most once.
+#[derive(Default)]
+pub(crate) struct Strings {
+    /// Sorted, with no repeats.
+    ords: Vec<u64>,
+    /// The string of each, with no room to spare.
+    strings: Vec<String>,
+}
+
+impl Strings {
+    pub(crate) fn read(col: &StrColumn, mut ords: Vec<u64>) -> std::io::Result<Strings> {
+        ords.sort_unstable();
+        ords.dedup();
+        let (mut strings, mut bad) = (Vec::with_capacity(ords.len()), false);
+        let all = col.dictionary().sorted_ords_to_term_cb(&ords, |b| match std::str::from_utf8(b) {
+            Ok(text) => strings.push(text.to_owned()),
+            Err(_) => bad = true,
+        })?;
+        if bad || !all {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a column names a string that its dictionary does not have"));
+        }
+        Ok(Strings { ords, strings })
+    }
+
+    /// The string of an ordinal that `read` was given.
+    pub(crate) fn of(&self, ord: u64) -> &str {
+        &self.strings[self.ords.binary_search(&ord).expect("an ordinal that was read")]
+    }
+}
+
 /// The facts of the spans in the index, for the given traces. Traces with no span in the index are absent.
 /// `s` searches the span index (it holds spans only).
 ///
@@ -909,20 +980,27 @@ pub(crate) fn committed_facts(s: &Searcher, fs: &Fields, sorted_ids: &[&str]) ->
     let mut out: HashMap<String, Vec<SpanFact>> = HashMap::new();
     for seg in s.segment_readers() {
         let inv = seg.inverted_index(fs.trace_id)?;
-        let mut cols: Option<FactColumns> = None; // opened only if this segment has one of the traces
-        for id in sorted_ids {
+        // The live spans of the traces in this segment: the place of the trace in `sorted_ids`, and the document.
+        let (mut of, mut docs): (Vec<usize>, Vec<DocId>) = (Vec::new(), Vec::new());
+        for (i, id) in sorted_ids.iter().enumerate() {
             let Some(info) = inv.terms().get(id.as_bytes())? else { continue };
             let mut postings = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
             let mut doc = postings.doc();
             while doc != TERMINATED {
                 if !seg.is_deleted(doc) {
-                    let c = match &cols {
-                        Some(c) => c,
-                        None => cols.insert(FactColumns::open(seg)?),
-                    };
-                    out.entry((*id).to_string()).or_default().push(c.fact(doc)?);
+                    of.push(i);
+                    docs.push(doc);
                 }
                 doc = postings.advance();
+            }
+        }
+        if docs.is_empty() {
+            continue; // the columns are opened only if this segment has one of the traces
+        }
+        for (i, fact) in of.into_iter().zip(FactColumns::open(seg)?.facts(&docs)?) {
+            match out.get_mut(sorted_ids[i]) {
+                Some(facts) => facts.push(fact),
+                None => drop(out.insert(sorted_ids[i].to_string(), vec![fact])),
             }
         }
     }
@@ -981,6 +1059,53 @@ pub(crate) fn next_trace_num(s: &Searcher) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `facts` gives what `fact` gives for each document: strings that many spans have and strings that one has, more
+    /// strings than one block of a dictionary holds, no value, several tags, any order of the documents, a document
+    /// asked for twice, a segment with none of the optional columns, and no document at all.
+    #[test]
+    fn the_facts_of_many_spans_are_the_fact_of_each() {
+        let d = std::env::temp_dir().join(format!("magpie-facts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let opts = crate::Options { commit_interval: None, durability: crate::Durability::None, ..Default::default() };
+        let st = crate::Store::open(&d, opts).unwrap();
+        for plain in [true, false] {
+            let span = |i: usize| {
+                let mut s = crate::Span::new(format!("t{}", i % 40), format!("span-é-{:x}", (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)), ["tool", "model"][i % 2], 1_000 + i as i64);
+                if !plain {
+                    s.name = format!("step {}", i % 11);
+                    s.model = (i % 3 == 0).then(|| "m".to_string());
+                    s.user_id = (i % 5 == 0).then(|| format!("user {i} {}", "x".repeat(i % 90)));
+                    s.session_id = Some(format!("s{}", i % 40));
+                    s.service = (i % 7 == 0).then(|| "日本".to_string());
+                    s.environment = (i % 2 == 0).then(|| "prod".to_string());
+                    s.tags = (0..i % 4).map(|t| format!("tag {}", (i + t * 5) % 13)).collect();
+                }
+                s
+            };
+            st.write((0..3_000).map(span).collect::<Vec<_>>()).unwrap();
+            st.commit().unwrap();
+        }
+        let (searcher, mut tags) = (st.both().0, 0);
+        for seg in searcher.segment_readers() {
+            let cols = FactColumns::open(seg).unwrap();
+            // Steps of 7 through the documents, so not in their order; then the first one again.
+            let n = seg.max_doc();
+            let docs: Vec<DocId> = (0..n).map(|i| (i as u64 * 7 % n as u64) as DocId).chain([0]).collect();
+            let many = cols.facts(&docs).unwrap();
+            assert_eq!(many.len(), docs.len());
+            for (doc, got) in docs.iter().zip(&many) {
+                let one = cols.fact(*doc).unwrap();
+                assert_eq!(format!("{got:?}"), format!("{one:?}"));
+                assert_eq!((got.heap_bytes(), got.tags.capacity()), (one.heap_bytes(), one.tags.capacity()), "no room to spare");
+                tags += got.tags.len();
+            }
+            assert!(cols.facts(&[]).unwrap().is_empty());
+        }
+        assert!(tags > 3_000, "spans with tags were read: {tags}");
+        st.close().unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     /// The summary as it was made before `Running`: from all the spans, with a pass per rule. The reference here.
     fn from_scratch(spans: &[SpanFact]) -> Summary {

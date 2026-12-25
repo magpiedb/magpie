@@ -18,7 +18,8 @@
 #                                           default feature of the crate. Exit 1 if one does. Can stand before files.
 #   .github/release-check.sh --self-test    the proof that the check works (the CI job
 #                                           `a_release_refuses_the_test_feature`): builds the Node binding without the
-#                                           features (must pass) and with each (must be refused). Six release builds.
+#                                           features (must pass) and with each (must be refused). Six release builds; the five with a
+#                                           feature share a target folder, so they compile the dependencies once.
 set -eu
 MARK='magpiedb-built-with-test-feature:'
 cd_root() { cd "$(dirname "$0")/.."; }
@@ -74,9 +75,16 @@ case "${1:-}" in
     lib() { ls "$1"/release/libmagpie_node.so "$1"/release/libmagpie_node.dylib "$1"/release/magpie_node.dll 2>/dev/null | head -1; }
     cargo build --release -p magpie-node
     "$me" --manifests "$(lib target)"
+    # One folder for the builds with a feature, never `target`: no test library may lie where a release is built.
+    dir=target/test-feature-self-test
     for feature in pieces-default test-record-blocks test-pieces-by-hand test-gen-layout test-next-format; do
-      cargo build --release -p magpie-node --features magpiedb/$feature --target-dir target/test-feature-$feature
-      if "$me" "$(lib target/test-feature-$feature)"; then
+      # Without the library of the feature before: if a build makes none, the check gets no file and stops.
+      built="$(lib $dir)"
+      [ -z "$built" ] || rm "$built"
+      cargo build --release -p magpie-node --features magpiedb/$feature --target-dir $dir
+      built="$(lib $dir)"
+      [ -n "$built" ] || { echo "release-check: SELF-TEST FAILED: the build with $feature made no library"; exit 1; }
+      if "$me" "$built"; then
         echo "release-check: SELF-TEST FAILED: a library built with $feature was not refused"
         exit 1
       fi

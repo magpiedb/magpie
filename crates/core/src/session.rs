@@ -35,7 +35,7 @@ use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Pos, TraceColumns, LIST_SESSIONS, LIST_TRACES};
 use crate::span::{f, Fields, DOC_SESSION};
 use crate::termfile::After;
-use crate::trace::Summary;
+use crate::trace::{Strings, Summary};
 use crate::{Result, Sort, Store, TraceRef};
 
 /// Characters of a preview of a session row: 200.
@@ -284,11 +284,11 @@ impl SummaryColumns {
         })
     }
 
-    /// Adds these summaries of one segment to `row`, except those whose trace number is in `skip`. Reads numbers per
-    /// summary; the trace id and user strings only of the segment's first trace, last trace and first with a user.
-    fn add(&self, seg: &SegmentReader, mut postings: tantivy::postings::SegmentPostings, skip: &dyn Fn(u64) -> bool, row: &mut Row) -> Result<()> {
+    /// Adds the numbers of these summaries of one segment to `row`, except those whose trace number is in `skip`. Gives
+    /// the segment's first trace, last trace and first trace with a user: `name` adds them, with their strings.
+    fn add(&self, seg: &SegmentReader, mut postings: tantivy::postings::SegmentPostings, skip: &dyn Fn(u64) -> bool, row: &mut Row) -> Ends {
         // Ordinals are in string order inside a segment: (start, ordinal) decides as (start, trace id) would.
-        let (mut first, mut last, mut user): (Option<(i64, u64, DocId)>, Option<(i64, u64, DocId)>, Option<(i64, u64, DocId)>) = (None, None, None);
+        let mut ends = Ends::default();
         let mut doc = postings.doc();
         while doc != TERMINATED {
             if !seg.is_deleted(doc) && self.num.first(doc).is_none_or(|n| !skip(n)) {
@@ -299,30 +299,54 @@ impl SummaryColumns {
                 }
                 row.count(s, self.end.first(doc));
                 let (t, ord) = (self.start.first(doc).unwrap_or(0), self.ids.term_ords(doc).next().unwrap_or(0));
-                if first.is_none_or(|x| (t, ord) < (x.0, x.1)) {
-                    first = Some((t, ord, doc));
+                if ends.first.is_none_or(|x| (t, ord) < x) {
+                    ends.first = Some((t, ord));
                 }
-                if last.is_none_or(|x| (Reverse(t), ord) < (Reverse(x.0), x.1)) {
-                    last = Some((t, ord, doc));
+                if ends.last.is_none_or(|x| (Reverse(t), ord) < (Reverse(x.0), x.1)) {
+                    ends.last = Some((t, ord));
                 }
-                if self.users.as_ref().is_some_and(|u| u.term_ords(doc).next().is_some()) && user.is_none_or(|x| (t, ord) < (x.0, x.1)) {
-                    user = Some((t, ord, doc));
+                if let Some(u) = self.users.as_ref().and_then(|u| u.term_ords(doc).next()) {
+                    if ends.user.is_none_or(|x| (t, ord) < (x.0, x.1)) {
+                        ends.user = Some((t, ord, u));
+                    }
                 }
             }
             doc = postings.advance();
         }
-        let str_at = |col: Option<&StrColumn>, d: DocId| -> Result<String> { Ok(text(col, d)?.unwrap_or_default()) };
-        if let Some((t, _, d)) = first {
-            row.first((t, str_at(Some(&self.ids), d)?));
-        }
-        if let Some((t, _, d)) = last {
-            row.last((t, str_at(Some(&self.ids), d)?));
-        }
-        if let Some((t, _, d)) = user {
-            row.user((t, str_at(Some(&self.ids), d)?, str_at(self.users.as_ref(), d)?));
+        ends
+    }
+
+    /// Adds the first and last traces that `add` found in this segment to their rows. The strings of all the sessions
+    /// are read together (`Strings`).
+    fn name(&self, found: &[(usize, Ends)], rows: &mut [(&String, Row)]) -> Result<()> {
+        let ids = Strings::read(&self.ids, found.iter().flat_map(|(_, e)| [e.first.map(|x| x.1), e.last.map(|x| x.1), e.user.map(|x| x.1)]).flatten().collect())?;
+        let users = match &self.users {
+            Some(col) => Strings::read(col, found.iter().filter_map(|(_, e)| e.user.map(|x| x.2)).collect())?,
+            None => Strings::default(),
+        };
+        for (at, e) in found {
+            let row = &mut rows[*at].1;
+            if let Some((t, id)) = e.first {
+                row.first((t, ids.of(id).to_owned()));
+            }
+            if let Some((t, id)) = e.last {
+                row.last((t, ids.of(id).to_owned()));
+            }
+            if let Some((t, id, user)) = e.user {
+                row.user((t, ids.of(id).to_owned(), users.of(user).to_owned()));
+            }
         }
         Ok(())
     }
+}
+
+/// What one segment has of a session, as (start, ordinal of the trace id): its first trace, its last trace, and its
+/// first trace with a user (and the ordinal of the user).
+#[derive(Default)]
+struct Ends {
+    first: Option<(i64, u64)>,
+    last: Option<(i64, u64)>,
+    user: Option<(i64, u64, u64)>,
 }
 
 /// The rows of `sessions` after a commit: the summaries of each in `ts` (the traces index at the last commit), minus
@@ -342,7 +366,8 @@ pub(crate) fn rebuild(
     for seg in ts.segment_readers() {
         let inv = seg.inverted_index(fs.tr_session)?;
         let mut cols: Option<SummaryColumns> = None; // opened once per segment, only if it has one of the sessions
-        for (s, row) in &mut rows {
+        let mut found: Vec<(usize, Ends)> = Vec::new(); // the place in `rows`, and what the segment has of it
+        for (at, (s, row)) in rows.iter_mut().enumerate() {
             // sorted: the term dictionary is read front to back
             let Some(info) = inv.terms().get(s.as_bytes())? else { continue };
             let postings = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
@@ -350,7 +375,10 @@ pub(crate) fn rebuild(
                 Some(c) => c,
                 None => cols.insert(SummaryColumns::open(seg)?),
             };
-            c.add(seg, postings, skip, row)?;
+            found.push((at, c.add(seg, postings, skip, row)));
+        }
+        if let Some(c) = &cols {
+            c.name(&found, &mut rows)?;
         }
     }
     Ok(rows
