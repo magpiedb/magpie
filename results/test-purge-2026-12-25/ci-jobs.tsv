@@ -1,0 +1,63 @@
+run	state	job	job_seconds
+51753712874	before	viewer	19
+51753712874	before	packages_pack	199
+51753712874	before	s3 (upgrade)	692
+51753712874	before	core (model)	471
+51753712874	before	core (scan)	577
+51753712874	before	server	829
+51753712874	before	e2e	428
+51753712874	before	a_release_refuses_the_test_feature	575
+51753712874	before	s3 (normal)	837
+51753712874	before	core (slow)	692
+51753712874	before	tantivy	218
+51753712874	before	core_load_memory	652
+51753712874	before	bindings_and_bench	372
+51753712874	before	core (rest)	832
+51753712874	before	s3_results	8
+51763148622	after-1	e2e	259
+51763148622	after-1	core (model)	657
+51763148622	after-1	viewer	21
+51763148622	after-1	packages_pack	182
+51763148622	after-1	tantivy	139
+51763148622	after-1	a_release_refuses_the_test_feature	452
+51763148622	after-1	s3 (upgrade)	494
+51763148622	after-1	core (slow)	555
+51763148622	after-1	core_load_memory	685
+51763148622	after-1	s3 (normal)	406
+51763148622	after-1	bindings_and_bench	224
+51763148622	after-1	core (rest)	508
+51763148622	after-1	server	469
+51763148622	after-1	core (scan)	266
+51763148622	after-1	s3_results	9
+51767440807	after-2	packages_pack	148
+51767440807	after-2	core_load_memory	900
+51767440807	after-2	tantivy	141
+51767440807	after-2	core (scan)	335
+51767440807	after-2	core (slow)	555
+51767440807	after-2	server	565
+51767440807	after-2	s3 (upgrade)	581
+51767440807	after-2	s3 (normal)	450
+51767440807	after-2	e2e	295
+51767440807	after-2	a_release_refuses_the_test_feature	387
+51767440807	after-2	bindings_and_bench	226
+51767440807	after-2	viewer	24
+51767440807	after-2	core (rest)	423
+51767440807	after-2	core (model)	662
+51767440807	after-2	s3_results	8
+51769736434	after-3	a_release_refuses_the_test_feature	373
+51769736434	after-3	core_load_memory (1)	449
+51769736434	after-3	tantivy	173
+51769736434	after-3	server	567
+51769736434	after-3	core_load_memory (3)	236
+51769736434	after-3	core_load_memory (2)	301
+51769736434	after-3	packages_pack	187
+51769736434	after-3	core (slow)	400
+51769736434	after-3	s3 (upgrade)	568
+51769736434	after-3	core (scan)	332
+51769736434	after-3	s3 (normal)	475
+51769736434	after-3	e2e	312
+51769736434	after-3	viewer	27
+51769736434	after-3	bindings_and_bench	216
+51769736434	after-3	core (model)	658
+51769736434	after-3	core (rest)	473
+51769736434	after-3	s3_results	7
