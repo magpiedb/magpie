@@ -11599,7 +11599,7 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 
 ## F193. After a burst of big answers the server on Linux kept 1.8 GB; now it gives it back when it rests
 
-**Status: TESTED. Memory and page faults are measured; times are hints until the lead's run: TIMED-HERE.** Date: 2026-12-25. Machine: a Linux VM with 4 CPUs and 15 GB, glibc 2.39, other builds running. Made-up text. Files: `results/10wh-giveback/`.
+**Status: TESTED. Memory and page faults are measured; the times of a quiet machine are in `trim-quiet.txt`: over 12 trims, a request in a trim waited 0.24 ms (p50), 8.8 ms (p99), 14.8 ms (slowest).** Date: 2026-12-25. Machine: a Linux VM with 4 CPUs and 15 GB, glibc 2.39, other builds running. Made-up text. Files: `results/10wh-giveback/`.
 
 **In plain words.** 16 people open one trace of 100 MB at the same moment. The server used 0.1 GB before and 1.8 GB after, and never gave it back. The memory was free: the allocator of glibc kept it.
 

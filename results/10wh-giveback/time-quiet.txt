@@ -1,0 +1,8 @@
+== magpie-server
+magpie-server
+  burst 1: 16 x a 50 MB trace      RssAnon at the end   988, 5 s later   946 | VmRSS   982 | VmHWM  1629 MB | cpu   3.0 s | page faults 148k
+  burst 2: 16 x a 50 MB trace      RssAnon at the end  1079, 5 s later  1040 | VmRSS  1076 | VmHWM  1734 MB | cpu   2.5 s | page faults 60k
+== magpie-server
+magpie-server
+  burst 1: 16 x a 50 MB trace      RssAnon at the end   956, 5 s later    80 | VmRSS   116 | VmHWM  1685 MB | cpu   2.9 s | page faults 148k
+  burst 2: 16 x a 50 MB trace      RssAnon at the end   968, 5 s later   966 | VmRSS  1002 | VmHWM  1798 MB | cpu   3.0 s | page faults 219k
