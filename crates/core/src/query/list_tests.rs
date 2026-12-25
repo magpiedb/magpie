@@ -799,3 +799,141 @@ fn cold_lists_on_a_local_disk() {
         }
     }
 }
+
+/// `internals::TraceReader` (the numbers of `/v1/traces/stats`, F188) against `find_traces`: the same traces for the
+/// same query and limit, also when the cut goes through traces that start together, and the same count and error.
+#[test]
+fn the_numbers_are_those_of_the_traces_of_the_list() {
+    use super::trace_numbers::TraceReader;
+    let row = |t: &TraceRef| (t.started_at, t.ended_at, t.error_count, t.input_tokens, t.output_tokens, t.cost_nanos);
+    let (mut cuts, mut errors, mut strings) = (0, 0, 0);
+    for seed in 0..seeds() {
+        let mut r = Rng(1_000 + seed);
+        let long = seed % 4 == 0;
+        let dir = Dir::new(&format!("numbers-{seed}"));
+        let opts = Options { commit_interval: None, durability: Durability::None, writer_heap_bytes: 16_000_000, pieces: seed % 2 == 1, ..Default::default() };
+        let st = Store::open(&dir.0, opts).unwrap();
+        assert_eq!(TraceReader::new(&st).unwrap().ends().unwrap(), None);
+        'store: for step in 0..15 {
+            let ctx = format!("seed {seed} step {step}");
+            for _ in 0..1 + r.below(3) {
+                // Every trace has its own cost, so an answer with a wrong trace has a wrong row.
+                let spans: Vec<Span> = (0..r.below(20))
+                    .map(|_| {
+                        let mut s = span(&mut r, false);
+                        s.cost = Some(r.below(1 << 20) as f64 * 1e-6);
+                        (s.input_tokens, s.output_tokens) = (r.below(1_000), r.below(1_000));
+                        s.ended_at = r.chance(70).then_some(s.started_at + r.below(5_000) as i64);
+                        s
+                    })
+                    .collect();
+                st.upsert(spans).unwrap();
+                if !goes_on(change(&st, &mut r, long), long, &ctx) {
+                    break 'store;
+                }
+            }
+            bounds(&mut r);
+            let mut reader = TraceReader::new(&st).unwrap();
+            let end = |sort| st.find_traces(&TraceQuery { sort, limit: 1, ..Default::default() }).unwrap().traces.first().map(|t| t.started_at);
+            assert_eq!(reader.ends().unwrap(), end(Sort::Oldest).zip(end(Sort::Newest)), "{ctx}");
+            for _ in 0..12 {
+                bounds(&mut r);
+                let mut q = TraceQuery { sort: Sort::Newest, preview_chars: None, ..trace_query(&mut r) };
+                q.limit = r.pick(&[0, 1, 2, 3, 5, 8, 13, 21, 34, 1_000]);
+                if r.chance(5) {
+                    q.filter.from = Some(5);
+                    q.any_span.push(Filter { text: Some(Text::contains("")), ..Default::default() });
+                }
+                let want = st.find_traces(&q);
+                testing::LIST_WORK.set([0; 5]);
+                // What the reader does not use.
+                let asked = TraceQuery { sort: r.pick(&[Sort::Newest, Sort::Oldest]), cursor: Some("no".into()), limit: 7, preview_chars: Some(3), ..q.clone() };
+                let mut got = vec![];
+                match (reader.newest(&asked, q.limit, &mut got), want) {
+                    (Ok(n), Ok(want)) => {
+                        // The check of steps reads ids of its own (steps.rs).
+                        let read = if q.steps.is_empty() { testing::LIST_WORK.get()[COLUMN_STRINGS] } else { 0 };
+                        let mut got: Vec<_> = got.iter().map(|t| (t.started_at, t.ended_at, t.error_count, t.input_tokens, t.output_tokens, t.cost_nanos)).collect();
+                        let mut rows: Vec<_> = want.traces.iter().map(row).collect();
+                        got.sort_unstable();
+                        rows.sort_unstable();
+                        assert_eq!((n, got), (want.count, rows), "{ctx}: {q:?}");
+                        let next = want.next_cursor.map(|c| st.find_traces(&TraceQuery { cursor: Some(c), limit: 1, ..q.clone() }).unwrap().traces.remove(0).started_at);
+                        let cut = q.limit > 0 && next == want.traces.last().map(|t| t.started_at);
+                        assert!(cut || read == 0, "{ctx}: no tie at the cut, but {read} strings: {q:?}");
+                        (cuts, strings) = (cuts + u64::from(cut), strings + read);
+                    }
+                    (Err(got), Err(want)) => {
+                        assert_eq!(got.to_string(), want.to_string(), "{ctx}: {q:?}");
+                        errors += 1;
+                    }
+                    (got, want) => panic!("{ctx}: {q:?}: {got:?}, {want:?}"),
+                }
+            }
+        }
+        st.close().unwrap();
+    }
+    println!("{cuts} cuts through traces that start together, {strings} strings read for them, {errors} errors");
+    assert!(cuts > 200 && strings > 200 && errors > 20, "{cuts} {strings} {errors}");
+}
+
+/// The reader stays at its commit: writes, deletes and a purge between two calls change nothing.
+#[test]
+fn the_reader_of_numbers_stays_at_its_commit() {
+    use super::trace_numbers::TraceReader;
+    let dir = Dir::new("numbers-commit");
+    let st = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    let some = |from: i64| (from..from + 50).map(|i| Span::new(format!("t{i}"), "s", "agent_run", i)).collect::<Vec<_>>();
+    st.write(some(0)).unwrap();
+    st.commit().unwrap();
+    let mut reader = TraceReader::new(&st).unwrap();
+    let read = |reader: &mut TraceReader| {
+        let mut out = vec![];
+        let n = reader.newest(&TraceQuery::default(), 30, &mut out).unwrap();
+        out.sort_by_key(|t| t.started_at);
+        (reader.ends().unwrap(), n, out)
+    };
+    let before = read(&mut reader);
+    assert_eq!((before.0, before.1, before.2.len(), before.2[0].started_at), (Some((0, 49)), 50, 30, 20));
+    st.write(some(50)).unwrap();
+    for i in 0..40 {
+        st.delete_trace(&format!("t{i}")).unwrap();
+    }
+    st.commit().unwrap();
+    st.purge_deleted().unwrap();
+    assert_eq!(read(&mut reader), before);
+    assert_eq!(read(&mut TraceReader::new(&st).unwrap()).1, 60);
+    drop(reader);
+    st.close().unwrap();
+}
+
+/// A store that fetches its files (a bucket): the numbers of its traces ask for no more than the pages of
+/// `find_traces` that `/v1/traces/stats` read before F188.
+#[test]
+fn the_numbers_fetch_no_more_than_the_list() {
+    use super::trace_numbers::TraceReader;
+    let dir = Dir::new("numbers-fetched");
+    let (of_user, _) = six_segments(&dir);
+    for (what, q) in [("one user", of_user), ("everybody", TraceQuery::default()), ("a span", TraceQuery { any_span: vec![Filter { name: Some("agent 7".into()), ..Default::default() }], ..Default::default() })] {
+        // More than all, and a cut.
+        for limit in [100_000, 77] {
+            for block in [16 << 10, 64 << 10, 256 << 10] {
+                let (old, before) = fetches(&dir.0, block, SPREAD_DOCS, &|st| {
+                    let mut rows: Vec<_> = st.find_traces(&TraceQuery { limit, ..q.clone() }).unwrap().traces.iter().map(|t| t.started_at).collect();
+                    rows.sort_unstable();
+                    rows
+                });
+                let (new, now) = fetches(&dir.0, block, SPREAD_DOCS, &|st| {
+                    let mut rows = vec![];
+                    TraceReader::new(st).unwrap().newest(&q, limit, &mut rows).unwrap();
+                    let mut rows: Vec<_> = rows.iter().map(|t| t.started_at).collect();
+                    rows.sort_unstable();
+                    rows
+                });
+                assert_eq!(new, old, "{what}");
+                println!("{what}, limit {limit}, block {block}: requests and bytes first, then again: {before:?} before, {now:?} now");
+                assert!(now.iter().zip(&before).all(|(n, b)| n <= b), "{what}, limit {limit}, block {block}: {before:?} before, {now:?} now");
+            }
+        }
+    }
+}

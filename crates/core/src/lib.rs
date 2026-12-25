@@ -136,6 +136,8 @@ pub mod internals {
     pub use crate::diff::with_text_bytes as with_diff_text_bytes;
     /// The bounds of "why?", and a question with other bounds on this thread (tests, why.rs).
     pub use crate::why::{with_limits as with_why_limits, WhyLimits};
+    /// The numbers of up to 100,000 matching traces, with no string of a row: `/v1/traces/stats` of the server.
+    pub use crate::query::trace_numbers::{TraceNumbers, TraceReader};
 
     /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`
     /// reads an object whose first key is `$serde_json::private::RawValue` in another way when the build has the

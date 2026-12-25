@@ -1,8 +1,9 @@
 //! `POST /v1/traces/stats`: the numbers of the viewer's summary strip (D-ui-4). For the traces of a trace query:
 //! how many failed, the typical and the slow duration, the tokens and the cost, and per time bucket the count of
-//! traces (and of failed ones), their tokens and their cost; and how many match, when all of them were read. Read-only, and made from
-//! `Store::find_traces` alone: the engine has no sum per trace, so this reads the summaries of the newest matching
-//! traces, at most `MAX_TRACES`.
+//! traces (and of failed ones), their tokens and their cost; and how many match, when all of them were read. Read-only. The
+//! engine has no sum per trace, so this reads the numbers of the newest matching traces, at most `MAX_TRACES`, from
+//! their columns (`internals::TraceReader`): the traces that `Store::find_traces` gives, with no string of a row (F188).
+//! All of one call is of one commit.
 //!
 //! The work is bounded before it runs (D-ui-9): the traces are read newest first in time windows that double
 //! (`FIRST_WINDOW`, then 2, 4, 8 ... times it), back from the newest trace of the store, and in each window every span
@@ -11,14 +12,13 @@
 //! to the spans and traces of the windows read. The reading stops at `MAX_TRACES`: a store with more matches does no
 //! more work.
 
-use magpiedb::{Error, Filter, Sort, Store, TraceFilter, TraceQuery};
+use magpiedb::internals::{TraceNumbers, TraceReader};
+use magpiedb::{Error, Filter, Store, TraceFilter, TraceQuery};
 use serde::{Deserialize, Serialize};
 
 /// The most traces one call reads (the newest ones). More matching traces: `complete` is false, `count` is none, and
 /// every number is of the newest `MAX_TRACES`.
 pub const MAX_TRACES: usize = 100_000;
-/// Traces per call of `find_traces` (the API's own most).
-const PAGE: usize = 10_000;
 /// The first time window, back from the query's end (or now): one minute.
 const FIRST_WINDOW: i64 = 60_000;
 /// Bars when the request names none, and the fewest and the most it may ask for. Two at least: a window that holds
@@ -91,17 +91,8 @@ pub struct Bucket {
     pub cost_nanos: u64,
 }
 
-/// What a bucket needs of a read trace.
-struct Read {
-    at: i64,
-    failed: bool,
-    input: u64,
-    output: u64,
-    cost: u64,
-}
-
-/// What the reading cost the engine, for the tests: the calls of `find_traces`, and the sum of their `count` (the
-/// matching traces the engine counted, one count per call).
+/// What the reading cost the engine, for the tests: the calls of `TraceReader::newest` (one per window read), and the
+/// sum of their counts (the matching traces the engine counted).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Work {
     pub calls: u64,
@@ -186,25 +177,21 @@ pub fn compute_with(store: &Store, query: &TraceQuery, bars: u32, now: i64, max:
 
 pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, max: usize) -> Result<(Stats, Work), Error> {
     let mut work = Work::default();
-    // Every read trace (start, failed, tokens, cost), and the durations of the ended ones.
-    let mut starts: Vec<Read> = Vec::new();
-    let mut durations: Vec<u64> = Vec::new();
-    let (mut failed, mut input, mut output, mut cost) = (0u64, 0u64, 0u64, 0u64);
-    // No trace starts before the oldest trace of the store: one summary of a column, no condition, no join.
-    let oldest = store.find_traces(&TraceQuery { sort: Sort::Oldest, limit: 1, ..Default::default() })?.traces.first().map(|t| t.started_at);
+    let mut reader = TraceReader::new(store)?;
+    // Every read trace.
+    let mut read: Vec<TraceNumbers> = Vec::new();
     let (lo, hi) = (query.filter.from, query.filter.to);
     let mut complete = true;
-    let mut total = 0u64;
-    if let Some(oldest) = oldest {
+    // No trace starts before the oldest trace of the store: one value of a column, no condition, no join.
+    if let Some((oldest, newest)) = reader.ends()? {
         let floor = lo.map_or(oldest, |l| l.max(oldest));
         // The windows go back from the newest trace of the store (or from the query's end when that is earlier), not
         // from the clock: for a store whose newest trace is old (an import), a window from the clock would be long and
         // hold all its matches (re-check of e934aff, N1: 3,300 counted for a cap of 100 at 912 days).
-        let newest = store.find_traces(&TraceQuery { sort: Sort::Newest, limit: 1, ..Default::default() })?.traces.first().map_or(oldest, |t| t.started_at);
         let anchor = hi.map_or(newest.saturating_add(1), |h| h.min(newest.saturating_add(1)));
         let (mut upper, mut width) = (hi, FIRST_WINDOW);
-        'windows: loop {
-            // The window [start, upper): the first one has the query's end (none: also traces after now).
+        loop {
+            // The window [start, upper): the first one has the query's end (none: also the newest trace).
             let start = anchor.saturating_sub(width).max(floor);
             if upper.is_some_and(|u| u <= start) {
                 if start <= floor {
@@ -214,42 +201,23 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
                 continue;
             }
             let mut q = query.clone();
-            q.sort = Sort::Newest;
-            q.preview_chars = None;
-            q.cursor = None;
             q.filter.from = Some(start);
             q.filter.to = upper;
             bound_filter(&mut q.filter, start);
             for c in q.root.iter_mut().chain(q.any_span.iter_mut()) {
                 bound_span(c, start);
             }
-            loop {
-                if starts.len() >= max {
-                    complete = false;
-                    break 'windows;
-                }
-                q.limit = PAGE.min(max - starts.len());
-                let page = store.find_traces(&q)?;
-                work.calls += 1;
-                work.counted += page.count;
-                if q.cursor.is_none() {
-                    total += page.count;
-                }
-                for t in &page.traces {
-                    let bad = t.error_count > 0;
-                    failed += bad as u64;
-                    input = input.saturating_add(t.input_tokens);
-                    output = output.saturating_add(t.output_tokens);
-                    cost = cost.saturating_add(t.cost_nanos);
-                    if let Some(end) = t.ended_at {
-                        durations.push(end.saturating_sub(t.started_at).max(0) as u64);
-                    }
-                    starts.push(Read { at: t.started_at, failed: bad, input: t.input_tokens, output: t.output_tokens, cost: t.cost_nanos });
-                }
-                match page.next_cursor {
-                    Some(c) if !page.traces.is_empty() => q.cursor = Some(c),
-                    _ => break,
-                }
+            if read.len() >= max {
+                complete = false;
+                break;
+            }
+            let before = read.len();
+            let count = reader.newest(&q, max - before, &mut read)?;
+            work.calls += 1;
+            work.counted += count;
+            if count > (read.len() - before) as u64 {
+                complete = false;
+                break;
             }
             if start <= floor {
                 break;
@@ -262,23 +230,29 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
         // No trace was asked for (an empty store, a window outside its traces), so nothing has read the query yet: a
         // query that is wrong is the same error as with data, never a 200 with zeros (D673).
         let mut q = query.clone();
-        (q.limit, q.sort, q.preview_chars, q.cursor) = (0, Sort::Newest, None, None);
         // With a time that nothing has, so the check costs nothing on a large store.
         (q.filter.from, q.filter.to) = (Some(i64::MAX), Some(i64::MAX));
         bound_filter(&mut q.filter, i64::MAX);
         q.root.iter_mut().chain(q.any_span.iter_mut()).for_each(|c| bound_span(c, i64::MAX));
-        store.find_traces(&q)?;
+        reader.newest(&q, 0, &mut read)?;
     }
-    // A window that ends exactly at the cap is complete only when nothing older matches; the loop above leaves
-    // `complete` true only when it read down to the floor.
-    if complete && starts.len() as u64 != total {
-        complete = false;
+    let (mut failed, mut input, mut output, mut cost) = (0u64, 0u64, 0u64, 0u64);
+    // The durations of the ended ones.
+    let mut durations: Vec<u64> = Vec::new();
+    for t in &read {
+        failed += (t.error_count > 0) as u64;
+        input = input.saturating_add(t.input_tokens);
+        output = output.saturating_add(t.output_tokens);
+        cost = cost.saturating_add(t.cost_nanos);
+        if let Some(end) = t.ended_at {
+            durations.push(end.saturating_sub(t.started_at).max(0) as u64);
+        }
     }
     durations.sort_unstable();
-    let scanned = starts.len() as u64;
+    let scanned = read.len() as u64;
 
-    let from = lo.or_else(|| starts.iter().map(|s| s.at).min());
-    let to = hi.or_else(|| if lo.is_some() { Some(now) } else { starts.iter().map(|s| s.at.saturating_add(1)).max() });
+    let from = lo.or_else(|| read.iter().map(|t| t.started_at).min());
+    let to = hi.or_else(|| if lo.is_some() { Some(now) } else { read.iter().map(|t| t.started_at.saturating_add(1)).max() });
     let (mut bucket_ms, mut buckets) = (None, Vec::new());
     if let (Some(f), Some(t)) = (from, to) {
         if t > f {
@@ -288,14 +262,14 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
                 .map(|i| Bucket { at: first.saturating_add(i.saturating_mul(w)), count: 0, failed: 0, input_tokens: 0, output_tokens: 0, cost_nanos: 0 })
                 .collect();
             let end = first as i128 + n as i128 * w as i128;
-            for r in &starts {
-                if r.at >= first && (r.at as i128) < end {
-                    let b = &mut buckets[((r.at - first) / w) as usize];
+            for t in &read {
+                if t.started_at >= first && (t.started_at as i128) < end {
+                    let b = &mut buckets[((t.started_at - first) / w) as usize];
                     b.count += 1;
-                    b.failed += r.failed as u64;
-                    b.input_tokens = b.input_tokens.saturating_add(r.input);
-                    b.output_tokens = b.output_tokens.saturating_add(r.output);
-                    b.cost_nanos = b.cost_nanos.saturating_add(r.cost);
+                    b.failed += (t.error_count > 0) as u64;
+                    b.input_tokens = b.input_tokens.saturating_add(t.input_tokens);
+                    b.output_tokens = b.output_tokens.saturating_add(t.output_tokens);
+                    b.cost_nanos = b.cost_nanos.saturating_add(t.cost_nanos);
                 }
             }
             bucket_ms = Some(w);

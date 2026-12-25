@@ -1121,13 +1121,23 @@ impl Store {
     /// budget, direct budget and fuel (gate 4b, D191).
     fn trace_page(&self, tq: &TraceQuery) -> Result<Option<TracePage>> {
         self.still_live()?;
+        // Summaries and scores are in the traces index, spans in the span index; both at one commit.
+        let (spans, s) = self.both();
+        let Some((q, found, after)) = self.trace_match(tq, &spans, &s)? else { return Ok(None) };
+        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
+        Ok(Some(TracePage { spans, s, count, hits, next_cursor, found }))
+    }
+
+    /// The checks of a trace query, and the one query on the summaries that its conditions and joins come to, with the
+    /// spans of its steps and its cursor. None: no trace matches. For `trace_page` and `TraceReader` (trace_numbers.rs),
+    /// which hold the `ask_scope`.
+    #[allow(clippy::type_complexity)]
+    fn trace_match(&self, tq: &TraceQuery, spans: &Searcher, s: &Searcher) -> Result<Option<(Box<dyn Query>, Option<crate::steps::Found>, Option<Pos>)>> {
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
         let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps));
         check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
         let steps = (!tq.steps.is_empty()).then(|| crate::steps::Pattern::new(&tq.steps)).transpose()?;
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
-        // Summaries and scores are in the traces index, spans in the span index; both at one commit.
-        let (spans, s) = self.both();
         // Build every query before running any: an invalid filter is an error even when another matches nothing.
         let mut all = Vec::new();
         self.plan_filter(&tq.filter, &mut all)?;
@@ -1139,11 +1149,11 @@ impl Store {
         if let Some(p) = &steps {
             self.plan_steps(p, &mut all)?;
         }
-        let Some(mut q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(None) };
+        let Some(mut q) = self.resolve(spans, s, Plan::All(all))? else { return Ok(None) };
         // Steps: the traces that are left are checked one by one (steps.rs).
         let found = match &steps {
             Some(p) => {
-                let found = self.check_steps(&spans, &s, &*q, p)?;
+                let found = self.check_steps(spans, s, &*q, p)?;
                 if found.is_empty() {
                     return Ok(None);
                 }
@@ -1152,8 +1162,7 @@ impl Store {
             }
             None => None,
         };
-        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
-        Ok(Some(TracePage { spans, s, count, hits, next_cursor, found }))
+        Ok(Some((q, found, after)))
     }
 
     /// The conditions of one trace filter and of its `and` filters: all of them must hold. Builds every query and
@@ -3214,6 +3223,8 @@ impl Weight for RootIn {
         }
     }
 }
+
+pub(crate) mod trace_numbers;
 
 #[cfg(test)]
 mod list_reference;
