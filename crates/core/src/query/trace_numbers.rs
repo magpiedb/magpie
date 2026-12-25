@@ -110,8 +110,9 @@ impl<'a> TraceReader<'a> {
         let mut ties: Vec<Cand> = cands.iter().filter(|c| c.0 == at).copied().collect();
         cands.retain(|c| c.0 > at);
         let need = limit - cands.len();
-        // `c.1` is the inverted ordinal: the ids go up in each segment.
-        ties.sort_unstable_by_key(|c| (c.3.segment_ord, Reverse(c.1)));
+        // `c.1` is the inverted ordinal: the ids go up in each segment. Then by place, as `TopByTime::finish`: a trace whose
+        // id is too long for a term (over 65,530 bytes) can have two summaries.
+        ties.sort_unstable_by_key(|c| (c.3.segment_ord, Reverse(c.1), c.3.doc_id));
         if ties.len() > need && ties[0].3.segment_ord != ties[ties.len() - 1].3.segment_ord {
             let mut best: Vec<(String, Cand)> = Vec::new();
             for part in ties.chunk_by(|a, b| a.3.segment_ord == b.3.segment_ord) {
