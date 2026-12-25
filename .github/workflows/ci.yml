@@ -24,10 +24,14 @@ jobs:
   # `.github/package-check.sh` in `packages_pack` is the proof.
   a_release_refuses_the_test_feature:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
-      - run: .github/release-check.sh --self-test
+      - run: .github/release-check.sh --self-test ${{ matrix.part }}
   # The packages of a release still pack (docs/RELEASE.md): the crate builds from its own package (no test file, no
   # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
   # Nothing is published: `--dry-run` stops before the upload.
@@ -53,9 +57,16 @@ jobs:
       - run: test "$(node -p 'require("./package.json").private ?? false')" = false && npm pack --dry-run
         working-directory: bindings/node
   # load_memory alone: it needs 4 CPUs (GitHub's Linux machines have 4) and says SKIPPED on fewer, which is no pass.
+  # Three machines share its loads (LOAD_MEMORY_PART deals them out in turn): together they run each load once.
   core_load_memory:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      LOAD_MEMORY_PART: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
@@ -74,6 +85,7 @@ jobs:
           if grep -q SKIPPED "$RUNNER_TEMP/load_memory.log"; then echo "load_memory was SKIPPED on $(nproc) CPUs: that is no pass"; exit 1; fi
   # The other tests of magpiedb: the model test, the scan of gate 6, the slow test files, and `rest`: the unit tests,
   # each test file that no other shard names (a new file runs there with no change of this workflow), the doc tests.
+  # `load_memory` is not on /dev/shm: its stores are several GB, and that memory is what it measures around.
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -92,7 +104,14 @@ jobs:
       - run: |
           args=$(.github/core-tests.py ${{ matrix.shard }})
           # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb $args -- --test-threads=4
+          cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $args --no-run
+          # The stores of the tests in memory (/dev/shm): a sync to the disk of the runner costs more than the test.
+          # shellcheck disable=SC2086
+          TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $args -- --test-threads=4
+      # The unit tests stay on the disk: one asks the system to drop the pages of a file (termfile.rs), and a file in
+      # /dev/shm never leaves the memory, so it would say SKIPPED there.
+      - if: matrix.shard == 'rest'
+        run: cargo test --release --locked -p magpiedb --lib -- --test-threads=4
       - if: matrix.shard == 'rest'
         run: cargo test --release --locked -p magpiedb --doc
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
@@ -110,9 +129,8 @@ jobs:
       - run: |
           cargo test --release --locked -p magpiedb-tantivy --test magpie_changes
           cargo test --release --locked -p magpiedb-tantivy --lib -- postings:: positions::
-  # magpie-s3 and its fault proxy; magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC,
-  # the query API. No MinIO here, so tests/s3.rs prints SKIPPED: the job `s3` runs it.
-  server:
+  # magpie-s3 and its fault proxy. A job of its own: with other packages in the command cargo builds Tantivy again.
+  s3_crates:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -120,11 +138,33 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: server
+          shared-key: s3-crates
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: cargo test --release --locked -p magpie-s3 -p magpie-s3-fault
-      - run: cargo test --release --locked -p magpie-server
+  # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API. Two machines share
+  # its test files (.github/server-tests.py). tests/s3.rs needs a MinIO: the job `s3` runs it.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: server
+          cache-bin: false
+          save-if: ${{ matrix.part == 1 && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - run: |
+          args=$(.github/server-tests.py ${{ matrix.part }}/${{ strategy.job-total }})
+          # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
+          cargo test --release --locked -p magpie-server $args
+      - if: matrix.part == 1
+        run: cargo test --release --locked -p magpie-server --doc
   # Every S3 test of tests/s3.rs against a local MinIO (S3_TESTS=require: a missing MinIO fails).
   # The 8 tests of an upgrade print NOT RUN in the normal build: they run in the build with the test format, against
   # the server of the normal build. The job `s3_results` checks that each test of the list passed in one of the two.
@@ -134,7 +174,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [normal, upgrade]
+        # `sync` and `normal` share the tests of the normal build: the tests of a copy that follows the bucket take
+        # almost half of its time. `s3_results` fails when a test ran in none of the jobs.
+        build: [normal, sync, upgrade]
     env:
       S3_TESTS: require
     steps:
@@ -152,7 +194,11 @@ jobs:
       - if: matrix.build == 'normal'
         run: |
           unset S3_TEST_BUCKET S3_TEST_ENDPOINT
-          S3_TEST_RESULT="$RUNNER_TEMP/s3-normal.json" cargo test --release --locked -p magpie-server --test s3
+          S3_TEST_RESULT="$RUNNER_TEMP/s3-normal.json" cargo test --release --locked -p magpie-server --test s3 -- --skip sync_ --skip copy_
+      - if: matrix.build == 'sync'
+        run: |
+          unset S3_TEST_BUCKET S3_TEST_ENDPOINT
+          S3_TEST_RESULT="$RUNNER_TEMP/s3-sync.json" cargo test --release --locked -p magpie-server --test s3 -- sync_ copy_
       - if: matrix.build == 'upgrade'
         run: |
           unset S3_TEST_BUCKET S3_TEST_ENDPOINT
@@ -178,7 +224,7 @@ jobs:
           pattern: s3-*
           path: s3-json
           merge-multiple: true
-      - run: .github/s3-results.py s3-json/s3-normal.json s3-json/s3-upgrade.json
+      - run: .github/s3-results.py s3-json/s3-normal.json s3-json/s3-sync.json s3-json/s3-upgrade.json
   # The web viewer (web/viewer, D-ui-1; its own pnpm package and lockfile): its types and its tests (Vitest).
   # `cargo test -p magpie-server` in the job `server` fails if the committed build is not the build of these sources
   # (the stamp, D-ui-2).

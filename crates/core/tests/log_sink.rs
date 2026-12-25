@@ -571,6 +571,12 @@ fn a_write_waits_while_the_sink_holds_max_sink_bytes() -> Result<()> {
         let _free = sink.free_at_end();
         let a = s.spawn(|| st.write(vec![big("a", 1_000)]));
         sink.wait_given(1);
+        // The sink can have the record before its writer gives back the room that it reserved: until then the bytes
+        // count twice (2 runs of 892 on a RAM disk).
+        let until = Instant::now() + Duration::from_secs(60);
+        while testing::sink_bytes(&st) >= 1_800 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let held = testing::sink_bytes(&st);
         assert!((1_000..1_800).contains(&held), "the test is wrong: {held} bytes wait for the sink");
         let b = s.spawn(|| {
