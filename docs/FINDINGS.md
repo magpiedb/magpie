@@ -11597,7 +11597,7 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
 
-## F188. The block size of the stored spans: 256 KB reads short prompts 3 times as fast for 3% more disk, long ones cost 19%
+## F189. The block size of the stored spans: 256 KB reads short prompts 3 times as fast for 3% more disk, long ones cost 19%
 
 **Status: MEASURED.** Date: 2026-12-25. Machine: a cloud VM, Linux x64, 4 CPUs, 15 GB, nothing else running. Build: `5a620b0`, zstd level 9. Made-up data. Files: `results/block-size/`.
 

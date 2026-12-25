@@ -13,7 +13,7 @@ The option `pieces` (still off by default) works for three more cases. One machi
 
 Server:
 
-- **Faster reads for more disk.** `--store-block-kb 256` packs the stored spans in smaller blocks. The default does not change. Short made-up prompts: a trace that is not in the cache reads about 3 times as fast, for 3% more disk. Long prompts: 19% more disk and no clear gain for a trace: [F188](docs/FINDINGS.md).
+- **Faster reads for more disk.** `--store-block-kb 256` packs the stored spans in smaller blocks. The default does not change. Short made-up prompts: a trace that is not in the cache reads about 3 times as fast, for 3% more disk. Long prompts: 19% more disk and no clear gain for a trace: [F189](docs/FINDINGS.md).
 
 Every store:
 
