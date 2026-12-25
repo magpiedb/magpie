@@ -11614,11 +11614,17 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 | failed for no good reason: 7 flaky tests, 3 faults of the build machine | 10 |
 | failed because S3 tests held old counts (the first CI run with MinIO, F184) | 1 |
 
-So 10 of the 235 runs that ran tests failed for no good reason (4.3%). The last one was on 2026-12-20. Each flaky test was fixed before this work, or was not seen again since 2026-12-04.
+So 10 of the 235 runs that ran tests failed for no good reason (4.3%). The last one was on 2026-12-20. Six of the seven flaky tests were fixed before this work.
+
+**The one that came back.** `the_columns_say_what_the_document_has` failed on `main` again on 2026-12-25 (run 51783281064), after these counts were made. It says "no merge ran".
+
+- Cause, read in the code of Tantivy's merges: the test replaces every span of its first segment while a merge of that segment can still run. The commit removes the empty segment, and the merge that ends after it is thrown away. No write is lost: the segments only stay apart until a later merge.
+- Seen here: 2 of 480 runs failed, 12 at a time on 4 CPUs.
+- Now the test waits for the merge before it replaces the spans: 0 of 1,200 runs failed, in the same way.
 
 **The suite ten times** (`rounds.txt`, on `d8d33ff8`): 10 rounds of the core, server, S3, viewer, Node, Python and browser tests, 0 failures in 1,480 runs of a test program. The browser rounds were `crates/server/e2e`; the Grafana plugin and the doc tests were not in it.
 
-So no flaky test showed itself. Ten rounds do not find a flake of 1 in 100.
+So no flaky test showed itself in ten rounds. That is too few to find a rare one, as the test above shows.
 
 **The tests.**
 

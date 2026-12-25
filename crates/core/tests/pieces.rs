@@ -1131,6 +1131,12 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
         st.write(part.to_vec())?;
         st.commit()?;
     }
+    // The merge of these segments ends before the first one goes: the new versions below replace every span of it, and
+    // a merge that ends after one of its segments is gone is thrown away (2 of 480 runs next to 11 others, F188).
+    let (index, until) = (magpiedb::internals::open_index(&d)?, std::time::Instant::now() + std::time::Duration::from_secs(60));
+    while index.searchable_segment_ids().map_err(Error::Index)?.len() >= commits && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     // new versions of ten spans, with other texts: new numbers (each its own text: this test is of texts whose pieces
     // are all their own; one text in ten spans would be pointers since change 3b-2)
     for (i, s) in spans.iter_mut().take(10).enumerate() {
