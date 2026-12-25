@@ -3,9 +3,9 @@
 
     .github/core-tests.py load_memory | model | scan | slow | rest
 
-The first four are named here, so that each job takes about the same time; `rest` is `--lib` and every other test target that `cargo metadata` lists,
+The first four are named here, so that each job takes about the same time; `rest` is every other test target that `cargo metadata` lists,
 so a new test file runs in `rest` with no change of the workflow. A named target that cargo does not list stops the
-script: no shard may lose a test by a rename. Its doc tests run apart (`cargo test --doc`: cargo does not mix them).
+script: no shard may lose a test by a rename. The unit tests (`--lib`, on the disk: ci.yml says why) and the doc tests run apart.
 """
 
 import json
@@ -42,7 +42,7 @@ def main():
     rest = [n for n in every if n not in named]
     print(f"core-tests: {len(named)} named + {len(rest)} in rest == {len(every)} test targets of magpiedb", file=sys.stderr)
     shard = NAMED.get(sys.argv[1], rest)
-    print(" ".join((["--lib"] if sys.argv[1] == "rest" else []) + [f"--test {n}" for n in shard]))
+    print(" ".join(f"--test {n}" for n in shard))
 
 
 if __name__ == "__main__":
