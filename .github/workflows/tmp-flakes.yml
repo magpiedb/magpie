@@ -1,0 +1,70 @@
+# TEMPORARY: the whole suite ten times (two machines, five rounds each) to find flaky tests. Removed before the pull request.
+name: tmp-flakes
+on:
+  push:
+    branches: [claude/project-thread-al1obz]
+    paths: [.github/tmp-flakes/**, .github/workflows/tmp-flakes.yml]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        half: [a, b]
+        part:
+          - {name: rest, pkgs: "-p magpiedb -p magpiedb-tantivy", only: "core/,tantivy/", skip: "core/model,core/gate6_scan,core/load_memory"}
+          - {name: heavy, pkgs: "-p magpiedb", only: "core/model,core/gate6_scan,core/load_memory", skip: ""}
+          - {name: server, pkgs: "-p magpie-server -p magpie-s3 -p magpie-s3-fault", only: "server/,s3/,s3-fault/", skip: ""}
+          - {name: s3, pkgs: "-p magpie-server", only: "minio/normal,minio/upgrade", skip: ""}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: echo "MINIO_BIN=$(.github/minio.sh "$RUNNER_TEMP/minio")" >> "$GITHUB_ENV"
+      - run: |
+          mkdir -p out
+          cargo test --release --locked --no-run ${{ matrix.part.pkgs }} --message-format=json > build1.json
+          if [ ${{ matrix.part.name }} = s3 ]; then
+            cargo build --release --locked -p magpie-server
+            cargo test --release --locked --no-run -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 --message-format=json > build2.json
+          fi
+      - run: SKIP="${{ matrix.part.skip }}" python3 .github/tmp-flakes/run.py ${{ matrix.part.name }}-${{ matrix.half }} 5 "${{ matrix.part.only }}"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.part.name }}-${{ matrix.half }}
+          path: out
+  others:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: 24}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with: {version: 10.33.0}
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with: {enable-cache: false}
+      - run: sudo apt-get update && sudo apt-get install -y wamerican
+      - run: |
+          pnpm --dir web/viewer install --frozen-lockfile
+          cargo build --release --locked -p magpie-server && node bench/gen.mjs dev
+          (cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit)
+          (cd bindings/node && npm ci && npm run build)
+          (cd bindings/python && uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv)
+      - run: |
+          mkdir -p out; set +e
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            for t in "viewer|.|pnpm --dir web/viewer test" "node|bindings/node|npm test" "python|bindings/python|.venv/bin/python -m unittest discover -s tests" "e2e|crates/server/e2e|npm test"; do
+              IFS='|' read -r name dir cmd <<< "$t"; s=$(date +%s)
+              (cd "$dir" && $cmd) > "out/$name-$i.log" 2>&1; rc=$?
+              echo "$i $name rc=$rc $(( $(date +%s) - s ))s" | tee -a out/others.txt
+            done
+          done
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: {name: others, path: out}
