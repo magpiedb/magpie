@@ -11,6 +11,10 @@ The option `pieces` (still off by default) works for three more cases. One machi
 - **Word search.** With the option a count of a word does 1.00 to 1.08 times the work of one without it. Before, 1.12 to 3.10 times: [F175](docs/FINDINGS.md).
 - A store made without the option now also shares the new texts of its old traces.
 
+Server:
+
+- **Faster reads for more disk.** `--store-block-kb 256` packs the stored spans in smaller blocks. The default does not change. Short made-up prompts: a trace that is not in the cache reads about 3 times as fast, for 3% more disk. Long prompts: 19% more disk and no clear gain for a trace: [F188](docs/FINDINGS.md).
+
 Every store:
 
 - **Commits on stored traces are faster.** New spans on 2,000 stored traces commit 3.0 times as fast, and 4.9 times after a restart. Spans written a second time: 3.2 times. One machine, made-up data: [F187](docs/FINDINGS.md).

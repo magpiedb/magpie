@@ -11596,3 +11596,40 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - One machine, one made-up data set, no write log (`Durability::None`). Not measured: real data, a Mac, a store of many segments.
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
+
+## F188. The block size of the stored spans: 256 KB reads short prompts 3 times as fast for 3% more disk, long ones cost 19%
+
+**Status: MEASURED.** Date: 2026-12-25. Machine: a cloud VM, Linux x64, 4 CPUs, 15 GB, nothing else running. Build: `5a620b0`, zstd level 9. Made-up data. Files: `results/block-size/`.
+
+**In plain words.** To read a stored span, the store unpacks its whole block. D74 chose blocks of 1 MB, to save disk. This is what smaller blocks give and cost.
+
+**A read of a whole trace.** 1,000 traces spread over the store, after a merge. The middle of three runs (`*-traces.json`, `median_ms`), and the files of the store (`*-merge.json`).
+
+| Block | `small`: read | `small`: disk | `heavy`: read | `heavy`: disk |
+|---|---|---|---|---|
+| 16 KB | 0.129 ms | +19.9% | 1.391 ms | +81.6% |
+| 64 KB | 0.140 ms | +8.4% | 1.238 ms | +66.7% |
+| 128 KB | 0.193 ms | +5.6% | 0.996 ms | +40.8% |
+| 256 KB | 0.291 ms | +3.3% | 0.899 ms | +19.1% |
+| 1 MB (default) | 0.933 ms | 443,796,133 bytes | 1.402 ms | 1,587,366,346 bytes |
+
+The three runs of `heavy` at 1 MB gave 1.031 to 1.428 ms: its gain is not proven.
+
+**A page of 50 results with previews** (Q22, warm median, one run, `magpie-zstd9-b*.json`):
+
+| Block | `small` | `heavy` |
+|---|---|---|
+| 128 KB | 4.6 ms | 5.4 ms |
+| 256 KB | 4.6 ms | 5.7 ms |
+| 1 MB (default) | 8.9 ms | 13.9 ms |
+
+**Decision (Anurag, 2026-12-25).** The default stays 1 MB. The server and the import get `--store-block-kb`; the libraries had `docstore_block_bytes` already.
+
+**The tests.** `crates/server/tests/store_block.rs`: a new store, a store that is there, a tenant and an import write with the size of the flag, and the default is 1 MB. `tests/cli.rs`: wrong values are refused.
+
+**Limits.**
+
+- One machine, made-up text. Not measured on real traces.
+- The answers were checked at 128 KB, 256 KB and 1 MB (22 of 22 right in each of 6 runs). The sweep itself has no answer check: its query step did not run, and `traces` only times.
+- The flag changes new files only. A merge with no deletes copies old blocks as they are. Not measured: a store with both sizes.
+- 16 KB on `heavy` was not faster than 1 MB. Why was not looked into.
