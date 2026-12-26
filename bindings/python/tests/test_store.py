@@ -652,27 +652,27 @@ class StoreTest(unittest.TestCase):
         with Store.open(new_dir(), **QUIET) as s:
             text = "word " * 200
             s.write([{"traceId": f"t{i % 50}", "spanId": f"s{i}", "kind": "k", "startedAt": i, "input": text} for i in range(20000)])
-            # A thread that counts while the main thread commits. If commit held the GIL, it could not count.
-            ticks = 0
+            # A thread that notes the time while the main thread commits. If commit held the GIL, it would stand still for
+            # the whole commit: a gap of 0.87 or more of it, in 300 tries on a busy Mac. With the GIL free: at most 0.36.
+            at = []
             stop = threading.Event()
 
             def tick():
-                nonlocal ticks
                 while not stop.is_set():
-                    ticks += 1
+                    at.append(time.monotonic())
                     time.sleep(0.001)
 
             t = threading.Thread(target=tick)
             t.start()
             time.sleep(0.01)
-            before = ticks
             started = time.monotonic()
             s.commit()
-            during, took = ticks - before, time.monotonic() - started
+            ended = time.monotonic()
             stop.set()
             t.join()
-            # With the GIL held it is 0, or 1 at the edge. A 1 ms sleep can take 9 ms on a busy Mac: 5 ticks in 45 ms.
-            self.assertGreater(during, 1, f"ticks of another thread during a {took * 1000:.0f} ms commit: {during}")
+            marks = [started, *(x for x in at if started < x < ended), ended]
+            gap = max(b - a for a, b in zip(marks, marks[1:])) / (ended - started)
+            self.assertLess(gap, 0.7, f"another thread stood still for {gap:.2f} of a {(ended - started) * 1000:.0f} ms commit")
             self.assertEqual(s.span_count(), 20000)
 
     def test_usage_fields_error_text_and_a_price_table(self):
