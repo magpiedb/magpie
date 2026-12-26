@@ -54,7 +54,8 @@ pub struct WriterOptions {
     ///
     /// For the decision of the start, asked again at the last moment: the lock of another system (etcd, a row of a
     /// database), or `refuse_a_newer_epoch`. A download can take minutes, and another writer can take the store
-    /// meanwhile, or win the race to the claim; a `prepare` that loses the claim goes round again.
+    /// meanwhile, or win the race to the claim; a `prepare` that loses the claim goes round again. Not asked again when
+    /// the claim that landed first is of an earlier start of this folder.
     pub before_claim: Option<BeforeClaim>,
     /// What `prepare` does with an EMPTY folder when the store in the bucket has an older format that this build
     /// upgrades in place. `Never` (the default): it refuses before it changes anything. `Auto`: it downloads the store
@@ -334,7 +335,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         }
         Ok(())
     };
-    for _ in 0..CLAIM_ROUNDS {
+    for round in 0..CLAIM_ROUNDS {
         let note = read_note(dir)?;
         let restoring = dir.join(RESTORING).exists();
         let has_store = !restoring && magpiedb::internals::live_folder_of_any(dir)?.join("meta.json").exists();
@@ -471,7 +472,9 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         // The caller's check, after this round's download and before anything of the claim (ANU-130). Refused: no
         // manifest; a download keeps its mark (the next start fetches only what is new), a folder that caught up is at
         // this manifest (and its note says so), an own folder is as it was.
-        if let Some(check) = &opts.before_claim {
+        // Not asked again about a manifest of this folder's own that landed since the round before: it is the claim of a
+        // killed start (ANU-156), with a newer epoch, and `refuse_a_newer_epoch` would take it for another writer's.
+        if let Some(check) = opts.before_claim.as_ref().filter(|_| round == 0 || !owner) {
             if let Err(why) = check(&m) {
                 let kept = match (&caught_up, restored) {
                     (Some(_), _) => format!("{show} was behind, and is at this manifest now"),
@@ -1533,7 +1536,12 @@ mod tests {
             write_note(&dir, &note, true).unwrap();
             let late = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: "killed".into(), made_at_ms: now_ms(), ..m.clone() };
             let b = bucket.clone();
-            let lands = move |now: &Manifest| if now.n < late.n { b.put_manifest(&late).map(|_| ()).map_err(|e| e.to_string()) } else { Ok(()) };
+            // With the check that `magpie-server` passes to every start.
+            let server = refuse_a_newer_epoch();
+            let lands = move |now: &Manifest| {
+                server(now)?;
+                if now.n < late.n { b.put_manifest(&late).map(|_| ()).map_err(|e| e.to_string()) } else { Ok(()) }
+            };
             // The folder that uploaded is the owner: it has no lease to wait for. The download takes the store over.
             let opts = WriterOptions { lease: Duration::from_secs(600), take_over: download, before_claim: Some(Arc::new(lands)), ..Default::default() };
             let p = prepare(&bucket, &dir, opts).unwrap_or_else(|e| panic!("download: {download}: {e}"));

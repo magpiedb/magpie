@@ -12040,7 +12040,7 @@ The reference row does no new work: its differences are the noise of the threads
 
 **What it cost.** The start ended with "another writer wrote to the bucket", when the folder had writes that were not uploaded or was in an upgrade. No write was lost, but the message told the user to go on with an empty folder, without those writes.
 
-**The rule now.** The ids of earlier starts stay in the note until the claim of this start is in the bucket (`prepare`, `crates/s3/src/writer.rs`). After that, an earlier claim cannot land: its number is taken.
+**The rule now.** The ids of earlier starts stay in the note until the claim of this start is in the bucket (`prepare`, `crates/s3/src/writer.rs`). After that, an earlier claim cannot land: its number is taken. The check for a newer writer (`refuse_a_newer_epoch`) is not asked again about a claim of this folder's own: it has a newer epoch, and the check would refuse it.
 
 **How it was found.** One run of `upgrade_killed_at_any_moment` in CI, store `any-24` (run 51764868566).
 
