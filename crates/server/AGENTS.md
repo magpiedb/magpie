@@ -71,7 +71,7 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 ## What a person reads in the terminal
 
-- Its sentences are in `src/say.rs` (D592 to D594). A row of the start message is there only when the thing is set. An answer of the query API is `api::Json`, never `axum::Json`: it adds the newline (D589).
+- Its sentences are in `src/say.rs` (D592 to D594). A row of the start message is there only when the thing is set. An answer of the query API is `api::Json`, never `axum::Json`: it adds the newline (D589). An answer that can be big is `api::Written`, made in the closure of `Server::query`: JSON written in a handler holds a thread of the runtime (`tests/answers_off_the_runtime.rs`).
 
 ## Tests
 

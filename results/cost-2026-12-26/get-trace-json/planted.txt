@@ -1,0 +1,30 @@
+running 1 test
+GET /v1/traces/big: peak 6627306 bytes for a body of 2675012
+GET /v1/traces/big: 4513916 bytes on the thread of the runtime, a body of 2675012
+GET /v1/traces/big/spans?limit=1000: 1061221 bytes on the thread of the runtime, a body of 118842
+GET /v1/sessions/many: 1040204 bytes on the thread of the runtime, a body of 103505
+POST /v1/search: 919483 bytes on the thread of the runtime, a body of 102739
+POST /v1/traces/find: 2070674 bytes on the thread of the runtime, a body of 206832
+POST /v1/sessions/find: 1219525 bytes on the thread of the runtime, a body of 156107
+
+thread 'a_big_answer_is_not_written_on_a_thread_of_the_runtime' (27485) panicked at crates/server/tests/answers_off_the_runtime.rs:138:5:
+[
+    "GET /v1/traces/big: a peak of 6627306 bytes, a body of 2675012",
+    "GET /v1/traces/big: 4513916 bytes on the thread of the runtime, a body of 2675012",
+    "GET /v1/traces/big/spans?limit=1000: 1061221 bytes on the thread of the runtime, a body of 118842",
+    "GET /v1/sessions/many: 1040204 bytes on the thread of the runtime, a body of 103505",
+    "POST /v1/search: 919483 bytes on the thread of the runtime, a body of 102739",
+    "POST /v1/traces/find: 2070674 bytes on the thread of the runtime, a body of 206832",
+    "POST /v1/sessions/find: 1219525 bytes on the thread of the runtime, a body of 156107",
+]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_big_answer_is_not_written_on_a_thread_of_the_runtime ... FAILED
+
+failures:
+
+failures:
+    a_big_answer_is_not_written_on_a_thread_of_the_runtime
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+error: test failed, to rerun pass `-p magpie-server --test answers_off_the_runtime`
