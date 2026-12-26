@@ -11898,3 +11898,58 @@ With the committed rule there is no trim under steady requests, so nothing waits
 **Tests.** `src/give_back.rs`: the rule with a clock of its own; five planted bugs each fail a test (`planted.txt`). `tests/give_back.rs` (Linux with glibc) starts the server: 534 MB stay for a minute with the old binary; with the new one 585 to 645 MB fall to 107 to 140 MB in 2 s (`test.txt`).
 
 **Run it.** `python3 results/10wh-giveback/measure.py <magpie-server> rest | trim | steady | idle | time`
+
+## F194. The summary strip read five strings for each trace and used none
+
+**Status: COUNTED (instructions, requests, bytes). Times: by the lead, see the table.** Date: 2026-12-25. Machine: Linux, 4 CPUs, 15 GB, other work running. Files: `results/10wh-stats/`. All data is made up.
+
+**The situation.** The viewer shows a summary strip over the trace list: failed traces, durations, tokens, cost, bars. It comes from `POST /v1/traces/stats`, which reads up to 100,000 traces.
+
+**The cause.** The route asked `find_traces` for pages of 10,000 traces. Each row has five strings (trace id, root span, name, user, session). A string unpacks a block of a dictionary. The route used six numbers of each row and no string.
+
+**The change.**
+
+- `internals::TraceReader` (`crates/core/src/query/trace_numbers.rs`) picks the same traces with the same collector and reads only number columns.
+- The windows, the cap and the JSON are the same (D-ui-9).
+- An id is read only when traces of several segments start together at the cut.
+- One call now sees one commit. Before, a commit between two pages could change the answer in the middle.
+
+**Instructions of one warm call** (valgrind, whole server process, `instructions.txt`):
+
+| Store | Query | Before | After | Factor |
+|---|---|---|---|---|
+| 90,000 traces | every trace | 23,539,502,575 | 258,067,308 | 91 |
+| 90,000 traces | a span condition | 17,100,789,034 | 1,523,306,742 | 11 |
+| 90,000 traces | one user (179 traces) | 74,080,402 | 46,515,366 | 1.6 |
+| 400,000 traces | every trace, stops at the cap | 9,250,577,511 | 312,018,791 | 30 |
+| 400,000 traces | a span condition, stops at the cap | 15,514,415,054 | 1,225,297,868 | 13 |
+| 990,000 traces in one minute, 9 segments | every trace, stops at the cap | 18,542,335,125 | 1,390,627,731 | 13 |
+| 990,000 traces with ONE start, 9 segments | every trace, stops at the cap | 63,188,979,955 | 3,657,838,051 | 17 |
+| the same | nothing matches | 701,789,621 | 701,218,213 | 1.0 |
+
+**Wall time** (quiet machine, median, `time.sh`; timed by the lead):
+
+| Store | Query | Before | After |
+|---|---|---|---|
+| 90,000 traces | every trace | 2,631 ms | 23 ms |
+| 90,000 traces | a span condition | 2,978 ms | 106 ms |
+| 400,000 traces | every trace, stops at the cap | 2,955 ms | 34 ms |
+| 400,000 traces | a span condition, stops at the cap | 2,988 ms | 91 ms |
+
+Every row, with the CPU time: `time-quiet.txt`.
+
+**Memory.** Peak memory of the process over its idle state, one run on the busy machine (`busy-machine.txt`). With 90,000 traces: 176 MB before, 11 MB after. With 400,000: 23 and 15 MB.
+
+The two stores made to be bad need MORE than before: 21 MB before and 40 MB after (one minute), 45 and 88 MB (one start). The reader keeps up to 100,000 places of 32 bytes for each segment that overlaps the cut.
+
+**A store in a bucket.** On six segments the reader makes no more requests and reads no more bytes than one page of `find_traces`, with blocks of 16, 64 and 256 KiB (test `the_numbers_fetch_no_more_than_the_list`).
+
+**The same answer.** The old route is kept as a reference for tests. The tests compare every field on random stores: equal starts across the cap, times before 1970 and after now, traces with no end, deletes, joins, `and`, `or`, `not`, steps, wrong queries. The four stores above gave the same bytes from both builds.
+
+**Limits.**
+
+- One machine and made-up data. No real store and no real bucket was measured.
+- Each window has a search budget and fuel of its own, as each page had. One budget for the whole call could send the later windows of a text search down the slower path.
+- A query with a join still pays the join in every window: that is most of the work left.
+
+**How to run it.** `results/10wh-stats/time.sh <old server> <new server> <store>...`, `count.py` for the instructions, `gen.py` for the two bad stores. The tests: `cargo test --release -p magpie-server --test stats` and `cargo test --release -p magpiedb --lib the_numbers`.

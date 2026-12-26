@@ -136,6 +136,8 @@ pub mod internals {
     pub use crate::diff::with_text_bytes as with_diff_text_bytes;
     /// The bounds of "why?", and a question with other bounds on this thread (tests, why.rs).
     pub use crate::why::{with_limits as with_why_limits, WhyLimits};
+    /// The numbers of up to 100,000 matching traces, with no string of a row: `/v1/traces/stats` of the server.
+    pub use crate::query::trace_numbers::{TraceNumbers, TraceReader};
 
     /// `f` of the span that `Store::get_span` gives for each of `span_ids`, in their order (None: no such span), with
     /// each block of the doc store unpacked once for the spans that share it (export.rs). For the `get_trace` of MCP.

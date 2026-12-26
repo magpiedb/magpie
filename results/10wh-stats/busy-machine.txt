@@ -1,0 +1,33 @@
+small    old every trace        wall ms median   3549.0  cpu ms   5467.4  peak rss over idle MB  176.1  scanned 90000 complete True sha df8d258329a3
+small    old one user           wall ms median     15.5  cpu ms     18.7  peak rss over idle MB    0.2  scanned 179 complete True sha efb51a400210
+small    old failed             wall ms median    569.3  cpu ms    807.0  peak rss over idle MB   14.3  scanned 11063 complete True sha 91dc00a902a2
+small    old a span condition   wall ms median   4794.2  cpu ms   6628.8  peak rss over idle MB  106.2  scanned 90000 complete True sha df8d258329a3
+small    new every trace        wall ms median     38.0  cpu ms     33.3  peak rss over idle MB   10.5  scanned 90000 complete True sha df8d258329a3
+small    new one user           wall ms median     10.0  cpu ms      7.7  peak rss over idle MB    0.0  scanned 179 complete True sha efb51a400210
+small    new failed             wall ms median     27.1  cpu ms     18.3  peak rss over idle MB    0.0  scanned 11063 complete True sha 91dc00a902a2
+small    new a span condition   wall ms median    191.8  cpu ms    170.0  peak rss over idle MB   10.5  scanned 90000 complete True sha df8d258329a3
+st400k   old every trace        wall ms median   3743.5  cpu ms   3196.6  peak rss over idle MB   22.5  scanned 100000 complete False sha bc07afd9d183
+st400k   old one user           wall ms median     69.1  cpu ms     36.6  peak rss over idle MB    0.0  scanned 800 complete True sha 8cf816ee40af
+st400k   old failed             wall ms median   1356.4  cpu ms   1253.2  peak rss over idle MB    0.2  scanned 38487 complete True sha 2e73aa01d456
+st400k   old a span condition   wall ms median   3816.5  cpu ms   3424.3  peak rss over idle MB   12.1  scanned 100000 complete False sha bc07afd9d183
+st400k   new every trace        wall ms median     50.3  cpu ms     44.6  peak rss over idle MB   14.9  scanned 100000 complete False sha bc07afd9d183
+st400k   new one user           wall ms median      7.3  cpu ms     12.4  peak rss over idle MB    0.0  scanned 800 complete True sha 8cf816ee40af
+st400k   new failed             wall ms median     16.3  cpu ms     19.9  peak rss over idle MB    0.3  scanned 38487 complete True sha 2e73aa01d456
+st400k   new a span condition   wall ms median    140.4  cpu ms    100.4  peak rss over idle MB   10.4  scanned 100000 complete False sha bc07afd9d183
+minute   old every trace        wall ms median   1289.0  cpu ms   1934.0  peak rss over idle MB   20.9  scanned 100000 complete False sha 06ead9b7e731
+minute   old one user           wall ms median     22.5  cpu ms     26.4  peak rss over idle MB    0.0  scanned 0 complete True sha 58307e30d47b
+minute   old failed             wall ms median    204.0  cpu ms    216.6  peak rss over idle MB    2.0  scanned 19740 complete True sha 8a66177a13fe
+minute   old a span condition   wall ms median     39.8  cpu ms     53.2  peak rss over idle MB    0.1  scanned 0 complete True sha 58307e30d47b
+minute   new every trace        wall ms median    223.4  cpu ms    183.7  peak rss over idle MB   40.2  scanned 100000 complete False sha 06ead9b7e731
+minute   new one user           wall ms median     14.3  cpu ms     17.5  peak rss over idle MB    0.0  scanned 0 complete True sha 58307e30d47b
+minute   new failed             wall ms median     34.9  cpu ms     22.8  peak rss over idle MB    2.1  scanned 19740 complete True sha 8a66177a13fe
+minute   new a span condition   wall ms median     23.7  cpu ms     22.0  peak rss over idle MB    0.1  scanned 0 complete True sha 58307e30d47b
+same     old every trace        wall ms median   2010.4  cpu ms   3198.0  peak rss over idle MB   45.4  scanned 100000 complete False sha 9b1f2187b024
+same     old one user           wall ms median     31.0  cpu ms     86.5  peak rss over idle MB    1.5  scanned 0 complete True sha 58307e30d47b
+same     old failed             wall ms median    104.4  cpu ms    192.1  peak rss over idle MB   30.8  scanned 19695 complete True sha 0a46967a2c25
+same     old a span condition   wall ms median     20.8  cpu ms     53.0  peak rss over idle MB    0.0  scanned 0 complete True sha 58307e30d47b
+same     new every trace        wall ms median    656.5  cpu ms    644.8  peak rss over idle MB   88.3  scanned 100000 complete False sha 9b1f2187b024
+same     new one user           wall ms median     59.4  cpu ms     57.5  peak rss over idle MB    0.0  scanned 0 complete True sha 58307e30d47b
+same     new failed             wall ms median     63.5  cpu ms     61.3  peak rss over idle MB    0.0  scanned 19695 complete True sha 0a46967a2c25
+same     new a span condition   wall ms median     58.6  cpu ms     55.3  peak rss over idle MB    0.0  scanned 0 complete True sha 58307e30d47b
+OK: every answer of the new build is byte for byte the answer of the old one
