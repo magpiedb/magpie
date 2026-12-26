@@ -1188,7 +1188,7 @@ impl Up {
     /// - It is another publication of this writer: an OLDER commit, or a renewal of the lease, whose answer was
     ///   lost. Then `m` is NOT in the bucket. The stored manifest becomes this writer's newest (`done`: the
     ///   status and the note say what the bucket holds), and `m` goes out under the next number. But when `m` is
-    ///   itself a renewal, of the commit before the stored one, the stored manifest is the answer: `m` is never sent.
+    ///   itself a renewal, of the commit before the stored one, a renewal of the stored one goes out in its place.
     ///
     /// Taking the writer's own id as "this upload is done" told the status, and a stop, that a commit was in the
     /// bucket when an older one was: after the loss of the disk, a write that was reported as uploaded was gone.
@@ -1200,7 +1200,7 @@ impl Up {
     /// `point`: the commit point `m` is made from. A stored manifest counts for the point of the manifest it is
     /// the same publication as: `m`, the last one sent with no answer (`unsure`), or `last` (a renewal). One that is
     /// none of them counts for no new point (`last_point`): a waiter then waits for the next manifest, never less.
-    fn put(&mut self, mut m: Manifest, point: u64) -> Result<(Manifest, u64), Stop> {
+    fn put(&mut self, mut m: Manifest, mut point: u64) -> Result<(Manifest, u64), Stop> {
         for _ in 0..3 {
             match self.bucket.put_manifest(&m) {
                 Ok(true) => {
@@ -1234,10 +1234,10 @@ impl Up {
                 Some((sent, p)) if !renewal && sent.same_publication(&stored) => *p,
                 _ => self.last_point,
             };
-            // `m` renews the lease of the commit before that one: the bucket is ahead of it. The stored manifest is the
-            // renewal then. Sent under the next number, `m` would put the older commit on top of the newer one.
+            // `m` renews the lease of the commit before that one: the bucket is ahead of it. Sent under the next number, it
+            // would put the older commit on top of the newer one. So the newer one is renewed.
             if self.last.as_ref().is_some_and(|last| last.same_publication(&m)) {
-                return Ok((stored, its_point));
+                (m, point) = (Manifest { made_at_ms: now_ms(), ..stored.clone() }, its_point);
             }
             m.n = stored.n + 1;
             self.done(stored, its_point);
@@ -1487,8 +1487,14 @@ mod tests {
         // The service made it all the same.
         let sent = rig.up.unsure.clone().unwrap().0;
         assert!(rig.up.bucket.put_manifest(&sent).unwrap());
+        std::thread::sleep(Duration::from_millis(5));
         rig.up.renew().map_err(why).unwrap();
         rig.bucket_is_whole(&p);
+        // And the lease is fresh: a manifest of now, not the stored one of before, or another writer could take the store.
+        let last = rig.up.last.as_ref().unwrap();
+        assert!(last.n == sent.n + 1 && last.made_at_ms > sent.made_at_ms, "manifest {} made at {}", last.n, last.made_at_ms);
+        assert_eq!(rig.up.bucket.newest().unwrap().unwrap().0.n, last.n);
+        assert_eq!((rig.up.status.uploads.load(Relaxed), rig.up.status.renewals.load(Relaxed)), (2, 1));
         // It counts for its commit point: a waiter for it is told.
         assert_eq!((rig.up.last.as_ref().unwrap().wal_seq, rig.up.last_point, rig.up.unsure.is_none()), (p.0.wal_seq, p.2, true));
         // The next renewal is one of this commit, and the next commit goes on after it.

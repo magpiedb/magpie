@@ -12025,7 +12025,7 @@ The reference row does no new work: its differences are the noise of the threads
 
 **What it cost.** A reader, or a start on a new disk, did not see the writes of A until the next upload that worked. A caller that waited for A was told that it is in the bucket. `renew` had this fault before #62; a file that fails while others are on their way made it easier to meet.
 
-**The rule now.** A renewal that finds a newer manifest of its own writer takes it as its answer (`Up::put`, `crates/s3/src/writer.rs`). An older commit is never sent on top.
+**The rule now.** A renewal that finds a newer manifest of its own writer renews that one (`Up::put`, `crates/s3/src/writer.rs`), so the lease is fresh too. An older commit is never sent on top.
 
 **Proof.** `a_renewal_after_a_lost_answer_keeps_the_newer_commit`: without the fix the newest manifest has log record 1, not 2. It runs on a bucket in memory.
 
