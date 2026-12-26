@@ -17,12 +17,30 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # A pull request runs only the jobs that it can affect (.github/ci-changes.py). A push to main runs all of them, and
+  # so does a pull request when this job fails or has no answer.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      engine: ${{ steps.changes.outputs.engine }}
+      server: ${{ steps.changes.outputs.server }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2 # the merge commit of the pull request, and its first parent: the base
+      - run: .github/ci-changes.py --self-test
+      - id: changes
+        if: github.event_name == 'pull_request'
+        run: .github/ci-changes.py HEAD^1 HEAD >> "$GITHUB_OUTPUT"
   # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
   # published by hand (docs/RELEASE.md): its package refuses the test features itself (D340), and
   # `.github/package-check.sh` in `packages_pack` is the proof.
   a_release_refuses_the_test_feature:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -59,6 +77,8 @@ jobs:
   # load_memory alone: it needs 4 CPUs (GitHub's Linux machines have 4) and says SKIPPED on fewer, which is no pass.
   # Three machines share its loads (LOAD_MEMORY_PART deals them out in turn): together they run each load once.
   core_load_memory:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -87,6 +107,8 @@ jobs:
   # each test file that no other shard names (a new file runs there with no change of this workflow), the doc tests.
   # `load_memory` is not on /dev/shm: its stores are several GB, and that memory is what it measures around.
   core:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -116,6 +138,8 @@ jobs:
         run: cargo test --release --locked -p magpiedb --doc
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
   tantivy:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -131,6 +155,8 @@ jobs:
           cargo test --release --locked -p magpiedb-tantivy --lib -- postings:: positions::
   # magpie-s3 and its fault proxy. A job of its own: with other packages in the command cargo builds Tantivy again.
   s3_crates:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -145,6 +171,8 @@ jobs:
   # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API. Two machines share
   # its test files (.github/server-tests.py). tests/s3.rs needs a MinIO: the job `s3` runs it.
   server:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -169,6 +197,8 @@ jobs:
   # The 8 tests of an upgrade print NOT RUN in the normal build: they run in the build with the test format, against
   # the server of the normal build. The job `s3_results` checks that each test of the list passed in one of the two.
   s3:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -212,8 +242,8 @@ jobs:
           retention-days: 7
   # Each test of `const TESTS` passed in one of the two builds. It fails, not skips, when a job `s3` did not pass.
   s3_results:
-    needs: s3
-    if: ${{ !cancelled() }}
+    needs: [changes, s3]
+    if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -229,6 +259,8 @@ jobs:
   # `cargo test -p magpie-server` in the job `server` fails if the committed build is not the build of these sources
   # (the stamp, D-ui-2).
   viewer:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -244,6 +276,8 @@ jobs:
   # Then the viewer in Chromium, Firefox and WebKit against a server with the demo data: the dev data set and live
   # runs (viewer.mjs).
   e2e:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -267,6 +301,8 @@ jobs:
   # (3.9; setup-python has no 3.9 for macOS arm64, uv has): build with maturin, its tests (with the shared
   # examples), and the same 8 checks through it.
   bindings_and_bench:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
