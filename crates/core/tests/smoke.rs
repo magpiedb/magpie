@@ -482,6 +482,52 @@ fn files_of_an_unfinished_commit_are_removed() -> Result<()> {
     Ok(())
 }
 
+/// The six files of a new segment go on Tantivy's list before the first of them is made (CHANGES-FROM-TANTIVY.md,
+/// change 9). A stop after that leaves the names with none, some or all of the files, in either index: a store that
+/// opens on that takes the files away, its next commit the names, and its answers are those of its last commit.
+#[test]
+fn a_segment_on_the_list_with_not_all_of_its_files() -> Result<()> {
+    let dir = dir("listed");
+    let open = || Store::open(&dir, Options { commit_interval: None, ..Default::default() });
+    let st = open()?;
+    st.write(vec![span("t", "s0", None, "agent_run", 1, "kept")])?;
+    st.close()?;
+    let live = magpiedb::testing::live(&dir);
+    let list = |sub: &str| -> Vec<String> { serde_json::from_slice(&std::fs::read(live.join(sub).join(".managed.json")).unwrap()).unwrap() };
+    for made in 0..=6 {
+        for (sub, id) in [("", "0123456789abcdef0123456789abcdef"), ("traces", "fedcba9876543210fedcba9876543210")] {
+            let mut names = list(sub);
+            for (i, part) in ["fieldnorm", "term", "idx", "pos", "fast", "store"].iter().enumerate() {
+                let name = format!("{id}.{part}");
+                if i < made {
+                    // The last file that was made is cut.
+                    std::fs::write(live.join(sub).join(&name), if i + 1 < made { "left by a stop" } else { "" })?;
+                }
+                names.push(name);
+            }
+            std::fs::write(live.join(sub).join(".managed.json"), serde_json::to_vec(&names).unwrap())?;
+        }
+        let read = Store::open(&dir, Options { read_only: true, ..Default::default() })?;
+        assert_eq!(read.span_count(), 1 + made as u64);
+        read.close()?;
+        let st = open()?;
+        assert_eq!((st.span_count(), st.trace_count()), (1 + made as u64, 1), "{made} files");
+        st.write(vec![span("t", &format!("s{}", made + 1), None, "agent_run", 2, "kept")])?;
+        st.commit()?;
+        assert_eq!(st.count(&words("kept"))?, 2 + made as u64, "{made} files");
+        st.close()?;
+        for (sub, id) in [("", "0123456789abcdef"), ("traces", "fedcba9876543210")] {
+            assert!(!list(sub).iter().any(|n| n.starts_with(id)), "{made} files: {:?}", list(sub));
+            for e in std::fs::read_dir(live.join(sub))? {
+                let name = e?.file_name().into_string().unwrap();
+                assert!(!name.starts_with(id), "{made} files: {name}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------- read-only stores and commit points (ANU-25, ANU-27)
 
 /// A read-only store on two Tantivy folders, as a store on S3 is opened. It reloads only on `refresh`.
