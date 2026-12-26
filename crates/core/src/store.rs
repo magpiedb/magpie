@@ -1195,7 +1195,7 @@ pub mod testing {
         // The time, the ids and the columns of a trace row. Each open is a look-up in the directory of the columns,
         // which unpacks and walks one of its blocks.
         "columns opened",
-        // By ordinal, or the place of a cursor's id. Each one unpacks a block of the column's dictionary and walks it.
+        // By ordinal, or the place of a cursor's id. The walks of the column's dictionary for them: `COLUMN_WALKS`.
         "strings read from the dictionary of a column",
         // By ordinal: a walk of one path of the term dictionary of the index. No block is unpacked.
         "strings read from a term dictionary",
@@ -1203,6 +1203,9 @@ pub mod testing {
         // `Store::short`: is the query one term with few documents?
         "terms looked up to size a list",
     ];
+    pub(crate) fn column_walks(n: u64) {
+        COLUMN_WALKS.with(|c| c.set(c.get() + n));
+    }
     pub(crate) fn list_work(i: usize, n: u64) {
         LIST_WORK.with(|c| {
             let mut now = c.get();
@@ -1233,6 +1236,10 @@ pub mod testing {
         pub static PREVIEW_READS: std::cell::Cell<[u64; 2]> = const { std::cell::Cell::new([0; 2]) };
         /// See `LIST_WORK_NAMES`.
         pub static LIST_WORK: std::cell::Cell<[u64; 5]> = const { std::cell::Cell::new([0; 5]) };
+        /// How often the lists called on this thread walked the dictionary of a column (query.rs `Strings`): once for a
+        /// single string, and once for the ids of all rows of a page in one segment. A walk unpacks each block it needs
+        /// once, and at least one.
+        pub static COLUMN_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
         /// A search called on this thread is spread over the search threads when the index has at least this many
         /// documents (query.rs `spread`). Tests set it to 0: their stores are small.
         pub static SPREAD_DOCS: std::cell::Cell<u64> = const { std::cell::Cell::new(crate::query::SPREAD_DOCS) };

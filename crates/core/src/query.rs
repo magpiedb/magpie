@@ -1994,9 +1994,44 @@ impl Strings {
             }
         }
         work.add(COLUMN_STRINGS, 1);
+        work.walk();
         let mut s = String::new();
         self.col.ord_to_str(ord, &mut s)?;
         Ok(s)
+    }
+
+    /// The strings of the rows of a page: `rows` is (ordinal, row), and `put` gets each row once with its string.
+    ///
+    /// The column's dictionary is walked once, front to back: a block with the strings of many rows is unpacked once,
+    /// not once per row, and an ordinal of many rows (the trace id of a search in one trace) is read once. Nothing is
+    /// kept but the strings that `put` gets. From the terms each string is a look-up, as in `get`.
+    fn each(&self, mut rows: Vec<(u64, usize)>, work: &ListWork, mut put: impl FnMut(usize, String)) -> tantivy::Result<()> {
+        if self.terms.is_some() {
+            for (ord, row) in rows {
+                put(row, self.get(ord, work)?);
+            }
+            return Ok(());
+        }
+        work.add(COLUMN_STRINGS, rows.len() as u64);
+        work.walk();
+        rows.sort_unstable();
+        let ords: Vec<u64> = rows.iter().map(|r| r.0).collect();
+        // One call per ordinal, in order, also for an ordinal that comes again.
+        let (mut next, mut bad) = (rows.iter(), false);
+        let all = self.col.dictionary().sorted_ords_to_term_cb(&ords, |s| {
+            let row = next.next().expect("one call per ordinal").1;
+            match std::str::from_utf8(s) {
+                Ok(s) => put(row, s.to_owned()),
+                Err(_) => bad = true,
+            }
+        })?;
+        if bad {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Not valid utf-8").into()); // as `ord_to_str`
+        }
+        if !all {
+            next.for_each(|r| put(r.1, String::new())); // the dictionary ends before them: "", as `get` says
+        }
+        Ok(())
     }
 
     /// Where `s` sorts among the strings: (the ordinal of the first string >= `s`, whether that string is `s`).
@@ -2007,6 +2042,7 @@ impl Strings {
             return Ok(if from.advance() { (from.term_ord(), from.key() == s.as_bytes()) } else { (terms.terms().num_terms() as u64, false) });
         }
         work.add(COLUMN_STRINGS, 1);
+        work.walk();
         Ok(match self.col.dictionary().term_ord_or_next(s)? {
             TermOrdHit::Exact(o) => (o, true),
             TermOrdHit::Next(o) => (o, false),
@@ -2067,6 +2103,7 @@ impl TraceColumns {
         let root_span_id = match &self.root_span_id {
             Some(col) => {
                 work.add(COLUMN_STRINGS, 1);
+                work.walk();
                 column_text(col, doc)?
             }
             None => None,
@@ -2377,15 +2414,21 @@ const TERM_STRINGS: usize = 2;
 const POOLED: usize = 3;
 const SIZED: usize = 4;
 
-/// What one list did so far, on every thread. `count_and_page` and `search_query` add it to `testing::LIST_WORK`.
+/// What one list did so far, on every thread. `count_and_page` and `search_query` add it to `testing::LIST_WORK`, and
+/// the second number to `testing::COLUMN_WALKS`.
 #[derive(Default)]
-struct ListWork([std::sync::atomic::AtomicU64; 5]);
+struct ListWork([std::sync::atomic::AtomicU64; 5], std::sync::atomic::AtomicU64);
 
 impl ListWork {
     fn add(&self, i: usize, n: u64) {
         self.0[i].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
     }
+    /// One walk of the dictionary of a column, for one string or for many.
+    fn walk(&self) {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     fn tell(&self) {
+        testing::column_walks(self.1.swap(0, std::sync::atomic::Ordering::Relaxed));
         for (i, n) in self.0.iter().enumerate() {
             testing::list_work(i, n.swap(0, std::sync::atomic::Ordering::Relaxed));
         }
@@ -2801,24 +2844,20 @@ impl TopByTime {
             let cut = cands[self.limit - 1].0;
             cands.retain(|c| c.0 >= cut);
         }
-        let mut cols: HashMap<SegmentOrdinal, (Strings, Option<Strings>)> = HashMap::new();
-        let mut hits = cands
-            .into_iter()
-            .map(|(k, inv1, inv2, addr)| {
-                let (c1, c2) = match cols.entry(addr.segment_ord) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        let seg = s.segment_reader(addr.segment_ord);
-                        let (c1, c2) = self.ids(addr.segment_ord, seg)?; // open since the collector
-                        let c2 = self.id2_field.zip(c2.as_ref()).map(|(name, c)| self.strings(addr.segment_ord, seg, name, c)).transpose()?;
-                        e.insert((self.strings(addr.segment_ord, seg, self.id_field, c1)?, c2))
-                    }
-                };
-                let id = c1.get(!inv1, &self.work)?;
-                let id2 = c2.as_ref().map_or(Ok(String::new()), |c| c.get(!inv2, &self.work))?;
-                Ok(Hit { time: if self.newest { k } else { !k }, id, id2, addr })
-            })
-            .collect::<Result<Vec<Hit>>>()?;
+        let time = |k: i64| if self.newest { k } else { !k };
+        let mut hits: Vec<Hit> = cands.iter().map(|c| Hit { time: time(c.0), id: String::new(), id2: String::new(), addr: c.3 }).collect();
+        // The rows of one segment together: its strings are read together (`Strings::each`).
+        let mut rows: Vec<usize> = (0..cands.len()).collect();
+        rows.sort_unstable_by_key(|&i| cands[i].3.segment_ord);
+        for rows in rows.chunk_by(|&a, &b| cands[a].3.segment_ord == cands[b].3.segment_ord) {
+            let ord = cands[rows[0]].3.segment_ord;
+            let seg = s.segment_reader(ord);
+            let (c1, c2) = self.ids(ord, seg)?; // open since the collector
+            self.strings(ord, seg, self.id_field, c1)?.each(rows.iter().map(|&i| (!cands[i].1, i)).collect(), &self.work, |i, id| hits[i].id = id)?;
+            if let Some((name, c2)) = self.id2_field.zip(c2.as_ref()) {
+                self.strings(ord, seg, name, c2)?.each(rows.iter().map(|&i| (!cands[i].2, i)).collect(), &self.work, |i, id| hits[i].id2 = id)?;
+            }
+        }
         let newest = self.newest;
         // Copies are seen by the sort itself: a list with no copies does no other compare.
         let copies = std::cell::Cell::new(false);

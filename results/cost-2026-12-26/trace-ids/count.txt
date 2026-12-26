@@ -1,0 +1,35 @@
+800019 spans, 23885 traces, documents per segment of the spans [236299, 235985, 235975, 49562, 42198]
+ 07:02:14 up  2:26,  0 user,  load average: 0.28, 3.13, 5.70
+old tree-9 answer 445de8282a97203b instructions 7616472
+new tree-9 answer 445de8282a97203b instructions 7614572
+old tree-9-middle answer da1fb43e6baf8ca9 instructions 7960649
+new tree-9-middle answer da1fb43e6baf8ca9 instructions 7959946
+old tree-50 answer 68e739a1f1baadd6 instructions 10813454
+new tree-50 answer 68e739a1f1baadd6 instructions 10379238
+old tree-50-middle answer cd02fe78209f3ae2 instructions 11288856
+new tree-50-middle answer cd02fe78209f3ae2 instructions 11185341
+old tree-2000 answer 44e2eb13fbc03be2 instructions 161039853
+new tree-2000 answer 44e2eb13fbc03be2 instructions 38415541
+old tree-2000-middle answer e27662b02dba8704 instructions 162797967
+new tree-2000-middle answer e27662b02dba8704 instructions 80835622
+old search-9-in-trace answer bb23a232e0f98a5b instructions 2283876
+new search-9-in-trace answer bb23a232e0f98a5b instructions 1671509
+old search-9-in-trace-middle answer ebb3f4dfe83feaaf instructions 2181782
+new search-9-in-trace-middle answer ebb3f4dfe83feaaf instructions 1674089
+old search-50-in-trace answer 9e68ba3561456cb0 instructions 13411890
+new search-50-in-trace answer 9e68ba3561456cb0 instructions 8994173
+old search-50-in-trace-middle answer 76cc1b3eb0698d78 instructions 13065743
+new search-50-in-trace-middle answer 76cc1b3eb0698d78 instructions 9332963
+old search-1000-in-trace answer feda33f59bcfba0e instructions 151686930
+new search-1000-in-trace answer feda33f59bcfba0e instructions 19357797
+old search-1000-in-trace-middle answer eb806714838a586b instructions 146819120
+new search-1000-in-trace-middle answer eb806714838a586b instructions 47744334
+old search-9 answer ddf8c652b5788d48 instructions 9041566
+new search-9 answer ddf8c652b5788d48 instructions 8491008
+old search-50 answer 7d7060b6cde0e91f instructions 15707781
+new search-50 answer 7d7060b6cde0e91f instructions 12176042
+old search-1000 answer 7ef1274718e76f21 instructions 148383767
+new search-1000 answer 7ef1274718e76f21 instructions 26016009
+old traces-50 answer d00985aa395b1695 instructions 8859858
+new traces-50 answer d00985aa395b1695 instructions 8843913
+ 07:02:49 up  2:27,  0 user,  load average: 0.60, 2.89, 5.52

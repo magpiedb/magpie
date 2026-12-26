@@ -137,7 +137,8 @@ fn check_against(st: &Store, q: &TraceQuery, old: &Said, ctx: &str) {
     assert!(ids == want, "{ctx}: find_trace_ids {q:?}\n new {ids:?}\n old {want:?}");
 }
 
-/// The list of spans, and the two lists of sessions (`find_sessions`, the traces of one session): the same code.
+/// The list of spans, the spans of one trace (`trace_spans`), and the two lists of sessions (`find_sessions`, the traces
+/// of one session): the same code.
 fn check_others(st: &Store, r: &mut Rng, ctx: &str) {
     let sort = if r.chance(50) { Sort::Newest } else { Sort::Oldest };
     let filter = Filter { user_id: r.chance(60).then(|| r.pick(&USERS).to_string()), has_error: r.chance(20).then_some(true), ..Default::default() };
@@ -148,17 +149,22 @@ fn check_others(st: &Store, r: &mut Rng, ctx: &str) {
         let Some(c) = old.next_cursor else { break };
         q.cursor = Some(c);
     }
-    let ts = st.both().1;
+    let (ss, ts) = st.both();
     let row = |h: Hit| (h.time, h.id, h.id2, h.addr);
     let sessions = BooleanQuery::intersection(vec![st.of_type(crate::span::DOC_SESSION)]);
     let of_one = term(st.fields.tr_session, &format!("session {}", r.below(6)));
+    let in_trace = term(st.fields.trace_id, &trace_id(r, false));
     let limit = r.pick(&[1, 3, usize::MAX]);
-    for (q, time, id, list) in [(&sessions as &dyn Query, f::SS_STARTED_AT, f::SS_ID, LIST_SESSIONS), (&*of_one, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES)] {
+    for (s, q, time, id, list) in [
+        (&ts, &sessions as &dyn Query, f::SS_STARTED_AT, f::SS_ID, LIST_SESSIONS),
+        (&ts, &*of_one, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES),
+        (&ss, &*in_trace, f::STARTED_AT, f::SPAN_ID, "trace spans"),
+    ] {
         let mut after: Option<String> = None;
         for page in 0..4 {
             let at = || after.as_deref().map(|c| Pos::decode(c, list, sort).unwrap());
-            let (n, rows, next) = st.count_and_page(&ts, q, time, id, list, sort, limit, at()).unwrap();
-            let (old_n, old_rows, old_next) = st.old_count_and_page(&ts, q, time, id, list, sort, limit, at()).unwrap();
+            let (n, rows, next) = st.count_and_page(s, q, time, id, list, sort, limit, at()).unwrap();
+            let (old_n, old_rows, old_next) = st.old_count_and_page(s, q, time, id, list, sort, limit, at()).unwrap();
             let (rows, old_rows): (Vec<_>, Vec<_>) = (rows.into_iter().map(row).collect(), old_rows.into_iter().map(row).collect());
             assert!((n, &rows, &next) == (old_n, &old_rows, &old_next), "{ctx}: {list} page {page}\n new {rows:?}\n old {old_rows:?}");
             if next.is_none() {
@@ -232,6 +238,17 @@ fn check_dictionaries(st: &Store, ctx: &str) -> [u64; 2] {
                     }
                     after = Some(format!("{want}\u{0}"));
                     seen[0] += 1;
+                }
+                // Many rows at once, from the terms and from the column: in no order, with ordinals that come again and
+                // one that no string has. Each row gets the string of `get`.
+                let n = col.num_terms() as u64;
+                let some: Vec<(u64, usize)> = (0..n + n / 3 + 2).map(|i| (Rng(i ^ n).below(n + 1), i as usize)).collect();
+                for strings in [&strings, &Strings { col: col.clone(), terms: None }] {
+                    let mut got = vec![None; some.len()];
+                    strings.each(some.clone(), &work, |i, s| assert!(got[i].replace(s).is_none(), "{ctx}: {name}: row {i} twice")).unwrap();
+                    for (ord, i) in &some {
+                        assert_eq!(got[*i], Some(strings.get(*ord, &work).unwrap()), "{ctx}: {name}: ordinal {ord} of a page");
+                    }
                 }
                 if let Some(after) = after {
                     // After every string: any ordinal that no string has (the column says u64::MAX).
@@ -393,6 +410,36 @@ fn errors_are_the_errors_of_before() {
     check_traces(&st, &long, "a phrase that is too long, next to a condition that nothing meets");
     assert!(st.find_trace_ids(&long).is_err());
     st.close().unwrap();
+}
+
+/// A dictionary that cannot be read is an error of the page, as it was of the single reads, and never a panic: a block
+/// that does not unpack, and a string that is not UTF-8.
+#[test]
+fn a_bad_dictionary_is_the_error_of_before() {
+    use tantivy::columnar::{ColumnarReader, ColumnarWriter, DynamicColumn};
+    let column = |strings: &[Vec<u8>], spoil: bool| {
+        let (mut w, mut bytes) = (ColumnarWriter::default(), vec![]);
+        for (doc, s) in (0..).zip(strings) {
+            w.record_bytes(doc, "id", s);
+        }
+        w.serialize(strings.len() as u32, None, &mut bytes).unwrap();
+        if spoil {
+            let blocks: Vec<usize> = (0..bytes.len() - 4).filter(|i| bytes[*i..].starts_with(&[0x28, 0xB5, 0x2F, 0xFD])).collect(); // zstd
+            assert!(blocks.len() > 3, "{blocks:?}");
+            bytes[blocks[2]] = 0;
+        }
+        let DynamicColumn::Bytes(col) = ColumnarReader::open(bytes).unwrap().read_columns("id").unwrap()[0].open().unwrap() else { panic!("bytes") };
+        Strings { col: StrColumn::wrap(col), terms: None }
+    };
+    let ids: Vec<Vec<u8>> = (0..3_000).map(|i| format!("{:016x}", Rng(i).next()).into_bytes()).collect();
+    let mut not_text = ids.clone();
+    not_text[1_000] = vec![0xFF; 16];
+    let work = ListWork::default();
+    for strings in [column(&ids, true), column(&not_text, false)] {
+        let before = (0..3_000).find_map(|ord| strings.get(ord, &work).err()).unwrap();
+        let now = strings.each((0..3_000).map(|i| (i, i as usize)).collect(), &work, |_, _| ()).unwrap_err();
+        assert_eq!(now.to_string(), before.to_string());
+    }
 }
 
 /// A segment with an id of more than 65,530 bytes: the index has no term for it, so the ordinals after it are not
