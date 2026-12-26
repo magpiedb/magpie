@@ -1181,6 +1181,33 @@ pub mod testing {
         // trace is not in the cache, or another old span took the place of the one that gave the preview).
         "commit_stored_spans_read_for_previews",
     ];
+    /// How a score condition finds its traces, for the calls of one thread (`SCORE_JOIN`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ScoreJoin {
+        /// By the counts (`Store::few_traces`).
+        Product,
+        /// From the traces of the narrowest condition whenever there is one, however many they are.
+        Few,
+        /// From all scores that match.
+        All,
+        /// As before F195: from all scores that match, and an FST of the ids of their traces.
+        Before,
+    }
+    /// What the joins of scores did in this process, one number per name (F195).
+    pub static SCORE_WORK: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+    pub const SCORE_WORK_NAMES: [&str; 4] = [
+        "ids looked up in the dictionary of a segment",
+        "terms read of dictionaries that have fewer terms than there are ids",
+        "lists of an id read",
+        "ids and rows that a join of scores held (the candidates, and what each score condition gave)",
+    ];
+    pub(crate) const IDS_LOOKED_UP: usize = 0;
+    pub(crate) const IDS_WALKED: usize = 1;
+    pub(crate) const IDS_LISTS: usize = 2;
+    pub(crate) const HELD: usize = 3;
+    pub(crate) fn id_work(i: usize, n: usize) {
+        SCORE_WORK[i].fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+    }
     pub(crate) fn preview_read(i: usize, n: u64) {
         PREVIEW_READS.with(|c| {
             let mut now = c.get();
@@ -1242,6 +1269,12 @@ pub mod testing {
         /// For the lists called on this thread: is the term file of this segment in memory (termfile.rs)? None: ask the
         /// system.
         pub static TERM_FILES: std::cell::Cell<Option<fn(&tantivy::SegmentReader) -> bool>> = const { std::cell::Cell::new(None) };
+
+        /// See `ScoreJoin`.
+        pub static SCORE_JOIN: std::cell::Cell<ScoreJoin> = const { std::cell::Cell::new(ScoreJoin::Product) };
+        /// The sets of ids that this thread makes (idset.rs): read the whole dictionary (true), or look each id up
+        /// (false). None: by the counts.
+        pub static ID_SET_WALK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 
         /// The limits of the bulk loads of a store that this thread opens (bulk.rs), in place of those that its
         /// options and the machine give. None: those.

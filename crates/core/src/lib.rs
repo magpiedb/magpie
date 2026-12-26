@@ -46,6 +46,7 @@ mod fast;
 mod group;
 #[cfg(any(test, feature = "test-pieces-by-hand"))]
 mod hand;
+mod idset;
 mod json;
 mod load;
 mod mask;
