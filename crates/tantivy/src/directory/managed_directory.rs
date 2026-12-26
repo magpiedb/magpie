@@ -211,27 +211,33 @@ impl ManagedDirectory {
     /// They are not managed and cannot be subjected
     /// to garbage collection.
     fn register_file_as_managed(&self, filepath: &Path) -> io::Result<()> {
-        // Files starting by "." (e.g. lock files) are not managed.
-        if !is_managed(filepath) {
-            return Ok(());
-        }
+        self.register_files_as_managed(&[filepath.to_owned()])
+    }
+
+    /// Registers several files with one write of the list. As for one file: call it before the
+    /// first of them is created.
+    pub(crate) fn register_files_as_managed(&self, filepaths: &[PathBuf]) -> io::Result<()> {
         let mut meta_wlock = self
             .meta_informations
             .write()
             .expect("Managed file lock poisoned");
-        let has_changed = meta_wlock.managed_paths.insert(filepath.to_owned());
-        if !has_changed {
+        let num_files_before = meta_wlock.managed_paths.len();
+        // Files starting by "." (e.g. lock files) are not managed.
+        meta_wlock
+            .managed_paths
+            .extend(filepaths.iter().filter(|path| is_managed(path)).cloned());
+        if meta_wlock.managed_paths.len() == num_files_before {
             return Ok(());
         }
         save_managed_paths(self.directory.as_ref(), &meta_wlock)?;
-        // This is not the first file we add.
+        // These are not the first files we add.
         // Therefore, we are sure that `.managed.json` has been already
         // properly created and we do not need to sync its parent directory.
         //
         // (It might seem like a nicer solution to create the managed_json on the
         // creation of the ManagedDirectory instance but it would actually
         // prevent the use of read-only directories..)
-        let managed_file_definitely_already_exists = meta_wlock.managed_paths.len() > 1;
+        let managed_file_definitely_already_exists = num_files_before > 0;
         if managed_file_definitely_already_exists {
             return Ok(());
         }

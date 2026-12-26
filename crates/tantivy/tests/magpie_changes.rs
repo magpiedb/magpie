@@ -2,10 +2,17 @@
 //! builds the same documents into one segment and reads each text in full, and the files of our segment must have the
 //! same bytes.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use tantivy::indexer::NoMergePolicy;
+use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
+use tantivy::directory::{
+    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
+};
+use tantivy::indexer::{NoMergePolicy, SingleSegmentIndexWriter};
 use tantivy::postings::{Postings, COUNTS};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocSet, Index, IndexWriter, Term, TERMINATED};
@@ -361,4 +368,307 @@ fn a_sorted_segment_has_no_links() {
     let before = COUNTS.linked_docs.load(Ordering::Relaxed);
     assert_same_files(&ours::build(&[&texts], true), &published::build(&[&texts], true), "sorted");
     assert_eq!(COUNTS.linked_docs.load(Ordering::Relaxed), before);
+}
+
+// ---------------------------------------------------------------- the list of managed files (change 9)
+
+const LIST: &str = ".managed.json";
+/// The files that every segment has.
+const PARTS: [&str; 6] = ["fast", "fieldnorm", "idx", "pos", "store", "term"];
+
+/// What `Watched` saw and does.
+#[derive(Debug, Default)]
+struct Seen {
+    /// Each write of a file by its name, and `sync` for a flush of the folder.
+    ops: Vec<String>,
+    /// Every step (a write of the list or of `meta.json`, a new file) copies the folder as it is after it: what a
+    /// process that is killed there leaves.
+    copies: Option<(PathBuf, Vec<String>)>,
+    /// The write with this name fails, and every later one, or only this one (`once`).
+    fail_from: Option<String>,
+    once: bool,
+    failing: bool,
+}
+
+/// A folder on disk that says what is written in which order.
+#[derive(Clone, Debug)]
+struct Watched {
+    inner: MmapDirectory,
+    root: PathBuf,
+    seen: Arc<Mutex<Seen>>,
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for name in names(from) {
+        std::fs::copy(from.join(&name), to.join(&name)).unwrap();
+    }
+}
+
+/// The files of a folder, without the locks and the temporary files of Tantivy.
+fn names(folder: &Path) -> BTreeSet<String> {
+    let names = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+    names.filter(|n| n == LIST || !n.starts_with('.')).collect()
+}
+
+fn list(folder: &Path) -> BTreeSet<String> {
+    serde_json::from_slice(&std::fs::read(folder.join(LIST)).unwrap()).unwrap()
+}
+
+impl Watched {
+    fn new(root: &Path) -> Watched {
+        let inner = MmapDirectory::open(root).unwrap();
+        Watched { inner, root: root.to_path_buf(), seen: Arc::default() }
+    }
+
+    fn step<T>(&self, name: String, write: impl FnOnce() -> T) -> io::Result<T> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.failing |= seen.fail_from.as_ref().is_some_and(|f| name.ends_with(f.as_str()));
+        if seen.failing {
+            if seen.once {
+                (seen.failing, seen.fail_from) = (false, None);
+            }
+            return Err(io::Error::other("no room (test)"));
+        }
+        let done = write();
+        // A name is on the list, on the disk, before its file is made.
+        if name.split('.').next().unwrap().len() == 32 {
+            assert!(list(&self.root).contains(&name), "{name} is made before it is on the list");
+        }
+        if let Some((to, steps)) = &mut seen.copies {
+            copy_folder(&self.root, &to.join(steps.len().to_string()));
+            steps.push(name.clone());
+        }
+        seen.ops.push(name);
+        Ok(done)
+    }
+
+    fn take_ops(&self) -> Vec<String> {
+        std::mem::take(&mut self.seen.lock().unwrap().ops)
+    }
+}
+
+impl Directory for Watched {
+    fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
+        self.inner.get_file_handle(path)
+    }
+    fn delete(&self, path: &Path) -> Result<(), DeleteError> {
+        self.inner.delete(path)
+    }
+    fn exists(&self, path: &Path) -> Result<bool, OpenReadError> {
+        self.inner.exists(path)
+    }
+    fn open_write(&self, path: &Path) -> Result<WritePtr, OpenWriteError> {
+        self.step(path.display().to_string(), || self.inner.open_write(path))
+            .map_err(|e| OpenWriteError::wrap_io_error(e, path.to_path_buf()))?
+    }
+    fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
+        self.inner.atomic_read(path)
+    }
+    fn atomic_write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        self.step(path.display().to_string(), || self.inner.atomic_write(path, data))?
+    }
+    fn sync_directory(&self) -> io::Result<()> {
+        self.step("sync".into(), || self.inner.sync_directory())?
+    }
+    fn acquire_lock(&self, lock: &Lock) -> Result<DirectoryLock, LockError> {
+        self.inner.acquire_lock(lock)
+    }
+    fn watch(&self, callback: WatchCallback) -> tantivy::Result<WatchHandle> {
+        self.inner.watch(callback)
+    }
+}
+
+/// An index with one text field and one fast field, in a folder that is watched.
+fn watched_index(root: &Path, sorted: bool) -> (Watched, Index) {
+    let mut schema = tantivy::schema::Schema::builder();
+    schema.add_text_field("text", tantivy::schema::TEXT | tantivy::schema::STORED);
+    schema.add_u64_field("order", tantivy::schema::FAST);
+    let folder = Watched::new(root);
+    let settings = tantivy::IndexSettings {
+        sort_by_field: sorted.then(|| tantivy::IndexSortByField { field: "order".into(), order: tantivy::Order::Desc }),
+        docstore_compression: tantivy::store::Compressor::None, // the published crate is built without lz4
+        ..Default::default()
+    };
+    let index = Index::create(folder.clone(), schema.build(), settings).unwrap();
+    (folder, index)
+}
+
+fn numbered(index: &Index, n: u64) -> tantivy::TantivyDocument {
+    let field = |name| index.schema().get_field(name).unwrap();
+    tantivy::doc!(field("text") => format!("all n{n}"), field("order") => n)
+}
+
+fn one_writer(index: &Index) -> IndexWriter {
+    let writer: IndexWriter = index.writer_with_num_threads(1, 15_000_000).unwrap();
+    writer.set_merge_policy(Box::new(NoMergePolicy));
+    writer
+}
+
+fn docs(index: &Index) -> u64 {
+    index.reader().unwrap().searcher().num_docs()
+}
+
+/// The writes of a new segment: the order of the writes of the list and of the new files of each segment.
+fn check_new_segment(ops: &[String], temp: bool, what: &str) {
+    let mut parts = BTreeMap::<&str, usize>::new();
+    let first = ops.iter().position(|o| o.ends_with(".fieldnorm")).unwrap();
+    let segment = &ops[first][..32];
+    assert_eq!(ops[first - 1], LIST, "{what}: {ops:?}");
+    for op in ops.iter().filter(|o| o.starts_with(segment)) {
+        *parts.entry(op[32..].trim_start_matches('.')).or_default() += 1;
+    }
+    let mut want: BTreeMap<&str, usize> = PARTS.iter().map(|p| (*p, 1)).collect();
+    if temp {
+        want.insert("store.temp", 1);
+    }
+    assert_eq!(parts, want, "{what}: {ops:?}");
+    let last = ops.iter().rposition(|o| o.starts_with(segment)).unwrap();
+    let writes = ops[first - 1..last].iter().filter(|o| *o == LIST).count();
+    assert_eq!(writes, 1 + usize::from(temp), "{what}: the writes of the list for one segment: {ops:?}");
+}
+
+/// One write of the list for the six files of a new segment: from the index writer, from a writer of one segment, and
+/// from a merge. The temporary store of a sorted segment and a file of deletes have a write of their own.
+#[test]
+fn a_new_segment_writes_the_list_of_files_once() {
+    for sorted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, index) = watched_index(dir.path(), sorted);
+        // The first list of all: the name of the list itself is flushed.
+        assert_eq!(folder.take_ops()[..3], ["sync", LIST, "sync"]);
+        let mut writer = one_writer(&index);
+        for n in 0..3 {
+            writer.add_document(numbered(&index, n)).unwrap();
+            writer.commit().unwrap();
+            check_new_segment(&folder.take_ops(), sorted, "commit");
+        }
+        assert!(index.validate_checksum().unwrap().is_empty());
+        let ids = index.searchable_segment_ids().unwrap();
+        writer.merge(&ids).wait().unwrap();
+        check_new_segment(&folder.take_ops(), false, "merge");
+        writer.delete_term(Term::from_field_text(index.schema().get_field("text").unwrap(), "n1"));
+        writer.commit().unwrap();
+        let ops = folder.take_ops();
+        let del = ops.iter().position(|o| o.ends_with(".del")).unwrap();
+        assert_eq!(ops[del - 1], LIST, "{ops:?}");
+        writer.garbage_collect_files().wait().unwrap();
+        writer.wait_merging_threads().unwrap();
+        assert_eq!(docs(&index), 2);
+        // Every name on the list is a file of the one segment that is left.
+        let mut on_disk = names(dir.path());
+        on_disk.remove(LIST);
+        assert_eq!(list(dir.path()), on_disk);
+        assert_eq!(on_disk.len(), PARTS.len() + 2, "{on_disk:?}"); // and the deletes, and meta.json
+        assert!(index.validate_checksum().unwrap().is_empty());
+    }
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_, index) = watched_index(other.path(), false);
+    let folder = Watched::new(dir.path());
+    let builder = Index::builder().schema(index.schema());
+    let mut writer: SingleSegmentIndexWriter = builder.single_segment_index_writer(folder.clone(), 15_000_000).unwrap();
+    writer.add_document(numbered(&index, 0)).unwrap();
+    writer.finalize().unwrap();
+    check_new_segment(&folder.take_ops(), false, "one segment");
+}
+
+/// Opens an index that a stop left, writes to it, and checks that nothing of the unfinished segment stays: no file,
+/// no name on the list.
+fn goes_on(root: &Path, want: std::ops::RangeInclusive<u64>, what: &str) {
+    let index = Index::open_in_dir(root).unwrap();
+    let before = docs(&index);
+    assert!(want.contains(&before), "{what}: {before} documents");
+    assert!(index.validate_checksum().unwrap().is_empty(), "{what}");
+    let mut writer = one_writer(&index);
+    writer.add_document(numbered(&index, 100)).unwrap();
+    writer.commit().unwrap();
+    writer.garbage_collect_files().wait().unwrap();
+    writer.wait_merging_threads().unwrap();
+    assert_eq!(docs(&index), before + 1, "{what}");
+    let ids = index.searchable_segment_ids().unwrap();
+    let files = |id: &tantivy::index::SegmentId| PARTS.map(|p| format!("{}.{p}", id.uuid_string()));
+    let mut living: BTreeSet<String> = ids.iter().flat_map(files).collect();
+    living.insert("meta.json".into());
+    assert_eq!(list(root), living, "{what}: the list");
+    living.insert(LIST.into());
+    assert_eq!(names(root), living, "{what}: the files");
+    assert!(index.validate_checksum().unwrap().is_empty(), "{what}");
+}
+
+/// The published Tantivy opens a copy of such an index too, and its next commit takes the rest away.
+fn published_goes_on(root: &Path, what: &str) {
+    use tantivy_published::directory::{Directory, RamDirectory};
+    let folder = RamDirectory::create();
+    let files = names(root);
+    for name in &files {
+        folder.atomic_write(Path::new(name), &std::fs::read(root.join(name)).unwrap()).unwrap();
+    }
+    let index = tantivy_published::Index::open(folder.clone()).unwrap();
+    assert!((1..=2).contains(&index.reader().unwrap().searcher().num_docs()), "{what}");
+    let mut writer: tantivy_published::IndexWriter = index.writer_with_num_threads(1, 15_000_000).unwrap();
+    writer.commit().unwrap();
+    writer.wait_merging_threads().unwrap();
+    let living: Vec<String> = index.searchable_segment_ids().unwrap().iter().map(|id| id.uuid_string()).collect();
+    for name in files.iter().filter(|n| n.len() > 32 && !living.iter().any(|id| n.starts_with(id))) {
+        assert!(!folder.exists(Path::new(name)).unwrap(), "{what}: {name}");
+    }
+}
+
+/// A process that stops at any step of a commit and of a merge: with the names of a segment on the list and none, some
+/// or all of its files made. The index opens at one of its commits, and the next commit takes the rest away. The
+/// published Tantivy opens it too.
+#[test]
+fn an_index_opens_after_a_stop_at_each_step_of_a_new_segment() {
+    let (dir, copies) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (folder, index) = watched_index(dir.path(), false);
+    let mut writer = one_writer(&index);
+    writer.add_document(numbered(&index, 0)).unwrap();
+    writer.commit().unwrap();
+    folder.seen.lock().unwrap().copies = Some((copies.path().to_path_buf(), Vec::new()));
+    writer.add_document(numbered(&index, 1)).unwrap();
+    writer.commit().unwrap();
+    writer.merge(&index.searchable_segment_ids().unwrap()).wait().unwrap();
+    writer.wait_merging_threads().unwrap();
+    let (_, steps) = folder.seen.lock().unwrap().copies.take().unwrap();
+    // Copies with 0 to 6 files of a segment that `meta.json` does not name, and all six names on the list.
+    let mut unfinished = BTreeMap::<usize, usize>::new();
+    for (at, step) in steps.iter().enumerate() {
+        let root = copies.path().join(at.to_string());
+        let meta = std::fs::read_to_string(root.join("meta.json")).unwrap().replace('-', "");
+        let mut open = BTreeMap::<String, usize>::new();
+        for name in list(&root).into_iter().filter(|n| n != "meta.json" && !meta.contains(&n[..32])) {
+            *open.entry(name[..32].to_string()).or_default() += usize::from(root.join(&name).exists());
+        }
+        // The segments that a merge replaced are not new ones: they are whole.
+        for files in open.into_values() {
+            *unfinished.entry(files).or_default() += 1;
+        }
+        let what = format!("a stop after step {at}, {step}");
+        published_goes_on(&root, &what);
+        goes_on(&root, 1..=2, &what);
+    }
+    assert_eq!(unfinished.keys().copied().collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6], "{steps:?}");
+}
+
+/// A disk that refuses a write, the list or a file of a new segment, once or from there on: the commit fails, no file
+/// is made whose name is not on the list on the disk, and the next open goes on from the commit before.
+#[test]
+fn a_new_segment_that_cannot_be_written_leaves_nothing() {
+    for (part, once) in [LIST].into_iter().chain(PARTS).flat_map(|p| [(p, false), (p, true)]) {
+        let what = format!("{part}, once: {once}");
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, index) = watched_index(dir.path(), false);
+        let mut writer = one_writer(&index);
+        writer.add_document(numbered(&index, 0)).unwrap();
+        writer.commit().unwrap();
+        {
+            let mut seen = folder.seen.lock().unwrap();
+            (seen.fail_from, seen.once) = (Some(part.to_string()), once);
+        }
+        let failed = writer.add_document(numbered(&index, 1)).is_err() | writer.commit().is_err();
+        assert!(failed, "{what}");
+        assert!(folder.seen.lock().unwrap().failing != once, "{what}");
+        drop(writer);
+        goes_on(dir.path(), 1..=1, &what);
+    }
 }
