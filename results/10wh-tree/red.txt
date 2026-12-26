@@ -1,0 +1,55 @@
+=== RED: SpanTree.tsx of d8d33ff
+     × a new selection renders the two rows that change 714ms
+     × a tree of up to DRAW_ALL spans has every row in the page, one more span has a few 394ms
+     × shows the same rows at the same places as the whole list, at any scroll position and selection 5137ms
+     × an arrow key scrolls to the next row, also when the selected row is far from the visible part 5394ms
+     × keeps the visible rows where they are when spans come in above them 410ms
+     × draws enough rows for a printed page 2049ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected 500 to be 2 // Object.is equality
+AssertionError: expected 501 to be less than 80
+AssertionError: expected 10000 to be less than 80
+TestTimeoutError: Test timed out in 5000ms.
+AssertionError: expected [ …(21) ] to deeply equal [ Array(21) ]
+AssertionError: expected 5000 to be less than 80
+      Tests  6 failed | 7 passed (13)
+=== planted: rows get the caller's new function
+     × a new selection renders the two rows that change 708ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected 500 to be 2 // Object.is equality
+      Tests  1 failed | 12 passed (13)
+=== planted: no correction of the scroll position
+     × keeps the visible rows where they are when spans come in above them 208ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected [ …(21) ] to deeply equal [ Array(21) ]
+      Tests  1 failed | 12 passed (13)
+=== planted: the selected row is not held
+     × hold the selected row and the ones next to it, wherever they are 8ms
+     × hold the first row when the selected one is not in the list: an arrow key goes there 2ms
+     × are parts of the list, in order, apart, with every visible row (5,000 random cases) 2ms
+     × shrink with the list: a view of a longer list never points past the end 1ms
+     × an arrow key scrolls to the next row, also when the selected row is far from the visible part 66ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected [ [ 100, 160 ] ] to deeply equal [ [ 100, 160 ], [ 499, 502 ] ]
+AssertionError: expected [ [ 100, 160 ] ] to deeply equal [ [ +0, 1 ], [ 100, 160 ] ]
+AssertionError: expected [ 12, 13, 14 ] to deeply equal []
+AssertionError: expected [] to deeply equal [ [ 9, 12 ] ]
+AssertionError: expected [] to deeply equal [ 's9001', 's8999', 's0' ]
+      Tests  5 failed | 8 passed (13)
+=== planted: the view starts too low
+     × are the visible ones and as many again above and below 7ms
+     × stay the same for a small scroll 1ms
+     × are parts of the list, in order, apart, with every visible row (5,000 random cases) 2ms
+     × a tree of up to DRAW_ALL spans has every row in the page, one more span has a few 227ms
+     × shows the same rows at the same places as the whole list, at any scroll position and selection 82ms
+     × keeps the visible rows where they are when spans come in above them 153ms
+     × at the top the view stays at the top when spans come in 29ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected [ 1020, 1040 ] to deeply equal [ 980, 1040 ]
+AssertionError: expected [ 1010, 1040 ] to deeply equal [ 1020, 1040 ]
+AssertionError: expected [ 12, 13, 14, 15, 16, 17, 18, 19 ] to deeply equal []
+AssertionError: expected '13' to be '5' // Object.is equality
+AssertionError: expected [ '-70837 null null ', …(6) ] to deeply equal [ …(21) ]
+AssertionError: expected [ '-6767 null null ', …(9) ] to deeply equal [ Array(21) ]
+AssertionError: expected '44 null null ' to contain 's-1 '
+      Tests  7 failed | 6 passed (13)

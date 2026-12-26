@@ -11756,3 +11756,52 @@ cargo test --release -p magpiedb --test diff_work -- --nocapture --test-threads=
 python3 results/10wh-diff/gen.py long > long.jsonl && magpie-server import --dir st-long --format magpie long.jsonl
 python3 results/10wh-diff/count.py <magpie-server> "$PWD/st-long" a b 500
 ```
+
+## F191. The span tree of the viewer drew every row again for each arrow key; now two rows, and a long tree has few rows in the page
+
+**Status: DONE. Counts are proof; the times are hints of a busy machine.** Date: 2026-12-25. Machine: Linux x64, 4 CPUs, other builds running, headless Chromium. Files: `results/10wh-tree/`. All data is made up.
+
+**In plain words.** A trace of 2,000 spans put 2,000 rows in the page, and each arrow key made all of them again. Now a new selection makes two rows. Over 500 loaded spans, the page has only the rows near the visible part.
+
+**Cause.** `SpanTree.tsx` made each row inside its own render, with a new click function each time, so React could skip none.
+
+**What changed.**
+
+- A row is a memoized component.
+- Over `DRAW_ALL` (500) spans, `lib/window.ts` picks the visible rows, as many again above and below, and the selected row with its two neighbours. Empty blocks hold the place of the others.
+- The row height is measured, so another font size works.
+- When spans come in above, the code keeps the first visible row in place. Before, the browser did that.
+- Up to 500 spans every row stays in the page: Ctrl+F works there.
+
+**Counts** (`counts.txt`; the old viewer is the one of `d8d33ff`):
+
+| Spans | Rows in the page | DOM nodes | Rows rendered for 10 arrow keys |
+|---|---|---|---|
+| 100 | 100 → 100 | 1,750 → 1,884 | 1,000 → 20 |
+| 500 | 500 → 500 | 6,045 → 5,987 | 5,000 → 20 |
+| 2,000 | 2,000 → 40 | 22,495 → 1,091 | 24,000 → 20 |
+| 10,000 | 10,000 → 40 | 110,611 → 1,240 | 110,000 → 20 |
+| 50,000 | 50,000 → 40 | 551,615 → 1,232 | 500,000 → 20 |
+
+DOM nodes include nodes that wait for the garbage collector, so they move by some hundreds between runs.
+
+**Times** (quiet machine, timed by the lead):
+
+| What | Before | After |
+|---|---|---|
+| 2,000 spans, 10 arrow keys, script | 306 ms | 35 ms |
+| the same, CPU slowed 6 times | 2,025 ms | 459 ms |
+| 2,000 spans, open, CPU slowed 6 times | 3,586 ms | 1,295 ms |
+
+**Same view.** `cmp.mjs` does 97 steps on the old and the new viewer: keys, scroll, links, search, font size, resize, Back, "Show more", a trace that grows. The scroll position, visible rows, selection, focus and pixels (2x) were the same in all 97. With the CPU slowed 6 times: 17 of 17.
+
+**An older fault, not changed.** Hold the down arrow, and the selection leaves the view, in both viewers. The router puts the scroll position from before the key back (`scrollRestoration`). Calling `scrollIntoView` before `onSelect` in `move` fixed it in a trial. It is a change of behaviour, so it is not in here.
+
+**Limits.**
+
+- Chromium 1243 only. Firefox, WebKit and a real screen reader: not tested here.
+- A trace page does not poll. The growth test makes the page read the trace again (offline, then online).
+- Over 500 spans, Ctrl+F, "select all" and a mouse selection reach only the rows in the page.
+- A scroll by touch or wheel can run ahead of a busy page and show empty space for a moment. Jumps set by script showed none in 180 checks.
+
+**Run it.** `bash results/10wh-tree/tree.sh <old tree> <new tree>` (`BIG=1`: up to 50,000 spans). It needs a release server and Playwright; `h.mjs` has the path of Playwright on this machine. The tests: `pnpm --dir web/viewer test`, `crates/server/e2e/viewer.mjs`.
