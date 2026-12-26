@@ -1,0 +1,3 @@
+{"first_round_median_ms":0.20599499999999998,"mean_ms":0.20165183999999997,"median_ms":0.193606,"medians_of_20":{"least":0.18534399999999998,"most":0.20643899999999998,"n":50},"segments":1,"traces":1000}
+{"first_round_median_ms":0.2039,"mean_ms":0.201769808,"median_ms":0.193048,"medians_of_20":{"least":0.186701,"most":0.203458,"n":50},"segments":1,"traces":1000}
+{"first_round_median_ms":0.20735,"mean_ms":0.20099717299999997,"median_ms":0.191557,"medians_of_20":{"least":0.18202100000000002,"most":0.203343,"n":50},"segments":1,"traces":1000}

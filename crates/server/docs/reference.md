@@ -69,6 +69,7 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--no-builtin-prices` | (off) |  No price table in the box: only `--prices`, or no cost is computed. |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
+| `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. Measured: `docs/FINDINGS.md` F189. |
 | `--max-body-bytes` | `67108864` | The largest request body, before and after gzip decoding: 64 MiB, the default that the OTLP spec recommends. An SDK's full batch (512 spans) of model calls of 50 KB each is about 26 MB. Larger: `413` (gRPC: `RESOURCE_EXHAUSTED`, also for a message on the wire; OTLP clients do not send it again). See "Limits". |
 | `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and IP addresses; with no keys this flag turns that check on for any address. With keys there is no check. See "Host names". |
 | `--cors-origin` | (none: no CORS header at all) | A web app on this origin (exact: scheme, host and port, such as `https://dashboard.example.com`) may call the HTTP API from the browser; give it again for more. Not `*`. Needs `--auth keys`. See "CORS". |
@@ -471,6 +472,7 @@ Into the store of one tenant: `--tenants-dir tenants --tenant acme` in the place
 | `--no-builtin-prices` | (off) |  As the server's flag: only the `--prices` file. |
 | `--mask` | (none) | The mask policy of the server (`--mask` there). Old traces are then masked as live ingest masks them, before they are stored. See "Masking". |
 | `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
+| `--store-block-kb` | `1024` | As the server's flag: the size of the blocks of the stored spans. |
 
 **The server must not run on the same store.** A store has one writer, and the import is a writer: with a server on the store, the import ends with an error and writes nothing. Stop the server, import, start it again. Or import into a new store, and point the server at it after.
 

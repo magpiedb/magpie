@@ -51,6 +51,10 @@ fn a_wrong_flag_gives_the_reason_and_a_hint() {
         (&["keygen", "--rights", "read", "--expires", "tomorrow"], "give a date (2027-01-31)"),
         (&["import", "--dir", d, "--format", "csv", "file"], "--format \"csv\""),
         (&["import", "--dir", d, "file"], "--format is required"),
+        (&["--dir", d, "--store-block-kb", "3"], "from 4 to 16384"),
+        (&["--dir", d, "--store-block-kb", "262144"], "from 4 to 16384"),
+        (&["--s3", "s3://b/p", "--read-only", "--cache-dir", d, "--store-block-kb", "256"], "--store-block-kb is for the writer"),
+        (&["import", "--dir", d, "--format", "magpie", "--store-block-kb", "256KB", "file"], "from 4 to 16384"),
     ] {
         let (code, out, err) = run(args);
         assert_eq!(code, Some(2), "{args:?}: {err}");
