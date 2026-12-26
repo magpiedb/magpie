@@ -11805,3 +11805,44 @@ DOM nodes include nodes that wait for the garbage collector, so they move by som
 - A scroll by touch or wheel can run ahead of a busy page and show empty space for a moment. Jumps set by script showed none in 180 checks.
 
 **Run it.** `bash results/10wh-tree/tree.sh <old tree> <new tree>` (`BIG=1`: up to 50,000 spans). It needs a release server and Playwright; `h.mjs` has the path of Playwright on this machine. The tests: `pnpm --dir web/viewer test`, `crates/server/e2e/viewer.mjs`.
+
+## F192. An upload to S3 that fails goes on where it was: 412 MB sent, not 2,514 MB
+
+**Status: TESTED, bytes and requests counted, no time.** Date: 2026-12-25. Machine: a shared Linux VM with 4 CPUs, other work running. Files: `results/10wh-s3resume/`. All data is made up.
+
+**In plain words.** A commit has several files. When one of them could not go up, the server sent all the others again at each try. Now it sends only what the bucket does not have.
+
+**The cause.** The uploader knew only the files that a manifest names. A file that went up in a try that failed later was forgotten. And the first error gave up the large files that were still on their way.
+
+**Bytes that the service took** (a stub of S3 on the same machine; 6 new files of 412 MB in all; one run of each):
+
+| Case | Before | After |
+|---|---|---|
+| No failure | 411.8 MB, 43 PUTs | 411.8 MB, 43 PUTs |
+| The `.pos` file is refused for 20 s | 2,513.6 MB | 411.8 MB |
+| The same for 60 s, on a slow line (5 MB/s for each connection) | 4,843.5 MB | 411.8 MB |
+| Every request breaks for 20 s, after 150 MB | 676.2 MB | 699.2 MB |
+| The same, after 350 MB | 810.0 MB | 582.5 MB |
+| Three connections cut in the middle of a part | 411.8 MB | 411.8 MB |
+
+"No failure" sends the same number of PUTs, bytes and lists as before. In the case with an outage after 150 MB no large file was whole yet, so there was nothing to keep: the difference is the moment of the cut.
+
+**What changed** (`crates/s3/src/writer.rs`):
+
+- The writer remembers each file that the service clearly took (F88), by its object key and by which local file it was (size, time, file number).
+- After an error no new file begins, and the ones on their way go to their end. The status shows the error at once.
+- Before the manifest, one list of `seg/` shows that each skipped file is still in the bucket. One that is gone goes up again. There is no such list when nothing failed.
+
+**When a file goes up again all the same.** After half of the grace time; when it is a delete file (its name can come again, D62); when the service refuses the list; after a restart.
+
+**The tests.** Ten new unit tests with a bucket in memory, and one test with MinIO. The whole S3 list passed against MinIO: 75 passed, 8 upgrade tests NOT RUN (`minio-suite.txt`). Each rule was taken out once, and a test failed each time (`plants.txt`). The MinIO test fails on the old behaviour.
+
+**Limits.**
+
+- The memory ends with the process. To go on after a restart, the folder or the bucket would have to hold it: a change of the format, not done.
+- A large file that breaks in the middle begins again from its first byte. So does each file on its way when the renewal of the lease fails.
+- A stop of the server now waits for the files on their way after an error, not only for the one that failed.
+- `uploadedBytes` still counts each file once, however often it was sent.
+- MinIO was built from its Go module (no release binary). Not run on Amazon S3.
+
+**How to run it.** `python3 results/10wh-s3resume/bytes.py <old magpie-server> <new magpie-server>` (see the README there), and `cargo test --release -p magpie-s3`.
