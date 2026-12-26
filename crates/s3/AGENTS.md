@@ -14,6 +14,7 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 - A file name in a manifest becomes a path on this machine: `Bucket::manifest` refuses a name that no store has (D671). Read a manifest only through it.
 - A store folder filled from outside needs Tantivy's `.managed.json`, or files of merged-away segments stay until the next open.
 - A `meta.json` holds the schema (about 24 KB), so each manifest is large for what it does.
+- A loop that tries again for ever prints through `trouble::Trouble`, never one line per try. A fence and the last tries of a stop are always printed. A new number in an error that moves on while the trouble stays: `kind` in `trouble.rs`.
 - A status route must report what the store has loaded, not what was just read from the bucket (the reader said "manifest N" a few ms before its store showed it).
 
 ## The door (gate D, D251, D254, F76)

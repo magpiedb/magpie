@@ -1820,11 +1820,19 @@ async fn main() -> ExitCode {
     let refresher = reader.take().map(|(r, store)| {
         let every = a.refresh;
         tokio::spawn(async move {
+            let mut trouble = magpie_s3::trouble::Trouble::default();
             loop {
                 tokio::time::sleep(every).await;
                 let (r, store) = (r.clone(), store.clone());
-                if let Ok(Err(e)) = tokio::task::spawn_blocking(move || r.refresh(&store).map_err(|e| e.to_string())).await {
-                    eprintln!("magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in {every:?}): {e}");
+                let res = tokio::task::spawn_blocking(move || r.refresh(&store).map_err(|e| e.to_string())).await;
+                let now = std::time::Instant::now();
+                let say = match res {
+                    Ok(Ok(_)) => trouble.worked(now).map(|how_long| format!("magpie-server: the newest manifest is loaded again (it failed {how_long})")),
+                    Ok(Err(e)) => trouble.failed(now, false, format!("magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in {every:?}): {e}")),
+                    Err(_) => None, // a panic: it has said so itself
+                };
+                if let Some(line) = say {
+                    eprintln!("{line}");
                 }
             }
         })
