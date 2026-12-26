@@ -835,6 +835,21 @@ Use `words` in place of `word`. Since 0.2.0, this error includes a sample query.
 
 <!-- check: stop -->
 
+## Trace contracts
+
+`POST /v1/contracts/check` checks a JSON rule on the traces as they are now. The answer is `PASS`, `FAIL` or `UNKNOWN`. Scope picks the traces. A missing value is `UNKNOWN`, not a pass.
+
+```sh
+curl localhost:4318/v1/contracts/check -d '{
+  "version": 1,
+  "scope": {},
+  "mode": "forbid",
+  "predicate": {"steps": [{"span": {"kind": "tool_call", "hasError": true}}]}
+}'
+```
+
+On the sample data the verdict is `FAIL`: `t1` has the failed tool span `tl1`. `POST /v1/contracts/verify` checks the same rule against traces whose verdict is already known. The command line is `magpie-server contract check` and `magpie-server contract verify`. The full rules are on the docs page of contracts.
+
 ## The same queries in the library
 
 The Node and Python packages take the same JSON as the server.
@@ -850,6 +865,8 @@ The Node and Python packages take the same JSON as the server.
 | `GET /v1/traces/:id/spans/:spanId` | `store.getSpan({traceId, spanId})` | `store.get_span({...})` |
 | `POST /v1/traces/diff` | `store.diffTraces(q)` | `store.diff_traces(q)` |
 | `POST /v1/traces/why` | `store.whyTraces(q)` | `store.why_traces(q)` |
+| `POST /v1/contracts/check` | `store.checkContract(c)` | `store.check_contract(c)` |
+| `POST /v1/contracts/verify` | `store.verifyContract(q)` | `store.verify_contract(q)` |
 | `POST /v1/sessions/find`, `GET /v1/sessions/:id` | `store.findSessions(q)`, `store.getSession(id)` | `store.find_sessions(q)`, `store.get_session(id)` |
 | `POST /v1/scores` | `store.writeScores(scores)` | `store.write_scores(scores)` |
 | `GET /v1/traces/:id/scores` | `store.getScores(id)` | `store.get_scores(id)` |

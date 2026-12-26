@@ -200,6 +200,23 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             out(d)
         }
         "whyTraces" => out(s.why_traces(&parse(arg)?).map_err(e)?),
+        "checkContract" => {
+            let c = mc::read_contract(arg.as_bytes()).map_err(|e| e.to_string())?;
+            let r = s.check_contract(&c).map_err(e)?;
+            [r.scoped_traces, r.checked_traces, r.passed_traces, r.failed_traces, r.unknown_traces].into_iter().try_for_each(exact)?;
+            out(r)
+        }
+        "verifyContract" => {
+            let q = mc::read_verify(arg.as_bytes()).map_err(|e| e.to_string())?;
+            let r = s.verify_contract(&q).map_err(e)?;
+            [r.check.scoped_traces, r.check.checked_traces, r.check.passed_traces, r.check.failed_traces, r.check.unknown_traces].into_iter().try_for_each(exact)?;
+            exact(u64::from(r.false_positive_count))?;
+            if let Some(recall) = r.recall {
+                exact(u64::from(recall.numerator))?;
+                exact(u64::from(recall.denominator))?;
+            }
+            out(r)
+        }
         "getSpan" => {
             let k: mc::SpanKey = parse(arg)?;
             out(s.get_span(&k.trace_id, &k.span_id).map_err(e)?)

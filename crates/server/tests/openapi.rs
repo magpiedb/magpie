@@ -236,6 +236,8 @@ async fn every_shared_example_fits_the_document_both_ways() {
             "findSessions" => ("POST", "/v1/sessions/find".into(), Some(arg.clone())),
             "diffTraces" => ("POST", "/v1/traces/diff".into(), Some(arg.clone())),
             "whyTraces" => ("POST", "/v1/traces/why".into(), Some(arg.clone())),
+            "checkContract" => ("POST", "/v1/contracts/check".into(), Some(arg.clone())),
+            "verifyContract" => ("POST", "/v1/contracts/verify".into(), Some(arg.clone())),
             "getTrace" => ("GET", format!("/v1/traces/{}", id()), None),
             "getScores" => ("GET", format!("/v1/traces/{}/scores", id()), None),
             "getSessionScores" => ("GET", format!("/v1/sessions/{}/scores", id()), None),

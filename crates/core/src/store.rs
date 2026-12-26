@@ -937,6 +937,26 @@ const SCORE_DELETE_IDS: usize = 50_000;
 /// For tests only.
 #[doc(hidden)]
 pub mod testing {
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// A test stops a contract check right after it takes its snapshot (`Store::both`).
+        static CONTRACT_SNAPSHOT: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `f` after the next contract check of this thread takes its snapshot. The check waits until `f` returns.
+    pub fn on_contract_snapshot(f: impl FnMut() + 'static) {
+        CONTRACT_SNAPSHOT.with(|c| *c.borrow_mut() = Some(Box::new(f)));
+    }
+
+    pub(crate) fn after_contract_snapshot() {
+        CONTRACT_SNAPSHOT.with(|c| {
+            if let Some(mut f) = c.borrow_mut().take() {
+                f();
+            }
+        });
+    }
+
     /// How `aggregate_query` grouped in this process (group.rs, ANU-53): segments that grouped by a table of term
     /// ordinals, and merges of all groups cut into parts on the search threads.
     pub use crate::group::{ORDS_TABLES, PARALLEL_MERGES};

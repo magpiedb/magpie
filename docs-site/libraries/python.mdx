@@ -69,6 +69,8 @@ Keys: [span fields](/libraries/write-spans#span-fields), [score fields](/librari
 | `find_traces(query)` | `{"filter", "root", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"}` | `{count, traces, nextCursor}` | Matching traces, with their summaries. |
 | `diff_traces(query)` | `{"a", "b", "maxSteps", "previewChars", "thresholds"}` | `{firstDifference, counts, a, b, alignment, thresholds}` | Two runs lined up step by step, with the first difference. See [compare two runs](/queries/diff). |
 | `why_traces(query)` | `{"a", "b", "compare", "limit", "maxRuns", "timeLimitMs"}` | `{summary, errors, facts, notes, compared, ...}` | What the failed runs have in common and the good runs do not. See [why runs fail](/queries/why). |
+| `check_contract(contract)` | a [contract](/queries/contracts) | `{verdict, failures, unknowns, ...}` | `PASS`, `FAIL` or `UNKNOWN` for a JSON rule. |
+| `verify_contract(query)` | `{"contract", "knownFailures", "knownSuccesses"}` | `{verdict, check, caught, missed, ...}` | Whether the contract catches the known failures. |
 | `aggregate(query)` | `{"filter", "groupBy", "thenBy", "metrics", "percentiles", "sort", "limit"}` | `[{key, key2, count, sums, percentiles}]` | Count, exact integer sums and percentiles per group. |
 | `find_sessions(query)` | `{"filter", "sort", "limit", "cursor"}` | `{count, sessions, nextCursor}` | One page of sessions, newest first by default. |
 | `get_session(session_id)` | `str` | `{session, traces}` or `None` | One session and its traces, oldest first. |

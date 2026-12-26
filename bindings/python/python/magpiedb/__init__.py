@@ -115,6 +115,12 @@ class Store:
     def why_traces(self, query):
         return self._call("why_traces", query)
 
+    def check_contract(self, contract):
+        return self._call("check_contract", contract)
+
+    def verify_contract(self, query):
+        return self._call("verify_contract", query)
+
     def export(self, query=None):
         return _chunks(self._native.export("spans", _dumps(query)))
 

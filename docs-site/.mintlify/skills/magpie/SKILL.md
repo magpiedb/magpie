@@ -34,6 +34,7 @@ Two more questions, since 0.2.0:
 
 - **Compare the failed run with a run of the same agent that worked.** Call the tool `diff_traces` (or `POST /v1/traces/diff`) with `{"a": "<traceId that worked>", "b": "<traceId that failed>"}`. `firstDifference.summary` names the first step where they differ.
 - **See what MANY failed runs have in common.** Call the tool `why_traces` (or `POST /v1/traces/why`) with `{"a": {"filter": {"hasError": true}}}`. `facts` lists what they had before the failure and the other runs did not, each with two example runs. `errors` says how they fail. It shows what goes together: read the example runs before you say why.
+- **Check a rule on the traces.** Call `check_contract` (or `POST /v1/contracts/check`) with a JSON contract. The answer is `PASS`, `FAIL` or `UNKNOWN`. `UNKNOWN` is not a pass. See https://docs.magpiedb.com/queries/contracts.md.
 
 All queries are `POST` with a JSON body, except the `GET` routes to read a trace. A new span can be found after the next commit (about 1 s).
 

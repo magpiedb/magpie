@@ -191,6 +191,14 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "trace_spans" => out(s.trace_spans(&parse(arg)?).map_err(e)?),
         "diff_traces" => out(s.diff_traces(&parse(arg)?).map_err(e)?),
         "why_traces" => out(s.why_traces(&parse(arg)?).map_err(e)?),
+        "check_contract" => {
+            let c = mc::read_contract(arg.as_bytes()).map_err(|e| e.to_string())?;
+            out(s.check_contract(&c).map_err(e)?)
+        }
+        "verify_contract" => {
+            let q = mc::read_verify(arg.as_bytes()).map_err(|e| e.to_string())?;
+            out(s.verify_contract(&q).map_err(e)?)
+        }
         "get_span" => {
             let k: mc::SpanKey = parse(arg)?;
             out(s.get_span(&k.trace_id, &k.span_id).map_err(e)?)

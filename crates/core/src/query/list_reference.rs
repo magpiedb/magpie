@@ -75,6 +75,7 @@ impl TraceColumns {
             input_preview: None,
             output_preview: None,
             step_spans: None,
+            step_branch: None,
         })
     }
 }
@@ -113,9 +114,14 @@ impl Store {
 
     pub(crate) fn old_find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
-        let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps));
+        let branch_steps = tq.any_of.iter().flatten().flatten();
+        let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps)).chain(branch_steps.map(|s| &s.span));
         check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
+        if tq.any_of.is_some() && !tq.steps.is_empty() {
+            return Err(crate::Error::InvalidQuery("steps: give `steps` or `anyOf`, not both".into()));
+        }
         let steps = (!tq.steps.is_empty()).then(|| crate::steps::Pattern::new(&tq.steps)).transpose()?;
+        let branches = tq.any_of.as_deref().map(crate::steps::branches).transpose()?;
         // One call: every span join it builds shares one search budget, direct budget and fuel (gate 4b, D191).
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
@@ -133,19 +139,22 @@ impl Store {
         if let Some(p) = &steps {
             self.plan_steps(p, &mut all)?;
         }
+        if let Some(ps) = &branches {
+            self.plan_branches(ps, &mut all)?;
+        }
         let Some(mut q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(none()) };
         // Steps: the traces that are left are checked one by one (steps.rs).
-        let found = match &steps {
-            Some(p) => {
-                let found = self.check_steps(&spans, &s, &*q, p)?;
-                if found.is_empty() {
-                    return Ok(none());
-                }
-                q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
-                Some(found)
-            }
-            None => None,
+        let found = match (&steps, &branches) {
+            (Some(p), _) => Some(self.check_steps(&spans, &s, &*q, p)?),
+            (None, Some(ps)) => Some(self.check_branches(&spans, &s, &*q, ps)?),
+            (None, None) => None,
         };
+        if let Some(found) = &found {
+            if found.is_empty() {
+                return Ok(none());
+            }
+            q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
+        }
         let (count, top, next_cursor) = self.old_count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
         let addrs: Vec<DocAddress> = top.iter().map(|h| h.addr).collect();

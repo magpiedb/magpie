@@ -863,6 +863,7 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
         input_preview: None,
         output_preview: None,
         step_spans: None,
+        step_branch: None,
     }
 }
 /// The first `n` characters of the input and of the output of a trace (the rule of magpiedb trace.rs `Running`): the

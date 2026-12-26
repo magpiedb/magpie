@@ -83,7 +83,7 @@ All set conditions must hold.
       The name of a step above, whose span is the parent. Also `parentOf`, `descendantOf` (a child, a child of a child, and so on) and `ancestorOf`.
     </ParamField>
     <ParamField body="same" type="string[]">
-      `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`: a value, the same as in each named step's span.
+      `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`, or `attributes.<path>`: a value, the same as in each named step's span. Also `completedBefore` and `completedAfter`.
     </ParamField>
     <ParamField body="count" type="object">
       `{"min": a, "max": b}`: how many different spans meet the step.
@@ -94,6 +94,10 @@ All set conditions must hold.
   </Expandable>
 
   A step with no relation comes after the last step above it that has no `count` and no `none`. A query over a bound of the [limits](/queries/steps#limits) is a `400` that says how to narrow it.
+</ParamField>
+
+<ParamField body="anyOf" type="object[][]">
+  Branches of steps. The trace matches when one branch matches. Not with `steps`. At most 8 branches.
 </ParamField>
 
 <ParamField body="sort" type="string" default="newest">
@@ -168,7 +172,7 @@ All set conditions must hold.
       Only with `previewChars`. So is `outputPreview`.
     </ResponseField>
     <ResponseField name="stepSpans" type="string[][]">
-       Only with `steps`: for each step, the span ids of the earliest match. A `count` step gives the spans it counted, by start, and a `none` step gives none.
+       Only with `steps` or `anyOf`: for each step, the span ids of the earliest match. With `anyOf`, `stepBranch` is the branch that matched, from 0.
     </ResponseField>
   </Expandable>
 </ResponseField>

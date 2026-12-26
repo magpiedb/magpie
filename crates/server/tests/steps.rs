@@ -94,6 +94,15 @@ async fn a_wrong_step_query_gets_its_reason_and_no_value_of_the_request() {
     }
     let e = tool(&app, "find_traces", json!({"steps": [{"after": "secret-name-1"}]})).await.unwrap_err();
     assert!(e.contains("steps: a relation names no step above it") && !e.contains("secret"), "{e}");
+    for (q, want) in [
+        (json!({"steps": [{"span": {}}], "anyOf": [[{"span": {}}]]}), "invalid query: steps: give `steps` or `anyOf`, not both"),
+        (json!({"anyOf": []}), "invalid query: steps: anyOf needs 1 to 8 branches"),
+        (json!({"anyOf": [[]]}), "invalid query: steps: a branch of anyOf needs at least one step"),
+        (json!({"steps": [{"as": "a", "span": {}}, {"same": ["attributes.secret..path"], "after": "a"}]}), "bad request body: a same field `attributes.<path>` needs a path"),
+    ] {
+        let e = refused(&app, q).await;
+        assert!(e.starts_with(want) && !e.contains("refused") && !e.contains("secret"), "{want}: {e}");
+    }
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
