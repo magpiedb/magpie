@@ -1,0 +1,13 @@
+cores of the server, binary, peak RSS in MB after: 60 reads by one client, then 12 reads by each of 8 clients, then the same again
+0 old [159, 608, 611]
+0 new [156, 595, 653]
+0 old [159, 608, 616]
+0 new [153, 557, 600]
+0 old [158, 610, 618]
+0 new [153, 609, 646]
+0-3 old [191, 648, 692]
+0-3 new [158, 566, 607]
+0-3 old [183, 712, 721]
+0-3 new [198, 577, 602]
+0-3 old [190, 640, 663]
+0-3 new [155, 544, 608]

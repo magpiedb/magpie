@@ -2,6 +2,7 @@
 //! `Filter::user_id` -> `userId`; `null` = not set), the same as in the Node package. Unknown fields are refused,
 //! so a typo is a 400, not a filter that silently matches everything. Examples: testdata/query-examples.json.
 
+use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes};
@@ -11,12 +12,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use magpiedb::{
-    AggregateQuery, DeleteReport, DiffQuery, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
-    SessionTraces,
-    SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, WhyQuery, DEFAULT_LIMIT,
+    AggregateQuery, DeleteReport, DiffQuery, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionQuery, Span,
+    TraceQuery, TraceSpansQuery, WhyQuery, DEFAULT_LIMIT,
 };
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::input::{self, ReadableSpan, Shape};
@@ -60,12 +60,29 @@ struct Json<T>(T);
 
 impl<T: Serialize> IntoResponse for Json<T> {
     fn into_response(self) -> Response {
+        Written::of(&self.0).into_response()
+    }
+}
+
+/// The body of a `Json` answer that is already written. A big answer is written in the closure of `Server::query`, on
+/// a thread that may block: written in the handler, the JSON of a big trace holds a thread of the runtime, and
+/// every other request on that thread waits, `/healthz` too (`tests/answers_off_the_runtime.rs`).
+struct Written(serde_json::Result<Vec<u8>>);
+
+impl Written {
+    fn of(answer: &impl Serialize) -> Written {
         let mut body = Vec::with_capacity(128);
-        match serde_json::to_writer(&mut body, &self.0) {
-            Ok(()) => {
-                body.push(b'\n');
-                ([(header::CONTENT_TYPE, "application/json")], body).into_response()
-            }
+        Written(serde_json::to_writer(&mut body, answer).map(|()| {
+            body.push(b'\n');
+            body
+        }))
+    }
+}
+
+impl IntoResponse for Written {
+    fn into_response(self) -> Response {
+        match self.0 {
+            Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
             Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         }
     }
@@ -163,11 +180,12 @@ const EX_SCORES: &str = r#"{"score": {"name": "quality", "from": "7d"}, "groupBy
 const EX_EXPORT_SCORES: &str = r#"{"from": "7d"}"#;
 const EX_DIFF: &str = r#"{"a": "4bf92f3577b34da6a3ce929d0e0e4736", "b": "0af7651916cd43dd8448eb211c80319c"}"#;
 
-/// A list answer with the fields a person reads next to the raw numbers (`input::readable`).
-fn readable<T: Serialize>(answer: T) -> Reply<Value> {
+/// A list answer with the fields a person reads next to the raw numbers (`input::readable`), written: for the closure
+/// of `Server::query` (`Written`).
+fn readable<T: Serialize>(answer: T) -> Result<Written, ApiError> {
     let mut v = serde_json::to_value(answer).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     input::readable(&mut v);
-    Ok(Json(v))
+    Ok(Written::of(&v))
 }
 
 /// `GET /v1/traces` (D405). `POST /v1/traces` is where OTLP exporters send spans; a list of traces is
@@ -221,19 +239,26 @@ fn score_objects<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<serde_jso
         .collect()
 }
 
+/// The answer of `GET /v1/traces/{id}`. Written once: each span is freed as soon as its JSON is there, so the spans and
+/// the body of a big trace are not both whole in memory.
 #[derive(Serialize)]
-struct Spans<T> {
-    spans: Vec<T>,
+struct Spans {
+    #[serde(serialize_with = "spans_once")]
+    spans: RefCell<std::vec::IntoIter<Span>>,
+}
+
+fn spans_once<S: Serializer>(spans: &RefCell<std::vec::IntoIter<Span>>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(spans.borrow_mut().by_ref().map(ReadableSpan::from))
 }
 
 // ---- handlers ----
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-async fn search(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
+async fn search(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Written, ApiError> {
     let q: SearchQuery = input::read(&body, Shape::Spans, EX_SEARCH, srv.caps.items)?;
     check_limit(q.limit)?;
-    readable::<SpanList>(srv.query(tenant(&h)?, move |s| s.search_query(&q)).await??)
+    srv.query(tenant(&h)?, move |s| Ok(readable(s.search_query(&q)?))).await??
 }
 
 async fn count(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
@@ -242,10 +267,10 @@ async fn count(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Rep
     Ok(Json(serde_json::json!({ "count": n })))
 }
 
-async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
+async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Written, ApiError> {
     let q: TraceQuery = input::read(&body, Shape::Traces, EX_FIND, srv.caps.items)?;
     check_limit(q.limit)?;
-    readable::<TraceList>(srv.query(tenant(&h)?, move |s| s.find_traces(&q)).await??)
+    srv.query(tenant(&h)?, move |s| Ok(readable(s.find_traces(&q)?))).await??
 }
 
 /// The numbers of the viewer's summary strip for the traces of a query (`crate::stats`).
@@ -277,15 +302,15 @@ async fn why_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -
     Ok(Json(crate::why::ask(&srv, tenant(&h)?, q).await??))
 }
 
-async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
+async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Written, ApiError> {
     let q: SessionQuery = input::read(&body, Shape::Sessions, EX_SESSIONS, srv.caps.items)?;
     check_limit(q.limit)?;
-    readable::<SessionList>(srv.query(tenant(&h)?, move |s| s.find_sessions(&q)).await??)
+    srv.query(tenant(&h)?, move |s| Ok(readable(s.find_sessions(&q)?))).await??
 }
 
-async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
-    let v = srv.query(tenant(&h)?, move |s| s.get_session(&id)).await??;
-    readable::<SessionTraces>(v.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no trace has this session id".into()))?)
+async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Result<Written, ApiError> {
+    let written = srv.query(tenant(&h)?, move |s| Ok(s.get_session(&id)?.map(readable))).await??;
+    written.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no trace has this session id".into()))?
 }
 
 async fn aggregate(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
@@ -294,12 +319,12 @@ async fn aggregate(State(srv): State<Server>, h: HeaderMap, Text(body): Text) ->
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
 
-async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Spans<ReadableSpan>> {
-    let spans = srv.query(tenant(&h)?, move |s| s.get_trace(&id)).await??;
-    if spans.is_empty() {
-        return Err(ApiError(StatusCode::NOT_FOUND, "no spans with this trace id".into()));
-    }
-    Ok(Json(Spans { spans: spans.into_iter().map(ReadableSpan::from).collect() }))
+async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Result<Written, ApiError> {
+    let written = srv.query(tenant(&h)?, move |s| {
+        let spans = s.get_trace(&id)?;
+        Ok((!spans.is_empty()).then(|| Written::of(&Spans { spans: RefCell::new(spans.into_iter()) })))
+    });
+    written.await??.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no spans with this trace id".into()))
 }
 
 async fn get_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
@@ -321,7 +346,7 @@ async fn aggregate_scores(State(srv): State<Server>, h: HeaderMap, Text(body): T
 }
 
 /// The light list of the spans of a trace: `?limit=500&cursor=<nextCursor>`. A cursor needs no escaping.
-async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>, RawQuery(query): RawQuery) -> Reply<Value> {
+async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>, RawQuery(query): RawQuery) -> Result<Written, ApiError> {
     let mut q = TraceSpansQuery { trace_id: id, limit: DEFAULT_LIMIT, cursor: None };
     for pair in query.as_deref().unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         match pair.split_once('=') {
@@ -331,7 +356,7 @@ async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Str
         }
     }
     check_limit(q.limit)?;
-    readable::<TraceSpanList>(srv.query(tenant(&h)?, move |s| s.trace_spans(&q)).await??)
+    srv.query(tenant(&h)?, move |s| Ok(readable(s.trace_spans(&q)?))).await??
 }
 
 async fn get_span(State(srv): State<Server>, h: HeaderMap, Path((id, span_id)): Path<(String, String)>) -> Reply<ReadableSpan> {
