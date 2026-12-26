@@ -1,0 +1,48 @@
+{
+ "secondsPerMode": 95,
+ "timesAreDividedBy": 20,
+ "idle": {
+  "old": {
+   "refreshes": 369,
+   "lists": 369,
+   "listBytes": 4743576,
+   "smallestList": 5559,
+   "largestList": 20112,
+   "manifestAndFileGets": 63,
+   "manifestAndFileBytes": 4794489
+  },
+  "new": {
+   "refreshes": 365,
+   "lists": 365,
+   "listBytes": 126243,
+   "smallestList": 306,
+   "largestList": 537,
+   "manifestAndFileGets": 63,
+   "manifestAndFileBytes": 4794489
+  },
+  "bothReadersReachedWrite": 20,
+  "objectsInManifestFolder": 86
+ },
+ "busy": {
+  "old": {
+   "refreshes": 324,
+   "lists": 324,
+   "listBytes": 9775029,
+   "smallestList": 17802,
+   "largestList": 43675,
+   "manifestAndFileGets": 2443,
+   "manifestAndFileBytes": 15488130
+  },
+  "new": {
+   "refreshes": 329,
+   "lists": 329,
+   "listBytes": 141561,
+   "smallestList": 306,
+   "largestList": 537,
+   "manifestAndFileGets": 2443,
+   "manifestAndFileBytes": 15488130
+  },
+  "bothReadersReachedWrite": 488,
+  "objectsInManifestFolder": 189
+ }
+}
