@@ -1505,6 +1505,38 @@ mod tests {
         rig.bucket_is_whole(&next);
     }
 
+    /// A start is killed while its claim is on its way, and the claim lands right before the claim of the next start:
+    /// it is of this folder, not of another writer (ANU-156). So for a folder that uploaded, with a write that the bucket
+    /// does not have, and for a download that was upgraded and never took the store.
+    #[test]
+    fn a_claim_of_a_killed_start_that_lands_late_is_not_another_writer() {
+        for download in [false, true] {
+            let mut rig = Rig::new("late-claim", HOUR);
+            if !download {
+                rig.commit();
+            }
+            rig.store = None;
+            let (bucket, dir, m) = (rig.up.bucket.clone(), rig.dir.clone(), rig.up.last.clone().unwrap());
+            // What the killed start left: its id in the note, and the manifest that it had sent.
+            let mut note = read_note(&dir).unwrap().unwrap();
+            if download {
+                note = Note { ids: Vec::new(), download_of: Some(m.writer_id.clone()), ..note };
+            }
+            note.ids.push("killed".into());
+            write_note(&dir, &note, true).unwrap();
+            let late = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: "killed".into(), made_at_ms: now_ms(), ..m.clone() };
+            let b = bucket.clone();
+            let lands = move |now: &Manifest| if now.n < late.n { b.put_manifest(&late).map(|_| ()).map_err(|e| e.to_string()) } else { Ok(()) };
+            // No `take_over`: the folder is the owner, so there is no lease to wait for.
+            let opts = WriterOptions { lease: Duration::from_secs(600), before_claim: Some(Arc::new(lands)), ..Default::default() };
+            let p = prepare(&bucket, &dir, opts).unwrap_or_else(|e| panic!("download: {download}: {e}"));
+            let claim = p.last.as_ref().unwrap();
+            assert_eq!((claim.n, claim.writer_epoch, p.restored, p.caught_up.is_none()), (m.n + 2, m.writer_epoch + 2, None, true));
+            // The list of ids does not grow with the starts.
+            assert_eq!(p.note.ids, vec!["killed".to_string(), p.id.clone()]);
+        }
+    }
+
     /// With no failure: each new file once, one manifest, and no list.
     #[test]
     fn an_upload_that_works_sends_what_it_always_sent() {
