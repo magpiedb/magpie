@@ -1,0 +1,240 @@
+{
+ "node": "v24.24.0",
+ "chromium": "159.0.8154.112",
+ "cpus": 4,
+ "runs": 5,
+ "loadBefore": 1.83,
+ "rows": [
+  {
+   "store": "mixed",
+   "q": "refund",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    91,
+    10
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "refu*",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    92,
+    10
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "*fund*",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    91,
+    10
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "\"refund policy\"",
+   "rows": 52,
+   "marked": 52,
+   "searches": [
+    51,
+    8
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "kettle refund",
+   "rows": 78,
+   "marked": 78,
+   "searches": [
+    72,
+    8
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "gpt-4",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    97,
+    10
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "gpt",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    98,
+    10
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "Müller",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    97,
+    11
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "window user:u4",
+   "rows": 30,
+   "marked": 30,
+   "searches": [
+    30,
+    4
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "kettle service:s0",
+   "rows": 59,
+   "marked": 59,
+   "searches": [
+    57,
+    6
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "dispute tag:g1",
+   "rows": 44,
+   "marked": 44,
+   "searches": [
+    44,
+    5
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "dispute is:error",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    98,
+    12
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "refund kind:tool_call",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    94,
+    10
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "refund model:model-a",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    93,
+    10
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "policy name:\"run 3\"",
+   "rows": 19,
+   "marked": 19,
+   "searches": [
+    19,
+    2
+   ],
+   "same": true
+  },
+  {
+   "store": "mixed",
+   "q": "kettle session:none",
+   "rows": 0,
+   "searches": [
+    null,
+    null
+   ],
+   "same": true
+  },
+  {
+   "store": "short",
+   "q": "chargeback",
+   "rows": 100,
+   "marked": 100,
+   "searches": [
+    100,
+    6
+   ],
+   "same": true
+  },
+  {
+   "store": "short",
+   "q": "\"chargeback dispute\" user:u4",
+   "rows": 15,
+   "marked": 15,
+   "searches": [
+    15,
+    1
+   ],
+   "same": true
+  },
+  {
+   "store": "loops",
+   "q": "\"chargeback dispute\"",
+   "rows": 60,
+   "marked": 60,
+   "searches": [
+    60,
+    16
+   ],
+   "same": true
+  },
+  {
+   "store": "loops",
+   "q": "chargeback model:model-a",
+   "rows": 60,
+   "marked": 60,
+   "searches": [
+    60,
+    16
+   ],
+   "same": true
+  },
+  {
+   "store": "long",
+   "q": "\"chargeback dispute\"",
+   "rows": 60,
+   "marked": 60,
+   "searches": [
+    60,
+    17
+   ],
+   "same": true
+  }
+ ],
+ "loadAfter": 0.7
+}
