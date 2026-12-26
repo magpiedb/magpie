@@ -40,6 +40,8 @@ Sharing over HTTP/2 was built and measured (`h2-shared.json`, both viewers serve
 
 Over HTTP/2 the browser sends all requests at once, and a loop's shared answer has up to 400 hits. So over HTTP/2 each row asks alone, as before: no time lost, and no request saved.
 
+Later: a `contains` search (`*piece*`) shares over HTTP/2 too (`../h2-contains`).
+
 ## Files
 
 `gen.py`: the made-up runs. `proxy.mjs`: the round trip, TCP slow start and HTTP/2 over TLS. `compare.mjs`: the run.

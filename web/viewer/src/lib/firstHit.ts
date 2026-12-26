@@ -5,7 +5,7 @@
 
 import type { QueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import { textFilter } from './search';
+import { parse, textFilter } from './search';
 import { type Ask as Waiting, FEW, lastTry, live, share, slot } from './share';
 import type { SpanList, SpanRef } from './types';
 
@@ -28,12 +28,18 @@ const one = (q: string, traceId: string, signal: AbortSignal) => search(q, { tra
 /**
  * True when the page came over HTTP/2 or 3 (a proxy with TLS). The browser then sends the requests of all rows at once,
  * and for long loops the few large answers came 250 ms later than the many small ones (100 ms round trip;
- * results/cost-2026-12-26/first-hit): each row asks alone, as before.
+ * results/cost-2026-12-26/first-hit): each row asks alone, but not for a `contains` (`walksWords`).
  */
 function manyAtOnce(): boolean {
   const [page] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
   return /^h[23]/.test(page?.nextHopProtocol ?? '');
 }
+
+/**
+ * True when the search has a `contains` (`*fund*`): each search then walks the whole word list, so the rows share over
+ * HTTP/2 too. Loops with few different words get slower by it (results/cost-2026-12-26/h2-contains).
+ */
+const walksWords = (q: string) => parse(q).texts.some((t) => 'contains' in t);
 
 /** The rows that wait, by the text of their search. */
 const waiting = new Map<string, Ask[]>();
@@ -41,7 +47,7 @@ const waiting = new Map<string, Ask[]>();
 /** The query function of `['first-hit', traceId, q]`. `spans`: how many spans the list says the trace has. */
 export function firstHitOf({ client, queryKey, signal }: { client: QueryClient; queryKey: Key; signal: AbortSignal }, spans: number): Promise<SpanList> {
   const [, traceId, q] = queryKey;
-  if (manyAtOnce() || lastTry(client, queryKey)) return one(q, traceId, signal);
+  if ((manyAtOnce() && !walksWords(q)) || lastTry(client, queryKey)) return one(q, traceId, signal);
   return new Promise((resolve, reject) => {
     const asks = waiting.get(q) ?? [];
     if (!asks.length) {
