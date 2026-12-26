@@ -1,0 +1,12 @@
+running 1 test
+test the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps ... 50 steps a run: 100 blocks unpacked, 1113992 bytes at the most
+500 steps a run: 1000 blocks unpacked, 1798431 bytes at the most
+2000 steps a run: 4000 blocks unpacked, 4183347 bytes at the most
+thread 'the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps' (28549) panicked at crates/core/tests/diff_work.rs:140:9:
+50 steps: 100 blocks
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+failures:
+failures:
+    the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 7.36s

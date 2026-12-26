@@ -1,0 +1,14 @@
+# instructions of one warm POST /v1/traces/diff (callgrind); old = main d8d33ff, new = this branch
+## old
+  14,617,159,724 instructions  steps 500+500 of 10000+1000  sha256 d21d623fcf2c9d08  st-big maxSteps 500
+  44,054,322,195 instructions  steps 2000+1000 of 10000+1000  sha256 88fa512bbb917b62  st-big maxSteps 2000
+  19,669,327,706 instructions  steps 500+500 of 12000+12000  sha256 5480b04075c4ba26  st-long maxSteps 500
+  79,136,115,166 instructions  steps 2000+2000 of 12000+12000  sha256 90c00d325d525bce  st-long maxSteps 2000
+## new
+     220,259,520 instructions  steps 500+500 of 10000+1000  sha256 d21d623fcf2c9d08  st-big maxSteps 500
+     759,781,056 instructions  steps 2000+1000 of 10000+1000  sha256 88fa512bbb917b62  st-big maxSteps 2000
+     339,007,006 instructions  steps 500+500 of 12000+12000  sha256 5480b04075c4ba26  st-long maxSteps 500
+   1,656,412,995 instructions  steps 2000+2000 of 12000+12000  sha256 90c00d325d525bce  st-long maxSteps 2000
+## interleaved with other traces (live.py): old, then new
+  11,824,606,753 instructions  steps 300+300 of 300+300  sha256 cda987e512aefd2a  st-live maxSteps 500
+  10,870,757,616 instructions  steps 300+300 of 300+300  sha256 cda987e512aefd2a  st-live maxSteps 500

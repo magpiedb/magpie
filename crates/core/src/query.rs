@@ -1973,7 +1973,7 @@ pub(crate) struct Strings {
 
 impl Strings {
     /// `name`: a field with a column AND terms (`raw`). `there`: `Terms::there` of the segment.
-    fn new(seg: &SegmentReader, name: &str, col: StrColumn, there: bool) -> tantivy::Result<Strings> {
+    pub(crate) fn new(seg: &SegmentReader, name: &str, col: StrColumn, there: bool) -> tantivy::Result<Strings> {
         if !there {
             return Ok(Strings { col, terms: None });
         }
@@ -2000,7 +2000,7 @@ impl Strings {
     }
 
     /// Where `s` sorts among the strings: (the ordinal of the first string >= `s`, whether that string is `s`).
-    fn position(&self, s: &str, work: &ListWork) -> tantivy::Result<(u64, bool)> {
+    pub(crate) fn position(&self, s: &str, work: &ListWork) -> tantivy::Result<(u64, bool)> {
         if let Some(terms) = &self.terms {
             work.add(TERM_STRINGS, 1);
             let mut from = terms.terms().range().ge(s).into_stream()?;
@@ -2379,7 +2379,7 @@ const SIZED: usize = 4;
 
 /// What one list did so far, on every thread. `count_and_page` and `search_query` add it to `testing::LIST_WORK`.
 #[derive(Default)]
-struct ListWork([std::sync::atomic::AtomicU64; 5]);
+pub(crate) struct ListWork([std::sync::atomic::AtomicU64; 5]);
 
 impl ListWork {
     fn add(&self, i: usize, n: u64) {
