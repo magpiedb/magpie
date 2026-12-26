@@ -1,0 +1,12 @@
+[
+ {"file": "contains-big.json", "rtt": 0, "side": "old", "runs": 3, "searches": 50, "list": 1370, "first9": 1611, "all": 2261, "cpuMs": 7500, "first9Runs": [1239, 1611, 2151], "allRuns": [1539, 2261, 2851], "load": 3.6},
+ {"file": "contains-big.json", "rtt": 0, "side": "prototype", "runs": 3, "searches": 2, "list": 1261, "first9": 1453, "all": 1467, "cpuMs": 3660, "first9Runs": [961, 1453, 1519], "allRuns": [984, 1467, 1560], "load": 3.6},
+ {"file": "contains-big.json", "rtt": 20, "side": "old", "runs": 3, "searches": 50, "list": 1413, "first9": 1727, "all": 2310, "cpuMs": 8250, "first9Runs": [1651, 1746, 1727], "allRuns": [2101, 2312, 2310], "load": 3.3},
+ {"file": "contains-big.json", "rtt": 20, "side": "prototype", "runs": 3, "searches": 2, "list": 1308, "first9": 1499, "all": 1543, "cpuMs": 6260, "first9Runs": [1686, 1499, 1427], "allRuns": [1809, 1529, 1543], "load": 3.3},
+ {"file": "contains-big.json", "rtt": 100, "side": "old", "runs": 3, "searches": 50, "list": 1456, "first9": 1845, "all": 2279, "cpuMs": 5630, "first9Runs": [1845, 1734, 2745], "allRuns": [2279, 2251, 2809], "load": 2.5},
+ {"file": "contains-big.json", "rtt": 100, "side": "prototype", "runs": 3, "searches": 2, "list": 1414, "first9": 1736, "all": 1761, "cpuMs": 4120, "first9Runs": [1747, 1736, 1697], "allRuns": [1761, 1742, 1762], "load": 2.5},
+ {"file": "older.json", "rtt": 20, "side": "old", "runs": 1, "searches": 50, "list": 1318, "first9": 8404, "all": 17320, "cpuMs": 65600, "first9Runs": [8404], "allRuns": [17320], "load": 2.2},
+ {"file": "older.json", "rtt": 20, "side": "prototype", "runs": 1, "searches": 2, "list": 1552, "first9": 3918, "all": 4200, "cpuMs": 13440, "first9Runs": [3918], "allRuns": [4200], "load": 2.2},
+ {"file": "older.json", "rtt": 100, "side": "old", "runs": 1, "searches": 50, "list": 1472, "first9": 8277, "all": 16910, "cpuMs": 63160, "first9Runs": [8277], "allRuns": [16910], "load": 3.6},
+ {"file": "older.json", "rtt": 100, "side": "prototype", "runs": 1, "searches": 2, "list": 1522, "first9": 3137, "all": 3988, "cpuMs": 12350, "first9Runs": [3137], "allRuns": [3988], "load": 3.6}
+]

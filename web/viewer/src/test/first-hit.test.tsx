@@ -9,10 +9,11 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { closeKeyDialog, resetAnswers, retry } from '../lib/api';
 import { firstHitOf } from '../lib/firstHit';
 import { modelsOf } from '../lib/models';
+import type { Text } from '../lib/types';
 import { routeTree } from '../router';
 
 interface Body {
-  filter: { text?: { prefix?: string }; traceId?: string; or?: { traceId: string }[] };
+  filter: { text?: Text; and?: { text: Text }[]; traceId?: string; or?: { traceId: string }[] };
   sort: string;
   limit: number;
 }
@@ -31,11 +32,13 @@ let answer: (b: Body, n: number, auth?: string) => Response | undefined | Promis
 const reply = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
 const no = (status: number) => reply({ error: 'no' }, status);
 
+/** The words that a step must have: the parts of the filter. */
+const parts = (b: Body) => (b.filter.and ?? [{ text: b.filter.text! }]).map((f) => Object.values(f.text)[0] as string);
 function hits(b: Body) {
   const ids = b.filter.traceId ? [b.filter.traceId] : [...new Set(b.filter.or!.map((f) => f.traceId))];
   const all = ids
     .flatMap((traceId) => (store[traceId] ?? []).map((s, i) => ({ traceId, spanId: `${traceId}-${i}`, startedAt: s.at, words: s.words })))
-    .filter((s) => s.words.includes(b.filter.text!.prefix!))
+    .filter((s) => parts(b).every((w) => s.words.includes(w)))
     .sort((x, y) => x.startedAt - y.startedAt || (x.spanId < y.spanId ? -1 : 1));
   const spans = all.slice(0, b.limit).map(({ traceId, spanId, startedAt }) => ({ traceId, spanId, startedAt }));
   return { spans, nextCursor: all.length > b.limit ? 'c' : null };
@@ -145,7 +148,7 @@ describe('the first match of many rows', () => {
     expect(a).toEqual(ids.map((id) => wanted(id, 'loop')));
     expect(b).toEqual(ids.map((id) => wanted(id, 'word')));
     expect(a).not.toEqual(b);
-    expect(calls.map((c) => c.body.filter.text!.prefix)).toEqual(['loop', 'word']);
+    expect(calls.map((c) => parts(c.body)[0])).toEqual(['loop', 'word']);
   });
 
   it('600 rows in one tick: at most 4 searches at once, together with the requests of the models', async () => {
@@ -158,11 +161,40 @@ describe('the first match of many rows', () => {
     expect([perRow(), mostAtOnce]).toEqual([0, 4]);
   });
 
-  it('HTTP/2: the browser sends all at once, so each row asks alone', async () => {
+  const http2 = () => vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ nextHopProtocol: 'h2' } as PerformanceNavigationTiming]);
+
+  it.each([
+    ['a prefix', 'loo*', { text: { prefix: 'loo' } }],
+    ['a last word (a prefix)', 'loop', { text: { prefix: 'loop' } }],
+    ['words', 'loop model:m', { text: { words: 'loop' } }],
+    ['a phrase', '"loop word"', { text: { phrase: 'loop word' } }],
+    ['a phrase with a * in it', '"*loop*"', { text: { phrase: '*loop*' } }],
+  ])('HTTP/2, %s: the browser sends all at once, so each row asks alone', async (_, q, text) => {
     const ids = fill(50, 10);
-    vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ nextHopProtocol: 'h2' } as PerformanceNavigationTiming]);
-    expect(await ask(client(), ids)).toEqual(ids.map((id) => wanted(id)));
+    http2();
+    await ask(client(), ids, q);
     expect([calls.length, perRow()]).toEqual([50, 50]);
+    expect(calls[0].body.filter).toEqual({ ...text, traceId: 't0' });
+  });
+
+  it.each([
+    ['a piece of a word', '*oop*', { text: { contains: 'oop' } }],
+    ['a word and a piece', 'loop *wor', { and: [{ text: { words: 'loop' } }, { text: { contains: 'wor' } }] }],
+  ])('HTTP/2, %s: each search walks the word list, so the rows share', async (_, q, text) => {
+    const ids = fill(50, 10);
+    http2();
+    const first = ids.map((_, i) => (i % 7 ? `t${i}-2` : undefined));
+    expect(await ask(client(), ids, q)).toEqual(first);
+    expect([calls.length, perRow()]).toEqual([2, 0]);
+    expect(calls[0].body.filter).toEqual({ ...text, or: ids.slice(0, 40).map((traceId) => ({ traceId })) });
+  });
+
+  it('HTTP/2, a piece of a word: the last try of each row is its own', async () => {
+    const ids = fill(20, 10);
+    http2();
+    answer = (b) => (b.filter.or ? no(503) : undefined);
+    expect(await ask(client(), ids, '*oop*')).toEqual(ids.map((_, i) => (i % 7 ? `t${i}-2` : undefined)));
+    expect([calls.length, perRow()]).toEqual([22, 20]);
   });
 });
 
