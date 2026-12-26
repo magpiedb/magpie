@@ -1,0 +1,226 @@
+{
+ "node": "v24.24.0",
+ "chromium": "159.0.8154.112",
+ "cpus": 4,
+ "runs": 3,
+ "pages": [
+  {
+   "net": "loopback",
+   "page": "/",
+   "rows": 50,
+   "rowsWithNoModel": 5,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "50",
+    "mostIds": 1,
+    "bytesUp": 33100,
+    "bytesDown": 10440,
+    "msMedian": 40,
+    "msMin": 39,
+    "msMax": 43
+   },
+   "new": {
+    "requests": "7",
+    "mostIds": 50,
+    "bytesUp": 12407,
+    "bytesDown": 3749,
+    "msMedian": 19,
+    "msMin": 13,
+    "msMax": 19
+   }
+  },
+  {
+   "net": "loopback",
+   "page": "/session/big",
+   "rows": 500,
+   "rowsWithNoModel": 55,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "500",
+    "mostIds": 1,
+    "bytesUp": 331000,
+    "bytesDown": 106033,
+    "msMedian": 330,
+    "msMin": 296,
+    "msMax": 332
+   },
+   "new": {
+    "requests": "7",
+    "mostIds": 500,
+    "bytesUp": 81714,
+    "bytesDown": 28766,
+    "msMedian": 24,
+    "msMin": 20,
+    "msMax": 65
+   }
+  },
+  {
+   "net": "loopback",
+   "page": "/session/mid",
+   "rows": 200,
+   "rowsWithNoModel": 0,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "200",
+    "mostIds": 1,
+    "bytesUp": 132200,
+    "bytesDown": 45400,
+    "msMedian": 128,
+    "msMin": 126,
+    "msMax": 146
+   },
+   "new": {
+    "requests": "26",
+    "mostIds": 200,
+    "bytesUp": 126612,
+    "bytesDown": 18905,
+    "msMedian": 61,
+    "msMin": 59,
+    "msMax": 63
+   }
+  },
+  {
+   "net": "loopback",
+   "page": "/session/many",
+   "rows": 200,
+   "rowsWithNoModel": 0,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "200",
+    "mostIds": 1,
+    "bytesUp": 132400,
+    "bytesDown": 38200,
+    "msMedian": 136,
+    "msMin": 120,
+    "msMax": 137
+   },
+   "new": {
+    "requests": "201",
+    "mostIds": 200,
+    "bytesUp": 137462,
+    "bytesDown": 39370,
+    "msMedian": 152,
+    "msMin": 139,
+    "msMax": 156
+   }
+  },
+  {
+   "net": "50 ms round trip",
+   "page": "/",
+   "rows": 50,
+   "rowsWithNoModel": 5,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "50",
+    "mostIds": 1,
+    "bytesUp": 33100,
+    "bytesDown": 10440,
+    "msMedian": 470,
+    "msMin": 469,
+    "msMax": 484
+   },
+   "new": {
+    "requests": "7",
+    "mostIds": 50,
+    "bytesUp": 12407,
+    "bytesDown": 3749,
+    "msMedian": 166,
+    "msMin": 163,
+    "msMax": 169
+   }
+  },
+  {
+   "net": "50 ms round trip",
+   "page": "/session/big",
+   "rows": 500,
+   "rowsWithNoModel": 55,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "500",
+    "mostIds": 1,
+    "bytesUp": 331000,
+    "bytesDown": 106033,
+    "msMedian": 4397,
+    "msMin": 4384,
+    "msMax": 4422
+   },
+   "new": {
+    "requests": "7",
+    "mostIds": 500,
+    "bytesUp": 81714,
+    "bytesDown": 28766,
+    "msMedian": 196,
+    "msMin": 183,
+    "msMax": 196
+   }
+  },
+  {
+   "net": "50 ms round trip",
+   "page": "/session/mid",
+   "rows": 200,
+   "rowsWithNoModel": 0,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "200",
+    "mostIds": 1,
+    "bytesUp": 132200,
+    "bytesDown": 45400,
+    "msMedian": 1780,
+    "msMin": 1770,
+    "msMax": 1785
+   },
+   "new": {
+    "requests": "26",
+    "mostIds": 200,
+    "bytesUp": 126612,
+    "bytesDown": 18905,
+    "msMedian": 440,
+    "msMin": 436,
+    "msMax": 452
+   }
+  },
+  {
+   "net": "50 ms round trip",
+   "page": "/session/many",
+   "rows": 200,
+   "rowsWithNoModel": 0,
+   "sameModelsInEveryRow": true,
+   "old": {
+    "requests": "200",
+    "mostIds": 1,
+    "bytesUp": 132400,
+    "bytesDown": 38200,
+    "msMedian": 1790,
+    "msMin": 1780,
+    "msMax": 1802
+   },
+   "new": {
+    "requests": "201",
+    "mostIds": 200,
+    "bytesUp": 137462,
+    "bytesDown": 39370,
+    "msMedian": 1836,
+    "msMin": 1814,
+    "msMax": 1863
+   }
+  }
+ ],
+ "live": [
+  {
+   "side": "new",
+   "newTraces": 20,
+   "rowsWithTheirModel": 20,
+   "requests": 20,
+   "mostIds": 1,
+   "requestsForOneNewTrace": 1
+  },
+  {
+   "side": "old",
+   "newTraces": 20,
+   "rowsWithTheirModel": 20,
+   "requests": 20,
+   "mostIds": 1,
+   "requestsForOneNewTrace": 1
+  }
+ ]
+}
