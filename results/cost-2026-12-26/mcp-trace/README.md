@@ -1,7 +1,7 @@
 # MCP get_trace: each block of a page unpacked once
 
 - What: the MCP tool `get_trace`, a magpie-server of main `3a4a72a4` (old) against this change (new). Same store, same calls.
-- Machine: a cloud VM, Linux, 4 cores, shared with other builds. So the counts are the proof and the times are not.
+- Machine: a cloud VM, Linux, 4 cores. The counts were taken while other builds ran; the times below on the quiet machine (load 1).
 - Data: made up (`compare.py`): 502 traces, one of 2,000 spans and one of 9.
 
 ```sh
@@ -15,6 +15,9 @@ cargo test --release -p magpie-server --test mcp_trace -- --nocapture   # blocks
 | 9 spans: instructions | 140.7 M | 30.2 M |
 | 25 of 2,000 spans: instructions | 366.6 M | 33.5 M |
 | 50 of 2,000 spans: instructions | 725.9 M | 45.9 M |
+| 9 spans: p50 of 200 calls | 9.91 ms | 2.92 ms |
+| 25 of 2,000 spans: p50 of 200 calls | 24.10 ms | 3.70 ms |
+| 50 of 2,000 spans: p50 of 200 calls | 47.82 ms | 5.75 ms |
 | 50 spans of one block: blocks unpacked | 51 | 2 |
 | 50 spans in 9 segments, with pieces: blocks unpacked | 93 | 24 |
 | the same: most bytes at one time | 6.05 MB | 6.04 MB |
