@@ -1736,6 +1736,8 @@ async fn main() -> ExitCode {
             }
         });
     }
+    // Big answers and bodies leave free memory that glibc keeps: given back when the server rests (F193).
+    tokio::spawn(magpie_server::give_back::run());
     // The health of the stores, once a second: the log line of a change, and a store that cannot write is opened
     // again (`local.rs`, `Tenants::look`).
     if local.is_some() || tenants.is_some() {

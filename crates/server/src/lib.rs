@@ -31,6 +31,7 @@ mod signals;
 pub mod logs;
 pub mod stats;
 pub mod genai;
+pub mod give_back;
 pub mod otlp_json;
 pub mod import;
 pub mod local;
@@ -1176,6 +1177,7 @@ fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
     if out.len() > max {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("body is larger than {max} bytes after gzip decoding")));
     }
+    give_back::moved(out.len()); // the connection counted only the packed bytes
     Ok(out)
 }
 

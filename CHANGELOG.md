@@ -29,6 +29,7 @@ Every store:
 - **A restore takes the log sink in its open.** The open of a restore can now write the outcome of a delete. Open it with `strict_log` and the same sink ([guide](docs/guide/log-sink.md#get-the-writes-back)). A restore opened with no sink that wrote an outcome cannot take the old sink later: the open refuses it, and no write is lost.
 - **A delete with a score bound that is not finite is refused.** Infinity or NaN in `ScoreFilter` `min` or `max` went into the log as "no bound". The call deleted nothing, and an open after a crash or a restore deleted the trace.
 - **A failed upload to S3 goes on where it was.** When one file of a commit keeps failing, the next try sends only the files that the bucket does not have. Before, each try sent all of them again: [F192](docs/FINDINGS.md).
+- **`magpie-server` on Linux gives memory back.** After big answers or big bodies it returns the free memory to the system, at the first second with no traffic. After 16 people opened a 100 MB trace at once it kept 1.8 GB; now 0.14 GB: [F193](docs/FINDINGS.md).
 - **The way back to 0.2.1.** 0.2.1 refuses to open a store whose log has the new record after its last commit: after a crash, or a restore not yet opened. It applies no record and does not change the log, but it can delete files that no commit uses. Open and close the store once with the new build first.
 
 The web viewer:

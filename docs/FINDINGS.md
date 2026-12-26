@@ -11846,3 +11846,55 @@ DOM nodes include nodes that wait for the garbage collector, so they move by som
 - MinIO was built from its Go module (no release binary). Not run on Amazon S3.
 
 **How to run it.** `python3 results/10wh-s3resume/bytes.py <old magpie-server> <new magpie-server>` (see the README there), and `cargo test --release -p magpie-s3`.
+
+## F193. After a burst of big answers the server on Linux kept 1.8 GB; now it gives it back when it rests
+
+**Status: TESTED. Memory and page faults are measured; the times of a quiet machine are in `trim-quiet.txt`: over 12 trims, a request in a trim waited 0.24 ms (p50), 8.8 ms (p99), 14.8 ms (slowest).** Date: 2026-12-25. Machine: a Linux VM with 4 CPUs and 15 GB, glibc 2.39, other builds running. Made-up text. Files: `results/10wh-giveback/`.
+
+**In plain words.** 16 people open one trace of 100 MB at the same moment. The server used 0.1 GB before and 1.8 GB after, and never gave it back. The memory was free: the allocator of glibc kept it.
+
+**The change (`crates/server/src/give_back.rs`).**
+
+- The connections count their bytes, in and out. A gzip body counts unpacked.
+- After 64 MiB a task wakes. It waits for one second with no byte at all, then calls `give_back` (F156) once, on a thread that may block.
+- Two trims are at least 10 s apart.
+- Only the binary starts the task. A program that embeds the server, and other systems, get nothing new. There is no flag.
+
+**Memory (measured, MB, `RssAnon` 15 s after the work; `rest-small.txt`, `rest-large.txt`).**
+
+| After | 100 MB store: before | now | 1.1 GB store: before | now |
+|---|---|---|---|---|
+| 16 x a 100 MB trace, first time | 1,831 | 138 | 1,953 | 164 |
+| the same, third time | 2,321 | 159 | 2,276 | 194 |
+| 4 exports of the store at once | 2,330 | 160 | 2,276 | 195 |
+| 8 bodies of 51 MB at once | 2,212 | 513 | 2,294 | 588 |
+
+The rows of one run follow each other, so an old number holds what the work before it left. The peak of a burst (`VmHWM`) is about the same: 3.5 to 3.9 GB before, 3.1 to 3.5 GB now.
+
+**Why it waits for silence.** A trim locks each arena of the allocator while it empties it. The largest arenas held 220 to 240 MB. A first version trimmed also while one request came each 5 ms.
+
+| Small requests | p50 | p99 | slowest |
+|---|---|---|---|
+| in four trims of the first version, each (`trim-under-steady-requests.txt`) | 0.8 to 12.6 ms | 5 to 51 ms | 5 to 51 ms |
+| now: back to back from the start of a trim, 100 MB traces (`trim.txt`) | 0.19 ms | 10.6 ms | 27 ms |
+| the same with 10 MB traces | 0.16 ms | 4.0 ms | 7 ms |
+| the same server at rest | 0.17 ms | 3.1 ms | 5.4 ms |
+
+With the committed rule there is no trim under steady requests, so nothing waits (`steady.txt`: 12 s, three runs each; the spread between runs is larger than any difference).
+
+**What it costs.**
+
+- A burst that comes after a trim fetches its pages again: 404,000 page faults, not 128,000. That was 0.3 to 0.5 s more CPU on 5.2 to 5.4 s in the small store, and no clear difference in the large one (a hint: busy machine).
+- An idle server stays idle: 189 to 225 wake-ups in 30 s before, 201 to 225 now (`idle.txt`).
+
+**Limits.**
+
+- A server that never has a second with no byte keeps the memory, as before.
+- A request that comes in the middle of a trim can still wait: up to 27 ms here, and up to 64 ms in an earlier run on a busier machine. It needs a big burst, then a silent second, then that moment.
+- Bytes are counted, not memory. Clients that leave before their big answer is sent, or a query with a small answer, do not wake the task.
+- The bodies leave 0.5 GB. It was not looked at what holds it.
+- One machine. gRPC and TLS use the same counted connection; no run of their own.
+
+**Tests.** `src/give_back.rs`: the rule with a clock of its own; five planted bugs each fail a test (`planted.txt`). `tests/give_back.rs` (Linux with glibc) starts the server: 534 MB stay for a minute with the old binary; with the new one 585 to 645 MB fall to 107 to 140 MB in 2 s (`test.txt`).
+
+**Run it.** `python3 results/10wh-giveback/measure.py <magpie-server> rest | trim | steady | idle | time`

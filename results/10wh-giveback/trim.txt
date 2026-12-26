@@ -1,0 +1,11 @@
+new 8 trims after 16 x a 100 MB trace; back to back requests:
+  in the trim     n=1917 p50 0.19 p99 10.63 max 27.11 ms
+  the first of it n=8 p50 0.64 p99 5.33 max 5.33 ms
+  at rest         n=800 p50 0.17 p99 3.10 max 5.40 ms
+  the slowest of each trim [15.5, 23.9, 15.5, 9.1, 12.3, 12.4, 15.1, 27.1]
+new 6 trims after 16 x a 10 MB trace; back to back requests:
+  in the trim     n=1080 p50 0.16 p99 3.96 max 7.14 ms
+  the first of it n=6 p50 0.61 p99 0.94 max 0.94 ms
+  at rest         n=600 p50 0.16 p99 2.17 max 5.54 ms
+  the slowest of each trim [7.0, 4.0, 1.2, 1.9, 7.1, 6.9]
+ 09:44:39 up  2:29,  0 user,  load average: 5.16, 8.13, 8.74

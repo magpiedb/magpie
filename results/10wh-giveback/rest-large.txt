@@ -1,0 +1,14 @@
+old store of 1100 MB of text; at rest after its load: {'RssAnon': 555, 'VmRSS': 573, 'VmHWM': 1252}
+  burst 1: 16 x a 100 MB trace     RssAnon at the end  1953, 15 s later  1953 | VmRSS  2008 | VmHWM  3581 MB | cpu   6.0 s | page faults 261k
+  burst 2: 16 x a 100 MB trace     RssAnon at the end  2172, 15 s later  2172 | VmRSS  2226 | VmHWM  3757 MB | cpu   5.8 s | page faults 131k
+  burst 3: 16 x a 100 MB trace     RssAnon at the end  2375, 15 s later  2276 | VmRSS  2330 | VmHWM  3723 MB | cpu   5.5 s | page faults 116k
+  one 100 MB trace                 RssAnon at the end  2328, 15 s later  2276 | VmRSS  2330 | VmHWM  2430 MB | cpu   0.3 s | page faults 6k
+  4 exports of the store at once   RssAnon at the end  2276, 15 s later  2276 | VmRSS  2687 | VmHWM  2687 MB | cpu  68.3 s | page faults 6k
+  8 bodies of 51 MB at once        RssAnon at the end  2281, 15 s later  2294 | VmRSS  2706 | VmHWM  3084 MB | cpu   4.0 s | page faults 26k
+new store of 1100 MB of text; at rest after its load: {'RssAnon': 370, 'VmRSS': 388, 'VmHWM': 1061}
+  burst 1: 16 x a 100 MB trace     RssAnon at the end  1858, 15 s later   164 | VmRSS   219 | VmHWM  3404 MB | cpu   5.7 s | page faults 267k
+  burst 2: 16 x a 100 MB trace     RssAnon at the end  1911, 15 s later   191 | VmRSS   246 | VmHWM  3499 MB | cpu   6.2 s | page faults 410k
+  burst 3: 16 x a 100 MB trace     RssAnon at the end  1973, 15 s later   194 | VmRSS   248 | VmHWM  3520 MB | cpu   6.0 s | page faults 410k
+  one 100 MB trace                 RssAnon at the end   401, 15 s later   195 | VmRSS   250 | VmHWM   460 MB | cpu   0.3 s | page faults 28k
+  4 exports of the store at once   RssAnon at the end   268, 15 s later   195 | VmRSS   607 | VmHWM   679 MB | cpu  74.7 s | page faults 13k
+  8 bodies of 51 MB at once        RssAnon at the end   559, 15 s later   588 | VmRSS  1000 | VmHWM  1326 MB | cpu   4.4 s | page faults 168k

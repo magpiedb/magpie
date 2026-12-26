@@ -1,0 +1,6 @@
+new one request each 5 ms after a burst: n=2400 p50 0.73 p99 161.75 max 204.20 ms | RssAnon 1818 -> 1837 -> 12 s with no request 127 MB
+old one request each 5 ms after a burst: n=2400 p50 0.66 p99 41.17 max 82.79 ms | RssAnon 1896 -> 1795 -> 12 s with no request 1795 MB
+old one request each 5 ms after a burst: n=2400 p50 0.73 p99 50.05 max 112.35 ms | RssAnon 1850 -> 1843 -> 12 s with no request 1801 MB
+new one request each 5 ms after a burst: n=2400 p50 0.73 p99 82.09 max 133.42 ms | RssAnon 1896 -> 1832 -> 12 s with no request 101 MB
+old one request each 5 ms after a burst: n=2400 p50 0.75 p99 120.50 max 183.28 ms | RssAnon 1903 -> 1827 -> 12 s with no request 1827 MB
+new one request each 5 ms after a burst: n=2400 p50 0.76 p99 60.40 max 99.28 ms | RssAnon 1797 -> 1854 -> 12 s with no request 142 MB

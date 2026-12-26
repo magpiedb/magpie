@@ -1,0 +1,5 @@
+magpie-server 12 trims after 16 x a 100 MB trace; back to back requests:
+  in the trim     n=2947 p50 0.24 p99 8.83 max 14.83 ms
+  the first of it n=12 p50 0.72 p99 0.84 max 0.84 ms
+  at rest         n=1200 p50 0.21 p99 0.70 max 1.07 ms
+  the slowest of each trim [12.3, 12.0, 12.9, 10.1, 9.2, 14.4, 13.9, 8.8, 12.7, 14.8, 11.9, 11.8]

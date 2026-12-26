@@ -1,0 +1,6 @@
+unchanged: failed tests: none
+trims under traffic: failed tests: it_trims_after_a_second_with_no_byte_and_never_under_traffic, two_trims_are_never_closer_than_the_gap
+no gap: failed tests: two_trims_are_never_closer_than_the_gap
+the count is not reset for the next burst: failed tests: two_trims_are_never_closer_than_the_gap
+wakes on every byte over the size: failed tests: only_the_call_that_reaches_the_size_wakes_the_task
+never wakes for one big step: failed tests: only_the_call_that_reaches_the_size_wakes_the_task
