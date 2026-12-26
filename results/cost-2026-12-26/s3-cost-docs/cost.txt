@@ -1,0 +1,13 @@
+b4-d8d33ff8.jsonl
+  ten_fast  interval 10s, a write every 0.1 s: 1641 PUT, 1611 files, 30 uploads in 300 s = 53.7 files per upload, 70.9 USD per 30 days
+  thirty    interval 30s, a write every 1 s: 507 PUT, 497 files, 10 uploads in 302 s = 49.7 files per upload, 21.8 USD per 30 days
+  ten       interval 10s, a write every 1 s: 1612 PUT, 1582 files, 30 uploads in 302 s = 52.7 files per upload, 69.2 USD per 30 days
+  ten_slow  interval 10s, a write every 9 s: 468 PUT, 437 files, 31 uploads in 315 s = 14.1 files per upload, 19.3 USD per 30 days
+b4-3a4a72a4.jsonl
+  ten_fast  interval 10s, a write every 0.1 s: 1810 PUT, 1780 files, 30 uploads in 300 s = 59.3 files per upload, 78.2 USD per 30 days
+  ten       interval 10s, a write every 1 s: 1602 PUT, 1572 files, 30 uploads in 302 s = 52.4 files per upload, 68.7 USD per 30 days
+  thirty    interval 30s, a write every 1 s: 468 PUT, 458 files, 10 uploads in 302 s = 45.8 files per upload, 20.1 USD per 30 days
+  ten_slow  interval 10s, a write every 9 s: 481 PUT, 450 files, 31 uploads in 315 s = 14.5 files per upload, 19.8 USD per 30 days
+a read-only server, one LIST per refresh (arithmetic)
+  --s3-refresh 5s: 17280 LIST a day, 2.59 USD per 30 days
+  --s3-refresh 30s: 2880 LIST a day, 0.43 USD per 30 days
