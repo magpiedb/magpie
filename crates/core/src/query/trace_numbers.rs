@@ -60,6 +60,42 @@ impl<'a> TraceReader<'a> {
         Ok(end(Sort::Oldest)?.zip(end(Sort::Newest)?))
     }
 
+    /// Of the time windows of `width`, 2 * `width`, 4 * `width` ... ms that end just before `end`: the width of the first
+    /// one that holds `n` traces or more that start at or after `from`, whatever they match. None: no window does.
+    /// Reads the start times only, newest segments first, and stops when no segment left can change the answer. It
+    /// keeps one number per window.
+    pub fn window_of(&self, from: i64, end: i64, width: i64, n: usize) -> Result<Option<i64>> {
+        // held[k]: the traces of window k that are in no smaller one.
+        let mut held = [0usize; 65];
+        let wide = |k: usize| (width as i128) << k;
+        let first = |held: &[usize; 65]| {
+            let mut sum = 0;
+            held.iter().position(|h| {
+                sum += h;
+                sum >= n
+            })
+        };
+        let mut segs = Vec::with_capacity(self.lists.len());
+        for (list, seg) in self.lists.iter().zip(self.s.segment_readers()) {
+            let time = once(&list.time, || seg.fast_fields().i64(f::TR_STARTED_AT))?;
+            if time.values.num_vals() > 0 {
+                segs.push((time.max_value(), time, seg));
+            }
+        }
+        segs.sort_unstable_by_key(|s| Reverse(s.0));
+        for (max, time, seg) in segs {
+            if max < from || first(&held).is_some_and(|k| (max as i128) < end as i128 - wide(k)) {
+                break;
+            }
+            for at in seg.doc_ids_alive().filter_map(|doc| time.first(doc)).filter(|&at| at >= from && at < end) {
+                // The whole widths between the trace and the end: 0 is window 0, 1 is window 1, 2 and 3 are window 2.
+                let widths = end.wrapping_sub(at).wrapping_sub(1) as u64 / width as u64;
+                held[(u64::BITS - widths.leading_zeros()) as usize] += 1;
+            }
+        }
+        Ok(first(&held).map(|k| wide(k).min(i64::MAX as i128) as i64))
+    }
+
     /// Adds the numbers of the newest `limit` traces that match to `out`, in no order, and says how many match in all.
     /// They are the traces that `find_traces` gives for this query and this limit, sorted `Newest`: at the cut, of the
     /// traces that start together, the ones with the smallest ids. Not used: the `limit`, `sort`, `cursor` and

@@ -1,0 +1,20 @@
+uniq, load before the run 1.63, 4 CPUs. ms: median warm call of run 1 / run 2 (first call); MB: most over idle
+*efun*, any time           old   24224.8 / 24392.8 (  23902)   98 MB   new    4227.8 /  4436.2 (   4255)   99 MB   32735 traces, complete true
+*efun*, 24 h               old   17613.4 / 17638.1 (  17622)    1 MB   new    1556.1 /  1452.1 (   1466)    1 MB   1103 traces, complete true
+uniq, load before the run 1.52, 4 CPUs. ms: median warm call of run 1 / run 2 (first call); MB: most over idle
+phrase, any time           old      90.0 /    93.6 (     95)   23 MB   new      35.2 /    35.2 (     38)   19 MB   30000 traces, complete true
+word, any time             old      36.4 /    36.6 (     40)    0 MB   new      20.7 /    20.1 (     25)    4 MB   30000 traces, complete true
+model, any time            old      99.8 /   101.4 (    100)   24 MB   new      44.6 /    42.8 (     44)   24 MB   100000 traces, complete false
+user of a span, any time   old      56.8 /    57.2 (     57)    0 MB   new      15.2 /    14.9 (     16)    1 MB   412 traces, complete true
+score, any time            old     695.2 /   731.4 (    722)   40 MB   new     154.3 /   154.6 (    154)   38 MB   60133 traces, complete true
+user, any time             old       7.6 /     7.5 (      8)    0 MB   new       7.7 /     7.6 (      8)    0 MB   104 traces, complete true
+errors, any time           old      11.4 /    11.4 (     12)    1 MB   new      11.6 /    11.6 (     12)    1 MB   14872 traces, complete true
+no condition, any time     old      22.8 /    22.9 (     25)    6 MB   new      23.1 /    24.8 (     26)    6 MB   100000 traces, complete false
+phrase, 24 h               old      49.3 /    50.7 (     48)    0 MB   new       8.3 /     8.5 (      9)    0 MB   1000 traces, complete true
+word, 24 h                 old      17.5 /    18.5 (     18)    0 MB   new       5.5 /     5.6 (      5)    0 MB   1000 traces, complete true
+model, 24 h                old      52.3 /    56.0 (     52)    0 MB   new       9.0 /     9.0 (      9)    0 MB   5000 traces, complete true
+user of a span, 24 h       old      40.0 /    43.7 (     39)    0 MB   new       7.8 /     7.8 (      9)    0 MB   19 traces, complete true
+score, 24 h                old     510.0 /   505.7 (    485)    0 MB   new      46.6 /    46.2 (     47)    0 MB   1987 traces, complete true
+user, 24 h                 old       4.7 /     4.7 (      5)    0 MB   new       4.6 /     4.9 (      5)    0 MB   10 traces, complete true
+errors, 24 h               old       5.7 /     5.7 (      6)    0 MB   new       5.5 /     5.5 (      6)    0 MB   509 traces, complete true
+no condition, 24 h         old       7.2 /     6.9 (      8)    0 MB   new       6.7 /     6.8 (      7)    0 MB   10000 traces, complete true

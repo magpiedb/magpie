@@ -925,6 +925,16 @@ fn the_numbers_are_those_of_the_traces_of_the_list() {
             let mut reader = TraceReader::new(&st).unwrap();
             let end = |sort| st.find_traces(&TraceQuery { sort, limit: 1, ..Default::default() }).unwrap().traces.first().map(|t| t.started_at);
             assert_eq!(reader.ends().unwrap(), end(Sort::Oldest).zip(end(Sort::Newest)), "{ctx}");
+            let starts: Vec<i64> = st.find_traces(&TraceQuery { limit: 1_000, ..Default::default() }).unwrap().traces.iter().map(|t| t.started_at).collect();
+            for _ in 0..12 {
+                let near = |r: &mut Rng| if starts.is_empty() { 0 } else { r.pick(&starts) + r.below(3) as i64 - 1 };
+                let (from, to) = (near(&mut r), near(&mut r));
+                let (from, to) = (r.pick(&[i64::MIN, from]), r.pick(&[to, i64::MAX]));
+                let (width, n) = (r.pick(&[1, 7, 60_000]), r.pick(&[1, 2, 5, 20, starts.len(), starts.len() + 1]));
+                let held = |w: i128| starts.iter().filter(|&&at| at >= from && at < to && at as i128 >= to as i128 - w).count();
+                let want = (0..65).map(|k| (width as i128) << k).find(|&w| held(w) >= n).map(|w| w.min(i64::MAX as i128) as i64);
+                assert_eq!(reader.window_of(from, to, width, n).unwrap(), want, "{ctx}: from {from} to {to}, width {width}, {n} traces");
+            }
             for _ in 0..12 {
                 bounds(&mut r);
                 let mut q = TraceQuery { sort: Sort::Newest, preview_chars: None, ..trace_query(&mut r) };

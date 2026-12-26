@@ -380,6 +380,99 @@ fn the_work_does_not_follow_the_clock() {
     }
 }
 
+/// The windows of a query with a join, against those of before (`reference`): fewer plans, the same matches counted.
+/// `ages`: the start of each trace, in minutes before the newest one; `matches`: which of them match, by place.
+fn windows(name: &str, ages: &[i64], matches: fn(usize) -> bool, max: usize, filter: Value) -> (stats::Stats, stats::Work, stats::Work) {
+    let dir = temp(name);
+    let store = Store::open(dir.join("store"), Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap();
+    // Several segments, each with traces of every age.
+    for part in 0..4 {
+        let of = ages.iter().enumerate().filter(|(i, _)| i % 4 == part);
+        store.write(of.map(|(i, age)| Span { input: if matches(i) { "where is my refund" } else { "hello" }.into(), ..Span::new(format!("t{i:05}"), "s", "agent_run", T0 - age * MIN) })).unwrap();
+        store.commit().unwrap();
+    }
+    let q: TraceQuery = serde_json::from_value(json!({"filter": filter, "anySpan": [{"text": {"contains": "efun"}}]})).unwrap();
+    let (old, before) = reference::compute_counted(&store, &q, 48, T0, max).unwrap();
+    let (new, now) = stats::compute_counted(&store, &q, 48, T0, max).unwrap();
+    assert_eq!(new, old, "{name}");
+    assert_eq!(now.counted, before.counted, "{name}");
+    println!("{name}: {before:?} before, {now:?} now");
+    store.close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    (new, now, before)
+}
+
+/// Each window walks the word list again for a `contains`: 30 days were 17 walks. A range with fewer traces than the
+/// cap is one window; with more, the first window holds the cap, and the next ones double.
+#[test]
+fn a_join_is_not_run_in_every_small_window() {
+    let ages: Vec<i64> = (0..720).map(|h| h * 60).collect();
+    let (s, now, before) = windows("one-window", &ages, |i| i % 2 == 0, 100_000, json!({}));
+    assert_eq!((s.count, now.calls, before.calls), (Some(360), 1, 17));
+    // The last 24 hours, with an end that is before the newest trace.
+    let (s, now, before) = windows("one-day", &ages, |i| i % 2 == 0, 100_000, json!({"from": T0 - 48 * 60 * MIN, "to": T0 - 24 * 60 * MIN}));
+    assert_eq!((s.count, now.calls, before.calls), (Some(12), 1, 12));
+    // The newest 100 traces lie in 99 hours: the first window is 2^13 minutes (137 hours), then 2^14 (273), where the
+    // 100 matches are.
+    let (s, now, before) = windows("capped", &ages, |i| i % 2 == 0, 100, json!({}));
+    assert_eq!((s.scanned, s.complete, now.calls, before.calls), (100, false, 2, 15));
+}
+
+/// The promise of D-ui-9: the work covers at most twice the time that holds the newest matches of the cap. Few traces in
+/// the last 5 hours over a dense older time: windows that grow faster than by 2 jump into the dense part (by 16: from 256
+/// minutes to 4,096, all 3,000 old traces counted).
+#[test]
+fn a_thin_recent_time_does_not_pay_for_a_dense_older_one() {
+    // One trace every 10 minutes for 5 hours, then ten a minute for 5 hours.
+    let ages: Vec<i64> = (0..30).map(|i| i * 10).chain((0..3_000).map(|i| 300 + i / 10)).collect();
+    let (all, half): (fn(usize) -> bool, fn(usize) -> bool) = (|_| true, |i| i % 2 == 0);
+    for (matches, max) in [(all, 20), (all, 29), (all, 60), (half, 14), (half, 25), (half, 200)] {
+        let (s, now, _) = windows("thin", &ages, matches, max, json!({}));
+        assert_eq!((s.scanned, s.complete), (max as u64, false));
+        let twice = 2 * (T0 + 1 - s.from.unwrap());
+        let held = ages.iter().enumerate().filter(|&(i, age)| matches(i) && age * MIN < twice).count() as u64;
+        assert!(now.counted <= held, "cap {max}: {} counted, {held} matches in twice the time of the cap", now.counted);
+    }
+}
+
+/// Exactly as many matches as the cap, and older traces that do not match: all of them are within the window that holds
+/// the matches (64 minutes), so the answer is complete. With a first window from the start of the newest trace number
+/// `cap`, the reading stopped there and said that it is not.
+#[test]
+fn as_many_matches_as_the_cap_are_complete() {
+    let ages: Vec<i64> = (0..60).collect();
+    let (s, now, _) = windows("exact", &ages, |i| i < 40, 40, json!({}));
+    assert_eq!((s.count, s.scanned, s.complete), (Some(40), 40, true), "{now:?}");
+    let (s, ..) = windows("exact-spread", &ages, |i| i % 3 == 0, 20, json!({}));
+    assert_eq!((s.count, s.scanned, s.complete), (Some(20), 20, true));
+    let (s, ..) = windows("exact-less", &ages, |i| i < 40, 39, json!({}));
+    assert_eq!((s.count, s.scanned, s.complete), (None, 39, false));
+}
+
+/// All traces start together, far more than the cap; and an empty store.
+#[test]
+fn one_start_and_no_trace() {
+    let (s, now, _) = windows("one-start", &[0; 500], |i| i % 2 == 0, 100, json!({}));
+    assert_eq!((s.scanned, s.complete, now.counted), (100, false, 250));
+    let (s, now, _) = windows("no-trace", &[], |_| true, 100, json!({}));
+    assert_eq!((s.count, now.calls), (Some(0), 0));
+}
+
+/// The engine refuses a pattern of steps with too many candidate traces in one call, so its windows stay small; a query
+/// with no join keeps them too: its plans are cheap, and the look at the start times is not.
+#[test]
+fn steps_and_plain_queries_keep_their_windows() {
+    let dir = temp("same-windows");
+    let store = refund_store(&dir, 300, 30, T0);
+    for q in [json!({}), json!({"filter": {"hasError": false}}), json!({"filter": {"or": [{"userId": "u"}, {"not": {"name": "x"}}]}}), json!({"steps": [{"span": {"kind": "agent_run"}}]}), json!({"anyOf": [[{"span": {"kind": "agent_run"}}]]})] {
+        let query: TraceQuery = serde_json::from_value(q.clone()).unwrap();
+        let (old, before) = reference::compute_counted(&store, &query, 48, T0, 1_000).unwrap();
+        assert_eq!(stats::compute_counted(&store, &query, 48, T0, 1_000).unwrap(), (old, before), "{q}");
+    }
+    Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Numbers that look random and are the same in every run (splitmix64).
 struct Rng(u64);
 impl Rng {
@@ -492,7 +585,7 @@ fn random_query(r: &mut Rng) -> TraceQuery {
 #[test]
 fn the_answer_of_random_queries_is_the_one_of_before() {
     let seeds = std::env::var("MAGPIE_STATS_SEEDS").map_or(6, |n| n.parse::<u64>().unwrap());
-    let (mut capped, mut whole, mut errors, mut tied, mut empty) = (0, 0, 0, 0, 0);
+    let (mut capped, mut whole, mut errors, mut tied, mut empty, mut joined) = (0, 0, 0, 0, 0, 0);
     for seed in 0..seeds {
         let mut r = Rng(seed);
         let dir = temp(&format!("random-{seed}"));
@@ -510,8 +603,11 @@ fn the_answer_of_random_queries_is_the_one_of_before() {
                 match (new, old) {
                     (Ok((new, work)), Ok((old, old_work))) => {
                         assert_eq!(new, old, "{ctx}");
-                        // The caps are smaller than a page, so the calls of the engine are the same too.
-                        assert_eq!(work, old_work, "{ctx}");
+                        // The caps are smaller than a page. The same matches are counted; the calls are fewer, because the
+                        // first windows of a query with a join are read as one (the module comment of stats.rs).
+                        assert_eq!(work.counted, old_work.counted, "{ctx}");
+                        assert!(work.calls <= old_work.calls, "{ctx}: {work:?}, before {old_work:?}");
+                        joined += u64::from(work.calls < old_work.calls);
                         (capped, whole, empty) = (capped + u64::from(!new.complete), whole + u64::from(new.complete), empty + u64::from(new.scanned == 0));
                         if !new.complete && max > 0 {
                             let more = reference::compute_counted(&store, &q, bars, NOW, max + 1).unwrap().0;
@@ -539,8 +635,8 @@ fn the_answer_of_random_queries_is_the_one_of_before() {
         store.close().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
-    println!("{whole} whole, {capped} over the cap ({tied} cut through equal starts), {empty} of no trace, {errors} errors");
-    assert!(whole > 100 && capped > 100 && tied > 20 && errors > 10, "{whole} {capped} {tied} {errors}");
+    println!("{whole} whole, {capped} over the cap ({tied} cut through equal starts), {empty} of no trace, {errors} errors, {joined} with fewer windows");
+    assert!(whole > 100 && capped > 100 && tied > 20 && errors > 10 && joined > 100, "{whole} {capped} {tied} {errors} {joined}");
 }
 
 /// F194: more traces than a page of `find_traces` (10,000), and the answer reads no string of a row. The old route read

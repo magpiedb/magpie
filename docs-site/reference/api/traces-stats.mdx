@@ -127,6 +127,8 @@ The server reads the traces newest first, in time windows that double, from one 
 
 In each window, it gives every span condition the window's start as its lowest start: no answer changes. The engine's joins and counts cover only the windows read.
 
+A query with a condition on spans or scores is expensive to run many times. Its first windows are read as one, up to the first window that holds 100,000 traces, whatever they match. If no window holds that many, one window covers the whole time. A query with steps keeps the small windows.
+
 With more matches than the cap, the server reads the time from the newest trace back to at most twice the time that holds the newest 100,000 matches, whatever the server's clock. Older matches cost nothing.
 </Accordion>
 

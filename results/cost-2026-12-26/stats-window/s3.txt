@@ -1,0 +1,50 @@
+uniq bucket MB 800
+word, any time             old  requests   43  bytes  122,683,392    1601 ms
+word, any time             new  requests   43  bytes  122,683,392    1544 ms
+no such word, any time     old  requests   20  bytes  114,556,928     776 ms
+no such word, any time     new  requests   20  bytes  114,556,928     771 ms
+user of a span, any time   old  requests   36  bytes   20,971,520    1139 ms
+user of a span, any time   new  requests   36  bytes   20,971,520    1080 ms
+model, any time            old  requests   36  bytes   20,971,520    1199 ms
+model, any time            new  requests   36  bytes   20,971,520    1116 ms
+score, any time            old  requests   49  bytes   32,768,000    2132 ms
+score, any time            new  requests   49  bytes   32,768,000    1265 ms
+no condition, any time     old  requests   24  bytes   14,680,064     701 ms
+no condition, any time     new  requests   24  bytes   14,680,064     700 ms
+word, 24 h                 old  requests   30  bytes  118,489,088    1135 ms
+word, 24 h                 new  requests   30  bytes  118,489,088    1092 ms
+no such word, 24 h         old  requests   20  bytes  114,556,928     756 ms
+no such word, 24 h         new  requests   20  bytes  114,556,928     758 ms
+user of a span, 24 h       old  requests   23  bytes   16,777,216     708 ms
+user of a span, 24 h       new  requests   23  bytes   16,777,216     647 ms
+model, 24 h                old  requests   23  bytes   16,777,216     718 ms
+model, 24 h                new  requests   23  bytes   16,777,216     663 ms
+score, 24 h                old  requests   26  bytes   19,660,800    1266 ms
+score, 24 h                new  requests   26  bytes   19,660,800     659 ms
+no condition, 24 h         old  requests   18  bytes   12,582,912     497 ms
+no condition, 24 h         new  requests   18  bytes   12,582,912     481 ms
+idle bucket MB 680
+word, any time             old  requests   70  bytes   45,613,056    2144 ms
+word, any time             new  requests   70  bytes   45,613,056    2154 ms
+no such word, any time     old  requests   28  bytes   29,360,128     735 ms
+no such word, any time     new  requests   28  bytes   29,360,128     725 ms
+user of a span, any time   old  requests   65  bytes   45,088,768    2075 ms
+user of a span, any time   new  requests   65  bytes   45,088,768    1958 ms
+model, any time            old  requests   43  bytes   37,486,592    1325 ms
+model, any time            new  requests   43  bytes   37,486,592    1262 ms
+score, any time            old  requests   93  bytes   87,556,096    3464 ms
+score, any time            new  requests   93  bytes   87,556,096    2322 ms
+no condition, any time     old  requests   37  bytes   30,670,848    1060 ms
+no condition, any time     new  requests   37  bytes   30,670,848    1089 ms
+word, 24 h                 old  requests   47  bytes   38,010,880    1411 ms
+word, 24 h                 new  requests   47  bytes   38,010,880    1391 ms
+no such word, 24 h         old  requests   28  bytes   29,360,128     727 ms
+no such word, 24 h         new  requests   28  bytes   29,360,128     736 ms
+user of a span, 24 h       old  requests   42  bytes   37,486,592    1272 ms
+user of a span, 24 h       new  requests   42  bytes   37,486,592    1211 ms
+model, 24 h                old  requests   43  bytes   37,486,592    1350 ms
+model, 24 h                new  requests   43  bytes   37,486,592    1290 ms
+score, 24 h                old  requests   60  bytes   60,817,408    2671 ms
+score, 24 h                new  requests   60  bytes   60,817,408    1534 ms
+no condition, 24 h         old  requests   37  bytes   30,670,848    1059 ms
+no condition, 24 h         new  requests   37  bytes   30,670,848    1052 ms
