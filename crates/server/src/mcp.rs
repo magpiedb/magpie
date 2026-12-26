@@ -668,20 +668,25 @@ async fn query<T: Send + 'static>(srv: &Server, tenant: Option<String>, f: impl 
 }
 
 /// One page of the spans of a trace (`Store::trace_spans`: from columns), each with the first `text` characters of
-/// its input, output and error (one stored span read per row, `Store::get_span`), and on the first page the trace's
+/// its input, output and error (of the stored span that `Store::get_span` gives), and on the first page the trace's
 /// scores (at most `MAX_SCORES`).
 fn trace(s: &Store, trace_id: &str, limit: usize, cursor: Option<String>, text: usize) -> Result<Value, Error> {
     let first = cursor.is_none();
     let page = s.trace_spans(&TraceSpansQuery { trace_id: trace_id.to_owned(), limit, cursor })?;
+    let ids: Vec<&str> = page.spans.iter().map(|l| l.span_id.as_str()).collect();
+    // Each text is cut as its span is read: the whole texts of a page are never held together.
+    let stored = magpiedb::internals::map_spans(s, trace_id, &ids, |full| {
+        (to_value(&full.status), cut_to(&full.input, text), cut_to(&full.output, text), full.error.as_ref().map(|e| cut_to(e, text)))
+    })?;
     let mut spans = Vec::with_capacity(page.spans.len());
-    for light in &page.spans {
+    for (light, stored) in page.spans.iter().zip(stored) {
         let mut row = to_value(light);
-        if let Some(full) = s.get_span(trace_id, &light.span_id)? {
-            row["status"] = to_value(&full.status);
-            row["input"] = cut_to(&full.input, text).into();
-            row["output"] = cut_to(&full.output, text).into();
-            if let Some(e) = &full.error {
-                row["error"] = cut_to(e, text).into();
+        if let Some((status, input, output, error)) = stored {
+            row["status"] = status;
+            row["input"] = input.into();
+            row["output"] = output.into();
+            if let Some(e) = error {
+                row["error"] = e.into();
             }
         }
         spans.push(row);
