@@ -12018,3 +12018,18 @@ The reference row does no new work: its differences are the noise of the threads
 - The caches of the disk were emptied for one store on one virtual disk.
 
 **Run it.** `cargo test --release -p magpiedb --test score_joins`; counts: `T=<that binary> bash results/10wh-scores/count.sh <store> <score name> <user>`; times: `python3 results/10wh-scores/time.py <old server> <new server> <store>:<score name>`.
+
+## F196. A lease renewal after a lost answer put an older commit on top of a newer one; found in the review of #62, now fixed
+
+**The fault.** The service made the manifest of commit A, and its answer was lost. The upload of the next commit began, one of its files failed, and the uploader renewed its lease while the other files went to their end (F192). It renewed the commit that it knew, the one BEFORE A. The number of A was taken by its own writer, so the renewal went out under the next number. The newest manifest then held the older commit.
+
+**What it cost.** A reader, or a start on a new disk, did not see the writes of A until the next upload that worked. A caller that waited for A was told that it is in the bucket. `renew` had this fault before #62; a file that fails while others are on their way made it easier to meet.
+
+**The rule now.** A renewal that finds a newer manifest of its own writer takes it as its answer (`Up::put`, `crates/s3/src/writer.rs`). An older commit is never sent on top.
+
+**Proof.** `a_renewal_after_a_lost_answer_keeps_the_newer_commit`: without the fix the newest manifest has log record 1, not 2. It runs on a bucket in memory.
+
+**Also fixed in this round of merges.**
+
+- A contract with `forEach` kept the evidence of every anchor before it looked at its bound. 200 anchors over 2,000 spans held 16.7 MB, now under 4 MB: `crates/core/tests/contract_memory.rs`.
+- The model column of the viewer could show a trace with a part of its models, when a commit came between two of its shared requests. The rows then ask one by one: `web/viewer/src/test/models.test.tsx`.

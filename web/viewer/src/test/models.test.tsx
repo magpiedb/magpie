@@ -144,6 +144,25 @@ describe('the models of many rows', () => {
     expect(perRow()).toBe(50);
   });
 
+  it('a commit between the requests of a batch: one request per row, never the old models with the new', async () => {
+    const ids = fill(50, 3);
+    const before = store[ids[0]];
+    store[ids[0]] = [];
+    let came = false;
+    answer = async (b) => {
+      // The answers of the other models are made first, then the commit comes, then the answer of m001.
+      if (b.filter.model === 'm001' && !came) {
+        await new Promise((r) => setTimeout(r, 20));
+        came = true;
+        store[ids[0]] = [...before, 'm000', 'm001'];
+      }
+      return undefined;
+    };
+    const got = (await ask(client(), ids)).map(shown);
+    expect(came).toBe(true);
+    expect(got[0]).toEqual(wanted(ids[0]));
+  });
+
   it('a request that fails once is asked again, as a batch', async () => {
     const ids = fill(50, 3);
     answer = (_, n) => (n === 3 ? no(503) : undefined);

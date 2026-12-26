@@ -1187,7 +1187,8 @@ impl Up {
     /// - It is `m` itself, sent before: `m` is published. (The same manifest tried a second time.)
     /// - It is another publication of this writer: an OLDER commit, or a renewal of the lease, whose answer was
     ///   lost. Then `m` is NOT in the bucket. The stored manifest becomes this writer's newest (`done`: the
-    ///   status and the note say what the bucket holds), and `m` goes out under the next number.
+    ///   status and the note say what the bucket holds), and `m` goes out under the next number. But when `m` is
+    ///   itself a renewal, of the commit before the stored one, the stored manifest is the answer: `m` is never sent.
     ///
     /// Taking the writer's own id as "this upload is done" told the status, and a stop, that a commit was in the
     /// bucket when an older one was: after the loss of the disk, a write that was reported as uploaded was gone.
@@ -1233,6 +1234,11 @@ impl Up {
                 Some((sent, p)) if !renewal && sent.same_publication(&stored) => *p,
                 _ => self.last_point,
             };
+            // `m` renews the lease of the commit before that one: the bucket is ahead of it. The stored manifest is the
+            // renewal then. Sent under the next number, `m` would put the older commit on top of the newer one.
+            if self.last.as_ref().is_some_and(|last| last.same_publication(&m)) {
+                return Ok((stored, its_point));
+            }
             m.n = stored.n + 1;
             self.done(stored, its_point);
         }
@@ -1467,6 +1473,30 @@ mod tests {
         rig.bucket_is_whole(&p);
         let again = |n: &str| n.ends_with(".del");
         assert_eq!(rig.s3.take_puts().iter().filter(|(k, _)| k.starts_with("seg/") && !again(k)).count(), p.1.iter().filter(|(n, _)| !again(n)).count());
+    }
+
+    /// The answer to the manifest of a commit is lost, and then the lease is renewed (in the long upload of the next
+    /// commit): the renewal keeps the commit that the bucket has, and never puts the one before it on top.
+    #[test]
+    fn a_renewal_after_a_lost_answer_keeps_the_newer_commit() {
+        let mut rig = Rig::new("lost-answer", HOUR);
+        let p = rig.commit();
+        rig.s3.refuse(|key| key.starts_with("manifest/"));
+        assert!(rig.up.upload(&p).is_err());
+        rig.s3.refuse(|_| false);
+        // The service made it all the same.
+        let sent = rig.up.unsure.clone().unwrap().0;
+        assert!(rig.up.bucket.put_manifest(&sent).unwrap());
+        rig.up.renew().map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+        // It counts for its commit point: a waiter for it is told.
+        assert_eq!((rig.up.last.as_ref().unwrap().wal_seq, rig.up.last_point, rig.up.unsure.is_none()), (p.0.wal_seq, p.2, true));
+        // The next renewal is one of this commit, and the next commit goes on after it.
+        rig.up.renew().map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+        let next = rig.commit();
+        rig.up.upload(&next).map_err(why).unwrap();
+        rig.bucket_is_whole(&next);
     }
 
     /// With no failure: each new file once, one manifest, and no list.

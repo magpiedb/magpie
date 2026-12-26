@@ -108,8 +108,9 @@ async function together(ids: string[], signal: AbortSignal): Promise<Map<string,
       else found.set(id, [row]);
     }
     // The filter found fewer spans than the sum by model: a name too long for the index (65,530 bytes), or spans
-    // deleted in between. Never a list with a model missing.
-    if (count < m.count) return null;
+    // deleted in between. More spans: a commit came in between, and the answers of the other models are older. Never a
+    // list with a model missing.
+    if (count !== m.count) return null;
   }
   return found;
 }

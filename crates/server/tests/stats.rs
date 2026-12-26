@@ -477,6 +477,8 @@ fn random_query(r: &mut Rng) -> TraceQuery {
     }
     if r.chance(10) {
         q["steps"] = json!([{"span": {"kind": "agent_run"}}, {"span": {"kind": "tool_call"}}]);
+    } else if r.chance(15) {
+        q["anyOf"] = json!([[{"span": {"kind": "agent_run"}}, {"span": {"kind": "tool_call"}}], [{"span": span_condition(r, false)}]]);
     }
     if r.chance(4) {
         q["anySpan"] = json!([{"text": {"contains": ""}}]); // an error

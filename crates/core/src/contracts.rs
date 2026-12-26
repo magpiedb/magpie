@@ -1361,7 +1361,9 @@ impl Store {
         let (mut failed_seen, mut unknown_seen) = (0u64, 0u64);
         for (num, id) in &traces {
             let mut memo = lim.memo;
-            let outcome = match eval.trace(*num, id, parents.get(num).unwrap_or(&empty), &mut values, &mut memo) {
+            let keep = labeled.contains(id.as_str());
+            let room = if keep { lim.evidence_bytes - evidence_bytes } else { 0 };
+            let outcome = match eval.trace(*num, id, parents.get(num).unwrap_or(&empty), &mut values, &mut memo, keep.then_some(room)) {
                 Ok(o) => o,
                 Err(cut) => {
                     stop(&mut run, limit(cut));
@@ -1373,7 +1375,6 @@ impl Store {
                 Verdict::Unknown => (unknown_seen < MAX_SAMPLES as u64).then(|| outcome.evidence[0].clone()),
                 Verdict::Pass => None,
             };
-            let keep = labeled.contains(id.as_str());
             let mut bytes = sample.as_ref().map_or(0, |e| serde_json::to_vec(e).map_or(0, |v| v.len() as u64));
             if keep {
                 bytes += outcome.evidence.iter().map(|e| serde_json::to_vec(e).map_or(0, |v| v.len() as u64)).sum::<u64>();
@@ -1520,8 +1521,11 @@ impl Eval<'_> {
         })
     }
 
-    /// The verdict of one trace, and its evidence.
-    fn trace(&mut self, num: u64, id: &str, edges: &[(String, String)], values: &mut Values, memo: &mut u64) -> std::result::Result<Outcome, Cut> {
+    /// The verdict of one trace, and its evidence. A PASS with `forEach` has evidence for each anchor, and each can name
+    /// every span of the trace: it is kept only for a trace of `verify_contract` (`room`: the bytes of evidence that are
+    /// left), and no more of it than the first bytes over that. The caller then stops at `LimitHit::EvidenceBytes`.
+    #[allow(clippy::too_many_arguments)]
+    fn trace(&mut self, num: u64, id: &str, edges: &[(String, String)], values: &mut Values, memo: &mut u64, mut room: Option<u64>) -> std::result::Result<Outcome, Cut> {
         if let (Some(x), Some((_, nanos))) = (self.cost_sel, &self.compiled.cost) {
             return self.cost(x, *nanos, num, id);
         }
@@ -1552,7 +1556,13 @@ impl Eval<'_> {
                         unknown = e.evidence.pop();
                     }
                 }
-                Verdict::Pass => passes.append(&mut e.evidence),
+                Verdict::Pass => {
+                    if let Some(left) = room {
+                        let bytes = e.evidence.iter().map(|e| serde_json::to_vec(e).map_or(0, |v| v.len() as u64)).sum::<u64>();
+                        room = left.checked_sub(bytes);
+                        passes.append(&mut e.evidence);
+                    }
+                }
             }
         }
         Ok(match unknown {
