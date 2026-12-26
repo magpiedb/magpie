@@ -23,6 +23,7 @@ Every store:
 - **The summary strip of the viewer is faster on large stores.** `POST /v1/traces/stats` over 90,000 traces needs 91 times fewer instructions, with the same answer: [F194](docs/FINDINGS.md).
 - **Score conditions read less.** A trace list or a sum of scores for one trace or one user no longer reads every score of the store. For all traces it does a third to a quarter of the work: [F195](docs/FINDINGS.md).
 - **Fewer files after a large load.** A load of real chats ends in 1 segment, not 2, and takes 0.9% less disk: [F176](docs/FINDINGS.md).
+- **The web viewer survives a dropped connection.** An answer cut in the middle is asked again. If it stays cut, the page says so, and a live list comes back by itself. Before, the page showed "Something went wrong!" until a reload.
 - When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
 - **Writes stay in their memory limit.** The error text of a span now counts for the commit, as its input does. Before, a store with no commit timer could hold any amount of error text: [F178](docs/FINDINGS.md).
 - **The open after a crash stays in the limit too.** It applies the write log one record at a time and commits as it goes. Before, it held the whole log at once.

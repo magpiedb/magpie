@@ -105,7 +105,13 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     cache: 'no-store',
     signal,
   });
-  const data = await res.json().catch(() => null);
+  // A 200 whose body does not end (the connection dropped) is a failed request, not the answer `null`: a page would
+  // break on it. The body of an error status is only for its text.
+  const data = await res.json().catch((error: unknown) => {
+    if (!res.ok) return null;
+    if (signal?.aborted) throw error;
+    throw new Error('The connection to the server dropped before the answer ended.', { cause: error });
+  });
   // A 401 of a request sent with a key that is no longer the key (it was forgotten or replaced meanwhile) changes
   // nothing: it must not remove the new key.
   if (res.status === 401 && (storage()?.getItem(KEY) ?? null) === (key ?? null)) {
