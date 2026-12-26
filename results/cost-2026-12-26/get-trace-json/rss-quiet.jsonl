@@ -1,0 +1,4 @@
+{"server": "old", "case": "get_trace x1", "peak_rss_mb": [156, 151, 151, 151, 112, 151], "median": 151.0}
+{"server": "old", "case": "get_trace x4", "peak_rss_mb": [359, 336, 307, 378, 371, 350], "median": 354.5}
+{"server": "new", "case": "get_trace x1", "peak_rss_mb": [147, 190, 147, 148, 149, 148], "median": 148.0}
+{"server": "new", "case": "get_trace x4", "peak_rss_mb": [365, 372, 355, 324, 318, 364], "median": 359.5}

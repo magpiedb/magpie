@@ -4,7 +4,7 @@
 
 Old: commit `3a4a72a4`. New: this branch. Made-up text: a trace of 10,000 spans, 24.9 MB as JSON.
 
-Machine: a cloud VM, 4 cores (Xeon 2.10 GHz), Linux. **It was busy**: other builds ran (load 4 to 9). The times are a direction, not a result to publish.
+Machine: a cloud VM, 4 cores (Xeon 2.10 GHz), Linux. The runs of 2026-12-26 07:20 UTC (`time-quiet.jsonl`, `rss-quiet.jsonl`) had the machine alone. The older ones (`time.jsonl`, `rss.jsonl`, `rss-long.txt`) ran next to other builds (load 4 to 9).
 
 | File | What | Command |
 |---|---|---|
@@ -13,7 +13,19 @@ Machine: a cloud VM, 4 cores (Xeon 2.10 GHz), Linux. **It was busy**: other buil
 | `rss.jsonl` | peak RSS, 6 fresh servers of each | `python3 rss.py <old> <new> [cores]` |
 | `rss-long.txt` | peak RSS, longer, 8 clients | `python3 rss-long.py <old> <new>` |
 
-## Times: p99 in ms, round 1 / round 2
+## Times: p99 in ms, round 1 / round 2, quiet machine
+
+| While another client reads | `/healthz` old | new | OTLP write old | new |
+|---|---|---|---|---|
+| nothing | 0.5 / 1.0 | 1.0 / 1.3 | 1.3 / 1.0 | 1.2 / 1.0 |
+| the trace, 1 client | 41.2 / 38.4 | 4.6 / 5.2 | 42.5 / 39.3 | 5.7 / 5.9 |
+| the trace, 4 clients | 171.1 / 173.9 | 7.5 / 8.2 | 180.8 / 175.4 | 20.8 / 21.7 |
+| a list of 2,000 rows, 1 client | 4.7 / 4.2 | 4.7 / 4.9 | 5.8 / 6.0 | 5.4 / 5.7 |
+| a list of 2,000 rows, 4 clients | 6.1 / 5.6 | 5.0 / 5.3 | 17.0 / 17.3 | 14.8 / 17.7 |
+
+So the gain is for big traces; the lists show none on a quiet machine.
+
+The same on a busy machine:
 
 | While another client reads | `/healthz` old | new | OTLP write old | new |
 |---|---|---|---|---|
@@ -28,9 +40,10 @@ Machine: a cloud VM, 4 cores (Xeon 2.10 GHz), Linux. **It was busy**: other buil
 ## Memory
 
 - Bytes asked for at the peak of one read (a body of 2.7 MB): 2.48 times the body before, 1.83 now. Each span is freed once it is written.
-- Peak RSS is mixed, because glibc keeps freed memory per thread. On 4 cores the medians are lower. On 1 core they are lower or higher: one client 157.5 MB before and 194 now in `rss.jsonl` (about 150 or about 195 by server), four clients 353.5 and 348.
+- Peak RSS on a quiet machine, 1 core, medians of 6 servers: one client 151 MB before and 148 now, four clients 354.5 and 359.5 (`rss-quiet.jsonl`): no difference.
+- On a busy machine it was mixed, because glibc keeps freed memory per thread. On 4 cores the medians are lower. On 1 core they are lower or higher: one client 157.5 MB before and 194 now in `rss.jsonl` (about 150 or about 195 by server), four clients 353.5 and 348.
 - With 8 clients on 1 core the end of the run was 611 to 618 MB before, 600 to 653 now.
 
 ## Not measured
 
-A quiet machine, macOS, a store on S3 (no MinIO here), real text.
+macOS, a store on S3 (no MinIO here), real text.
