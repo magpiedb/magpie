@@ -43,7 +43,7 @@ The server must not run on the same store: the import is a writer, and with a se
 | `--prices` | the built-in table | The server's price table. Since 0.2.0: the table in the box, the file over it, and `--no-builtin-prices` (only the file). A span with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
 | `--mask` | none | The server's mask policy. Old traces are masked as live ingest masks them, before they are stored ([Masking](/reference/mapping-cost-masking#masking)). |
 | `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
-| `--store-block-kb` | `1024` | As the server's flag: the [size of the blocks](/reference/server#block-size) of the stored spans. From the next release. |
+| `--store-block-kb` | `1024` | As the server's flag: the [size of the blocks](/reference/server#block-size) of the stored spans. Since 0.3.0. |
 
 ## Formats
 

@@ -48,7 +48,7 @@ The server answers in one line; the API pages show it formatted. The answers com
 | `POST` | `/v1/purge` | `write` | [Remove deleted data from the disk](/reference/api/delete#purge-deleted-data) |
 | `GET` | `/v1/storage` | `read` | [Where the store is, and its size](/reference/api/storage-health#get-the-store-size) |
 | `GET` | `/v1/mask` | `read` | [What the mask policy replaced](/reference/api/storage-health#get-the-mask-counts) |
-| `GET` | `/v1/version` | `read` | The server's name and version, its store format and GenAI mapping: `{"genaiMapping":4,"name":"magpie-server","storeFormat":14,"version":"0.2.1"}`. `magpie-server doctor` uses it. |
+| `GET` | `/v1/version` | `read` | The server's name and version, its store format and GenAI mapping: `{"genaiMapping":4,"name":"magpie-server","storeFormat":14,"version":"0.3.0"}`. `magpie-server doctor` uses it. |
 | `GET` | `/v1/openapi.json` | `read` | The OpenAPI 3.1 document of every route: bodies, answers, errors and the right of each route (`x-magpie-right`).  See [Build your own UI](/guides/build-your-own-ui#get-typescript-types). |
 | `POST` | `/mcp` | `read` | [Read-only tools for AI agents (MCP)](/guides/mcp). `--no-mcp` turns it off. |
 | `GET` | `/metrics` | `read` | [Prometheus metrics](/operations/metrics). With tenants, only on the separate metrics port, which needs no key. |
@@ -81,7 +81,7 @@ Make keys and set up tenants: [Tenants, API keys and TLS](/reference/tenants-and
 
 ## Request bodies
 
-- Every body is JSON. The field names are the Rust names in camelCase, the same as the Node package (the types are in `index.d.ts` of the npm package `magpiedb`: [the file of 0.2.1](https://github.com/magpiedb/magpie/blob/v0.2.1/bindings/node/index.d.ts)).
+- Every body is JSON. The field names are the Rust names in camelCase, the same as the Node package (the types are in `index.d.ts` of the npm package `magpiedb`: [the file of 0.3.0](https://github.com/magpiedb/magpie/blob/v0.3.0/bindings/node/index.d.ts)).
 - `null` is the same as a missing field. An empty body is `{}`.
 - The server refuses an unknown field with `400`, with its line and column. A typo is never a filter that matches everything.
 - Since 0.2.0, the server also takes what a person types ([Quick queries](/queries/quick-queries)). A body in the full shape is read as it always was. The library takes the full shape only. The short forms:
