@@ -247,6 +247,45 @@ fn a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither() {
     assert_eq!(testing::DOCUMENTS_GREW.load(Ordering::Relaxed), 0, "a document is larger than the room that was counted for it");
 }
 
+/// The six names of a new segment go on Tantivy's list before its files are made (change 9 of our Tantivy), so each
+/// living segment must have all six: a name without a file fails Tantivy's look at the checksums. The groups of a load,
+/// small commits, updates with deletes and merges, with pieces and without; both indexes.
+#[test]
+fn every_segment_has_the_six_files_that_are_on_the_list() {
+    for pieces in [false, true] {
+        let dir = Dir::new("listed");
+        let st = open(&dir.0, opts(pieces), Some(groups_of(4000)));
+        for trace in 0..6 {
+            st.write(steps(trace, 8)).unwrap();
+        }
+        st.commit().unwrap();
+        assert!(testing::bulk_counts(&st)[0] > 3, "no groups");
+        st.close().unwrap();
+        let st = open(&dir.0, opts(pieces), None);
+        for k in 0..30 {
+            st.write(steps(10 + k, 3)).unwrap();
+            st.upsert(vec![span(k % 6, 0, 1000, "new ".into(), String::new())]).unwrap();
+            st.commit().unwrap();
+        }
+        st.close().unwrap(); // waits for the merges
+        for sub in ["", "traces"] {
+            let folder = testing::live(&dir.0).join(sub);
+            let read = |name: &str| -> serde_json::Value { serde_json::from_slice(&std::fs::read(folder.join(name)).unwrap()).unwrap() };
+            let (meta, list) = (read("meta.json"), read(".managed.json"));
+            let segments = meta["segments"].as_array().unwrap();
+            assert!(!segments.is_empty() && segments.len() < 25, "{sub}: {} segments: no merge ran", segments.len());
+            for segment in segments {
+                let id = segment["segment_id"].as_str().unwrap().replace('-', "");
+                for part in ["fast", "fieldnorm", "idx", "pos", "store", "term"] {
+                    let name = format!("{id}.{part}");
+                    assert!(std::fs::metadata(folder.join(&name)).is_ok_and(|m| m.len() > 0), "{sub}: no file {name}");
+                    assert!(list.as_array().unwrap().iter().any(|n| *n == *name), "{sub}: {name} is not on the list");
+                }
+            }
+        }
+    }
+}
+
 /// The places of an owner and its pointers, one by one, with every span in a group of its own (and all in one group):
 /// the group of the owner is ready last, or it is not in the index when its span is replaced or its trace is deleted.
 #[test]

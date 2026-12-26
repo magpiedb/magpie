@@ -1,0 +1,82 @@
+{
+ "flushes_per_batch": {
+  "old": {
+   "folders and other": 4.6,
+   "list of managed files": 14.4,
+   "meta.json": 2.2,
+   "segment files": 14.2,
+   "write log": 2.0,
+   "sum": 37.4
+  },
+  "new": {
+   "folders and other": 4.6,
+   "list of managed files": 3.4,
+   "meta.json": 2.2,
+   "segment files": 14.2,
+   "write log": 2.0,
+   "sum": 26.4
+  }
+ },
+ "simulated_ms_added_to_each_flush": {
+  "0": {
+   "old": {
+    "batches": 30,
+    "answer_ms_p50": 1.7,
+    "searchable_ms_p50": 514.7,
+    "searchable_ms_min_max": [
+     511.3,
+     520.9
+    ]
+   },
+   "new": {
+    "batches": 30,
+    "answer_ms_p50": 1.6,
+    "searchable_ms_p50": 513.1,
+    "searchable_ms_min_max": [
+     510.1,
+     519.5
+    ]
+   }
+  },
+  "1": {
+   "old": {
+    "batches": 30,
+    "answer_ms_p50": 2.9,
+    "searchable_ms_p50": 539.0,
+    "searchable_ms_min_max": [
+     534.1,
+     548.1
+    ]
+   },
+   "new": {
+    "batches": 30,
+    "answer_ms_p50": 2.9,
+    "searchable_ms_p50": 531.7,
+    "searchable_ms_min_max": [
+     528.0,
+     541.7
+    ]
+   }
+  },
+  "3": {
+   "old": {
+    "batches": 30,
+    "answer_ms_p50": 4.9,
+    "searchable_ms_p50": 577.5,
+    "searchable_ms_min_max": [
+     573.5,
+     639.0
+    ]
+   },
+   "new": {
+    "batches": 30,
+    "answer_ms_p50": 5.0,
+    "searchable_ms_p50": 560.2,
+    "searchable_ms_min_max": [
+     557.3,
+     569.1
+    ]
+   }
+  }
+ }
+}

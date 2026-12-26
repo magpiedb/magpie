@@ -520,6 +520,8 @@ impl IndexMerger {
             self.get_doc_id_from_concatenated_data()?
         };
 
+        target_segment.register_new_files()?;
+
         // Merge plugins in write order (matching `Index::all_plugins`):
         // inverted index, then fast_fields, store, and custom plugins.
         for plugin in builtin_plugins()

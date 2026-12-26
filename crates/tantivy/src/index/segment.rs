@@ -75,6 +75,26 @@ impl Segment {
         self.meta.relative_path(component)
     }
 
+    /// Puts the six files that every new segment has on the list of managed files, with one write
+    /// of the list. Called before the first of them is created; `open_write` then finds each name
+    /// on the list. Not here, because not every segment has them: the deletes, the temporary
+    /// store, the files of custom plugins. `open_write` registers those one by one.
+    pub(crate) fn register_new_files(&self) -> Result<(), OpenWriteError> {
+        let files = [
+            SegmentComponent::FieldNorms,
+            SegmentComponent::Terms,
+            SegmentComponent::Postings,
+            SegmentComponent::Positions,
+            SegmentComponent::FastFields,
+            SegmentComponent::Store,
+        ]
+        .map(|component| self.relative_path(component));
+        self.index
+            .directory()
+            .register_files_as_managed(&files)
+            .map_err(|io_error| OpenWriteError::wrap_io_error(io_error, files[0].clone()))
+    }
+
     /// Open one of the component file for a *regular* read.
     pub fn open_read(&self, component: SegmentComponent) -> Result<FileSlice, OpenReadError> {
         let path = self.relative_path(component);
