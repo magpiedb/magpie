@@ -1,9 +1,9 @@
 #!/bin/sh
 # Publishes a whole release with one command (docs/RELEASE.md). Only after Anurag says "publish".
 #
-#   scripts/release.sh 0.2.1 --check    looks only: is the commit ready, and what is out already
-#   scripts/release.sh 0.2.1            the release
-#   scripts/release.sh 0.2.1 server-release python-release    only these workflows; the rest with a later run
+#   scripts/release.sh 0.3.0 --check    looks only: is the commit ready, and what is out already
+#   scripts/release.sh 0.3.0            the release
+#   scripts/release.sh 0.3.0 server-release python-release    only these workflows; the rest with a later run
 #
 # 1. The commit (the tag v<version> when it is there, else the head of origin/main) has this version, a dated entry in
 #    CHANGELOG.md, and a green `ci`.

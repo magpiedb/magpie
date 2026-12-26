@@ -38,7 +38,7 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 | `magpie-server setup [--dir .] [--json]` | Print how the app in a folder sends its traces, by its language and agent framework. Writes no file. See [setup](/reference/doctor-setup). |
 | `magpie-server mcp login-code --tenant <id> \| logins \| revoke ... --keys-file <file>` | The MCP browser login of a server with `--public-url`: a one-time login code for a person with no key, the list of logins, take logins back.  See [For the admin](/guides/mcp#for-the-admin). |
 | `magpie-server mask-test --mask <file>` | Read a text on stdin. Print it masked (stdout) and the matches per rule (stderr, JSON). Stores nothing. |
-| `magpie-server --version` (`-V`) | Print the build, the store format and the GenAI mapping: `magpie-server 0.2.1 (store format 14, GenAI mapping v4)`. |
+| `magpie-server --version` (`-V`) | Print the build, the store format and the GenAI mapping: `magpie-server 0.3.0 (store format 14, GenAI mapping v4)`. |
 | `magpie-server --help` (`-h`) | Print every flag. |
 
 A wrong flag prints its reason and one line that points to `--help`, with exit code 2.
@@ -56,7 +56,7 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume. Under it, new spans and scores get `503`. `0`: no reserve. See [When the disk is full](/operations/disk-full). |
 | `--upgrade` | `never` | What the server does with a store of an older format. `never`: it does not start, changes nothing and names the commands. `auto`: it upgrades the store at its start (with tenants: at the first request of the tenant) and answers `503` until it is done; no old copy is kept.  See [Upgrade a store](/operations/upgrade). |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
-| `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. From the next release. See [Block size](#block-size). |
+| `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. Since 0.3.0. See [Block size](#block-size). |
 
 The default addresses accept local connections only. Before you accept traces from other machines (`--http-addr 0.0.0.0:4318`), turn on API keys and TLS, or use a private network.
 
@@ -213,7 +213,7 @@ The S3 flags have their own table: [S3 flags](/reference/server-s3#flags). They 
 
 | | the image |
 |---|---|
-| name | `ghcr.io/magpiedb/magpie-server:<version>` (for example `0.2.1`), and `latest` for the newest release. The `Dockerfile` in the repo root builds the same image from the sources. |
+| name | `ghcr.io/magpiedb/magpie-server:<version>` (for example `0.3.0`), and `latest` for the newest release. The `Dockerfile` in the repo root builds the same image from the sources. |
 | platforms | amd64 and arm64 |
 | contents | Debian 13 slim, the server and `ca-certificates` (for `--s3` on an `https` endpoint) |
 | user | uid and gid 10001 (named `magpie`), given as numbers, so `runAsNonRoot: true` accepts it |

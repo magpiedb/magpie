@@ -4,7 +4,7 @@ sidebarTitle: "Kubernetes"
 description: "Install magpie-server on Kubernetes with its Helm chart: one pod with a volume, API keys and TLS from Secrets, tenants, and metrics for Prometheus."
 ---
 
-Install the Helm chart from the repo (`deploy/helm/magpie-server`). It runs the image 0.2.1.
+Install the Helm chart from the repo (`deploy/helm/magpie-server`). It runs the image 0.3.0.
 
 ```sh
 git clone https://github.com/magpiedb/magpie
@@ -90,7 +90,7 @@ Use image 0.2.0 or newer for metrics. The chart refuses `metrics.enabled` with t
 ```sh
 helm upgrade magpie-server deploy/helm/magpie-server \
   -n observability --reuse-values \
-  --set image.tag=0.2.1 \
+  --set image.tag=0.3.0 \
   --set metrics.enabled=true \
   --set metrics.serviceMonitor.enabled=true \
   --set metrics.serviceMonitor.labels.release=prometheus
@@ -102,7 +102,7 @@ helm upgrade magpie-server deploy/helm/magpie-server \
 
 | value | default | what it does |
 |---|---|---|
-| `image.tag` | `0.2.1` (the chart's `appVersion`) | The image of `ghcr.io/magpiedb/magpie-server`. |
+| `image.tag` | `0.3.0` (the chart's `appVersion`) | The image of `ghcr.io/magpiedb/magpie-server`. |
 | `auth.mode` | `none` | `none`, `keys` (with `auth.keys.existingSecret`) or `trusted-header` (tenants behind an authenticating proxy). |
 | `tls.enabled`, `tls.existingSecret` | `false` | TLS on both ports from a Secret of type `kubernetes.io/tls`. |
 | `server.durability` | `disk` | What an accepted write survives ([Durability](/operations/durability-upgrades#durability)). |
