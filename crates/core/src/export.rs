@@ -254,15 +254,9 @@ impl Store {
         Ok(TraceSpanList { count, spans, next_cursor })
     }
 
-    /// One span with all its fields, by trace id and span id. None: no such span. Reads one stored span, not the
-    /// trace, and keeps no block of the document store after the call.
-    ///
-    /// When the span was written more than once with `write` (copies, see `Store::write`), the copy that started
-    /// last is returned; of copies that start together, the least by the copy order (D140: the fact part, the kept
-    /// texts, the line of `export`), so the answer does not depend on where the copies lie in the index.
-    pub fn get_span(&self, trace_id: &str, span_id: &str) -> Result<Option<Span>> {
-        self.still_live()?;
-        let s = self.searcher();
+    /// The places of the stored copies that `get_span` chooses from: of the live spans with these ids, those with the
+    /// latest start, in the order of the doc store. Empty: no such span.
+    fn latest_of(&self, s: &Searcher, trace_id: &str, span_id: &str) -> Result<Vec<DocAddress>> {
         let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), term(self.fields.span_id, span_id)]);
         let mut latest: Vec<(i64, DocAddress)> = Vec::new(); // the copies with the latest start
         for a in s.search(&q, &DocSetCollector)? {
@@ -273,6 +267,46 @@ impl Store {
                 Some(std::cmp::Ordering::Less) => {}
             }
         }
+        let mut places: Vec<DocAddress> = latest.into_iter().map(|(_, a)| a).collect();
+        places.sort_unstable();
+        Ok(places)
+    }
+
+    /// `f` of the span that `get_span` gives for each of `span_ids` (a page of `trace_spans`), in the order of
+    /// `span_ids`. None: no such span. All of one commit.
+    ///
+    /// The spans are read in the order of the doc store, so a block that many of them share is unpacked once, and
+    /// each is dropped after its `f`: only what `f` gives is kept.
+    pub(crate) fn map_spans<T>(&self, trace_id: &str, span_ids: &[&str], mut f: impl FnMut(&Span) -> T) -> Result<Vec<Option<T>>> {
+        self.still_live()?;
+        let s = self.searcher();
+        let mut found = Vec::with_capacity(span_ids.len());
+        for (i, id) in span_ids.iter().enumerate() {
+            let places = self.latest_of(&s, trace_id, id)?;
+            if !places.is_empty() {
+                found.push((places, i));
+            }
+        }
+        found.sort_unstable();
+        let mut out: Vec<Option<T>> = span_ids.iter().map(|_| None).collect();
+        let mut spans = SpanReader::new(self, &s);
+        for (places, i) in found {
+            out[i] = Some(f(&spans.span(&places)?));
+            spans.texts.keep_few_stores();
+        }
+        Ok(out)
+    }
+
+    /// One span with all its fields, by trace id and span id. None: no such span. Reads one stored span, not the
+    /// trace, and keeps no block of the document store after the call.
+    ///
+    /// When the span was written more than once with `write` (copies, see `Store::write`), the copy that started
+    /// last is returned; of copies that start together, the least by the copy order (D140: the fact part, the kept
+    /// texts, the line of `export`), so the answer does not depend on where the copies lie in the index.
+    pub fn get_span(&self, trace_id: &str, span_id: &str) -> Result<Option<Span>> {
+        self.still_live()?;
+        let s = self.searcher();
+        let latest = self.latest_of(&s, trace_id, span_id)?;
         // A text with a pointer is put together from its owners (owners.rs): the copy order sees whole texts too.
         let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone());
         let mut read = |a: DocAddress| -> Result<TantivyDocument> {
@@ -282,9 +316,9 @@ impl Store {
         };
         let d = match latest.as_slice() {
             [] => return Ok(None),
-            [(_, a)] => read(*a)?,
+            [a] => read(*a)?,
             _ => {
-                let mut docs = latest.iter().map(|(_, a)| read(*a)).collect::<Result<Vec<_>>>()?;
+                let mut docs = latest.iter().map(|a| read(*a)).collect::<Result<Vec<_>>>()?;
                 let i = least_copy(&self.fields, &docs)?;
                 docs.swap_remove(i)
             }
@@ -358,6 +392,50 @@ impl Store {
         let mut must = vec![self.of_type(DOC_SCORE)];
         must.extend(time_range(self.fields.sc_at, q.from, q.to));
         Export::new(&self.tsearcher(), &BooleanQuery::intersection(must), self.fields, Kind::Scores, crate::owners::counts())
+    }
+}
+
+/// The readers of stored spans that `SpanReader` keeps, with one unpacked block in each.
+const OPEN_READERS: usize = 4;
+
+/// Reads many spans, each as `get_span` gives it. Read them in the order of the doc store: neighbours share a block,
+/// and it is unpacked once for them.
+///
+/// It keeps at most `OPEN_READERS` unpacked blocks, whatever the number of segments, and the pieces and the owners'
+/// blocks of `Texts`.
+pub(crate) struct SpanReader<'a> {
+    s: &'a Searcher,
+    fields: Fields,
+    texts: Texts<'a>,
+    /// One for each copy of a span id: a run written twice is read at two places that go forward side by side.
+    open: [Option<(SegmentOrdinal, StoreReader)>; OPEN_READERS],
+}
+
+impl<'a> SpanReader<'a> {
+    pub(crate) fn new(st: &Store, s: &'a Searcher) -> SpanReader<'a> {
+        let texts = Texts::new(st.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, st.owner_counts.clone());
+        SpanReader { s, fields: st.fields, texts, open: [const { None }; OPEN_READERS] }
+    }
+
+    /// The span of these places (not empty) that `get_span` chooses from: of several, the least by the copy order (D140).
+    pub(crate) fn span(&mut self, copies: &[DocAddress]) -> Result<Span> {
+        let mut docs = copies.iter().enumerate().map(|(i, a)| self.doc(i % OPEN_READERS, *a)).collect::<Result<Vec<_>>>()?;
+        let i = if docs.len() == 1 { 0 } else { least_copy(&self.fields, &docs)? };
+        self.fields.from_doc(&docs.swap_remove(i))
+    }
+
+    fn doc(&mut self, slot: usize, a: DocAddress) -> Result<TantivyDocument> {
+        let seg = self.s.segment_reader(a.segment_ord);
+        let open = &mut self.open[slot];
+        if open.as_ref().is_some_and(|(ord, _)| *ord != a.segment_ord) {
+            *open = None; // its block goes before the next one comes
+        }
+        let store = match open {
+            Some((_, store)) => store,
+            None => &open.insert((a.segment_ord, seg.get_store_reader(1)?)).1,
+        };
+        testing::doc_read(a.segment_ord, a.doc_id);
+        self.texts.whole(seg, a.doc_id, store.get(a.doc_id)?)
     }
 }
 

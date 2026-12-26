@@ -197,6 +197,13 @@ impl<'a> Texts<'a> {
         (self.maps, self.map_bytes) = (HashMap::new(), 0); // the maps name segments by their place in `segs`
     }
 
+    /// Between two spans of a page: the unpacked blocks of owners (one for each segment that a span asked) stay a few.
+    pub(crate) fn keep_few_stores(&mut self) {
+        if self.stores.len() > 4 {
+            self.stores.clear();
+        }
+    }
+
     pub(crate) fn recipes(&mut self, seg: &SegmentReader) -> Result<Option<Arc<Recipes>>> {
         if let Some(r) = self.recipes.get(&seg.segment_id()) {
             return Ok(r.clone());

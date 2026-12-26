@@ -1,0 +1,17 @@
+$ python3 compare.py OLD NEW   (busy machine: 4 cores shared with other builds)
+23 answers, 644534 bytes: the same
+9 spans: old p50 12.07 ms, new p50 4.01 ms, 3.0x (200 calls each)
+25 of 2,000 spans: old p50 31.05 ms, new p50 4.98 ms, 6.2x (200 calls each)
+50 of 2,000 spans: old p50 57.63 ms, new p50 6.95 ms, 8.3x (200 calls each)
+
+$ python3 compare.py OLD NEW --callgrind
+23 answers, 644534 bytes: the same
+9 spans: old 140.7 M instructions, new 30.2 M, 4.7x
+25 of 2,000 spans: old 366.6 M instructions, new 33.5 M, 10.9x
+50 of 2,000 spans: old 725.9 M instructions, new 45.9 M, 15.8x
+
+$ python3 compare.py OLD NEW   (quiet machine: nothing else ran, load 1.2)
+23 answers, 644534 bytes: the same
+9 spans: old p50 9.91 ms, new p50 2.92 ms, 3.4x (200 calls each)
+25 of 2,000 spans: old p50 24.10 ms, new p50 3.70 ms, 6.5x (200 calls each)
+50 of 2,000 spans: old p50 47.82 ms, new p50 5.75 ms, 8.3x (200 calls each)
