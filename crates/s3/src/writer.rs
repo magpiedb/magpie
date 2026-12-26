@@ -986,6 +986,7 @@ impl Up {
         let mut last_put = Instant::now();
         let mut next_gc = Instant::now() + self.opts.gc_interval;
         let (mut closing, mut tries_left) = (false, 3);
+        let mut trouble = crate::trouble::Trouble::default();
         loop {
             let due = if pending.is_some() { not_before } else { not_before.max(last_put + self.opts.lease / 2) };
             // Not longer than a quarter second: `finish` must be seen soon.
@@ -1005,6 +1006,9 @@ impl Up {
             };
             match res {
                 Ok(()) => {
+                    if let Some(how_long) = trouble.worked(Instant::now()) {
+                        eprintln!("magpie-server: s3 upload works again (it failed {how_long})");
+                    }
                     *self.status.last_error.lock().unwrap() = None;
                     (last_put, not_before) = (now, now + self.opts.upload_interval);
                     if now >= next_gc && !closing {
@@ -1022,7 +1026,9 @@ impl Up {
                 }
                 Err(Stop::Failed(e)) => {
                     // `e` is cut down already where the service's error came in (`redact`).
-                    eprintln!("magpie-server: s3 upload failed (it is tried again): {e}");
+                    if let Some(line) = trouble.failed(Instant::now(), closing, format!("magpie-server: s3 upload failed (it is tried again): {e}")) {
+                        eprintln!("{line}");
+                    }
                     *self.status.last_error.lock().unwrap() = Some(e.to_string());
                     not_before = now + self.opts.upload_interval.min(Duration::from_secs(1)); // then again
                     if closing {

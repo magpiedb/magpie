@@ -29,6 +29,8 @@ mod copy;
 mod reader;
 pub mod redact;
 pub mod sync;
+#[doc(hidden)] // for `magpie-server`, not an API
+pub mod trouble;
 pub mod wire;
 mod writer;
 

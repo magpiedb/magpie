@@ -1,0 +1,110 @@
+{
+ "seconds": 100,
+ "down": {
+  "new": {
+   "writer": {
+    "lines": 1,
+    "distinct": 1,
+    "first": "magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): could not connect, after 10 retries"
+   },
+   "reader": {
+    "lines": 1,
+    "distinct": 1,
+    "first": "magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in 5s): S3 request failed (LIST manifest): could not connect, after 10 retries"
+   },
+   "reader status": {
+    "lastRefreshError": true,
+    "refused": false
+   }
+  },
+  "old": {
+   "writer": {
+    "lines": 52,
+    "distinct": 1,
+    "first": "magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): could not connect, after 10 retries"
+   },
+   "reader": {
+    "lines": 13,
+    "distinct": 1,
+    "first": "magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in 5s): S3 request failed (LIST manifest): could not connect, after 10 retries"
+   },
+   "reader status": {
+    "lastRefreshError": true,
+    "refused": false
+   }
+  }
+ },
+ "newer": {
+  "new": {
+   "writer": {
+    "lines": 0,
+    "distinct": 0,
+    "first": null
+   },
+   "reader": {
+    "lines": 1,
+    "distinct": 1,
+    "first": "magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in 5s): io: s3://bkt/p: manifest 3, the span index: format version 15, and this build of magpiedb reads format version 14 only. A later build of Magpie wrote it: open it with that build, or a later one. Nothing was changed."
+   },
+   "reader status": {
+    "lastRefreshError": true,
+    "refused": true
+   }
+  },
+  "old": {
+   "writer": {
+    "lines": 0,
+    "distinct": 0,
+    "first": null
+   },
+   "reader": {
+    "lines": 20,
+    "distinct": 20,
+    "first": "magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in 5s): io: s3://bkt/p: manifest 3, the span index: format version 15, and this build of magpiedb reads format version 14 only. A later build of Magpie wrote it: open it with that build, or a later one. Nothing was changed."
+   },
+   "reader status": {
+    "lastRefreshError": true,
+    "refused": true
+   }
+  }
+ },
+ "403": {
+  "new": {
+   "writer": {
+    "lines": 1,
+    "distinct": 1,
+    "first": "magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): no permission, HTTP 403 AccessDenied"
+   },
+   "reader": {
+    "lines": 1,
+    "distinct": 1,
+    "first": "magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in 5s): S3 request failed (LIST manifest): no permission, HTTP 403 AccessDenied"
+   },
+   "reader status": {
+    "lastRefreshError": true,
+    "refused": false
+   },
+   "after it works again": [
+    "magpie-server: s3 upload works again (it failed for 1m 31s, 91 tries)",
+    "magpie-server: the newest manifest is loaded again (it failed for 1m 35s, 19 tries)"
+   ]
+  },
+  "old": {
+   "writer": {
+    "lines": 91,
+    "distinct": 1,
+    "first": "magpie-server: s3 upload failed (it is tried again): S3 request failed (PUT seg): no permission, HTTP 403 AccessDenied"
+   },
+   "reader": {
+    "lines": 19,
+    "distinct": 1,
+    "first": "magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in 5s): S3 request failed (LIST manifest): no permission, HTTP 403 AccessDenied"
+   },
+   "reader status": {
+    "lastRefreshError": true,
+    "refused": false
+   },
+   "after it works again": []
+  }
+ }
+}

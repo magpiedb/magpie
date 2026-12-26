@@ -2756,6 +2756,61 @@ fn a_writer_cut_off_from_the_bucket(env: &Env) -> Res<Value> {
     Ok(json!({"acceptedWhileCutOff": 10, "notUploadedForMs": s["notUploadedForMs"], "logRecordInTheBucket": up}))
 }
 
+/// A bucket that cannot be used for a long time does not fill the log: one line for a trouble, not one per try, and one
+/// when it is over. The status says why all the time.
+fn a_long_trouble_does_not_fill_the_log(env: &Env) -> Res<Value> {
+    let p = "long-trouble";
+    let proxy = env.proxy()?;
+    let endpoint = proxy.endpoint();
+    let dir = env.dir("long-trouble-w");
+    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "10m"];
+    let w = Srv::writer_at(env, Some(&endpoint), "long-trouble-w", p, &dir, &args)?;
+    let put = |w: &Srv, trace: u64| send(w.port, &Op::Put { trace, spans: vec![(0, format!("span {trace}"))] });
+    put(&w, 1)?;
+    w.uploaded(1)?;
+    let r = Srv::reader_at(env, Some(&endpoint), "long-trouble-r", p, &env.dir("long-trouble-cache"), &["--s3-refresh", "100ms"])?;
+    let lines = |srv: &Srv, part: &str| srv.output().lines().filter(|l| l.contains(part)).count();
+    const NO_UPLOAD: &str = "s3 upload failed (it is tried again): S3 request failed (PUT seg): no permission, HTTP 403 AccessDenied";
+    const NO_REFRESH: &str = "the newest manifest could not be loaded (the store stays as it is; tried again in ";
+    let denied = || Fault::Refuse { status: 403, body: magpie_s3_fault::aws_error("AccessDenied", "Access Denied") };
+    // A refusal is not sent again by the client: one request of the reader, and at most `PARALLEL` (8) of the writer, are
+    // one try. The rules see only these two servers.
+    let puts = proxy.add(Rule::on("PUT", "/seg/", denied()));
+    let lists = proxy.add(Rule::on("GET", "list-type=2", denied()));
+    put(&w, 2)?;
+    wait_for("many tries of both that fail", 60, || Ok(proxy.fired(puts) >= 48 && proxy.fired(lists) >= 10))?;
+    ensure!(w.storage()?["lastError"].as_str().is_some_and(|e| e.contains("HTTP 403 AccessDenied")), "the status of the writer does not say why: {}", w.storage()?);
+    ensure!(r.storage()?["lastRefreshError"].as_str().is_some_and(|e| e.contains("HTTP 403 AccessDenied")), "the status of the reader does not say why: {}", r.storage()?);
+    let (of_w, of_r) = (lines(&w, NO_UPLOAD), lines(&r, NO_REFRESH));
+    ensure!((of_w, of_r) == (1, 1), "after {} refused PUT and {} refused lists the writer printed {of_w} lines and the reader {of_r}, not one each", proxy.fired(puts), proxy.fired(lists));
+    let refused = json!({"puts": proxy.fired(puts), "lists": proxy.fired(lists)});
+    // It works again: one line of each.
+    proxy.clear();
+    w.uploaded(2)?;
+    wait_for("both to say that it works again", 30, || Ok(lines(&w, "s3 upload works again (it failed for ") == 1 && lines(&r, "the newest manifest is loaded again (it failed for ") == 1))?;
+    // A server that stops says each of its last tries, also when the trouble is an old one.
+    proxy.add(Rule::on("PUT", "/seg/", denied()));
+    put(&w, 3)?;
+    wait_for("the second trouble in the log", 30, || Ok(lines(&w, NO_UPLOAD) == 2))?;
+    let e = w.stop().err().ok_or("a writer whose last commit is not in the bucket ended with no error")?;
+    let said = e.lines().filter(|l| l.contains(NO_UPLOAD)).count();
+    ensure!(said == 5, "the second trouble must have its first line and the three last tries: {said} lines in all, not 5: {e}");
+    ensure!(e.contains("the last upload failed: "), "the end does not say that the last commit is not in the bucket: {e}");
+    proxy.clear();
+    // Manifests of a newer format, one after the other: one trouble, whatever their numbers.
+    let direct = env.bucket(p)?;
+    let (mut m, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    let (first, format) = (m.n + 1, number_of(&m.spans_meta) + 1);
+    let seen = |n: u64| -> Res<bool> { Ok(r.storage()?["lastRefreshError"].as_str().is_some_and(|e| e.contains(&format!("manifest {n},")))) };
+    for _ in 0..4 {
+        m = later_manifest(&direct, &m, format)?;
+        wait_for("the reader to refuse the manifest", 30, || seen(m.n))?;
+    }
+    let of_r = lines(&r, &format!("format version {format}"));
+    ensure!(of_r == 1, "the reader printed {of_r} lines for the manifests {first} to {} of one newer format: {}", m.n, r.output());
+    Ok(json!({"refused": refused, "newerManifests": m.n + 1 - first}))
+}
+
 /// S15: what an error of the S3 service may say. The proxy answers with errors in the shape of AWS that hold an
 /// access key id, the text that was signed and a session token (AWS puts these into some error bodies), and the
 /// URL of a request holds the bucket, the key and a query. None of it may be in `GET /v1/storage`, in a server's
@@ -3827,6 +3882,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_lost_answer_of_the_start_check", a_lost_answer_of_the_start_check, Needs::Proxy),
     ("a_slow_bucket_does_not_pile_up_open_files", a_slow_bucket_does_not_pile_up_open_files, Needs::Proxy),
     ("a_writer_cut_off_from_the_bucket", a_writer_cut_off_from_the_bucket, Needs::Proxy),
+    ("a_long_trouble_does_not_fill_the_log", a_long_trouble_does_not_fill_the_log, Needs::Proxy),
     ("an_error_of_the_service_shows_no_url_and_no_key_id", an_error_of_the_service_shows_no_url_and_no_key_id, Needs::Proxy),
     ("every_request_is_counted", every_request_is_counted, Needs::Proxy),
     ("a_wait_returns_when_the_bucket_has_the_commit", a_wait_returns_when_the_bucket_has_the_commit, Needs::Proxy),
