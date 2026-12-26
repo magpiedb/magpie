@@ -251,11 +251,26 @@ To see what a query costs, read the route before and after it (`results/s3-cold-
 |---|---|
 | each read-only server | one LIST per `--s3-refresh`: 17,280 a day at 5 s. It asks only for manifests newer than the one it knows |
 | an idle writer | one manifest per half lease: 2,880 a day at 60 s |
-| a busy writer | at most 8,640 manifests a day at 10 s, plus the new files |
+| a busy writer | at most 8,640 manifests a day at 10 s, plus one PUT per new file: about 50 files per upload with one small write a second |
 | the cleanup | lists all three folders each run, and reads each manifest it has not read |
 | a role of EC2, ECS or EKS | 1 PUT and 2 GET each time the role's keys are fetched (free; counted in `wire`) |
 
 S3 bills LIST at the price of PUT ([pricing](https://aws.amazon.com/s3/pricing/)). One run on EC2 cost 0.21 USD in all, 0.06 USD of it S3 requests (F95). Read `wire` on the first day before you guess the bill.
+
+### Lower the cost
+
+The new files of a busy writer cost the most. A longer interval makes fewer uploads, and each has about as many files.
+
+| flag | value | USD per 30 days | what you give up |
+|---|---|---|---|
+| `--s3-upload-interval` | `10s` (default) | about 69 | |
+| `--s3-upload-interval` | `30s` | 20 to 22 | A lost disk loses up to 30 s of writes plus the upload, not 10 s. Readers are behind by as much more. |
+| `--s3-refresh` | `5s` (default) | 2.59 for each reader | |
+| `--s3-refresh` | `30s` | 0.43 for each reader | Answers are up to 25 s older. |
+
+`30s` is the longest upload interval with the default lease: it is at most half of `--s3-lease`. With a longer lease, a new writer on another machine waits longer after the old one is lost.
+
+The writer rows are for one write of 5 spans a second that never stops. The PUT requests were counted for 5 minutes on MinIO with a new store and made-up spans, not on a real bill. The rest is arithmetic at 0.005 USD per 1,000 PUT or LIST requests (S3 Standard, us-east-1).
 
 ## Limits of S3
 
