@@ -221,16 +221,28 @@ fn field(tag: u32, body: &[u8]) -> Vec<u8> {
 /// An `AnyValue` that is `n` lists (`array_value`, field 5 of `AnyValue`; `values`, field 1 of `ArrayValue`) or
 /// `n` key-value lists (`kvlist_value`, field 6; `KeyValue` key 1, value 2) around the number 7.
 fn any_value(n: usize, kvlist: bool) -> Vec<u8> {
-    let mut v = vec![0x18, 0x07]; // int_value = 7 (field 3, varint)
-    for _ in 0..n {
-        v = if kvlist {
-            let mut kv = field(1, b"k");
-            kv.extend(field(2, &v));
-            field(6, &field(1, &kv))
-        } else {
-            field(5, &field(1, &v))
-        };
+    // Written from the end to the start: each level puts its bytes in front of all the levels in it. A new copy of
+    // the text for each level is quadratic, and took 90 s of this test at 200,000 levels.
+    fn before(v: &mut Vec<u8>, bytes: &[u8]) {
+        v.extend(bytes.iter().rev());
     }
+    fn head(v: &mut Vec<u8>, tag: u32) {
+        let mut h = Vec::with_capacity(6);
+        varint(((tag as u64) << 3) | 2, &mut h);
+        varint(v.len() as u64, &mut h);
+        before(v, &h);
+    }
+    let mut v = Vec::with_capacity(n * 16);
+    before(&mut v, &[0x18, 0x07]); // int_value = 7 (field 3, varint)
+    for _ in 0..n {
+        if kvlist {
+            head(&mut v, 2);
+            before(&mut v, &field(1, b"k"));
+        }
+        head(&mut v, 1);
+        head(&mut v, if kvlist { 6 } else { 5 });
+    }
+    v.reverse();
     v
 }
 

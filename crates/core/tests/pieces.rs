@@ -1131,6 +1131,10 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
         st.write(part.to_vec())?;
         st.commit()?;
     }
+    // `close` waits for the merge of the first 8 segments. The new versions below leave no document in the first one, and
+    // a merge that still runs when a commit takes one of its segments away is thrown away: on a fast disk no merge was left.
+    st.close()?;
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     // new versions of ten spans, with other texts: new numbers (each its own text: this test is of texts whose pieces
     // are all their own; one text in ten spans would be pointers since change 3b-2)
     for (i, s) in spans.iter_mut().take(10).enumerate() {

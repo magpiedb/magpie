@@ -192,5 +192,6 @@ mod tests {
         assert_eq!(super::word(""), "-");
         assert_eq!(super::word("100 tenant stores are open and all in use; try again"), "tenant");
         assert_eq!(super::word("42"), "-");
+        assert_eq!(super::word("cannot open the store of tenant \"t1\": x"), "cannot");
     }
 }

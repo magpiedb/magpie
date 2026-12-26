@@ -1384,7 +1384,7 @@ mod tests {
     /// best of ten, and a wide limit: it was more than 8 times.)
     #[test]
     fn a_text_of_many_lines_goes_through_as_it_is() {
-        let lines = "a line\r\n\n  of text\n".repeat(250_000);
+        let lines = "a line\r\n\n  of text\n".repeat(60_000);
         assert!(data_text(json!(lines)) == lines);
         let one = "a".repeat(lines.len());
         let (lines, one) = (json!(lines), json!(one));

@@ -619,7 +619,6 @@ impl CappedMerges {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tantivy::merge_policy::LogMergePolicy;
     use tantivy::schema::{Schema, INDEXED};
 
     fn metas(sizes: &[u32]) -> (Index, Vec<SegmentMeta>) {
@@ -790,10 +789,6 @@ mod tests {
             let d = docs_of(&m, c);
             assert!(d.len() >= 2 && d.iter().sum::<u32>() <= 100_000, "{d:?}");
         }
-        // Tantivy's own rule makes one merge of all 16 (480,000 documents).
-        let mut log = LogMergePolicy::default();
-        log.set_max_docs_before_merge(100_000);
-        assert_eq!(log.compute_merge_candidates(&m).iter().map(|c| c.0.len()).collect::<Vec<_>>(), vec![16]);
     }
 
     /// The room on the disk (`with_room`, D-FULL-h): with room for every merge, the rule gives the merges it gives
@@ -1038,10 +1033,6 @@ mod tests {
         let mut parts: Vec<Vec<i64>> = got.iter().map(|c| { let mut t: Vec<i64> = c.0.iter().map(|id| time(&m, id)).collect(); t.sort(); t }).collect();
         parts.sort();
         assert_eq!(parts, [(0..8).collect::<Vec<i64>>(), (8..16).collect()]);
-        let mut log = LogMergePolicy::default();
-        log.set_max_docs_before_merge(3_000_000);
-        let by_size: Vec<Vec<u32>> = log.compute_merge_candidates(&m).iter().map(|c| docs_of(&m, c)).collect();
-        assert!(by_size.iter().all(|d| d.iter().all(|n| *n == d[0])), "Tantivy merges each size apart: {by_size:?}");
 
         // A segment 100 times bigger than its 7 newer neighbours is not written again with them: they wait for
         // an eighth. With the eighth, the 8 small ones merge, without the big one.

@@ -1,5 +1,5 @@
 //! `magpie-server --s3` against a local MinIO (ANU-67, docs/S3.md, README "S3"). The tests start the MinIO and the
-//! servers as processes, one test after another, and talk to them over HTTP as a client does.
+//! servers as processes, one test after another (but `MOSTLY_WAITING`), and talk to them over HTTP as a client does.
 //!
 //! ```sh
 //! MINIO_BIN=<path to the minio binary> cargo test --release -p magpie-server --test s3 [-- <part of a test name>] [--skip <part of a test name>]
@@ -3843,6 +3843,27 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("upgrade_killed_at_any_moment", upgrade::killed_at_any_moment, Needs::OldBuild),
 ];
 
+/// Tests that mostly wait for an answer that the fault proxy holds back. Each has its own prefix, folders and proxy, and
+/// none uses the hooks of `magpie_s3::testing`, so on the MinIO of the tests they run at the same time, before the
+/// others: they take as long as the longest one, not as long as all of them.
+const MOSTLY_WAITING: &[&str] = &[
+    "a_slow_service_still_works",
+    "a_long_upload_keeps_the_lease",
+    "a_thin_line_is_not_cut",
+    "a_start_waits_seconds_for_a_lost_answer",
+    "an_upload_waits_seconds_for_a_lost_answer",
+    "a_reader_waits_seconds_for_a_lost_answer",
+    "a_stop_after_a_lost_answer_says_what_is_in_the_bucket",
+];
+
+/// The result of a test and its seconds. A panic is a failure of its test (its message is printed above), and the tests
+/// after it still run.
+fn run(test: Test, env: &Env) -> (Res<Value>, u64) {
+    let t = Instant::now();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(env))).unwrap_or_else(|_| Err("the test panicked (its message is above)".into()));
+    (res, t.elapsed().as_secs())
+}
+
 fn main() {
     if std::env::var_os("MAGPIE_S3_SYNC_CHILD").is_some() {
         sync::child_main();
@@ -3901,6 +3922,16 @@ fn main() {
     let limit: Option<u64> = std::env::var("S3_TEST_MAX_REQUESTS").ok().and_then(|v| v.parse().ok());
     let (mut failed, mut not_run, mut results) = (Vec::new(), Vec::new(), Vec::new());
     let mut old_build_unknown = false;
+    // Not on a bucket that was there before: its request limit is looked at before each test.
+    let mut done: BTreeMap<&str, (Res<Value>, u64)> = BTreeMap::new();
+    if env.minio.is_some() && limit.is_none() {
+        std::thread::scope(|scope| {
+            let env = &env;
+            let waiting = tests.iter().filter(|(name, _, _)| MOSTLY_WAITING.contains(name));
+            let started: Vec<_> = waiting.map(|&&(name, test, _)| (name, scope.spawn(move || run(test, env)))).collect();
+            done.extend(started.into_iter().map(|(name, t)| (name, t.join().unwrap_or_else(|_| (Err("the test panicked".into()), 0)))));
+        });
+    }
     for (name, test, needs) in &tests {
         if *needs == Needs::OldBuild {
             if let Err(why) = upgrade::can_run(can_proxy) {
@@ -3938,10 +3969,8 @@ fn main() {
             results.push(json!({"test": name, "result": "FAILED: not started, the request limit of the run was used up"}));
             continue;
         }
-        let t = Instant::now();
-        // A panic is a failure of its test (its message is printed above), and the tests after it still run.
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&env))).unwrap_or_else(|_| Err("the test panicked (its message is above)".into()));
-        results.push(json!({"test": name, "result": if res.is_ok() { "ok" } else { "FAILED" }, "seconds": t.elapsed().as_secs(), "counts": res.as_ref().ok()}));
+        let (res, seconds) = done.remove(name).unwrap_or_else(|| run(*test, &env));
+        results.push(json!({"test": name, "result": if res.is_ok() { "ok" } else { "FAILED" }, "seconds": seconds, "counts": res.as_ref().ok()}));
         match res {
             Ok(counts) => println!("test {name} ... ok {counts}"),
             Err(e) => {

@@ -11596,3 +11596,72 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - One machine, one made-up data set, no write log (`Durability::None`). Not measured: real data, a Mac, a store of many segments.
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
+
+## F188. The tests: what they catch, what flakes, and the time they waste
+
+**Status: MEASURED.** Date: 2026-12-25. Machines: GitHub's Linux runners (4 CPUs) and one cloud VM with 4 CPUs. Files: `results/test-purge-2026-12-25/`.
+
+**In plain words.** We expected to delete many tests. There is almost nothing to delete: most tests have a record of a bug they caught. The time was lost in tests that waited, or that built their input in a slow way.
+
+**CI in 30 days** (342 runs of `ci`, 2026-11-25 to 2026-12-25; `ci-failures.tsv`):
+
+| What | Runs |
+|---|---|
+| passed | 211 |
+| cancelled | 29 |
+| never started: GitHub refused the jobs because of the account's billing | 78 |
+| failed for a good reason: the change or the product was wrong | 13 |
+| failed for no good reason: 7 flaky tests, 3 faults of the build machine | 10 |
+| failed because S3 tests held old counts (the first CI run with MinIO, F184) | 1 |
+
+So 10 of the 235 runs that ran tests failed for no good reason (4.3%). The last one was on 2026-12-20. Six of the seven flaky tests were fixed before this work.
+
+**The one that came back.** `the_columns_say_what_the_document_has` failed on `main` again on 2026-12-25 (run 51783281064), after these counts were made. It says "no merge ran".
+
+- Cause, read in the code of Tantivy's merges: the test replaces every span of its first segment while a merge of that segment can still run. The commit removes the empty segment, and the merge that ends after it is thrown away. No write is lost: the segments only stay apart until a later merge.
+- Seen here: 2 of 480 runs failed, 12 at a time on 4 CPUs.
+- Now the test closes the store, which waits for the merge, before it replaces the spans (#56): 0 of 1,200 runs failed, in the same way.
+
+**The suite ten times** (`rounds.txt`, on `d8d33ff8`): 10 rounds of the core, server, S3, viewer, Node, Python and browser tests, 0 failures in 1,480 runs of a test program. The browser rounds were `crates/server/e2e`; the Grafana plugin and the doc tests were not in it.
+
+So no flaky test showed itself in ten rounds. That is too few to find a rare one, as the test above shows.
+
+**The tests.**
+
+- 1,724 Rust tests are ours. 1,013 are "good tests": 10 failed in CI for a real fault, 759 are in a record of planted bugs, 244 in a finding or a commit (`good-tests.tsv`).
+- 22 small agents read the other 711 Rust tests and 230 tests of the viewer, the packages and Grafana (`verdicts.tsv`): 931 keep, 8 trim, 2 delete.
+- Both deletes are done, and 4 of the 8 trims. The other 4 stay: one check could fail after all (the word of `doctor` must be new), one needs its repeats to meet a race, and two take no time.
+
+**The time.** Before: `main` at `5a620b00` (run 51753712874). After: three runs of this change (51763148622, 51767440807, 51769736434). Seconds of the tests alone, with no build (`ci-times.tsv`):
+
+| Tests | Before | After | Why |
+|---|---|---|---|
+| S3 tests, normal build | 572 | 290, 309, 308 | a read waited 10 s for a mark that never went; 7 tests that wait now run together |
+| `gate6_scan` | 410 | 179, 225, 224 | its seeds run on 4 threads |
+| `bulk` | 85 | 64, 63, 38 | the same |
+| `bulk_pieces` | 57 | 35, 35, 21 | the same |
+| `deep` | 47 | 2, 2, 2 | it copied its whole input for each new layer |
+| all Rust tests | 3,143 | 2,541, 2,774, 2,573 | |
+
+The seeds, the floors and the assertions of these tests are the same as before.
+
+**The wall time of CI** is the time of its longest job, when no job waits for a machine:
+
+| Run | Longest job |
+|---|---|
+| `main` before | 14.0 min (`s3 (normal)`) |
+| faster tests | 11.4 min, then 15.0 min (`core_load_memory` both times) |
+| and `load_memory` in three jobs | 11.0 min (`core (model)`) |
+
+So faster tests alone were not enough: `load_memory` set the time. Its 22 loads are now dealt out to three jobs, and the logs of the three show each load once.
+
+The next limit is the model test. It works all the time and it caught real bugs, so nothing of it was cut.
+
+**Limits.**
+
+- On one machine (the cloud VM): `gate6_scan` 658 s before and 271 s after, `bulk` 91 s and 63 s, `bulk_pieces` 59 s and 34 s, one run each. In the ten rounds, with no change of the code, `gate6_scan` took about 250 s on one GitHub machine and about 425 s on another.
+- The machines of GitHub differ: the model test, which this change does not touch, took 346 s before and 538 to 543 s after. There is one run before and one with the three jobs.
+- Jobs also wait for a free machine when many pull requests run. With the wait, the last run took 17.4 min from its start to its end, and the run of `main` 14.6 min. The ten rounds and other pull requests ran at that time.
+- "Good" comes from a search for the name of a test next to words such as "failed" or "planted". Some of the 1,013 can be only a mention.
+- The history of local agent runs was not read: it is on Anurag's machine.
+- The tests of Tantivy itself (`crates/tantivy`) were not judged.
