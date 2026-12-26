@@ -280,15 +280,13 @@ impl Reader {
         self.copy.get().and_then(|c| c.store()).unwrap_or_else(|| store.clone())
     }
 
-    /// Looks for a newer manifest than the newest one known: one LIST, and one GET if there is one. A manifest of
+    /// Looks for a newer manifest than the newest one known: one LIST from after its name, and one GET if there is one. A manifest of
     /// another compatibility number is never shown: the reader keeps the one it has, `json` says why, and the
     /// error goes to the caller.
     fn look(&self) -> Res<bool> {
         self.requests.fetch_add(1, Relaxed);
-        let Some(&(n, _)) = self.bucket.manifests()?.last() else { return Ok(false) };
-        if n <= self.newest.lock().unwrap().n {
-            return Ok(false);
-        }
+        let known = self.newest.lock().unwrap().n;
+        let Some(n) = self.bucket.newest_after(known)? else { return Ok(false) };
         self.requests.fetch_add(1, Relaxed);
         let m = self.bucket.manifest(n)?;
         if let Err(e) = m.check(&self.bucket.url) {
