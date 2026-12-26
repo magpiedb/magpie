@@ -23,9 +23,15 @@
 
 `-middle`: a trace written in the middle of the load. The more other ids a segment has, the fewer ids of the page share a block, and the smaller the gain. A segment with many millions of spans was not measured.
 
-## Times (`time-busy-machine.txt`)
+## Times (`time-quiet.txt`: nothing else ran; best of 100 calls)
 
-2,000 spans: 37 ms before, 5 ms after (`-middle`: 37 and 16 ms). Search of 1,000 in one trace: 35 and 3 ms (`-middle`: 35 and 11 ms). Best of 100 calls. The machine was shared with other work: a hint, not a result.
+| Page | Before | After | Before, `-middle` | After, `-middle` |
+|---|---|---|---|---|
+| the tree of a trace, 9 spans | 0.74 ms | 0.73 ms | 0.77 ms | 0.77 ms |
+| 50 spans | 1.49 ms | 1.37 ms | 1.55 ms | 1.52 ms |
+| 2,000 spans | 36.6 ms | 5.1 ms | 37.3 ms | 15.5 ms |
+
+A search of 1,000 in one trace: 35 to 3.3 ms (`-middle`: 35 to 10.6 ms). `time-busy-machine.txt` is an earlier run next to other work.
 
 ## Run it
 
