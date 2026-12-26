@@ -480,6 +480,12 @@ async fn grpc_checks_the_key_and_takes_a_place_before_it_decodes() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
     drop(srv);
+    // Each request is a task of its own, and the stop of the server does not wait for the task of a client that went
+    // away: on a busy machine one of the 80 can hold the store for a moment more.
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while Arc::strong_count(&store) > 1 && std::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
