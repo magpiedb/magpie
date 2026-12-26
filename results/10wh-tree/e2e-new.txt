@@ -1,0 +1,9 @@
+viewer e2e: importing the dev data set
+viewer e2e: server on http://127.0.0.1:34049; sending the demo runs
+viewer e2e: the compressed copies
+viewer e2e: chromium: checks in light
+viewer e2e: chromium: the script came as br
+viewer e2e: chromium: checks in dark
+viewer e2e: chromium: a trace of 1,500 spans
+viewer e2e: chromium: checks with --auth keys
+viewer e2e: PASS (chromium)

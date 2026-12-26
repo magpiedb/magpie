@@ -9,8 +9,9 @@ import { m } from 'motion/react';
 import { api, enc } from '../lib/api';
 import { dash, dateTime, int, nanos, started, took } from '../lib/format';
 import { firstMatch } from '../lib/highlight';
+import { modelsOf } from '../lib/models';
 import { textFilter } from '../lib/search';
-import type { GroupRow, Span, SpanList, TraceRef } from '../lib/types';
+import type { Span, SpanList, TraceRef } from '../lib/types';
 import { Highlight } from './ui';
 
 /** The fixed columns (px): dot, started, model, tokens, cost, duration. */
@@ -43,11 +44,11 @@ export function TraceHead({ title = 'Trace and first match' }: { title?: string 
   );
 }
 
-/** The models of a trace: one cheap sum of its spans grouped by model (no stored text is read). */
+/** The models of a trace: sums of its spans (no stored text is read), shared with the other rows (lib/models.ts). */
 function useModels(traceId: string) {
   return useQuery({
-    queryKey: ['models', traceId],
-    queryFn: ({ signal }) => api<{ rows: GroupRow[] }>('/v1/aggregate', { filter: { traceId }, groupBy: { field: 'model' } }, signal),
+    queryKey: ['models', traceId] as const,
+    queryFn: modelsOf,
     select: (d) => d.rows.filter((r) => typeof r.key === 'string').sort((a, b) => b.count - a.count).map((r) => r.key as string),
     staleTime: 60_000,
   });

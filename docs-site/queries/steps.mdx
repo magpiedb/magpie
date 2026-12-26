@@ -120,7 +120,9 @@ curl localhost:4318/v1/traces/find -d '{
 | `parentOf` | step name | It is the parent of that step's span |
 | `descendantOf` | step name | It is inside that step's span: a child, a child of a child, and so on |
 | `ancestorOf` | step name | That step's span is inside it |
-| `same` | list | These fields have a value, and it is the same as in each named step's span: `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`. With no relation, the step compares with the last step above it that has no `count` and no `none`. |
+| `completedBefore` | step name | This span has ended, at or before the start of that step's span |
+| `completedAfter` | step name | That step's span has ended, at or before the start of this span |
+| `same` | list | These fields have a value, and it is the same as in each named step's span: `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`, or `attributes.<path>`. With no relation, the step compares with the last step above it that has no `count` and no `none`. |
 | `count` | range | How many spans meet the step: `{"min": 3}`, `{"max": 1}` |
 | `none` | `true` | No span meets the step (`count` `{"max": 0}`) |
 
@@ -139,6 +141,21 @@ For "no X between A and B", put the `none` step below both and give it both rela
   ]
 }
 ```
+
+## Branches of steps
+
+`anyOf` is a list of step lists. The trace matches when one branch matches. Not with `steps`. The answer names the first branch that holds, in `stepBranch`.
+
+```sh
+curl localhost:4318/v1/traces/find -d '{
+  "anyOf": [
+    [{"span": {"kind": "tool_call"}}],
+    [{"span": {"kind": "model_generation"}}]
+  ]
+}'
+```
+
+A rule that every trace must keep is a [contract](/queries/contracts).
 
 ## Limits
 

@@ -31,7 +31,8 @@ __all__ = [
     "SearchQuery", "SpanRef", "SpanList", "TraceSpansQuery", "TraceSpan", "TraceSpanList", "SpanKey",
     "DiffThresholds", "DiffQuery", "DiffChange", "DiffField", "DiffStep", "DiffRun", "DiffRow", "FirstDifference",
     "DiffCounts", "TraceDiff", "ExportQuery", "ScoreExportQuery", "NumRange", "TraceFilter", "ScoreFilter",
-    "SameField", "Step", "TraceQuery", "WhyGroup", "WhyQuery", "WhyKind", "WhyPart", "WhyCount", "WhyExample",
+    "SameField", "Step", "TraceQuery", "Contract", "VerifyQuery", "CheckReport", "VerifyReport", "Evidence",
+    "WhyGroup", "WhyQuery", "WhyKind", "WhyPart", "WhyCount", "WhyExample",
     "WhyFact", "WhyRuns", "WhyWork", "WhyAnswer", "TraceRef", "TraceList", "SessionFilter", "SessionQuery", "SessionRef",
     "SessionList", "SessionTraces", "StrField", "GroupBy", "Metric", "Percentile", "GroupSortBy", "GroupSort",
     "AggregateQuery", "GroupKey", "GroupRow", "TraceField", "ScoreGroupBy", "ScoreSort", "ScoreAggregateQuery",
@@ -589,8 +590,8 @@ class ScoreFilter(_ScoreFilterRequired, _ScoreFilterOptional):
     on one of its spans; a score on a session is no score of a trace). In `aggregate_scores`: on the scores that are
     summed."""
 
-#: A field of `Step` `same`.
-SameField = Literal["name", "kind", "model", "userId", "sessionId", "service", "environment"]
+#: A field of `Step` `same`: a span field, or `attributes.<path>` (one string, number or boolean).
+SameField = Union[Literal["name", "kind", "model", "userId", "sessionId", "service", "environment"], str]
 
 #: One step of a step search (`TraceQuery` `steps`).
 #:
@@ -624,6 +625,8 @@ Step = TypedDict(
         "parentOf": Optional[str],
         "descendantOf": Optional[str],
         "ancestorOf": Optional[str],
+        "completedBefore": Optional[str],
+        "completedAfter": Optional[str],
         "same": Optional[List[SameField]],
         "count": Optional[NumRange],
         "none": Optional[bool],
@@ -652,6 +655,8 @@ class TraceQuery(TypedDict, total=False):
     #: A query that is too big is an error that says how to narrow it: more than 50,000 traces to check, 200,000 spans
     #: of the steps or 200,000 parents to read, or 20,000,000 steps of work.
     steps: Optional[List[Step]]
+    #: Branches of steps: the trace matches one branch at least. Not with `steps`. The answer names the first branch that holds (`stepBranch`).
+    anyOf: Optional[List[List[Step]]]
     #: By trace start; ties by trace id ascending.
     sort: Optional[Sort]
     #: 0 = only the count. Default 50.
@@ -860,6 +865,8 @@ class TraceRef(_TraceRefRequired, total=False):
     #: Only when the query has `steps`: for each step, the span ids of the match (the earliest). A plain step gives
     #: one span, a `count` step the spans it counted (by start), a `none` step none.
     stepSpans: List[List[str]]
+    #: Only when the query has `anyOf`: the branch that matched, from 0.
+    stepBranch: int
 
 class TraceList(TypedDict):
     #: All matching traces, not only the returned ones (and not only those after the cursor).
@@ -1401,3 +1408,83 @@ class UpgradeReport(TypedDict):
     walSeq: int
     oldCopyBytes: int
     writesLost: int
+
+
+#: A rule that the traces of a scope must keep. `scope` is required: `{}` is every trace.
+Contract = TypedDict(
+    "Contract",
+    {
+        "version": int,
+        "scope": TraceFilter,
+        "minTraces": int,
+        "mode": Literal["forbid", "require"],
+        "forEach": Dict[str, Any],
+        "predicate": Dict[str, Any],
+    },
+    total=False,
+)
+
+#: A contract, and the traces whose verdict is already known.
+VerifyQuery = TypedDict(
+    "VerifyQuery",
+    {
+        "contract": Contract,
+        "knownFailures": List[str],
+        "knownSuccesses": List[str],
+        "heldOut": TraceFilter,
+    },
+    total=False,
+)
+
+#: One trace of a check: why it failed or is unknown.
+Evidence = TypedDict(
+    "Evidence",
+    {
+        "traceId": str,
+        "code": str,
+        "reason": str,
+        "anchorSpanId": Optional[str],
+        "branch": Optional[int],
+        "stepSpans": List[List[str]],
+        "costSpanIds": List[str],
+        "missingSpanId": Optional[str],
+    },
+)
+
+#: The answer of `check_contract`. `verdict` is `PASS`, `FAIL` or `UNKNOWN`.
+CheckReport = TypedDict(
+    "CheckReport",
+    {
+        "verdict": Literal["PASS", "FAIL", "UNKNOWN"],
+        "scopedTraces": int,
+        "checkedTraces": int,
+        "passedTraces": int,
+        "failedTraces": int,
+        "unknownTraces": int,
+        "truncated": bool,
+        "limitHit": Optional[str],
+        "belowMinimum": bool,
+        "failures": List[Evidence],
+        "unknowns": List[Evidence],
+        "samplesOmitted": bool,
+    },
+)
+
+#: The answer of `verify_contract`. A `PASS` can hold a check that is `FAIL`: the contract caught the known failures.
+VerifyReport = TypedDict(
+    "VerifyReport",
+    {
+        "verdict": Literal["PASS", "FAIL", "UNKNOWN"],
+        "check": CheckReport,
+        "caught": List[str],
+        "missed": List[str],
+        "falsePositives": List[str],
+        "trueNegatives": List[str],
+        "missing": List[str],
+        "outOfScope": List[str],
+        "unknown": List[str],
+        "falsePositiveCount": int,
+        "recall": Optional[Dict[str, int]],
+        "cases": List[Dict[str, Any]],
+    },
+)

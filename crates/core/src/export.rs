@@ -10,12 +10,13 @@ use tantivy::collector::DocSetCollector;
 use tantivy::columnar::{Column, StrColumn};
 use tantivy::query::{BooleanQuery, EnableScoring, Query, Weight};
 use tantivy::schema::document::{DeserializeError, DocumentDeserialize, DocumentDeserializer};
-use tantivy::schema::{Field, OwnedValue, Value as _};
+use tantivy::schema::{Field, IndexRecordOption, OwnedValue, Value as _};
 use tantivy::store::StoreReader;
-use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument};
+use tantivy::tokenizer::MAX_TOKEN_LEN;
+use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, TERMINATED};
 
 use crate::owners::{Texts, CALL_CACHE, EXPORT_CACHE};
-use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, Pos};
+use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, ListWork, Pos, Strings};
 use crate::rollup::HOUR_MS;
 use crate::store::testing;
 use crate::span::{dollars, f, Fields, DOC_SCORE};
@@ -324,6 +325,53 @@ impl Store {
             }
         };
         Ok(Some(self.fields.from_doc(&d)?))
+    }
+
+    /// For each of `hits`, the places of the stored copies that `get_span` chooses from: of the live spans of the
+    /// trace with its span id, those with the latest start, in the order of the doc store.
+    ///
+    /// `hits`: spans of this trace in `s`, each span id once, with the earliest start that it has (a list by start,
+    /// oldest first, gives that one first). One pass over the columns of the trace's spans, not a search for each.
+    /// Empty for a span id that has no term (over 65,530 bytes): `get_span` does not find it either.
+    pub(crate) fn latest_copies(&self, s: &Searcher, trace_id: &str, hits: &[Hit]) -> Result<Vec<Vec<DocAddress>>> {
+        let terms = self.terms();
+        let work = ListWork::default(); // not a list: its counts go nowhere
+        let mut latest: Vec<(i64, Vec<DocAddress>)> = hits.iter().map(|h| (h.time, Vec::new())).collect();
+        for (ord, seg) in (0..).zip(s.segment_readers()) {
+            let traces = seg.inverted_index(self.fields.trace_id)?;
+            let Some(info) = traces.terms().get(trace_id.as_bytes())? else { continue };
+            let start = seg.fast_fields().i64(f::STARTED_AT)?;
+            let Some(col) = seg.fast_fields().str(f::SPAN_ID)? else { continue };
+            let ids = Strings::new(seg, f::SPAN_ID, col.clone(), terms.as_ref().is_some_and(|t| t.there(seg)))?;
+            // The wanted span ids that this segment can have such a copy of, by their ordinal in it.
+            let mut wanted: HashMap<u64, usize> = HashMap::new();
+            for (i, h) in hits.iter().enumerate().filter(|(_, h)| h.time <= start.max_value() && h.id.len() <= MAX_TOKEN_LEN) {
+                let id = match h.addr.segment_ord == ord {
+                    true => col.term_ords(h.addr.doc_id).next(),
+                    false => Some(ids.position(&h.id, &work)?).filter(|(_, exact)| *exact).map(|(id, _)| id),
+                };
+                wanted.extend(id.map(|id| (id, i)));
+            }
+            if wanted.is_empty() {
+                continue;
+            }
+            let mut docs = traces.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
+            let mut doc = docs.doc();
+            while doc != TERMINATED {
+                if let Some(&i) = col.term_ords(doc).next().and_then(|id| wanted.get(&id)).filter(|_| !seg.is_deleted(doc)) {
+                    let (at, places) = &mut latest[i];
+                    let t = start.first(doc).unwrap_or(0);
+                    if t > *at {
+                        (*at, *places) = (t, Vec::new());
+                    }
+                    if t == *at {
+                        places.push(DocAddress::new(ord, doc));
+                    }
+                }
+                doc = docs.advance();
+            }
+        }
+        Ok(latest.into_iter().map(|(_, places)| places).collect())
     }
 
     /// Every span that matches the filter, oldest first (by `started_at`), as JSON Lines: one span per line, in the

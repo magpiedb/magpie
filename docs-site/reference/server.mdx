@@ -56,8 +56,23 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume. Under it, new spans and scores get `503`. `0`: no reserve. See [When the disk is full](/operations/disk-full). |
 | `--upgrade` | `never` | What the server does with a store of an older format. `never`: it does not start, changes nothing and names the commands. `auto`: it upgrades the store at its start (with tenants: at the first request of the tenant) and answers `503` until it is done; no old copy is kept.  See [Upgrade a store](/operations/upgrade). |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
+| `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. From the next release. See [Block size](#block-size). |
 
 The default addresses accept local connections only. Before you accept traces from other machines (`--http-addr 0.0.0.0:4318`), turn on API keys and TLS, or use a private network.
+
+### Block size
+
+To read one stored span, the server unpacks the whole block that holds it. `--store-block-kb 256` makes those blocks smaller:
+
+| Against the default, 1024 | Short prompts | Long prompts |
+|---|---|---|
+| Read a trace that is not in the cache | about 3 times as fast | no clear gain |
+| 50 search results with previews | about 2 times as fast | about 2 times as fast |
+| Disk | 3% more | 19% more |
+
+One Linux machine, made-up data: [F189](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md). Not measured on real traces.
+
+Old files keep their size, and most merges copy their blocks as they are. To change a whole store, [export it](/operations/backup-import) and import it into a new one with the flag.
 
 ## Keys, TLS and tenants
 

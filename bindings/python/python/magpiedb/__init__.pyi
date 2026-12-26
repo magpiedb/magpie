@@ -84,6 +84,11 @@ class Store:
         """Run diff: two traces lined up step by step, what differs at each pair, and the first step where they
         differ (`firstDifference`, with the reason in words). A trace with no span raises MagpieError
         (`diff: trace a not found ...`). Reads at most `maxSteps` spans of each run."""
+    def check_contract(self, contract: Contract) -> CheckReport:
+        """Checks a JSON rule on the traces as they are now. The answer is PASS, FAIL or UNKNOWN, with the traces that failed.
+        Scope picks the traces. A missing value is UNKNOWN, not a pass."""
+    def verify_contract(self, query: VerifyQuery) -> VerifyReport:
+        """Checks a contract, then says whether it catches the known failures and leaves the known successes."""
     def why_traces(self, query: WhyQuery) -> WhyAnswer:
         """Why? Two groups of runs compared: what the runs of `a` have that the runs of `b` do not, as a short list of plain
         facts, each with its counts and two example runs. The facts show what goes together, not what led to what.

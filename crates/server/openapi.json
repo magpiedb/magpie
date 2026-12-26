@@ -31,6 +31,10 @@
       "description": "Lists of traces, one trace, its spans."
     },
     {
+      "name": "Contracts",
+      "description": "A JSON rule checked on the traces: PASS, FAIL or UNKNOWN."
+    },
+    {
       "name": "Spans",
       "description": "Search and count spans."
     },
@@ -869,6 +873,64 @@
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
           }
+        }
+      }
+    },
+    "/v1/contracts/check": {
+      "post": {
+        "tags": ["Contracts"],
+        "operationId": "checkContract",
+        "summary": "Check a contract",
+        "description": "Checks a JSON rule on the traces of the store as they are now. Scope picks the traces; the predicate never narrows that scope. The answer is PASS, FAIL or UNKNOWN. Every verdict is HTTP 200.",
+        "x-magpie-right": "read",
+        "parameters": [{ "$ref": "#/components/parameters/Tenant" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Contract" } } },
+          "description": "JSON. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "The verdict and the counts. FAIL and UNKNOWN are answers.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckReport" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "408": { "$ref": "#/components/responses/RequestTimeout" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/v1/contracts/verify": {
+      "post": {
+        "tags": ["Contracts"],
+        "operationId": "verifyContract",
+        "summary": "Verify a contract",
+        "description": "Checks a contract against traces whose verdict is known. A missing id is result data. Every verdict is HTTP 200.",
+        "x-magpie-right": "read",
+        "parameters": [{ "$ref": "#/components/parameters/Tenant" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VerifyQuery" } } },
+          "description": "JSON. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "The verdict, the check, and the lists of ids.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VerifyReport" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "408": { "$ref": "#/components/responses/RequestTimeout" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
         }
       }
     },
@@ -4023,15 +4085,13 @@
         "description": "By start time. Default `newest`."
       },
       "SameField": {
-        "type": "string",
-        "enum": [
-          "name",
-          "kind",
-          "model",
-          "userId",
-          "sessionId",
-          "service",
-          "environment"
+        "description": "A field of same: a span field, or attributes.<path>.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": ["name", "kind", "model", "userId", "sessionId", "service", "environment"]
+          },
+          { "type": "string", "pattern": "^attributes\\..+" }
         ]
       },
       "Step": {
@@ -4090,6 +4150,14 @@
               "string",
               "null"
             ]
+          },
+          "completedBefore": {
+            "type": ["string", "null"],
+            "description": "The span has ended, at or before the start of that step's span."
+          },
+          "completedAfter": {
+            "type": ["string", "null"],
+            "description": "That step's span has ended, at or before the start of the span."
           },
           "same": {
             "type": [
@@ -4170,6 +4238,17 @@
               "$ref": "#/components/schemas/Step"
             },
             "maxItems": 16
+          },
+          "anyOf": {
+            "type": ["array", "null"],
+            "maxItems": 8,
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "$ref": "#/components/schemas/Step" }
+            },
+            "description": "Branches of steps: the trace matches one branch at least. Not with steps."
           },
           "sort": {
             "anyOf": [
@@ -4629,6 +4708,17 @@
               "$ref": "#/components/schemas/Step"
             },
             "maxItems": 16
+          },
+          "anyOf": {
+            "type": ["array", "null"],
+            "maxItems": 8,
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "$ref": "#/components/schemas/Step" }
+            },
+            "description": "Branches of steps: the trace matches one branch at least. Not with steps."
           },
           "sort": {
             "anyOf": [
@@ -6190,7 +6280,12 @@
                 "type": "string"
               }
             },
-            "description": "Only when the query has `steps`: for each step, the span ids of the match."
+            "description": "Only when the query has `steps` or `anyOf`: for each step, the span ids of the match."
+          },
+          "stepBranch": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Only when the query has `anyOf`: the branch that matched, from 0."
           },
           "startedAtIso": {
             "type": "string",
@@ -9024,6 +9119,179 @@
             "type": "string",
             "const": "read"
           }
+        }
+      },
+"ContractMode": {
+        "type": "string",
+        "enum": ["forbid", "require"]
+      },
+      "ContractAnchor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["as", "span"],
+        "properties": {
+          "as": { "type": "string", "minLength": 1 },
+          "span": { "$ref": "#/components/schemas/Filter" }
+        }
+      },
+      "CostAbove": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["span", "nanos"],
+        "properties": {
+          "span": { "$ref": "#/components/schemas/Filter" },
+          "nanos": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ContractPredicate": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["steps"],
+            "properties": {
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": { "$ref": "#/components/schemas/Step" }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["anyOf"],
+            "properties": {
+              "anyOf": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "items": { "$ref": "#/components/schemas/Step" }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["costAbove"],
+            "properties": {
+              "costAbove": { "$ref": "#/components/schemas/CostAbove" }
+            }
+          }
+        ]
+      },
+      "Contract": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "scope", "mode", "predicate"],
+        "properties": {
+          "version": { "type": "integer", "const": 1 },
+          "scope": { "$ref": "#/components/schemas/TraceFilter" },
+          "minTraces": { "type": "integer", "minimum": 1, "maximum": 50000 },
+          "mode": { "$ref": "#/components/schemas/ContractMode" },
+          "forEach": { "$ref": "#/components/schemas/ContractAnchor" },
+          "predicate": { "$ref": "#/components/schemas/ContractPredicate" }
+        }
+      },
+      "VerifyQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["contract", "knownFailures", "knownSuccesses"],
+        "properties": {
+          "contract": { "$ref": "#/components/schemas/Contract" },
+          "knownFailures": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "knownSuccesses": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "heldOut": { "$ref": "#/components/schemas/TraceFilter" }
+        }
+      },
+      "Verdict": {
+        "type": "string",
+        "enum": ["PASS", "FAIL", "UNKNOWN"]
+      },
+      "EvidenceCode": {
+        "type": "string",
+        "enum": ["forbiddenMatch", "requiredMatch", "requirementMissing", "forbiddenAbsent", "budgetExceeded", "withinBudget", "missingScalar", "missingEnd", "missingCost", "noCostRows", "limitHit"]
+      },
+      "LimitHit": {
+        "type": "string",
+        "enum": ["traces", "spans", "rows", "treeSpans", "work", "storedBytes", "retainedBytes", "memo", "evidenceBytes"]
+      },
+      "ContractEvidence": {
+        "type": "object",
+        "required": ["traceId", "code", "reason", "anchorSpanId", "branch", "stepSpans", "costSpanIds", "missingSpanId"],
+        "properties": {
+          "traceId": { "type": "string" },
+          "code": { "$ref": "#/components/schemas/EvidenceCode" },
+          "reason": { "type": "string" },
+          "anchorSpanId": { "type": ["string", "null"] },
+          "branch": { "type": ["integer", "null"], "minimum": 0 },
+          "stepSpans": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
+          "costSpanIds": { "type": "array", "items": { "type": "string" } },
+          "missingSpanId": { "type": ["string", "null"] }
+        }
+      },
+      "CheckReport": {
+        "type": "object",
+        "required": ["verdict", "scopedTraces", "checkedTraces", "passedTraces", "failedTraces", "unknownTraces", "truncated", "limitHit", "belowMinimum", "failures", "unknowns", "samplesOmitted"],
+        "properties": {
+          "verdict": { "$ref": "#/components/schemas/Verdict" },
+          "scopedTraces": { "type": "integer", "minimum": 0 },
+          "checkedTraces": { "type": "integer", "minimum": 0 },
+          "passedTraces": { "type": "integer", "minimum": 0 },
+          "failedTraces": { "type": "integer", "minimum": 0 },
+          "unknownTraces": { "type": "integer", "minimum": 0 },
+          "truncated": { "type": "boolean" },
+          "limitHit": { "anyOf": [ { "$ref": "#/components/schemas/LimitHit" }, { "type": "null" } ] },
+          "belowMinimum": { "type": "boolean" },
+          "failures": { "type": "array", "items": { "$ref": "#/components/schemas/ContractEvidence" } },
+          "unknowns": { "type": "array", "items": { "$ref": "#/components/schemas/ContractEvidence" } },
+          "samplesOmitted": { "type": "boolean" }
+        }
+      },
+      "VerifyCase": {
+        "type": "object",
+        "required": ["traceId", "expected", "actual", "evidence"],
+        "properties": {
+          "traceId": { "type": "string" },
+          "expected": { "$ref": "#/components/schemas/Verdict" },
+          "actual": { "anyOf": [ { "$ref": "#/components/schemas/Verdict" }, { "type": "null" } ] },
+          "evidence": { "type": "array", "items": { "$ref": "#/components/schemas/ContractEvidence" } }
+        }
+      },
+      "VerifyReport": {
+        "type": "object",
+        "required": ["verdict", "check", "caught", "missed", "falsePositives", "trueNegatives", "missing", "outOfScope", "unknown", "falsePositiveCount", "recall", "cases"],
+        "properties": {
+          "verdict": { "$ref": "#/components/schemas/Verdict" },
+          "check": { "$ref": "#/components/schemas/CheckReport" },
+          "caught": { "type": "array", "items": { "type": "string" } },
+          "missed": { "type": "array", "items": { "type": "string" } },
+          "falsePositives": { "type": "array", "items": { "type": "string" } },
+          "trueNegatives": { "type": "array", "items": { "type": "string" } },
+          "missing": { "type": "array", "items": { "type": "string" } },
+          "outOfScope": { "type": "array", "items": { "type": "string" } },
+          "unknown": { "type": "array", "items": { "type": "string" } },
+          "falsePositiveCount": { "type": "integer", "minimum": 0 },
+          "recall": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["numerator", "denominator"],
+                "properties": {
+                  "numerator": { "type": "integer", "minimum": 0 },
+                  "denominator": { "type": "integer", "minimum": 0 }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
+          "cases": { "type": "array", "items": { "$ref": "#/components/schemas/VerifyCase" } }
         }
       }
     }

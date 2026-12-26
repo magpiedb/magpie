@@ -1,0 +1,8 @@
+no bug: no test failed
+the end of the time range is in it: every_join_gives_the_answer_of_before
+a deleted score counts: every_join_gives_the_answer_of_before
+a text too long for a term is found: a_text_too_long_for_a_term_is_not_found
+only the first score condition: every_join_gives_the_answer_of_before
+no score in the few traces is no refusal (list): a_refused_join_is_refused_as_before
+no score in the few traces is no refusal (sum): a_refused_join_is_refused_as_before
+never from the few traces (the cost of before): a_few_traces_cost_the_same_in_a_large_store

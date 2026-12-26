@@ -500,6 +500,8 @@ fn reference(steps: &[RStep], rows: &[&Span], fields: &[&str]) -> Option<Vec<Vec
                     "parentOf" => parents(&a.span_id).contains(&r.span_id),
                     "descendantOf" => reaches(&r.span_id, &a.span_id),
                     "ancestorOf" => reaches(&a.span_id, &r.span_id),
+                    "completedBefore" => r.ended_at.is_some_and(|end| end <= a.started_at),
+                    "completedAfter" => a.ended_at.is_some_and(|end| end <= r.started_at),
                     _ => unreachable!(),
                 }
                 && st.same.iter().all(|f| field(r, f).is_some() && field(r, f) == field(a, f))
@@ -705,4 +707,35 @@ fn model_random_small_traces() {
     eprintln!("steps model: {checked} queries, {matched} with a match; steps: order {}, tree {}, none {}, count {}", shapes[0], shapes[1], shapes[2], shapes[3]);
     assert!(matched * 4 > checked, "too few queries match: the model checks little");
     assert!(shapes.iter().all(|n| *n * 20 > shapes.iter().sum::<u64>()), "a shape of step is made too rarely: {shapes:?}");
+}
+
+/// Completion uses the end. An end equal to the next start holds. An overlap does not. A missing end is no match.
+#[test]
+fn completed_after_uses_the_end() {
+    let mut tie = sp("tie", "a", None, "tool_call", "check", 10, false, "");
+    tie.ended_at = Some(20);
+    let mut over = sp("over", "a", None, "tool_call", "check", 10, false, "");
+    over.ended_at = Some(21);
+    let mut open = sp("open", "a", None, "tool_call", "check", 10, false, "");
+    open.ended_at = None;
+    let fx = Fixture::new(
+        "complete",
+        vec![tie, sp("tie", "b", None, "tool_call", "refund", 20, false, ""), over, sp("over", "b", None, "tool_call", "refund", 20, false, ""), open, sp("open", "b", None, "tool_call", "refund", 30, false, "")],
+    );
+    let q = json!({"steps": [{"as": "check", "span": {"name": "check"}}, {"span": {"name": "refund"}, "completedAfter": "check"}]});
+    assert_eq!(fx.ids(q), ["tie"]);
+}
+
+/// The first branch that holds is the answer. A trace that matches both branches appears once.
+#[test]
+fn any_of_keeps_the_first_branch() {
+    let fx = Fixture::new("or", vec![sp("run", "a", None, "tool_call", "lookup", 10, false, ""), sp("run", "b", None, "tool_call", "retry_payment", 30, false, "")]);
+    let l = fx
+        .st
+        .find_traces(&serde_json::from_value(json!({"anyOf": [[{"span": {"name": "lookup"}}], [{"span": {"name": "retry_payment"}}]], "limit": 10})).unwrap())
+        .unwrap();
+    assert_eq!(l.count, 1);
+    assert_eq!(l.traces[0].step_branch, Some(0));
+    assert_eq!(l.traces[0].step_spans.as_ref().unwrap(), &vec![vec!["a".to_string()]]);
+    assert!(fx.err(json!({"steps": [{"span": {}}], "anyOf": [[{"span": {}}]]})).contains("not both"));
 }

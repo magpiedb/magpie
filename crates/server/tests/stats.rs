@@ -14,6 +14,9 @@ use magpiedb::{Durability, Options, Span, Store, TraceQuery};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+#[path = "stats/reference.rs"]
+mod reference;
+
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("magpie-server-stats-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -375,4 +378,194 @@ fn the_work_does_not_follow_the_clock() {
         assert_eq!(seen[0], seen[1], "clock {later} ms after the newest trace: the same work with 3,000 more old matches");
         assert!(seen[0].counted < 300, "clock {later} ms after the newest trace: counted {:?}, the work must stop near the cap", seen[0]);
     }
+}
+
+/// Numbers that look random and are the same in every run (splitmix64).
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) % n
+    }
+    fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+    fn pick<T: Clone>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len() as u64) as usize].clone()
+    }
+}
+
+const NOW: i64 = T0 + 30 * MIN;
+
+/// A start: many of them equal; in the last minutes, hours before, before 1970, after `NOW`, near the ends of time.
+fn start(r: &mut Rng) -> i64 {
+    let few = r.below(3) as i64;
+    match r.below(20) {
+        0..=6 => T0 + few,
+        7..=9 => T0 - r.below(90) as i64 * 1000,
+        10..=12 => T0 - 6 * 60 * MIN - few,
+        13 | 14 => T0 - r.below(1 << 33) as i64,
+        15 => -(r.below(100_000) as i64),
+        16 => -9_000_000_000_000 - few,
+        17 | 18 => NOW + r.below(3) as i64 * 24 * 60 * MIN,
+        _ => T0 * 40,
+    }
+}
+
+fn random_span(r: &mut Rng) -> Span {
+    // Ids whose order is not the order of the writes, in several segments.
+    let (trace, at) = (r.below(150), start(r));
+    let v = json!({
+        "traceId": format!("{:02x}-{trace}", trace * 97 % 251), "spanId": format!("s{}", r.below(5)), "parentSpanId": r.pick(&[None, None, Some("s0"), Some("s1")]),
+        "kind": r.pick(&["agent_run", "tool_call", "model_generation"]), "name": format!("n{}", r.below(4)), "startedAt": at,
+        "endedAt": r.chance(60).then_some(at + r.below(100_000) as i64), "userId": r.chance(80).then(|| format!("u{}", r.below(3))),
+        "status": if r.chance(20) { "error" } else { "ok" }, "input": r.pick(&["where is my refund", "hello", ""]), "tags": [r.pick(&["a", "b"])],
+        "inputTokens": r.below(1000), "outputTokens": r.pick(&[0, 1, 77, u32::MAX as u64]), "cost": r.below(1 << 20) as f64 * 1e-6,
+    });
+    serde_json::from_value(v).unwrap()
+}
+
+fn span_condition(r: &mut Rng, deep: bool) -> Value {
+    match r.below(if deep { 9 } else { 7 }) {
+        0 => json!({"kind": "tool_call"}),
+        1 => json!({"text": {"words": "refund"}}),
+        2 => json!({"hasError": true, "name": "n1"}),
+        3 => json!({"from": T0 - r.below(3) as i64 * MIN}),
+        4 => json!({"to": T0 + 1}),
+        5 => json!({"rootOnly": true, "userId": "u1"}),
+        6 => json!({"tag": "a", "not": {"kind": "agent_run"}}),
+        7 => json!({"or": [span_condition(r, false), span_condition(r, false)]}),
+        _ => json!({"and": [span_condition(r, false), span_condition(r, false)]}),
+    }
+}
+
+fn trace_condition(r: &mut Rng, deep: u32) -> Value {
+    match r.below(if deep > 0 { 15 } else { 9 }) {
+        0 => json!({"userId": format!("u{}", r.below(4))}),
+        1 => json!({"hasError": r.chance(50)}),
+        2 => json!({"anyScore": [{"name": "quality", "min": 0.5}]}),
+        3 => json!({"root": span_condition(r, true)}),
+        4 | 5 => json!({"anySpan": [span_condition(r, true)]}),
+        6 => json!({"durationMs": {"min": 5000}}),
+        7 => json!({"name": "n2"}),
+        8 => json!({"inputTokens": {"max": 500}}),
+        9 | 10 => json!({"and": [trace_condition(r, deep - 1), trace_condition(r, deep - 1)]}),
+        11 | 12 => json!({"or": [trace_condition(r, deep - 1), trace_condition(r, deep - 1)]}),
+        _ => json!({"not": trace_condition(r, deep - 1)}),
+    }
+}
+
+fn random_query(r: &mut Rng) -> TraceQuery {
+    let mut filter = if r.chance(75) { trace_condition(r, 2) } else { json!({}) };
+    if r.chance(25) {
+        filter["from"] = json!(start(r));
+    }
+    if r.chance(25) {
+        filter["to"] = json!(start(r));
+    }
+    let mut q = json!({"filter": filter, "limit": r.below(9), "sort": r.pick(&["newest", "oldest"]), "previewChars": r.pick(&[None, Some(4)])});
+    if r.chance(15) {
+        q["root"] = span_condition(r, true);
+    }
+    if r.chance(15) {
+        q["anySpan"] = json!([span_condition(r, true), span_condition(r, true)]);
+    }
+    if r.chance(10) {
+        q["anyScore"] = json!([{"name": "quality", "max": 0.7}]);
+    }
+    if r.chance(10) {
+        q["steps"] = json!([{"span": {"kind": "agent_run"}}, {"span": {"kind": "tool_call"}}]);
+    } else if r.chance(15) {
+        q["anyOf"] = json!([[{"span": {"kind": "agent_run"}}, {"span": {"kind": "tool_call"}}], [{"span": span_condition(r, false)}]]);
+    }
+    if r.chance(4) {
+        q["anySpan"] = json!([{"text": {"contains": ""}}]); // an error
+    }
+    serde_json::from_value(q).unwrap()
+}
+
+/// F194: the numbers of the columns are those of the pages of `find_traces` that the route read before, in every field,
+/// on random stores: starts that are equal across the cap, before 1970 and after now, traces with no end, deletes,
+/// every kind of join, and wrong queries. `MAGPIE_STATS_SEEDS=200` runs more stores.
+#[test]
+fn the_answer_of_random_queries_is_the_one_of_before() {
+    let seeds = std::env::var("MAGPIE_STATS_SEEDS").map_or(6, |n| n.parse::<u64>().unwrap());
+    let (mut capped, mut whole, mut errors, mut tied, mut empty) = (0, 0, 0, 0, 0);
+    for seed in 0..seeds {
+        let mut r = Rng(seed);
+        let dir = temp(&format!("random-{seed}"));
+        let opts = Options { durability: Durability::None, commit_interval: None, pieces: seed % 3 == 2, ..Options::default() };
+        let store = Store::open(dir.join("store"), opts).unwrap();
+        for step in 0..8 {
+            // On the calling thread, and on the search threads.
+            magpiedb::testing::SPREAD_DOCS.set(r.pick(&[0, 50_000]));
+            for _ in 0..40 {
+                let (q, bars) = (random_query(&mut r), r.pick(&[2, 7, 48, 200]));
+                let max = r.pick(&[0, 1, 2, 5, 10, 20, 40, 80, 149, 100_000]);
+                let ctx = format!("seed {seed} step {step} cap {max} bars {bars} {}", serde_json::to_string(&q).unwrap());
+                let old = reference::compute_counted(&store, &q, bars, NOW, max);
+                let new = stats::compute_counted(&store, &q, bars, NOW, max);
+                match (new, old) {
+                    (Ok((new, work)), Ok((old, old_work))) => {
+                        assert_eq!(new, old, "{ctx}");
+                        // The caps are smaller than a page, so the calls of the engine are the same too.
+                        assert_eq!(work, old_work, "{ctx}");
+                        (capped, whole, empty) = (capped + u64::from(!new.complete), whole + u64::from(new.complete), empty + u64::from(new.scanned == 0));
+                        if !new.complete && max > 0 {
+                            let more = reference::compute_counted(&store, &q, bars, NOW, max + 1).unwrap().0;
+                            tied += u64::from(q.filter.from.is_none() && more.from == new.from && more.scanned > new.scanned);
+                        }
+                    }
+                    (Err(new), Err(old)) => {
+                        assert_eq!(new.to_string(), old.to_string(), "{ctx}");
+                        errors += 1;
+                    }
+                    (new, old) => panic!("{ctx}: {new:?} {old:?}"),
+                }
+            }
+            let spans: Vec<Span> = (0..r.below(120)).map(|_| random_span(&mut r)).collect();
+            let ids: Vec<String> = spans.iter().map(|s| s.trace_id.clone()).collect();
+            store.upsert(spans).unwrap();
+            for id in ids.iter().step_by(4) {
+                store.write_scores(vec![magpiedb::Score::new(id.clone(), "quality", r.below(10) as f64 / 10.0, T0)]).unwrap();
+            }
+            for id in ids.iter().step_by(17) {
+                store.delete_trace(id).unwrap();
+            }
+            store.commit().unwrap();
+        }
+        store.close().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    println!("{whole} whole, {capped} over the cap ({tied} cut through equal starts), {empty} of no trace, {errors} errors");
+    assert!(whole > 100 && capped > 100 && tied > 20 && errors > 10, "{whole} {capped} {tied} {errors}");
+}
+
+/// F194: more traces than a page of `find_traces` (10,000), and the answer reads no string of a row. The old route read
+/// five a trace: this test fails with it.
+#[test]
+fn many_traces_and_no_string_is_read() {
+    let dir = temp("strings");
+    let store = Store::open(dir.join("store"), Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap();
+    for part in 0..3 {
+        // 20 traces start together.
+        store.write((0..8_000).map(|i| Span::new(format!("{:05}", (i * 7919 + part) % 100_003), "s", "agent_run", T0 + i / 20 * 60))).unwrap();
+        store.commit().unwrap();
+    }
+    let n = store.find_traces(&TraceQuery { limit: 0, ..Default::default() }).unwrap().count;
+    assert!(n > 20_000, "{n}");
+    for max in [stats::MAX_TRACES, 15_005] {
+        let old = reference::compute_counted(&store, &TraceQuery::default(), 48, NOW, max).unwrap().0;
+        magpiedb::testing::LIST_WORK.set([0; 5]);
+        let (new, work) = stats::compute_counted(&store, &TraceQuery::default(), 48, NOW, max).unwrap();
+        let strings: u64 = magpiedb::testing::LIST_WORK.get()[1..3].iter().sum();
+        assert_eq!(new, old, "cap {max}");
+        println!("cap {max}: {} traces, {strings} strings, {work:?}", new.scanned);
+        // At the cap: only the ids of the traces that start at the time of the cut (20 in each of 3 segments).
+        assert!(strings <= if new.complete { 0 } else { 60 }, "cap {max}: {strings} strings read");
+    }
+    store.close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
 }

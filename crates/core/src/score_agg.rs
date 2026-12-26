@@ -23,7 +23,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Collector, SegmentCollector};
 use tantivy::columnar::{Column, StrColumn};
-use tantivy::query::{BooleanQuery, Query, TermSetQuery};
+use tantivy::query::{BooleanQuery, Query};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, InvertedIndexReader, SegmentOrdinal, SegmentReader, Term, TERMINATED};
 
@@ -32,6 +32,8 @@ use crate::group::attr_key;
 use crate::query::{ords_to_strings, Order, Percentile, Plan};
 use crate::score::ScoreType;
 use crate::span::f;
+use crate::store::testing::{self, HELD};
+use crate::termfile::After;
 use crate::{Error, GroupKey, Result, ScoreFilter, Store, TraceFilter};
 
 /// A field of the trace of a score. JSON: `"model"`, `"userId"`, `"sessionId"`, `"name"`, `"tag"`, `"environment"`,
@@ -660,7 +662,36 @@ impl Store {
             }
         };
         let join = by.is_some() || trace_plan.is_some();
-        let facts = self.run(&ts, &*self.score_query(&q.score), &ScoreFacts { ids: join }, true)?;
+        let facts_of = |scores: &dyn Query| -> Result<Facts> {
+            let facts = self.run(&ts, scores, &ScoreFacts { ids: join }, true)?;
+            testing::id_work(HELD, facts.rows.len());
+            Ok(facts)
+        };
+        // With a filter that few traces meet: only the scores of those (`Store::few_traces`).
+        let _after = After(self.terms());
+        let few = match &trace_plan {
+            Some(Plan::All(all)) => {
+                let must = all.iter().filter_map(|p| if let Plan::Q(q) = p { Some(&**q) } else { None });
+                self.few_traces(&ts, must, std::slice::from_ref(&q.score))?
+            }
+            _ => None,
+        };
+        let facts = match few {
+            Some(ids) => {
+                let facts = facts_of(&self.few_scores(ids, &q.score))?;
+                // With no matching score of any trace in the store the joins of the filter do not run, and else they do,
+                // and can be refused: then all scores say which it is.
+                match facts.traces.is_empty() && trace_plan.as_ref().is_some_and(Plan::can_refuse) {
+                    true => None,
+                    false => Some(facts),
+                }
+            }
+            None => None,
+        };
+        let facts = match facts {
+            Some(facts) => facts,
+            None => facts_of(&*self.score_query(&q.score))?,
+        };
         // The traces of the scores: place in `facts.traces` -> the keys of the trace. A trace that is not in the
         // map has no summary, or does not meet the trace filter.
         let mut keys: HashMap<u32, Vec<GroupKey>> = HashMap::new();
@@ -671,7 +702,7 @@ impl Store {
                 _ => (None, None),
             };
             let fs = &self.fields;
-            let mut must: Vec<Box<dyn Query>> = vec![Box::new(TermSetQuery::new(facts.traces.iter().map(|t| Term::from_field_text(fs.tr_id, t))))];
+            let mut must: Vec<Box<dyn Query>> = vec![self.of_ids(fs.tr_id, facts.traces.iter().cloned())];
             let matches = match trace_plan {
                 None => true,
                 Some(plan) => match self.resolve(&spans, &ts, plan)? {
@@ -696,10 +727,10 @@ impl Store {
                 keys.insert(i, t.keys);
             }
             if let (Some(path), false) = (path, roots.is_empty()) {
-                let ids = TermSetQuery::new(roots.values().map(|(_, i)| Term::from_field_text(fs.trace_id, &facts.traces[*i as usize])));
-                let span_ids = TermSetQuery::new(roots.values().map(|(root, _)| Term::from_field_text(fs.span_id, root)));
+                let ids = self.of_ids(fs.trace_id, roots.values().map(|(_, i)| facts.traces[*i as usize].clone()));
+                let span_ids = self.of_ids(fs.span_id, roots.values().map(|(root, _)| root.clone()));
                 let path = Term::from_field_json_path(fs.attributes, path, true).serialized_value_bytes().to_vec();
-                let root_spans = BooleanQuery::intersection(vec![Box::new(ids), Box::new(span_ids)]);
+                let root_spans = BooleanQuery::intersection(vec![ids, span_ids]);
                 for (i, key) in self.run(&spans, &root_spans, &RootValues { roots: Arc::new(roots), attributes: fs.attributes, path }, true)? {
                     keys.get_mut(&i).expect("a root is of a found trace").push(key);
                 }

@@ -41,15 +41,26 @@ impl<IO> Held<IO> {
     }
 }
 
+/// Counts what a write took (`give_back`).
+fn written(r: Poll<std::io::Result<usize>>) -> Poll<std::io::Result<usize>> {
+    if let Poll::Ready(Ok(n)) = &r {
+        crate::give_back::moved(*n);
+    }
+    r
+}
+
 impl<IO: AsyncRead + Unpin> AsyncRead for Held<IO> {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.io).poll_read(cx, buf)
+        let before = buf.filled().len();
+        let r = Pin::new(&mut self.io).poll_read(cx, buf);
+        crate::give_back::moved(buf.filled().len() - before);
+        r
     }
 }
 
 impl<IO: AsyncWrite + Unpin> AsyncWrite for Held<IO> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.io).poll_write(cx, buf)
+        written(Pin::new(&mut self.io).poll_write(cx, buf))
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.io).poll_flush(cx)
@@ -58,7 +69,7 @@ impl<IO: AsyncWrite + Unpin> AsyncWrite for Held<IO> {
         Pin::new(&mut self.io).poll_shutdown(cx)
     }
     fn poll_write_vectored(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[std::io::IoSlice<'_>]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+        written(Pin::new(&mut self.io).poll_write_vectored(cx, bufs))
     }
     fn is_write_vectored(&self) -> bool {
         self.io.is_write_vectored()

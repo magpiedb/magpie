@@ -1,5 +1,5 @@
 //! `magpie-server --s3` against a local MinIO (ANU-67, docs/S3.md, README "S3"). The tests start the MinIO and the
-//! servers as processes, one test after another, and talk to them over HTTP as a client does.
+//! servers as processes, one test after another (but `MOSTLY_WAITING`), and talk to them over HTTP as a client does.
 //!
 //! ```sh
 //! MINIO_BIN=<path to the minio binary> cargo test --release -p magpie-server --test s3 [-- <part of a test name>] [--skip <part of a test name>]
@@ -2756,6 +2756,61 @@ fn a_writer_cut_off_from_the_bucket(env: &Env) -> Res<Value> {
     Ok(json!({"acceptedWhileCutOff": 10, "notUploadedForMs": s["notUploadedForMs"], "logRecordInTheBucket": up}))
 }
 
+/// A bucket that cannot be used for a long time does not fill the log: one line for a trouble, not one per try, and one
+/// when it is over. The status says why all the time.
+fn a_long_trouble_does_not_fill_the_log(env: &Env) -> Res<Value> {
+    let p = "long-trouble";
+    let proxy = env.proxy()?;
+    let endpoint = proxy.endpoint();
+    let dir = env.dir("long-trouble-w");
+    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "10m"];
+    let w = Srv::writer_at(env, Some(&endpoint), "long-trouble-w", p, &dir, &args)?;
+    let put = |w: &Srv, trace: u64| send(w.port, &Op::Put { trace, spans: vec![(0, format!("span {trace}"))] });
+    put(&w, 1)?;
+    w.uploaded(1)?;
+    let r = Srv::reader_at(env, Some(&endpoint), "long-trouble-r", p, &env.dir("long-trouble-cache"), &["--s3-refresh", "100ms"])?;
+    let lines = |srv: &Srv, part: &str| srv.output().lines().filter(|l| l.contains(part)).count();
+    const NO_UPLOAD: &str = "s3 upload failed (it is tried again): S3 request failed (PUT seg): no permission, HTTP 403 AccessDenied";
+    const NO_REFRESH: &str = "the newest manifest could not be loaded (the store stays as it is; tried again in ";
+    let denied = || Fault::Refuse { status: 403, body: magpie_s3_fault::aws_error("AccessDenied", "Access Denied") };
+    // A refusal is not sent again by the client: one request of the reader, and at most `PARALLEL` (8) of the writer, are
+    // one try. The rules see only these two servers.
+    let puts = proxy.add(Rule::on("PUT", "/seg/", denied()));
+    let lists = proxy.add(Rule::on("GET", "list-type=2", denied()));
+    put(&w, 2)?;
+    wait_for("many tries of both that fail", 60, || Ok(proxy.fired(puts) >= 48 && proxy.fired(lists) >= 10))?;
+    ensure!(w.storage()?["lastError"].as_str().is_some_and(|e| e.contains("HTTP 403 AccessDenied")), "the status of the writer does not say why: {}", w.storage()?);
+    ensure!(r.storage()?["lastRefreshError"].as_str().is_some_and(|e| e.contains("HTTP 403 AccessDenied")), "the status of the reader does not say why: {}", r.storage()?);
+    let (of_w, of_r) = (lines(&w, NO_UPLOAD), lines(&r, NO_REFRESH));
+    ensure!((of_w, of_r) == (1, 1), "after {} refused PUT and {} refused lists the writer printed {of_w} lines and the reader {of_r}, not one each", proxy.fired(puts), proxy.fired(lists));
+    let refused = json!({"puts": proxy.fired(puts), "lists": proxy.fired(lists)});
+    // It works again: one line of each.
+    proxy.clear();
+    w.uploaded(2)?;
+    wait_for("both to say that it works again", 30, || Ok(lines(&w, "s3 upload works again (it failed for ") == 1 && lines(&r, "the newest manifest is loaded again (it failed for ") == 1))?;
+    // A server that stops says each of its last tries, also when the trouble is an old one.
+    proxy.add(Rule::on("PUT", "/seg/", denied()));
+    put(&w, 3)?;
+    wait_for("the second trouble in the log", 30, || Ok(lines(&w, NO_UPLOAD) == 2))?;
+    let e = w.stop().err().ok_or("a writer whose last commit is not in the bucket ended with no error")?;
+    let said = e.lines().filter(|l| l.contains(NO_UPLOAD)).count();
+    ensure!(said == 5, "the second trouble must have its first line and the three last tries: {said} lines in all, not 5: {e}");
+    ensure!(e.contains("the last upload failed: "), "the end does not say that the last commit is not in the bucket: {e}");
+    proxy.clear();
+    // Manifests of a newer format, one after the other: one trouble, whatever their numbers.
+    let direct = env.bucket(p)?;
+    let (mut m, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    let (first, format) = (m.n + 1, number_of(&m.spans_meta) + 1);
+    let seen = |n: u64| -> Res<bool> { Ok(r.storage()?["lastRefreshError"].as_str().is_some_and(|e| e.contains(&format!("manifest {n},")))) };
+    for _ in 0..4 {
+        m = later_manifest(&direct, &m, format)?;
+        wait_for("the reader to refuse the manifest", 30, || seen(m.n))?;
+    }
+    let of_r = lines(&r, &format!("format version {format}"));
+    ensure!(of_r == 1, "the reader printed {of_r} lines for the manifests {first} to {} of one newer format: {}", m.n, r.output());
+    Ok(json!({"refused": refused, "newerManifests": m.n + 1 - first}))
+}
+
 /// S15: what an error of the S3 service may say. The proxy answers with errors in the shape of AWS that hold an
 /// access key id, the text that was signed and a session token (AWS puts these into some error bodies), and the
 /// URL of a request holds the bucket, the key and a query. None of it may be in `GET /v1/storage`, in a server's
@@ -3664,6 +3719,42 @@ fn a_bucket_that_says_slow_down_gets_no_storm(env: &Env) -> Res<Value> {
     Ok(json!({"secondsUntilTheError": out}))
 }
 
+/// F192: the connection of one file of a commit breaks on every try, for several tries of the upload. The other files
+/// go up once: before, each try sent all of them again.
+fn a_file_that_fails_does_not_send_the_others_again(env: &Env) -> Res<Value> {
+    let p = "one-file-fails";
+    let proxy = env.proxy()?;
+    let dir = env.dir("one-file-fails");
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &dir, quick())?;
+    let first = w.commit()?;
+    w.uploaded(first)?;
+    let before = proxy.seen().len();
+    let cut = proxy.add(Rule::on("PUT", ".pos", Fault::Cut));
+    let n = w.commit()?;
+    wait_for("the first try to fail", 120, || Ok(w.status.last_error.lock().unwrap().is_some()))?;
+    let tries = proxy.fired(cut);
+    wait_for("the second try to fail on its files", 120, || Ok(proxy.fired(cut) > tries))?;
+    pause(1000);
+    ensure!(w.seq() == first, "the status says write {n} is in the bucket, and a file of it is not");
+    let cuts = proxy.fired(cut);
+    proxy.remove(cut);
+    w.uploaded(n)?;
+    let mut took: BTreeMap<String, u64> = BTreeMap::new();
+    for x in proxy.seen().iter().skip(before).filter(|x| x.method == "PUT" && x.target.contains("/seg/") && x.status == Some(200)) {
+        *took.entry(x.target.clone()).or_default() += 1;
+    }
+    ensure!(took.len() > 8, "the commit sent {} files only", took.len());
+    let again: Vec<_> = took.iter().filter(|(file, n)| **n > 1 && !file.ends_with(".del")).collect(); // a delete file always goes again (D62)
+    ensure!(again.is_empty(), "the service had these files already, and got them again: {again:?}");
+    let direct = env.bucket(p)?;
+    bucket_is_whole(&direct, true)?;
+    let (m, _) = direct.newest().map_err(s)?.ok_or("no manifest")?;
+    ensure!(m.wal_seq == n, "the newest manifest holds write {}, not {n}", m.wal_seq);
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"files": took.len(), "cutRequests": cuts}))
+}
+
 /// The options of a writer whose cleanup deletes every older manifest at once.
 fn cleans_at_once() -> magpie_s3::WriterOptions {
     magpie_s3::WriterOptions { gc_interval: Duration::from_millis(50), gc_grace: Duration::ZERO, ..quick() }
@@ -3791,6 +3882,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_lost_answer_of_the_start_check", a_lost_answer_of_the_start_check, Needs::Proxy),
     ("a_slow_bucket_does_not_pile_up_open_files", a_slow_bucket_does_not_pile_up_open_files, Needs::Proxy),
     ("a_writer_cut_off_from_the_bucket", a_writer_cut_off_from_the_bucket, Needs::Proxy),
+    ("a_long_trouble_does_not_fill_the_log", a_long_trouble_does_not_fill_the_log, Needs::Proxy),
     ("an_error_of_the_service_shows_no_url_and_no_key_id", an_error_of_the_service_shows_no_url_and_no_key_id, Needs::Proxy),
     ("every_request_is_counted", every_request_is_counted, Needs::Proxy),
     ("a_wait_returns_when_the_bucket_has_the_commit", a_wait_returns_when_the_bucket_has_the_commit, Needs::Proxy),
@@ -3809,6 +3901,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_slow_service_still_works", a_slow_service_still_works, Needs::Proxy),
     ("a_thin_line_is_not_cut", a_thin_line_is_not_cut, Needs::Proxy),
     ("a_bucket_that_says_slow_down_gets_no_storm", a_bucket_that_says_slow_down_gets_no_storm, Needs::Proxy),
+    ("a_file_that_fails_does_not_send_the_others_again", a_file_that_fails_does_not_send_the_others_again, Needs::Proxy),
     ("a_writer_that_comes_back_after_the_cleanup_is_fenced", a_writer_that_comes_back_after_the_cleanup_is_fenced, Needs::Proxy),
     ("a_start_slower_than_the_cleanup_looks_again", a_start_slower_than_the_cleanup_looks_again, Needs::Bucket),
     ("sync_takes_only_what_is_missing", sync::takes_only_what_is_missing, Needs::Bucket),
@@ -3842,6 +3935,27 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("upgrade_killed_after_each_step", upgrade::killed_after_each_step, Needs::OldBuild),
     ("upgrade_killed_at_any_moment", upgrade::killed_at_any_moment, Needs::OldBuild),
 ];
+
+/// Tests that mostly wait for an answer that the fault proxy holds back. Each has its own prefix, folders and proxy, and
+/// none uses the hooks of `magpie_s3::testing`, so on the MinIO of the tests they run at the same time, before the
+/// others: they take as long as the longest one, not as long as all of them.
+const MOSTLY_WAITING: &[&str] = &[
+    "a_slow_service_still_works",
+    "a_long_upload_keeps_the_lease",
+    "a_thin_line_is_not_cut",
+    "a_start_waits_seconds_for_a_lost_answer",
+    "an_upload_waits_seconds_for_a_lost_answer",
+    "a_reader_waits_seconds_for_a_lost_answer",
+    "a_stop_after_a_lost_answer_says_what_is_in_the_bucket",
+];
+
+/// The result of a test and its seconds. A panic is a failure of its test (its message is printed above), and the tests
+/// after it still run.
+fn run(test: Test, env: &Env) -> (Res<Value>, u64) {
+    let t = Instant::now();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(env))).unwrap_or_else(|_| Err("the test panicked (its message is above)".into()));
+    (res, t.elapsed().as_secs())
+}
 
 fn main() {
     if std::env::var_os("MAGPIE_S3_SYNC_CHILD").is_some() {
@@ -3901,6 +4015,16 @@ fn main() {
     let limit: Option<u64> = std::env::var("S3_TEST_MAX_REQUESTS").ok().and_then(|v| v.parse().ok());
     let (mut failed, mut not_run, mut results) = (Vec::new(), Vec::new(), Vec::new());
     let mut old_build_unknown = false;
+    // Not on a bucket that was there before: its request limit is looked at before each test.
+    let mut done: BTreeMap<&str, (Res<Value>, u64)> = BTreeMap::new();
+    if env.minio.is_some() && limit.is_none() {
+        std::thread::scope(|scope| {
+            let env = &env;
+            let waiting = tests.iter().filter(|(name, _, _)| MOSTLY_WAITING.contains(name));
+            let started: Vec<_> = waiting.map(|&&(name, test, _)| (name, scope.spawn(move || run(test, env)))).collect();
+            done.extend(started.into_iter().map(|(name, t)| (name, t.join().unwrap_or_else(|_| (Err("the test panicked".into()), 0)))));
+        });
+    }
     for (name, test, needs) in &tests {
         if *needs == Needs::OldBuild {
             if let Err(why) = upgrade::can_run(can_proxy) {
@@ -3938,10 +4062,8 @@ fn main() {
             results.push(json!({"test": name, "result": "FAILED: not started, the request limit of the run was used up"}));
             continue;
         }
-        let t = Instant::now();
-        // A panic is a failure of its test (its message is printed above), and the tests after it still run.
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&env))).unwrap_or_else(|_| Err("the test panicked (its message is above)".into()));
-        results.push(json!({"test": name, "result": if res.is_ok() { "ok" } else { "FAILED" }, "seconds": t.elapsed().as_secs(), "counts": res.as_ref().ok()}));
+        let (res, seconds) = done.remove(name).unwrap_or_else(|| run(*test, &env));
+        results.push(json!({"test": name, "result": if res.is_ok() { "ok" } else { "FAILED" }, "seconds": seconds, "counts": res.as_ref().ok()}));
         match res {
             Ok(counts) => println!("test {name} ... ok {counts}"),
             Err(e) => {

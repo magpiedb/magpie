@@ -1,0 +1,13 @@
+store    call                                        old wall  new wall   old cpu   new cpu  (ms, median and mean)
+small    one trace + anyScore                          134.25      0.38    222.38      0.21  same answer
+small    one user + anyScore <= 0.3                     23.84      1.32     50.35      1.37  same answer
+small    one user, no score (reference)                  2.61      2.49      5.09      2.01  same answer
+small    all traces + anyScore <= 0.3                   25.36     13.77     54.00     14.15  same answer
+small    sum of the scores of one user                 132.81      5.04    288.65      5.62  same answer
+small    sum of all scores by trace name               179.65     82.43    385.83    107.66  same answer
+st400k   one trace + anyScore                         2103.78      0.73   1869.51      0.94  same answer
+st400k   one user + anyScore <= 0.3                    614.72      5.95    715.24      5.61  same answer
+st400k   one user, no score (reference)                  2.83      3.01      2.68      2.82  same answer
+st400k   all traces + anyScore <= 0.3                  658.06    133.89    796.60    259.72  same answer
+st400k   sum of the scores of one user                2147.72     18.64   2502.94     50.98  same answer
+st400k   sum of all scores by trace name              2695.86   1383.26   3434.09   1982.10  same answer

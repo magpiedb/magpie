@@ -66,6 +66,9 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  stored (README: Masking). One policy for all tenants. `mask-test` tries one
   [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
                                  off. A store opens with either value
+  [--store-block-kb 1024]        the stored spans are packed in blocks of about this size (4 to 16384), in every
+                                 store. Smaller, such as 256: spans and previews are read faster, more disk. For
+                                 new files only; a store opens with any value
   [--upgrade auto|never]         a store that an older release of Magpie wrote (an older file format): never
                                  (default): the server does not start on it (with --tenants-dir: that tenant
                                  answers 503) and names the command `magpie-server upgrade`. auto: the server
@@ -154,10 +157,13 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
          [--no-builtin-prices]   no price table in the box, as the server's flag
          [--mask <json file>]    the mask policy of the server, so old traces are masked as live ingest masks them
          [--pieces]              keep a repeated piece of a long text once (a pointer), as the server's --pieces
+         [--store-block-kb 1024]  the size of the blocks of the stored spans, as the server's flag
    or: magpie-server backup [--dir <store directory> | --tenants-dir <directory> [--tenant <id>]] --to <new folder>
                                  copies a store while the server runs on it and takes writes: the last commit, into
                                  a new folder that opens as a store. Reads the folder (no API key); changes nothing
                                  in it. `magpie-server backup --help`: every flag
+   or: magpie-server contract (check|verify) --file <path> (--dir <store> | --url <origin>)
+                                 PASS, FAIL or UNKNOWN of a JSON contract on the traces. `magpie-server contract --help`
    or: magpie-server query [--url http://127.0.0.1:4318] [--from 24h] '<search>'
                                  prints the traces of a running server that match a search in the syntax of the
                                  web viewer (refund model:<m> is:error). `magpie-server query --help`: every flag
@@ -256,6 +262,8 @@ struct Args {
     mask: Option<PathBuf>,
     /// `Options::pieces`, for every store.
     pieces: bool,
+    /// `--store-block-kb`: `Options::docstore_block_bytes`, for every store. None: the default of the engine.
+    store_block: Option<usize>,
     /// `--upgrade auto`: a store of an older format is upgraded in place by the server (`Options::upgrade`).
     upgrade: magpiedb::Upgrade,
     /// `--min-free-mb` in bytes (`Options::min_free_bytes`). None: the default of the store.
@@ -421,9 +429,21 @@ struct ImportArgs {
     no_builtin_prices: bool,
     mask: Option<PathBuf>,
     pieces: bool,
+    /// `--store-block-kb`, as the server's.
+    store_block: Option<usize>,
     /// `--max-list-items` (D271).
     max_list: u64,
     files: Vec<String>,
+}
+
+/// The value of `--store-block-kb`, in bytes. The engine takes any number; under 4 KB or over 16 MB is a typing error.
+fn store_block(value: &str) -> Result<usize, &'static str> {
+    value.parse::<usize>().ok().filter(|k| (4..=16_384).contains(k)).map(|k| k << 10).ok_or("a whole number of kilobytes, from 4 to 16384")
+}
+
+/// `opts` with the block size of `--store-block-kb`, if it was given.
+fn with_store_block(opts: Options, block: Option<usize>) -> Options {
+    Options { docstore_block_bytes: block.unwrap_or(opts.docstore_block_bytes), ..opts }
 }
 
 fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String> {
@@ -432,6 +452,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
     let mut max_list = magpie_server::MAX_LIST_ITEMS;
     let (mut memory, mut strict, mut pieces, mut dur, mut files) = (None, false, false, Durability::None, Vec::new());
     let mut no_builtin_prices = false;
+    let mut block = None;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             println!("{USAGE}");
@@ -472,6 +493,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
             "--durability" => dur = durability(&value)?,
             "--prices" => prices = Some(PathBuf::from(&value)),
             "--mask" => mask = Some(PathBuf::from(&value)),
+            "--store-block-kb" => block = Some(store_block(&value).map_err(|e| bad(&e))?),
             _ => return Err(format!("import: unknown flag {flag}")),
         }
     }
@@ -501,6 +523,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         no_builtin_prices,
         mask,
         pieces,
+        store_block: block,
         max_list,
         files,
     })
@@ -619,7 +642,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
         Err(e) => return fail(e),
     };
     // The store first: a second writer on the directory (a running server) is refused here, before any work.
-    let opts = Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) };
+    let opts = with_store_block(Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) }, a.store_block);
     let store = match Store::open(&a.dir, opts) {
         Ok(s) => s,
         Err(e) => {
@@ -717,6 +740,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         no_builtin_prices: false,
         mask: None,
         pieces: false,
+        store_block: None,
         upgrade: magpiedb::Upgrade::Never,
         min_free: None,
         max_body: magpie_server::MAX_BODY,
@@ -781,6 +805,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
             "--pieces" => a.pieces = value == "true",
+            "--store-block-kb" => a.store_block = Some(store_block(&value).map_err(|e| bad(&e))?),
             "--upgrade" => {
                 a.upgrade = match value.as_str() {
                     "auto" => magpiedb::Upgrade::Auto,
@@ -844,6 +869,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         (Some(_), true) if a.cache_dir.is_none() => return Err("--read-only needs --cache-dir <directory>".into()),
         (Some(_), true) if a.retention.is_some() => return Err("--retention is for the writer: a read-only server drops nothing".into()),
         (Some(_), true) if a.mask.is_some() => return Err("--mask is for the writer: a read-only server stores nothing".into()),
+        (Some(_), true) if a.store_block.is_some() => return Err("--store-block-kb is for the writer: a read-only server writes no store (--cache-block-kb is the size of its reads)".into()),
         (Some(_), false) if a.cache_dir.is_some() => return Err("--cache-dir is for --read-only; a writer keeps its store in --dir".into()),
         // While writes wait for the next upload, no other manifest is made: a longer wait would let the lease end.
         (Some(_), false) if a.writer.upload_interval > a.writer.lease / 2 => return Err("--s3-upload-interval must be at most half of --s3-lease".into()),
@@ -929,7 +955,7 @@ fn default_dir(a: &Args, demo: bool) -> Result<PathBuf, String> {
 /// `magpie-server demo`: writes the samples into the store of `a`, with the options the server opens it with.
 async fn write_demo(a: &Args, prices: Option<magpiedb::Prices>, mask: Option<magpiedb::MaskPolicy>) -> Result<demo::Written, String> {
     // Never with the retention: it drops old spans at the open, and the demo can still refuse this store (F171).
-    let opts = Options { durability: a.durability, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
+    let opts = with_store_block(Options { durability: a.durability, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
     let dir = a.dir.clone();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     tokio::task::spawn_blocking(move || demo::prepare(&dir, opts, now)).await.expect("demo")
@@ -1133,7 +1159,7 @@ fn say_when_upgraded(status: Arc<magpie_s3::Status>, from: u32, url: String, gra
 async fn upgrade_first(a: &Args, dir: &std::path::Path, tls: &Option<tls::Tls>, limits: serve::Limits, ports: &mut Ports, stop: &mut Option<StopSignal>) -> Result<(), ExitCode> {
     // The options of the store. With the memory of a bulk load (`store_options` has none: a server takes small
     // writes): nothing else runs meanwhile, and the window is several times shorter.
-    let opts = Options { durability: a.durability, pieces: a.pieces, min_free_bytes: a.min_free, load_memory_bytes: None, ..magpie_server::store_options() };
+    let opts = with_store_block(Options { durability: a.durability, pieces: a.pieces, min_free_bytes: a.min_free, load_memory_bytes: None, ..magpie_server::store_options() }, a.store_block);
     let (d, o) = (dir.to_path_buf(), opts.clone());
     let line = match tokio::task::spawn_blocking(move || upgrading::look(&d, &o)).await.expect("look") {
         Ok(None) => return Ok(()),
@@ -1242,6 +1268,27 @@ async fn main() -> ExitCode {
         }
         if !err.is_empty() {
             eprintln!("magpie-server: {}", err.trim_end());
+        }
+        return ExitCode::from(code);
+    }
+    if std::env::args().nth(1).as_deref() == Some("contract") {
+        let a = match magpie_server::contract_cli::args(std::env::args().skip(2)) {
+            Ok(a) => a,
+            Err(e) if e == magpie_server::contract_cli::USAGE => {
+                println!("{e}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("magpie-server: {e}\nRun `magpie-server contract --help` for every flag.");
+                return ExitCode::from(2);
+            }
+        };
+        let (code, out, err) = magpie_server::contract_cli::run(&a).await;
+        if !out.is_empty() {
+            print!("{out}");
+        }
+        if !err.is_empty() {
+            eprintln!("magpie-server: {err}");
         }
         return ExitCode::from(code);
     }
@@ -1523,7 +1570,7 @@ async fn main() -> ExitCode {
         }
     }
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..magpie_server::store_options() };
+        let opts = with_store_block(Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..magpie_server::store_options() }, a.store_block);
         match Tenants::new(&a.dir, opts, a.max_open).map(|t| match settings {
             Some(s) => t.with_settings(s),
             None => t,
@@ -1558,7 +1605,7 @@ async fn main() -> ExitCode {
     } else if a.s3.is_none() {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
         // disk with no room (`local.rs`). With no retention yet: see below.
-        let opts = Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
+        let opts = with_store_block(Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
         let dir = a.dir.clone();
         match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
             Ok(l) => {
@@ -1572,7 +1619,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        let opts = Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
+        let opts = with_store_block(Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
         let writer = magpie_s3::WriterOptions { upgrade: a.upgrade, min_free_bytes: a.min_free, ..a.writer.clone() };
         let copy = a.copy_dir.clone().map(|dir| (dir, magpie_s3::CopyOptions { min_free_bytes: a.min_free, ..Default::default() }));
@@ -1712,6 +1759,8 @@ async fn main() -> ExitCode {
             }
         });
     }
+    // Big answers and bodies leave free memory that glibc keeps: given back when the server rests (F193).
+    tokio::spawn(magpie_server::give_back::run());
     // The health of the stores, once a second: the log line of a change, and a store that cannot write is opened
     // again (`local.rs`, `Tenants::look`).
     if local.is_some() || tenants.is_some() {
@@ -1820,11 +1869,19 @@ async fn main() -> ExitCode {
     let refresher = reader.take().map(|(r, store)| {
         let every = a.refresh;
         tokio::spawn(async move {
+            let mut trouble = magpie_s3::trouble::Trouble::default();
             loop {
                 tokio::time::sleep(every).await;
                 let (r, store) = (r.clone(), store.clone());
-                if let Ok(Err(e)) = tokio::task::spawn_blocking(move || r.refresh(&store).map_err(|e| e.to_string())).await {
-                    eprintln!("magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in {every:?}): {e}");
+                let res = tokio::task::spawn_blocking(move || r.refresh(&store).map_err(|e| e.to_string())).await;
+                let now = std::time::Instant::now();
+                let say = match res {
+                    Ok(Ok(_)) => trouble.worked(now).map(|how_long| format!("magpie-server: the newest manifest is loaded again (it failed {how_long})")),
+                    Ok(Err(e)) => trouble.failed(now, false, format!("magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in {every:?}): {e}")),
+                    Err(_) => None, // a panic: it has said so itself
+                };
+                if let Some(line) = say {
+                    eprintln!("{line}");
                 }
             }
         })

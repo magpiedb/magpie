@@ -1,0 +1,1014 @@
+file	test	evidence	source
+crates/core/src/seen.rs	a_panic_of_a_caller_leaves_the_memory_whole	ci	GitHub run 49347808838
+crates/core/tests/delete.rs	the_bytes_are_gone_after_a_purge	ci	GitHub run 47777104189
+crates/core/tests/load_memory.rs	a_load_stays_in_its_memory	ci	GitHub run 49027725778
+crates/core/tests/model.rs	model_small	ci	GitHub run 46188664450, 46201569477
+crates/server/src/setup.rs	every_setup_is_in_the_docs	ci	GitHub run 49127251638
+crates/server/tests/auth.rs	a_key_reads_and_writes_only_its_own_tenant	ci	GitHub run 47752650980
+crates/server/tests/auth.rs	no_key_or_a_wrong_key_is_401_and_a_missing_right_is_403	ci	GitHub run 47752650980
+crates/server/tests/backup.rs	a_backup_killed_at_any_moment_leaves_no_copy_that_looks_whole	ci	GitHub run 48854563793
+crates/server/tests/doctor.rs	a_server_with_no_keys_passes_every_check	ci	GitHub run 47629540077, 47640463259
+crates/server/tests/ui.rs	the_built_viewer_is_the_build_of_its_sources	ci	GitHub run 50733700846, 50733760880
+bench/magpie/src/pieces.rs	cut_rules	planted-bug	results/anu72-step2/plant.py; results/pieces-planted-bugs-step1c.jsonl
+bench/magpie/src/pieces.rs	inline_or_pieces	planted-bug	results/pieces-planted-bugs-step1c.jsonl
+bench/magpie/src/pieces/stay.rs	a_stitch_after_a_backslash	planted-bug	results/pieces-planted-bugs-step1e.jsonl
+bench/magpie/src/pieces/stay.rs	the_gap_between_two_stitches	planted-bug	results/pieces-planted-bugs-step1e.jsonl
+bench/magpie/src/pieces/stay.rs	the_positions_of_pieces	planted-bug	results/pieces-planted-bugs-step1d.jsonl
+crates/core/src/bulk.rs	the_room_of_a_large_document_comes_first	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/src/cut.rs	a_piece_ends_at_a_known_place_only_when_it_is_safe	planted-bug	results/anu72-pieces-win/plants-b.txt
+crates/core/src/cut.rs	a_text_after_an_earlier_one_is_cut_as_alone	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/src/cut.rs	end_bytes_and_texts_with_no_word	planted-bug	results/planted-bugs-anu72-step2.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/src/cut.rs	runs_of_numbers	planted-bug	results/planted-bugs-anu72-step2.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/src/cut.rs	the_cut_is_forced_at_eight_times_the_target	planted-bug	results/planted-bugs-anu72-step2.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/src/cut.rs	the_identity_of_a_piece	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/cut.rs	the_pieces_have_the_words_of_the_text	planted-bug	results/anu72-pieces-win/plants-b.txt; results/planted-bugs-anu72-step2.jsonl
+crates/core/src/cut.rs	the_step_before_is_found	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/src/dir.rs	an_ended_segment_file_gives_back_its_slack	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/door.rs	the_numbers_of_tantivy_and_of_the_store_change_together	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl; results/planted-bugs-stage2.jsonl; results/schema13/planted-bugs.jsonl
+crates/core/src/edge.rs	the_same_documents_as_a_range_of_tantivy	planted-bug	results/anu131-groups/plant/plant.jsonl
+crates/core/src/expand.rs	lowercasing_grows_a_text_at_most_by_half	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/export.rs	no_copy_starts_with_the_kept_preview_is_an_error	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/src/fast.rs	two_admissions_never_pass_the_limit	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/json.rs	a_key_is_a_key	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/json.rs	a_span_is_written_as_serde_json_writes_it	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/src/json.rs	the_depth_of_a_value	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/json.rs	the_items_of_a_package_call_are_read_straight_into_spans	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/json.rs	this_build_reads_back_what_it_writes	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/load.rs	a_load_holds_what_its_open_reserved	planted-bug	results/gate6/plant.py; results/gate6/planted-again-e1dffed.jsonl
+crates/core/src/load.rs	the_loads_take_a_part_of_the_work	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/src/load/preflight.rs	a_column_allocates_no_more_than_its_bound	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl
+crates/core/src/load/preflight.rs	a_walk_gives_the_text_values_tantivy_gives	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6/planted-load.jsonl
+crates/core/src/load/preflight.rs	the_block_of_a_document_is_the_one_tantivy_unpacks	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6/planted-load.jsonl
+crates/core/src/mask.rs	builtin_rules	planted-bug	results/planted-bugs-anu46.jsonl
+crates/core/src/mask.rs	dropped_attribute_paths	planted-bug	results/planted-bugs-anu46.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/src/mask.rs	overlaps	planted-bug	results/planted-bugs-anu46.jsonl
+crates/core/src/merge.rs	a_merge_that_has_ended_gives_its_room_back	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full-m1-m3.jsonl
+crates/core/src/merge.rs	a_merge_with_no_room_does_not_start	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full-m1-m3.jsonl; results/planted-bugs-disk-full.jsonl
+crates/core/src/merge.rs	segments_that_are_mostly_old_versions_do_not_wait	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/src/merge.rs	the_merges_after_a_load	planted-bug	results/anu131-groups/plant/plant.jsonl
+crates/core/src/one_span.rs	finds_what_the_intersection_finds	planted-bug	results/anu131-groups/plant/plant.jsonl
+crates/core/src/ordered.rs	items_that_wait_for_a_slow_caller_stay_under_the_limit	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/core/src/ordered.rs	the_results_come_in_order_and_the_memory_holds	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/src/packed.rs	a_block_that_is_read_stays	planted-bug	results/word-pieces/planted.jsonl
+crates/core/src/packed.rs	a_file_made_again_with_the_same_name_is_read_again	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	a_file_of_another_level_is_read_alike	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	a_logical_length_longer_than_the_blocks_is_an_error	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	a_merge_keeps_nothing_in_the_cache	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	a_raw_block_changed_after_a_read_is_an_error	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	a_write_after_the_end_fails	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	every_damage_is_refused	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	every_range_of_every_size_comes_back	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	only_postings_and_positions_are_packed	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/packed.rs	the_cache_keeps_its_budget	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/src/piece_memory.rs	a_refusal_above_leaves_nothing_below	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-load.jsonl
+crates/core/src/piece_memory.rs	the_handoff_of_a_load_cannot_be_refused	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-join.jsonl
+crates/core/src/plan.rs	a_full_cache_is_emptied	planted-bug	results/anu72-pieces-win/plants-a.txt; results/gate6-writer/plant-run1.txt
+crates/core/src/plan.rs	a_missing_entry_below_the_stop_place_is_a_doubt	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/plan/table.rs	a_loaded_table_is_the_one_that_was_made	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/src/plan/table.rs	the_table_is_the_three_maps	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/src/prices.rs	cost_from_the_table	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/src/prim.rs	every_primitive_is_charged_its_work	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/query/list_tests.rs	a_cold_disk_costs_no_more_than_before	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/query/list_tests.rs	a_store_that_fetches_its_files_fetches_no_more_than_before	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/query/list_tests.rs	a_term_of_a_field_with_no_terms_is_no_short_list	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/query/list_tests.rs	a_very_long_id_is_read_from_the_column	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/query/list_tests.rs	errors_are_the_errors_of_before	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/query/list_tests.rs	the_dictionaries_of_the_release_fixtures_agree	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/query/list_tests.rs	the_new_lists_equal_the_old_ones_on_random_stores	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/query/list_tests.rs	the_new_lists_equal_the_old_ones_while_a_writer_runs	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/scan.rs	the_list_of_pieces_reads_what_the_index_has	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/score.rs	types_and_targets	planted-bug	results/planted-bugs-anu45-first-round.jsonl; results/planted-bugs-anu45.jsonl
+crates/core/src/score_agg.rs	exact_sum	planted-bug	results/planted-bugs-anu45-first-round.jsonl; results/planted-bugs-anu45.jsonl
+crates/core/src/seen.rs	a_sort_that_comes_again_is_cut_at_once	planted-bug	results/anu72-pieces-win/plants-b.txt
+crates/core/src/seen.rs	a_span_that_comes_again_is_cut_the_same	planted-bug	results/anu72-pieces-win/plants-b.txt
+crates/core/src/seen.rs	another_trace_or_hour_has_its_own_ends	planted-bug	results/anu72-pieces-win/plants-b.txt
+crates/core/src/seen.rs	ends_that_are_not_there_cost_at_most_the_text	planted-bug	results/anu72-pieces-win/plants-b.txt
+crates/core/src/seen.rs	only_a_text_that_repeats_is_cut	planted-bug	results/anu72-pieces-win/plants-b.txt
+crates/core/src/seen.rs	the_memory_has_a_limit	planted-bug	results/anu72-pieces-open-traces/plants-c.txt; results/anu72-pieces-win/plants-b.txt
+crates/core/src/seen.rs	the_pieces_have_the_words_of_the_text	planted-bug	results/anu72-pieces-win/plants-b.txt; results/planted-bugs-anu72-step2.jsonl
+crates/core/src/seen.rs	the_stores_of_a_process_share_one_limit	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/src/space.rs	the_room_of_an_open	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/core/src/span.rs	a_text_is_all_its_values	planted-bug	results/planted-bugs-anu72-step1.jsonl; results/planted-bugs-anu72-step2.jsonl
+crates/core/src/span.rs	the_events_of_an_older_build_read_back	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/span.rs	the_fields_of_pieces	planted-bug	results/planted-bugs-anu72-step1.jsonl; results/planted-bugs-anu72-step2.jsonl
+crates/core/src/span.rs	the_room_of_a_planned_document_is_enough	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/src/store.rs	a_delete_in_the_log_is_applied_again_in_its_place	planted-bug	results/planted-bugs-anu43.jsonl; results/planted-bugs-stage2.jsonl
+crates/core/src/store.rs	a_drop_in_the_log_is_applied_again_in_its_place	planted-bug	results/planted-bugs-anu43.jsonl; results/planted-bugs-stage2.jsonl
+crates/core/src/store.rs	a_load_holds_no_more_than_it_charges	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/store.rs	a_rebuild_copies_every_field_that_is_not_stored	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/store.rs	a_refused_load_stops_at_its_limit	planted-bug	results/planted-bugs-anu72-step3.jsonl; results/planted-bugs-stage2.jsonl
+crates/core/src/store.rs	a_writer_that_panics_fails_the_callers	planted-bug	results/planted-bugs-anu64-after-anu71.jsonl; results/planted-bugs-anu64.jsonl
+crates/core/src/store.rs	copies_on_a_pick_stay_inside_the_count	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/store.rs	facts_are_the_plain_list	planted-bug	results/planted-bugs-anu64-after-anu71.jsonl
+crates/core/src/store.rs	the_queue_counts_the_pieces_of_a_cut_text	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/src/store.rs	the_tables_of_a_cached_trace_go_alone	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/src/store/known.rs	a_build_that_failed_leaves_no_filter	planted-bug	results/astra-trace-lookups/plant2.txt
+crates/core/src/store/known.rs	a_build_with_no_space_or_stopped_gives_no_filter	planted-bug	results/astra-trace-lookups/plant2.txt
+crates/core/src/store/known.rs	a_dropped_build_waits_for_its_thread	planted-bug	results/astra-trace-lookups/plant2.txt
+crates/core/src/store/known.rs	a_full_filter_falls_back_for_old_and_new_ids	planted-bug	results/astra-trace-lookups/plant.py
+crates/core/src/store/known.rs	a_joined_filter_has_the_ids_of_both_and_takes_more	planted-bug	results/astra-trace-lookups/plant2.txt
+crates/core/src/store/known.rs	growth_keeps_every_bit_and_stops_at_the_budget	planted-bug	results/astra-trace-lookups/plant.py
+crates/core/src/store/known.rs	repeated_summaries_do_not_grow_the_filter	planted-bug	results/astra-trace-lookups/plant.py
+crates/core/src/store/upgrade.rs	replay_carries_a_span_and_a_score_as_they_are	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/src/store_stream.rs	the_blocks_and_the_documents_of_the_pinned_format	planted-bug	results/gate6-scan/planted-bugs.jsonl; results/gate6/planted-scan.jsonl
+crates/core/src/termfile.rs	the_system_says_what_is_in_memory	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/src/tokenizer.rs	field_analyzer_words	planted-bug	results/planted-bugs-anu72-step1.jsonl
+crates/core/src/tokenizer.rs	one_value_has_the_positions_of_the_plain_analyzer	planted-bug	results/planted-bugs-anu72-step1.jsonl; results/planted-bugs-anu72-step2.jsonl
+crates/core/src/tokenizer.rs	values_follow_each_other	planted-bug	results/planted-bugs-anu72-step1.jsonl; results/planted-bugs-anu72-step2.jsonl
+crates/core/src/trace.rs	running_summary_is_the_summary_from_scratch	planted-bug	results/planted-bugs-anu64-after-anu71.jsonl
+crates/core/src/trace.rs	summary_picks_root_and_stands_in_when_there_is_none	planted-bug	results/planted-bugs-anu64-after-anu71.jsonl; results/planted-bugs-anu64.jsonl
+crates/core/src/trace.rs	summary_sums_the_parts_and_takes_the_earliest_first_token	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/src/upgrade.rs	every_number_from_the_oldest_source_has_its_step	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/src/wal.rs	a_record_deeper_than_the_reader_goes_stops_the_open	planted-bug	results/planted-bugs-anu80.jsonl
+crates/core/src/wal.rs	a_record_has_the_bytes_of_main_and_a_record_of_main_reads_back	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/wal.rs	a_record_of_many_blocks_goes_through_the_log	planted-bug	results/planted-bugs-anu80.jsonl
+crates/core/src/wal.rs	a_record_of_spans_is_coded_span_by_span	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/wal.rs	a_span_is_read_back_by_its_reference	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/wal.rs	a_whole_record_that_cannot_be_read_stops_open	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/src/wal.rs	no_record_follows_an_append_that_failed	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/wal.rs	no_record_of_this_build_is_deeper_than_100_levels	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/wal.rs	record_reads_back_exactly	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/src/wal.rs	the_bytes_of_a_record_are_in_blocks	planted-bug	results/planted-bugs-anu80.jsonl
+crates/core/src/wal.rs	the_mark_and_the_spool	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/src/why/mine.rs	a_small_room_gives_the_same_sets	planted-bug	results/anu135/planted-bugs.txt
+crates/core/src/why/read.rs	the_parts_of_a_text_have_its_phrases	planted-bug	results/anu135/planted-bugs.txt
+crates/core/src/why/read.rs	what_a_user_wrote	planted-bug	results/anu135/plant.py; results/anu135/planted-bugs.txt
+crates/core/src/word.rs	idle_desks_hold_no_list	planted-bug	results/word-pieces/planted.jsonl
+crates/core/src/word.rs	no_room_and_the_bytes_come_back	planted-bug	results/word-pieces/planted.jsonl
+crates/core/src/word.rs	the_answers_of_lists_of_every_kind	planted-bug	results/word-pieces/planted.jsonl
+crates/core/src/word.rs	the_borders	planted-bug	results/word-pieces/planted.jsonl
+crates/core/src/word.rs	thousands_of_words	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/admission.rs	two_workers_never_pass_the_direct_count	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/alloc.rs	the_temporaries_are_reserved	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/alloc_cols.rs	the_preflight_and_the_open_of_a_kept_column	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/alloc_direct.rs	every_buffer_of_the_direct_path_is_reserved_before_it_is_made	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/alloc_gate5.rs	the_work_of_gate_5_reserves_what_grows_with_the_data	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/alloc_whole.rs	the_whole_answer_reserves_its_lists_before_it_makes_them	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/anchors.rs	each_field_tests_its_own_anchor	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/backup.rs	a_backup_after_a_killed_writer_does_not_miss_accepted_writes	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	a_backup_holds_no_bytes_that_a_purge_removed	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	a_backup_onto_a_volume_with_too_little_room_is_refused_before_it_starts	planted-bug	results/anu114-backup/planted-bugs.txt; results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	a_backup_while_another_thread_writes_holds_one_commit	planted-bug	results/anu114-backup/planted-bugs.txt; results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	a_copy_opens_for_writing_and_takes_writes	planted-bug	results/anu114-backup/planted-bugs.txt; results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	a_crash_at_any_step_of_a_backup	planted-bug	results/anu114-backup/planted-bugs.txt; results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	a_merge_that_deletes_the_files_during_the_copy_does_not_change_the_copy	planted-bug	results/anu114-backup/planted-bugs.txt; results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	a_volume_that_fills_during_the_backup_ends_it_and_its_copy_goes	planted-bug	results/anu114-backup/planted-bugs.txt; results/planted-bugs-anu118.jsonl
+crates/core/tests/backup.rs	the_span_segments_of_a_commit_are_written_before_its_first_half	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/backup.rs	what_a_backup_refuses	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/bigtrace_work.rs	the_work_of_a_batch_does_not_grow_with_the_trace	planted-bug	results/planted-bugs-anu64-after-anu71.jsonl
+crates/core/tests/budget.rs	every_buffer_of_the_direct_path_and_the_matcher_is_reserved	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/bulk.rs	a_delete_keeps_its_place_among_the_writes	planted-bug	results/anu131-groups/plant/plant.jsonl
+crates/core/tests/bulk.rs	a_delete_waits_for_the_groups_before_it_while_merges_run	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_group_larger_than_the_heap_of_a_worker	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_group_that_fails_fails_the_store_and_loses_nothing	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_hard_stop_in_the_middle_of_groups	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_load_commits_after_a_limit_of_text	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_small_last_commit_of_a_load_starts_no_merge	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_store_that_is_never_calm_joins_a_load_too	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_store_with_groups_gives_the_answers_of_a_store_without	planted-bug	results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	a_store_with_no_load_merges_as_before	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	groups_that_do_not_fill_the_heap_of_a_worker	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	small_commits_make_no_group	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	the_merges_of_a_load_start_after_it	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	the_timer_of_a_load_waits_for_a_pause_and_not_longer_than_its_limit	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk.rs	the_trace_summaries_of_a_load_become_one_segment	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/core/tests/bulk_pieces.rs	a_chat_over_the_border_of_an_hour_in_one_batch	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/tests/bulk_pieces.rs	a_hard_stop_in_the_middle_of_groups_with_pieces	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/tests/bulk_pieces.rs	a_load_commits_by_itself_with_pointers_over_the_commit	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/tests/bulk_pieces.rs	a_load_with_pieces_and_the_limits_of_the_product	planted-bug	results/anu72-pieces-win/plants-a.txt; results/anu72-pieces-win/plants-b.txt
+crates/core/tests/bulk_pieces.rs	a_load_with_pieces_starts_where_a_load_without_them_starts	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/tests/bulk_pieces.rs	a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/tests/bulk_pieces.rs	an_owner_and_its_pointers_in_two_groups	planted-bug	results/anu72-pieces-win/plants-a.txt
+crates/core/tests/cold_reads.rs	a_cold_recipe_check_reads_nothing_before_its_charge	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/cold_reads.rs	the_check_of_the_recipes_is_paid_once_for_a_segment	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/compat.rs	a_folder_that_is_not_a_store_is_refused	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl; results/planted-bugs-gate-d.jsonl
+crates/core/tests/compat.rs	a_log_file_of_another_form_stops_the_open	planted-bug	results/planted-bugs-gate-d.jsonl
+crates/core/tests/compat.rs	a_new_store_writes_its_record_first	planted-bug	results/planted-bugs-gate-d.jsonl
+crates/core/tests/compat.rs	a_refused_open_changes_nothing	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/copies.rs	a_merge_between_two_reads_changes_no_answer	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/tests/copies.rs	a_page_ends_inside_the_copies_of_one_key	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/tests/copies.rs	a_summary_read_again_from_the_index_is_the_same	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/tests/copies.rs	copies_with_another_root_flag_or_end	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/tests/copies.rs	copies_with_one_start_and_two_texts	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/tests/copies.rs	get_span_and_get_trace_order_copies	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/tests/copies.rs	the_two_previews_take_the_same_copy	planted-bug	results/planted-bugs-gate-t.jsonl
+crates/core/tests/delete.rs	the_bytes_of_stored_pieces_are_gone_after_a_purge	planted-bug	results/anu72-step3/plant-3b-pre.py; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/depth.rs	a_filter_of_32_levels_is_taken_and_33_are_refused	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/depth.rs	a_query_with_a_very_deep_filter_is_an_error	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/depth.rs	a_write_of_a_very_deep_span_is_an_error	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/depth.rs	the_deepest_record_of_each_kind_is_applied_again_after_a_crash	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/depth.rs	the_depth_rule_comes_before_every_other_return	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/depth.rs	the_reader_of_json_stops_a_deeper_text_by_itself	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/disk_space.rs	a_disk_that_fills_in_the_build_leaves_the_source	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/disk_space.rs	a_finished_merge_must_give_back_its_room	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full-m1-m3.jsonl; results/planted-bugs-disk-full.jsonl
+crates/core/tests/disk_space.rs	a_store_opens_and_makes_room_under_the_reserve	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl; results/planted-bugs-disk-full-first-round.jsonl
+crates/core/tests/disk_space.rs	a_write_on_a_full_disk_fails_the_writer_and_the_next_open_has_every_accepted_span	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/core/tests/disk_space.rs	an_accepted_write_keeps_room_for_its_commit	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl
+crates/core/tests/disk_space.rs	an_open_removes_the_files_of_no_commit_before_it_makes_a_file	planted-bug	results/planted-bugs-disk-full.jsonl
+crates/core/tests/disk_space.rs	scores_must_count_their_text_and_pending_commit	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl
+crates/core/tests/disk_space.rs	the_reopen_reserve_must_keep_the_default_cap	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl; results/planted-bugs-disk-full-first-round.jsonl
+crates/core/tests/disk_space.rs	the_reserve_is_an_option_and_health_says_every_state	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl; results/planted-bugs-disk-full-first-round.jsonl
+crates/core/tests/disk_space.rs	the_reserve_keeps_a_store_alive_on_a_disk_that_fills	planted-bug	results/planted-bugs-disk-full-first-round.jsonl
+crates/core/tests/disk_space.rs	the_room_check_of_an_upgrade_reads_the_volume_of_the_store	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/disk_space.rs	the_room_of_a_write_is_never_less_than_its_record	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl
+crates/core/tests/disk_space.rs	under_the_reserve_new_data_is_refused_and_nothing_else	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl
+crates/core/tests/disk_space.rs	under_the_reserve_no_merge_starts	planted-bug	results/anu118-finish/disk-full-planted-again.jsonl; results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/core/tests/export.rs	a_filtered_export_needs_an_owner_it_does_not_match	planted-bug	results/anu72-step3/plant-3b1.py; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	a_filter_that_picks_few_spans_next_to_the_text	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	a_lease_over_a_commit_that_replaces_the_searcher	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	a_phrase_of_10_positions_is_not_looked_for_in_the_stitches	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	a_pointer_text_with_an_empty_w	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	a_query_that_falls_back_after_it_filled_cells	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	a_source_segment_over_the_budget	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	a_word_in_every_span	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	an_owner_text_of_two_runs	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	an_owner_with_a_gap	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	compressed_dictionary_reservation_counts_live_capacity	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	d_finds_an_owner_before_its_cursors	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	d_tests_every_word_of_the_phrase	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	d_tests_only_the_spans_in_the_time_range	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	dead_owners_and_dead_pointers	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	parallel_segment_fallback_releases_query_leases	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	the_fast_search_answers_as_the_scan_and_the_control	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	the_places_of_a_word_in_an_owner_are_reserved	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	the_work_of_d_starts_again_past_what_it_keeps	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fast.rs	two_searches_under_one_budget	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fixtures.rs	a_later_build_keeps_the_release_fixtures	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/tests/fixtures.rs	every_open_refuses_the_newer_fixture_and_changes_no_byte	planted-bug	results/planted-bugs-gate-d.jsonl; results/planted-bugs-stage2.jsonl
+crates/core/tests/fixtures.rs	fixtures_are_what_their_seed_makes	planted-bug	results/planted-bugs-gate-d.jsonl; results/schema13/planted-bugs.jsonl
+crates/core/tests/fixtures_more.rs	a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/fixtures_more.rs	a_later_build_keeps_the_more_fixtures	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/tests/fixtures_more.rs	a_store_of_two_numbers_is_not_upgraded	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/tests/fixtures_more.rs	after_an_undo_to_another_format_a_restore_from_the_copy_is_refused	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/fixtures_more.rs	an_upgrade_with_no_old_copy_leaves_no_old_file	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/tests/fixtures_more.rs	check_of_a_release_fixture_only_reads	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/tests/fixtures_more.rs	each_release_fixture_is_upgraded_in_place	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/core/tests/fixtures_more.rs	with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/tests/fuel.rs	no_read_before_its_charge	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fuel.rs	the_dictionary_of_trace_ids_is_charged_its_work	planted-bug	results/anu72-step3/review-g4/r12-planted.txt; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/fuel.rs	the_setup_of_the_slots_of_a_phrase_is_paid	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/gate6_alloc.rs	a_buffer_near_its_limit_grows_by_steps	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/gate6_alloc.rs	a_refused_growth_changes_nothing	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/gate6_alloc.rs	a_sublimit_is_checked_against_its_own_blocks	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/gate6_alloc.rs	full_growth_is_charged_before_it_is_made	planted-bug	results/gate6/planted-again-5595ef7.jsonl; results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/gate6_alloc.rs	racing_admissions_stay_inside_every_limit	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/gate6_alloc.rs	the_bytes_of_a_table_are_an_upper_bound	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-join.jsonl
+crates/core/tests/gate6_load.rs	a_load_never_holds_more_than_it_reserved	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl
+crates/core/tests/gate6_load.rs	a_long_string_of_another_trace_stays_inside_the_reservation	planted-bug	results/gate6/planted-load.jsonl
+crates/core/tests/gate6_load.rs	a_published_load_leaves_the_sublimit_for_w	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6/planted-again-5595ef7.jsonl
+crates/core/tests/gate6_load.rs	a_string_over_its_limit_refuses_the_load	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6/planted-load.jsonl
+crates/core/tests/gate6_load.rs	each_budget_is_refused_at_its_step_or_admitted	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl
+crates/core/tests/gate6_load.rs	the_writer_loads_inside_their_reservation	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6/planted-load.jsonl
+crates/core/tests/gate6_scan.rs	a_lost_owner_is_an_error_of_both_scans	planted-bug	results/gate6-scan/plant.py
+crates/core/tests/gate6_scan.rs	a_refused_reservation_is_a_slower_way_or_an_error	planted-bug	results/gate6-scan/plant.py; results/gate6-scan/planted-bugs.jsonl
+crates/core/tests/gate6_scan.rs	a_scorer_keeps_its_matches_in_the_workspace	planted-bug	results/gate6-scan/plant.py; results/gate6-scan/planted-bugs.jsonl; results/gate6/planted-again-5595ef7.jsonl
+crates/core/tests/gate6_scan.rs	scans_at_once_take_turns	planted-bug	results/gate6-scan/plant.py; results/gate6-scan/planted-bugs.jsonl; results/gate6/planted-again-5595ef7.jsonl; results/gate6/planted-scan.jsonl
+crates/core/tests/gate6_scan.rs	the_matcher_is_todays_query	planted-bug	results/gate6-scan/plant.py; results/gate6-scan/planted-bugs.jsonl; results/gate6/planted-again-5595ef7.jsonl; results/gate6/planted-scan.jsonl
+crates/core/tests/gate6_scan.rs	the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer	planted-bug	results/gate6/planted-join.jsonl
+crates/core/tests/gate6_scan.rs	the_streaming_scan_holds_the_budget	planted-bug	results/gate6-scan/plant.py; results/gate6-scan/planted-bugs.jsonl
+crates/core/tests/gate6_scan.rs	the_streaming_scan_is_the_scan_of_today_on_stores_by_hand	planted-bug	results/gate6-scan/planted-bugs.jsonl
+crates/core/tests/gate6_scan.rs	the_streaming_scan_is_the_scan_of_today_on_written_stores	planted-bug	results/gate6-scan/planted-bugs.jsonl; results/gate6/planted-again-5595ef7.jsonl; results/gate6/planted-scan.jsonl
+crates/core/tests/gate6_scan.rs	the_words_of_a_text_in_parts	planted-bug	results/gate6-scan/plant.py; results/gate6-scan/planted-bugs.jsonl
+crates/core/tests/gate6_writer.rs	a_kept_text_keeps_the_seam_between_two_texts	planted-bug	results/gate6-writer/plant-run2.txt; results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/gate6_writer.rs	a_refusal_inside_the_words_of_one_batch	planted-bug	results/gate6-writer/plant-run2.txt; results/gate6-writer/plant-run3.txt; results/gate6/planted-again-5595ef7.jsonl
+crates/core/tests/gate6_writer.rs	a_refused_trial_is_a_changed_text	planted-bug	results/gate6-writer/plant-run1.txt; results/gate6-writer/plant-run2.txt; results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/gate6_writer.rs	a_store_with_a_small_w_still_loads	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-join.jsonl
+crates/core/tests/gate6_writer.rs	a_tiny_budget_holds_and_answers_the_same	planted-bug	results/gate6-writer/plant-run2.txt; results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/gate6_writer.rs	a_trace_that_alone_outgrows_w_is_told_from_many_that_fill_it	planted-bug	results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/gate6_writer.rs	f69_an_error_keeps_no_cache	planted-bug	results/gate6-writer/plant-run1.txt; results/gate6/planted-again-5595ef7.jsonl; results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/gate6_writer.rs	pressure_at_every_reserve_point	planted-bug	results/gate6-writer/plant-run2.txt; results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/gate6_writer.rs	seams_everywhere_and_a_long_word_are_charged_first	planted-bug	results/gate6-writer/plant-run2.txt; results/gate6/planted-again-5595ef7.jsonl; results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/gate6_writer.rs	the_hidden_w_of_the_window_and_its_ledger	planted-bug	results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/gate6_writer.rs	w_counts_what_the_tables_of_a_small_trace_hold	planted-bug	results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-join.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/generations.rs	a_backup_of_a_generation_is_a_root_store	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/generations.rs	a_generation_folder_is_not_a_store_folder	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/generations.rs	a_store_in_a_generation_answers_as_in_the_root	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/generations.rs	leftovers_above_the_live_generation_go_and_the_old_copy_stays	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/generations.rs	the_decoy_is_untouched	planted-bug	results/planted-bugs-anu118.jsonl
+crates/core/tests/group_sums.rs	every_group_shape_is_the_reference	planted-bug	results/planted-bugs-anu53.jsonl
+crates/core/tests/ids.rs	a_stop_makes_nothing_and_the_fuel_pays_the_making	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/ids.rs	the_bound_holds_at_every_stop	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/ids.rs	the_decode_of_a_trace_id_is_reserved_with_its_context	planted-bug	results/gate6/planted-join.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/ids.rs	the_ids_of_the_whole_answer_keep_the_room_of_an_id_not_of_a_block	planted-bug	results/gate6/planted-again-e1dffed.jsonl
+crates/core/tests/ids.rs	the_kept_ids_are_reserved_and_follow_a_merge	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/ids.rs	the_trace_id_column_is_kept	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/ids.rs	the_whole_answer_reserves_the_decode_of_a_trace_id	planted-bug	results/gate6/planted-join.jsonl
+crates/core/tests/ids.rs	the_whole_answer_reserves_the_open_of_the_column_of_trace_ids	planted-bug	results/gate6/planted-again-e1dffed.jsonl
+crates/core/tests/ids_owned.rs	an_owned_read_of_the_column_of_trace_ids_is_reserved	planted-bug	results/gate6/planted-again-5595ef7.jsonl; results/gate6/planted-join.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/limit.rs	deleted_pointer_matches_by_the_real_writer	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/limit.rs	the_cap_never_stops_a_long_lowercased_word	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/limit.rs	the_limit_depends_on_the_segments	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/limit.rs	the_own_answer_keeps_its_reservation_while_its_scorer_lives	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/list_work.rs	a_list_of_spans_reads_its_ids_from_the_column	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/list_work.rs	a_list_over_a_bound_is_not_short	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/list_work.rs	a_list_reads_no_terms_that_are_not_in_memory	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/list_work.rs	a_short_list_uses_no_search_thread	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/list_work.rs	a_user_with_many_traces_pays_no_more	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/list_work.rs	deletes_and_scores_do_not_move_an_id	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/list_work.rs	the_ids_of_a_user_open_no_column_of_a_row	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/list_work.rs	the_strings_come_from_the_term_dictionary	planted-bug	results/anu132-q5/planted.jsonl
+crates/core/tests/log_sink.rs	a_commit_while_keep_waits_keeps_the_log_file_for_the_sink	planted-bug	results/anu122/h1-review/planted-round3/log-file-goes-before-the-sink-has-it-log_sink.txt; results/anu122/h1-review/planted-round3/no-catch-up-at-open-log_sink.txt; results/anu122/h1-review/planted-round3/planted-round3.jsonl
+crates/core/tests/log_sink.rs	a_commit_while_keep_waits_loses_nothing_of_the_record	planted-bug	results/anu122/h1-review/planted-round3/log-file-goes-before-the-sink-has-it-log_sink.txt; results/anu122/h1-review/planted-round3/planted-round3.jsonl
+crates/core/tests/log_sink.rs	a_moment_far_away_makes_the_store_wait_at_most_one_second	planted-bug	results/anu128/planted/ask-again-in-the-wait.txt; results/anu128/planted/no-bound.txt
+crates/core/tests/log_sink.rs	a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer	planted-bug	results/anu128/planted/ask-again-in-the-wait.txt
+crates/core/tests/log_sink.rs	a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep	planted-bug	results/anu128/planted/ready-at-panic-not-caught.txt
+crates/core/tests/log_sink.rs	a_panic_of_the_sink_at_the_open_is_an_error_of_the_open	planted-bug	results/anu122/h1-review/planted-round3/planted-round3.jsonl
+crates/core/tests/log_sink.rs	a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open	planted-bug	results/anu122/h1-review/planted-round3/log-file-goes-before-the-sink-has-it-log_sink.txt; results/anu122/h1-review/planted-round3/no-catch-up-at-open-log_sink.txt; results/anu122/h1-review/planted-round3/planted-round3.jsonl
+crates/core/tests/log_sink.rs	a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open	planted-bug	results/anu122/h1-review/planted-round3/log-file-goes-before-the-sink-has-it-log_sink.txt; results/anu122/h1-review/planted-round3/no-catch-up-at-open-log_sink.txt
+crates/core/tests/log_sink.rs	a_store_made_from_the_bytes_of_the_sink_holds_the_accepted_writes	planted-bug	results/anu122/planted-round1/a-record-lost-on-the-way.txt; results/anu122/planted-round1/planted.jsonl
+crates/core/tests/log_sink.rs	a_strict_open_refuses_a_log_that_does_not_go_on_by_one	planted-bug	results/anu122/planted-round1/planted.jsonl; results/anu122/planted-round1/strict-no-checksum.txt
+crates/core/tests/log_sink.rs	a_write_waits_while_the_sink_holds_max_sink_bytes	planted-bug	results/anu122/plant.py; results/anu122/planted-round1/planted.jsonl; results/anu122/planted-round2/no-sink-room-log_sink.txt
+crates/core/tests/log_sink.rs	an_error_of_start_refuses_the_open	planted-bug	results/anu122/h1-review/planted-round3/planted-round3.jsonl; results/anu122/h1-review/planted-round3/start-error-taken-as-nothing-log_sink.txt
+crates/core/tests/log_sink.rs	an_error_of_the_sink_fails_the_store	planted-bug	results/anu122/plant.py; results/anu122/planted-round1/error-does-not-fail-the-store.txt
+crates/core/tests/log_sink.rs	an_open_refuses_a_copy_that_is_ahead_of_the_log	planted-bug	results/anu122/h1-review/planted-round3/ahead-accepted-log_sink.txt; results/anu122/h1-review/planted-round3/planted-round3.jsonl
+crates/core/tests/log_sink.rs	an_open_refuses_a_copy_that_lacks_records_the_log_has_deleted	planted-bug	results/anu122/h1-review/planted-round3/gap-not-refused-at-the-check-log_sink.txt; results/anu122/h1-review/planted-round3/planted-round3.jsonl
+crates/core/tests/log_sink.rs	commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink	planted-bug	results/anu128/planted/ask-again-in-the-wait.txt; results/anu128/planted/no-close-cut.txt
+crates/core/tests/log_sink.rs	every_kind_of_write_waits_for_the_sink	planted-bug	results/anu122/plant.py; results/anu122/planted-round1/delete-no-wait.txt
+crates/core/tests/log_sink.rs	every_record_reaches_the_sink_once_in_order_with_the_bytes_of_the_log	planted-bug	results/anu122/planted-round1/a-record-lost-on-the-way.txt; results/anu122/planted-round1/planted.jsonl
+crates/core/tests/log_sink.rs	many_callers_share_one_keep_call	planted-bug	results/anu122/plant.py; results/anu122/planted-round1/one-record-per-call.txt; results/anu122/planted-round1/planted.jsonl
+crates/core/tests/log_sink.rs	records_that_come_while_the_store_waits_for_the_sink_go_in_one_call	planted-bug	results/anu128/planted/ask-again-in-the-wait.txt; results/anu128/planted/only-the-records-of-the-ask.txt
+crates/core/tests/log_sink.rs	the_bound_holds_on_the_clock_of_the_machine	planted-bug	results/anu128/planted/no-bound.txt
+crates/core/tests/log_sink.rs	the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits	planted-bug	results/anu122/planted-round1/planted.jsonl; results/anu122/planted-round1/retention-drop-not-sent.txt; results/anu122/planted-round2/planted-round2.jsonl; results/anu122/planted-round2/retention-drop-waits-log_sink.txt
+crates/core/tests/log_sink.rs	the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds	planted-bug	results/anu122/h1-review/planted-round3/log-file-goes-before-the-sink-has-it-log_sink.txt
+crates/core/tests/lookup_counts.rs	the_trace_number_lookups_are_counted	planted-bug	results/astra-trace-lookups/plant.py; results/astra-trace-lookups/plant2.txt
+crates/core/tests/mask.rs	a_wrong_policy_fails_the_open	planted-bug	results/planted-bugs-anu46.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/mask.rs	counts_and_what_a_policy_leaves_alone	planted-bug	results/planted-bugs-anu46.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/mask.rs	ids_names_and_labels_are_not_masked	planted-bug	results/planted-bugs-anu46.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/model.rs	concurrent_writers	planted-bug	results/planted-bugs-anu64.jsonl
+crates/core/tests/model.rs	cursor_walk_many_ties	planted-bug	results/planted-bugs-anu64.jsonl
+crates/core/tests/model.rs	lifecycle	planted-bug	results/planted-bugs-anu64.jsonl
+crates/core/tests/model.rs	model_big_traces	planted-bug	results/planted-bugs-anu64-after-anu71.jsonl
+crates/core/tests/model.rs	model_cursor_walk_with_writes	planted-bug	results/planted-bugs-anu64.jsonl
+crates/core/tests/model.rs	model_deletes	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/core/tests/model.rs	model_long	planted-bug	results/planted-bugs-anu64.jsonl
+crates/core/tests/model.rs	model_retention	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/core/tests/model.rs	summary_rules	planted-bug	results/planted-bugs-anu64.jsonl
+crates/core/tests/narrow.rs	a_number_with_no_live_owner_is_an_error	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	a_phrase_next_to_a_trace_id_tests_the_trace_only	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	an_old_query_across_a_merge_and_a_late_part	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	escape_variants_han_thai_and_long_words_in_the_direct_test	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	k_t_and_a_time_range	planted-bug	results/anu72-step3/plant-gate4c.py; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	no_pieces_and_the_joins_of_a_trace_query	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	one_ask_for_a_call_and_the_leases_go_first	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	segments_with_input_only_and_output_only	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	the_direct_test_of_a_phrase_with_pointers	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	the_fuel	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	the_scope_of_a_key	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/narrow.rs	two_copies_of_one_span_id_and_a_cursor	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/open_traces.rs	a_load_in_the_middle_of_a_commit_knows_what_the_commit_did	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/tests/open_traces.rs	a_refused_load_is_not_tried_again_in_its_commit	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/tests/open_traces.rs	a_store_with_no_piece_yet_shares_too	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/tests/open_traces.rs	the_facts_of_a_trace_stay_when_its_tables_go	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/tests/owners.rs	a_pointer_text_next_to_a_plain_text	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	a_pointer_with_no_owner_is_an_error	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	a_rebuild_of_an_hour_with_pointers_writes_whole_texts	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	a_text_of_an_answer_has_exactly_its_length	planted-bug	results/trace-read-memory-2026-12-13/planted.jsonl
+crates/core/tests/owners.rs	a_waiting_scan_gets_its_turn	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	escape_variants_at_one_position	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	every_read_gives_the_whole_texts	planted-bug	results/planted-bugs-anu72-step3.jsonl; results/trace-read-memory-2026-12-13/planted.jsonl
+crates/core/tests/owners.rs	get_trace_during_a_purge_gives_one_commit	planted-bug	results/trace-read-memory-2026-12-13/planted.jsonl
+crates/core/tests/owners.rs	get_trace_finds_each_piece_in_its_hour_and_every_owner	planted-bug	results/trace-read-memory-2026-12-13/planted.jsonl
+crates/core/tests/owners.rs	get_trace_keeps_what_other_documents_need	planted-bug	results/trace-read-memory-2026-12-13/planted.jsonl
+crates/core/tests/owners.rs	one_pointer_run_crosses_many_owners	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	one_text_repeats_one_owner_beyond_cache	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	parallel_segment_fallback_releases_query_leases	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	pointer_only_refund_policy	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/owners.rs	the_columns_of_a_trace_hour_are_visited_once	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/packed.rs	a_merge_through_open_index_writes_packed_files	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/tests/packed.rs	a_store_of_schema_13_is_refused_and_not_changed	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/tests/packed.rs	every_postings_file_is_packed_and_reads_back	planted-bug	results/planted-bugs-stage2.jsonl
+crates/core/tests/pfast.rs	the_answer_keeps_its_reservation_while_its_scorer_lives	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	a_cut_text_reads_back_everywhere	planted-bug	results/planted-bugs-anu72-step2.jsonl
+crates/core/tests/pieces.rs	a_hole_of_63_64_65	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	a_phrase_has_a_limit	planted-bug	results/planted-bugs-anu72-step1.jsonl
+crates/core/tests/pieces.rs	a_query_that_ends_with_a_long_word	planted-bug	results/planted-bugs-anu72-step1.jsonl
+crates/core/tests/pieces.rs	a_scan_of_more_text_than_one_small_index	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	an_empty_text_has_no_value	planted-bug	results/planted-bugs-anu72-step1.jsonl; results/planted-bugs-anu72-step2.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	each_index_alone_refuses_another_schema	planted-bug	results/planted-bugs-anu72-step3.jsonl; results/schema13/planted-bugs.jsonl
+crates/core/tests/pieces.rs	escape_variants_at_one_position	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	long_words_on_both_sides_of_a_seam	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	next_piece_missing_or_wrong_in_a_payload	planted-bug	results/planted-bugs-anu72-step2.jsonl; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	next_piece_survives_a_crash	planted-bug	results/planted-bugs-anu72-step1.jsonl
+crates/core/tests/pieces.rs	pointer_only_refund_policy	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	schema12_keeps_no_fieldnorms_and_no_terms_of_range_fields	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/pieces.rs	schema13_keeps_no_terms_of_parent_and_root_ids	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/pieces.rs	the_columns_say_what_the_document_has	planted-bug	results/planted-bugs-anu72-step2.jsonl
+crates/core/tests/pieces.rs	the_index_of_a_cut_text_is_the_index_of_the_whole_text	planted-bug	results/planted-bugs-anu72-step2.jsonl
+crates/core/tests/pieces.rs	the_list_of_pieces_of_a_store	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	the_option_makes_pointers_and_changes_no_answer	planted-bug	results/anu72-step3/plant-3b2.py; results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	the_scan_reads_each_cut_text_whole	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	the_scan_search_answers_every_call	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pieces.rs	the_switch_is_taken_at_open	planted-bug	results/planted-bugs-anu72-step2.jsonl
+crates/core/tests/pointers.rs	a_batch_with_a_pointer_another_trace_and_an_owner_update	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_chat_reads_back_and_holds_the_invariants	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_copy_that_differs_in_one_batch_is_not_kept	planted-bug	results/gate6-writer/plant-run1.txt
+crates/core/tests/pointers.rs	a_failed_trial_runs_the_other_again	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_kept_text_next_to_a_hard_text	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_large_recipe_is_refused	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_loaded_gap_is_no_glued_pair	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl
+crates/core/tests/pointers.rs	a_long_live_run_and_a_dead_run_with_a_larger_start	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_mixed_hour_after_a_reopen	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6/planted-load.jsonl
+crates/core/tests/pointers.rs	a_pending_version_of_a_dirty_hour_is_not_looked_up	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_pointer_text_next_to_a_plain_text	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_pointer_to_the_span_itself_loads_without_pointed	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_refused_load_leaves_nothing	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_reopen_then_the_parent_pattern_keeps	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl
+crates/core/tests/pointers.rs	a_retry_keeps_every_text	planted-bug	results/gate6-writer/plant-run1.txt; results/gate6/planted-again-798c98c.jsonl
+crates/core/tests/pointers.rs	a_second_import_rebuilds_no_hour	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6-writer/plant-run1.txt
+crates/core/tests/pointers.rs	a_stored_preview_after_an_own_han_start	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_text_is_not_kept_over_an_hour_line	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_text_is_not_kept_with_two_copies	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_text_that_differs_in_a_copy_is_not_kept	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_trace_over_the_table_limit_is_not_loaded	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_trace_that_does_not_share_keeps_no_text	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	a_trace_that_left_the_cache_loads_again	planted-bug	results/gate6-load/planted-bugs-round1-c9f2b8e.jsonl; results/gate6-load/planted-bugs-round2-540217e.jsonl; results/gate6/planted-load.jsonl
+crates/core/tests/pointers.rs	an_own_only_text_in_a_new_order	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	an_owner_after_its_pointer_in_the_index	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	an_owner_moves_to_another_hour	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	an_upsert_after_the_table_is_full	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	crossing_trace_cache_limit	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	exhaustion_survives_a_reopen	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	kept_owner_at_piece_number_exhaustion	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	many_traces_under_a_small_weighted_cache	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	one_batch_over_the_table_limit	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	own_text_over_its_limit_is_refused	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	piece_numbers_above_u32	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	plain_is_the_end	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	row_1_after_a_reopen_with_a_load	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	row_2_after_a_reopen	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	texts_of_pointers_only_load	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	the_parent_pattern	planted-bug	results/gate6-writer/plant-run1.txt; results/gate6/planted-again-798c98c.jsonl; results/gate6/planted-writer.jsonl
+crates/core/tests/pointers.rs	two_copies_of_one_span_id_and_an_upsert	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	two_kept_texts_of_one_span_set_no_pointed	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	two_owners_with_numbers_that_follow_each_other	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/pointers.rs	uncached_plain_trace_shares_again_only_when_it_fits	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/previews.rs	a_drop_of_old_data	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	a_page_of_50_rows_reads_no_stored_span	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	a_root_that_comes_later_and_a_root_that_is_replaced	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	a_span_that_starts_before_the_root	planted-bug	results/planted-bugs-anu71.jsonl; results/schema13/planted-bugs.jsonl
+crates/core/tests/previews.rs	a_span_written_twice_with_write	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	deleted_traces_and_traces_that_change_their_session	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	fifty_rows_with_an_own_han_start_and_a_pointer	planted-bug	results/anu72-step3/plant-3b1.py; results/anu72-step3/plant-3b2.py
+crates/core/tests/previews.rs	text_at_the_cut_and_empty_text	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	the_cache_does_not_keep_the_texts_of_committed_spans	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	the_output_of_the_span_that_ended_last	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	the_traces_index_keeps_small_blocks	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/previews.rs	the_writer_reads_a_stored_span_only_when_it_must	planted-bug	results/planted-bugs-anu71.jsonl
+crates/core/tests/rebuild.rs	a_read_error_in_a_rebuild	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	a_rebuild_after_a_delete_trace_adds_no_committed_document	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	a_replay_with_a_rebuild	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	error_heavy_batches	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	one_oversized_batch_and_a_rebuild	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	pending_rebuild_keeps_trace_num	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	rebuild_extreme_timestamp_hours	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	rebuild_preserves_exact_cost_columns	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	the_export_of_a_store_with_rebuilds_has_the_same_bytes	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	the_hook_marks_by_a_seed	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	two_copies_of_one_span_id_survive_a_rebuild	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	two_texts_of_one_span_id_and_a_rebuild	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/rebuild.rs	upsert_then_write_in_two_hours	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/record_memory.rs	a_record_asks_for_blocks_of_one_size_and_not_for_one_buffer	planted-bug	results/planted-bugs-anu80.jsonl
+crates/core/tests/record_memory.rs	a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib	planted-bug	results/anu122/planted-round1/one-buffer-per-record.txt; results/anu122/planted-round1/planted.jsonl
+crates/core/tests/record_memory.rs	the_block_size_is_set_only_in_a_build_with_the_test_feature	planted-bug	results/planted-bugs-anu80.jsonl
+crates/core/tests/references.rs	a_delete_filter_nested_too_deep_is_refused_before_the_log	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	a_log_file_that_a_commit_cannot_delete_is_reported	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	a_marked_store_opens_after_the_mark_is_removed	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	a_record_of_an_older_build_with_a_deeper_value_still_replays	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	a_span_nested_deeper_than_64_levels_is_refused_before_the_log	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	a_span_read_back_is_not_priced_or_masked_again	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	a_spool_that_cannot_be_emptied_stops_the_open	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	an_interrupted_spool_record	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	damaged_bytes_in_the_spool_leave_no_mark	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	json_values_survive_recovery	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	log_rotation_with_a_queued_tail	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	only_a_store_with_pieces_keeps_references	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	pending_spans_are_read_back	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	repair_keeps_the_references	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	second_writer_cannot_clear_spool	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	spool_cleanup_after_kill	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	the_spool_holds_masked_text_and_is_purged	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	twins_in_one_batch_keep_their_own_references	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	wrong_bytes_in_one_try_leave_the_mark	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/references.rs	wrong_bytes_then_a_good_read_give_the_span	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/refused_delete.rs	a_delete_in_the_log_that_is_refused_when_it_is_applied_again	planted-bug	results/planted-bugs-d322.jsonl
+crates/core/tests/refused_delete.rs	a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit	planted-bug	results/planted-bugs-d322.jsonl
+crates/core/tests/refused_delete.rs	a_delete_refused_at_its_turn_is_never_applied_by_a_later_open	planted-bug	results/planted-bugs-d322.jsonl
+crates/core/tests/refused_delete.rs	a_filter_refused_at_the_call_puts_nothing_in_the_log	planted-bug	results/planted-bugs-d322.jsonl
+crates/core/tests/refused_delete.rs	a_process_killed_between_the_log_and_the_turn_opens_again	planted-bug	results/planted-bugs-d322.jsonl
+crates/core/tests/refused_delete.rs	a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delete	planted-bug	results/planted-bugs-d322.jsonl
+crates/core/tests/refused_delete.rs	a_stop_inside_the_commit_past_a_refused_delete	planted-bug	results/planted-bugs-d322.jsonl
+crates/core/tests/repeats.rs	the_index_has_the_bytes_of_one_that_read_every_text_in_full	planted-bug	results/anu140-less-work/plant/plant.jsonl
+crates/core/tests/repeats.rs	the_memory_of_a_segment_counts_the_texts	planted-bug	results/anu140-less-work/plant/plant.jsonl; results/anu140-less-work/plant/plant.py
+crates/core/tests/repeats.rs	the_texts_that_are_kept_have_a_limit	planted-bug	results/anu140-less-work/plant/plant.jsonl; results/anu140-less-work/plant/plant.py
+crates/core/tests/scores.rs	a_drop_takes_the_scores_of_a_session_with_no_trace_left	planted-bug	results/planted-bugs-anu45-first-round.jsonl; results/planted-bugs-anu45.jsonl
+crates/core/tests/scores.rs	a_root_span_stored_twice_counts_once	planted-bug	results/planted-bugs-anu45.jsonl
+crates/core/tests/scores.rs	crash_between_the_two_commits_of_a_delete_with_session_scores	planted-bug	results/planted-bugs-anu45-first-round.jsonl; results/planted-bugs-anu45.jsonl
+crates/core/tests/scores.rs	crash_between_the_two_commits_of_a_drop_with_session_scores	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/core/tests/scores.rs	crash_between_the_two_commits_with_scores	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/core/tests/scores.rs	old_scores_stay_valid	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/core/tests/scores.rs	scores_on_a_session	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/core/tests/scores.rs	sums_by_hand	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/core/tests/smoke.rs	commit_points_open_as_their_commit	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	crash_between_the_two_commits	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	crash_between_the_two_commits_of_a_drop	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	drop_before_keeps_summaries_sessions_scores_and_sums_exact	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	drop_then_open_again_at_once	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	drops_race_with_writes	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	filter_trees_root_and_total_ranges	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	read_only_keeps_its_commit_while_the_traces_index_is_ahead	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	read_only_sees_both_indexes_at_one_commit	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	session_rows	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	the_retention_of_an_open_store_changes	planted-bug	results/anu121-retention-per-tenant/planted.txt
+crates/core/tests/smoke.rs	updates_scores_delete	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/smoke.rs	write_log_replays_once	planted-bug	results/schema13/planted-bugs.jsonl
+crates/core/tests/start.rs	the_start_is_the_shorter_list	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/start.rs	the_word_check_before_holds	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/start.rs	the_word_start_unites_four_lists	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/steps.rs	count_of_a_step	planted-bug	results/planted-bugs-anu109.jsonl
+crates/core/tests/steps.rs	deleted_and_late_spans	planted-bug	results/planted-bugs-anu109.jsonl
+crates/core/tests/steps.rs	inside_a_step	planted-bug	results/planted-bugs-anu109.jsonl
+crates/core/tests/steps.rs	model_random_small_traces	planted-bug	results/planted-bugs-anu109.jsonl
+crates/core/tests/steps.rs	none_after	planted-bug	results/planted-bugs-anu109.jsonl
+crates/core/tests/steps.rs	same_start_counts_both_ways	planted-bug	results/planted-bugs-anu109.jsonl
+crates/core/tests/steps.rs	steps_in_order	planted-bug	results/planted-bugs-anu109.jsonl
+crates/core/tests/switch.rs	a_reader_takes_the_new_state_whole	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/core/tests/switch.rs	a_switch_in_the_middle_of_an_open_is_seen	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/core/tests/switch.rs	no_reader_mixes_two_states	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/core/tests/tenant_memory.rs	a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing	planted-bug	results/anu72-pieces-open-traces/plants-c.txt
+crates/core/tests/trace_lookups.rs	new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count	planted-bug	results/astra-trace-lookups/plant.py
+crates/core/tests/trace_memory.rs	get_trace_with_pieces_needs_the_memory_of_the_answer	planted-bug	results/trace-read-memory-2026-12-13/planted.jsonl
+crates/core/tests/trace_numbers.rs	every_id_returns_after_growth_and_a_cold_start	planted-bug	results/astra-trace-lookups/plant.py; results/astra-trace-lookups/plant2.txt
+crates/core/tests/trace_numbers.rs	repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary	planted-bug	results/astra-trace-lookups/plant.py
+crates/core/tests/trace_numbers.rs	repair_finds_an_orphan_whose_summary_is_in_no_dictionary	planted-bug	results/astra-trace-lookups/plant2.txt
+crates/core/tests/trace_numbers.rs	replay_keeps_the_number_on_either_side_of_the_traces_commit	planted-bug	results/astra-trace-lookups/plant2.txt
+crates/core/tests/upgrade.rs	a_bad_sink_stops_the_upgrade_before_a_byte	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_cleanup_that_fails_does_not_hide_the_cause	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_damaged_source_file_stops_the_upgrade	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/core/tests/upgrade.rs	a_delete_in_a_tail_is_not_run_when_queries_change	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_generation_folder_is_not_a_store	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_kill_at_every_step_leaves_a_store_that_opens	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_kill_in_finalize_and_in_undo	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_purge_removes_the_go_back_copy_and_says_so	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_reader_of_a_moved_store_can_ask_before_it_counts	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_reader_of_the_source_answers_until_finalize	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_rebuild_gives_the_same_store	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_rebuild_gives_the_sink_the_records_that_it_lacks	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_rebuild_masks_nothing_and_prices_nothing	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_rebuild_on_many_threads_gives_the_store_of_one_thread	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_rebuild_without_the_sink_is_loud_at_the_next_open_and_undo_gets_the_records_back	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_step_that_changes_queries_never_gives_the_sink_a_changed_record	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	a_store_with_pieces_is_rebuilt_whole	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	after_a_finalize_that_stopped_nothing_offers_an_undo	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	an_old_span_that_the_new_rules_refuse_is_carried_as_it_is	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	an_undo_after_writes_that_the_sink_kept_leaves_a_copy_that_is_ahead	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	an_upgrade_by_itself_that_never_ends_is_not_started_for_ever	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	an_upgrade_says_how_far_it_is_and_stops_when_asked	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	any_writer_open_removes_the_old_files_of_an_upgrade_with_no_old_copy	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	check_only_reads_and_every_command_removes_a_leftover	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	no_room_refuses_before_a_byte	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	publish_flushes_in_order	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	rebuild_of_a_store_apart_equals_its_open	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	the_room_that_an_upgrade_asks_for_is_enough	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/core/tests/upgrade.rs	the_source_is_untouched_until_finalize	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	the_tail_is_applied_as_an_open_applies_it	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	the_tail_passes_the_recovery_before_publish	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	undo_puts_the_source_back	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	undo_refuses_after_a_write_without_the_flag	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	undo_refuses_after_finalize_and_a_second_upgrade_needs_a_finalize	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade.rs	verify_finds_a_span_that_changed_on_the_way	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/core/tests/upgrade_memory.rs	the_check_of_the_files_reads_no_file_whole	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/core/tests/usage.rs	a_part_above_its_whole_is_refused	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/tests/usage.rs	a_replaced_span_leaves_no_sum_behind	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/tests/usage.rs	cost_from_a_price_table_is_computed_once	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/tests/usage.rs	export_and_load_keep_the_usage_fields	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/tests/usage.rs	percentiles_of_the_usage_fields	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/tests/usage.rs	text_search_in_error_messages	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/tests/usage.rs	the_parts_are_never_added_to_a_total	planted-bug	results/planted-bugs-anu43.jsonl
+crates/core/tests/walks.rs	the_matcher_works_in_steps_when_the_places_do_not_fit	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/core/tests/why.rs	a_big_group_is_read_as_a_fixed_sample	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_defect_behind_a_release	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_defect_behind_a_release_of_some_runs	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_difference_next_to_a_release_is_shown	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_new_prompt_is_named_by_its_text	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_phrase_in_long_texts	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_release_alone_is_one_fact	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_release_hides_no_other_difference	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_release_hides_none_of_three_differences	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_sample_is_counted_before_the_failure_too	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_short_time_limit_gives_a_sample	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_sign_inside_a_release_is_said	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_small_memory_and_big_runs_give_a_sample	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_step_that_runs_again_and_again	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_text_stays_on_its_lines	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	a_word_of_one_tool_only	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	every_bound_is_said	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	good_runs_after_the_last_failure_count	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	groups_by_filters_and_the_default_of_b	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	groups_of_very_different_sizes	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	how_they_fail_and_what_came_before	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	longer_runs_are_no_story	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	many_limits_of_one_measure_are_one_fact	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	more_tokens_of_a_run	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	no_text_of_a_span_that_was_replaced	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	nothing_else_is_true_only_when_all_was_seen	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	other_users_and_other_days_are_no_story	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	random_groups_have_no_story	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	random_groups_with_a_release_have_one_story	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	steps_in_an_order	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	the_groups_have_names_that_a_person_knows	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	the_moment_of_the_first_failure	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	two_things_in_nearly_the_same_runs_are_one_fact	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	what_only_goes_with_a_fact_is_not_shown	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/why.rs	words_that_a_user_wrote	planted-bug	results/anu135/planted-bugs.txt
+crates/core/tests/words.rs	a_nested_condition_is_opened_after_the_keys_and_the_range	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/words.rs	copies_and_a_reader_of_before	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/words.rs	scores_are_those_of_the_query_of_before	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/words.rs	texts_of_every_script	planted-bug	results/word-pieces/planted.jsonl; results/word-pieces/planted.py
+crates/core/tests/words.rs	the_pass_the_query_of_before_the_scan_and_a_set	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/words.rs	the_stores_of_before	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/words_memory.rs	a_read_that_fails	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/words_memory.rs	long_lists	planted-bug	results/word-pieces/planted.jsonl
+crates/core/tests/words_memory.rs	thousands_of_words	planted-bug	results/word-pieces/planted.jsonl
+crates/s3/src/lib.rs	the_door_on_a_manifest	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/s3/src/wire.rs	a_small_request_waits_2_4_8_16_and_30_s	planted-bug	results/anu143-s3-patience/planted.txt
+crates/s3/src/writer.rs	a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not	planted-bug	results/anu-126-wait-uploaded/planted-unit.txt
+crates/s3/src/writer.rs	a_wait_returns_when_the_uploader_ends	planted-bug	results/anu-126-wait-uploaded/planted-unit.txt
+crates/server/src/genai.rs	a_json_string_is_read_as_it_is	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/server/src/genai.rs	usage_names_of_other_instrumentations	planted-bug	results/planted-bugs-anu43.jsonl
+crates/server/src/genai.rs	usage_of_the_current_conventions	planted-bug	results/planted-bugs-anu43.jsonl
+crates/server/src/genai.rs	usage_that_is_not_taken	planted-bug	results/planted-bugs-anu43.jsonl
+crates/server/src/genai.rs	usage_with_the_parts_left_out_of_the_counts	planted-bug	results/planted-bugs-anu43.jsonl
+crates/server/src/import/langsmith.rs	the_json_text_of_a_run_is_read_as_it_is	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/server/src/local.rs	a_store_that_cannot_write_is_not_closed_for_an_open_that_has_no_room	planted-bug	results/planted-bugs-disk-full-first-round.jsonl
+crates/server/src/local.rs	the_close_looks_one_last_time_and_opens_nothing	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/server/src/tenant_settings.rs	a_reload_keeps_the_settings_of_before_when_the_file_is_bad	planted-bug	results/anu121-retention-per-tenant/planted.txt
+crates/server/src/tenant_settings.rs	the_file_is_read_strictly	planted-bug	results/anu121-retention-per-tenant/planted.txt
+crates/server/src/tenants.rs	a_failed_store_of_a_tenant_is_not_closed_for_an_open_that_has_no_room	planted-bug	results/planted-bugs-disk-full-first-round.jsonl
+crates/server/src/tenants.rs	an_open_store_that_is_in_use_gets_the_new_retention_of_its_tenant	planted-bug	results/anu121-retention-per-tenant/planted.txt
+crates/server/src/upgrading.rs	the_health_line_has_no_word_for_programs	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/src/upgrading.rs	the_lines_of_the_log	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/src/why.rs	a_question_takes_a_quarter_of_a_small_machine	planted-bug	results/anu135/planted-bugs.txt
+crates/server/tests/backup.rs	a_backup_of_a_tenants_folder_copies_every_tenant	planted-bug	results/anu114-backup/planted-bugs.txt
+crates/server/tests/backup.rs	a_backup_stopped_in_the_middle_leaves_the_store_and_no_copy_that_opens	planted-bug	results/anu114-backup/planted-bugs.txt
+crates/server/tests/busy.rs	a_busy_server_reads_a_refused_body_so_its_client_gets_the_429	planted-bug	results/busy-429-drain/planted-no-bound.txt
+crates/server/tests/compat.rs	a_server_refuses_a_store_of_a_later_build_and_changes_nothing	planted-bug	results/planted-bugs-gate-d.jsonl
+crates/server/tests/compat.rs	a_tenant_of_a_later_build_gets_503_and_keeps_its_bytes	planted-bug	results/planted-bugs-gate-d.jsonl
+crates/server/tests/disk_full.rs	a_full_disk_refuses_writes_and_the_server_writes_again_when_there_is_room	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/server/tests/disk_full.rs	a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/server/tests/disk_full.rs	a_store_that_does_not_open_for_another_reason_still_stops_the_start	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/server/tests/disk_full.rs	a_tenant_whose_writer_failed_on_a_full_disk_writes_again_when_there_is_room	planted-bug	results/planted-bugs-disk-full-first-round.jsonl; results/planted-bugs-disk-full.jsonl
+crates/server/tests/disk_full.rs	a_writer_that_failed_on_a_full_disk_is_opened_again_by_the_server	planted-bug	results/planted-bugs-disk-full-first-round.jsonl
+crates/server/tests/examples.rs	query_examples	planted-bug	results/planted-bugs-anu45-first-round.jsonl
+crates/server/tests/import.rs	a_bulk_load_gives_the_same_store	planted-bug	results/anu131-groups/plant/plant.jsonl; results/anu131-groups/plant/plant.py
+crates/server/tests/import.rs	a_langsmith_run_with_a_reserved_key	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/server/tests/ingest_places.rs	the_busy_answer_and_the_gauges_say_the_numbers_in_use	planted-bug	results/anu144-ingest-places/planted.txt
+crates/server/tests/ingest_places.rs	the_places_and_the_memory_of_the_decodes_keep_each_other	planted-bug	results/anu144-ingest-places/planted.txt
+crates/server/tests/oauth.rs	a_forged_consent_form_and_wrong_credentials_approve_nothing	planted-bug	results/anu116-mcp-oauth/planted-bugs.txt
+crates/server/tests/oauth.rs	a_trusted_proxy_names_the_caller	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	a_wrong_redirect_uri_a_replayed_code_and_a_wrong_verifier_are_refused	planted-bug	results/anu116-mcp-oauth/planted-bugs.txt
+crates/server/tests/oauth.rs	forwarding_headers_of_a_caller_that_is_no_trusted_proxy_change_nothing	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	one_caller_cannot_use_up_the_login_pages_of_others	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	one_caller_cannot_use_up_the_registrations_of_others	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	one_caller_cannot_use_up_the_wrong_login_codes_of_others	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	only_wrong_login_codes_count	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	the_binary_reads_forwarding_headers_only_from_a_trusted_proxy	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	the_whole_flow_gives_a_read_only_token_of_the_keys_tenant	planted-bug	results/anu116-mcp-oauth/planted-bugs.txt
+crates/server/tests/oauth.rs	the_whole_server_still_bounds_many_callers	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/oauth.rs	unreadable_forwarding_of_a_trusted_proxy_is_refused_and_counts_nothing	planted-bug	results/anu117-login-limits/planted-bugs.txt
+crates/server/tests/retention.rs	a_bad_settings_file_stops_the_start	planted-bug	results/anu121-retention-per-tenant/planted.txt
+crates/server/tests/retention.rs	each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_no_restart	planted-bug	results/anu121-retention-per-tenant/planted.txt
+crates/server/tests/s3.rs	a_backup_of_the_folder_of_a_writer	planted-bug	results/anu118-finish/s3-planted-again.jsonl; results/anu149-s3-tests/planted-no-outcome-4ad53688.txt
+crates/server/tests/s3.rs	a_big_file_goes_up_in_parts	planted-bug	results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_bucket_that_says_slow_down_gets_no_storm	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	a_claim_whose_answer_comes_late_is_one_claim	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	a_conflict_with_its_own_first_try_is_one_claim	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	a_download_needs_the_folder	planted-bug	results/anu118-finish/s3-planted-again.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_fenced_writer_says_why_it_cannot_wait	planted-bug	results/anu-126-wait-uploaded/planted-minio.txt
+crates/server/tests/s3.rs	a_folder_and_its_bucket	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	a_long_upload_keeps_the_lease	planted-bug	results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	a_lost_answer_is_not_an_upload	planted-bug	results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	a_lost_answer_is_not_in_the_bucket_for_a_wait	planted-bug	results/anu-126-wait-uploaded/planted-minio.txt
+crates/server/tests/s3.rs	a_lost_answer_of_the_same_manifest_is_found	planted-bug	results/anu149-s3-tests/planted-no-outcome-4ad53688.txt
+crates/server/tests/s3.rs	a_lost_answer_of_the_start_check	planted-bug	results/anu118-finish/s3-planted-again.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_lost_renewal_is_not_an_upload	planted-bug	results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_prefix_with_special_characters	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	a_reader_keeps_its_manifest_and_says_why	planted-bug	results/gate-d/plant.py; results/planted-bugs-anu118.jsonl; results/planted-bugs-gate-d.jsonl
+crates/server/tests/s3.rs	a_reader_that_refreshes_too_slowly_does_not_start	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_restore_keeps_its_mark_until_the_store_is_whole	planted-bug	results/gate-d/plant.py; results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_slow_bucket_does_not_pile_up_open_files	planted-bug	results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_slow_service_still_works	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	a_start_waits_seconds_for_a_lost_answer	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	a_stop_after_a_lost_answer_says_what_is_in_the_bucket	planted-bug	results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	a_thin_line_is_not_cut	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	a_wait_after_a_purge_waits_for_the_purge	planted-bug	results/anu-126-wait-uploaded/planted-minio.txt
+crates/server/tests/s3.rs	a_wait_after_a_skipped_point_is_answered_by_the_next_one	planted-bug	results/anu-126-wait-uploaded/planted-minio.txt
+crates/server/tests/s3.rs	a_wait_returns_when_the_bucket_has_the_commit	planted-bug	results/anu-126-wait-uploaded/planted-minio.txt
+crates/server/tests/s3.rs	a_writer_cut_off_from_the_bucket	planted-bug	results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	an_error_of_the_service_shows_no_url_and_no_key_id	planted-bug	results/anu118-finish/s3-planted-again.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	an_upload_waits_seconds_for_a_lost_answer	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	cache_stays_under_its_limit	planted-bug	results/anu118-finish/s3-planted-again.jsonl; results/planted-bugs-anu118.jsonl; results/planted-bugs-anu67.jsonl; results/s3-faults-f88/planted.jsonl
+crates/server/tests/s3.rs	cold_queries_count_requests	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	copy_a_server_answers_from_its_copy	planted-bug	results/anu145-local-copy/planted-servers.jsonl; results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	copy_answers_never_go_back	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	copy_that_cannot_follow_gives_the_questions_back	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	copy_that_is_damaged_is_repaired	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	crash_loop	planted-bug	results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	every_request_is_counted	planted-bug	results/planted-bugs-anu118.jsonl
+crates/server/tests/s3.rs	killed_writer_restarts_from_bucket	planted-bug	results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	many_waits_and_waits_during_a_stop	planted-bug	results/anu-126-wait-uploaded/planted-minio.txt
+crates/server/tests/s3.rs	prepare_changes_nothing_for_a_store_it_refuses	planted-bug	results/gate-d/plant.py; results/planted-bugs-anu118.jsonl; results/planted-bugs-gate-d.jsonl
+crates/server/tests/s3.rs	restore_refuses_before_the_first_byte	planted-bug	results/gate-d/plant.py; results/planted-bugs-anu118.jsonl; results/planted-bugs-gate-d.jsonl
+crates/server/tests/s3.rs	second_writer_is_refused_then_takes_over	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	sync_a_name_never_leaves_the_folder	planted-bug	results/anu145-local-copy/planted-servers.jsonl
+crates/server/tests/s3.rs	sync_an_open_reader_sees_one_manifest	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_finds_lost_and_cut_files	planted-bug	results/anu145-local-copy/planted.jsonl; results/anu149-s3-tests/planted-no-outcome-4ad53688.txt
+crates/server/tests/s3.rs	sync_keeps_the_generation_of_a_folder	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_killed_at_each_step	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_needs_room	planted-bug	results/anu145-local-copy/plant.py; results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_never_drops_local_writes	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_refuses_another_format	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_starts_again_after_a_cleanup	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_takes_a_delete_file_by_its_object	planted-bug	results/anu145-local-copy/planted.jsonl
+crates/server/tests/s3.rs	sync_takes_only_what_is_missing	planted-bug	results/anu145-local-copy/planted.jsonl; results/anu149-s3-tests/planted-no-outcome-4ad53688.txt
+crates/server/tests/s3.rs	two_servers_take_over_at_once_with_the_check_before_the_claim	planted-bug	results/anu118-finish/s3-planted-again.jsonl
+crates/server/tests/s3.rs	two_starts_at_once_with_lost_answers_have_one_writer	planted-bug	results/anu143-s3-patience/planted.txt
+crates/server/tests/s3.rs	upgrade_and_a_lost_answer	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/s3.rs	upgrade_by_the_command_and_back	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/s3.rs	upgrade_killed_after_each_step	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/s3.rs	upgrade_killed_at_any_moment	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/s3.rs	upgrade_of_a_writer_and_its_readers	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/s3.rs	upgrade_of_an_empty_folder	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/s3.rs	upgrade_while_another_writer_takes_the_bucket	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/s3.rs	writer_and_reader_agree	planted-bug	results/anu118-finish/s3-planted-again.jsonl; results/anu149-s3-tests/planted-no-outcome-4ad53688.txt
+crates/server/tests/server.rs	a_filter_nested_too_deep_gets_400	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/server/tests/server.rs	a_score_whose_value_is_an_object_is_refused	planted-bug	results/planted-bugs-anu72-step3.jsonl
+crates/server/tests/tenants.rs	each_tenant_has_its_own_retention	planted-bug	results/anu121-retention-per-tenant/planted.txt
+crates/server/tests/upgrade.rs	a_delete_that_an_upgrade_by_itself_did_not_run_is_in_the_log	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	a_failed_finalize_says_what_is_left_of_the_old_copy	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	a_kill_at_each_step_of_the_upgrade	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/server/tests/upgrade.rs	a_panic_in_the_upgrade_of_a_tenant_is_a_failure_of_that_tenant	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	a_server_on_an_older_store	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/upgrade.rs	a_server_with_auto_upgrades_its_tenants	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/upgrade.rs	a_stop_in_the_middle_of_the_upgrade_of_a_server	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	a_store_that_a_server_has_open	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118.jsonl
+crates/server/tests/upgrade.rs	after_a_finalize_that_stopped_every_line_is_true	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	an_upgrade_never_takes_the_last_place_of_the_open_tenants	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	an_upgrade_that_cannot_begin_stops_the_start	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/server/tests/upgrade.rs	check_of_an_older_store_only_reads	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/server/tests/upgrade.rs	every_command_removes_what_a_killed_upgrade_left	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/server/tests/upgrade.rs	the_commands_of_the_messages_work_for_a_folder_with_a_space	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	the_old_files_of_a_killed_upgrade_of_a_tenant_go_at_its_next_open	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl; results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	the_ports_are_open_while_the_store_is_upgraded	planted-bug	results/planted-bugs-anu118-finish.jsonl
+crates/server/tests/upgrade.rs	the_tenants_of_a_folder	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/server/tests/upgrade.rs	upgrade_undo_and_finalize	planted-bug	results/anu118-finish/planted-bugs-of-the-gates-before.jsonl
+crates/server/tests/why.rs	a_question_ends_when_the_client_goes_away	planted-bug	results/anu135/planted-bugs.txt
+crates/server/tests/why.rs	a_small_memory_gives_a_sample	planted-bug	results/anu135/planted-bugs.txt
+crates/server/tests/why.rs	too_many_questions_at_once_are_refused_and_nothing_else_is	planted-bug	results/anu135/planted-bugs.txt
+crates/tantivy/tests/magpie_changes.rs	a_merge_of_whole_segments_writes_the_bytes_of_one_segment	planted-bug	results/anu140-less-work/plant/plant.jsonl; results/anu140-less-work/plant/plant.py
+crates/tantivy/tests/magpie_changes.rs	a_merge_with_some_deletes_has_the_documents_that_are_left	planted-bug	results/anu140-less-work/plant/plant.jsonl; results/anu140-less-work/plant/plant.py
+crates/tantivy/tests/magpie_changes.rs	a_sorted_segment_has_no_links	planted-bug	results/anu140-less-work/plant/plant.jsonl; results/anu140-less-work/plant/plant.py
+crates/tantivy/tests/magpie_changes.rs	texts_that_repeat_give_the_bytes_of_texts_that_are_read_in_full	planted-bug	results/anu140-less-work/plant/plant.jsonl; results/anu140-less-work/plant/plant.py
+bench/launch-proof/src/s3.rs	a_full_page_without_the_span_is_not_a_wrong_answer	written-record	docs/FINDINGS.md
+bench/launch-proof/src/s3.rs	the_failed_phrases_of_2026_12_06_match_more_spans_than_a_page	written-record	docs/FINDINGS.md; docs/launch-proof.md
+crates/core/src/contains.rs	counts	written-record	docs/DEMO.md; docs/DESIGN-PIECES.md
+crates/core/src/disk.rs	docs	written-record	docs/DEMO.md; docs/DESIGN-UPGRADE.md
+crates/core/src/disk.rs	keys	written-record	docs/DESIGN-PIECES.md
+crates/core/src/disk.rs	merge_one	written-record	docs/FINDINGS.md
+crates/core/src/disk.rs	page	written-record	docs/DESIGN-PIECES.md; docs/DESIGN-UPGRADE.md; docs/FINDINGS.md
+crates/core/src/disk.rs	parts	written-record	docs/DESIGN-PIECES.md
+crates/core/src/disk.rs	rival	written-record	commit; docs/FINDINGS.md; docs/RELEASE-BAR.md
+crates/core/src/disk.rs	split	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/src/excluded.rs	a_not_never_asks_for_a_document_before_the_place_of_its_scorer	written-record	docs/FINDINGS.md
+crates/core/src/group.rs	the_merge_of_runs_is_the_sum_of_the_groups	written-record	docs/FINDINGS.md
+crates/core/src/mask.rs	a_json_escape_inside_a_value_hides_it	written-record	docs/FINDINGS.md
+crates/core/src/merge.rs	a_purge_plans_the_second_step_too	written-record	docs/FINDINGS.md
+crates/core/src/merge.rs	kept_sizes_are_the_sizes_in_the_folder_and_the_same_merges_start	written-record	docs/PLAN.md
+crates/core/src/merge.rs	running_counts_the_merges_that_hold_committed_segments	written-record	docs/PLAN.md
+crates/core/src/owners.rs	counts_of_the_shape_of_real_lmcache	written-record	commit
+crates/core/src/packed.rs	a_short_read_is_an_error_not_a_panic	written-record	commit; docs/FINDINGS.md
+crates/core/src/plan.rs	failed_keep_has_no_side_effects	written-record	docs/DESIGN-PIECES.md
+crates/core/src/plan.rs	the_plan_is_the_reference	written-record	docs/FINDINGS.md; docs/PLAN.md
+crates/core/src/prices.rs	days	written-record	docs/FINDINGS.md
+crates/core/src/prices.rs	names_of_a_model_that_find_takes	written-record	docs/FINDINGS.md
+crates/core/src/prices.rs	names_that_gateways_send	written-record	docs/FINDINGS.md
+crates/core/src/store.rs	a_closed_store_opens_again_while_a_child_has_copies_of_its_lock_files	written-record	commit; docs/DESIGN-UPGRADE.md
+crates/core/src/tokenizer.rs	marks_table	written-record	commit
+crates/core/tests/backup.rs	a_look_at_the_writer_lock_never_stops_a_writer	written-record	docs/PLAN.md
+crates/core/tests/compat.rs	a_delete_that_changed_something_is_committed_when_it_returns	written-record	commit
+crates/core/tests/compat.rs	a_delete_that_matched_nothing_leaves_nothing_to_do	written-record	commit
+crates/core/tests/copies.rs	a_root_filter_takes_the_least_copy_of_the_root	written-record	docs/FINDINGS.md; docs/PLAN.md
+crates/core/tests/copies.rs	a_store_with_no_copies_reads_what_it_read	written-record	docs/DESIGN-UPGRADE.md
+crates/core/tests/copies.rs	pages_of_one_commit_survive_a_merge	written-record	docs/FINDINGS.md
+crates/core/tests/delete.rs	crash_between_the_two_commits_of_a_delete	written-record	commit; docs/agents/lessons.md
+crates/core/tests/delete.rs	deletes_and_purges_race_with_writes	written-record	commit; docs/FINDINGS.md
+crates/core/tests/delete.rs	the_bytes_of_pointed_pieces_are_gone_after_a_purge	written-record	docs/FINDINGS.md
+crates/core/tests/delete_outcome.rs	the_sink_limit_also_applies_to_outcomes	written-record	docs/FINDINGS.md
+crates/core/tests/delete_outcome_stops.rs	rebuild_failure_before_publish_allows_reopen	written-record	docs/FINDINGS.md
+crates/core/tests/delete_outcome_stops.rs	strict_restore_can_replace_local_decision_and_lose_accepted_writes	written-record	docs/FINDINGS.md
+crates/core/tests/diff.rs	a_chain_of_2000_nested_spans_needs_no_deep_stack	written-record	docs/PLAN.md
+crates/core/tests/diff.rs	a_cut_run_has_no_false_difference_at_the_cut_and_says_it_was_cut	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	a_difference_deep_in_nested_children_comes_before_its_parents	written-record	docs/PLAN.md
+crates/core/tests/diff.rs	a_loop_of_one_call_with_one_changed_is_one_changed_pair	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	a_repeated_call_with_one_changed_in_the_middle_is_one_changed_pair	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	a_repeated_call_with_other_steps_between_and_one_changed_is_one_changed_pair	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	a_step_before_a_same_call_in_a_is_not_paired_with_a_step_after_it_in_b	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	a_step_before_a_same_call_in_b_is_not_paired_with_a_step_after_it_in_a	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	a_step_of_0_ms_comes_before_the_step_that_starts_with_it	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	a_tool_changed_at_step_3	written-record	docs/PLAN.md
+crates/core/tests/diff.rs	an_error_only_in_b_is_found_before_what_it_changes_after_it	written-record	docs/PLAN.md
+crates/core/tests/diff.rs	an_extra_retry_step_is_only_in_b	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	crossed_steps_with_one_name_are_paired	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	mirror_rate_of_made_up_runs	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	one_edit_on_made_up_runs_has_the_known_answer	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	other_models_are_paired_by_name_without_the_model	written-record	docs/PLAN.md
+crates/core/tests/diff.rs	parallel_calls_in_another_order_and_one_again_later_are_paired	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	steps_on_two_sides_of_a_same_call_are_not_a_pair	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	texts_that_differ_only_in_ids_and_times_are_the_same	written-record	docs/PLAN.md
+crates/core/tests/diff.rs	the_named_cases_of_the_re_checks_have_their_counts	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	the_same_tool_twice_in_another_order_is_paired_by_input	written-record	commit; docs/PLAN.md
+crates/core/tests/diff.rs	tools_that_start_in_the_same_millisecond_are_paired_by_what_they_are	written-record	commit; docs/PLAN.md
+crates/core/tests/disk_space.rs	a_disk_goes_when_its_test_process_ends_without_the_drop	written-record	commit
+crates/core/tests/disk_space.rs	a_dropped_disk_leaves_no_process	written-record	commit
+crates/core/tests/disk_space.rs	the_helper_does_not_wait_for_a_pid_that_is_not_its_parent	written-record	commit
+crates/core/tests/door.rs	span_docs_asks_the_depth_rule	written-record	docs/FINDINGS.md
+crates/core/tests/fast.rs	within_reads_the_lists_of_the_text_and_of_w	written-record	commit; docs/FINDINGS.md
+crates/core/tests/fixtures.rs	fixtures_are_not_changed	written-record	commit
+crates/core/tests/fixtures.rs	make_the_fixtures	written-record	commit; docs/FINDINGS.md
+crates/core/tests/gate6_alloc.rs	an_insert_of_a_key_it_has_does_not_grow_a_full_map	written-record	commit; docs/FINDINGS.md
+crates/core/tests/gate6_load.rs	a_packed_read_is_reserved_before_it_is_made	written-record	commit; docs/FINDINGS.md
+crates/core/tests/gate6_load.rs	real_data_reopen_and_second_import	written-record	commit; docs/PLAN.md
+crates/core/tests/gate6_scan.rs	the_real_stores	written-record	commit; docs/PLAN.md
+crates/core/tests/gate6_scan.rs	the_scan_of_today_holds_the_budget	written-record	docs/FINDINGS.md; docs/gate6/scan-findings.md
+crates/core/tests/gate6_writer.rs	a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w	written-record	commit; docs/FINDINGS.md; docs/PLAN.md
+crates/core/tests/gate6_writer.rs	f69_many_pieces_with_few_words	written-record	commit
+crates/core/tests/gate6_writer.rs	real_load	written-record	commit; docs/PLAN.md
+crates/core/tests/gate6_writer.rs	the_tables_of_a_load_are_in_w_once_and_its_facts_are_not	written-record	commit; docs/PLAN.md
+crates/core/tests/languages.rs	no_space_means_together	written-record	commit
+crates/core/tests/limit.rs	a_contains_walks_each_word_list_once	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/limit.rs	a_delete_by_filter_gives_the_error_of_the_limit	written-record	docs/FINDINGS.md
+crates/core/tests/limit.rs	a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores	written-record	commit
+crates/core/tests/limit.rs	a_refused_delete_by_filter_leaves_a_store_that_opens	written-record	docs/FINDINGS.md; docs/PLAN.md
+crates/core/tests/limit.rs	deleted_matches_and_the_refusal	written-record	docs/FINDINGS.md
+crates/core/tests/limit.rs	every_call_gives_the_error_of_the_limit	written-record	docs/FINDINGS.md
+crates/core/tests/limit.rs	not_through_deleted_pointer_matches	written-record	commit; docs/FINDINGS.md
+crates/core/tests/limit.rs	the_limit_counts_the_whole_text_of_a_segment	written-record	docs/FINDINGS.md
+crates/core/tests/limit.rs	the_limit_is_asked_where_the_text_is_reached	written-record	docs/FINDINGS.md
+crates/core/tests/limit.rs	the_limit_is_the_targets_alone	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/limit.rs	the_real_writer_keeps_the_limit	written-record	docs/FINDINGS.md
+crates/core/tests/limit.rs	validator_cost	written-record	docs/FINDINGS.md
+crates/core/tests/log_sink.rs	a_sink_with_the_default_ready_at_makes_no_write_wait	written-record	docs/PLAN.md
+crates/core/tests/log_sink.rs	the_options_stay_unwind_safe	written-record	docs/PLAN.md
+crates/core/tests/mask.rs	nothing_private_reaches_the_store	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/model.rs	model_cut	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/model.rs	model_json	written-record	docs/FINDINGS.md
+crates/core/tests/model.rs	model_rebuild	written-record	docs/FINDINGS.md
+crates/core/tests/model.rs	model_refused_deletes	written-record	docs/FINDINGS.md; docs/agents/commands.md
+crates/core/tests/model.rs	model_two_builds	written-record	docs/FINDINGS.md
+crates/core/tests/model.rs	torn_record_does_not_hide_later_log_files	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/narrow.rs	four_cold_calls_and_a_read_only_refresh	written-record	commit
+crates/core/tests/narrow.rs	the_columns_of_a_segment_are_kept	written-record	commit; docs/FINDINGS.md
+crates/core/tests/owners.rs	scan_runs_are_closed_by_text_bytes	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/packed.rs	a_replay_writes_packed_files	written-record	docs/FINDINGS.md
+crates/core/tests/packed.rs	damage_is_an_error_never_another_answer	written-record	docs/FINDINGS.md
+crates/core/tests/packed.rs	the_cache_of_a_store_keeps_its_budget	written-record	docs/FINDINGS.md
+crates/core/tests/pfast.rs	a_prefix_of_several_pieces_is_answered_without_the_scan	written-record	docs/FINDINGS.md
+crates/core/tests/pfast.rs	b_needs_the_pieces_in_their_order	written-record	docs/FINDINGS.md
+crates/core/tests/pfast.rs	the_prefix_fast_search_falls_back_and_keeps_dead_texts_out	written-record	docs/FINDINGS.md
+crates/core/tests/pieces.rs	next_piece_survives_a_reopen	written-record	docs/FINDINGS.md
+crates/core/tests/pointers.rs	an_equal_hash_is_not_an_equal_piece	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/real_reads.rs	reads	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/real_search.rs	cold	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/real_search.rs	profile	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/real_search.rs	search	written-record	docs/DEMO.md; docs/DESIGN-PIECES.md
+crates/core/tests/real_search.rs	split	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/rebuild.rs	a_long_preview_takes_the_same_copy_after_a_rebuild	written-record	commit; docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/rebuild.rs	a_panic_in_a_rebuild	written-record	docs/FINDINGS.md
+crates/core/tests/rebuild.rs	the_reproducer_of_the_pieces_review	written-record	docs/DESIGN-UPGRADE.md; docs/FINDINGS.md
+crates/core/tests/references.rs	a_bad_checksum_at_read_back_marks_the_store	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/references.rs	a_failed_store_does_not_commit_on_the_timer	written-record	docs/FINDINGS.md
+crates/core/tests/references.rs	a_transient_read_failure_replays	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/references.rs	inflight_submit_after_partial_append_is_refused	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/references.rs	spool_full_disk_before_ack	written-record	docs/DESIGN-PIECES.md; docs/FINDINGS.md
+crates/core/tests/refused_delete.rs	a_delete_with_a_number_that_is_not_finite_is_refused	written-record	docs/FINDINGS.md
+crates/core/tests/refused_delete.rs	a_refused_delete_by_filter_leaves_a_store_that_opens	written-record	docs/FINDINGS.md; docs/PLAN.md
+crates/core/tests/refused_delete.rs	a_restore_gives_the_decision_of_an_open	written-record	commit
+crates/core/tests/refused_delete.rs	a_stop_before_the_commit_past_a_refused_delete	written-record	docs/FINDINGS.md
+crates/core/tests/refused_delete.rs	no_value_of_a_filter_fails_the_writer	written-record	docs/FINDINGS.md; docs/PLAN.md
+crates/core/tests/scan_reads.rs	reads	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/smoke.rs	doc_store_settings_change_the_size_and_no_answer	written-record	commit
+crates/core/tests/smoke.rs	saved_sums_follow_updates	written-record	docs/FINDINGS.md
+crates/core/tests/smoke.rs	smoke	written-record	docs/FINDINGS.md
+crates/core/tests/tenant_memory.rs	measure	written-record	docs/DESIGN-PIECES.md
+crates/core/tests/upgrade.rs	a_reader_fails_loudly_when_the_generation_changes	written-record	docs/DESIGN-UPGRADE.md; docs/FINDINGS.md
+crates/core/tests/walks.rs	no_room_for_the_kept_words	written-record	docs/FINDINGS.md
+crates/core/tests/walks.rs	the_kept_words_answer_as_the_control	written-record	docs/FINDINGS.md
+crates/core/tests/walks.rs	the_walk_is_bounded_by_the_letters_of_its_lists	written-record	docs/FINDINGS.md
+crates/core/tests/write_memory.rs	a_delete_of_a_trace_counts_for_the_commit_by_size	written-record	docs/FINDINGS.md
+crates/core/tests/write_memory.rs	the_open_after_a_hard_stop_does_not_hold_the_whole_log	written-record	commit; docs/FINDINGS.md
+crates/s3/src/wire.rs	a_slow_service_is_asked_once_for_each_request	written-record	docs/FINDINGS.md
+crates/s3/src/wire.rs	one_slow_answer_does_not_change_the_first_wait	written-record	docs/FINDINGS.md
+crates/server/src/auth.rs	a_route_with_no_right_is_refused	written-record	docs/PLAN.md
+crates/server/src/auth.rs	route_access_agrees_with_a_router_of_the_same_table	written-record	docs/PLAN.md
+crates/server/src/doctor.rs	the_grpc_port_by_mistake_gets_the_grpc_hint_on_linux_too	written-record	commit
+crates/server/src/genai.rs	a_langchain_envelope_loses_nothing	written-record	docs/FINDINGS.md
+crates/server/src/genai.rs	a_text_answer_that_looks_like_a_tool_call_is_data	written-record	docs/FINDINGS.md
+crates/server/src/genai.rs	a_tool_keeps_every_key_of_its_arguments_and_its_result	written-record	docs/FINDINGS.md
+crates/server/src/genai.rs	an_empty_argument_keeps_its_own_line	written-record	commit; docs/FINDINGS.md
+crates/server/src/genai.rs	an_error_of_the_ai_sdk_is_not_a_key_of_data	written-record	docs/FINDINGS.md
+crates/server/src/genai.rs	claude_code_traces	written-record	commit; docs/FINDINGS.md
+crates/server/src/genai.rs	langchain_runs_are_messages	written-record	docs/FINDINGS.md
+crates/server/src/genai.rs	llamaindex_events	written-record	commit; docs/FINDINGS.md
+crates/server/src/genai.rs	mastra_spans	written-record	commit; docs/FINDINGS.md
+crates/server/src/genai.rs	pydantic_ai_agent_run	written-record	commit; docs/FINDINGS.md
+crates/server/src/genai.rs	unset_fields_around_an_answer_are_not_in_its_text	written-record	docs/FINDINGS.md
+crates/server/src/genai/text/tests.rs	different_data_has_a_different_text	written-record	docs/FINDINGS.md
+crates/server/src/genai/text/tests.rs	langchain_runs_keep_their_words	written-record	docs/FINDINGS.md
+crates/server/src/genai/text/tests.rs	the_messages_of_the_sdks_have_no_new_word	written-record	docs/FINDINGS.md
+crates/server/src/import.rs	times	written-record	docs/DESIGN-PIECES.md
+crates/server/src/lib.rs	decodes_share_the_ingest_memory	written-record	commit
+crates/server/src/local.rs	a_reopen_that_fails_leaves_the_store_read_only_and_the_next_one_writes	written-record	docs/FINDINGS.md
+crates/server/src/mcp.rs	a_long_answer_fits_and_keeps_its_ids	written-record	commit
+crates/server/src/mcp.rs	a_text_is_cut_only_when_that_makes_it_shorter	written-record	commit
+crates/server/src/mcp.rs	json_chars_counts_as_serde_json_writes	written-record	commit
+crates/server/src/mcp.rs	the_ids_of_summaries_and_scores_are_never_cut	written-record	commit
+crates/server/src/mcp.rs	the_size_of_a_cut_answer_is_counted_as_json	written-record	commit
+crates/server/src/pricing.rs	a_span_that_is_not_a_model_call_takes_its_own_cost	written-record	docs/FINDINGS.md
+crates/server/src/pricing.rs	the_models_of_the_source_pages_and_their_neighbours	written-record	docs/FINDINGS.md
+crates/server/src/tenants.rs	a_failed_store_that_is_always_in_use_is_opened_again	written-record	docs/FINDINGS.md
+crates/server/src/tenants.rs	a_stop_with_a_failed_store_is_clean_and_loses_nothing	written-record	docs/FINDINGS.md
+crates/server/src/tenants.rs	an_open_that_gets_no_thread_is_refused_and_leaves_no_folder	written-record	docs/FINDINGS.md
+crates/server/src/tenants.rs	the_writes_of_a_failed_tenant_do_not_hold_up_other_tenants	written-record	docs/FINDINGS.md
+crates/server/tests/auth.rs	a_wrong_method_is_405_with_keys_too	written-record	docs/FINDINGS.md; docs/PLAN.md
+crates/server/tests/auth.rs	basic_is_the_key_on_the_trace_routes_only	written-record	docs/FINDINGS.md
+crates/server/tests/backup.rs	a_backup_keeps_the_reserve_that_it_is_given	written-record	docs/PLAN.md
+crates/server/tests/backup.rs	a_backup_of_more_files_than_the_soft_limit_of_open_files	written-record	docs/PLAN.md
+crates/server/tests/backup.rs	one_tenant_is_not_copied_into_the_tenants_folder	written-record	docs/PLAN.md
+crates/server/tests/busy.rs	metrics_and_logs_get_busy_as_traces_do	written-record	commit; docs/FINDINGS.md
+crates/server/tests/cli.rs	version	written-record	docs/DESIGN-PIECES.md
+crates/server/tests/deep.rs	a_very_deep_body_of_the_json_api_is_an_error_and_the_server_goes_on	written-record	commit; docs/FINDINGS.md
+crates/server/tests/deep.rs	a_very_deep_otlp_body_is_an_error_and_the_server_goes_on	written-record	docs/FINDINGS.md
+crates/server/tests/demo.rs	the_server_with_no_dir_uses_the_data_folder_of_the_user	written-record	docs/FINDINGS.md
+crates/server/tests/diff.rs	a_tool_that_got_another_customer_is_a_difference_and_is_found	written-record	docs/FINDINGS.md
+crates/server/tests/diff.rs	an_answer_that_looks_like_a_tool_call_is_found_and_is_a_difference	written-record	docs/FINDINGS.md
+crates/server/tests/diff.rs	the_mcp_answer_says_when_a_run_was_cut	written-record	commit; docs/PLAN.md
+crates/server/tests/disk_full.rs	a_delete_and_a_purge_make_room_on_a_full_disk	written-record	docs/FINDINGS.md
+crates/server/tests/disk_full.rs	a_server_killed_after_its_writer_failed_and_killed_again_while_it_recovers_loses_no_accepted_span	written-record	docs/FINDINGS.md
+crates/server/tests/disk_full.rs	a_server_killed_while_its_disk_is_nearly_full_starts_with_every_accepted_span	written-record	docs/FINDINGS.md
+crates/server/tests/disk_full.rs	a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers	written-record	docs/FINDINGS.md
+crates/server/tests/doctor.rs	a_server_that_is_down_fails_the_first_check	written-record	commit
+crates/server/tests/doctor.rs	a_system_with_no_ca_certificates	written-record	commit
+crates/server/tests/early_answer.rs	grpc_gets_the_early_answer_with_a_large_message	written-record	docs/FINDINGS.md
+crates/server/tests/early_answer.rs	the_connection_serves_the_next_request_after_an_early_answer	written-record	docs/FINDINGS.md
+crates/server/tests/early_answer.rs	the_read_of_a_refused_body_is_bounded	written-record	docs/FINDINGS.md
+crates/server/tests/hardening.rs	a_field_of_one_message_that_comes_twice_is_refused	written-record	commit
+crates/server/tests/hardening.rs	a_list_over_the_cap_is_refused_before_its_decode	written-record	commit; docs/FINDINGS.md
+crates/server/tests/hardening.rs	a_port_taken_before_the_bind_does_not_stop_the_start	written-record	commit
+crates/server/tests/hardening.rs	a_request_that_decodes_to_much_is_refused_before_its_decode	written-record	commit
+crates/server/tests/hardening.rs	an_export_in_progress_outlives_the_connection_age	written-record	commit
+crates/server/tests/hardening.rs	an_ip_address_passes_the_host_check_and_keys_turn_it_off	written-record	commit
+crates/server/tests/hardening.rs	an_oversized_grpc_message_is_resource_exhausted	written-record	commit
+crates/server/tests/hardening.rs	no_value_comes_back_in_a_query_error_or_a_grpc_status	written-record	commit
+crates/server/tests/hardening.rs	the_allocator_keeps_a_freed_long_list	written-record	docs/FINDINGS.md
+crates/server/tests/hardening.rs	the_grpc_door_refuses_a_page_of_another_site	written-record	commit
+crates/server/tests/hardening.rs	the_json_count_holds_for_nested_values_scores_and_other_spans	written-record	commit
+crates/server/tests/hardening.rs	the_list_cap_holds_for_imports_and_the_json_api	written-record	commit; docs/FINDINGS.md
+crates/server/tests/import.rs	a_chat_of_langchain_is_not_found_by_its_envelope	written-record	docs/FINDINGS.md
+crates/server/tests/import.rs	an_otlp_file_gives_the_spans_of_live_ingest	written-record	docs/FINDINGS.md
+crates/server/tests/mcp.rs	texts_with_quotes_and_new_lines_fit_at_the_largest_limits	written-record	commit
+crates/server/tests/mcp.rs	the_2026_protocol_needs_its_metadata_and_headers	written-record	commit
+crates/server/tests/oauth.rs	a_registration_is_small	written-record	docs/PLAN.md
+crates/server/tests/oauth.rs	an_error_of_a_login_link_is_a_page_and_no_redirect	written-record	docs/PLAN.md
+crates/server/tests/oauth.rs	an_unknown_token_never_waits_for_the_logins_file	written-record	docs/PLAN.md
+crates/server/tests/oauth.rs	made_up_api_keys_block_no_one_with_a_good_key	written-record	docs/PLAN.md
+crates/server/tests/oauth.rs	made_up_login_links_use_up_no_page	written-record	docs/FINDINGS.md; docs/PLAN.md
+crates/server/tests/oauth.rs	made_up_tokens_and_codes_block_no_login	written-record	docs/PLAN.md
+crates/server/tests/prices.rs	a_price_file_is_read_again_while_the_server_runs	written-record	docs/FINDINGS.md
+crates/server/tests/s3.rs	a_reader_waits_seconds_for_a_lost_answer	written-record	docs/S3.md
+crates/server/tests/s3.rs	a_refused_check_before_the_claim_keeps_the_download	written-record	commit
+crates/server/tests/s3.rs	a_start_slower_than_the_cleanup_looks_again	written-record	docs/S3.md
+crates/server/tests/s3.rs	a_writer_that_comes_back_after_the_cleanup_is_fenced	written-record	docs/S3.md
+crates/server/tests/s3.rs	a_writer_that_comes_back_during_a_download_keeps_the_store	written-record	docs/PLAN.md
+crates/server/tests/s3.rs	gc_and_a_slow_reader	written-record	docs/FINDINGS.md
+crates/server/tests/s3.rs	the_list_of_one_user_costs_a_reader_no_more_than_before	written-record	docs/FINDINGS.md
+crates/server/tests/sdk.rs	otel_genai_prompts_are_found	written-record	docs/FINDINGS.md
+crates/server/tests/sdk.rs	sdks_send_to_two_stores	written-record	docs/FINDINGS.md
+crates/server/tests/sdk.rs	the_langfuse_sdk_works_as_it_is	written-record	docs/FINDINGS.md
+crates/server/tests/sdk_batch.rs	a_body_over_the_limit_gets_its_413_after_it_is_sent_whole	written-record	docs/FINDINGS.md
+crates/server/tests/server.rs	a_reserved_json_key_is_a_plain_key	written-record	commit
+crates/server/tests/server.rs	bad_input_gets_an_error_not_a_crash	written-record	docs/FINDINGS.md
+crates/server/tests/server.rs	the_text_of_agent_frameworks_is_found	written-record	commit; docs/FINDINGS.md
+crates/server/tests/setup.rs	an_app_that_calls_a_model_sdk_gets_the_setup_of_its_sdk	written-record	docs/FINDINGS.md
+crates/server/tests/setup.rs	the_vercel_ai_sdk_code_sends_its_last_spans	written-record	commit
+crates/server/tests/stats.rs	a_store_with_more_matches_does_no_more_work	written-record	commit
+crates/server/tests/stats.rs	never_more_bars_than_asked	written-record	commit
+crates/server/tests/stats.rs	the_bars_add_up_to_the_totals	written-record	commit; docs/PLAN.md
+crates/server/tests/stats.rs	the_windows_give_the_answer_of_find	written-record	commit
+crates/server/tests/stats.rs	the_work_does_not_follow_the_clock	written-record	commit; docs/FINDINGS.md
+crates/server/tests/tenants.rs	a_closed_tenant_store_opens_again_while_a_child_process_has_copies_of_its_files	written-record	commit
+crates/server/tests/threads.rs	an_open_store_holds_its_threads	written-record	docs/FINDINGS.md
+crates/server/tests/tls.rs	a_certificate_that_ends_soon_is_a_warning	written-record	docs/FINDINGS.md
+crates/server/tests/ui.rs	every_ui_answer_has_the_security_headers	written-record	commit
+crates/server/tests/ui.rs	the_answer_is_compressed_as_the_request_allows	written-record	commit
+crates/server/tests/ui.rs	the_stamp_covers_the_dependencies_of_the_viewer	written-record	commit
+crates/server/tests/ui.rs	the_text_files_have_smaller_compressed_copies	written-record	commit
+crates/server/tests/upgrade.rs	the_files_of_an_upgrade_belong_to_the_owner_of_the_store	written-record	docs/FINDINGS.md

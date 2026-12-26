@@ -30,6 +30,11 @@ use magpiedb::testing::{self, HandPiece, HandText};
 use magpiedb::*;
 use tantivy::query::Query;
 
+/// Seeds on four threads.
+#[path = "shared/seeds.rs"]
+mod seeds;
+use seeds::each_seed;
+
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
@@ -602,6 +607,27 @@ struct Tally {
     by_way: BTreeMap<String, u64>,
 }
 
+impl Tally {
+    /// The counts of another run (`small` is of one run, not a count).
+    fn add(&mut self, t: Tally) {
+        let Tally { queries, with_spans, spans, refused_alike, batch_refusals, text_refusals, texts_read, compared_reads, small: _, no_room, small_answers, fast, by_way } = t;
+        self.queries += queries;
+        self.with_spans += with_spans;
+        self.spans += spans;
+        self.refused_alike += refused_alike;
+        self.batch_refusals += batch_refusals;
+        self.text_refusals += text_refusals;
+        self.texts_read += texts_read;
+        self.compared_reads += compared_reads;
+        self.no_room += no_room;
+        self.small_answers += small_answers;
+        self.fast += fast;
+        for (way, n) in by_way {
+            *self.by_way.entry(way).or_default() += n;
+        }
+    }
+}
+
 fn is_word_limit(e: &Error) -> bool {
     matches!(e, Error::InvalidQuery(m) if m.contains("different words in one segment"))
 }
@@ -784,6 +810,20 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
     }
 }
 
+/// `check` for the stores of all these seeds, and the sums of what each counted.
+fn check_all(seeds: u64, make: fn(u64) -> Case) -> (Tally, [u64; NAMES.len()]) {
+    let (mut all, mut counts) = (Tally::default(), [0u64; NAMES.len()]);
+    for (t, c) in each_seed(seeds, |seed| {
+        let (mut tally, mut counts) = (Tally::default(), [0u64; NAMES.len()]);
+        check(&make(seed), seed, &mut tally, &mut counts);
+        (tally, counts)
+    }) {
+        all.add(t);
+        counts.iter_mut().zip(c).for_each(|(sum, n)| *sum += n);
+    }
+    (all, counts)
+}
+
 /// The seeds of a test: all of them, or the first `GATE6_SEEDS` (a run of a planted bug). True: all.
 fn seeds(all: u64) -> (u64, bool) {
     match std::env::var("GATE6_SEEDS").ok().and_then(|n| n.parse::<u64>().ok()) {
@@ -807,12 +847,8 @@ fn print(name: &str, tally: &Tally, counts: &[u64; NAMES.len()]) {
 #[test]
 fn the_streaming_scan_is_the_scan_of_today_on_written_stores() {
     let _one = alone();
-    let (mut tally, mut counts) = (Tally::default(), [0u64; NAMES.len()]);
     let (seeds, all) = seeds(24);
-    for seed in 0..seeds {
-        let case = written(seed);
-        check(&case, seed, &mut tally, &mut counts);
-    }
+    let (tally, counts) = check_all(seeds, written);
     print("written stores", &tally, &counts);
     if !all {
         return; // fewer seeds (a run of a planted bug): the answers were compared, the floors are for the whole run
@@ -828,12 +864,8 @@ fn the_streaming_scan_is_the_scan_of_today_on_written_stores() {
 #[test]
 fn the_streaming_scan_is_the_scan_of_today_on_stores_by_hand() {
     let _one = alone();
-    let (mut tally, mut counts) = (Tally::default(), [0u64; NAMES.len()]);
     let (seeds, all) = seeds(40);
-    for seed in 0..seeds {
-        let case = by_hand(seed);
-        check(&case, seed, &mut tally, &mut counts);
-    }
+    let (tally, counts) = check_all(seeds, by_hand);
     print("stores by hand", &tally, &counts);
     if !all {
         return;

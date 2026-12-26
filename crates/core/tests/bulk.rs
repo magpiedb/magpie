@@ -12,6 +12,11 @@ use std::time::{Duration, Instant};
 use magpiedb::testing::{self, BulkLimits};
 use magpiedb::*;
 
+/// Seeds on four threads.
+#[path = "shared/seeds.rs"]
+mod seeds;
+use seeds::each_seed;
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -177,8 +182,7 @@ impl Rng {
 /// every answer is the same at each commit, with the first group of every three ready last.
 #[test]
 fn a_store_with_groups_gives_the_answers_of_a_store_without() {
-    let mut seen = [0u64; 6];
-    for seed in 0..24u64 {
+    let counts = each_seed(24, |seed| {
         let mut r = Rng(seed * 77 + 5);
         let (a, b) = (Dir::new("with"), Dir::new("without"));
         let opts = Options {
@@ -247,8 +251,10 @@ fn a_store_with_groups_gives_the_answers_of_a_store_without() {
         assert_eq!(everything(&with), everything(&without), "seed {seed}, opened again");
         with.close().unwrap();
         without.close().unwrap();
-        seen.iter_mut().zip(counts).for_each(|(s, c)| *s += c);
-    }
+        counts
+    });
+    let mut seen = [0u64; 6];
+    counts.iter().for_each(|c| seen.iter_mut().zip(c).for_each(|(s, c)| *s += c));
     // The cases did happen: groups, documents taken out of a group, deletes that waited for a group.
     assert!(seen[0] > 500 && seen[2] > 100 && seen[3] > 200 && seen[5] > 24, "{seen:?}");
 }

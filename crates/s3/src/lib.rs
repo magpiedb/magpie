@@ -29,6 +29,8 @@ mod copy;
 mod reader;
 pub mod redact;
 pub mod sync;
+#[doc(hidden)] // for `magpie-server`, not an API
+pub mod trouble;
 pub mod wire;
 mod writer;
 
@@ -130,6 +132,124 @@ pub mod testing {
         let keys: Vec<String> = b.list("")?.into_iter().map(|o| o.key).collect();
         b.delete(&keys)?;
         Ok(keys.len())
+    }
+
+    /// A bucket in memory that refuses what a test names: the unit tests of the writer, with no service.
+    #[cfg(test)]
+    pub(crate) use faulty::Faulty;
+
+    #[cfg(test)]
+    mod faulty {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use futures::stream::BoxStream;
+        use futures::StreamExt;
+        use object_store::memory::InMemory;
+        use object_store::path::Path;
+        use object_store::*;
+
+        type Refuse = Box<dyn Fn(&str) -> bool + Send>;
+
+        pub struct Faulty {
+            inner: InMemory,
+            refuse: Mutex<Refuse>,
+            /// Every PUT: the key, and did the service take it.
+            puts: Mutex<Vec<(String, bool)>>,
+            lists: AtomicUsize,
+            /// A PUT of a key with this ending takes 200 ms, and a PUT that is refused waits until one of them has begun.
+            pub slow: Mutex<Option<&'static str>>,
+            slow_begun: AtomicBool,
+        }
+
+        impl std::fmt::Debug for Faulty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("Faulty")
+            }
+        }
+
+        impl std::fmt::Display for Faulty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("Faulty")
+            }
+        }
+
+        fn refused(status: u16) -> Error {
+            Error::Generic { store: "S3", source: format!("status code: {status} <Code>AccessDenied</Code>").into() }
+        }
+
+        impl Faulty {
+            pub fn bucket() -> (Arc<Faulty>, Arc<crate::Bucket>) {
+                let s3 = Arc::new(Faulty { inner: InMemory::new(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
+                let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+                let bucket = crate::Bucket { s3: s3.clone(), root: Path::default(), prefix_len: 0, url: "s3://in-memory".into(), rt: Some(rt), wire: Arc::default(), asks_the_machine: false };
+                (s3, Arc::new(bucket))
+            }
+
+            /// From now on every PUT whose key `f` names fails, and every list whose `list <folder>` it names.
+            pub fn refuse(&self, f: impl Fn(&str) -> bool + Send + 'static) {
+                *self.refuse.lock().unwrap() = Box::new(f);
+            }
+
+            pub fn take_puts(&self) -> Vec<(String, bool)> {
+                std::mem::take(&mut self.puts.lock().unwrap())
+            }
+
+            pub fn lists(&self) -> usize {
+                self.lists.load(Relaxed)
+            }
+
+            pub fn bytes(&self, key: &str) -> Option<Vec<u8>> {
+                futures::executor::block_on(async { Some(self.inner.get(&Path::from(key)).await.ok()?.bytes().await.ok()?.to_vec()) })
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl ObjectStore for Faulty {
+            async fn put_opts(&self, key: &Path, body: PutPayload, opts: PutOptions) -> Result<PutResult> {
+                let slow = *self.slow.lock().unwrap();
+                if slow.is_some_and(|end| key.as_ref().ends_with(end)) {
+                    self.slow_begun.store(true, Relaxed);
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                let no = (self.refuse.lock().unwrap())(key.as_ref());
+                while no && slow.is_some() && !self.slow_begun.load(Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                let res = if no { Err(refused(503)) } else { self.inner.put_opts(key, body, opts).await };
+                self.puts.lock().unwrap().push((key.to_string(), res.is_ok()));
+                res
+            }
+
+            async fn put_multipart_opts(&self, key: &Path, opts: PutMultipartOptions) -> Result<Box<dyn MultipartUpload>> {
+                self.inner.put_multipart_opts(key, opts).await
+            }
+
+            async fn get_opts(&self, key: &Path, opts: GetOptions) -> Result<GetResult> {
+                self.inner.get_opts(key, opts).await
+            }
+
+            fn delete_stream(&self, keys: BoxStream<'static, Result<Path>>) -> BoxStream<'static, Result<Path>> {
+                self.inner.delete_stream(keys)
+            }
+
+            fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, Result<ObjectMeta>> {
+                self.lists.fetch_add(1, Relaxed);
+                if (self.refuse.lock().unwrap())(&format!("list {}", prefix.map_or("", |p| p.as_ref()))) {
+                    return futures::stream::once(async { Err(refused(403)) }).boxed();
+                }
+                self.inner.list(prefix)
+            }
+
+            async fn list_with_delimiter(&self, prefix: Option<&Path>) -> Result<ListResult> {
+                self.inner.list_with_delimiter(prefix).await
+            }
+
+            async fn copy_opts(&self, from: &Path, to: &Path, opts: CopyOptions) -> Result<()> {
+                self.inner.copy_opts(from, to, opts).await
+            }
+        }
     }
 
     pub(crate) fn before_claim() {

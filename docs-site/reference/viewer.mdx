@@ -65,7 +65,9 @@ The engine decides which traces match. The browser places the yellow marks in th
 
 ## Routes it calls
 
-Only query routes: `/v1/traces/find`, `/v1/traces/stats`, `/v1/traces/why` and `/v1/traces/diff`, `/v1/aggregate` (the models), `/v1/search` (the spans that match in a trace), `/v1/traces/:id/spans`, `/v1/traces/:id/spans/:spanId`, `/v1/traces/:id/scores`, `/v1/sessions/find`, `/v1/sessions/:id`, `/v1/sessions/:id/scores`, `/v1/storage`. It never writes. The model column costs one sum of a trace's spans per row; the hits of the tree read at most 30 matching spans.
+Only query routes: `/v1/traces/find`, `/v1/traces/stats`, `/v1/traces/why` and `/v1/traces/diff`, `/v1/aggregate` (the models), `/v1/search` (the spans that match in a trace), `/v1/traces/:id/spans`, `/v1/traces/:id/spans/:spanId`, `/v1/traces/:id/scores`, `/v1/sessions/find`, `/v1/sessions/:id`, `/v1/sessions/:id/scores`, `/v1/storage`. It never writes. The hits of the tree read at most 30 matching spans.
+
+The model column costs sums of the spans of the traces shown. Eight or more new rows share their requests: one sum by model, then one sum by trace for each model. Each row has its own request when there are fewer new rows, more than 25 models, or more models than a quarter of the rows.
 
 ## Security
 
@@ -93,6 +95,7 @@ The build is committed in `crates/server/viewer/` and put into the binary by `bu
 | limit | value |
 |---|---|
 | one span page of the tree | 2,000 spans |
+| Ctrl+F of the browser in the tree | finds every loaded span up to 500 loaded spans. A longer tree has only the rows near the visible part in the page: use the search of the trace list. |
 | a session page | its first 500 traces |
 | the summary strip | the newest 100,000 matching traces (it says so when there are more) |
 | a client with neither Brotli nor gzip | gets the 463 KB script as it is |

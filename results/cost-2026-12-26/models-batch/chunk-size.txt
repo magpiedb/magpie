@@ -1,0 +1,15 @@
+compare.mjs, pages /session/big and /session/mid only, --runs=5, the old binary against the new code built with CHUNK = 100, 250, 500
+(all three with at most a quarter of the ids as models). ms: first request to last answer, median (min to max). Every row had the same models.
+CHUNK  net       page          rows  requests old -> new  old ms                new ms
+100    loopback  /session/big  500   500 -> 35            598 (583 to 636)      616 (587 to 704)
+250    loopback  /session/big  500   500 -> 14            571 (549 to 610)      323 (166 to 431)
+500    loopback  /session/big  500   500 -> 7             427 (401 to 443)      93 (37 to 118)
+100    loopback  /session/mid  200   200 -> 52            189 (170 to 195)      225 (188 to 226)
+250    loopback  /session/mid  200   200 -> 26            224 (220 to 226)      110 (103 to 118)
+500    loopback  /session/mid  200   200 -> 26            226 (205 to 241)      101 (90 to 113)
+100    50 ms     /session/big  500   500 -> 35            4502 (4483 to 4556)   688 (649 to 846)
+250    50 ms     /session/big  500   500 -> 14            4507 (4478 to 4557)   374 (279 to 515)
+500    50 ms     /session/big  500   500 -> 7             4563 (4447 to 4623)   252 (184 to 320)
+100    50 ms     /session/mid  200   200 -> 52            1810 (1799 to 1826)   859 (853 to 896)
+250    50 ms     /session/mid  200   200 -> 26            1824 (1802 to 1863)   501 (466 to 515)
+500    50 ms     /session/mid  200   200 -> 26            1851 (1834 to 1876)   519 (500 to 617)

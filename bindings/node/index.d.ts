@@ -515,7 +515,7 @@ export interface ScoreFilter {
 }
 
 /** A field of `Step.same`. */
-export type SameField = 'name' | 'kind' | 'model' | 'userId' | 'sessionId' | 'service' | 'environment'
+export type SameField = 'name' | 'kind' | 'model' | 'userId' | 'sessionId' | 'service' | 'environment' | `attributes.${string}`
 
 /**
  * One step of a step search (`TraceQuery.steps`).
@@ -546,6 +546,10 @@ export interface Step {
   descendantOf?: string | null
   /** The span of this step is inside the span. */
   ancestorOf?: string | null
+  /** The span has ended, at or before the start of the span of this step. */
+  completedBefore?: string | null
+  /** The span of this step has ended, at or before the start of the span. */
+  completedAfter?: string | null
   /** These fields have a value, the same as in the span of each step that this step names. */
   same?: SameField[] | null
   /**
@@ -582,6 +586,11 @@ export interface TraceQuery {
    * of the steps or 200,000 parents to read, or 20,000,000 steps of work.
    */
   steps?: Step[] | null
+  /**
+   * Branches of steps: the trace matches the steps of one branch at least. Not with `steps`.
+   * The answer names the first branch that holds (`stepBranch`).
+   */
+  anyOf?: Step[][] | null
   /** By trace start; ties by trace id ascending. */
   sort?: Sort | null
   /** 0 = only the count. Default 50. */
@@ -786,6 +795,8 @@ export interface TraceRef {
    * span, a `count` step the spans it counted (by start), a `none` step none.
    */
   stepSpans?: string[][]
+  /** Only when the query has `anyOf`: the branch that matched, from 0. */
+  stepBranch?: number
 }
 
 export interface TraceList {
@@ -1341,6 +1352,71 @@ export interface PurgeReport {
 }
 
 /** A trace store in one directory. One writer per directory; any number of read-only stores. */
+/** A rule that the traces of a scope must keep. `scope` is required: `{}` is every trace. */
+export interface Contract {
+  version: 1
+  scope: TraceFilter
+  /** Fewer traces than this: UNKNOWN. Default 1. */
+  minTraces?: number
+  mode: 'forbid' | 'require'
+  /** Ask the predicate once for each span that meets this span. */
+  forEach?: { as: string, span: Filter } | null
+  /** Exactly one of `steps`, `anyOf`, `costAbove`. */
+  predicate: { steps: Step[] } | { anyOf: Step[][] } | { costAbove: { span: Filter, nanos: number } }
+}
+
+/** A contract, and the traces whose verdict is already known. */
+export interface VerifyQuery {
+  contract: Contract
+  knownFailures: string[]
+  knownSuccesses: string[]
+  heldOut?: TraceFilter | null
+}
+
+/** One trace of a check: why it failed or is unknown. */
+export interface Evidence {
+  traceId: string
+  code: string
+  reason: string
+  anchorSpanId: string | null
+  branch: number | null
+  stepSpans: string[][]
+  costSpanIds: string[]
+  missingSpanId: string | null
+}
+
+/** The answer of `checkContract`. */
+export interface CheckReport {
+  verdict: 'PASS' | 'FAIL' | 'UNKNOWN'
+  scopedTraces: number
+  checkedTraces: number
+  passedTraces: number
+  failedTraces: number
+  unknownTraces: number
+  truncated: boolean
+  limitHit: string | null
+  belowMinimum: boolean
+  failures: Evidence[]
+  unknowns: Evidence[]
+  samplesOmitted: boolean
+}
+
+/** The answer of `verifyContract`. A PASS can hold a check that is FAIL: the contract caught the known failures. */
+export interface VerifyReport {
+  verdict: 'PASS' | 'FAIL' | 'UNKNOWN'
+  check: CheckReport
+  caught: string[]
+  missed: string[]
+  falsePositives: string[]
+  trueNegatives: string[]
+  missing: string[]
+  outOfScope: string[]
+  unknown: string[]
+  falsePositiveCount: number
+  recall: { numerator: number, denominator: number } | null
+  cases: { traceId: string, expected: 'PASS' | 'FAIL' | 'UNKNOWN', actual: 'PASS' | 'FAIL' | 'UNKNOWN' | null, evidence: Evidence[] }[]
+}
+
 export declare class Store {
   private constructor()
   /** Opens or creates the store in `path`. */
@@ -1429,6 +1505,13 @@ export declare class Store {
    * process.
    */
   whyTraces(query: WhyQuery): Promise<WhyAnswer>
+  /**
+   * Checks a JSON rule on the traces as they are now. The answer is PASS, FAIL or UNKNOWN, with the traces that failed.
+   * Scope picks the traces. A missing value is UNKNOWN, not a pass. Counts are refused when they are larger than 2^53.
+   */
+  checkContract(contract: Contract): Promise<CheckReport>
+  /** Checks a contract, then says whether it catches the known failures and leaves the known successes. */
+  verifyContract(query: VerifyQuery): Promise<VerifyReport>
   /**
    * Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes.
    *

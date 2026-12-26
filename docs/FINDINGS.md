@@ -11596,3 +11596,440 @@ Run it: `cargo run --release -p magpie-bench --example touch_stored -- append|li
 - One machine, one made-up data set, no write log (`Durability::None`). Not measured: real data, a Mac, a store of many segments.
 - A first load of new traces reads no stored span: it does not gain.
 - With pieces on, the load of a trace that the writer forgot (`load.rs`) still looks its strings up one by one: its memory is counted before each read.
+
+## F188. The tests: what they catch, what flakes, and the time they waste
+
+**Status: MEASURED.** Date: 2026-12-25. Machines: GitHub's Linux runners (4 CPUs) and one cloud VM with 4 CPUs. Files: `results/test-purge-2026-12-25/`.
+
+**In plain words.** We expected to delete many tests. There is almost nothing to delete: most tests have a record of a bug they caught. The time was lost in tests that waited, or that built their input in a slow way.
+
+**CI in 30 days** (342 runs of `ci`, 2026-11-25 to 2026-12-25; `ci-failures.tsv`):
+
+| What | Runs |
+|---|---|
+| passed | 211 |
+| cancelled | 29 |
+| never started: GitHub refused the jobs because of the account's billing | 78 |
+| failed for a good reason: the change or the product was wrong | 13 |
+| failed for no good reason: 7 flaky tests, 3 faults of the build machine | 10 |
+| failed because S3 tests held old counts (the first CI run with MinIO, F184) | 1 |
+
+So 10 of the 235 runs that ran tests failed for no good reason (4.3%). The last one was on 2026-12-20. Six of the seven flaky tests were fixed before this work.
+
+**The one that came back.** `the_columns_say_what_the_document_has` failed on `main` again on 2026-12-25 (run 51783281064), after these counts were made. It says "no merge ran".
+
+- Cause, read in the code of Tantivy's merges: the test replaces every span of its first segment while a merge of that segment can still run. The commit removes the empty segment, and the merge that ends after it is thrown away. No write is lost: the segments only stay apart until a later merge.
+- Seen here: 2 of 480 runs failed, 12 at a time on 4 CPUs.
+- Now the test closes the store, which waits for the merge, before it replaces the spans (#56): 0 of 1,200 runs failed, in the same way.
+
+**The suite ten times** (`rounds.txt`, on `d8d33ff8`): 10 rounds of the core, server, S3, viewer, Node, Python and browser tests, 0 failures in 1,480 runs of a test program. The browser rounds were `crates/server/e2e`; the Grafana plugin and the doc tests were not in it.
+
+So no flaky test showed itself in ten rounds. That is too few to find a rare one, as the test above shows.
+
+**The tests.**
+
+- 1,724 Rust tests are ours. 1,013 are "good tests": 10 failed in CI for a real fault, 759 are in a record of planted bugs, 244 in a finding or a commit (`good-tests.tsv`).
+- 22 small agents read the other 711 Rust tests and 230 tests of the viewer, the packages and Grafana (`verdicts.tsv`): 931 keep, 8 trim, 2 delete.
+- Both deletes are done, and 4 of the 8 trims. The other 4 stay: one check could fail after all (the word of `doctor` must be new), one needs its repeats to meet a race, and two take no time.
+
+**The time.** Before: `main` at `5a620b00` (run 51753712874). After: three runs of this change (51763148622, 51767440807, 51769736434). Seconds of the tests alone, with no build (`ci-times.tsv`):
+
+| Tests | Before | After | Why |
+|---|---|---|---|
+| S3 tests, normal build | 572 | 290, 309, 308 | a read waited 10 s for a mark that never went; 7 tests that wait now run together |
+| `gate6_scan` | 410 | 179, 225, 224 | its seeds run on 4 threads |
+| `bulk` | 85 | 64, 63, 38 | the same |
+| `bulk_pieces` | 57 | 35, 35, 21 | the same |
+| `deep` | 47 | 2, 2, 2 | it copied its whole input for each new layer |
+| all Rust tests | 3,143 | 2,541, 2,774, 2,573 | |
+
+The seeds, the floors and the assertions of these tests are the same as before.
+
+**The wall time of CI** is the time of its longest job, when no job waits for a machine:
+
+| Run | Longest job |
+|---|---|
+| `main` before | 14.0 min (`s3 (normal)`) |
+| faster tests | 11.4 min, then 15.0 min (`core_load_memory` both times) |
+| and `load_memory` in three jobs | 11.0 min (`core (model)`) |
+
+So faster tests alone were not enough: `load_memory` set the time. Its 22 loads are now dealt out to three jobs, and the logs of the three show each load once.
+
+The next limit is the model test. It works all the time and it caught real bugs, so nothing of it was cut.
+
+**Limits.**
+
+- On one machine (the cloud VM): `gate6_scan` 658 s before and 271 s after, `bulk` 91 s and 63 s, `bulk_pieces` 59 s and 34 s, one run each. In the ten rounds, with no change of the code, `gate6_scan` took about 250 s on one GitHub machine and about 425 s on another.
+- The machines of GitHub differ: the model test, which this change does not touch, took 346 s before and 538 to 543 s after. There is one run before and one with the three jobs.
+- Jobs also wait for a free machine when many pull requests run. With the wait, the last run took 17.4 min from its start to its end, and the run of `main` 14.6 min. The ten rounds and other pull requests ran at that time.
+- "Good" comes from a search for the name of a test next to words such as "failed" or "planted". Some of the 1,013 can be only a mention.
+- The history of local agent runs was not read: it is on Anurag's machine.
+- The tests of Tantivy itself (`crates/tantivy`) were not judged.
+
+## F189. The block size of the stored spans: 256 KB reads short prompts 3 times as fast for 3% more disk, long ones cost 19%
+
+**Status: MEASURED.** Date: 2026-12-25. Machine: a cloud VM, Linux x64, 4 CPUs, 15 GB, nothing else running. Build: `5a620b0`, zstd level 9. Made-up data. Files: `results/block-size/`.
+
+**In plain words.** To read a stored span, the store unpacks its whole block. D74 chose blocks of 1 MB, to save disk. This is what smaller blocks give and cost.
+
+**A read of a whole trace.** 1,000 traces spread over the store, after a merge. The middle of three runs (`*-traces.json`, `median_ms`), and the files of the store (`*-merge.json`).
+
+| Block | `small`: read | `small`: disk | `heavy`: read | `heavy`: disk |
+|---|---|---|---|---|
+| 16 KB | 0.129 ms | +19.9% | 1.391 ms | +81.6% |
+| 64 KB | 0.140 ms | +8.4% | 1.238 ms | +66.7% |
+| 128 KB | 0.193 ms | +5.6% | 0.996 ms | +40.8% |
+| 256 KB | 0.291 ms | +3.3% | 0.899 ms | +19.1% |
+| 1 MB (default) | 0.933 ms | 443,796,133 bytes | 1.402 ms | 1,587,366,346 bytes |
+
+The three runs of `heavy` at 1 MB gave 1.031 to 1.428 ms: its gain is not proven.
+
+**A page of 50 results with previews** (Q22, warm median, one run, `magpie-zstd9-b*.json`):
+
+| Block | `small` | `heavy` |
+|---|---|---|
+| 128 KB | 4.6 ms | 5.4 ms |
+| 256 KB | 4.6 ms | 5.7 ms |
+| 1 MB (default) | 8.9 ms | 13.9 ms |
+
+**Decision (Anurag, 2026-12-25).** The default stays 1 MB. The server and the import get `--store-block-kb`; the libraries had `docstore_block_bytes` already.
+
+**The tests.** `crates/server/tests/store_block.rs`: a new store, a store that is there, a tenant and an import write with the size of the flag, and the default is 1 MB. `tests/cli.rs`: wrong values are refused.
+
+**Limits.**
+
+- One machine, made-up text. Not measured on real traces.
+- The answers were checked at 128 KB, 256 KB and 1 MB (22 of 22 right in each of 6 runs). The sweep itself has no answer check: its query step did not run, and `traces` only times.
+- The flag changes new files only. A merge with no deletes copies old blocks as they are. Not measured: a store with both sizes.
+- 16 KB on `heavy` was not faster than 1 MB. Why was not looked into.
+
+## F190. The diff of two runs unpacks each block of the document store once, not once for each step
+
+**Status: MEASURED (instructions, blocks, bytes). Times: by the lead.** Date: 2026-12-25. Machine: 4 CPUs, 15 GB, Linux, other builds running. Made-up data. Files: `results/10wh-diff/`.
+
+**Situation.** `POST /v1/traces/diff`, the MCP tool `diff_traces` and `Store::diff_traces` compare a run that worked with one that failed. 500 steps against 500 took 14.6 G instructions.
+
+**Cause.** The diff called `get_span` for each step. Each call opened the document store again, so it unpacked one block (1 MiB) to read one span of a few hundred bytes.
+
+**Change.** One searcher for a run. One pass over the columns of the trace finds the copies of each step. The spans are then read in the order of the document store, by readers that keep at most 4 unpacked blocks together. The text bound still cuts in the order of the start.
+
+**Instructions of one warm call** (callgrind, whole server process, `counts.txt`). The answers of the old and the new server are the same bytes (SHA-256).
+
+| Runs | `maxSteps` | Before | After | Fewer |
+|---|---|---|---|---|
+| 10,000 and 1,000 spans | 500 | 14,617 M | 220 M | 66 times |
+| 10,000 and 1,000 spans | 2,000 | 44,054 M | 760 M | 58 times |
+| 12,000 and 12,000 spans | 500 | 19,669 M | 339 M | 58 times |
+| 12,000 and 12,000 spans | 2,000 | 79,136 M | 1,656 M | 48 times |
+| 300 and 300 spans, about one block for each step | 500 | 11,825 M | 10,871 M | 1.1 times |
+
+**Blocks unpacked and memory** (a counting allocator on the thread that asks, `crates/core/tests/diff_work.rs`; before: `planted.txt`, `old-read-10000.txt`):
+
+| Case | Blocks before | Blocks after | Peak before | Peak after |
+|---|---|---|---|---|
+| 10,000 spans a run, `maxSteps` 500 | 1,000 | 2 | 1.8 MB | 2.1 MB |
+| 10,000 spans a run, `maxSteps` 2,000 | 4,000 | 4 | 4.2 MB | 5.2 MB |
+| each span written twice, two commits | 3,000 | 8 | 2.3 MB | 4.3 MB |
+| `pieces` on, 8 commits, 800 steps a run | 3,136 | 33 | 2.4 MB | 10.2 MB |
+| 60 steps a run, each between 60 spans of other traces | 108 | 108 | 1.1 MB | 2.2 MB |
+
+**Wall time** on a quiet machine, 500 against 500 steps: before 1,041 ms, after 46 ms. With `maxSteps` 2,000 on two runs of 12,000 spans: 5,555 and 243 ms. The store written live, one block for each step: 617 and 682 ms, so 10% slower (`time-quiet.txt`).
+
+**Tests.**
+
+- `a_run_read_in_store_order_is_the_run_read_span_by_span` (`src/diff.rs`): the old read against the new one on 24 made-up stores. They have copies with the same and with other starts, `pieces` on and off, many segments, small bounds of text and steps, and deleted copies.
+- Six planted faults each fail a test, and so does the old read (`planted.txt`).
+
+**Limits.**
+
+- No win when each step has a block of its own: a store written live, where thousands of other traces run at the same time.
+- A run over the text bound (256 MiB) whose spans are not stored by start can read up to about twice the bound. The steps in the answer are the same.
+- A span deleted between the list and the read was left out before. Now the whole run is read at one commit, and the span is in it.
+- With `pieces` on, the call keeps one block for each segment that owns a piece it needs, as the export does: the peak grows with those segments.
+- As before, a span whose id is over 65,530 bytes is no step (`get_span` does not find it).
+- Not measured: a store in a bucket, a cold disk, spans of many MB.
+
+**Run it.**
+
+```sh
+cargo test --release -p magpiedb --test diff_work -- --nocapture --test-threads=1
+python3 results/10wh-diff/gen.py long > long.jsonl && magpie-server import --dir st-long --format magpie long.jsonl
+python3 results/10wh-diff/count.py <magpie-server> "$PWD/st-long" a b 500
+```
+
+## F191. The span tree of the viewer drew every row again for each arrow key; now two rows, and a long tree has few rows in the page
+
+**Status: DONE. Counts are proof; the times are hints of a busy machine.** Date: 2026-12-25. Machine: Linux x64, 4 CPUs, other builds running, headless Chromium. Files: `results/10wh-tree/`. All data is made up.
+
+**In plain words.** A trace of 2,000 spans put 2,000 rows in the page, and each arrow key made all of them again. Now a new selection makes two rows. Over 500 loaded spans, the page has only the rows near the visible part.
+
+**Cause.** `SpanTree.tsx` made each row inside its own render, with a new click function each time, so React could skip none.
+
+**What changed.**
+
+- A row is a memoized component.
+- Over `DRAW_ALL` (500) spans, `lib/window.ts` picks the visible rows, as many again above and below, and the selected row with its two neighbours. Empty blocks hold the place of the others.
+- The row height is measured, so another font size works.
+- When spans come in above, the code keeps the first visible row in place. Before, the browser did that.
+- Up to 500 spans every row stays in the page: Ctrl+F works there.
+
+**Counts** (`counts.txt`; the old viewer is the one of `d8d33ff`):
+
+| Spans | Rows in the page | DOM nodes | Rows rendered for 10 arrow keys |
+|---|---|---|---|
+| 100 | 100 → 100 | 1,750 → 1,884 | 1,000 → 20 |
+| 500 | 500 → 500 | 6,045 → 5,987 | 5,000 → 20 |
+| 2,000 | 2,000 → 40 | 22,495 → 1,091 | 24,000 → 20 |
+| 10,000 | 10,000 → 40 | 110,611 → 1,240 | 110,000 → 20 |
+| 50,000 | 50,000 → 40 | 551,615 → 1,232 | 500,000 → 20 |
+
+DOM nodes include nodes that wait for the garbage collector, so they move by some hundreds between runs.
+
+**Times** (quiet machine, timed by the lead):
+
+| What | Before | After |
+|---|---|---|
+| 2,000 spans, 10 arrow keys, script | 306 ms | 35 ms |
+| the same, CPU slowed 6 times | 2,025 ms | 459 ms |
+| 2,000 spans, open, CPU slowed 6 times | 3,586 ms | 1,295 ms |
+
+**Same view.** `cmp.mjs` does 97 steps on the old and the new viewer: keys, scroll, links, search, font size, resize, Back, "Show more", a trace that grows. The scroll position, visible rows, selection, focus and pixels (2x) were the same in all 97. With the CPU slowed 6 times: 17 of 17.
+
+**An older fault, not changed.** Hold the down arrow, and the selection leaves the view, in both viewers. The router puts the scroll position from before the key back (`scrollRestoration`). Calling `scrollIntoView` before `onSelect` in `move` fixed it in a trial. It is a change of behaviour, so it is not in here.
+
+**Limits.**
+
+- Chromium 1243 only. Firefox, WebKit and a real screen reader: not tested here.
+- A trace page does not poll. The growth test makes the page read the trace again (offline, then online).
+- Over 500 spans, Ctrl+F, "select all" and a mouse selection reach only the rows in the page.
+- A scroll by touch or wheel can run ahead of a busy page and show empty space for a moment. Jumps set by script showed none in 180 checks.
+
+**Run it.** `bash results/10wh-tree/tree.sh <old tree> <new tree>` (`BIG=1`: up to 50,000 spans). It needs a release server and Playwright; `h.mjs` has the path of Playwright on this machine. The tests: `pnpm --dir web/viewer test`, `crates/server/e2e/viewer.mjs`.
+
+## F192. An upload to S3 that fails goes on where it was: 412 MB sent, not 2,514 MB
+
+**Status: TESTED, bytes and requests counted, no time.** Date: 2026-12-25. Machine: a shared Linux VM with 4 CPUs, other work running. Files: `results/10wh-s3resume/`. All data is made up.
+
+**In plain words.** A commit has several files. When one of them could not go up, the server sent all the others again at each try. Now it sends only what the bucket does not have.
+
+**The cause.** The uploader knew only the files that a manifest names. A file that went up in a try that failed later was forgotten. And the first error gave up the large files that were still on their way.
+
+**Bytes that the service took** (a stub of S3 on the same machine; 6 new files of 412 MB in all; one run of each):
+
+| Case | Before | After |
+|---|---|---|
+| No failure | 411.8 MB, 43 PUTs | 411.8 MB, 43 PUTs |
+| The `.pos` file is refused for 20 s | 2,513.6 MB | 411.8 MB |
+| The same for 60 s, on a slow line (5 MB/s for each connection) | 4,843.5 MB | 411.8 MB |
+| Every request breaks for 20 s, after 150 MB | 676.2 MB | 699.2 MB |
+| The same, after 350 MB | 810.0 MB | 582.5 MB |
+| Three connections cut in the middle of a part | 411.8 MB | 411.8 MB |
+
+"No failure" sends the same number of PUTs, bytes and lists as before. In the case with an outage after 150 MB no large file was whole yet, so there was nothing to keep: the difference is the moment of the cut.
+
+**What changed** (`crates/s3/src/writer.rs`):
+
+- The writer remembers each file that the service clearly took (F88), by its object key and by which local file it was (size, time, file number).
+- After an error no new file begins, and the ones on their way go to their end. The status shows the error at once.
+- Before the manifest, one list of `seg/` shows that each skipped file is still in the bucket. One that is gone goes up again. There is no such list when nothing failed.
+
+**When a file goes up again all the same.** After half of the grace time; when it is a delete file (its name can come again, D62); when the service refuses the list; after a restart.
+
+**The tests.** Ten new unit tests with a bucket in memory, and one test with MinIO. The whole S3 list passed against MinIO: 75 passed, 8 upgrade tests NOT RUN (`minio-suite.txt`). Each rule was taken out once, and a test failed each time (`plants.txt`). The MinIO test fails on the old behaviour.
+
+**Limits.**
+
+- The memory ends with the process. To go on after a restart, the folder or the bucket would have to hold it: a change of the format, not done.
+- A large file that breaks in the middle begins again from its first byte. So does each file on its way when the renewal of the lease fails.
+- A stop of the server now waits for the files on their way after an error, not only for the one that failed.
+- `uploadedBytes` still counts each file once, however often it was sent.
+- MinIO was built from its Go module (no release binary). Not run on Amazon S3.
+
+**How to run it.** `python3 results/10wh-s3resume/bytes.py <old magpie-server> <new magpie-server>` (see the README there), and `cargo test --release -p magpie-s3`.
+
+## F193. After a burst of big answers the server on Linux kept 1.8 GB; now it gives it back when it rests
+
+**Status: TESTED. Memory and page faults are measured; the times of a quiet machine are in `trim-quiet.txt`: over 12 trims, a request in a trim waited 0.24 ms (p50), 8.8 ms (p99), 14.8 ms (slowest).** Date: 2026-12-25. Machine: a Linux VM with 4 CPUs and 15 GB, glibc 2.39, other builds running. Made-up text. Files: `results/10wh-giveback/`.
+
+**In plain words.** 16 people open one trace of 100 MB at the same moment. The server used 0.1 GB before and 1.8 GB after, and never gave it back. The memory was free: the allocator of glibc kept it.
+
+**The change (`crates/server/src/give_back.rs`).**
+
+- The connections count their bytes, in and out. A gzip body counts unpacked.
+- After 64 MiB a task wakes. It waits for one second with no byte at all, then calls `give_back` (F156) once, on a thread that may block.
+- Two trims are at least 10 s apart.
+- Only the binary starts the task. A program that embeds the server, and other systems, get nothing new. There is no flag.
+
+**Memory (measured, MB, `RssAnon` 15 s after the work; `rest-small.txt`, `rest-large.txt`).**
+
+| After | 100 MB store: before | now | 1.1 GB store: before | now |
+|---|---|---|---|---|
+| 16 x a 100 MB trace, first time | 1,831 | 138 | 1,953 | 164 |
+| the same, third time | 2,321 | 159 | 2,276 | 194 |
+| 4 exports of the store at once | 2,330 | 160 | 2,276 | 195 |
+| 8 bodies of 51 MB at once | 2,212 | 513 | 2,294 | 588 |
+
+The rows of one run follow each other, so an old number holds what the work before it left. The peak of a burst (`VmHWM`) is about the same: 3.5 to 3.9 GB before, 3.1 to 3.5 GB now.
+
+**Why it waits for silence.** A trim locks each arena of the allocator while it empties it. The largest arenas held 220 to 240 MB. A first version trimmed also while one request came each 5 ms.
+
+| Small requests | p50 | p99 | slowest |
+|---|---|---|---|
+| in four trims of the first version, each (`trim-under-steady-requests.txt`) | 0.8 to 12.6 ms | 5 to 51 ms | 5 to 51 ms |
+| now: back to back from the start of a trim, 100 MB traces (`trim.txt`) | 0.19 ms | 10.6 ms | 27 ms |
+| the same with 10 MB traces | 0.16 ms | 4.0 ms | 7 ms |
+| the same server at rest | 0.17 ms | 3.1 ms | 5.4 ms |
+
+With the committed rule there is no trim under steady requests, so nothing waits (`steady.txt`: 12 s, three runs each; the spread between runs is larger than any difference).
+
+**What it costs.**
+
+- A burst that comes after a trim fetches its pages again: 404,000 page faults, not 128,000. That was 0.3 to 0.5 s more CPU on 5.2 to 5.4 s in the small store, and no clear difference in the large one (a hint: busy machine).
+- An idle server stays idle: 189 to 225 wake-ups in 30 s before, 201 to 225 now (`idle.txt`).
+
+**Limits.**
+
+- A server that never has a second with no byte keeps the memory, as before.
+- A request that comes in the middle of a trim can still wait: up to 27 ms here, and up to 64 ms in an earlier run on a busier machine. It needs a big burst, then a silent second, then that moment.
+- Bytes are counted, not memory. Clients that leave before their big answer is sent, or a query with a small answer, do not wake the task.
+- The bodies leave 0.5 GB. It was not looked at what holds it.
+- One machine. gRPC and TLS use the same counted connection; no run of their own.
+
+**Tests.** `src/give_back.rs`: the rule with a clock of its own; five planted bugs each fail a test (`planted.txt`). `tests/give_back.rs` (Linux with glibc) starts the server: 534 MB stay for a minute with the old binary; with the new one 585 to 645 MB fall to 107 to 140 MB in 2 s (`test.txt`).
+
+**Run it.** `python3 results/10wh-giveback/measure.py <magpie-server> rest | trim | steady | idle | time`
+
+## F194. The summary strip read five strings for each trace and used none
+
+**Status: COUNTED (instructions, requests, bytes). Times: by the lead, see the table.** Date: 2026-12-25. Machine: Linux, 4 CPUs, 15 GB, other work running. Files: `results/10wh-stats/`. All data is made up.
+
+**The situation.** The viewer shows a summary strip over the trace list: failed traces, durations, tokens, cost, bars. It comes from `POST /v1/traces/stats`, which reads up to 100,000 traces.
+
+**The cause.** The route asked `find_traces` for pages of 10,000 traces. Each row has five strings (trace id, root span, name, user, session). A string unpacks a block of a dictionary. The route used six numbers of each row and no string.
+
+**The change.**
+
+- `internals::TraceReader` (`crates/core/src/query/trace_numbers.rs`) picks the same traces with the same collector and reads only number columns.
+- The windows, the cap and the JSON are the same (D-ui-9).
+- An id is read only when traces of several segments start together at the cut.
+- One call now sees one commit. Before, a commit between two pages could change the answer in the middle.
+
+**Instructions of one warm call** (valgrind, whole server process, `instructions.txt`):
+
+| Store | Query | Before | After | Factor |
+|---|---|---|---|---|
+| 90,000 traces | every trace | 23,539,502,575 | 258,067,308 | 91 |
+| 90,000 traces | a span condition | 17,100,789,034 | 1,523,306,742 | 11 |
+| 90,000 traces | one user (179 traces) | 74,080,402 | 46,515,366 | 1.6 |
+| 400,000 traces | every trace, stops at the cap | 9,250,577,511 | 312,018,791 | 30 |
+| 400,000 traces | a span condition, stops at the cap | 15,514,415,054 | 1,225,297,868 | 13 |
+| 990,000 traces in one minute, 9 segments | every trace, stops at the cap | 18,542,335,125 | 1,390,627,731 | 13 |
+| 990,000 traces with ONE start, 9 segments | every trace, stops at the cap | 63,188,979,955 | 3,657,838,051 | 17 |
+| the same | nothing matches | 701,789,621 | 701,218,213 | 1.0 |
+
+**Wall time** (quiet machine, median, `time.sh`; timed by the lead):
+
+| Store | Query | Before | After |
+|---|---|---|---|
+| 90,000 traces | every trace | 2,631 ms | 23 ms |
+| 90,000 traces | a span condition | 2,978 ms | 106 ms |
+| 400,000 traces | every trace, stops at the cap | 2,955 ms | 34 ms |
+| 400,000 traces | a span condition, stops at the cap | 2,988 ms | 91 ms |
+
+Every row, with the CPU time: `time-quiet.txt`.
+
+**Memory.** Peak memory of the process over its idle state, one run on the busy machine (`busy-machine.txt`). With 90,000 traces: 176 MB before, 11 MB after. With 400,000: 23 and 15 MB.
+
+The two stores made to be bad need MORE than before: 21 MB before and 40 MB after (one minute), 45 and 88 MB (one start). The reader keeps up to 100,000 places of 32 bytes for each segment that overlaps the cut.
+
+**A store in a bucket.** On six segments the reader makes no more requests and reads no more bytes than one page of `find_traces`, with blocks of 16, 64 and 256 KiB (test `the_numbers_fetch_no_more_than_the_list`).
+
+**The same answer.** The old route is kept as a reference for tests. The tests compare every field on random stores: equal starts across the cap, times before 1970 and after now, traces with no end, deletes, joins, `and`, `or`, `not`, steps, wrong queries. The four stores above gave the same bytes from both builds.
+
+**Limits.**
+
+- One machine and made-up data. No real store and no real bucket was measured.
+- Each window has a search budget and fuel of its own, as each page had. One budget for the whole call could send the later windows of a text search down the slower path.
+- A query with a join still pays the join in every window: that is most of the work left.
+
+**How to run it.** `results/10wh-stats/time.sh <old server> <new server> <store>...`, `count.py` for the instructions, `gen.py` for the two bad stores. The tests: `cargo test --release -p magpie-server --test stats` and `cargo test --release -p magpiedb --lib the_numbers`.
+
+## F195. A score condition cost as much as all scores of the store; for one trace or one user it now reads only their scores
+
+**Status: COUNTED (instructions); times by the lead.** Date: 2026-12-25. Machine: Linux x64, 4 CPUs, 15 GB, other work running. Files: `results/10wh-scores/`. All data is made up.
+
+**In plain words.** "This trace, if it has a bad score" read every score of the store. It now looks up the scores of that trace. A question about all traces still reads all scores, for a third to a quarter of the work.
+
+**The cause.** A score condition took the trace id of every matching score as a string, and gave the ids to Tantivy's `TermSetQuery`. That one builds an FST of all ids for one use, and runs it over the dictionary of the trace ids.
+
+**What changed.**
+
+- No FST (`crates/core/src/idset.rs`): each id is looked up in the dictionary of each segment.
+- When the ids are more than 16 times the terms of a segment, its dictionary is read once instead.
+- When a term of the filter (a trace, a user, a session, a name) has few traces, only the scores of these are read, by trace id. `aggregate_scores` with `traces` does the same.
+
+**Instructions of one call** (valgrind, 2 calls less 0 calls). `small`: 26,984 matching scores, 4 segments. `st400k`: 400,000, 10 segments.
+
+| Call | `small` before | `small` now | `st400k` before | `st400k` now |
+|---|---|---|---|---|
+| one trace + a score | 844 M | 0.8 M | 9,264 M | 1.4 M |
+| one user + a score of at most 0.3 | 134 M | 4.3 M | 4,450 M | 16 M |
+| one user + a score of at most 0.0001 | (skipped) | (skipped) | 401 M | 15 M |
+| one user, no score (reference) | 5.1 M | 5.8 M | 5.2 M | 5.9 M |
+| all traces + a score of at most 0.3 | 148 M | 50 M | 4,460 M | 1,281 M |
+| all traces + a score | 977 M | 212 M | 13,021 M | 3,395 M |
+| sum of the scores of one user | 1,016 M | 12 M | 14,109 M | 130 M |
+| sum of all scores by trace name | 1,225 M | 464 M | 16,236 M | 6,611 M |
+
+The reference row does no new work: its differences are the noise of the threads that wait. The term files count as in memory here. The last three rows of `st400k` are of the build before the rule for a cold disk (`st400k-first.txt`), which these calls do not meet.
+
+**Each step alone** (`small.txt`, `st400k.txt`): the rows `all` have the first two changes only. One trace: 145 M and 1,795 M. One user: 41 M and 1,266 M.
+
+**Wall times**, quiet machine, median of warm calls, ms (`time-quiet.txt`; the answers are the same):
+
+| Call | `small` before | now | `st400k` before | now |
+|---|---|---|---|---|
+| one trace + a score | 134 | 0.4 | 2,104 | 0.7 |
+| one user + a score of at most 0.3 | 24 | 1.3 | 615 | 6.0 |
+| all traces + a score of at most 0.3 | 25 | 14 | 658 | 134 |
+| sum of the scores of one user | 133 | 5.0 | 2,148 | 19 |
+| sum of all scores by trace name | 180 | 82 | 2,696 | 1,383 |
+
+**The bound.** Few means: traces x (segments + 4) x 10 is at most the matching scores (`FEW`). A look-up is about 1,000 instructions, so this way costs about 100 or less for each score of the store. The other way cost 520 when 1 score of 100 matched.
+
+**The files are not in memory.**
+
+- A bucket: the requests and bytes of six calls are the same as before, at two block sizes (`a_score_condition_fetches_no_more_than_before`). The look-up by trace id never runs there.
+- A cold disk (`cold.txt`): one user of 800 traces waited 402 times by trace id, and 218 times before. So the bound is 100, not 10, while a term file is not in memory (`FEW_COLD`), and this call then reads all scores as before.
+- One trace still goes by trace id on a cold disk: 194 waits against 177, for 18 MB against 23 MB.
+
+**Tests.**
+
+- `tests/score_joins.rs`: random stores (deletes, replaced scores, scores with no trace, sessions, very long ids, up to 8 segments), random filters. Each answer is compared with the old code, which stays behind a test switch.
+- The work for one trace is the same with 300 and 6,000 scored traces, in counts.
+- A condition that is refused while it runs is refused in the same cases.
+- Seven planted bugs (`planted.txt`) each fail a test; the same runner with no bug passes. One of them is the old cost.
+
+**Limits.**
+
+- A value that no score of a segment has was nearly free before, because Tantivy skips the segment. By trace id it costs the look-ups: 3.5 M instructions for one user of `small`, where it was 0.2 M. By the bound it is at most about 100 for each score of the store (calculated).
+- A filter with no narrow term, or with the score inside an `or` or `not` that has none, reads all scores.
+- One user in a store with few scores for its size stays on the general way.
+- The caches of the disk were emptied for one store on one virtual disk.
+
+**Run it.** `cargo test --release -p magpiedb --test score_joins`; counts: `T=<that binary> bash results/10wh-scores/count.sh <store> <score name> <user>`; times: `python3 results/10wh-scores/time.py <old server> <new server> <store>:<score name>`.
+
+## F196. A lease renewal after a lost answer put an older commit on top of a newer one; found in the review of #62, now fixed
+
+**The fault.** The service made the manifest of commit A, and its answer was lost. The upload of the next commit began, one of its files failed, and the uploader renewed its lease while the other files went to their end (F192). It renewed the commit that it knew, the one BEFORE A. The number of A was taken by its own writer, so the renewal went out under the next number. The newest manifest then held the older commit.
+
+**What it cost.** A reader, or a start on a new disk, did not see the writes of A until the next upload that worked. A caller that waited for A was told that it is in the bucket. `renew` had this fault before #62; a file that fails while others are on their way made it easier to meet.
+
+**The rule now.** A renewal that finds a newer manifest of its own writer renews that one (`Up::put`, `crates/s3/src/writer.rs`), so the lease is fresh too. An older commit is never sent on top.
+
+**Proof.** `a_renewal_after_a_lost_answer_keeps_the_newer_commit`: without the fix the newest manifest has log record 1, not 2. It runs on a bucket in memory.
+
+**Also fixed in this round of merges.**
+
+- A contract with `forEach` kept the evidence of every anchor before it looked at its bound. 200 anchors over 2,000 spans held 16.7 MB, now under 4 MB: `crates/core/tests/contract_memory.rs`.
+- The model column of the viewer could show a trace with a part of its models, when a commit came between two of its shared requests. The rows then ask one by one: `web/viewer/src/test/models.test.tsx`.

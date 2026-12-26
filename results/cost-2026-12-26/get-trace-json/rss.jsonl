@@ -1,0 +1,8 @@
+{"cores": "0", "server": "old", "case": "get_trace x1", "peak_rss_mb": [158, 159, 157, 162, 156, 155], "median": 157.5}
+{"cores": "0", "server": "old", "case": "get_trace x4", "peak_rss_mb": [356, 349, 353, 347, 354, 356], "median": 353.5}
+{"cores": "0", "server": "new", "case": "get_trace x1", "peak_rss_mb": [152, 152, 199, 200, 196, 192], "median": 194.0}
+{"cores": "0", "server": "new", "case": "get_trace x4", "peak_rss_mb": [391, 337, 349, 337, 359, 347], "median": 348.0}
+{"cores": "0-3", "server": "old", "case": "get_trace x1", "peak_rss_mb": [179, 186, 180, 151, 179, 206], "median": 179.5}
+{"cores": "0-3", "server": "old", "case": "get_trace x4", "peak_rss_mb": [403, 390, 385, 425, 347, 399], "median": 394.5}
+{"cores": "0-3", "server": "new", "case": "get_trace x1", "peak_rss_mb": [152, 195, 199, 194, 150, 152], "median": 173.0}
+{"cores": "0-3", "server": "new", "case": "get_trace x4", "peak_rss_mb": [327, 337, 337, 353, 340, 341], "median": 338.5}

@@ -1,0 +1,84 @@
+test prepare_changes_nothing_for_a_store_it_refuses ... ok
+test restore_refuses_before_the_first_byte ... ok
+test a_reader_keeps_its_manifest_and_says_why ... ok
+test a_read_only_server_stays_405_with_the_write_door_closed ... ok
+test a_restore_keeps_its_mark_until_the_store_is_whole ... ok
+test a_refused_check_before_the_claim_keeps_the_download ... ok
+test the_check_before_the_claim_sees_the_whole_download ... ok
+test a_check_before_the_claim_that_says_ok_changes_nothing ... ok
+test a_writer_that_comes_back_during_a_download_keeps_the_store ... ok
+test two_takeovers_at_once_with_no_check_before_the_claim ... ok
+test two_takeovers_at_once_with_the_check_before_the_claim ... ok
+test two_servers_take_over_at_once_with_the_check_before_the_claim ... ok
+test a_download_needs_the_folder ... ok
+test a_backup_of_the_folder_of_a_writer ... ok
+test writer_and_reader_agree ... ok
+test killed_writer_restarts_from_bucket ... ok
+test second_writer_is_refused_then_takes_over ... ok
+test a_folder_and_its_bucket ... ok
+test gc_and_a_slow_reader ... ok
+test cache_stays_under_its_limit ... ok
+test cold_queries_count_requests ... ok
+test the_list_of_one_user_costs_a_reader_no_more_than_before ... ok
+test crash_loop ... ok
+test a_prefix_with_special_characters ... ok
+test a_reader_that_refreshes_too_slowly_does_not_start ... ok
+test a_big_file_goes_up_in_parts ... ok
+test a_lost_answer_of_the_same_manifest_is_found ... ok
+test a_lost_answer_is_not_an_upload ... ok
+test a_lost_renewal_is_not_an_upload ... ok
+test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... ok
+test a_lost_answer_of_the_start_check ... ok
+test a_slow_bucket_does_not_pile_up_open_files ... ok
+test a_writer_cut_off_from_the_bucket ... ok
+test an_error_of_the_service_shows_no_url_and_no_key_id ... ok
+test every_request_is_counted ... ok
+test a_wait_returns_when_the_bucket_has_the_commit ... ok
+test a_wait_after_a_purge_waits_for_the_purge ... ok
+test a_fenced_writer_says_why_it_cannot_wait ... ok
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... ok
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok
+test many_waits_and_waits_during_a_stop ... ok
+test a_start_waits_seconds_for_a_lost_answer ... ok
+test an_upload_waits_seconds_for_a_lost_answer ... ok
+test a_reader_waits_seconds_for_a_lost_answer ... ok
+test a_claim_whose_answer_comes_late_is_one_claim ... ok
+test a_conflict_with_its_own_first_try_is_one_claim ... ok
+test two_starts_at_once_with_lost_answers_have_one_writer ... ok
+test a_slow_service_still_works ... ok
+test a_thin_line_is_not_cut ... ok
+test a_bucket_that_says_slow_down_gets_no_storm ... ok
+test a_file_that_fails_does_not_send_the_others_again ... ok
+test a_writer_that_comes_back_after_the_cleanup_is_fenced ... ok
+test a_start_slower_than_the_cleanup_looks_again ... ok
+test sync_takes_only_what_is_missing ... ok
+test sync_never_drops_local_writes ... ok
+test sync_refuses_another_format ... ok
+test sync_takes_a_delete_file_by_its_object ... ok
+test sync_finds_lost_and_cut_files ... ok
+test sync_needs_room ... ok
+test sync_starts_again_after_a_cleanup ... ok
+test sync_keeps_the_generation_of_a_folder ... ok
+test sync_a_start_of_a_writer_catches_up ... ok
+test sync_killed_at_each_step ... ok
+test sync_killed_at_any_moment ... ok
+test sync_an_open_reader_sees_one_manifest ... ok
+test copy_a_server_answers_from_its_copy ... ok
+test copy_a_disk_that_is_too_small ... ok
+test copy_that_cannot_follow_gives_the_questions_back ... ok
+test copy_that_is_damaged_is_repaired ... ok
+test copy_goes_to_the_store_that_is_there ... ok
+test copy_answers_never_go_back ... ok
+test copy_that_is_one_step_behind_keeps_the_questions ... ok
+test sync_a_name_never_leaves_the_folder ... ok
+test copy_first_questions_with_and_without_a_copy ... ok
+test a_long_upload_keeps_the_lease ... ok
+test upgrade_of_a_writer_and_its_readers ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_and_the_copy_of_a_reader ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_of_an_empty_folder ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_by_the_command_and_back ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_while_another_writer_takes_the_bucket ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_and_a_lost_answer ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_killed_after_each_step ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test upgrade_killed_at_any_moment ... NOT RUN (this build has no older format to upgrade from: --features magpiedb/test-next-format)
+test result: ok. 75 passed; 0 failed; 8 not run here (the lines NOT RUN say why): upgrade_of_a_writer_and_its_readers, upgrade_and_the_copy_of_a_reader, upgrade

@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use futures::{StreamExt, TryStreamExt};
+use futures::StreamExt;
 use magpiedb::{CommitPoint, Store};
 use object_store::buffered::BufWriter;
 use serde::{Deserialize, Serialize};
@@ -777,6 +777,34 @@ type Opened = (CommitPoint, Vec<(String, File)>, u64);
 /// The files in the bucket that the newest manifest names: what the hook need not open again.
 type Uploaded = Arc<Mutex<HashMap<String, FileAt>>>;
 
+/// The bytes of a local file, as far as its metadata can say: a file that was changed, or made again under the same
+/// name, is another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Same {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    /// The device and the number of the file on it.
+    #[cfg(unix)]
+    file: (u64, u64),
+}
+
+impl Same {
+    fn of(f: &File) -> std::io::Result<Same> {
+        let md = f.metadata()?;
+        Ok(Same {
+            size: md.len(),
+            modified: md.modified().ok(),
+            #[cfg(unix)]
+            file: (std::os::unix::fs::MetadataExt::dev(&md), std::os::unix::fs::MetadataExt::ino(&md)),
+        })
+    }
+}
+
+/// The files that the service took for a commit point whose upload then failed: object key -> which file, and when its
+/// upload began (this machine's clock, as in the cleanup). The next try does not send them again (F192). Only for this
+/// writer: a new one has a new id, so other keys, and starts with nothing here.
+type Taken = Arc<Mutex<HashMap<String, (Same, i64)>>>;
+
 /// The one commit point that waits for the uploader (S06). A newer point takes the place of the one that waits,
 /// and the files of the older one are closed at once: however long the bucket is slow or away, the commits do
 /// not pile up, and neither do their open files. (With the uploader's own point in work, at most two points
@@ -891,7 +919,7 @@ impl Prepared {
             let opened = new.into_iter().filter_map(|n| Some((File::open(dir.join(&n)).ok()?, n))).map(|(f, n)| (n, f)).collect();
             feed.0.put((cp.clone(), opened, point));
         })?;
-        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, last: self.last, last_point: 0, unsure: None, note: self.note, store_id: self.store_id, uploaded, status: status.clone(), gc_files: HashMap::new() };
+        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, last: self.last, last_point: 0, unsure: None, note: self.note, store_id: self.store_id, uploaded, taken: Taken::default(), status: status.clone(), gc_files: HashMap::new() };
         match &up.last {
             Some(m) => status.in_bucket(m.n, m.wal_seq, 0),
             None => {
@@ -943,6 +971,8 @@ struct Up {
     note: Note,
     store_id: String,
     uploaded: Uploaded,
+    /// Empty but between a try that failed and the next one that works.
+    taken: Taken,
     status: Arc<Status>,
     /// The cleanup's memory: the object keys that each manifest it has read names. A manifest never changes.
     gc_files: HashMap<u64, Vec<String>>,
@@ -956,6 +986,7 @@ impl Up {
         let mut last_put = Instant::now();
         let mut next_gc = Instant::now() + self.opts.gc_interval;
         let (mut closing, mut tries_left) = (false, 3);
+        let mut trouble = crate::trouble::Trouble::default();
         loop {
             let due = if pending.is_some() { not_before } else { not_before.max(last_put + self.opts.lease / 2) };
             // Not longer than a quarter second: `finish` must be seen soon.
@@ -975,6 +1006,9 @@ impl Up {
             };
             match res {
                 Ok(()) => {
+                    if let Some(how_long) = trouble.worked(Instant::now()) {
+                        eprintln!("magpie-server: s3 upload works again (it failed {how_long})");
+                    }
                     *self.status.last_error.lock().unwrap() = None;
                     (last_put, not_before) = (now, now + self.opts.upload_interval);
                     if now >= next_gc && !closing {
@@ -992,7 +1026,9 @@ impl Up {
                 }
                 Err(Stop::Failed(e)) => {
                     // `e` is cut down already where the service's error came in (`redact`).
-                    eprintln!("magpie-server: s3 upload failed (it is tried again): {e}");
+                    if let Some(line) = trouble.failed(Instant::now(), closing, format!("magpie-server: s3 upload failed (it is tried again): {e}")) {
+                        eprintln!("{line}");
+                    }
                     *self.status.last_error.lock().unwrap() = Some(e.to_string());
                     not_before = now + self.opts.upload_interval.min(Duration::from_secs(1)); // then again
                     if closing {
@@ -1012,23 +1048,30 @@ impl Up {
         let need = names(cp)?;
         let known = self.uploaded.lock().unwrap().clone();
         let mut files = BTreeMap::new();
-        let mut todo = Vec::new();
+        let (mut todo, mut skipped) = (Vec::new(), Vec::new());
         for name in &need {
             if let Some(at) = known.get(name) {
                 files.insert(name.clone(), at.clone());
             } else if let Some((_, f)) = opened.iter().find(|(n, _)| n == name) {
                 let at = FileAt { key: format!("seg/{}/{name}", self.id), size: f.metadata()?.len() };
                 files.insert(name.clone(), at.clone());
-                todo.push((f.try_clone()?, at));
+                let list = if self.is_taken(&at.key, f)? { &mut skipped } else { &mut todo };
+                list.push((f.try_clone()?, at));
             } else {
                 return Err(format!("{name}: named by commit {}, but not in the bucket and not opened: this commit is skipped", cp.wal_seq).into());
             }
         }
-        let (count, bytes) = (todo.len() as u64, todo.iter().map(|(_, at)| at.size).sum::<u64>());
+        // What the store does not need any more is forgotten: never more here than the files of one commit.
+        self.taken.lock().unwrap().retain(|key, _| skipped.iter().any(|(_, at)| at.key == *key));
+        let (count, bytes) = ((todo.len() + skipped.len()) as u64, todo.iter().chain(&skipped).map(|(_, at)| at.size).sum::<u64>());
         // The files first: a manifest must never name an object that is not there.
         let mut todo = Some(todo);
         if !plant("manifest-first") {
             self.put_files(todo.take().unwrap_or_default())?;
+        }
+        if !skipped.is_empty() {
+            let gone = self.not_there(skipped)?;
+            self.put_files(gone)?;
         }
         // Its number after the files: a long upload renewed the lease meanwhile.
         let m = Manifest {
@@ -1049,6 +1092,7 @@ impl Up {
         if let Some(todo) = todo {
             self.put_files(todo)?; // the planted bug
         }
+        self.taken.lock().unwrap().clear(); // the manifest names them now
         self.status.uploads.fetch_add(1, Relaxed);
         self.status.files.fetch_add(count, Relaxed);
         self.status.bytes.fetch_add(bytes, Relaxed);
@@ -1056,15 +1100,50 @@ impl Up {
         Ok(())
     }
 
-    /// Uploads the files of a commit point. While they go up, the lease is renewed as an idle writer renews it: after
-    /// an upgrade in place the whole store goes up again, which takes longer than a lease, and another writer could
-    /// take the store in that time.
+    /// Did the service take this very file for a try before, not long ago? The cleanup deletes an object that no manifest
+    /// names after the grace time, so one that is half as old is sent again. A delete file always is: it is small, and
+    /// its name is the one that can come again with other bytes (D62).
+    fn is_taken(&self, key: &str, f: &File) -> Res<bool> {
+        let Some((same, at_ms)) = self.taken.lock().unwrap().get(key).copied() else { return Ok(false) };
+        let young = 0..self.opts.gc_grace.as_millis() as i64 / 2;
+        Ok(!key.ends_with(".del") && young.contains(&(now_ms() - at_ms)) && same == Same::of(f)?)
+    }
+
+    /// Those of `skipped` (files that an earlier try sent) that the bucket does not hold now with their size, whoever
+    /// deleted them: a manifest must never name an object that is not there. One list of `seg/`, as the cleanup makes it,
+    /// and only after a try that failed.
+    fn not_there(&self, skipped: Vec<(File, FileAt)>) -> Res<Vec<(File, FileAt)>> {
+        let there: HashMap<String, u64> = match self.bucket.list("seg") {
+            Ok(l) => l.into_iter().map(|o| (o.key, o.size)).collect(),
+            Err(e) => {
+                // A clear no (a policy with no list of `seg/`): the next try sends every file, and needs no list.
+                if e.downcast_ref::<crate::S3Failure>().and_then(|f| f.status).is_some_and(|s| (400..500).contains(&s) && s != 408 && s != 429) {
+                    self.taken.lock().unwrap().clear();
+                }
+                return Err(e);
+            }
+        };
+        Ok(skipped.into_iter().filter(|(_, at)| there.get(&at.key) != Some(&at.size)).collect())
+    }
+
+    /// Uploads the files of a commit point, and notes each one that the service took (`Taken`). After an error no new
+    /// file begins, and the ones on their way go to their end: given up, a large one would begin again at each try, and on
+    /// a slow line never end while another file fails (F192). The status says the error at once.
+    ///
+    /// While they go up, the lease is renewed as an idle writer renews it: after an upgrade in place the whole store goes
+    /// up again, which takes longer than a lease, and another writer could take the store in that time.
     fn put_files(&mut self, todo: Vec<(File, FileAt)>) -> Result<(), Stop> {
-        let bucket = self.bucket.clone();
-        let mut work = Box::pin(
-            futures::stream::iter(todo.into_iter().map(|(f, at)| {
-                let bucket = &bucket;
+        let (bucket, taken) = (self.bucket.clone(), self.taken.clone());
+        let status = self.status.clone();
+        let mut work = Box::pin(async {
+            let failed = std::cell::Cell::new(false);
+            let mut running = futures::stream::iter(todo.into_iter().map(|(f, at)| {
+                let (bucket, taken, failed) = (&bucket, &taken, &failed);
                 wire::sized(at.size, async move {
+                    if failed.get() {
+                        return Ok(());
+                    }
+                    let (same, began) = (Same::of(&f)?, now_ms());
                     let mut f = tokio::fs::File::from_std(f);
                     f.seek(std::io::SeekFrom::Start(0)).await?; // a second try of the same point
                     let mut w = BufWriter::new(bucket.s3().clone(), bucket.key(&at.key)); // one PUT, or multipart for a big file
@@ -1073,16 +1152,26 @@ impl Up {
                     if n != at.size {
                         return Err(format!("{}: {n} bytes uploaded, the file has {}", at.key, at.size).into());
                     }
+                    // Only here, after the clear answer of the service (F88).
+                    taken.lock().unwrap().insert(at.key, (same, began));
                     Res::Ok(())
                 })
             }))
-            .buffer_unordered(PARALLEL)
-            .try_collect::<Vec<()>>(),
-        );
+            .buffer_unordered(PARALLEL);
+            let mut first = Ok(());
+            while let Some(res) = running.next().await {
+                if let (Err(e), false) = (res, failed.get()) {
+                    failed.set(true);
+                    *status.last_error.lock().unwrap() = Some(e.to_string());
+                    first = Err(e);
+                }
+            }
+            first
+        });
         loop {
             // The files go on where they were: the work only waits while the manifest of the renewal is made.
             match bucket.block(async { tokio::time::timeout(self.opts.lease / 2, &mut work).await }) {
-                Ok(done) => return Ok(done.map(drop)?),
+                Ok(done) => return Ok(done?),
                 Err(_) => self.renew()?,
             }
         }
@@ -1098,7 +1187,8 @@ impl Up {
     /// - It is `m` itself, sent before: `m` is published. (The same manifest tried a second time.)
     /// - It is another publication of this writer: an OLDER commit, or a renewal of the lease, whose answer was
     ///   lost. Then `m` is NOT in the bucket. The stored manifest becomes this writer's newest (`done`: the
-    ///   status and the note say what the bucket holds), and `m` goes out under the next number.
+    ///   status and the note say what the bucket holds), and `m` goes out under the next number. But when `m` is
+    ///   itself a renewal, of the commit before the stored one, a renewal of the stored one goes out in its place.
     ///
     /// Taking the writer's own id as "this upload is done" told the status, and a stop, that a commit was in the
     /// bucket when an older one was: after the loss of the disk, a write that was reported as uploaded was gone.
@@ -1110,7 +1200,7 @@ impl Up {
     /// `point`: the commit point `m` is made from. A stored manifest counts for the point of the manifest it is
     /// the same publication as: `m`, the last one sent with no answer (`unsure`), or `last` (a renewal). One that is
     /// none of them counts for no new point (`last_point`): a waiter then waits for the next manifest, never less.
-    fn put(&mut self, mut m: Manifest, point: u64) -> Result<(Manifest, u64), Stop> {
+    fn put(&mut self, mut m: Manifest, mut point: u64) -> Result<(Manifest, u64), Stop> {
         for _ in 0..3 {
             match self.bucket.put_manifest(&m) {
                 Ok(true) => {
@@ -1144,6 +1234,11 @@ impl Up {
                 Some((sent, p)) if !renewal && sent.same_publication(&stored) => *p,
                 _ => self.last_point,
             };
+            // `m` renews the lease of the commit before that one: the bucket is ahead of it. Sent under the next number, it
+            // would put the older commit on top of the newer one. So the newer one is renewed.
+            if self.last.as_ref().is_some_and(|last| last.same_publication(&m)) {
+                (m, point) = (Manifest { made_at_ms: now_ms(), ..stored.clone() }, its_point);
+            }
             m.n = stored.n + 1;
             self.done(stored, its_point);
         }
@@ -1209,6 +1304,7 @@ impl Up {
     // ponytail: one thread for uploads and cleanup. A cleanup of very many objects delays the next upload, and the
     // lease if it takes longer than half of it; a thread of its own if that shows.
     fn gc(&mut self) -> Res<()> {
+        self.taken.lock().unwrap().clear(); // no try counts on an object that this may delete
         let grace = if plant("gc-no-grace") { 0 } else { self.opts.gc_grace.as_millis() as i64 };
         let cutoff = now_ms() - grace;
         let manifests = self.bucket.manifests()?;
@@ -1243,6 +1339,316 @@ impl Up {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::Faulty;
+
+    /// A writer whose uploader is run by hand, on a bucket in memory.
+    struct Rig {
+        s3: Arc<Faulty>,
+        dir: PathBuf,
+        store: Option<Store>,
+        up: Up,
+        newest: Arc<Mutex<Option<(CommitPoint, Vec<(String, File)>)>>>,
+        writes: u64,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            self.store = None;
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl Rig {
+        fn new(tag: &str, gc_grace: Duration) -> Rig {
+            let dir = std::env::temp_dir().join(format!("magpie-taken-{tag}-{}", new_id()));
+            let (s3, bucket) = Faulty::bucket();
+            let opts = WriterOptions { gc_grace, lease: Duration::from_secs(600), take_over: true, ..Default::default() };
+            let p = prepare(&bucket, &dir, opts).unwrap();
+            let store = Store::open(&dir, magpiedb::Options { durability: magpiedb::Durability::None, ..Default::default() }).unwrap();
+            let (newest, uploaded) = (Arc::new(Mutex::new(None)), Uploaded::default());
+            // As the hook of `attach`: the files are opened here, before a merge can delete them.
+            let (hook, known, at) = (newest.clone(), uploaded.clone(), dir.clone());
+            store
+                .on_commit(move |cp| {
+                    let known = known.lock().unwrap();
+                    let files = names(cp).unwrap().into_iter().filter(|n| !known.contains_key(n)).map(|n| (n.clone(), File::open(at.join(n)).unwrap())).collect();
+                    *hook.lock().unwrap() = Some((cp.clone(), files));
+                })
+                .unwrap();
+            let up = Up { bucket: p.bucket, dir: p.dir, opts: p.opts, id: p.id, epoch: p.epoch, last: p.last, last_point: 0, unsure: None, note: p.note, store_id: p.store_id, uploaded, taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
+            let mut rig = Rig { s3, dir, store: Some(store), up, newest, writes: 0 };
+            let first = rig.commit();
+            rig.up.upload(&first).map_err(why).unwrap();
+            rig.s3.take_puts();
+            rig
+        }
+
+        /// One more commit: what the hook hands to the uploader.
+        fn commit(&mut self) -> Opened {
+            self.writes += 1;
+            let mut span = magpiedb::Span::new(format!("t{}", self.writes), "r", "agent_run", self.writes as i64);
+            span.input = format!("word{} of a text", self.writes);
+            self.store.as_ref().unwrap().write(vec![span]).unwrap();
+            self.store.as_ref().unwrap().commit().unwrap();
+            let (cp, files) = self.newest.lock().unwrap().take().unwrap();
+            (cp, files, self.writes)
+        }
+
+        /// Every object that the newest manifest names is in the bucket, with the bytes of the file on the disk.
+        fn bucket_is_whole(&self, p: &Opened) {
+            let (m, _) = self.up.bucket.newest().unwrap().unwrap();
+            assert_eq!((m.wal_seq, m.files.keys().cloned().collect::<Vec<_>>()), (p.0.wal_seq, { let mut n = names(&p.0).unwrap(); n.sort(); n }));
+            for (name, at) in &m.files {
+                let there = self.s3.bytes(&at.key).unwrap_or_else(|| panic!("the manifest names {name}, and the bucket does not have it"));
+                // A file of an old commit can be gone from the disk after a merge: its open copy is compared then.
+                if let Ok(here) = std::fs::read(self.dir.join(name)) {
+                    assert!(there == here, "{name}: other bytes in the bucket");
+                }
+            }
+        }
+    }
+
+    fn why(e: Stop) -> String {
+        match e {
+            Stop::Fenced(m) => format!("fenced: {m}"),
+            Stop::Failed(e) => e.to_string(),
+        }
+    }
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// One file is refused again and again: every other file goes up once. Before F192 each try sent all of them.
+    #[test]
+    fn a_file_that_fails_does_not_send_the_others_again() {
+        let mut rig = Rig::new("refused", HOUR);
+        let p = rig.commit();
+        assert!(p.1.len() > 8, "{} files", p.1.len());
+        rig.s3.refuse(|key| key.ends_with(".pos"));
+        for _ in 0..12 {
+            assert!(rig.up.upload(&p).is_err());
+        }
+        rig.s3.refuse(|_| false);
+        rig.up.upload(&p).map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+        let puts = rig.s3.take_puts();
+        let files: HashSet<&String> = puts.iter().filter(|(k, _)| k.starts_with("seg/")).map(|(k, _)| k).collect();
+        assert_eq!(files.len(), p.1.len());
+        for f in files {
+            let took = puts.iter().filter(|(k, took)| k == f && *took).count();
+            assert!(took == 1 || f.ends_with(".del"), "{f} was taken by the service {took} times");
+        }
+        assert!(rig.up.taken.lock().unwrap().is_empty());
+        // The status counts the files of the point, however many tries they took.
+        assert_eq!(rig.up.status.bytes.load(Relaxed), rig.up.last.as_ref().unwrap().files.values().map(|at| at.size).sum::<u64>());
+    }
+
+    /// A file fails at once while a large one is on its way: the large one goes to its end, and up once.
+    #[test]
+    fn a_file_on_its_way_is_not_given_up_when_another_one_fails() {
+        let mut rig = Rig::new("on-its-way", HOUR);
+        let p = rig.commit();
+        rig.s3.refuse(|key| key.ends_with(".pos"));
+        *rig.s3.slow.lock().unwrap() = Some(".store");
+        assert!(rig.up.upload(&p).is_err());
+        assert!(rig.up.taken.lock().unwrap().keys().any(|k| k.ends_with(".store")), "the slow file was given up");
+        // The error is in the status, and no manifest was made.
+        assert!(rig.up.status.last_error.lock().unwrap().as_ref().is_some_and(|e| e.contains("PUT seg")));
+        rig.s3.refuse(|_| false);
+        rig.up.upload(&p).map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+        assert!(rig.s3.take_puts().iter().filter(|(k, _)| k.ends_with(".store")).count() == p.1.iter().filter(|(n, _)| n.ends_with(".store")).count());
+    }
+
+    /// Only the manifest fails, for a while: no file goes up again.
+    #[test]
+    fn a_manifest_that_fails_sends_no_file_again() {
+        let mut rig = Rig::new("manifest", HOUR);
+        let p = rig.commit();
+        rig.s3.refuse(|key| key.starts_with("manifest/"));
+        for _ in 0..3 {
+            assert!(rig.up.upload(&p).is_err());
+        }
+        rig.s3.refuse(|_| false);
+        rig.up.upload(&p).map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+        let again = |n: &str| n.ends_with(".del");
+        assert_eq!(rig.s3.take_puts().iter().filter(|(k, _)| k.starts_with("seg/") && !again(k)).count(), p.1.iter().filter(|(n, _)| !again(n)).count());
+    }
+
+    /// The answer to the manifest of a commit is lost, and then the lease is renewed (in the long upload of the next
+    /// commit): the renewal keeps the commit that the bucket has, and never puts the one before it on top.
+    #[test]
+    fn a_renewal_after_a_lost_answer_keeps_the_newer_commit() {
+        let mut rig = Rig::new("lost-answer", HOUR);
+        let p = rig.commit();
+        rig.s3.refuse(|key| key.starts_with("manifest/"));
+        assert!(rig.up.upload(&p).is_err());
+        rig.s3.refuse(|_| false);
+        // The service made it all the same.
+        let sent = rig.up.unsure.clone().unwrap().0;
+        assert!(rig.up.bucket.put_manifest(&sent).unwrap());
+        std::thread::sleep(Duration::from_millis(5));
+        rig.up.renew().map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+        // And the lease is fresh: a manifest of now, not the stored one of before, or another writer could take the store.
+        let last = rig.up.last.as_ref().unwrap();
+        assert!(last.n == sent.n + 1 && last.made_at_ms > sent.made_at_ms, "manifest {} made at {}", last.n, last.made_at_ms);
+        assert_eq!(rig.up.bucket.newest().unwrap().unwrap().0.n, last.n);
+        assert_eq!((rig.up.status.uploads.load(Relaxed), rig.up.status.renewals.load(Relaxed)), (2, 1));
+        // It counts for its commit point: a waiter for it is told.
+        assert_eq!((rig.up.last.as_ref().unwrap().wal_seq, rig.up.last_point, rig.up.unsure.is_none()), (p.0.wal_seq, p.2, true));
+        // The next renewal is one of this commit, and the next commit goes on after it.
+        rig.up.renew().map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+        let next = rig.commit();
+        rig.up.upload(&next).map_err(why).unwrap();
+        rig.bucket_is_whole(&next);
+    }
+
+    /// With no failure: each new file once, one manifest, and no list.
+    #[test]
+    fn an_upload_that_works_sends_what_it_always_sent() {
+        let mut rig = Rig::new("works", HOUR);
+        for _ in 0..3 {
+            let lists = rig.s3.lists();
+            let p = rig.commit();
+            rig.up.upload(&p).map_err(why).unwrap();
+            assert_eq!((rig.s3.take_puts().len(), rig.s3.lists()), (p.1.len() + 1, lists));
+            rig.bucket_is_whole(&p);
+        }
+    }
+
+    /// The cleanup of somebody else deletes everything that no manifest names, in the middle of a long failure (the
+    /// harshest cleanup there is: no grace time). What it deleted goes up again before a manifest names it.
+    #[test]
+    fn a_cleanup_during_a_failure_leaves_no_manifest_with_a_missing_file() {
+        let mut rig = Rig::new("cleanup", HOUR);
+        let p = rig.commit();
+        rig.s3.refuse(|key| key.ends_with(".pos"));
+        assert!(rig.up.upload(&p).is_err());
+        let sent = rig.up.taken.lock().unwrap().len();
+        assert!(sent > 0);
+        let up = &rig.up;
+        let mut other = Up { bucket: up.bucket.clone(), dir: up.dir.clone(), opts: WriterOptions { gc_grace: Duration::ZERO, ..up.opts.clone() }, id: up.id.clone(), epoch: up.epoch, last: up.last.clone(), last_point: 0, unsure: None, note: up.note.clone(), store_id: up.store_id.clone(), uploaded: Uploaded::default(), taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
+        std::thread::sleep(Duration::from_millis(5));
+        other.gc().unwrap();
+        assert!(other.status.gc_deleted_files.load(Relaxed) >= sent as u64, "the cleanup deleted too little: the test tests nothing");
+        rig.s3.refuse(|_| false);
+        rig.up.upload(&p).map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+    }
+
+    /// The writer's own cleanup, and the age: after half of the grace time nothing counts as sent.
+    #[test]
+    fn a_file_that_the_cleanup_may_delete_soon_is_sent_again() {
+        for age in [false, true] {
+            let mut rig = Rig::new("age", if age { Duration::from_millis(400) } else { HOUR });
+            let p = rig.commit();
+            rig.s3.refuse(|key| key.starts_with("manifest/"));
+            assert!(rig.up.upload(&p).is_err());
+            if age {
+                std::thread::sleep(Duration::from_millis(250));
+            } else {
+                rig.up.gc().unwrap();
+            }
+            rig.s3.refuse(|_| false);
+            rig.s3.take_puts();
+            rig.up.upload(&p).map_err(why).unwrap();
+            rig.bucket_is_whole(&p);
+            assert_eq!(rig.s3.take_puts().len(), p.1.len() + 1, "age: {age}");
+        }
+    }
+
+    /// A name that comes again with other bytes is another file, also with the same size.
+    #[test]
+    fn a_name_with_other_bytes_is_sent_again() {
+        let mut rig = Rig::new("reused", HOUR);
+        let mut p = rig.commit();
+        rig.s3.refuse(|key| key.starts_with("manifest/"));
+        assert!(rig.up.upload(&p).is_err());
+        let i = p.1.iter().position(|(n, _)| n.ends_with(".store")).unwrap();
+        let path = rig.dir.join(&p.1[i].0);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[0] ^= 0xff;
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        p.1[i].1 = File::open(&path).unwrap();
+        rig.s3.refuse(|_| false);
+        rig.up.upload(&p).map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+    }
+
+    /// A delete file is never taken as sent, and what no commit needs any more is forgotten.
+    #[test]
+    fn delete_files_and_old_files_are_not_kept_in_mind() {
+        let mut rig = Rig::new("bounded", HOUR);
+        rig.s3.refuse(|key| key.starts_with("manifest/"));
+        for _ in 0..30 {
+            let p = rig.commit(); // merges too, and each point takes the place of the one before
+            assert!(rig.up.upload(&p).is_err());
+            let keys: HashSet<String> = names(&p.0).unwrap().iter().map(|n| format!("seg/{}/{n}", rig.up.id)).collect();
+            assert!(rig.up.taken.lock().unwrap().keys().all(|k| keys.contains(k)));
+        }
+        let f = File::open(rig.dir.join("store.json")).unwrap();
+        for (key, taken) in [("seg/w/a.41.del", false), ("seg/w/a.store", true)] {
+            rig.up.taken.lock().unwrap().insert(key.into(), (Same::of(&f).unwrap(), now_ms()));
+            assert_eq!(rig.up.is_taken(key, &f).unwrap(), taken, "{key}");
+        }
+    }
+
+    /// A service that lets nobody list `seg/`: the upload still ends, as before, with every file sent again.
+    #[test]
+    fn a_service_with_no_list_still_gets_the_upload() {
+        let mut rig = Rig::new("no-list", HOUR);
+        let p = rig.commit();
+        rig.s3.refuse(|key| key.ends_with(".pos"));
+        assert!(rig.up.upload(&p).is_err());
+        rig.s3.refuse(|key| key == "list seg");
+        assert!(why(rig.up.upload(&p).unwrap_err()).contains("LIST seg"));
+        rig.up.upload(&p).map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
+    }
+
+    /// Any file, manifest or list fails at random, points take the place of points, and cleanups run in between: each
+    /// manifest that is made is whole, and says what the commit point says.
+    #[test]
+    fn random_failures_never_make_a_manifest_that_is_not_whole() {
+        let (mut made, mut failed) = (0, 0);
+        for seed in 0..6u64 {
+            let rng = Arc::new(Mutex::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1));
+            let next = move |n: u64| {
+                let mut x = rng.lock().unwrap();
+                *x ^= *x << 13;
+                *x ^= *x >> 7;
+                *x ^= *x << 17;
+                *x % n
+            };
+            let mut rig = Rig::new("random", if seed % 2 == 0 { HOUR } else { Duration::from_millis(60) });
+            for _ in 0..25 {
+                let p = rig.commit();
+                for _ in 0..next(6) + 1 {
+                    let draw = next.clone();
+                    let odds = [8, 30, 1000][next(3) as usize];
+                    rig.s3.refuse(move |_| draw(odds) == 0);
+                    let res = rig.up.upload(&p);
+                    rig.s3.refuse(|_| false);
+                    if next(3) == 0 {
+                        let l = rig.up.bucket.list("seg").unwrap();
+                        let named: HashSet<String> = rig.up.last.as_ref().unwrap().files.values().map(|at| at.key.clone()).collect();
+                        // Any object that no manifest names can go at any time.
+                        rig.up.bucket.delete(&l.into_iter().map(|o| o.key).filter(|k| !named.contains(k) && next(2) == 0).collect::<Vec<_>>()).unwrap();
+                    }
+                    if res.is_ok() {
+                        made += 1;
+                        rig.bucket_is_whole(&p);
+                        break;
+                    }
+                    failed += 1;
+                }
+            }
+        }
+        assert!(made > 50 && failed > 20, "{made} uploads, {failed} failures");
+    }
 
     fn handed(st: &Status) -> u64 {
         st.handed_over(st.local_wal_seq.load(Relaxed))

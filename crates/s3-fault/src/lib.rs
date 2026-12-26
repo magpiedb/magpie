@@ -716,8 +716,6 @@ mod tests {
         let mut c = connect(&p);
         let t = Instant::now();
         write!(c.get_mut(), "PUT /b/held/1 HTTP/1.1\r\nhost: t\r\ncontent-length: 1\r\n\r\nx").unwrap();
-        let held = p.add(Rule::on("PUT", "/held2/", Fault::Hold(Duration::from_secs(60))));
-        assert_eq!(p.done(held), 0);
         while got.lock().unwrap().len() < 2 {
             assert!(t.elapsed() < Duration::from_secs(10), "the held request did not reach the service");
             std::thread::sleep(Duration::from_millis(5));

@@ -19,7 +19,9 @@ use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, Segme
 
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
-use crate::store::{column_text, testing};
+use crate::idset::IdSet;
+use crate::store::testing::{self, ScoreJoin, HELD};
+use crate::store::column_text;
 use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies, stored_fact};
 use crate::owners::{with_texts, Counts, Texts, CALL_CACHE};
@@ -459,6 +461,12 @@ pub struct TraceQuery {
     /// Up to 200 characters (`KEPT_PREVIEW_CHARS`) come from the trace's summary, and no stored span is read. With
     /// more, the stored span of each longer text is read.
     pub preview_chars: Option<usize>,
+    /// Branches of steps: the trace matches the steps of one branch at least (each as `steps`). The answer is the
+    /// first branch, in list order, that holds (`TraceRef::step_branch`), with the spans of its steps.
+    ///
+    /// 1 to 8 branches, each of 1 to 16 steps, at most 64 steps in all. Not with `steps`. A relation names a step of
+    /// its own branch. The bounds of `steps` are for all branches together.
+    pub any_of: Option<Vec<Vec<crate::steps::Step>>>,
 }
 
 /// Every field empty, and `limit` `DEFAULT_LIMIT`, as the JSON `{}`.
@@ -474,6 +482,7 @@ impl Default for TraceQuery {
             limit: DEFAULT_LIMIT,
             cursor: None,
             preview_chars: None,
+            any_of: None,
         }
     }
 }
@@ -523,6 +532,10 @@ pub struct TraceRef {
     /// JSON otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step_spans: Option<Vec<Vec<String>>>,
+    /// Only when the query has `any_of`: the branch that matched (from 0), whose steps `step_spans` follows. Left out
+    /// of the JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_branch: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1045,6 +1058,7 @@ impl Store {
     ///
     /// **A join:** any other span condition (text, time, attributes, `and`, `not`, ...), every score condition, and
     /// every other `root`. The matching spans or scores are found first, then their traces.
+    /// With a term next to it that few traces meet (one trace, one user), a score condition reads only their scores.
     ///
     /// With every condition, the list reads only the segments that can hold its rows: for the newest traces, the newest
     /// segments. The count of a query that is not one term visits every match.
@@ -1121,13 +1135,28 @@ impl Store {
     /// budget, direct budget and fuel (gate 4b, D191).
     fn trace_page(&self, tq: &TraceQuery) -> Result<Option<TracePage>> {
         self.still_live()?;
-        // The depth rule: the filter, and the span conditions of the query itself (each is one level).
-        let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps));
-        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
-        let steps = (!tq.steps.is_empty()).then(|| crate::steps::Pattern::new(&tq.steps)).transpose()?;
-        let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
         let (spans, s) = self.both();
+        let Some((q, found, after)) = self.trace_match(tq, &spans, &s)? else { return Ok(None) };
+        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
+        Ok(Some(TracePage { spans, s, count, hits, next_cursor, found }))
+    }
+
+    /// The checks of a trace query, and the one query on the summaries that its conditions and joins come to, with the
+    /// spans of its steps and its cursor. None: no trace matches. For `trace_page` and `TraceReader` (trace_numbers.rs),
+    /// which hold the `ask_scope`.
+    #[allow(clippy::type_complexity)]
+    fn trace_match(&self, tq: &TraceQuery, spans: &Searcher, s: &Searcher) -> Result<Option<(Box<dyn Query>, Option<crate::steps::Found>, Option<Pos>)>> {
+        // The depth rule: the filter, and the span conditions of the query itself (each is one level).
+        let branch_steps = tq.any_of.iter().flatten().flatten();
+        let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps)).chain(branch_steps.map(|s| &s.span));
+        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
+        if tq.any_of.is_some() && !tq.steps.is_empty() {
+            return Err(Error::InvalidQuery("steps: give `steps` or `anyOf`, not both".into()));
+        }
+        let steps = (!tq.steps.is_empty()).then(|| crate::steps::Pattern::new(&tq.steps)).transpose()?;
+        let branches = tq.any_of.as_deref().map(crate::steps::branches).transpose()?;
+        let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         // Build every query before running any: an invalid filter is an error even when another matches nothing.
         let mut all = Vec::new();
         self.plan_filter(&tq.filter, &mut all)?;
@@ -1139,21 +1168,23 @@ impl Store {
         if let Some(p) = &steps {
             self.plan_steps(p, &mut all)?;
         }
-        let Some(mut q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(None) };
+        if let Some(ps) = &branches {
+            self.plan_branches(ps, &mut all)?;
+        }
+        let Some(mut q) = self.resolve(spans, s, Plan::All(all))? else { return Ok(None) };
         // Steps: the traces that are left are checked one by one (steps.rs).
-        let found = match &steps {
-            Some(p) => {
-                let found = self.check_steps(&spans, &s, &*q, p)?;
-                if found.is_empty() {
-                    return Ok(None);
-                }
-                q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
-                Some(found)
-            }
-            None => None,
+        let found = match (&steps, &branches) {
+            (Some(p), _) => Some(self.check_steps(spans, s, &*q, p)?),
+            (None, Some(ps)) => Some(self.check_branches(spans, s, &*q, ps)?),
+            (None, None) => None,
         };
-        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
-        Ok(Some(TracePage { spans, s, count, hits, next_cursor, found }))
+        if let Some(found) = &found {
+            if found.is_empty() {
+                return Ok(None);
+            }
+            q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
+        }
+        Ok(Some((q, found, after)))
     }
 
     /// The conditions of one trace filter and of its `and` filters: all of them must hold. Builds every query and
@@ -1246,19 +1277,16 @@ impl Store {
         Ok(())
     }
 
-    /// "The trace has a score that meets `cond`", for each condition: always a join (scores are few). A score on a
-    /// session has no trace: it meets no condition of a trace.
+    /// "The trace has a score that meets `cond`", for each condition: always a join. A score on a session has
+    /// no trace: it meets no condition of a trace.
     pub(crate) fn plan_scores(&self, conds: &[ScoreFilter], out: &mut Vec<Plan>) {
-        out.extend(conds.iter().map(|sc| Plan::Scores(self.score_query(sc))));
+        out.extend(conds.iter().cloned().map(Plan::Scores));
     }
 
     /// The scores that meet `sc`: a query on the traces index (only scores have a score name).
     pub(crate) fn score_query(&self, sc: &ScoreFilter) -> Box<dyn Query> {
         let fs = &self.fields;
-        let mut c = vec![term(fs.sc_name, &sc.name)];
-        for (field, v) in [(fs.sc_label, &sc.label), (fs.sc_source, &sc.source), (fs.sc_author, &sc.author_id), (fs.sc_eval, &sc.eval_id)] {
-            c.extend(v.as_deref().map(|v| term(field, v)));
-        }
+        let mut c: Vec<Box<dyn Query>> = self.score_terms(sc).into_iter().map(|t| Box::new(TermQuery::new(t, IndexRecordOption::Basic)) as _).collect();
         if sc.min.is_some() || sc.max.is_some() {
             // + 0.0 turns -0.0 into 0.0, as the writer does
             let b = |v: Option<f64>| v.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_f64(fs.sc_value, v + 0.0)));
@@ -1266,6 +1294,106 @@ impl Store {
         }
         c.extend(time_range(fs.sc_at, sc.from, sc.to));
         Box::new(BooleanQuery::intersection(c))
+    }
+
+    /// The conditions of `sc` that are terms.
+    fn score_terms(&self, sc: &ScoreFilter) -> Vec<Term> {
+        let fs = &self.fields;
+        let more = [(fs.sc_label, &sc.label), (fs.sc_source, &sc.source), (fs.sc_author, &sc.author_id), (fs.sc_eval, &sc.eval_id)];
+        let more = more.into_iter().filter_map(|(field, v)| Some(Term::from_field_text(field, v.as_deref()?)));
+        [Term::from_field_text(fs.sc_name, &sc.name)].into_iter().chain(more).collect()
+    }
+
+    /// The traces of the narrowest term of `must` (conditions on the summaries that all hold), when they are few next to
+    /// the scores that meet `scores`: then the scores of those traces are looked up by trace id (`few_scores`), and the
+    /// other scores of the store are not read. They can be more than the traces that meet `must`, never fewer.
+    ///
+    /// None: look at every matching score. So it is with no such term, with too many traces, and in a store on folders of
+    /// the caller (a bucket): the trace ids of the scores are terms that no join read before, and there the open of a term
+    /// dictionary fetches all of it.
+    pub(crate) fn few_traces<'a>(&self, s: &Searcher, must: impl Iterator<Item = &'a dyn Query>, scores: &[ScoreFilter]) -> Result<Option<HashSet<String>>> {
+        let way = testing::SCORE_JOIN.get();
+        if scores.is_empty() || matches!(way, ScoreJoin::All | ScoreJoin::Before) {
+            return Ok(None);
+        }
+        // `is_indexed`: see `short`.
+        let terms: Vec<&Term> =
+            must.filter_map(|q| q.downcast_ref::<TermQuery>()).map(TermQuery::term).filter(|t| s.schema().get_field_entry(t.field()).is_indexed()).collect();
+        if terms.is_empty() || self.term_files.is_none() {
+            return Ok(None);
+        }
+        let mut few: Option<(u64, &Term)> = None;
+        for t in terms {
+            let n = s.doc_freq(t)?;
+            if few.is_none_or(|(least, _)| n < least) {
+                few = Some((n, t));
+            }
+        }
+        let Some((traces, narrow)) = few else { return Ok(None) };
+        let mut most = 0;
+        for sc in scores {
+            let mut n = u64::MAX;
+            for t in self.score_terms(sc) {
+                n = n.min(s.doc_freq(&t)?);
+            }
+            most = most.max(n);
+        }
+        let segs = s.segment_readers();
+        // Every segment is asked, also after a no: see `short`.
+        let cold = self.terms().is_none_or(|files| segs.iter().filter(|seg| !files.there(seg)).count() > 0);
+        if way != ScoreJoin::Few && traces.saturating_mul((segs.len() as u64 + 4) * if cold { FEW_COLD } else { FEW }) > most {
+            return Ok(None);
+        }
+        let mut ids = HashSet::new();
+        for seg in segs {
+            let inv = seg.inverted_index(narrow.field())?;
+            let (Some(mut docs), Some(col)) = (inv.read_postings(narrow, IndexRecordOption::Basic)?, seg.fast_fields().str(f::TRACE_ID)?) else { continue };
+            // From the terms, also when their file is not in memory: each id is looked up there next.
+            let (strings, work) = (Strings::new(seg, f::TRACE_ID, col, true)?, ListWork::default());
+            while docs.doc() != TERMINATED {
+                if let Some(ord) = strings.col.term_ords(docs.doc()).next().filter(|_| !seg.is_deleted(docs.doc())) {
+                    ids.insert(strings.get(ord, &work)?);
+                }
+                docs.advance();
+            }
+        }
+        testing::id_work(HELD, ids.len());
+        Ok(Some(ids))
+    }
+
+    /// The scores of these traces that meet `sc` (`few_traces`).
+    pub(crate) fn few_scores(&self, ids: HashSet<String>, sc: &ScoreFilter) -> IdSet {
+        IdSet::new(self.fields.trace_id, ids).scores(sc)
+    }
+
+    /// Of the traces of `few`, those that have a score for each of `scores`.
+    fn scored_few(&self, s: &Searcher, scores: &[ScoreFilter], mut few: HashSet<String>) -> Result<HashSet<String>> {
+        for sc in scores {
+            few = self.few_scores(few, sc).found(s)?;
+            testing::id_work(HELD, few.len());
+        }
+        Ok(few)
+    }
+
+    /// The traces that have a score for each of `scores`: from all scores. Intersect, smallest first.
+    fn scored(&self, s: &Searcher, scores: &[ScoreFilter]) -> Result<HashSet<String>> {
+        let mut ids: Option<HashSet<String>> = None;
+        for sc in scores {
+            let set = self.run(s, &*self.score_query(sc), &DistinctStr(f::TRACE_ID), true)?;
+            testing::id_work(HELD, set.len());
+            let set: HashSet<String> = match ids {
+                None => set,
+                Some(prev) => {
+                    let (small, big) = if prev.len() <= set.len() { (prev, set) } else { (set, prev) };
+                    small.into_iter().filter(|t| big.contains(t)).collect()
+                }
+            };
+            if set.is_empty() {
+                return Ok(set);
+            }
+            ids = Some(set);
+        }
+        Ok(ids.unwrap_or_default())
     }
 
     /// Runs the joins of a plan and gives the query on the traces index; it matches summaries only. None: no trace
@@ -1278,8 +1406,8 @@ impl Store {
                 (set.len > 0).then(|| Box::new(InNumSet(Arc::new(set))) as Box<dyn Query>)
             }
             Plan::Root(q) => self.root_join(spans, &*q)?,
-            Plan::Scores(q) => {
-                let ids = self.run(s, &*q, &DistinctStr(f::TRACE_ID), true)?;
+            Plan::Scores(sc) => {
+                let ids = self.scored(s, &[sc])?;
                 (!ids.is_empty()).then(|| self.in_ids(ids))
             }
             Plan::Any(parts) => {
@@ -1291,7 +1419,7 @@ impl Store {
             }
             Plan::Not(_) => self.resolve(spans, s, Plan::All(vec![plan]))?,
             Plan::All(parts) => {
-                let (mut must, mut not, mut score_joins, mut rest) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                let (mut must, mut not, mut scores, mut rest) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                 // Span joins: the numbers of the traces that have a matching span. One bit set per condition, intersected.
                 let mut nums: Option<NumSet> = None;
                 for p in parts {
@@ -1308,30 +1436,30 @@ impl Store {
                             }
                             nums = Some(set);
                         }
-                        Plan::Scores(q) => score_joins.push(q),
+                        Plan::Scores(sc) => scores.push(sc),
                         other => rest.push(other),
                     }
                 }
                 if let Some(nums) = nums {
                     must.push(Box::new(InNumSet(Arc::new(nums))));
                 }
-                // Score joins: the ids of the traces that have a matching score (scores are few). Intersect, smallest first.
-                let mut ids: Option<HashSet<String>> = None;
-                for q in score_joins {
-                    let set = self.run(s, &*q, &DistinctStr(f::TRACE_ID), true)?;
-                    let set: HashSet<String> = match ids {
-                        None => set,
-                        Some(prev) => {
-                            let (small, big) = if prev.len() <= set.len() { (prev, set) } else { (set, prev) };
-                            small.into_iter().filter(|t| big.contains(t)).collect()
-                        }
+                // Score joins: the ids of the traces that have a matching score, of a few traces or of all.
+                if !scores.is_empty() {
+                    let few = self.few_traces(s, must.iter().map(|q| &**q), &scores)?;
+                    // No score in the few traces: no trace. But with none in the whole store the joins that are left
+                    // do not run, and else they do, and can be refused: then all scores say which it is.
+                    let ids = match few {
+                        Some(few) => match self.scored_few(s, &scores, few)? {
+                            ids if ids.is_empty() && rest.iter().any(Plan::can_refuse) => self.scored(s, &scores)?,
+                            ids => ids,
+                        },
+                        None => self.scored(s, &scores)?,
                     };
-                    if set.is_empty() {
+                    if ids.is_empty() {
                         return Ok(None);
                     }
-                    ids = Some(set);
+                    must.push(self.in_ids(ids));
                 }
-                must.extend(ids.map(|ids| self.in_ids(ids)));
                 for p in rest {
                     match p {
                         // "not (no trace)" leaves every trace
@@ -1350,7 +1478,15 @@ impl Store {
 
     /// The summaries of these traces.
     pub(crate) fn in_ids(&self, ids: HashSet<String>) -> Box<dyn Query> {
-        Box::new(TermSetQuery::new(ids.into_iter().map(|t| Term::from_field_text(self.fields.tr_id, &t))))
+        self.of_ids(self.fields.tr_id, ids)
+    }
+
+    /// The documents that have one of these ids in `field`, one untokenized term.
+    pub(crate) fn of_ids(&self, field: Field, ids: impl IntoIterator<Item = String>) -> Box<dyn Query> {
+        match testing::SCORE_JOIN.get() {
+            ScoreJoin::Before => Box::new(TermSetQuery::new(ids.into_iter().map(|t| Term::from_field_text(field, &t)))),
+            _ => Box::new(IdSet::new(field, ids)),
+        }
     }
 
     /// The summaries of the traces whose root span matches `q` (a query on the span index). None: no trace.
@@ -1880,12 +2016,33 @@ pub(crate) enum Plan {
     Spans(Box<dyn Query>),
     /// The traces whose root span matches this query on the span index.
     Root(Box<dyn Query>),
-    /// The traces with a score that matches this query on the traces index.
-    Scores(Box<dyn Query>),
+    /// The traces with a score that meets this.
+    Scores(ScoreFilter),
     All(Vec<Plan>),
     Any(Vec<Plan>),
     Not(Box<Plan>),
 }
+
+impl Plan {
+    /// Its joins can be refused while they run (a join of spans: the word limit, the budgets of a search).
+    pub(crate) fn can_refuse(&self) -> bool {
+        match self {
+            Plan::Q(_) | Plan::Scores(_) => false,
+            Plan::Spans(_) | Plan::Root(_) => true,
+            Plan::All(ps) | Plan::Any(ps) => ps.iter().any(Plan::can_refuse),
+            Plan::Not(p) => p.can_refuse(),
+        }
+    }
+}
+
+/// Traces are few when the look-ups of their scores (one in each segment, and about 4 more of the same price for the id
+/// and the columns) are at most 1 of so many of the scores (`Store::few_traces`). A look-up is about 1,000 instructions,
+/// so this way costs at most about 100 for each score of the store. The other way cost 520 when 1 score of 100 matched,
+/// and 3,000 or more when all did (F195). It is cheaper only when Tantivy skips the segments: a value that none of them has.
+const FEW: u64 = 10;
+/// The same while a term file is not in memory: a look-up can then wait for the disk, and the pages that the other way
+/// reads lie next to each other. One user of 800 traces in a cold store waited 402 times, not 218 (F195).
+const FEW_COLD: u64 = 100;
 
 /// How the summary answers "the trace has a span that meets this condition".
 enum Planned {
@@ -1973,7 +2130,7 @@ pub(crate) struct Strings {
 
 impl Strings {
     /// `name`: a field with a column AND terms (`raw`). `there`: `Terms::there` of the segment.
-    fn new(seg: &SegmentReader, name: &str, col: StrColumn, there: bool) -> tantivy::Result<Strings> {
+    pub(crate) fn new(seg: &SegmentReader, name: &str, col: StrColumn, there: bool) -> tantivy::Result<Strings> {
         if !there {
             return Ok(Strings { col, terms: None });
         }
@@ -1994,19 +2151,55 @@ impl Strings {
             }
         }
         work.add(COLUMN_STRINGS, 1);
+        work.walk();
         let mut s = String::new();
         self.col.ord_to_str(ord, &mut s)?;
         Ok(s)
     }
 
+    /// The strings of the rows of a page: `rows` is (ordinal, row), and `put` gets each row once with its string.
+    ///
+    /// The column's dictionary is walked once, front to back: a block with the strings of many rows is unpacked once,
+    /// not once per row, and an ordinal of many rows (the trace id of a search in one trace) is read once. Nothing is
+    /// kept but the strings that `put` gets. From the terms each string is a look-up, as in `get`.
+    fn each(&self, mut rows: Vec<(u64, usize)>, work: &ListWork, mut put: impl FnMut(usize, String)) -> tantivy::Result<()> {
+        if self.terms.is_some() {
+            for (ord, row) in rows {
+                put(row, self.get(ord, work)?);
+            }
+            return Ok(());
+        }
+        work.add(COLUMN_STRINGS, rows.len() as u64);
+        work.walk();
+        rows.sort_unstable();
+        let ords: Vec<u64> = rows.iter().map(|r| r.0).collect();
+        // One call per ordinal, in order, also for an ordinal that comes again.
+        let (mut next, mut bad) = (rows.iter(), false);
+        let all = self.col.dictionary().sorted_ords_to_term_cb(&ords, |s| {
+            let row = next.next().expect("one call per ordinal").1;
+            match std::str::from_utf8(s) {
+                Ok(s) => put(row, s.to_owned()),
+                Err(_) => bad = true,
+            }
+        })?;
+        if bad {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Not valid utf-8").into()); // as `ord_to_str`
+        }
+        if !all {
+            next.for_each(|r| put(r.1, String::new())); // the dictionary ends before them: "", as `get` says
+        }
+        Ok(())
+    }
+
     /// Where `s` sorts among the strings: (the ordinal of the first string >= `s`, whether that string is `s`).
-    fn position(&self, s: &str, work: &ListWork) -> tantivy::Result<(u64, bool)> {
+    pub(crate) fn position(&self, s: &str, work: &ListWork) -> tantivy::Result<(u64, bool)> {
         if let Some(terms) = &self.terms {
             work.add(TERM_STRINGS, 1);
             let mut from = terms.terms().range().ge(s).into_stream()?;
             return Ok(if from.advance() { (from.term_ord(), from.key() == s.as_bytes()) } else { (terms.terms().num_terms() as u64, false) });
         }
         work.add(COLUMN_STRINGS, 1);
+        work.walk();
         Ok(match self.col.dictionary().term_ord_or_next(s)? {
             TermOrdHit::Exact(o) => (o, true),
             TermOrdHit::Next(o) => (o, false),
@@ -2067,6 +2260,7 @@ impl TraceColumns {
         let root_span_id = match &self.root_span_id {
             Some(col) => {
                 work.add(COLUMN_STRINGS, 1);
+                work.walk();
                 column_text(col, doc)?
             }
             None => None,
@@ -2095,6 +2289,7 @@ impl TraceColumns {
             input_preview: None,
             output_preview: None,
             step_spans: None,
+            step_branch: None,
         })
     }
 }
@@ -2377,15 +2572,21 @@ const TERM_STRINGS: usize = 2;
 const POOLED: usize = 3;
 const SIZED: usize = 4;
 
-/// What one list did so far, on every thread. `count_and_page` and `search_query` add it to `testing::LIST_WORK`.
+/// What one list did so far, on every thread. `count_and_page` and `search_query` add it to `testing::LIST_WORK`, and
+/// the second number to `testing::COLUMN_WALKS`.
 #[derive(Default)]
-struct ListWork([std::sync::atomic::AtomicU64; 5]);
+pub(crate) struct ListWork([std::sync::atomic::AtomicU64; 5], std::sync::atomic::AtomicU64);
 
 impl ListWork {
     fn add(&self, i: usize, n: u64) {
         self.0[i].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
     }
+    /// One walk of the dictionary of a column, for one string or for many.
+    fn walk(&self) {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     fn tell(&self) {
+        testing::column_walks(self.1.swap(0, std::sync::atomic::Ordering::Relaxed));
         for (i, n) in self.0.iter().enumerate() {
             testing::list_work(i, n.swap(0, std::sync::atomic::Ordering::Relaxed));
         }
@@ -2801,24 +3002,20 @@ impl TopByTime {
             let cut = cands[self.limit - 1].0;
             cands.retain(|c| c.0 >= cut);
         }
-        let mut cols: HashMap<SegmentOrdinal, (Strings, Option<Strings>)> = HashMap::new();
-        let mut hits = cands
-            .into_iter()
-            .map(|(k, inv1, inv2, addr)| {
-                let (c1, c2) = match cols.entry(addr.segment_ord) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        let seg = s.segment_reader(addr.segment_ord);
-                        let (c1, c2) = self.ids(addr.segment_ord, seg)?; // open since the collector
-                        let c2 = self.id2_field.zip(c2.as_ref()).map(|(name, c)| self.strings(addr.segment_ord, seg, name, c)).transpose()?;
-                        e.insert((self.strings(addr.segment_ord, seg, self.id_field, c1)?, c2))
-                    }
-                };
-                let id = c1.get(!inv1, &self.work)?;
-                let id2 = c2.as_ref().map_or(Ok(String::new()), |c| c.get(!inv2, &self.work))?;
-                Ok(Hit { time: if self.newest { k } else { !k }, id, id2, addr })
-            })
-            .collect::<Result<Vec<Hit>>>()?;
+        let time = |k: i64| if self.newest { k } else { !k };
+        let mut hits: Vec<Hit> = cands.iter().map(|c| Hit { time: time(c.0), id: String::new(), id2: String::new(), addr: c.3 }).collect();
+        // The rows of one segment together: its strings are read together (`Strings::each`).
+        let mut rows: Vec<usize> = (0..cands.len()).collect();
+        rows.sort_unstable_by_key(|&i| cands[i].3.segment_ord);
+        for rows in rows.chunk_by(|&a, &b| cands[a].3.segment_ord == cands[b].3.segment_ord) {
+            let ord = cands[rows[0]].3.segment_ord;
+            let seg = s.segment_reader(ord);
+            let (c1, c2) = self.ids(ord, seg)?; // open since the collector
+            self.strings(ord, seg, self.id_field, c1)?.each(rows.iter().map(|&i| (!cands[i].1, i)).collect(), &self.work, |i, id| hits[i].id = id)?;
+            if let Some((name, c2)) = self.id2_field.zip(c2.as_ref()) {
+                self.strings(ord, seg, name, c2)?.each(rows.iter().map(|&i| (!cands[i].2, i)).collect(), &self.work, |i, id| hits[i].id2 = id)?;
+            }
+        }
         let newest = self.newest;
         // Copies are seen by the sort itself: a list with no copies does no other compare.
         let copies = std::cell::Cell::new(false);
@@ -3214,6 +3411,8 @@ impl Weight for RootIn {
         }
     }
 }
+
+pub(crate) mod trace_numbers;
 
 #[cfg(test)]
 mod list_reference;
