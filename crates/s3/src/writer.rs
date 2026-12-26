@@ -158,7 +158,7 @@ pub(crate) const PARALLEL: usize = 8;
 pub(crate) struct Note {
     pub url: String,
     /// The writer ids of this folder: the id of its last start, and, when the newest manifest was by this folder at
-    /// that start, the id that made it. The newest manifest in the bucket is by one of them as long as no other
+    /// that start, the id that made it. While a start has not taken the store yet, also the ids of the starts before. The newest manifest in the bucket is by one of them as long as no other
     /// folder wrote. Never the id of another writer, also not of the one that a download followed (ANU-133). Empty: the
     /// folder is a copy (`sync`, `restore`); no writer ever took the store with it since.
     pub ids: Vec<String>,
@@ -486,7 +486,12 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         // followed goes in only when that was this folder (also in a start that claimed and stopped before the mark of
         // its download was gone). After a download it is another writer, which can be alive (ANU-133: the next round,
         // or the next start, then took it for this folder and did not look at its lease).
-        let ids = if owner { vec![m.writer_id.clone(), id.clone()] } else { vec![id.clone()] };
+        // The ids of the starts before this one stay until this claim is made: the claim of a start that was killed can
+        // still be on its way, and land before this one (ANU-156). It is this folder's then, not another writer's.
+        let mut ids = if owner || download.is_some() { mine.map_or(Vec::new(), |n| n.ids.clone()) } else { Vec::new() };
+        if !ids.contains(&id) {
+            ids.push(id.clone());
+        }
         let mut note = Note { ids, download_of: download.map(|(w, _)| w.clone()), ..Note::at(url, &m) };
         write_note(dir, &note, true)?;
         crate::testing::before_claim();
@@ -499,6 +504,8 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
                 sync::finish(dir, number)?;
             }
             note.download_of = None; // goes with the next note: the newest manifest is by this folder now
+            // An earlier claim cannot land any more: its number is taken. So the older ids can go.
+            note.ids = if owner { vec![m.writer_id.clone(), id.clone()] } else { vec![id.clone()] };
             let epoch = claim.writer_epoch;
             return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch, last: Some(claim), note, restored, caught_up, older: (number != this).then_some(number), store_id, _lock: lock });
         }
