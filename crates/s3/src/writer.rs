@@ -1534,8 +1534,8 @@ mod tests {
             let late = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: "killed".into(), made_at_ms: now_ms(), ..m.clone() };
             let b = bucket.clone();
             let lands = move |now: &Manifest| if now.n < late.n { b.put_manifest(&late).map(|_| ()).map_err(|e| e.to_string()) } else { Ok(()) };
-            // No `take_over`: the folder is the owner, so there is no lease to wait for.
-            let opts = WriterOptions { lease: Duration::from_secs(600), before_claim: Some(Arc::new(lands)), ..Default::default() };
+            // The folder that uploaded is the owner: it has no lease to wait for. The download takes the store over.
+            let opts = WriterOptions { lease: Duration::from_secs(600), take_over: download, before_claim: Some(Arc::new(lands)), ..Default::default() };
             let p = prepare(&bucket, &dir, opts).unwrap_or_else(|e| panic!("download: {download}: {e}"));
             let claim = p.last.as_ref().unwrap();
             assert_eq!((claim.n, claim.writer_epoch, p.restored, p.caught_up.is_none()), (m.n + 2, m.writer_epoch + 2, None, true));
