@@ -1,7 +1,6 @@
 name: ci
-# Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: on a private
-# repo a macOS minute counts as 10 Linux minutes, and one push used to start 4 jobs of 12 minutes (2 systems, the
-# branch and main). Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
+# Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: GitHub gives us
+# few macOS machines at once. Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
 #
 # The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py), our Tantivy,
 # the server, every S3 test against MinIO, the viewer, the end-to-end runs, and the bindings with the benchmark
@@ -340,40 +339,72 @@ jobs:
       - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
         working-directory: bindings/python
       - run: bindings/python/.venv/bin/python bench/python/run.py dev
-  # macOS, only when started by hand: the whole of the Linux tests but the S3 tests, in ONE job (8 macOS jobs would
-  # build the same crates 8 times, at 10 Linux minutes per minute). A run by hand from main saves its cache.
+  # macOS, only when started by hand: the whole of the Linux tests but the S3 tests, in 5 parts of about the same time
+  # (GitHub runs at most 5 macOS jobs of us at once; in one job it took 77 minutes, run 51934464445). The shards of
+  # `core-tests.py` are the ones of Linux, so a new test file runs here too. A run by hand from main saves the caches.
   macos:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    timeout-minutes: 240
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: core_rest, cache: core, shards: rest }
+          - { part: core_scan, cache: core, shards: scan }
+          - { part: core_slow, cache: core, shards: model_1 model_2 slow load_memory }
+          - { part: server, cache: server }
+          - { part: packages, cache: packages }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: macos
+          shared-key: macos-${{ matrix.cache }}
           cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && (matrix.cache != 'core' || matrix.part == 'core_rest') }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: cargo test --release --locked -p magpiedb -- --test-threads=4
-      - run: |
+      - if: matrix.cache == 'core'
+        run: |
+          for shard in ${{ matrix.shards }}; do .github/core-tests.py "$shard"; done > "$RUNNER_TEMP/processes"
+          while read -r args; do
+            case $args in *" -- "*) ;; *) args="$args -- --test-threads=4" ;; esac
+            # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
+            cargo test --release --locked -p magpiedb $args < /dev/null
+          done < "$RUNNER_TEMP/processes"
+      - if: matrix.part == 'core_rest'
+        run: |
+          cargo test --release --locked -p magpiedb --lib -- --test-threads=4
+          cargo test --release --locked -p magpiedb --doc
+      - if: matrix.part == 'server'
+        run: |
           cargo test --release --locked -p magpiedb-tantivy --test magpie_changes
           cargo test --release --locked -p magpiedb-tantivy --lib -- postings:: positions::
-      - run: cargo test --release --locked -p magpie-server
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: matrix.part == 'server'
+        run: cargo test --release --locked -p magpie-server
+      - if: matrix.part == 'packages'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.0
-      - run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
-      - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
-      - run: cargo build --release --locked -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
-      - run: npm ci && npm run build && npm test
+      - if: matrix.part == 'packages'
+        run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
+      - if: matrix.part == 'packages'
+        run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
+      - if: matrix.part == 'packages'
+        run: cargo build --release --locked -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
+      - if: matrix.part == 'packages'
+        run: npm ci && npm run build && npm test
         working-directory: bindings/node
-      - run: node bench/node/run.mjs dev
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: matrix.part == 'packages'
+        run: node bench/node/run.mjs dev
+      - if: matrix.part == 'packages'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
+      - if: matrix.part == 'packages'
+        run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
         working-directory: bindings/python
-      - run: bindings/python/.venv/bin/python bench/python/run.py dev
+      - if: matrix.part == 'packages'
+        run: bindings/python/.venv/bin/python bench/python/run.py dev
