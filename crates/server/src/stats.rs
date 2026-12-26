@@ -11,6 +11,12 @@
 //! a trace that starts in the window starts at or after the window's start), and it keeps the engine's joins and counts
 //! to the spans and traces of the windows read. The reading stops at `MAX_TRACES`: a store with more matches does no
 //! more work.
+//!
+//! Each window is a whole query plan, and a plan with a join is dear (a `contains` walks the word list). So for a query
+//! with a join the first windows are read as one: up to and with the first one that holds `MAX_TRACES` traces, whatever
+//! they match (`TraceReader::window_of`), or all of them when none does. The reading can never stop before that window,
+//! as the smaller ones hold fewer traces than the cap: the traces read, the matches counted and the answer are the same,
+//! `complete` too.
 
 use magpiedb::internals::{TraceNumbers, TraceReader};
 use magpiedb::{Error, Filter, Store, TraceFilter, TraceQuery};
@@ -165,6 +171,14 @@ fn bound_span(c: &mut Filter, at: i64) {
     c.from = Some(c.from.map_or(at, |f| f.max(at)));
 }
 
+/// The query has a condition on spans or scores: each window can cost a join.
+fn joins(q: &TraceQuery) -> bool {
+    fn filter(f: &TraceFilter) -> bool {
+        f.root.is_some() || !f.any_span.is_empty() || !f.any_score.is_empty() || f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).any(filter)
+    }
+    q.root.is_some() || !q.any_span.is_empty() || !q.any_score.is_empty() || filter(&q.filter)
+}
+
 /// The numbers of the newest `MAX_TRACES` matching traces. `now`: the server's clock (ms), the end of a window
 /// that has a start and no end.
 pub fn compute(store: &Store, query: &TraceQuery, bars: u32, now: i64) -> Result<Stats, Error> {
@@ -190,6 +204,12 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
         // hold all its matches (re-check of e934aff, N1: 3,300 counted for a cap of 100 at 912 days).
         let anchor = hi.map_or(newest.saturating_add(1), |h| h.min(newest.saturating_add(1)));
         let (mut upper, mut width) = (hi, FIRST_WINDOW);
+        // Steps keep the small windows: the engine refuses a pattern with too many candidate traces in ONE call
+        // (`StepLimits`), so a wider window could refuse a query that is answered now.
+        let steps = !query.steps.is_empty() || query.any_of.is_some();
+        if max > 0 && !steps && joins(query) {
+            width = reader.window_of(floor, anchor, FIRST_WINDOW, max)?.unwrap_or(i64::MAX);
+        }
         loop {
             // The window [start, upper): the first one has the query's end (none: also the newest trace).
             let start = anchor.saturating_sub(width).max(floor);
