@@ -3423,6 +3423,67 @@ fn a_reader_waits_seconds_for_a_lost_answer(env: &Env) -> Res<Value> {
     Ok(json!({"seconds": out}))
 }
 
+/// A refresh of a reader asks only for the manifests after the one it knows (docs/S3.md, "A read-only process on the
+/// bucket"): the list of an idle store does not grow with the manifests that the bucket still has. The start lists all.
+/// Also right: the manifest that the reader knows was deleted by the cleanup, and a service that does not know
+/// `start-after` and answers with every manifest.
+fn a_refresh_lists_only_newer_manifests(env: &Env) -> Res<Value> {
+    // A prefix with letters that a query must escape: the name after which the service starts must be the real one.
+    let p = "refresh a%b+c/list";
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, env.endpoint.as_deref(), p, &env.dir("refresh-list"), quick())?;
+    for _ in 0..3 {
+        let n = w.commit()?;
+        w.uploaded(n)?;
+    }
+    let proxy = env.proxy()?;
+    let lists = || -> Vec<String> { proxy.seen().into_iter().filter(|x| x.target.contains("list-type=2")).map(|x| x.target).collect() };
+    let r = magpie_s3::Reader::open(&env.bucket_at(p, Some(&proxy.endpoint()))?, &env.dir("refresh-list-cache"), magpie_s3::ReaderOptions::default()).map_err(s)?;
+    let store = r.store().map_err(s)?;
+    // The proxy notes a request after its answer is sent.
+    wait_for("the proxy to note the list of the start", 30, || Ok(!lists().is_empty()))?;
+    ensure!(lists().iter().all(|t| !t.contains("start-after=")), "the start did not list every manifest: {:?}", lists());
+    // One refresh. The list it sends names manifest `known`, and it moves to the newest one, if there is one.
+    let refresh = |known: u64| -> Res<bool> {
+        let before = lists().len();
+        let moved = r.refresh(&store).map_err(s)?;
+        wait_for("the proxy to note the list of a refresh", 30, || Ok(lists().len() > before))?;
+        let sent = lists().split_off(before);
+        ensure!(sent.iter().all(|t| t.contains("start-after=") && t.contains(&format!("{known:020}.json"))), "a refresh of a reader at manifest {known} sent {sent:?}");
+        Ok(moved)
+    };
+    let known = r.manifest();
+    ensure!(!refresh(known)? && r.manifest() == known, "an idle refresh moved the reader");
+    // Two newer manifests: the newest one is taken.
+    for _ in 0..2 {
+        let n = w.commit()?;
+        w.uploaded(n)?;
+    }
+    let newest = direct.newest().map_err(s)?.ok_or("no manifest")?.0.n;
+    ensure!(newest >= known + 2 && refresh(known)? && r.manifest() == newest && store.span_count() == w.writes, "the reader went from {known} to {}, not to {newest}", r.manifest());
+    // A service that does not know `start-after`: every manifest again. Nothing is newer, and the reader stays.
+    let all: String = direct.manifests().map_err(s)?.iter().map(|(n, _)| format!("<Contents><Key>{}{p}/manifest/{n:020}.json</Key><LastModified>2026-12-26T00:00:00.000Z</LastModified><ETag>e</ETag><Size>1</Size></Contents>", env.root)).collect();
+    let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><IsTruncated>false</IsTruncated>{all}</ListBucketResult>");
+    let rule = proxy.add(Rule::on("GET", "list-type=2", Fault::Refuse { status: 200, body }));
+    ensure!(!refresh(newest)? && proxy.fired(rule) == 1 && r.manifest() == newest, "a list of every manifest moved the reader from {newest} to {}", r.manifest());
+    proxy.remove(rule);
+    // The cleanup deletes the manifest that the reader knows.
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    let known = r.manifest();
+    let mut w2 = Lib::start(env, env.endpoint.as_deref(), p, &env.dir("refresh-list-2"), cleans_at_once())?;
+    w2.writes = direct.newest().map_err(s)?.ok_or("no manifest")?.0.wal_seq;
+    clean_up_to(&direct, &mut w2, known)?;
+    ensure!(refresh(known)? && r.manifest() > known, "the reader stayed at the deleted manifest {known}");
+    w2.store.close().map_err(s)?;
+    w2.up.finish().map_err(s)?;
+    let known = r.manifest();
+    refresh(known)?;
+    let newest = direct.newest().map_err(s)?.ok_or("no manifest")?.0.n;
+    ensure!(r.manifest() == newest && store.span_count() == w2.writes, "the reader is at manifest {} with {} spans, not at {newest} with {}", r.manifest(), store.span_count(), w2.writes);
+    Ok(json!({"lists": lists().len(), "newest": newest}))
+}
+
 /// The service makes the claim at once, and its answer comes when nobody waits for it any more. The writer finds its
 /// own claim: one manifest, one writer, and it goes on.
 fn a_claim_whose_answer_comes_late_is_one_claim(env: &Env) -> Res<Value> {
@@ -3797,6 +3858,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_start_waits_seconds_for_a_lost_answer", a_start_waits_seconds_for_a_lost_answer, Needs::Proxy),
     ("an_upload_waits_seconds_for_a_lost_answer", an_upload_waits_seconds_for_a_lost_answer, Needs::Proxy),
     ("a_reader_waits_seconds_for_a_lost_answer", a_reader_waits_seconds_for_a_lost_answer, Needs::Proxy),
+    ("a_refresh_lists_only_newer_manifests", a_refresh_lists_only_newer_manifests, Needs::Proxy),
     ("a_claim_whose_answer_comes_late_is_one_claim", a_claim_whose_answer_comes_late_is_one_claim, Needs::Proxy),
     ("a_conflict_with_its_own_first_try_is_one_claim", a_conflict_with_its_own_first_try_is_one_claim, Needs::Proxy),
     ("two_starts_at_once_with_lost_answers_have_one_writer", two_starts_at_once_with_lost_answers_have_one_writer, Needs::Proxy),

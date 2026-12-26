@@ -137,6 +137,12 @@ pub mod internals {
     /// The bounds of "why?", and a question with other bounds on this thread (tests, why.rs).
     pub use crate::why::{with_limits as with_why_limits, WhyLimits};
 
+    /// `f` of the span that `Store::get_span` gives for each of `span_ids`, in their order (None: no such span), with
+    /// each block of the doc store unpacked once for the spans that share it (export.rs). For the `get_trace` of MCP.
+    pub fn map_spans<T>(st: &crate::Store, trace_id: &str, span_ids: &[&str], f: impl FnMut(&crate::Span) -> T) -> crate::Result<Vec<Option<T>>> {
+        st.map_spans(trace_id, span_ids, f)
+    }
+
     /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`
     /// reads an object whose first key is `$serde_json::private::RawValue` in another way when the build has the
     /// feature `raw_value` of `serde_json` on, and `magpie-server` has it on through axum. Code of this repo that

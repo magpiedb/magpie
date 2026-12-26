@@ -263,6 +263,13 @@ pub struct Listed {
     pub size: u64,
 }
 
+impl Listed {
+    /// None: not a manifest.
+    fn manifest_number(&self) -> Option<u64> {
+        self.key.strip_prefix("manifest/")?.strip_suffix(".json")?.parse().ok()
+    }
+}
+
 /// A bucket and a prefix: one store. Calls block the calling thread; do not call them from async code (use
 /// `spawn_blocking`). It has its own small runtime for the requests.
 pub struct Bucket {
@@ -471,13 +478,24 @@ impl Bucket {
 
     /// Every object under `<prefix>/<dir>/`, with keys under the prefix.
     pub fn list(&self, dir: &str) -> Res<Vec<Listed>> {
+        self.list_after(dir, None)
+    }
+
+    /// `list`, from after the key `after` (which need not be there any more). A service that does not know
+    /// `start-after` answers with every object: the caller must look at the names too.
+    fn list_after(&self, dir: &str, after: Option<&Key>) -> Res<Vec<Listed>> {
         let what = match dir {
             "manifest" => "LIST manifest",
             "seg" => "LIST seg",
             "probe" => "LIST probe",
             _ => "LIST",
         };
-        let listed: Vec<_> = self.small(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
+        let folder = self.key(dir);
+        let pages = match after {
+            Some(after) => self.s3.list_with_offset(Some(&folder), after),
+            None => self.s3.list(Some(&folder)),
+        };
+        let listed: Vec<_> = self.small(pages.try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
         let root = self.root.as_ref();
         let mut out = Vec::with_capacity(listed.len());
         for o in listed {
@@ -498,10 +516,16 @@ impl Bucket {
 
     /// The manifests in the bucket: (number, when the bucket got it in ms), lowest number first.
     pub fn manifests(&self) -> Res<Vec<(u64, i64)>> {
-        let mut out: Vec<(u64, i64)> =
-            self.list("manifest")?.iter().filter_map(|o| Some((o.key.strip_prefix("manifest/")?.strip_suffix(".json")?.parse().ok()?, o.modified_ms))).collect();
+        let mut out: Vec<(u64, i64)> = self.list("manifest")?.iter().filter_map(|o| Some((o.manifest_number()?, o.modified_ms))).collect();
         out.sort_unstable();
         Ok(out)
+    }
+
+    /// The number of the newest manifest above `n`, which need not be in the bucket any more. None: there is none.
+    /// The names have 20 digits, so their order in the bucket is the order of the numbers.
+    pub(crate) fn newest_after(&self, n: u64) -> Res<Option<u64>> {
+        let listed = self.list_after("manifest", Some(&self.manifest_key(n)))?;
+        Ok(listed.iter().filter_map(Listed::manifest_number).filter(|&k| k > n).max())
     }
 
     pub fn manifest(&self, n: u64) -> Res<Manifest> {
