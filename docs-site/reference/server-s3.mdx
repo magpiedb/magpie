@@ -248,7 +248,7 @@ To see what a query costs, read the route before and after it (`results/s3-cold-
 
 | who | requests |
 |---|---|
-| each read-only server | one LIST of `manifest/` per `--s3-refresh`: 17,280 a day at 5 s, more when there are over 1,000 manifests |
+| each read-only server | one LIST per `--s3-refresh`: 17,280 a day at 5 s. It asks only for manifests newer than the one it knows |
 | an idle writer | one manifest per half lease: 2,880 a day at 60 s |
 | a busy writer | at most 8,640 manifests a day at 10 s, plus the new files |
 | the cleanup | lists all three folders each run, and reads each manifest it has not read |
