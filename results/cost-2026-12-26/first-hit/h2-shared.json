@@ -1,0 +1,346 @@
+{
+ "node": "v24.24.0",
+ "chromium": "159.0.8154.112",
+ "cpus": 4,
+ "runs": 5,
+ "loadBefore": 0.48,
+ "rows": [
+  {
+   "store": "short",
+   "net": "http/2, 20 ms",
+   "side": "old",
+   "requests": {
+    "all": 105,
+    "search": 50,
+    "span": 50
+   },
+   "list": 142,
+   "first9": 297,
+   "all": 316,
+   "models": 303,
+   "first9Runs": [
+    302,
+    297,
+    288,
+    307,
+    274
+   ],
+   "allRuns": [
+    343,
+    316,
+    316,
+    339,
+    297
+   ]
+  },
+  {
+   "store": "short",
+   "net": "http/2, 20 ms",
+   "side": "new",
+   "requests": {
+    "all": 58,
+    "search": 3,
+    "span": 50
+   },
+   "list": 122,
+   "first9": 247,
+   "all": 263,
+   "models": 242,
+   "first9Runs": [
+    228,
+    247,
+    249,
+    263,
+    242
+   ],
+   "allRuns": [
+    260,
+    261,
+    274,
+    263,
+    280
+   ]
+  },
+  {
+   "store": "short",
+   "net": "http/2, 100 ms",
+   "side": "old",
+   "requests": {
+    "all": 105,
+    "search": 50,
+    "span": 50
+   },
+   "list": 380,
+   "first9": 632,
+   "all": 742,
+   "models": 719,
+   "first9Runs": [
+    632,
+    633,
+    639,
+    623,
+    632
+   ],
+   "allRuns": [
+    734,
+    749,
+    742,
+    739,
+    749
+   ]
+  },
+  {
+   "store": "short",
+   "net": "http/2, 100 ms",
+   "side": "new",
+   "requests": {
+    "all": 58,
+    "search": 3,
+    "span": 50
+   },
+   "list": 360,
+   "first9": 596,
+   "all": 714,
+   "models": 714,
+   "first9Runs": [
+    606,
+    720,
+    594,
+    596,
+    583
+   ],
+   "allRuns": [
+    722,
+    732,
+    698,
+    714,
+    713
+   ]
+  },
+  {
+   "store": "loops",
+   "net": "http/2, 20 ms",
+   "side": "old",
+   "requests": {
+    "all": 103,
+    "search": 50,
+    "span": 50
+   },
+   "list": 128,
+   "first9": 275,
+   "all": 288,
+   "models": 128,
+   "first9Runs": [
+    241,
+    246,
+    292,
+    283,
+    275
+   ],
+   "allRuns": [
+    270,
+    273,
+    312,
+    300,
+    288
+   ]
+  },
+  {
+   "store": "loops",
+   "net": "http/2, 20 ms",
+   "side": "new",
+   "requests": {
+    "all": 66,
+    "search": 13,
+    "span": 50
+   },
+   "list": 106,
+   "first9": 213,
+   "all": 294,
+   "models": 106,
+   "first9Runs": [
+    213,
+    207,
+    201,
+    217,
+    218
+   ],
+   "allRuns": [
+    294,
+    289,
+    293,
+    296,
+    294
+   ]
+  },
+  {
+   "store": "loops",
+   "net": "http/2, 100 ms",
+   "side": "old",
+   "requests": {
+    "all": 103,
+    "search": 50,
+    "span": 50
+   },
+   "list": 374,
+   "first9": 647,
+   "all": 675,
+   "models": 374,
+   "first9Runs": [
+    619,
+    643,
+    654,
+    648,
+    647
+   ],
+   "allRuns": [
+    651,
+    675,
+    682,
+    665,
+    678
+   ]
+  },
+  {
+   "store": "loops",
+   "net": "http/2, 100 ms",
+   "side": "new",
+   "requests": {
+    "all": 66,
+    "search": 13,
+    "span": 50
+   },
+   "list": 354,
+   "first9": 706,
+   "all": 929,
+   "models": 354,
+   "first9Runs": [
+    685,
+    714,
+    715,
+    685,
+    706
+   ],
+   "allRuns": [
+    910,
+    1029,
+    929,
+    918,
+    936
+   ]
+  },
+  {
+   "store": "long",
+   "net": "http/2, 20 ms",
+   "side": "old",
+   "requests": {
+    "all": 103,
+    "search": 50,
+    "span": 50
+   },
+   "list": 127,
+   "first9": 278,
+   "all": 293,
+   "models": 127,
+   "first9Runs": [
+    268,
+    300,
+    278,
+    260,
+    281
+   ],
+   "allRuns": [
+    296,
+    344,
+    289,
+    288,
+    293
+   ]
+  },
+  {
+   "store": "long",
+   "net": "http/2, 20 ms",
+   "side": "new",
+   "requests": {
+    "all": 67,
+    "search": 14,
+    "span": 50
+   },
+   "list": 110,
+   "first9": 231,
+   "all": 293,
+   "models": 110,
+   "first9Runs": [
+    259,
+    272,
+    216,
+    231,
+    212
+   ],
+   "allRuns": [
+    318,
+    336,
+    293,
+    289,
+    278
+   ]
+  },
+  {
+   "store": "long",
+   "net": "http/2, 100 ms",
+   "side": "old",
+   "requests": {
+    "all": 103,
+    "search": 50,
+    "span": 50
+   },
+   "list": 386,
+   "first9": 646,
+   "all": 679,
+   "models": 386,
+   "first9Runs": [
+    646,
+    646,
+    662,
+    632,
+    612
+   ],
+   "allRuns": [
+    676,
+    710,
+    693,
+    679,
+    677
+   ]
+  },
+  {
+   "store": "long",
+   "net": "http/2, 100 ms",
+   "side": "new",
+   "requests": {
+    "all": 67,
+    "search": 14,
+    "span": 50
+   },
+   "list": 356,
+   "first9": 713,
+   "all": 928,
+   "models": 356,
+   "first9Runs": [
+    711,
+    730,
+    717,
+    696,
+    713
+   ],
+   "allRuns": [
+    926,
+    960,
+    947,
+    910,
+    928
+   ]
+  }
+ ],
+ "loadAfter": 1.83
+}

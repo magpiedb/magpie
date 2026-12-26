@@ -8,10 +8,11 @@ import { useQuery } from '@tanstack/react-query';
 import { m } from 'motion/react';
 import { api, enc } from '../lib/api';
 import { dash, dateTime, int, nanos, started, took } from '../lib/format';
+import { firstHitOf } from '../lib/firstHit';
 import { firstMatch } from '../lib/highlight';
 import { modelsOf } from '../lib/models';
 import { textFilter } from '../lib/search';
-import type { Span, SpanList, TraceRef } from '../lib/types';
+import type { Span, TraceRef } from '../lib/types';
 import { Highlight } from './ui';
 
 /** The fixed columns (px): dot, started, model, tokens, cost, duration. */
@@ -68,14 +69,15 @@ function Models({ traceId }: { traceId: string }) {
 
 /**
  * The first span of a trace (oldest first) whose text matches the search, read whole: for a row whose own input and
- * output do not show the match, so the row can show where it is (D-ui-11). Two requests per such row, cached; the
- * span shares its cache with the trace page, so opening the trace reads it again for free.
+ * output do not show the match, so the row can show where it is (D-ui-11). The rows share the searches for it
+ * (lib/firstHit.ts); the read of the span is the row's own, and shares its cache with the trace page, so opening the
+ * trace reads it again for free.
  */
-function useFirstHit(traceId: string, q: string | undefined, enabled: boolean) {
+function useFirstHit({ traceId, spanCount }: TraceRef, q: string | undefined, enabled: boolean) {
   const tf = enabled && q ? textFilter(q) : null;
   const hit = useQuery({
-    queryKey: ['first-hit', traceId, q],
-    queryFn: ({ signal }) => api<SpanList>('/v1/search', { filter: { ...tf, traceId }, sort: 'oldest', limit: 1 }, signal),
+    queryKey: ['first-hit', traceId, q ?? ''] as const,
+    queryFn: (c) => firstHitOf(c, spanCount),
     enabled: !!tf,
     staleTime: 30_000,
   });
@@ -116,7 +118,7 @@ export function TraceRow({ t, re, scale, search, index = 0, deep: findDeep = fal
   let shown = input.hits.length || !output.hits.length ? (input.text ? input : output) : output;
   let role = shown === input ? (input.role ?? 'input') : (output.role ?? 'output');
   // The match is in a deeper step: show that step's name and the words around the match (D-ui-11).
-  const deep = useFirstHit(t.traceId, search, findDeep && !!re && !input.hits.length && !output.hits.length);
+  const deep = useFirstHit(t, search, findDeep && !!re && !input.hits.length && !output.hits.length);
   const d = useMemo(() => (deep ? stepMatch(deep, re) : null), [deep, re]);
   if (deep && d) {
     shown = d;
