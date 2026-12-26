@@ -1089,3 +1089,9 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | id | decision |
 |---|---|
 | D702 | BUILT. A contract is read-only JSON: `check_contract` and `verify_contract`. The verdict is `PASS`, `FAIL` or `UNKNOWN`. Scope picks the traces; the predicate never narrows that scope. A missing value is `UNKNOWN`, not a pass. One call reads one commit of both indexes. Schema 14 is unchanged. Steps gain `completedBefore`, `completedAfter` and `same` of `attributes.<path>`. `TraceQuery::anyOf` keeps the first branch that holds. The viewer is a later change. The bounds are design limits: their time was not measured. |
+
+## The grow rule of the merges (2026-12-26)
+
+| id | decision |
+|---|---|
+| D703 | BUILT. Amends D35. A merge of the rule that would give less than 1.5 times the documents of its OLDEST segment passes over that segment and looks at the next 8 neighbours. Not when a third of that segment is deleted (`Seg::dead`). `purge_plan` follows the same rule, the merges after a load (D606) do not. It holds in the span index and in `traces/`; `GROW_TRACES` in `merge.rs` is the one place to turn it off for `traces/`. Why: all segments under 10,000 documents are one level, so each 7 tiny commits wrote a growing segment of up to 47,000 documents again. Tried and dropped: a lower `MIN_LEVEL_DOCS` (more segments and more text searches over them, in scratch runs), and passing over the biggest segment (2,479 segments after 20,000 commits in bursts, where the oldest leaves 25). The price: some more segments, slower paging of traces, and a deleted span stays on the disk for longer without a purge. No format or API change. Numbers: `results/cost-2026-12-26/merge-grow/`. |

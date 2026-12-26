@@ -499,8 +499,8 @@ fn old_versions(order: &[Seg], cap: usize, found: &[Range<usize>]) -> Vec<Range<
 /// segment of up to 47,000 documents is of the level of a commit of one span. Without the rule each 7 tiny commits wrote
 /// that segment again: 20 spans/s wrote 7 times the bytes that are needed. So when a merge would give less than
 /// `GROW` times the documents of its OLDEST segment, that segment stays, and the next 8 neighbours are looked at.
-/// - Only the oldest, never the biggest: a small segment before a big one would wait for ever (a load with bursts left
-///   12,662 segments).
+/// - Only the oldest, never the biggest: a small segment before a big one would wait for ever (20,000 commits in
+///   bursts left 2,479 segments, `commits_in_bursts_do_not_pile_up_segments`).
 /// - Not a `dead` one: the merge takes its deleted documents off the disk.
 // ponytail: a few small segments with an old time, between two finished ones (a late import of old spans), wait for
 // neighbours that may never come. Give such a run its own rule if `Store::segments` shows them pile up.
