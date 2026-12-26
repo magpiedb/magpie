@@ -671,7 +671,8 @@ class StoreTest(unittest.TestCase):
             during, took = ticks - before, time.monotonic() - started
             stop.set()
             t.join()
-            self.assertGreater(during, 5, f"ticks of another thread during a {took * 1000:.0f} ms commit: {during}")
+            # With the GIL held it is 0, or 1 at the edge. A 1 ms sleep can take 9 ms on a busy Mac: 5 ticks in 45 ms.
+            self.assertGreater(during, 1, f"ticks of another thread during a {took * 1000:.0f} ms commit: {during}")
             self.assertEqual(s.span_count(), 20000)
 
     def test_usage_fields_error_text_and_a_price_table(self):
