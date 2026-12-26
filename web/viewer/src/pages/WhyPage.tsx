@@ -400,7 +400,9 @@ function Compared({ t, question }: { t: TraceRef; question: WhySearch }) {
   const [a, b] = [first?.a != null ? d.a.steps[first.a] : undefined, first?.b != null ? d.b.steps[first.b] : undefined];
   const step = (s?: DiffStep) => <bdi className="font-semibold text-ink">{clip(s?.name || '(no name)', 80)}</bdi>;
   const what = !first
-    ? 'Both runs did the same steps.'
+    ? d.a.truncated || d.b.truncated
+      ? 'No difference found, but a run was too long: only its first steps were compared.'
+      : 'Both runs did the same steps.'
     : first.change === 'onlyA'
       ? <>First difference: only the good run has {step(a)}.</>
       : first.change === 'onlyB'

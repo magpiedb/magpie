@@ -288,8 +288,14 @@ export interface DiffStep {
   name: string;
 }
 
+/** `truncated`: the run has more steps than the ones that were compared. */
+export interface DiffRun {
+  steps: DiffStep[];
+  truncated?: boolean;
+}
+
 export interface TraceDiff {
   firstDifference: { a: number | null; b: number | null; change: string; differs?: string[] } | null;
-  a: { steps: DiffStep[] };
-  b: { steps: DiffStep[] };
+  a: DiffRun;
+  b: DiffRun;
 }
