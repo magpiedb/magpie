@@ -2,43 +2,57 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
-## Unreleased
+## 0.3.0 (2026-12-26)
 
-The option `pieces` (still off by default) works for three more cases. One machine, made-up data: [F173](docs/FINDINGS.md).
+Faster commits and searches, a lighter viewer, and a safer S3 writer. The store format is the same, so there is no upgrade step.
 
-- **Many traces open at once.** With 90,000 open traces the store is 5% smaller than without the option, for 16% more CPU work (counted instructions). Before, it was 8% larger, for 19 times the work.
-- **Many tenants.** 100 busy stores hold 47 MB more than without the option, not 117 MB. After 15 quiet minutes it is 0.3 MB.
-- **Word search.** With the option a count of a word does 1.00 to 1.08 times the work of one without it. Before, 1.12 to 3.10 times: [F175](docs/FINDINGS.md).
-- A store made without the option now also shares the new texts of its old traces.
+### Before you update
 
-Server:
+- Stop the server, copy its folder, change the program, start it again.
+- **The way back to 0.2.1.** Start 0.3.0 once and stop it normally, then start 0.2.1. After a crash of 0.3.0, 0.2.1 can refuse the store until you do this.
 
-- **Faster reads for more disk.** `--store-block-kb 256` packs the stored spans in smaller blocks. The default does not change. Short made-up prompts: a trace that is not in the cache reads about 3 times as fast, for 3% more disk. Long prompts: 19% more disk and no clear gain for a trace: [F189](docs/FINDINGS.md).
+### Fixed
+
+With `--s3`:
+
+- **A server starts again after a kill in the middle of its start.** Its own late request could land after the restart. The server then took it for another writer, and refused its own folder: [F197](docs/FINDINGS.md).
+- **The bucket never goes back to an older commit.** When the answer to an upload was lost and the next upload failed, a renewal of the lease could put the commit before it on top, until the next upload that worked: [F196](docs/FINDINGS.md).
+- **A failed upload to S3 goes on where it was.** When one file of a commit keeps failing, the next try sends only the files that the bucket does not have. Before, each try sent all of them again: [F192](docs/FINDINGS.md).
 
 Every store:
 
-- **Commits on stored traces are faster.** New spans on 2,000 stored traces commit 3.0 times as fast, and 4.9 times after a restart. Spans written a second time: 3.2 times. One machine, made-up data: [F187](docs/FINDINGS.md).
-- **Word searches do less work.** Counts of words need 14% to 66% fewer instructions than in 0.2.1, by kind of search. Lists cost about the same or less. No time was measured: [F175](docs/FINDINGS.md).
-- **A diff of two runs does less work.** 500 against 500 steps need 58 to 66 times fewer instructions than before. No win when each step is stored far from the next: [F190](docs/FINDINGS.md).
-- **The summary strip of the viewer is faster on large stores.** `POST /v1/traces/stats` over 90,000 traces needs 91 times fewer instructions, with the same answer: [F194](docs/FINDINGS.md).
-- **Score conditions read less.** A trace list or a sum of scores for one trace or one user no longer reads every score of the store. For all traces it does a third to a quarter of the work: [F195](docs/FINDINGS.md).
-- **Fewer files after a large load.** A load of real chats ends in 1 segment, not 2, and takes 0.9% less disk: [F176](docs/FINDINGS.md).
-- **The web viewer survives a dropped connection.** An answer cut in the middle is asked again. If it stays cut, the page says so, and a live list comes back by itself. Before, the page showed "Something went wrong!" until a reload.
-- When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
+- **A delete with a score bound that is not finite is refused.** Infinity or NaN in `ScoreFilter` `min` or `max` went into the log as "no bound". The call deleted nothing, and an open after a crash or a restore deleted the trace.
 - **Writes stay in their memory limit.** The error text of a span now counts for the commit, as its input does. Before, a store with no commit timer could hold any amount of error text: [F178](docs/FINDINGS.md).
 - **The open after a crash stays in the limit too.** It applies the write log one record at a time and commits as it goes. Before, it held the whole log at once.
 - **Deletes of traces count for the commit.** Before, a store with no commit timer held about 3.5 KB for each `delete_trace` until a commit came from something else.
 - **A restore gives the outcome of each delete.** The word limit can refuse a delete by a `contains` or `prefix` filter, by the parts of a store. The log now holds the outcome of each delete, also when an open decides it after a crash. A restore from a copy of the log sink gives the first answer: [F181](docs/FINDINGS.md).
 - **A restore takes the log sink in its open.** The open of a restore can now write the outcome of a delete. Open it with `strict_log` and the same sink ([guide](docs/guide/log-sink.md#get-the-writes-back)). A restore opened with no sink that wrote an outcome cannot take the old sink later: the open refuses it, and no write is lost.
-- **A delete with a score bound that is not finite is refused.** Infinity or NaN in `ScoreFilter` `min` or `max` went into the log as "no bound". The call deleted nothing, and an open after a crash or a restore deleted the trace.
-- **A failed upload to S3 goes on where it was.** When one file of a commit keeps failing, the next try sends only the files that the bucket does not have. Before, each try sent all of them again: [F192](docs/FINDINGS.md).
-- **The bucket never goes back to an older commit.** When the answer to an upload was lost and the next upload failed, a renewal of the lease could put the commit before it on top, until the next upload that worked: [F196](docs/FINDINGS.md).
+
+### Faster
+
+- **Commits on stored traces are faster.** New spans on 2,000 stored traces commit 3.0 times as fast, and 4.9 times after a restart. Spans written a second time: 3.2 times as fast: [F187](docs/FINDINGS.md).
+- **Word searches do less work.** Counts of words need 14% to 66% fewer instructions than in 0.2.1, by kind of search. Lists cost about the same or less: [F175](docs/FINDINGS.md).
+- **A diff of two runs does less work.** 500 against 500 steps need 58 to 66 times fewer instructions than before. No win when each step is stored far from the next: [F190](docs/FINDINGS.md).
+- **The summary strip of the viewer is faster on large stores.** `POST /v1/traces/stats` over 90,000 traces needs 91 times fewer instructions, with the same answer: [F194](docs/FINDINGS.md).
+- **Score conditions read less.** A trace list or a sum of scores for one trace or one user no longer reads every score of the store. For all traces it does a third to a quarter of the work: [F195](docs/FINDINGS.md).
+- **Fewer files after a large load.** A load of real chats ends in 1 segment, not 2, and takes 0.9% less disk: [F176](docs/FINDINGS.md).
+- When more than half of the documents in `traces/` are old versions, and more than 10,000, the merges take them out at once.
+
+### Server and viewer
+
+- **Faster reads for more disk.** `--store-block-kb 256` packs the stored spans in smaller blocks. The default does not change. Short made-up prompts: a trace that is not in the cache reads about 3 times as fast, for 3% more disk. Long prompts: 19% more disk and no clear gain for a trace: [F189](docs/FINDINGS.md).
 - **`magpie-server` on Linux gives memory back.** After big answers or big bodies it returns the free memory to the system, at the first second with no traffic. After 16 people opened a 100 MB trace at once it kept 1.8 GB; now 0.14 GB: [F193](docs/FINDINGS.md).
-- **The way back to 0.2.1.** 0.2.1 refuses to open a store whose log has the new record after its last commit: after a crash, or a restore not yet opened. It applies no record and does not change the log, but it can delete files that no commit uses. Open and close the store once with the new build first.
-
-The web viewer:
-
+- **The web viewer survives a dropped connection.** An answer cut in the middle is asked again. If it stays cut, the page says so, and a live list comes back by itself. Before, the page showed "Something went wrong!" until a reload.
 - **Long traces are lighter.** Over 500 loaded spans, the page holds only the rows near the visible part: 40 rows, not 2,000, for a trace of 2,000 spans. A new selection draws two rows again, not all: [F191](docs/FINDINGS.md). Ctrl+F of the browser then finds only those rows.
+
+### Repeated text stored once: `--pieces`
+
+The option keeps a text that repeats inside a trace once. It is off by default. It now works well in three more cases ([F173](docs/FINDINGS.md)):
+
+- **Many traces open at once.** With 90,000 open traces the store is 5% smaller than without the option, for 16% more CPU work (counted instructions). Before, it was 8% larger, for 19 times the work.
+- **Many tenants.** 100 busy stores hold 47 MB more than without the option, not 117 MB. After 15 quiet minutes it is 0.3 MB.
+- **Word search.** With the option a count of a word does 1.00 to 1.08 times the work of one without it. Before, 1.12 to 3.10 times: [F175](docs/FINDINGS.md).
+- A store made without the option now also shares the new texts of its old traces.
 
 ## 0.2.1 (2026-12-14)
 

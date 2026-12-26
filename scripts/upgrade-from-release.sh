@@ -58,6 +58,7 @@ pid= url= log=
 # start <binary> <log> [flags]: the server in the background on ports it picks (sets pid and url).
 start() {
   local bin=$1; log=$2; shift 2
+  : > "$log"  # there before the first look below, also when the background job starts late
   "$bin" --dir "$store" --http-addr 127.0.0.1:0 --grpc-addr 127.0.0.1:0 "$@" 2> "$log" &
   pid=$!
   local i=0 port=
