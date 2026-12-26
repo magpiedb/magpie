@@ -1,6 +1,6 @@
 //! What a list of the newest traces of one user costs, in counts and not in times (ANU-132, docs/plans/FAST-READS.md):
-//! columns opened, strings read from the dictionary of a column (each unpacks a block and walks it), strings read from
-//! the term dictionary of the index, segments given to the search threads (`testing::LIST_WORK`).
+//! columns opened, strings read from the dictionary of a column and the walks for them (`testing::COLUMN_WALKS`),
+//! strings read from the term dictionary of the index, segments given to the search threads (`testing::LIST_WORK`).
 //!
 //! The answers themselves are compared with the code from before ANU-132 by `src/list_tests.rs` and with a reference
 //! written by hand by `tests/model.rs`. Here every answer is checked too, but the point is the work.
@@ -268,4 +268,39 @@ fn a_list_of_spans_reads_its_ids_from_the_column() {
     assert_eq!(sessions.sessions.len(), 2);
     assert_eq!(w[COLUMN_STRINGS], 0, "{w:?}");
     assert!(w[TERM_STRINGS] >= 3, "{w:?}");
+}
+
+/// The ids of a page are read from a column in one walk per segment, not one by one: each walk unpacks a block of
+/// the dictionary at least. Before, the page of 2,000 spans of one trace here had 2,002 walks,
+/// and so had the search of 1,000 (two ids per row).
+#[test]
+fn a_page_of_spans_walks_an_id_column_once_per_segment() {
+    let walks = || testing::COLUMN_WALKS.replace(0);
+    let dir = Dir::new("page");
+    let st = Store::open(&dir.0, opts()).unwrap();
+    // Ids in no order of time, and starts that many spans share: ties, also at the cut of a page.
+    let id = |i: u64| format!("{:016x}", (i + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let of = |trace: &str, ids: std::ops::Range<u64>| ids.map(|i| Span::new(trace, id(i), "tool_call", (i / 7) as i64)).collect::<Vec<_>>();
+    for part in 0..2 {
+        st.write(of("big", part * 1_500..(part + 1) * 1_500)).unwrap();
+        st.write(of(&format!("other {part}"), 0..300)).unwrap();
+        st.commit().unwrap();
+    }
+    let mut want: Vec<(i64, String)> = (0..3_000).map(|i| ((i / 7) as i64, id(i))).collect();
+    want.sort();
+    walks();
+    let q = TraceSpansQuery { trace_id: "big".into(), limit: 2_000, cursor: None };
+    let (page, w) = work(|| st.trace_spans(&q));
+    assert_eq!(page.count, 3_000);
+    assert!(page.spans.iter().map(|s| (s.started_at, s.span_id.clone())).eq(want[..2_000].iter().cloned()));
+    assert_eq!((walks(), w[COLUMN_STRINGS], w[TERM_STRINGS]), (2, 2_002, 0), "the page, the next row and one with its time: one walk in each of the two segments");
+    let (rest, w) = work(|| st.trace_spans(&TraceSpansQuery { cursor: page.next_cursor, ..q }));
+    assert!(rest.spans.iter().map(|s| (s.started_at, s.span_id.clone())).eq(want[2_000..].iter().cloned()));
+    assert_eq!((rest.next_cursor, walks(), w[COLUMN_STRINGS]), (None, 2, 1_002), "the place of the cursor and the page, in the second segment");
+    // The search has two id columns, and one trace id for all of its rows.
+    let in_trace = SearchQuery { filter: Filter { trace_id: Some("big".into()), ..Default::default() }, sort: Sort::Oldest, limit: 1_000, ..Default::default() };
+    let (found, w) = work(|| st.search_query(&in_trace));
+    assert!(found.spans.iter().map(|s| (s.started_at, s.span_id.clone())).eq(want[..1_000].iter().cloned()));
+    assert!(found.spans.iter().all(|s| s.trace_id == "big"));
+    assert_eq!((walks(), w[COLUMN_STRINGS], w[TERM_STRINGS]), (2, 2_002, 0), "the span ids and the trace id, both in the first segment");
 }
