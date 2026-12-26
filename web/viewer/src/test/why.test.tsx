@@ -29,7 +29,11 @@ let failedRuns = 3;
 let complete = true;
 let sameName = 12;
 
+/** The answer of the diff of two runs that do not differ; null: the runs of the other tests. */
+let sameSteps: object | null = null;
+
 beforeEach(() => {
+  sameSteps = null;
   calls = [];
   why = () => ({ body: answer });
   failedRuns = 3;
@@ -46,6 +50,7 @@ beforeEach(() => {
     }
     if (path === '/v1/storage') return reply({ spans: 1, traces: 1, diskBytes: 1 });
     if (path === '/v1/traces/stats') return reply({ count: 9, scanned: 9, complete, failed: failedRuns, ended: 9, durationP50Ms: 1, durationP95Ms: 1, inputTokens: 1, outputTokens: 1, costNanos: 0, bucketMs: null, from: null, to: null, buckets: [] });
+    if (path === '/v1/traces/diff' && sameSteps) return reply(sameSteps);
     if (path === '/v1/traces/diff')
       return reply({ firstDifference: { a: 0, b: 1, change: 'changed', differs: ['output', 'error'] }, a: { steps: [{ spanId: 'good-step', name: 'lookup_order' }] }, b: { steps: [{ spanId: 'x', name: 'x' }, { spanId: 'bad-step', name: 'lookup_order' }] } });
     if (path === '/v1/traces/find') {
@@ -239,6 +244,21 @@ describe('the example runs', () => {
     expect(calls.find((c) => c.path === '/v1/traces/diff')!.body).toMatchObject({ a: 'good-run', b: 'why-run-1' });
     expect(screen.getByTestId('why-good-run').getAttribute('href')).toContain('/trace/good-run?span=good-step');
     expect(screen.getByRole('link', { name: 'Failed run' }).getAttribute('href')).toContain('/trace/why-run-1?span=bad-step');
+  });
+
+  it('says that the runs did the same steps only when every step was compared', async () => {
+    const steps = [{ spanId: 'x', name: 'x' }];
+    for (const [cutA, cutB, want] of [
+      [false, false, 'Both runs did the same steps.'],
+      [true, false, 'No difference found, but a run was too long: only its first steps were compared.'],
+      [false, true, 'No difference found, but a run was too long: only its first steps were compared.'],
+    ] as const) {
+      sameSteps = { firstDifference: null, a: { steps, truncated: cutA }, b: { steps, truncated: cutB } };
+      await show('/why?service=support&open=f0');
+      fireEvent.click((await screen.findAllByTestId('why-compare'))[0]);
+      await waitFor(() => expect(screen.getByTestId('why-compared').textContent).toBe(want));
+      cleanup();
+    }
   });
 });
 
