@@ -12040,8 +12040,13 @@ The reference row does no new work: its differences are the noise of the threads
 
 **What it cost.** The start ended with "another writer wrote to the bucket", when the folder had writes that were not uploaded or was in an upgrade. No write was lost, but the message told the user to go on with an empty folder, without those writes.
 
-**The rule now.** The ids of earlier starts stay in the note until the claim of this start is in the bucket (`prepare`, `crates/s3/src/writer.rs`). After that, an earlier claim cannot land: its number is taken. The check for a newer writer (`refuse_a_newer_epoch`) is not asked again about a claim of this folder's own: it has a newer epoch, and the check would refuse it.
+**The rule now.** The ids of earlier starts stay in the note until the claim of this start is in the bucket (`prepare`, `crates/s3/src/writer.rs`). After that, an earlier claim cannot land: its number is taken. The caller's check (`before_claim`) is still asked in every round. Only `refuse_a_newer_epoch` lets a claim of this folder's own pass, which has a newer epoch.
 
 **How it was found.** One run of `upgrade_killed_at_any_moment` in CI, store `any-24` (run 51764868566).
 
-**Proof.** `a_claim_of_a_killed_start_that_lands_late_is_not_another_writer`: without the fix it fails for a folder with writes of its own, and for a download that was upgraded. It runs on a bucket in memory.
+**Proof.** `a_claim_of_a_killed_start_that_lands_late_is_not_another_writer`: without the fix it fails for a folder with writes of its own, and for a download that was upgraded. `a_late_manifest_of_this_folder_does_not_skip_the_check_of_the_caller`: a lock of the caller that is gone still stops the start. Both run on a bucket in memory.
+
+**Limits.**
+
+- A folder whose download had not finished still drops the id of the killed start. The start says that another writer took the store, or waits for the lease. The next start works, and nothing is lost.
+- A disk snapshot of a running writer, taken in the moment before its claim, can take the store from it with no wait for the lease. A snapshot taken after the claim could do that before too.

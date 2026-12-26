@@ -54,8 +54,7 @@ pub struct WriterOptions {
     ///
     /// For the decision of the start, asked again at the last moment: the lock of another system (etcd, a row of a
     /// database), or `refuse_a_newer_epoch`. A download can take minutes, and another writer can take the store
-    /// meanwhile, or win the race to the claim; a `prepare` that loses the claim goes round again. Not asked again when
-    /// the claim that landed first is of an earlier start of this folder.
+    /// meanwhile, or win the race to the claim; a `prepare` that loses the claim goes round again.
     pub before_claim: Option<BeforeClaim>,
     /// What `prepare` does with an EMPTY folder when the store in the bucket has an older format that this build
     /// upgrades in place. `Never` (the default): it refuses before it changes anything. `Auto`: it downloads the store
@@ -130,16 +129,24 @@ impl std::fmt::Debug for WriterOptions {
 /// the store at the start keeps its epoch when it uploads or renews, so a start with `take_over` still takes the
 /// store from it. `magpie-server` passes one to every start of a writer.
 ///
+/// A newer epoch by an earlier start of the same folder is not another writer: its claim was on its way when it was
+/// killed (ANU-156). `prepare` says so with `OWN_CLAIM`; the check must run on the thread that `prepare` calls it on.
+///
 /// It keeps the epoch of its first call: make a new one for each `prepare` (a clone of the options shares it).
 pub fn refuse_a_newer_epoch() -> BeforeClaim {
     let first: Mutex<Option<u64>> = Mutex::new(None);
     Arc::new(move |m: &Manifest| {
         let seen = *first.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(m.writer_epoch);
-        if m.writer_epoch > seen {
+        if m.writer_epoch > seen && !OWN_CLAIM.get() {
             return Err(format!("another writer took the store during this start: manifest {} has writer epoch {}, and this start saw epoch {seen} first. Only one writer can have the store. If it must be this one, stop the other one, then start this one again", m.n, m.writer_epoch));
         }
         Ok(())
     })
+}
+
+thread_local! {
+    /// While `prepare` asks `before_claim`: the manifest is by this folder, and the folder is not behind it.
+    static OWN_CLAIM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The small file in the store folder that says which bucket the folder belongs to.
@@ -335,7 +342,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         }
         Ok(())
     };
-    for round in 0..CLAIM_ROUNDS {
+    for _ in 0..CLAIM_ROUNDS {
         let note = read_note(dir)?;
         let restoring = dir.join(RESTORING).exists();
         let has_store = !restoring && magpiedb::internals::live_folder_of_any(dir)?.join("meta.json").exists();
@@ -472,10 +479,13 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         // The caller's check, after this round's download and before anything of the claim (ANU-130). Refused: no
         // manifest; a download keeps its mark (the next start fetches only what is new), a folder that caught up is at
         // this manifest (and its note says so), an own folder is as it was.
-        // Not asked again about a manifest of this folder's own that landed since the round before: it is the claim of a
-        // killed start (ANU-156), with a newer epoch, and `refuse_a_newer_epoch` would take it for another writer's.
-        if let Some(check) = opts.before_claim.as_ref().filter(|_| round == 0 || !owner) {
-            if let Err(why) = check(&m) {
+        // Asked in every round, also about a manifest of this folder's own: the caller's lock can be gone since the round
+        // before. Only `refuse_a_newer_epoch` lets the late claim of a killed start of this folder pass (ANU-156).
+        if let Some(check) = &opts.before_claim {
+            OWN_CLAIM.set(owner && !behind);
+            let answer = check(&m);
+            OWN_CLAIM.set(false);
+            if let Err(why) = answer {
                 let kept = match (&caught_up, restored) {
                     (Some(_), _) => format!("{show} was behind, and is at this manifest now"),
                     (_, Some(_)) => format!("{show} keeps the download, unfinished: the next start fetches only what is new"),
@@ -1550,6 +1560,26 @@ mod tests {
             // The list of ids does not grow with the starts.
             assert_eq!(p.note.ids, vec!["killed".to_string(), p.id.clone()]);
         }
+    }
+
+    /// The caller's check is asked in every round, also about a manifest of this folder's own: here a renewal that a killed
+    /// writer had sent lands before the claim, and the caller's lock is gone by then (ANU-156).
+    #[test]
+    fn a_late_manifest_of_this_folder_does_not_skip_the_check_of_the_caller() {
+        let mut rig = Rig::new("late-lock", HOUR);
+        rig.store = None;
+        let (bucket, m) = (rig.up.bucket.clone(), rig.up.last.clone().unwrap());
+        let late = Manifest { n: m.n + 1, ..m.clone() };
+        let b = bucket.clone();
+        let lock = move |now: &Manifest| {
+            if now.n == late.n {
+                return Err("the lock is gone".into());
+            }
+            b.put_manifest(&late).map(|_| ()).map_err(|e| e.to_string())
+        };
+        let res = prepare(&bucket, &rig.dir, WriterOptions { before_claim: Some(Arc::new(lock)), ..Default::default() });
+        assert!(res.err().expect("the start claimed with no lock").to_string().contains("the lock is gone"));
+        assert_eq!(bucket.newest_number().unwrap(), m.n + 1);
     }
 
     /// With no failure: each new file once, one manifest, and no list.
