@@ -843,7 +843,10 @@ mod tests {
                 s.cut(&[a, b].concat());
             }
             let new = new_text(&mut r, 4000);
-            assert!(s.cut(&of("y", "c", &[new]))[0][0].is_none(), "another sort");
+            // Two names are one sort once in 256 (a hash of 8 bits, with new keys for each `Seen`): a name of another one.
+            let sort = |name: &str| s.keys.hash_one((span("t", "x", "", "").kind.as_str(), name, 0usize)) as u8;
+            let other = (0..).map(|i| format!("y{i}")).find(|n| sort(n) != sort("x")).unwrap();
+            assert!(s.cut(&of(&other, "c", &[new]))[0][0].is_none(), "another sort");
             let new = new_text(&mut r, 4000);
             let at_once = of("x", "d", &[new]);
             assert_eq!(s.cut(&at_once)[0][0].is_some(), later);
