@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "magpie-node"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "magpiedb",
  "napi",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "magpie-python"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "magpiedb",
  "pyo3",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "magpie-s3"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1673,7 +1673,7 @@ dependencies = [
 
 [[package]]
 name = "magpie-s3-fault"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "socket2",
 ]
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "magpie-server"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "axum",
  "flate2",
@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "magpiedb"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -1758,7 +1758,7 @@ dependencies = [
 
 [[package]]
 name = "magpiedb-tantivy"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "arc-swap",

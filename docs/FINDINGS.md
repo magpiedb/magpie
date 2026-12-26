@@ -12033,3 +12033,15 @@ The reference row does no new work: its differences are the noise of the threads
 
 - A contract with `forEach` kept the evidence of every anchor before it looked at its bound. 200 anchors over 2,000 spans held 16.7 MB, now under 4 MB: `crates/core/tests/contract_memory.rs`.
 - The model column of the viewer could show a trace with a part of its models, when a commit came between two of its shared requests. The rows then ask one by one: `web/viewer/src/test/models.test.tsx`.
+
+## F197. After a kill in the middle of a start, the next start could take its own late claim for another writer (ANU-156), now fixed
+
+**The fault.** A start with `--s3` writes its id to the note of the folder, then sends the manifest that takes the store. The process was killed with that request on its way. The next start read the bucket, wrote its own id over the killed one, and sent its claim. The late request landed first. In its second look, the start saw a manifest by an id that it did not know.
+
+**What it cost.** The start ended with "another writer wrote to the bucket", when the folder had writes that were not uploaded or was in an upgrade. No write was lost, but the message told the user to go on with an empty folder, without those writes.
+
+**The rule now.** The ids of earlier starts stay in the note until the claim of this start is in the bucket (`prepare`, `crates/s3/src/writer.rs`). After that, an earlier claim cannot land: its number is taken.
+
+**How it was found.** One run of `upgrade_killed_at_any_moment` in CI, store `any-24` (run 51764868566).
+
+**Proof.** `a_claim_of_a_killed_start_that_lands_late_is_not_another_writer`: without the fix it fails for a folder with writes of its own, and for a download that was upgraded. It runs on a bucket in memory.
