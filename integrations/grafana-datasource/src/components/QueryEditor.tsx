@@ -159,7 +159,8 @@ export function QueryEditor(props: Props) {
   // An id on each Combobox: Grafana 12.3 names a Combobox only by the InlineField label linked to its id (it reads no
   // aria-label there).
   const uid = useId().replace(/[^\w-]/g, '');
-  // A box runs the query on Enter, and on blur only when the query is not the one of the last run (data.request).
+  // A box runs the query on blur only when the query is not the one of the last run (data.request). Trace ID and
+  // Search words (boxRun) also run it on Enter.
   // A click on a span or a log line after Enter moves the focus out of the box: a second run would draw the result
   // again and close what was open.
   const runIfChanged = () => {
@@ -322,7 +323,7 @@ export function QueryEditor(props: Props) {
               value={query.limit ?? ''}
               placeholder="100"
               onChange={(e: ChangeEvent<HTMLInputElement>) => set({ limit: num(e.currentTarget.value) })}
-              onBlur={onRunQuery}
+              onBlur={runIfChanged}
             />
           </InlineField>
         </InlineFieldRow>
@@ -346,7 +347,7 @@ export function QueryEditor(props: Props) {
               value={query.limit ?? ''}
               placeholder="50"
               onChange={(e: ChangeEvent<HTMLInputElement>) => set({ limit: num(e.currentTarget.value) })}
-              onBlur={onRunQuery}
+              onBlur={runIfChanged}
             />
           </InlineField>
           <InlineField label="Min duration (ms)">
@@ -356,7 +357,7 @@ export function QueryEditor(props: Props) {
               width={12}
               value={query.minDurationMs ?? ''}
               onChange={(e: ChangeEvent<HTMLInputElement>) => set({ minDurationMs: num(e.currentTarget.value) })}
-              onBlur={onRunQuery}
+              onBlur={runIfChanged}
             />
           </InlineField>
           <InlineField label="Min cost (USD)">
@@ -367,7 +368,7 @@ export function QueryEditor(props: Props) {
               step="0.0001"
               value={query.minCostUsd ?? ''}
               onChange={(e: ChangeEvent<HTMLInputElement>) => set({ minCostUsd: num(e.currentTarget.value) })}
-              onBlur={onRunQuery}
+              onBlur={runIfChanged}
             />
           </InlineField>
         </InlineFieldRow>
@@ -392,7 +393,7 @@ export function QueryEditor(props: Props) {
                 value={query.splitLimit ?? ''}
                 placeholder="10"
                 onChange={(e: ChangeEvent<HTMLInputElement>) => set({ splitLimit: num(e.currentTarget.value) })}
-                onBlur={onRunQuery}
+                onBlur={runIfChanged}
               />
             </InlineField>
           ) : (
@@ -408,7 +409,7 @@ export function QueryEditor(props: Props) {
                 onChange={(e: ChangeEvent<HTMLInputElement>) =>
                   set({ compareTo: e.currentTarget.value.trim() || undefined })
                 }
-                onBlur={onRunQuery}
+                onBlur={runIfChanged}
               />
             </InlineField>
           )}
@@ -445,7 +446,7 @@ export function QueryEditor(props: Props) {
                   value={query.percentile ?? ''}
                   placeholder="95"
                   onChange={(e: ChangeEvent<HTMLInputElement>) => set({ percentile: num(e.currentTarget.value) })}
-                  onBlur={onRunQuery}
+                  onBlur={runIfChanged}
                 />
               </InlineField>
               <InlineField label="Approximate" tooltip="A t-digest: faster on many spans, a small error">
@@ -487,7 +488,7 @@ export function QueryEditor(props: Props) {
                 onChange={(e: ChangeEvent<HTMLInputElement>) =>
                   set({ splitAttribute: e.currentTarget.value.trim() || undefined })
                 }
-                onBlur={onRunQuery}
+                onBlur={runIfChanged}
               />
             </InlineField>
           )}
@@ -500,7 +501,7 @@ export function QueryEditor(props: Props) {
                 value={query.splitLimit ?? ''}
                 placeholder="10"
                 onChange={(e: ChangeEvent<HTMLInputElement>) => set({ splitLimit: num(e.currentTarget.value) })}
-                onBlur={onRunQuery}
+                onBlur={runIfChanged}
               />
             </InlineField>
           )}

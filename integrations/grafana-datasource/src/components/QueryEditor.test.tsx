@@ -131,6 +131,32 @@ describe('QueryEditor', () => {
     expect(search.onRunQuery).toHaveBeenCalledTimes(1);
   });
 
+  // Every other box of the editor: a click in and out of it runs nothing, a change runs the query once.
+  it.each<[string, string, Partial<MagpieQuery>, Partial<MagpieQuery>]>([
+    ['search', 'Limit', { queryType: 'search' }, { limit: 7 }],
+    ['traces', 'Limit', { queryType: 'traces' }, { limit: 7 }],
+    ['traces', 'Min duration', { queryType: 'traces' }, { minDurationMs: 7 }],
+    ['traces', 'Min cost', { queryType: 'traces' }, { minCostUsd: 7 }],
+    ['stats', 'Compare with', { queryType: 'stats' }, { compareTo: '7' }],
+    ['stats', 'Split limit', { queryType: 'stats', splitBy: 'name' }, { splitLimit: 7 }],
+    ['metrics', 'Percentile', { queryType: 'metrics', metric: 'duration' }, { percentile: 7 }],
+    ['metrics', 'Split attribute', { queryType: 'metrics', splitBy: 'attribute' }, { splitAttribute: '7' }],
+    ['metrics', 'Split limit', { queryType: 'metrics', splitBy: 'model' }, { splitLimit: 7 }],
+  ])('%s, %s: a blur runs the query only when the box changed', async (_type, label, query, changed) => {
+    const { onChange, onRunQuery } = setup(query);
+    await userEvent.click(screen.getByLabelText(label));
+    await userEvent.tab();
+    expect(onRunQuery).toHaveBeenCalledTimes(0);
+    await userEvent.type(screen.getByLabelText(label), '7');
+    await userEvent.tab();
+    expect(last(onChange)).toMatchObject(changed);
+    expect(onRunQuery).toHaveBeenCalledTimes(1);
+    // The changed query ran: a second click in and out runs nothing.
+    await userEvent.click(screen.getByLabelText(label));
+    await userEvent.tab();
+    expect(onRunQuery).toHaveBeenCalledTimes(1);
+  });
+
   it('search words run on Enter', async () => {
     const { onChange, onRunQuery } = setup({ queryType: 'search' });
     await userEvent.type(screen.getByLabelText('Search words'), 'r{Enter}');
