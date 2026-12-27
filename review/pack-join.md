@@ -103,7 +103,11 @@ The measured 78 MiB of D-pack-2-9 is right for its own input. "The bound of 512 
 ## Later
 
 6. **`Writer::finish` writes over a file that is there.** `File::create` cuts it to 0 bytes, and an error removes it. `T h_`: "the old file is gone". The names of 4 are never used twice, so this is a second belt. Fix: `create_new(true)`, and remove only a file that this call made.
-7. **The check does not see rows that the pack does not have.** The source is asked for the rows of the FILE only. `T h_`: a source of 2 rows, a pack of 1 row: `Ok(1)`. The tool too: `pack-check testdata/packs/normal/example.pack` with a fourth line in the rows file ends with exit 0. Fix: `check` takes the number of rows of the source and compares; the tool refuses a line too many. Else gate 5 must compare `Checked::rows`: write that into 5.3.
+7. **The check does not see rows that the pack does not have.** The source is asked for the rows of the FILE only. `T h_`: a source of 2 rows, a pack of 1 row: `Ok(1)`.
+
+   The tool too: `pack-check testdata/packs/normal/example.pack` with a fourth line in the rows file ends with exit 0.
+
+   Fix: `check` takes the number of rows of the source and compares; the tool refuses a line too many. Else gate 5 must compare `Checked::rows`: write that into 5.3.
 8. **Eight planted bugs that no test catches**, six of them with a real effect. See the table below.
 
 ## Numbers and limits that I looked at and found right
@@ -150,7 +154,8 @@ The measured 78 MiB of D-pack-2-9 is right for its own input. "The bound of 512 
 What the 8 say:
 
 - **26, the check does not look at the common keys of list 3 and more.** The most important one.
-  `check` stops at the first fault, and in every wrong file of the tests list 2 is wrong too. My test `i_only_a_longer_list_is_wrong` makes files where only a longer list is wrong. It fails with this bug and passes with the right code. Take it over.
+  `check` stops at the first fault, and in every wrong file of the tests list 2 is wrong too.
+- **My test for 26.** It is `i_only_a_longer_list_is_wrong`. It makes files where only a longer list is wrong. It fails with this bug and passes with the right code. Take it over.
 - **22, 23, the check without the Kelvin sign, and with a block that starts inside a word.** No wrong writer makes such a file. Two more bugs for `write::testing::plant`.
 - **20, a list that never goes to the disk.** Only the ignored test of 64 MiB could see it. I did not run that one with the bug.
 - **16, a start text with the magic of a zstd dictionary.** No test makes one in the writer. It is rare: the bytes are no UTF-8, so they can only come from the heads of a frame.
