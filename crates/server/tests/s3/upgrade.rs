@@ -361,10 +361,12 @@ pub fn of_a_store_with_a_log_in_the_bucket(env: &Env) -> Res<Value> {
         }
         let n = new_auto(env, env.endpoint.as_deref(), &format!("{p}-new"), p, d, &ack, &[])?.served(p)?;
         check(&n, &state(&ops), 10, "after the upgrade")?;
-        ensure!(newest(&b)?.1 == NEW, "the newest manifest is not of the new format");
+        if own {
+            wait_for("the upgraded store to be in the bucket", 30, || Ok(newest(&b)?.1 == NEW))?;
+        } // else: killed at once, so the last start may find a manifest of the older format under a log of both builds
         ops.push(n.write(made.new_trace())?);
         n.kill();
-        let n = Srv::writer(env, &format!("{p}-last"), p, &env.dir(&format!("{p}-last")), &[&WRITER[..], &ack].concat())?;
+        let n = new_auto(env, env.endpoint.as_deref(), &format!("{p}-last"), p, &env.dir(&format!("{p}-last")), &ack, &[])?.served(p)?;
         check(&n, &state(&ops), 10, "a new folder after the upgrade")?;
         writes += ops.len();
     }

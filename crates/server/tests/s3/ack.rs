@@ -361,7 +361,7 @@ pub fn a_start_killed_at_each_step(env: &Env) -> Res<Value> {
         let mut dir = env.dir(&format!("{p}-0"));
         let mut steps = 0;
         for stop_at in 1.. {
-            ensure!(stop_at < 60, "{what}: a start with more than 60 steps");
+            ensure!(stop_at < 200, "{what}: a start with more than 200 steps"); // each file of the download is one
             if what != "first" {
                 // The writes of a server that dies: in the log of the bucket alone.
                 let srv = Srv::writer(env, &format!("{p}-a{stop_at}"), &p, &dir, &args)?;
@@ -472,6 +472,9 @@ pub fn servers_that_take_the_store_from_each_other(env: &Env) -> Res<Value> {
         Ok(probes)
     })?;
     let store = exactly_the_answered(&now, &mut all, "after the take-overs")?;
+    // A server that gets no write finds out by its next manifest, and ends too.
+    let next = Srv::writer(env, "ack-take-idle", p, &env.dir("ack-take-idle"), &args)?;
+    ends_as_replaced(&mut std::mem::replace(&mut now, next), "a server with no writes")?;
     now.stop()?;
     Ok(json!({"takeOvers": rounds, "answeredWrites": answered(&all), "probes": probes, "store": store}))
 }
