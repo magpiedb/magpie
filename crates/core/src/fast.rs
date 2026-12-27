@@ -109,9 +109,13 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "kept columns of trace ids found (no open, gate 4c, D302)",
     "times the work of D started again past what it keeps (D454)",
     "cursors of D started again from their kept copy (no open, D457)",
+    // In `FAST_DONE` only (a build has no store): `contains::automaton`.
+    "automatons built for a `contains` or `prefix` of one piece (once for a query, D711)",
 ];
 /// The number of counts.
-pub const FAST_COUNT: usize = 39;
+pub const FAST_COUNT: usize = 40;
+/// 39: see `FAST_NAMES`.
+pub(crate) const AUTOMATONS: usize = 39;
 const WORK_AGAIN: usize = 37;
 const REWOUND: usize = 38;
 pub(crate) const FAST_WORD: usize = 0;
@@ -815,6 +819,10 @@ pub(crate) struct Part {
     /// The cells of B: the matches in the segments Y, by segment and text field, for the searches of both text
     /// fields. Kept while the query lives; their bytes count in the search budget of the call (6.7 point 3, D191).
     cells: Cells,
+    /// `Within`: the automaton of the pattern of `contains.rs`, built ONCE for the query (D711): today's query of
+    /// each text field and the fast search of each use this one. None: the pattern cannot be built (the query is
+    /// refused where today's query is made).
+    pub(crate) pattern: Option<Arc<Regex>>,
     /// The call: its budgets, its fuel, and the columns of the pieces of each segment, opened once for the call (an
     /// open reads the headers of the blocks of a column: D opened the same columns once for each owner and the search
     /// was mostly that).
@@ -866,7 +874,11 @@ impl Part {
         let len = words.iter().map(|w| w.0).max().unwrap_or(0) + 1;
         let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: ask.search.clone() };
         let holes = (1..len as i64).any(|d| !words.iter().any(|w| (w.0 as i64) >= d - 8 && (w.0 as i64) < d + 8));
-        Some(Part { kind, words, uniq, of, len, holes, cells, ask })
+        let pattern = match kind {
+            Kind::Within(contains) => crate::contains::automaton(&crate::contains::pattern(&words[0].1, contains, true)).ok().map(Arc::new),
+            _ => None,
+        };
+        Some(Part { kind, words, uniq, of, len, holes, cells, pattern, ask })
     }
 
     fn kind_index(&self) -> usize {
@@ -890,7 +902,7 @@ pub(crate) struct FastWeight {
     /// `Phrase` of 9 positions or fewer: the phrase in the stitches (C).
     stitches: Option<Box<dyn Weight>>,
     /// `Within`: the pattern of `contains.rs`.
-    pattern: Option<Regex>,
+    pattern: Option<Arc<Regex>>,
     /// The time range of the filter level of the part (`from <= started_at < to`; scan.rs `Scan::range`): D tests
     /// only the candidates inside it. The other answers (A, B, C) are whole: they cost no test of a span.
     pub(crate) range: (Option<i64>, Option<i64>),
@@ -948,9 +960,12 @@ impl FastWeight {
                 stitches = Some(PhraseQuery::new_with_offset(terms).weight(scoring)?);
             }
             Kind::Phrase => {}
+            // The automaton of the part; with none (not reached: the query was refused), the error of its build.
             Kind::Within(contains) => {
-                let p = crate::contains::pattern(&part.words[0].1, contains, true);
-                pattern = Some(Regex::new(&p).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("RegexQueryError: {e}")))?);
+                pattern = Some(match &part.pattern {
+                    Some(p) => p.clone(),
+                    None => Arc::new(crate::contains::automaton(&crate::contains::pattern(&part.words[0].1, contains, true))?),
+                })
             }
         }
         Ok(FastWeight { part, which, fs, searcher, state, word, stitches, pattern, range: (None, None) })
@@ -1069,7 +1084,7 @@ impl FastWeight {
 
     fn within(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
         let Some(info) = self.info(seg)? else { return Ok(None) };
-        let regex = self.pattern.as_ref().expect("a pattern");
+        let regex: &Regex = self.pattern.as_deref().expect("a pattern");
         let (field, wfield) = ([self.fs.input, self.fs.output][self.which], self.fs.w[self.which]);
         let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(wfield)?);
         let has_w = info.has_w[self.which];

@@ -56,6 +56,14 @@ pub(crate) fn pattern(word: &str, before: bool, after: bool) -> String {
     format!("{}{}{}", any(before), wildcard_query_to_regex_str(word), any(after))
 }
 
+/// The automaton of the pattern of one piece (`RegexQuery::from_pattern` builds the same one and gives the same
+/// error). A build is most of the work of a `contains` or `prefix` of one piece on a small store (F198): a query
+/// builds it once (`fast::Part::pattern`, D711), and every build is counted (`testing::FAST_DONE`).
+pub(crate) fn automaton(pattern: &str) -> tantivy::Result<tantivy_fst::Regex> {
+    crate::fast::FAST_DONE[crate::fast::AUTOMATONS].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    tantivy_fst::Regex::new(pattern).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("RegexQueryError: {e}")))
+}
+
 /// The query for `words` ((position, word), as the tokenizer makes them from the text; not empty) in one field.
 /// A word of the first position may be the end of a longer word (only with `inside`), a word of the last position
 /// may be the start of one. The words between are whole words. All at their positions, as in a phrase.
@@ -67,7 +75,7 @@ pub(crate) fn query(field: Field, words: &[(usize, String)], inside: bool, limit
     let pattern = |(pos, word): &(usize, String)| pattern(word, inside && *pos == first, *pos == last);
     let bad = |e: tantivy::TantivyError| Error::InvalidQuery(format!("text: {e}"));
     if let [one] = words {
-        return Ok(Box::new(RegexQuery::from_pattern(&pattern(one), field).map_err(bad)?));
+        return Ok(Box::new(RegexQuery::from_regex(automaton(&pattern(one)).map_err(bad)?, field)));
     }
     let mut q = RegexPhraseQuery::new_with_offset(field, words.iter().map(|w| (w.0 - first, pattern(w))).collect());
     q.set_max_expansions(limit);
