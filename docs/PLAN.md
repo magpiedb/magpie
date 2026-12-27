@@ -1095,3 +1095,42 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | id | decision |
 |---|---|
 | D703 | BUILT. Amends D35. A merge of the rule that would give less than 1.5 times the documents of its OLDEST segment passes over that segment and looks at the next 8 neighbours. Never over a segment with a deleted span (`Seg::take`): its text leaves the disk as soon as before. `purge_plan` follows the same rule, the merges after a load (D606) do not. The rule holds in the span index only: `GROW_TRACES` in `merge.rs` is `false`, because each commit replaces summaries there, so a deleted summary (it holds previews) cannot be told from an old version, and more segments made paging 33% to 36% slower. Why: all segments under 10,000 documents are one level, so each 7 tiny commits wrote a growing segment of up to 47,000 documents again. Tried and dropped: a lower `MIN_LEVEL_DOCS` (more segments and more text searches over them, in scratch runs), and passing over the biggest segment (2,479 segments after 20,000 commits in bursts, where the oldest leaves 25). The price: some more segments, so a phrase, a `contains` and a word can take longer; and a load that writes each span twice keeps little or none of the gain. No format or API change. Numbers: `results/cost-2026-12-26/merge-grow/`. |
+
+## Pieces on by default (ANU-72, 2026-12-27)
+
+| id | decision |
+|---|---|
+| D710 | BUILT. Decided by Anurag on 2026-12-27: `Options::pieces` is on by default in the engine, the packages, `magpie-server` and `import`, and a user can turn it off. No format change: a store opens with either value, and a store that exists keeps its texts as they are. `--pieces` takes `on` or `off` (also `true` and `false`, as every switch after a `=`); a bare `--pieces` still means on, and the next word is its value only when it is `on` or `off`. So an old command line reads as before, but for an import whose file right after the flag is named `on` or `off`: it stops with exit 2, and asks for `--pieces=on ./off` (never a file left out with no error). Another value is refused; before, it meant off with no message. The test feature `pieces-default` (D95) is replaced by its mirror `pieces-off-default`; a release refuses it as before (D340), and CI runs the core suite in both modes. Every harness of `bench/` and `stress/` says its mode and never takes the default. An upgrade does not follow the option: a store that ever had pieces (`next_piece` above 0) is written with pieces again. The published race numbers (F105) are of a development build of 0.1.0 (`4ac8f75`) with pieces off, and say so; the tables of the next release run (`bench/ec2/release.py`) take the store with pieces on as the default. `docs/gate6/acceptance.md` (frozen) names its own condition for the default; this decision is newer. |
+
+## A `contains` and a `prefix` in a store with pieces (ANU-72, 2026-12-27)
+
+| Decision | What | Why |
+|---|---|---|
+| D711 | BUILT. Each one-piece part of a query (`contains` or `prefix`) builds the automaton of its pattern once (`fast::Part::pattern`, `contains::automaton`). Today's query of each text field and the fast search of pieces share it. | It was built for each text field, and once more for each text field where the fast search of pieces is active: 2 builds without pieces, 3 or 4 with. A build was most of a `prefix` of one piece (F213). |
+| D712 | BUILT. The count of the word limit of several pieces reads W from the kept list of the words that only W has (`fast::Words`). It does not walk W. With no room for the list it walks W as before. | A word in both lists is one word, counted in the own list. The walk of W was as long as the walk of the own list (F213). This ends the OPEN of D453 for W. |
+| D713 | BUILT. C takes its words from the count: each word that the count meets is looked up in the stitches' list (`expand::Seams`). The list is not walked. | Every word of a stitch is a word of the text of its field: in the own list or in W. So the look-ups find the same words as the walk did. |
+| D717 | BUILT. The kept list of D712 is MADE only for a pattern with a piece that takes words with any start (a `contains`). A pattern whose pieces all have a start (a `prefix`) takes the list when it is there. Else it walks the words of W with each start, as before D712. | To make the list is a stream of the whole of W. After D712 the first `prefix` of several pieces paid for it; before, it walked only the words with its start. A review found it (`a_prefix_makes_no_kept_list_of_w`). |
+
+The bound of D713: the look-ups stop at a quarter of the words of the stitches' list (64 at least), and C then walks the list as before. A look-up costs more than one step of a walk, so for a very broad piece the walk is the smaller work.
+
+## A phrase in a store with pieces (ANU-72, 2026-12-27)
+
+| Decision | What | Why |
+|---|---|---|
+| D714 | BUILT. B of a phrase lists the segments that own pieces ONCE for each phrase of a call (`FastWeight::owners`, kept in the part of the query: an OR of two phrases has two lists). An owner field whose cell has no range is not asked again. No room for the list: each segment asks again. | Each segment and text field with a pointer asked every segment of the search: 4,900 look-ups with a lock for one count over 70 segments, 26% of a count on 28 segments (F214). |
+| D715 | BUILT. The answer of a phrase in a segment is a sorted list while its spans are few (`fast::Found`), and bits when a list would take as many bytes (a merge of C reserves the tested length: a list that doubles took more). Bits come sooner in two cases: B adds a span in the middle of a list of 64 or more, and a phrase of 10 positions or more (D). | A bit set of the whole segment was made, copied and read word by word for each text field: 39% of a count that finds 87 spans in 454,445 (F214). |
+| D716 | BUILT. The matcher of the own text reads the places of the word with the fewest places in the span first, and of the next word only while a start is left (`fast::read_places`). | It read the places of every word of the phrase for each span with all the words: 39% of the same count. Tantivy's phrase stops in the same way. |
+| D718 | BUILT. The answer of a phrase in a text field with no span is an empty list, never Tantivy's `EmptyScorer` (it was that from D715 to this decision, in no release). | Tantivy takes an `EmptyScorer` out of the OR of the two text fields. The scorer of the other field then stands alone, and Tantivy's phrase scorer names a lower bound where a union names the next match. An AND went on to a later condition over the word limit: a refusal that pieces off does not give (`an_empty_phrase_answer_reaches_no_later_condition`). |
+
+Not decided: the choice of the search inside a filter (D189, D300) for a phrase whose whole answer is the smaller work (F214, "What is left"). A plain word reads one more list in a segment (F215): that is the format, and no change is proposed.
+
+## Pieces on by default: the costs of a write (2026-12-27)
+
+| id | decision |
+|---|---|
+| D730 | BUILT. Changes D645 and D652. The memory of the pieces (W and the seen table) comes off the quarter of the facts, not off the groups. A load with pieces has the workers and the groups of one without, and commits after fewer spans. An import with 1 GiB keeps its workers. |
+| D731 | BUILT. An old version that is replaced is judged at the COMMIT, when every replacement of the batch is known (`prove`). At the first upsert another old version still pointed to it, so a trace that was sent again whole had its hour written again. |
+| D732 | BUILT. A span that is sent again after a restart, when nothing in memory knows its text: the same span is not written (`Writer::stored`). One with other fields and the same texts is written, and its texts keep their pieces: they are cut where the stored ones are (`cut_as`). Before, its hour was written again. |
+| D733 | BUILT. Changes D601. A load commits for its facts and for its time at the END of a group, when the next group could not end before the limit. A commit in the middle of a group leaves one segment more. |
+| D734 | BUILT. A group of a load with pieces has up to a sixteenth more room, off the quarter of the facts (`limits`). Its documents hold 4 to 5% more than the same without pieces, and the load must end with as many groups. |
+| D735 | BUILT, with and without pieces. For the last eighth of a group its segment may hold an eighth more (`build`). A segment that got full there left a very small one behind it. |
