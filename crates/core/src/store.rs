@@ -4236,7 +4236,8 @@ impl Writer {
                 calm = Some(Instant::now() + crate::bulk::CALM);
             }
             // (A commit puts its traces into the cache, also one by hand long after the last write: look again.)
-            if !self.cache.traces.is_empty() || !self.rows.is_empty() {
+            // Not with a write that is in no commit: `rest` keeps them then, and the store would look every minute for ever.
+            if !self.dirty && (!self.cache.traces.is_empty() || !self.rows.is_empty()) {
                 rest.get_or_insert_with(|| Instant::now() + minute());
             }
             // Looked at before every message too: under steady load the wait below never times out.

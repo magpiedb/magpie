@@ -21,6 +21,12 @@ Open:
 - `core (model_2)`: green without the last 5 lines, cancelled with them.
 - The measurement with the last 5 lines: cancelled in the queue.
 
+From a review that read the code (nothing of it was run):
+
+- Fixed: a store with a write in no commit looked at its caches every minute for ever.
+- Not seen to fail, for the list ANU-81: a saved-sum key or a trace id of more than 65,530 bytes is not in the index as a term. A new open has this limit today. With this change a store that rested has it too.
+- An `upsert` of a new span to an old trace after a rest asks for a delete that finds nothing. The answers are the same; the number of the commit goes up by one more.
+
 `packed.rs` `every_postings_file_is_packed_and_reads_back` ("no merge ran") fails sometimes, also without this change: 13 of 300 runs before, 17 of 300 after, 10 at a time (`flaky-packed-test.txt`).
 
 Files (`memory-not-given-back`: the change without its last 5 lines):
