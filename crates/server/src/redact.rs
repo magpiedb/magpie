@@ -205,7 +205,7 @@ const SPAN_RULES: &[&str] = &[
     "span_id is longer than ",
 ];
 
-/// The rules of a score (`Score::normalized`): `score "<name>" on trace|session "<id>": ` and the rule.
+/// The rules of a score (`Score::normalized`, `check_key`): `score "<name>" on trace|session "<id>": ` and the rule.
 const SCORE_RULES: &[&str] = &[
     "ids, name, source, author and eval id must not contain U+001F",
     "a score is on a trace or on a session, not on both",
@@ -214,6 +214,7 @@ const SCORE_RULES: &[&str] = &[
     "value must be a finite number (only a category, a score with a label, may have no value)",
     "a boolean score is 0 or 1",
     "a category score needs a label",
+    "ids, name, source, author and eval id are longer than 65530 bytes together",
 ];
 
 /// A message of `Error::InvalidQuery` or `Error::InvalidSpan` by its known shape; any other: a fixed reason.
@@ -269,6 +270,9 @@ mod tests {
         assert!(out.starts_with("invalid span: span_id is longer than 65530 bytes (detail") && !out.contains("secret"), "{out}");
         let out = s(r#"score "secret" on trace "t": a boolean score is 0 or 1"#);
         assert!(out.starts_with("invalid span: score: a boolean score is 0 or 1 (detail") && !out.contains("secret"), "{out}");
+        let long = magpiedb::Score::new("secret", "s".repeat(65_531), 1.0, 1);
+        let out = error(&magpiedb::internals::check_score_key(&long).unwrap_err());
+        assert!(out.starts_with("invalid span: score: ids, name, source, author and eval id are longer than 65530 bytes together (detail") && !out.contains("secret"), "{out}");
         // A shape that is not known: a fixed reason, never the message.
         let out = q("a new message with 987654 in it");
         assert!(out.starts_with("invalid query: refused (a reason that is not shown) (detail") && !out.contains("987654"), "{out}");
