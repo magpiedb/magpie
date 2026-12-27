@@ -81,6 +81,8 @@ ALLOW = {
         'the Python types are in `_types.py` since ANU-142 (D596), not in the `.pyi`',
     "crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping":
         "README.md is the short page for users since 2026-12-14; docs/reference.md has the API and the GenAI mapping",
+    '5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.':
+        "no AI co-author line (2026-12-27): 54 commits on main had one again, because the rule was only in the memory of one Mac",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

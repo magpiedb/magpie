@@ -1,0 +1,24 @@
+#!/usr/bin/perl
+# GNU `timeout` for macOS, which has none: timeout [-k TIME] [-s SIGNAL] TIME COMMAND. Exit 124 when the time is over.
+use strict; use warnings; use Errno; use Time::HiRes qw(alarm);
+sub secs { my ($n, $u) = ($_[0] // '') =~ /^(\d*\.?\d+)([smhd]?)$/ or do { print STDERR "timeout: bad time\n"; exit 125 };
+           return $n * {'' => 1, s => 1, m => 60, h => 3600, d => 86400}->{$u} }
+my ($kill, $sig, $over) = (0, 'TERM', 0);
+while (@ARGV && $ARGV[0] =~ /^-/) {
+    my $o = shift;
+    if    ($o =~ /^(?:-k|--kill-after=?)(.*)/) { $kill = secs(length $1 ? $1 : shift) }
+    elsif ($o =~ /^(?:-s|--signal=?)(.*)/)     { $sig = length $1 ? $1 : shift; $sig =~ s/^SIG// }
+}
+my $time = secs(shift);
+setpgrp(0, 0);                                  # as GNU does: the signal goes to all that the command started
+my $pid = fork // exit 125;
+if (!$pid) { no warnings 'exec'; exec { $ARGV[0] } @ARGV or do { print STDERR "timeout: $ARGV[0]: $!\n"; exit($!{ENOENT} ? 127 : 126) } }
+$SIG{ALRM} = sub {
+    my $s = $over++ ? 'KILL' : $sig;
+    $SIG{$s} = 'IGNORE' if $s !~ /^(KILL|9)$/;
+    kill $s, 0;
+    alarm $kill if $kill && $over == 1;
+};
+alarm $time;
+1 while waitpid($pid, 0) < 0 && $!{EINTR};
+exit($over ? 124 : $? & 127 ? 128 + ($? & 127) : $? >> 8);

@@ -111,6 +111,7 @@ web/viewer/         the web viewer of magpie-server (React, Vite; pnpm)
 integrations/       Grafana plugin
 bench/              benchmarks, data sets
 stress/             stress tests
+agent-evals/        agent failures as tests
 results/            raw result files. Never edit by hand.
 testdata/           shared query examples
 docs/               plans, findings; agents/: commands, lessons
@@ -122,7 +123,7 @@ docs/               plans, findings; agents/: commands, lessons
 2. Make the change. Add or extend a test that fails without it.
 3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd9-b1048576` (and `... dev zstd9-b1048576 live` if writes changed).
 4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions.
-5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
+5. Commit with a message that says what and why, with no AI co-author line. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
 6. Update the Linear ticket. When a part of the product changes status (built, published, planned), also change its box in `docs/img/architecture.py`, run it, and put the new pictures and status in the Linear project description (PNG copies: the command is in the script). Anurag reads the project page to know where the product is, so keep its words simple.
 
 After a change of an instruction file: `python3 docs/agents/check-split.py`.
