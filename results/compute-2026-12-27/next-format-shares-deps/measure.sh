@@ -7,6 +7,7 @@
 # node: what happens to the library of the Node package.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+[ -n "${CI:-}" ] || { echo "only on a GitHub machine: it changes crates/ and takes the change back with git checkout"; exit 1; }
 echo "$(uname -srm), $(nproc) CPUs, $(rustc --version), $(cargo --version), commit $(git rev-parse --short HEAD)"
 X=target/test-feature-test-next-format
 MARK='magpiedb-built-with-test-feature:test-next-format'
