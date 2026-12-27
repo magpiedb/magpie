@@ -230,7 +230,7 @@
   ]
  },
  {
-  "bug": "17 lists are taken",
+  "bug": "16 lists are taken",
   "verdict": "CAUGHT",
   "tests_that_fail": [
    "each_rule_of_the_format_has_a_file_that_breaks_it"
@@ -244,6 +244,13 @@
    "every_crafted_file_of_the_second_writer",
    "every_row_and_every_list_of_the_normal_packs",
    "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "the limit of the lists is tested for an unknown kind",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
   ]
  },
  {
