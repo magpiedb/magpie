@@ -79,6 +79,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # The tests of this crate (also the files in `tests/`) are built with the test features `test-pieces-by-hand` and
 # `test-gen-layout` (its switch is off unless a test or MAGPIE_TESTING_GEN_LAYOUT=1 turns it on).
 magpiedb = { path = ".", features = ["test-pieces-by-hand", "test-gen-layout"] }
+# One build of Tantivy for these tests, magpie-server, magpie-s3 and magpie-stress.
+magpie-same-features = { path = "../same-features" }
 # SHA-256 of the fixture stores (`tests/fixtures.rs`, `testdata/stores/SHA256SUMS`). Already in the tree: the server uses it.
 ring = "0.17"
 # The size of a zstd decompression context (`tests/ids.rs` T32, D302 version 2 (c)): Tantivy's sstable makes one in C

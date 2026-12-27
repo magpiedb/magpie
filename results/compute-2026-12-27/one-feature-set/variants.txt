@@ -1,0 +1,105 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52082605686 job 161042666508. A: the first version of this branch. B: also the check of openapi.json in a crate of its own (not chosen). The counts of compiled crates are wrong in this file (colours in the text).
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.101.0 (4fe83d837 2026-12-22)
+== base (83d9ad6f Docs: findings and changelog lines of the cost and wait hunt (F198 to F201) (#78))
+tantivy 7 variants: [['test core', 'run stress', 'nf core', 'nf stress'], ['test server', 'nf server'], ['build server'], ['test s3', 'test s3+fault'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 10 variants: [['test core'], ['test server'], ['build server'], ['test s3', 'test s3+fault'], ['run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server'], ['nf stress']]
+s3 4 variants: [['test server'], ['build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 277 units, 248 not built by the commands before (128 libraries)
+test server: 442 units, 302 not built by the commands before (224 libraries)
+build server: 341 units, 23 not built by the commands before (22 libraries)
+test s3: 307 units, 42 not built by the commands before (39 libraries)
+run stress: 179 units, 2 not built by the commands before (1 libraries)
+T base [test --no-run -p magpiedb] 272.22 987.68 41.13 1573136 | compiled 0, tantivy 0, engine 0, s3 0
+T base [test --no-run -p magpie-server] 344.67 1288.75 58.69 1286184 | compiled 0, tantivy 0, engine 0, s3 0
+T base [build -p magpie-server] 114.38 429.94 10.23 1312544 | compiled 0, tantivy 0, engine 0, s3 0
+T base [test --no-run -p magpie-s3] 94.66 354.28 9.48 1311312 | compiled 0, tantivy 0, engine 0, s3 0
+T base [build -p magpie-stress] 48.62 140.00 2.50 1443924 | compiled 0, tantivy 0, engine 0, s3 0
+SIZE base target 4551 MB
+warning: unused build dependency `syn`
+== A (5ea056ef wip one-feature-set A)
+tantivy 5 variants: [['test core', 'build server', 'test s3', 'test s3+fault', 'run stress', 'nf core', 'nf stress'], ['test server', 'nf server'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 8 variants: [['test core'], ['test server'], ['build server', 'test s3', 'test s3+fault', 'run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server'], ['nf stress']]
+s3 4 variants: [['test server'], ['build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 284 units, 255 not built by the commands before (134 libraries)
+test server: 442 units, 249 not built by the commands before (174 libraries)
+build server: 341 units, 19 not built by the commands before (18 libraries)
+test s3: 309 units, 24 not built by the commands before (22 libraries)
+run stress: 186 units, 1 not built by the commands before (0 libraries)
+T A [test --no-run -p magpiedb] 257.53 937.59 40.78 1575868 | compiled 0, tantivy 0, engine 0, s3 0
+T A [test --no-run -p magpie-server] 316.81 1185.91 53.60 1285528 | compiled 0, tantivy 0, engine 0, s3 0
+T A [build -p magpie-server] 85.46 318.40 7.69 1353676 | compiled 0, tantivy 0, engine 0, s3 0
+T A [test --no-run -p magpie-s3] 30.47 110.36 4.51 624608 | compiled 0, tantivy 0, engine 0, s3 0
+T A [build -p magpie-stress] 8.19 21.29 0.59 563852 | compiled 0, tantivy 0, engine 0, s3 0
+SIZE A target 4197 MB
+warning: unused build dependency `syn`
+== B (ac69d4a3 tmp: B, jsonschema in a package of its own)
+tantivy 4 variants: [['test core', 'test server', 'build server', 'test s3', 'test s3+fault', 'run stress', 'nf core', 'nf server', 'nf stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 6 variants: [['test core'], ['test server', 'build server', 'test s3', 'test s3+fault', 'run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server', 'nf stress']]
+s3 3 variants: [['test server', 'build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 284 units, 255 not built by the commands before (134 libraries)
+test server: 401 units, 204 not built by the commands before (136 libraries)
+build server: 341 units, 3 not built by the commands before (2 libraries)
+test s3: 309 units, 24 not built by the commands before (22 libraries)
+run stress: 186 units, 1 not built by the commands before (0 libraries)
+T B [test --no-run -p magpiedb] 271.81 995.90 42.22 1578476 | compiled 0, tantivy 0, engine 0, s3 0
+T B [test --no-run -p magpie-server] 259.16 963.39 46.26 1381868 | compiled 0, tantivy 0, engine 0, s3 0
+T B [build -p magpie-server] 36.96 112.54 2.56 1094960 | compiled 0, tantivy 0, engine 0, s3 0
+T B [test --no-run -p magpie-s3] 30.43 107.47 4.29 625644 | compiled 0, tantivy 0, engine 0, s3 0
+T B [build -p magpie-stress] 7.96 20.64 0.59 560064 | compiled 0, tantivy 0, engine 0, s3 0
+SIZE B target 3912 MB
+
+# run https://github.com/magpiedb/magpie/actions/runs/52082605686 job 161042666705.
+Linux 7.0.0-1021-aws x86_64, 4 CPUs, rustc 1.101.0 (4fe83d837 2026-12-22)
+warning: unused build dependency `syn`
+== B (ac69d4a3 tmp: B, jsonschema in a package of its own)
+tantivy 4 variants: [['test core', 'test server', 'build server', 'test s3', 'test s3+fault', 'run stress', 'nf core', 'nf server', 'nf stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 6 variants: [['test core'], ['test server', 'build server', 'test s3', 'test s3+fault', 'run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server', 'nf stress']]
+s3 3 variants: [['test server', 'build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 284 units, 255 not built by the commands before (134 libraries)
+test server: 401 units, 204 not built by the commands before (136 libraries)
+build server: 341 units, 3 not built by the commands before (2 libraries)
+test s3: 309 units, 24 not built by the commands before (22 libraries)
+run stress: 186 units, 1 not built by the commands before (0 libraries)
+T B [test --no-run -p magpiedb] 279.29 1014.61 27.56 1573556 | compiled 0, tantivy 0, engine 0, s3 0
+T B [test --no-run -p magpie-server] 264.92 1010.02 30.65 1385060 | compiled 0, tantivy 0, engine 0, s3 0
+T B [build -p magpie-server] 37.38 115.56 2.06 1102440 | compiled 0, tantivy 0, engine 0, s3 0
+T B [test --no-run -p magpie-s3] 31.66 117.27 3.27 626544 | compiled 0, tantivy 0, engine 0, s3 0
+T B [build -p magpie-stress] 8.45 22.75 0.46 565564 | compiled 0, tantivy 0, engine 0, s3 0
+SIZE B target 3912 MB
+warning: unused build dependency `syn`
+== A (5ea056ef wip one-feature-set A)
+tantivy 5 variants: [['test core', 'build server', 'test s3', 'test s3+fault', 'run stress', 'nf core', 'nf stress'], ['test server', 'nf server'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 8 variants: [['test core'], ['test server'], ['build server', 'test s3', 'test s3+fault', 'run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server'], ['nf stress']]
+s3 4 variants: [['test server'], ['build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 284 units, 255 not built by the commands before (134 libraries)
+test server: 442 units, 249 not built by the commands before (174 libraries)
+build server: 341 units, 19 not built by the commands before (18 libraries)
+test s3: 309 units, 24 not built by the commands before (22 libraries)
+run stress: 186 units, 1 not built by the commands before (0 libraries)
+T A [test --no-run -p magpiedb] 271.42 1012.63 28.41 1775124 | compiled 0, tantivy 0, engine 0, s3 0
+T A [test --no-run -p magpie-server] 326.75 1252.75 35.22 1284336 | compiled 0, tantivy 0, engine 0, s3 0
+T A [build -p magpie-server] 90.78 342.14 5.90 1350256 | compiled 0, tantivy 0, engine 0, s3 0
+T A [test --no-run -p magpie-s3] 31.20 114.51 3.10 626532 | compiled 0, tantivy 0, engine 0, s3 0
+T A [build -p magpie-stress] 8.22 22.30 0.43 564260 | compiled 0, tantivy 0, engine 0, s3 0
+SIZE A target 4197 MB
+== base (83d9ad6f Docs: findings and changelog lines of the cost and wait hunt (F198 to F201) (#78))
+tantivy 7 variants: [['test core', 'run stress', 'nf core', 'nf stress'], ['test server', 'nf server'], ['build server'], ['test s3', 'test s3+fault'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 10 variants: [['test core'], ['test server'], ['build server'], ['test s3', 'test s3+fault'], ['run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server'], ['nf stress']]
+s3 4 variants: [['test server'], ['build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 277 units, 248 not built by the commands before (128 libraries)
+test server: 442 units, 302 not built by the commands before (224 libraries)
+build server: 341 units, 23 not built by the commands before (22 libraries)
+test s3: 307 units, 42 not built by the commands before (39 libraries)
+run stress: 179 units, 2 not built by the commands before (1 libraries)
+T base [test --no-run -p magpiedb] 269.38 1008.92 27.42 1571564 | compiled 0, tantivy 0, engine 0, s3 0
+T base [test --no-run -p magpie-server] 347.71 1330.85 39.31 1287664 | compiled 0, tantivy 0, engine 0, s3 0
+T base [build -p magpie-server] 121.04 461.90 7.56 1318612 | compiled 0, tantivy 0, engine 0, s3 0
+T base [test --no-run -p magpie-s3] 101.21 383.94 7.11 1320688 | compiled 0, tantivy 0, engine 0, s3 0
+T base [build -p magpie-stress] 53.12 155.74 2.10 1448988 | compiled 0, tantivy 0, engine 0, s3 0
+SIZE base target 4552 MB

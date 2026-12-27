@@ -1,0 +1,29 @@
+[package]
+name = "magpie-same-features"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Gives the tests of magpiedb and magpie-s3, and magpie-stress, the features that a build of magpie-server has, so that cargo builds Tantivy once for all of them."
+
+# Cargo builds a crate again for every set of features that it or a crate under it gets, and the set comes from the
+# packages of the command. magpie-server (axum, tonic, object_store) turns the features below on in crates under
+# Tantivy; with them on here too, `cargo test -p magpiedb`, `cargo build -p magpie-server`, `cargo test -p magpie-s3`
+# and `cargo run -p magpie-stress` share one build of Tantivy. Nothing that is published depends on this crate
+# (cargo leaves a dev-dependency with no version out of the package of `magpiedb`).
+# When a dependency moves and a line below is old, nothing breaks: Tantivy is built more than once again. The check:
+# `python3 results/compute-2026-12-27/one-feature-set/units.py .` prints the commands that share a build. (The tests of
+# magpie-server have a build of their own: `jsonschema`, a dev-dependency, turns more features on.)
+[dependencies]
+errno = "0.3"
+futures-channel = { version = "0.3", features = ["sink"] }
+futures-core = "0.3"
+futures-sink = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["channel", "io", "sink"] }
+getrandom = { version = "0.4", features = ["std", "sys_rng"] }
+libc = { version = "0.2", features = ["extra_traits"] }
+serde_core = "1"
+serde_json = { workspace = true, features = ["raw_value"] }
+slab = "0.4"
+smallvec = { version = "1", features = ["const_generics", "const_new"] }
+zerofrom-derive = "0.1" # the feature `fold` of `syn`, for the macros

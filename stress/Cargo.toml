@@ -13,3 +13,5 @@ serde.workspace = true
 # (`with_json`): the engine must give them back as written. This tool's own code reads no span with that reader.
 serde_json = { workspace = true, features = ["raw_value"] }
 libc = "0.2"
+# One build of Tantivy for this tool, the tests of magpiedb and magpie-server.
+magpie-same-features = { path = "../crates/same-features" }

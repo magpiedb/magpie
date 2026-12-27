@@ -1,0 +1,46 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52089699406 job 161065327409.
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.101.0 (4fe83d837 2026-12-22), cargo 1.101.0 (6b5fa4792 2026-12-16)
+commit fa8c4206
+warning: crate magpiedb@0.3.0 already exists on crates.io index
+warning: crate magpiedb-tantivy@0.3.0 already exists on crates.io index
+   Packaging magpiedb-tantivy v0.3.0 (/home/runner/work/magpie/magpie/crates/tantivy)
+    Packaged 309 files, 4.5MiB (880.8KiB compressed)
+   Packaging magpiedb v0.3.0 (/home/runner/work/magpie/magpie/crates/core)
+warning: ignoring `package.build` entry `build.rs` as it is not included in the published package
+    Packaged 75 files, 3.2MiB (925.3KiB compressed)
+   Verifying magpiedb-tantivy v0.3.0 (/home/runner/work/magpie/magpie/crates/tantivy)
+...
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 42.47s
+   Verifying magpiedb v0.3.0 (/home/runner/work/magpie/magpie/crates/core)
+...
+   Unpacking magpiedb-tantivy v0.3.0 (registry `/home/runner/work/magpie/magpie/target/package/tmp-registry`)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 14s
+   Uploading magpiedb-tantivy v0.3.0 (/home/runner/work/magpie/magpie/crates/tantivy)
+warning: aborting upload due to dry run
+   Uploading magpiedb v0.3.0 (/home/runner/work/magpie/magpie/crates/core)
+warning: aborting upload due to dry run
+package-check: no feature: no test switch
+package-check: pieces-default: refused (the feature `pieces-default` of magpiedb is for the tests of the magpie repository only)
+package-check: test-record-blocks: refused (the feature `test-record-blocks` of magpiedb is for the tests of the magpie repository only)
+package-check: test-pieces-by-hand: refused (the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only)
+package-check: test-gen-layout: refused (the feature `test-gen-layout` of magpiedb is for the tests of the magpie repository only)
+package-check: test-next-format: refused (the feature `test-next-format` of magpiedb is for the tests of the magpie repository only)
+package-check: passed: the published crate builds with no feature and refuses each test feature
+release-check: no Cargo.toml of the workspace turns a test feature of magpiedb on
+📦 Built source distribution to /tmp/sdist/magpiedb-0.3.0.tar.gz
+/tmp/x/magpiedb-0.3.0/Cargo.toml
+/tmp/x/magpiedb-0.3.0/crates/same-features/Cargo.toml
+/tmp/x/magpiedb-0.3.0/crates/tantivy/Cargo.toml
+/tmp/x/magpiedb-0.3.0/crates/core/Cargo.toml
+/tmp/x/magpiedb-0.3.0/bindings/python/Cargo.toml
+Installed 1 package in 1ms
+ + magpiedb==0.3.0 (from file:///tmp/sdist/magpiedb-0.3.0.tar.gz)
+smoke: ok (magpiedb from /tmp/venv/lib/python3.14/site-packages/magpiedb/__init__.py, Python 3.14.4)
+     Running unittests src/lib.rs (target/release/build/magpie-s3/245b23134d576f16/out/magpie_s3-245b23134d576f16)
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.20s
+     Running unittests src/main.rs (target/release/build/magpie-s3/8a3850c758fe05dd/out/magpie_s3-8a3850c758fe05dd)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/release/build/magpie-s3-fault/8a6cd68c465a1e8a/out/magpie_s3_fault-8a6cd68c465a1e8a)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,0 +1,34 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52089699406 job 161065327020. `new` is this branch.
+Linux 7.0.0-1021-aws x86_64, 4 CPUs, rustc 1.99.1 (58cf8f9c3 2026-10-13), cargo 1.99.1 (5f94df478 2026-08-27)
+== base (83d9ad6f Docs: findings and changelog lines of the cost and wait hunt (F198 to F201) (#78))
+tantivy 7 variants: [['test core', 'run stress', 'nf core', 'nf stress'], ['test server', 'nf server'], ['build server'], ['test s3', 'test s3+fault'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 10 variants: [['test core'], ['test server'], ['build server'], ['test s3', 'test s3+fault'], ['run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server'], ['nf stress']]
+s3 4 variants: [['test server'], ['build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 277 units, 248 not built by the commands before (128 libraries)
+test server: 442 units, 302 not built by the commands before (224 libraries)
+build server: 341 units, 23 not built by the commands before (22 libraries)
+test s3: 307 units, 42 not built by the commands before (39 libraries)
+run stress: 179 units, 2 not built by the commands before (1 libraries)
+T base [test --no-run -p magpiedb] 281.91 1013.92 28.00 1754672 | compiled 125, tantivy 1, engine 1, s3 0
+T base [test --no-run -p magpie-server] 340.44 1299.94 38.85 1328200 | compiled 221, tantivy 1, engine 1, s3 1
+T base [build -p magpie-server] 119.70 455.38 7.37 1374928 | compiled 22, tantivy 1, engine 1, s3 1
+T base [test --no-run -p magpie-s3] 102.10 385.20 7.12 1362672 | compiled 37, tantivy 1, engine 1, s3 1
+T base [build -p magpie-stress] 53.11 158.57 2.24 1469576 | compiled 2, tantivy 0, engine 1, s3 0
+SIZE base target 4789 MB
+== new (4ae2ca50 Tests of the engine, magpie-s3 and the stress tool share the server's build of Tantivy)
+tantivy 5 variants: [['test core', 'build server', 'test s3', 'test s3+fault', 'run stress', 'nf core', 'nf stress'], ['test server', 'nf server'], ['build bench', 'build python', 'build scale'], ['build node'], ['test tantivy']]
+core 8 variants: [['test core'], ['test server'], ['build server', 'test s3', 'test s3+fault', 'run stress'], ['build bench', 'build python', 'build scale'], ['build node'], ['nf core'], ['nf server'], ['nf stress']]
+s3 4 variants: [['test server'], ['build server'], ['test s3', 'test s3+fault'], ['nf server']]
+server 3 variants: [['test server'], ['build server'], ['nf server']]
+test core: 286 units, 257 not built by the commands before (136 libraries)
+test server: 442 units, 247 not built by the commands before (172 libraries)
+build server: 341 units, 19 not built by the commands before (18 libraries)
+test s3: 309 units, 24 not built by the commands before (22 libraries)
+run stress: 188 units, 1 not built by the commands before (0 libraries)
+T new [test --no-run -p magpiedb] 274.79 1017.06 29.28 1833264 | compiled 133, tantivy 1, engine 1, s3 0
+T new [test --no-run -p magpie-server] 332.56 1269.87 37.23 1328488 | compiled 169, tantivy 1, engine 1, s3 1
+T new [build -p magpie-server] 91.92 342.04 6.02 1361964 | compiled 18, tantivy 0, engine 1, s3 1
+T new [test --no-run -p magpie-s3] 31.55 115.11 3.16 654512 | compiled 20, tantivy 0, engine 0, s3 1
+T new [build -p magpie-stress] 8.43 22.45 0.45 601980 | compiled 1, tantivy 0, engine 0, s3 0
+SIZE new target 4381 MB
