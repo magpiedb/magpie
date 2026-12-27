@@ -12595,3 +12595,27 @@ Seconds of a first load, median of 4, and B divided by A:
 **Limits.** One laptop and one session. The three real sets are private, so a reader can run `heavy` and `small` only.
 
 **Run it.** `WTA=<checkout A> WTB=<checkout B> results/pieces-first-load-ab/ab-two.sh <out> 4 heavy small`, then `python3 results/pieces-first-load-ab/sum-two.py <out>/on`.
+
+## F217. A load of texts that repeat had three large groups in a commit, and five of eight workers had nothing to do
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl`. Decision D738.
+
+**The cause.** A load commits after 710 MiB of text as it was sent (on this laptop). A group ended after 128 MiB of the text that the pieces LEFT. On `real-lmcache` little is left, so a commit had three large groups. The writer thread then waits for the last of them.
+
+**The change.** A group counts the text as it was sent, as the commit does. The other limit of a group is the memory of its documents, and that one did not change.
+
+The groups in each commit of a load, from a trace of the writer thread:
+
+| Set | Off | On, before | On, now |
+|---|---|---|---|
+| `real-lmcache` | 14, 14, 14, 2 | 3, 3, 3 | 7, 8, 7, 2 |
+| `small` | 12, 4 | 6, 7, 3 | 6, 7, 3 |
+| `heavy` | 10, 10, 10, 10, 11, 10, 3 | the same | the same |
+| `real-swe-smith` | 11, 4 | 8, 3 | 8, 3 |
+| `real-wildchat` | 12 | 8, 3 | 8, 3 |
+
+What it costs on `real-lmcache`: 24 segments and not 9 (44 without pieces), 0.9% more bytes on disk, and 1.6% more instructions. The peak of the memory went down. The other sets keep their segments and their bytes.
+
+**What stays.** `small` and `real-wildchat` have one commit more with pieces than without: F218.
+
+**Test.** `a_load_with_pieces_starts_and_ends_its_groups_where_a_load_without_them_does` counts the groups: 61 without pieces and 1 with them before the change, now the same.

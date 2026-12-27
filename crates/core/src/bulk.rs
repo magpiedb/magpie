@@ -48,6 +48,8 @@
 //! are in the queue until the batch is done; and the document of a span with a cut text is a copy that the writer
 //! thread makes, so its room is asked for BEFORE that (`Bulk::room`), with the piece fields, the words and the stitches
 //! in it (`Fields::texts_room`). Less memory means fewer workers, and then no groups: never a refused write.
+//! A group counts the text as it was sent (D738), as the commit of a load does: with the text that the pieces left, a set
+//! that repeats itself had three large groups in a commit, built side by side on three of eight workers.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -97,7 +99,7 @@ pub(crate) const JOIN_FIRST: usize = 32;
 pub struct Limits {
     /// The workers: each builds one segment at a time.
     pub workers: usize,
-    /// A group ends at this much text (inputs and outputs) ..
+    /// A group ends at this much text (inputs and outputs, as they were sent) ..
     pub text_bytes: usize,
     /// .. or when its documents hold this much memory.
     pub held_bytes: usize,

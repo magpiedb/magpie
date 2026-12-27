@@ -134,13 +134,6 @@ pub(crate) struct Todo {
     _lease: Held,
 }
 
-impl Planned {
-    /// The bytes of a text of `len` bytes that its document holds itself: its own pieces and its end bytes.
-    pub fn own_bytes(&self, len: usize) -> usize {
-        self.values.iter().flatten().map(|(a, b)| b - a).sum::<usize>() + (len - self.end)
-    }
-}
-
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct PlanCounts {
     pub new: u64,

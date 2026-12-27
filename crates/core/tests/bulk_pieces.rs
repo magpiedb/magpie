@@ -39,7 +39,7 @@ impl Drop for Dir {
     }
 }
 
-/// Groups of `text` bytes that the documents hold, from the first span on; the first group of every three is ready last.
+/// Groups of `text` bytes that the caller sent, from the first span on; the first group of every three is ready last.
 fn groups_of(text: usize) -> BulkLimits {
     BulkLimits { workers: 3, text_bytes: text, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 5, fail_group: 0 }
 }
@@ -546,11 +546,12 @@ fn the_words_of_a_load_are_made_side_by_side() {
     st.close().unwrap();
 }
 
-/// The groups start and end a load of a store with pieces at the same writes as in a store with none: the text that the
-/// caller sends decides, not the text that is left after the plan.
+/// The groups start and end a load of a store with pieces at the same writes as in a store with none, and each group ends
+/// where one without pieces ends: the text that the caller sends decides, not the text that is left after the plan. (A
+/// commit counts the text as it was sent too. With large groups of little text it had three of them, and waited for the last.)
 #[test]
-fn a_load_with_pieces_starts_where_a_load_without_them_starts() {
-    let mut loads = [0; 2];
+fn a_load_with_pieces_starts_and_ends_its_groups_where_a_load_without_them_does() {
+    let mut loads = [(0, 0); 2];
     for pieces in [true, false] {
         let dir = Dir::new("start");
         let st = open(&dir.0, opts(pieces), Some(BulkLimits { start_bytes: 400 << 10, ..groups_of(10_000) }));
@@ -562,10 +563,15 @@ fn a_load_with_pieces_starts_where_a_load_without_them_starts() {
             n += 1;
             assert!(n < 1000, "no load");
         }
-        loads[pieces as usize] = n;
+        for k in n..n + 60 {
+            st.write(vec![span(1, k, k as i64, chat(1, 6), String::new())]).unwrap();
+        }
+        st.commit().unwrap();
+        loads[pieces as usize] = (n, testing::bulk_counts(&st)[0]);
         st.close().unwrap();
     }
-    assert_eq!(loads[0], loads[1], "the writes until the load starts");
+    assert_eq!(loads[0], loads[1], "the writes until the load starts, and its groups");
+    assert!(loads[0].1 > 5, "{loads:?}");
 }
 
 /// With the limits of the product: 64 MB of chats with no commit in between turn the groups on in a store with pieces

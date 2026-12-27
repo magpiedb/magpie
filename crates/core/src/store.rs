@@ -2417,7 +2417,7 @@ struct Item {
 struct Waiting {
     docs: Vec<WaitingDoc>,
     room: crate::plan::Room,
-    /// Of the documents of the batch that the group has: their text and the memory they hold.
+    /// Of the documents of the batch that the group has: their text, as it was sent, and the memory they hold.
     text: usize,
     held: usize,
 }
@@ -3274,7 +3274,7 @@ impl Writer {
                 }
             }
         }
-        for WaitingDoc { item, trace, mut doc, mut text, mut held, plans, .. } in waiting.docs.drain(..) {
+        for WaitingDoc { item, trace, mut doc, text, mut held, plans, .. } in waiting.docs.drain(..) {
             let texts: [Option<(&str, Option<&Planned>)>; 2] = std::array::from_fn(|w| self.batch_texts[item][w].as_deref().map(|t| (t, plans[w].as_ref())));
             // The document is made in its own phase (a mark for the tests' allocator, F69): it goes to
             // Tantivy's queue, and its bytes are not the pieces'.
@@ -3283,10 +3283,8 @@ impl Writer {
                 // The texts are in the batch (the queue counts them until it is done), and the document is
                 // a copy of a part of them: its room in the load comes before it.
                 let room = self.bulk.room(&self.index, self.fields.texts_room(&doc, &texts))?;
-                // What the group gets: less text and other bytes than the span has.
-                text -= texts.iter().flatten().filter_map(|(t, plan)| plan.map(|p| t.len() - p.own_bytes(t.len()))).sum::<usize>();
                 doc = self.fields.put_texts(doc, texts, room);
-                held = doc.held_bytes();
+                held = doc.held_bytes(); // (`text` stays the text that was sent: bulk.rs, "Pieces")
             }
             doc.add_u64(self.fields.trace_num, trace);
             drop(_docs);
