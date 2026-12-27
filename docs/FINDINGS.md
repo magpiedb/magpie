@@ -12155,3 +12155,70 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 - One request at a time, no real bucket. Queries with steps keep the small windows. `*word*` over 30 days still costs more than its list.
 - OPEN: with an empty query, the window loop does not end when two traces start near both ends of a 64-bit number of milliseconds. OTLP cannot send such times; a file made by hand can.
+
+## F205. Reading stored text: with pieces on it now costs less than it did with pieces off
+
+**Status: COUNTED** (instructions, unpacked blocks, requests). No times: other work ran on the machine. Date: 2026-12-27. Machine: the Mac of F21. Files: `results/pieces-reads-2026-12-27/`. They hold counts and hashes, no text.
+
+**In plain words.** To show a run, Magpie unpacks the box that holds it and copies the text out. It copied each text up to six times. It also threw the unpacked box away too early and unpacked it again. Now it copies once and keeps the boxes that are in use.
+
+**The causes, by counts.**
+
+- `get_trace`: each stored value was copied three times on its way to the answer, a piece of another span six times.
+- `get_span`, long previews, the light list, the diff: each call unpacked the block of its span again. With pieces on, the block of the owner was unpacked a second time, for a reader of its own.
+- A result page: a store kept 4 unpacked blocks for each segment. The 50 rows of the page of `heavy` lie in 9 blocks, so each call unpacked all 9 again.
+- A block of a store with pieces costs more to unpack: 7.4 instructions for each unpacked byte against 6.0 on `small`. So the same fault was larger with pieces on.
+- Each read looked its columns up by name in every segment, again at each call. In a profile of `dev` with pieces off that was 29% of `get_trace` and 43% of `get_span` (the example `reads` with `READS_LOOP`).
+
+**What changed.**
+
+- A stored span is read where it lies in its block, and only what the answer keeps is copied (`stored.rs`, D720).
+- `get_trace` copies a piece out of the finished text of the answer that has it.
+- All segments of a store share one limit of unpacked blocks, 32 MiB (D721). A commit takes only the blocks of segments that are gone.
+- An owner is looked for in the segment of its reader first (D722).
+- Our Tantivy looks a column up once, and reads the head of a word list only when it is asked for (D723).
+
+**Instructions of one warm call.** In brackets: the blocks that the call unpacked. Before: commit 542920d8. Every answer is the same in the four columns. The tables come from `table.py` in the folder of the results.
+
+`small`, after the load:
+
+| Read | before, off | before, on | now, off | now, on |
+|---|---|---|---|---|
+| 20 whole traces | 6.6 M | 7.6 M | 3.4 M | 4.0 M |
+| 100 single spans | 575.7 M (99) | 818.6 M (112) | 9.6 M | 12.7 M |
+| the light list of 20 traces | 196.0 M (20) | 222.0 M (20) | 48.6 M | 49.5 M |
+| a page of 20 traces for an agent | 324.3 M (40) | 476.7 M (51) | 52.5 M | 71.6 M |
+| 10 diffs of two runs | 195.9 M (20) | 316.9 M (31) | 37.8 M | 51.8 M |
+| a result page, no previews | 11.2 M | 13.0 M | 10.5 M | 11.5 M |
+| a result page, previews of 100 characters | 13.8 M | 17.5 M | 11.5 M | 10.3 M |
+| a result page, previews of 2,000 characters | 15.0 M | 118.5 M (13) | 13.3 M | 14.0 M |
+| the export of 20 traces | 126.3 M (20) | 242.5 M (31) | 122.9 M (20) | 151.0 M (20) |
+
+**On S3, with an empty cache.** `reads <data> <store> cold` counts the ranged requests by the rule of the S3 reader (blocks of 256 KB, one request for each run of missing blocks). No bucket was used.
+
+`small`, after the load:
+
+| Read | before, off | before, on | now, off | now, on |
+|---|---|---|---|---|
+| one trace | 40 (10.6 MB) | 50 (13.3 MB) | 22 (5.9 MB) | 27 (7.2 MB) |
+| one span | 43 (12.1 MB) | 58 (16.9 MB) | 25 (7.4 MB) | 30 (8.5 MB) |
+| a result page, no previews | 133 (51.6 MB) | 277 (87.3 MB) | 114 (46.7 MB) | 253 (81.0 MB) |
+| a result page, previews of 100 characters | 153 (59.5 MB) | 297 (96.5 MB) | 134 (54.5 MB) | 273 (90.2 MB) |
+| a result page, previews of 2,000 characters | 153 (59.5 MB) | 321 (102.8 MB) | 134 (54.5 MB) | 295 (95.9 MB) |
+
+- The store with pieces has 24 span segments here and the one without has 19: the two loads merged at other moments. A read of one trace asks one word list of each segment. For each segment the two stores now ask the same.
+- A result page still asks for twice as much with pieces on. That is the word search: it looks into four word lists of each segment, not two. The previews add nothing to it, long previews 22 requests.
+- With blocks of 1 MiB in the S3 reader the page asks for 55 requests and not 114 (off), 117 and not 253 (on), and for 1.2 to 1.6 times the bytes. A trace gets the same number and 4 times the bytes. Not measured on Amazon S3, so the default stays (D724).
+
+**Proof.**
+
+- `tests/read_cost.rs`: the blocks that a call unpacks, each owner read once, the bytes that `get_trace` asks for. It fails on the code before.
+- `tests/cold_reads.rs`, `a_cold_read_of_one_span_asks_nothing_of_the_other_segments`: the files that a cold `get_span` reads.
+- `tests/trace_memory.rs`: `get_trace` with pieces on takes the memory of pieces off (D611 holds).
+- The planted faults of this change: `plant.py` in the folder of the results.
+
+**Limits.**
+
+- The first read of a block still costs more with pieces on: the block unpacks slower.
+- The export unpacks each block once on both sides. What is left of its difference is that.
+- The limit of 32 MiB is for each open store. The memory of a server with many tenants in use was not measured.
