@@ -5982,8 +5982,10 @@ pub(crate) fn merge_threads(opts: &Options) -> (usize, usize) {
 /// The threads that one open writer store holds for as long as it is open, with these options: its writer thread,
 /// and for each of its two indexes the indexing workers (`indexing_threads`; 1 for the traces index), a segment
 /// updater and the merge threads (`merge_threads`). Not in it: the search pool, which all stores of the process
-/// share (`search_threads`), and the threads that live only while a segment is written or a commit runs. With a log
-/// sink (`Options::log_sink`) one more: the thread that calls the sink.
+/// share (`search_threads`), the threads that live only while a segment is written or a commit runs, and those that a load
+/// with pieces starts for one write (`WORD_THREADS` less one for the words, and one for the cuts). With a log
+/// sink (`Options::log_sink`) one more: the thread that calls the sink. A store with pieces has one more from its first load
+/// on, until it closes: `magpie-ahead` (store/ahead.rs).
 /// `crates/server/tests/threads.rs` measures it.
 pub(crate) fn store_threads(opts: &Options) -> usize {
     let (merges, trace_merges) = merge_threads(opts);

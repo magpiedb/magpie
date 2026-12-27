@@ -588,6 +588,33 @@ fn the_words_of_a_load_are_made_side_by_side() {
     st.close().unwrap();
 }
 
+/// One write with more text than the room of the texts that wait for their words, and texts too large to wait at all: the
+/// load finishes what waits in the middle of the write. No text loses its pointers, and the answers stay.
+#[test]
+fn a_write_larger_than_the_room_of_the_words_keeps_every_pointer() {
+    // Chats up to 80 KB, step by step, then a few of up to 1 MB.
+    let mut all: Vec<Span> = (0..20).flat_map(|t| (0..30).map(move |k| (t, k))).map(|(t, k)| span(t, k, t as i64 * 1000 + k as i64, chat(t, k + 1), String::new())).collect();
+    all.sort_by_key(|s| s.started_at % 1000);
+    all.extend((0..4).map(|k| span(90, k, 90_000 + k as i64, chat(90, 100 * (k + 1)), String::new())));
+    let load = |limits: Option<BulkLimits>| {
+        let dir = Dir::new("large-write");
+        testing::WRITER_BYTES.set(40 << 20); // a small W, so a small write is large
+        let st = open(&dir.0, opts(true), limits);
+        testing::WRITER_BYTES.set(0);
+        st.write(all.clone()).unwrap();
+        st.commit().unwrap();
+        check("a large write", &st);
+        (testing::words_made(&st), testing::piece_counts(&st), st, dir)
+    };
+    let (_, one_by_one, plain, _plain_dir) = load(None);
+    let (made, pieces, st, _dir) = load(Some(groups_of(1 << 20)));
+    println!("{made:?} {pieces:?}");
+    assert!(pieces[1] > 500 && pieces[..15] == one_by_one[..15], "{pieces:?}, and one by one {one_by_one:?}");
+    assert!(made[0] > 0 && made[1] + made[2] > 500 && made[3] == 0, "texts too large to wait, and texts that waited: {made:?}");
+    assert!(made[4] > 1 && made[4] < all.len() as u64 / 2, "the load finished what waited in the middle of the write: {made:?}");
+    same("a large write", &st, &plain);
+}
+
 /// Four writes of more than 512 KiB of texts each.
 fn large_writes() -> Vec<Vec<Span>> {
     (0..4).map(|w| (0..12).flat_map(|t| steps(w * 12 + t, 10)).collect()).collect()
