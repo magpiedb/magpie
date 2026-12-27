@@ -22,7 +22,13 @@ if (!profile) {
 const data = path.join(path.dirname(self), '../../data', profile)
 const dir = path.join(path.dirname(self), `index-${profile}`)
 // bench/magpie variant zstd: core defaults, except no write log and no commit timer (the harness commits).
-const opts = { durability: 'none', commitInterval: null }
+// PIECES=1 as in bench/magpie/run.sh: said here, never the default of the package.
+const PIECES = process.env.PIECES || '0'
+if (!['0', '1'].includes(PIECES)) {
+  console.error(`PIECES must be 0 or 1, not ${PIECES}`)
+  process.exit(2)
+}
+const opts = { durability: 'none', commitInterval: null, pieces: PIECES === '1' }
 const COMMIT_EVERY_BYTES = 64 << 20
 const BATCH = 1000
 const RUNS = 8
@@ -135,6 +141,7 @@ async function query() {
   q.Q8 = await bench(() => store.count({ text: { words: common }, kind: 'tool_call', from: aggFrom }), truth.q8_spans)
   await store.close()
 
+  console.log(`pieces ${opts.pieces}`)
   console.log('times are not results: they count only from a timed run on a quiet machine (AGENTS.md rule 2)')
   for (const [name, ok, note] of checks) console.log(`${name} ok=${ok} ${note}`)
   for (const [k, v] of Object.entries(q)) {

@@ -562,7 +562,10 @@ fn a_long_string_of_another_trace_stays_inside_the_reservation() -> Result<()> {
             other.name = "b-name".to_string();
             match which {
                 "name" => other.name = format!("b{}", "x".repeat(n)),
-                "span_id" => other.span_id = format!("d{}", "x".repeat(n)),
+                "span_id" => {
+                    testing::OLD_IDS.set(true); // a store of an older build can have it
+                    other.span_id = format!("d{}", "x".repeat(n))
+                }
                 _ => other.tags = vec![format!("b{}", "x".repeat(n))],
             }
             spans.push(other);

@@ -552,6 +552,21 @@ test('options: commit timer, lz4, zstd level, durability os', async () => {
   await z.close()
 })
 
+test('options: a repeated text is kept once by default, and `pieces: false` writes every text whole', async () => {
+  const input = Array.from({ length: 1200 }, (_, i) => `word${(i * 7919) % 5000}`).join(' ')
+  for (const [options, kept] of [[{}, true], [{ pieces: true }, true], [{ pieces: false }, false]]) {
+    const dir = newDir()
+    const s = await Store.open(dir, { ...quiet, ...options })
+    await s.write([1, 2, 3].map((i) => ({ traceId: 't', spanId: `s${i}`, kind: 'k', startedAt: i, input })))
+    await s.commit()
+    assert.deepEqual((await s.getTrace('t')).map((x) => x.input), [input, input, input])
+    await s.close()
+    // The commit of a store holds the number of its next piece: 0 when every text is whole.
+    const { payload } = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'))
+    assert.equal(JSON.parse(payload).next_piece > 0, kept, JSON.stringify(options))
+  }
+})
+
 test('errors: invalid input is a rejected Promise with the error text, and the store still works', async () => {
   const s = await filled()
   const bad = [
