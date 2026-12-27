@@ -13,15 +13,16 @@ The bugs are a JSON list, or the list BUGS of a Python file. One bug:
 `old` and `new` can be two lists of the same length: several places of the file. `test` is what comes after
 `cargo test --release`. Each `old` must be in the file exactly once.
 
-- The worktree is a linked one with no uncommitted change, never the checkout that you call this from:
+- The worktree is a linked one, on no branch, with no uncommitted change, never the checkout that you call this from:
   `git worktree add --detach <folder> HEAD`. Nothing else may build there while this runs.
 - The code without the bugs is run first. A test that fails there, or runs nothing, stops the script.
 - The file is put back after each bug, also after Ctrl-C or SIGTERM. After a SIGKILL the next run refuses the worktree.
 - rustc keeps its work between the bugs (ENV below), in the folder target/plant of the worktree. The first build makes
   every dependency, so use one worktree for a whole list. The times of these builds are no measurement of the engine.
-- The limit is for the run of the test, not for its build. A test that does not end in time counts as found.
+- The limit is for the run of the test, not for its build. A test that does not end in time counts as found. A run that
+  ends with an error before a test starts does not.
 
-<out.jsonl> gets one line of JSON for each bug. `seconds` is the run of the test, `build_seconds` its build.
+<out.jsonl> is a new file. It gets one line of JSON for each bug. `seconds` is the run of the test, `build_seconds` its build.
 """
 import argparse, json, os, runpy, signal, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -46,6 +47,8 @@ def scratch(folder):
         sys.exit(f"plant: {top} is your own checkout. Make a scratch worktree: git worktree add --detach <folder> HEAD")
     if git(top, "rev-parse", "--path-format=absolute", "--git-dir") == git(top, "rev-parse", "--path-format=absolute", "--git-common-dir"):
         sys.exit(f"plant: {top} is the main checkout, not a scratch worktree")
+    if git(top, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD":
+        sys.exit(f"plant: {top} is on a branch, so somebody may work there. A scratch worktree is made with --detach")
     if git(top, "status", "--porcelain", "--untracked-files=no"):
         sys.exit(f"plant: {top} has uncommitted changes")
     return Path(top)
@@ -112,14 +115,14 @@ def plant(top, bugs, out_file, limit):
         if code or not ran:
             sys.exit(f"plant: without a bug: {' '.join(test)}: exit {code}, {ran} tests passed\n{out[-3000:]}")
     missed = []
-    with open(out_file, "w") as rows:
+    with open(out_file, "x") as rows:
         for b, (path, text, bad) in zip(bugs, texts):
             try:
                 path.write_bytes(bad.encode())
                 code, out, built, ran = run(top, b["test"], limit)
             finally:
                 path.write_bytes(text.encode())
-            found = code not in (0, "does not build")
+            found = code not in (0, "does not build") and any(l.startswith("running ") and l.split()[1] != "0" for l in out.splitlines())
             failed = sorted({l.split()[1] for l in out.splitlines() if l.startswith("test ") and l.endswith("FAILED")})
             row = {"bug": b["bug"], "what": b["what"], "file": b["file"], "old": b["old"], "new": b["new"], "test": b["test"], "found": found, "exit": code, "failed": failed, "seconds": ran, "build_seconds": built}
             rows.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -164,6 +167,7 @@ def self_test():
 
         def call(want, text, *rows, where=copy, more=(), cwd=repo, during=None):
             bugs.write_text(json.dumps(rows))
+            out.unlink(missing_ok=True)
             p = subprocess.Popen([sys.executable, str(me), str(where), str(bugs), str(out), *more], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if during:
                 during(p)
@@ -187,6 +191,13 @@ def self_test():
         call(1, "your own checkout", minus, where=copy, cwd=copy)
         call(1, "main checkout", minus, where=repo, cwd=me.parent)
 
+        subprocess.run(["git", "-C", str(copy), "checkout", "-qb", "work"], check=True, env=env)
+        call(1, "on a branch", minus)
+        subprocess.run(["git", "-C", str(copy), "checkout", "-q", "--detach"], check=True, env=env)
+        out.write_text("an older result")
+        p = subprocess.run([sys.executable, str(me), str(copy), str(bugs), str(out)], cwd=repo, env=env, capture_output=True, text=True)
+        assert p.returncode == 1 and "is there already" in p.stderr and out.read_text() == "an older result", p
+
         def stop(p):
             for _ in range(600):
                 if "loop {}" in (copy / "src/lib.rs").read_text():
@@ -197,6 +208,7 @@ def self_test():
         call(143, "", hang, during=stop)
         (copy / "src/lib.rs").write_text(lib + "\n")
         bugs.write_text(json.dumps([minus]))
+        out.unlink(missing_ok=True)
         p = subprocess.run([sys.executable, str(me), str(copy), str(bugs), str(out)], cwd=repo, env=env, capture_output=True, text=True)
         assert p.returncode == 1 and "uncommitted changes" in p.stderr, p
         assert not (repo / "not-here").exists()
@@ -213,6 +225,8 @@ def main():
     p.add_argument("--only", nargs="+", default=[], metavar="NAME")
     a = p.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    if os.path.exists(a.out):
+        sys.exit(f"plant: {a.out} is there already")
     bugs = load(a.bugs, a.only)
     missed = plant(scratch(a.worktree), bugs, a.out, a.limit)
     print(f"plant: {len(bugs) - len(missed)} of {len(bugs)} bugs caught" + (f", MISSED: {', '.join(missed)}" if missed else ""))
