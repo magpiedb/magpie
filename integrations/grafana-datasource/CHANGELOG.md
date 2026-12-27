@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The query editor runs the query again only when a box changed, not each time you leave it.
+
 ## 0.1.2 (2026-12-20)
 
 No change for a user. The programs are the ones of 0.1.1, built with Go 1.27.5.
