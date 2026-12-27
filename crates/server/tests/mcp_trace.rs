@@ -224,7 +224,7 @@ async fn a_page_unpacks_each_block_once_and_holds_few() {
     }
     let ([(blocks, peak), again], owners) = work(dir.path()).await;
     assert!(owners > 0, "no owner read: the case asks nothing");
-    assert!((10..=20).contains(&blocks), "{blocks} blocks of 10 segments");
+    // 6 spans in each segment: the 50 rows are in 9 of them, and so are their owners.
+    assert_eq!((blocks, again.0), (9, 0), "blocks unpacked, and for the same page again");
     assert!(peak < 24 * BLOCK as isize, "{peak} bytes at one time");
-    assert_eq!(again.0, 0, "the store has the blocks still");
 }
