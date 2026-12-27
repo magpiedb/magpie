@@ -36,7 +36,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           BEFORE: ${{ github.event.before }}
-        run: git fetch --no-tags --depth=1 origin "$BEFORE" && .github/ci-changes.py "$BEFORE" HEAD >> "$GITHUB_OUTPUT"
+        run: .github/ci-changes.py --self-test && git fetch --no-tags --depth=1 origin "$BEFORE" && .github/ci-changes.py "$BEFORE" HEAD >> "$GITHUB_OUTPUT"
       - run: .github/ci-changes.py --self-test
       - id: changes
         if: github.event_name == 'pull_request'
