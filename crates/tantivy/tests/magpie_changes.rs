@@ -7,12 +7,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
     Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
 };
-use tantivy::indexer::{NoMergePolicy, SingleSegmentIndexWriter};
+use tantivy::indexer::{NoMergePolicy, SingleSegmentIndexWriter, UserOperation};
 use tantivy::postings::{Postings, COUNTS};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocSet, Index, IndexWriter, Term, TERMINATED};
@@ -728,4 +729,36 @@ fn the_blocks_of_all_segments_have_one_limit() {
     writer.merge(&old).wait().unwrap();
     reader.reload().unwrap();
     assert_eq!((reader.searcher().segment_readers().len(), blocks.bytes()), (1, 0), "no block of a segment that is gone");
+}
+
+/// A worker that meets a full disk ends, and the caller gets the error of the disk, whoever sees it first: an add after
+/// the worker has ended, the commit, or the end of the writer. (Before, only the commit said why. The others said that a
+/// worker thread had an error, and Magpie did not see that the disk was full.)
+#[test]
+fn a_worker_that_fails_says_why_in_every_order() {
+    for first in ["add", "run", "commit", "end"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, index) = watched_index(dir.path(), false);
+        let mut writer = one_writer(&index);
+        folder.seen.lock().unwrap().fail_from = Some(PARTS[0].to_string());
+        writer.add_document(numbered(&index, 0)).unwrap();
+        // The adds go into a queue until the worker has ended.
+        let refused = |add: &dyn Fn() -> tantivy::Result<u64>| {
+            let until = Instant::now() + Duration::from_secs(60);
+            loop {
+                if let Err(e) = add() {
+                    return e;
+                }
+                assert!(Instant::now() < until, "{first}: the worker did not end");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let error = match first {
+            "add" => refused(&|| writer.add_document(numbered(&index, 1))),
+            "run" => refused(&|| writer.run([UserOperation::Add(numbered(&index, 1))])),
+            "commit" => writer.commit().unwrap_err(),
+            _ => writer.wait_merging_threads().unwrap_err(),
+        };
+        assert!(error.to_string().contains("no room (test)"), "{first}: {error}");
+    }
 }

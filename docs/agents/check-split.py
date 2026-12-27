@@ -42,7 +42,7 @@ ALLOW = {
     "cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with long texts that the store cuts (ANU-72 build step 2): prints how many long texts it made and how many queries over a cut it asked; fails under a floor":
         "since ANU-72 change 3b-2 (D160) `model_cut` makes pointers with Options::pieces: the command stays, its comment says what it prints now",
     "MAGPIE_TESTING_CUT_TEXTS=1 cargo test --release -p magpiedb -- --test-threads=4   # the whole core suite with the test switch on: every store cuts its texts of 256 bytes or more (a second run, not in place of the run with the switch off)":
-        "the test switch `testing::CUT_TEXTS` and its variable are gone since ANU-72 change 3b-2 (D160): Options::pieces cuts; the command is the feature `pieces-default`",
+        "the test switch `testing::CUT_TEXTS` and its variable are gone since ANU-72 change 3b-2 (D160): Options::pieces cuts; pieces are on by default since D710, the other mode is the feature `pieces-off-default`",
     "CUT=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with the test switch on: store and result file get \"-cut\" in the name, the result says `\"cut_texts\": true`; the answers must still pass":
         "`CUT=1` is gone since ANU-72 change 3b-2 (D160) and refused: `PIECES=1 bench/magpie/run.sh` loads with Options::pieces",
     "cargo run --release -p magpie-stress -- crash --cut --durability disk --n 20 --tag anu72-step2-disk   # the crash test with the switch on and long texts (only `crash` takes --cut); the result says how many texts were cut":

@@ -562,6 +562,7 @@ fn an_incomplete_candidate_is_unknown_even_beside_a_match() {
 #[test]
 fn a_long_verify_id_is_found_and_a_small_bound_stops_the_scan() {
     let long = "L".repeat(65_531);
+    testing::OLD_IDS.set(true); // a store of an older build can have it
     let mut failed = tool(&long, "tl", "lookup", 10, 20);
     failed.status = Status::Error;
     let f = Fixture::new("long-id", vec![failed, tool("short", "s", "lookup", 30, 40)]);

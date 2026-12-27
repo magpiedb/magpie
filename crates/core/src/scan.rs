@@ -448,7 +448,7 @@ pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
             }
             let (own, w) = (seg.inverted_index([store.fields.input, store.fields.output][which])?, seg.inverted_index(store.fields.w[which])?);
             let started = std::time::Instant::now();
-            let got = crate::expand::walk(&p, &own, &w, None, &store.scan.walks);
+            let got = crate::expand::walk(&p, &own, &w, None, None, None, &store.scan.walks);
             out[4] += started.elapsed().as_nanos() as u64;
             out[0] += 1;
             out[match got {

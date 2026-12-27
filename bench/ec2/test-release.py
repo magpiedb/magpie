@@ -47,6 +47,9 @@ def reports(root):
             if not on and p == "heavy":
                 data["ingest_seconds"] = 10
                 data["queries"]["Q8"]["warm_ms"] = [1] * 7
+            if on and p == "heavy":
+                # The other sign than pieces off: a table that calls the wrong store the default shows it.
+                data["queries"]["Q8"]["warm_ms"] = [0.001] * 7
             save(result, data)
             m["pieces"] = on
             m["planned"] = m["planned"][:1]
@@ -65,8 +68,13 @@ def reports(root):
             key = key.replace("-local", f"-conns{c}-local")
         if step == "steady" and "@s3" in e:
             key = key.replace("-steady-s3", "-s3")
-        r = read(sorted(historical.glob("?/" + key))[0])
+        # F145 never ran pieces on S3, nor for the steady load on 8 CPUs: there the other file stands in.
+        r = read((sorted(historical.glob("?/" + key)) or sorted(historical.glob("?/" + key.replace("-pieces", ""))))[0])
+        if step == "queries" and (e, data) == ("magpie@local", "swe"):
+            r["queries"]["trace_by_id"][0]["warm"]["median_ms"] = 1e6   # pieces off loses, on (the default) wins
         r.update(machine=plan["run"], engine=e, gate=dict(load=0, free=99, max_load=2))
+        if e == "magpie+pieces@s3" and step == "queries":
+            r["store_of"] = e
         if step == "queries-latest":
             r["queries"] = {"trace_by_id": r["queries"]["trace_by_id"]}
         worker.redact(r)
@@ -89,6 +97,19 @@ def reports(root):
                 "false now\tdocs-site/benchmarks.mdx Q8 heavy: win" in audit and "still true" in audit, "claim change")
         require("2026-12-13" in (staged / "ROWS.md").read_text() and "2026-12-05" in (staged / "ROWS.md").read_text()
                 and (staged / f"SpurDB-{BASE}.md").read_text().count("### ") == 5, "missing session or table")
+        rows, spur = (staged / "ROWS.md").read_text(), (staged / f"SpurDB-{BASE}.md").read_text()
+        section = lambda text, title: text.split(f"### {title}\n")[1].split("\n### ")[0]
+        line = lambda text, start: next(l for l in text.splitlines() if l.startswith(start))
+        require("**win**" in line(section(rows, "Default (pieces on), median ms of seven warm runs"), "| Q8").split("|")[5]
+                and "**loss**" in line(section(rows, "Pieces off, median ms of seven warm runs"), "| Q8").split("|")[5]
+                and rows.count("| Default (pieces on) | Pieces off |") == 2, "ROWS.md: the default store is the one with pieces on")
+        head = [x.strip() for x in line(section(spur, "`swe` local disk, 4 CPUs"), "| |").split("|")]
+        one = [x.strip() for x in line(section(spur, "`swe` local disk, 4 CPUs"), "| One whole trace by id, warm").split("|")]
+        require(head[4:] == ["Magpie, pieces off", "Magpie (default, pieces on)", "Default Magpie against SpurDB", ""]
+                and one[4].startswith("1,000,000") and one[6].startswith("win"), "SpurDB: the default store is the one with pieces on")
+        require("| Magpie (default, pieces on) |" in section(spur, "`long` S3, 4 CPUs"), "SpurDB: S3 without the default store")
+        eight = line(section(spur, "`long` local disk, 8 CPUs"), "| Steady load of 300 s").split("|")
+        require(eight[5].strip() != "-", "SpurDB: no steady load of the default store on 8 CPUs")
         require(not (staged / "state.json").exists(), "private state copied")
         dest.write_bytes(dest.read_bytes() + b" ")
         expect("result digest mismatch", lambda: release.report(mock))
@@ -297,8 +318,9 @@ def rehearse(root):
 
 
 if __name__ == "__main__":
+    # `test-release.py reports`: only the tables, from the archived files (seconds, no build).
     with tempfile.TemporaryDirectory(prefix="magpie-release-") as tmp:
         try:
-            rehearse(Path(tmp).resolve())
+            (reports if sys.argv[1:] == ["reports"] else rehearse)(Path(tmp).resolve())
         finally:
             os.chdir(HERE)

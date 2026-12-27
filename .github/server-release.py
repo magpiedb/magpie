@@ -416,7 +416,7 @@ def self_test():
                binary_problems(fake_macho(0x01000007, signed=False), "macos-x64"))
 
         # The mark of a test feature: pack takes the file (it reads only the header), check refuses it.
-        marked = fakes["linux-x64"] + b"magpiedb-built-with-test-feature:pieces-default"
+        marked = fakes["linux-x64"] + b"magpiedb-built-with-test-feature:pieces-off-default"
         d = build("test-feature", dict(fakes, **{"linux-x64": marked}))
         expect(False, "a binary built with a test feature", check_problems(tag, d, v))
 

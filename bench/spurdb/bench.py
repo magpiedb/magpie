@@ -11,7 +11,7 @@
 
 <engine> = name[+option...]@storage, for example:
   spurdb-iceberg@local  spurdb-parquet@s3  magpie@local  magpie+pieces+t4@local  magpie+os@local  magpie@s3
-Options of Magpie: pieces (--pieces), tN (N indexing threads: a build for this test only, magpie-threads.patch),
+Options of Magpie: pieces (--pieces on; without it --pieces off), tN (N indexing threads: a build for this test only, magpie-threads.patch),
 os (--durability os). Options of both: c8 (8 CPUs, not 4), b2 / any word: a label only.
 
 A server runs alone in its own systemd unit: AllowedCPUs 0-3 (or 0-7), MemoryMax 16G, no swap. The sender and the
@@ -116,8 +116,7 @@ class Engine:
         if read_only:
             return cmd + ["--s3", self.s3, "--read-only", "--cache-dir", f"{self.dir}/cache", "--cache-mb", "200000"] + ports, env
         cmd += ["--dir", f"{self.dir}/db"] + ports
-        if "pieces" in self.opts:
-            cmd += ["--pieces"]
+        cmd += ["--pieces", "on" if "pieces" in self.opts else "off"]
         if "os" in self.opts:
             cmd += ["--durability", "os"]
         if self.storage == "s3":
