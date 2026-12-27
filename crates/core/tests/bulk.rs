@@ -551,44 +551,43 @@ fn a_commit_of_a_load_for_its_time_cuts_no_group_short() {
         let late = |since: Instant, ms: u64| since.elapsed() >= Duration::from_millis(ms);
         let sleep_until = |since: Instant, ms: u64| std::thread::sleep(Duration::from_millis(ms).saturating_sub(since.elapsed()));
 
-        // Three fast groups and the first batch of the fourth: the next group has time enough. No commit.
+        // A fast group and the first batch of the second: the next group has time enough. No commit. (A group that takes two
+        // fifths of the time gets one: the next could end after four fifths.)
         let start = Instant::now();
-        let mut written = 0;
-        for groups in 0..3 {
-            let (n, committed) = end(&mut write, groups);
-            written += n * 10;
-            if late(start, WAIT / 2) {
-                return None;
-            }
-            assert_eq!(committed, 0, "a commit after group {} of a load that has just begun", groups + 1);
+        let (n, committed) = end(&mut write, 0);
+        let mut written = n * 10;
+        if late(start, WAIT / 5 * 2) {
+            return None;
         }
+        assert_eq!(committed, 0, "a commit after the first group of a load that has just begun");
         let first = Instant::now(); // the writer had its first batch before this
         written += 10;
         let begun = write();
-        // The time is nearly over, in the middle of the group: the commit waits for its end, and is there then.
-        sleep_until(first, WAIT / 100 * 70);
+        // More than half of the time is over, in the middle of the group: a third one could end too late. The commit waits for
+        // the end of this one, and is there then. (Not later than this: the machine needs the rest of the time to end it.)
+        sleep_until(first, WAIT / 100 * 57);
         written += 10;
         let middle = write();
-        let (n, committed) = end(&mut write, 3);
+        let (n, committed) = end(&mut write, 1);
         written += n * 10;
         if late(start, WAIT) {
             return None;
         }
-        assert_eq!((begun, middle), ((3, 0), (3, 0)), "a commit in the middle of a group");
-        assert_eq!(committed, written, "the time is nearly over: a commit at the end of group 4");
+        assert_eq!((begun, middle), ((1, 0), (1, 0)), "a commit in the middle of a group");
+        assert_eq!(committed, written, "a third group could end too late: a commit at the end of group 2");
 
         // A slow load: one group takes half of the time. The next one could end after it, so the commit comes now.
         let start = Instant::now();
         written += 10;
-        assert_eq!(write().0, 4);
+        assert_eq!(write().0, 2);
         let first = Instant::now();
         sleep_until(first, WAIT / 2);
-        let (n, committed) = end(&mut write, 4);
+        let (n, committed) = end(&mut write, 2);
         written += n * 10;
         if late(start, WAIT) {
             return None;
         }
-        assert_eq!(committed, written, "a slow load: a commit at the end of group 5");
+        assert_eq!(committed, written, "a slow load: a commit at the end of group 3");
         st.close().unwrap();
         Some(())
     };
