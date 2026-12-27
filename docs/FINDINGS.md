@@ -12144,7 +12144,7 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 | `*efun*`, 1.2 M spans with 7.2 M unique words | 24.2 and 24.4 s | 4.2 and 4.4 s |
 | the same, 24 hours | 17.6 and 17.6 s | 1.6 and 1.5 s |
 | a score condition, 800,030 traces | 1,363 and 1,331 ms | 394 and 391 ms |
-| no join | 7 to 25 ms | the same |
+| no condition on spans or scores | 5 to 25 ms | the same |
 
 **Two forms that were wrong.** A test fails for each.
 
