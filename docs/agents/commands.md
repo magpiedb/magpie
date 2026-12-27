@@ -149,6 +149,10 @@ python3 results/anu118/plant.py R <a scratch worktree of the branch> <out.jsonl>
 # Upgrade in place, gate N (ANU-118): the test format 15 is the test feature `test-next-format`, ALWAYS in its own target folder.
 cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test fixtures --test fixtures_more --test upgrade -- --test-threads=4   # every fixture of format 14 upgraded to 15 (Auto, the call, undo, finalize), the door with Never
 cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format -- --test-threads=4   # the whole core suite with format 15
+# The tight pack, gate 3 (ANU-157): packs exist in the test format only (crates/core/docs/agent-pack-docs.md).
+cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_docs -- --test-threads=4 --nocapture   # every reader of a packed span against a control store; PACK_DOCS_SEEDS=24..400 for more seeds
+results/pack-gate3/bytes.sh <a scratch folder>   # packs off: the same input written by origin/main and by this tree, the files compared
+python3 results/pack-gate3/plant.py <a scratch folder>   # the planted bugs of gate 3, in a worktree of HEAD (CHECK=1: only a look that every bug has its one place)
 MAGPIE_MODEL_KEEP=/tmp/NEW cargo test --release -p magpiedb --test model model_two_builds -- --nocapture   # the model test of two builds, step 1: the build of format 14 keeps 48 stores (24 cases, each as a kill leaves it and closed)
 MAGPIE_MODEL_OLD=/tmp/NEW cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test model model_two_builds -- --nocapture   # step 2: the build of format 15 upgrades each store in place and checks it against the reference of its own run of the same case
 cargo build --release -p magpie-stress && cp target/release/magpie-stress /tmp/stress-old   # the stress tool of the build of format 14, for --old-bin

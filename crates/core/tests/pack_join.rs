@@ -561,7 +561,13 @@ fn the_check_and_the_reader_agree_on_every_case_file() {
     }
     eprintln!("case files and normal packs: both take {}, both refuse {}; right in form and wrong in fact: {in_fact:?}", n[1], n[0]);
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!(in_fact, WRONG_IN_FACT, "the files that only the check before a publish can refuse (3.11)");
+    // The file `schema-15` is refused by a build of schema 14. A build of the test format (the test feature
+    // `test-next-format`, format 15) reads it (3.12), and then its list is wrong in fact, as the lists of the others.
+    let mut want = WRONG_IN_FACT.to_vec();
+    if cfg!(feature = "test-next-format") {
+        want.insert(6, "schema-15");
+    }
+    assert_eq!(in_fact, want, "the files that only the check before a publish can refuse (3.11)");
 }
 
 /// (c) Files of the writer with one changed bit, and cut files: the check and the reader say the same.

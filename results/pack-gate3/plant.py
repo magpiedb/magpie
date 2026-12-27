@@ -4,9 +4,10 @@
 
 It makes a worktree of HEAD in the scratch folder, with a target folder of its own (docs/agents/lessons.md: never
 plant in the tree you work in, and two checkouts never share a target folder). There it plants one bug at a time in
-the code of gate 3, runs `--test pack_docs` in a release build of the test format, every test to its end, and says
-which tests fail. A bug that no test catches is NOT CAUGHT. With no name it plants every bug and writes planted.json
-next to this file. First it runs the tests on the unchanged copy: they must all pass.
+the code of gate 3, runs the tests of the gate in a release build of the test format, every test to its end, and says
+which tests fail (`--test pack_docs --test pack_rule`). A bug that no test catches is NOT CAUGHT. It writes
+planted.json next to this file: with no name every bug, with names the rows of those bugs in place of their old ones.
+First it runs the tests on the unchanged copy: they must all pass.
 """
 import subprocess, sys, re, json, os
 O='crates/core/src/owners.rs'; P='crates/core/src/packs.rs'; S='crates/core/src/store.rs'; U='crates/core/src/store/publish.rs'; Q='crates/core/src/query.rs'
@@ -43,6 +44,13 @@ bugs=[
  ("the publish leaves the tables of the packed traces in the cache", U, "        self.cache.forget_nums(&nums);", "        let _ = &nums;"),
  ("the publish deletes the packed documents of older packs too", U, "Box::new(packs::Unpacked(Box::new(gone)))", "Box::new(gone)"),
  ("the publish writes the pack id of the pack before into its documents", U, "            new.add_u64(pk_pack, id);", "            new.add_u64(pk_pack, id.saturating_sub(1));"),
+ # packs.rs: rule I4 itself (tests/pack_rule.rs writes documents against the rule)
+ ("rule I4 does not look for a stored text of a packed document", P, "                if d.get_first(*field).is_some() {", "                if false && d.get_first(*field).is_some() {"),
+ ("rule I4 takes two documents that name one row", P, "            if !named.insert((pack, row)) {", "            named.insert((pack, row));\n            if false {"),
+ ("rule I4 takes a row after the last one of its pack", P, "            if row >= rows {", "            if false && row >= rows {"),
+ ("rule I4 takes a document with one of its two numbers", P, "                ([], []) => continue,", "                ([], []) | ([], [_]) => continue,"),
+ ("rule I4 does not read the word lists", P, "                    if packed_here.contains(&doc) {", "                    if false && packed_here.contains(&doc) {"),
+ ("rule I4 does not read the columns of pieces", P, "                if ff.u64(name)?.values_for_doc(doc).next().is_some() {", "                if false && ff.u64(name)?.values_for_doc(doc).next().is_some() {"),
  # query.rs: a reader that got no packs
  ("the previews of a page of spans are read with no packs", Q, "CALL_CACHE, self.owner_counts.clone(), packs);\n            for (addr, i) in by_addr {", "CALL_CACHE, self.owner_counts.clone(), Set::none());\n            let _ = &packs;\n            for (addr, i) in by_addr {"),
  ("the copy order of a list of spans is read with no packs", Q, "CALL_CACHE, counts.clone(), packs.clone());\n                    let docs = run", "CALL_CACHE, counts.clone(), Set::none());\n                    let _ = &packs;\n                    let docs = run"),
@@ -59,9 +67,12 @@ here=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 scratch=os.path.abspath(sys.argv[1]); only=sys.argv[2:]
 tree=os.path.join(scratch,'tree'); target=os.path.join(scratch,'target')
 os.makedirs(scratch,exist_ok=True)
+head=subprocess.run(['git','-C',here,'rev-parse','HEAD'],check=True,capture_output=True,text=True).stdout.strip()
 if not os.path.isdir(tree):
-    subprocess.run(['git','-C',here,'worktree','add','--detach',tree,'HEAD'],check=True,capture_output=True)
-TESTS='cargo test --release --no-fail-fast -p magpiedb --features test-next-format --target-dir %s --test pack_docs -- --test-threads=4 2>&1'%target
+    subprocess.run(['git','-C',here,'worktree','add','--detach',tree,head],check=True,capture_output=True)
+else:
+    subprocess.run(['git','-C',tree,'checkout','--detach',head],check=True,capture_output=True)   # the tree of an earlier run: the code of now
+TESTS='cargo test --release --no-fail-fast -p magpiedb --features test-next-format --target-dir %s --test pack_docs --test pack_rule -- --test-threads=4 2>&1'%target
 def run(): return subprocess.run(TESTS,shell=True,capture_output=True,text=True,cwd=tree)
 if os.environ.get('CHECK'):
     bad=[n for n,f,o,w in bugs if open(os.path.join(tree,f)).read().count(o)!=1]
@@ -81,5 +92,9 @@ for name,file,old,new in bugs:
     failed=sorted(set(re.findall(r'^test (\S+) \.\.\. FAILED',t,re.M)))
     err='does not compile' if 'error[' in t or 'error: could not compile' in t else ''
     out.append((name, file, err or ('CAUGHT' if failed else 'NOT CAUGHT'), failed)); print(out[-1],flush=True)
-if not only: json.dump([{'bug':o[0],'file':o[1].split('/')[-1],'verdict':o[2],'tests_that_fail':o[3]} for o in out],open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'planted.json'),'w'),indent=1)
+# planted.json has a row for each bug of the list. A run of some bugs puts their rows in place of the old ones.
+result=os.path.join(os.path.dirname(os.path.abspath(__file__)),'planted.json')
+rows={r['bug']:r for r in (json.load(open(result)) if only and os.path.exists(result) else [])}
+rows.update({o[0]:{'bug':o[0],'file':o[1].split('/')[-1],'verdict':o[2],'tests_that_fail':o[3]} for o in out})
+json.dump([rows[b[0]] for b in bugs if b[0] in rows],open(result,'w'),indent=1)
 print(sum(o[2]=='CAUGHT' for o in out),'of',len(out),'caught')

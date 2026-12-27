@@ -41,6 +41,14 @@ pub struct Published {
     pub new_text: u64,
 }
 
+/// `testing::PUBLISH_WRONG`: the next publish of this thread's stores writes documents against rule I4, so that a test
+/// sees the rule and the readers refuse them. No file of a pack is wrong: only the documents. 0: a right publish.
+///
+/// 1: the first document keeps a text of its own. 2: the second document names the row of the first. 3: the last
+/// document names a row after the last one of the pack. 4: the first document has `pk_row` and no `pk_pack`. 5: the
+/// first document has a word of a words field. 6: the first document has an own piece in a column.
+pub(crate) static WRONG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn fault(e: Fault) -> Error {
     match e {
         Fault::Io(e) => Error::Io(e),
@@ -174,8 +182,10 @@ impl Writer {
         let gone = TermSetQuery::new(out.traces.iter().map(|t| Term::from_field_text(fs.trace_id, t)));
         self.bulk.delete_now(&self.index, Box::new(packs::Unpacked(Box::new(gone)))).map_err(after)?;
         rows_of.sort_unstable_by_key(|(_, row, _)| *row);
+        let wrong = WRONG.load(Relaxed);
+        let (first_row, rows) = (rows_of[0].1, made.rows);
         let mut open: Option<(u32, StoreReader, CopyColumns)> = None;
-        for (a, row, _) in &rows_of {
+        for (i, (a, row, _)) in rows_of.iter().enumerate() {
             if open.as_ref().is_none_or(|o| o.0 != a.segment_ord) {
                 let seg = s.segment_reader(a.segment_ord);
                 open = Some((a.segment_ord, seg.get_store_reader(1).map_err(|e| after(e.into()))?, CopyColumns::open(seg).map_err(after)?));
@@ -183,8 +193,22 @@ impl Writer {
             let (_, stored, columns) = open.as_ref().expect("opened above");
             let d: TantivyDocument = stored.get(a.doc_id).map_err(|e| after(e.into()))?;
             let mut new = facts_document(&fs, &d, columns, a.doc_id);
-            new.add_u64(pk_pack, id);
-            new.add_u64(pk_row, u64::from(*row));
+            // (A wrong document, for a test of rule I4: `WRONG`.)
+            let row = match (wrong, i) {
+                (2, 1) => first_row,
+                (3, _) if i + 1 == rows_of.len() => rows,
+                _ => *row,
+            };
+            match (wrong, i) {
+                (1, 0) => new.add_text(fs.input, "a text that a packed document must not have"),
+                (5, 0) => new.add_text(fs.w[0], "stray"),
+                (6, 0) => new.add_u64(fs.p[0], 7),
+                _ => {}
+            }
+            if (wrong, i) != (4, 0) {
+                new.add_u64(pk_pack, id);
+            }
+            new.add_u64(pk_row, u64::from(row));
             self.index.add_document(new).map_err(|e| after(e.into()))?;
         }
         drop(open);

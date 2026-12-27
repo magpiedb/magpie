@@ -1464,6 +1464,12 @@ pub mod testing {
     }
     #[cfg(feature = "test-next-format")]
     pub use super::publish::Published;
+    /// The next test publishes write documents against rule I4 (store/publish.rs `WRONG`: 1 to 6; 0: right ones), for
+    /// the tests of the rule and of the readers' refusals. For the whole process: such a test has a file of its own.
+    #[cfg(feature = "test-next-format")]
+    pub fn publish_wrong(how: u64) {
+        super::publish::WRONG.store(how, std::sync::atomic::Ordering::Relaxed);
+    }
     /// How many live span documents of the store have a value in the column `x_next` of the test format 15. 0 in
     /// every build without the test feature (no such column).
     pub fn x_next_count(store: &super::Store) -> crate::Result<u64> {
