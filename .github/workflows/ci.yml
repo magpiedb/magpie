@@ -24,6 +24,7 @@ jobs:
     outputs:
       engine: ${{ steps.changes.outputs.engine }}
       server: ${{ steps.changes.outputs.server }}
+      bindings: ${{ steps.changes.outputs.bindings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -314,7 +315,7 @@ jobs:
   # examples), and the same 8 checks through it.
   bindings_and_bench:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.bindings != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
