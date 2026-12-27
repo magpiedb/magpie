@@ -4288,7 +4288,12 @@ impl Writer {
             || (self.opts.durability != Durability::None && reached(self.uncommitted_bytes, l.commit_log))
             || facts >= l.commit_facts
             || (last && facts + facts / groups as usize > l.commit_facts)
-            || (last && self.opts.commit_interval.zip(self.since).is_some_and(|(every, since)| since.elapsed() >= every.max(Duration::from_millis(l.max_wait_ms)) / 5 * 4))
+            // (By four fifths of the time: a group can take longer than those before it. On a slow machine a group takes
+            // more than the last fifth, so the rule looks at the next one, not at the time that is left.)
+            || (last && self.opts.commit_interval.zip(self.since).is_some_and(|(every, since)| {
+                let gone = since.elapsed();
+                gone + gone / groups as u32 > every.max(Duration::from_millis(l.max_wait_ms)) / 5 * 4
+            }))
             // As many bytes as with no load when the volume gets full: the room that a write must leave for the
             // commits (space.rs) is for what waits, and a load lets more wait.
             || (self.uncommitted_bytes >= self.opts.max_queued_bytes && self.space.low(2 * pending(&self.shared)).is_some())
