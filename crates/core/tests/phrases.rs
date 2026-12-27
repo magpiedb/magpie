@@ -1,5 +1,5 @@
 //! A phrase in a store with pieces, in segments of thousands of spans (ANU-72; fast.rs `FastWeight::phrase`, D714 to
-//! D716, F203): the answer of a segment is a sorted list while its spans are few, the owners of B are asked once
+//! D716, F214): the answer of a segment is a sorted list while its spans are few, the owners of B are asked once
 //! for a call, and the places of the words are read one word after the other.
 //!
 //! THE RULE OF THESE TESTS: every answer is the answer of a control store with no pieces and of the scan search on
@@ -243,7 +243,7 @@ fn phrases_in_large_segments_answer_as_the_control_and_the_scan() -> Result<()> 
 
 /// B of a phrase asks each segment of the search what it owns ONCE for a call. Before, each segment and text field
 /// with a pointer asked every segment: up to 2 x S x S look-ups with a lock for one count (4,900 over 70 segments,
-/// F203). And only the lists of `r_piece` of the pieces that a match lies in are read: none for a phrase of the
+/// F214). And only the lists of `r_piece` of the pieces that a match lies in are read: none for a phrase of the
 /// short spans.
 #[test]
 fn a_count_of_a_phrase_asks_each_segment_once_for_what_it_owns() -> Result<()> {

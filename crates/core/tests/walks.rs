@@ -206,7 +206,7 @@ fn no_room_for_the_kept_words() -> Result<()> {
 /// D324: one walk of a pattern visits each letter of a word list at most once (the stream of the FST takes each
 /// transition of its trie once), so the count of a segment and text field makes at most `L` automaton steps for each
 /// different pattern, `L` the letters of its own list and its W; a pattern that may start anywhere (`.*a`) visits
-/// every letter of the own list. W is not walked (D712, F202): the count tests the kept list of the words that only
+/// every letter of the own list. W is not walked (D712, F213): the count tests the kept list of the words that only
 /// W has, and those are no steps of a walk. The walk is capped at 256 letters a word: over it, it is an error.
 #[test]
 fn the_walk_is_bounded_by_the_letters_of_its_lists() -> Result<()> {

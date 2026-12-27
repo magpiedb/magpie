@@ -12156,7 +12156,7 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 - One request at a time, no real bucket. Queries with steps keep the small windows. `*word*` over 30 days still costs more than its list.
 - OPEN: with an empty query, the window loop does not end when two traces start near both ends of a 64-bit number of milliseconds. OTLP cannot send such times; a file made by hand can.
 
-## F202. A `contains` with pieces built its automaton four times and walked four word lists; now one build and two walks, as with pieces off
+## F213. A `contains` with pieces built its automaton four times and walked four word lists; now one build and two walks, as with pieces off
 
 **Status: COUNTED (instructions and the engine's counts). Not timed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/`. Decisions: D711 to D713. Two of the four data sets are real: the files hold names, hashes and counts only.
 
@@ -12239,7 +12239,7 @@ As the bench loads it (`-x`: after the extra load):
 
 **Run it.** `cargo test --release -p magpiedb --test automaton --test limit --test walks --test pfast`; counts of a store: the command at the top of `crates/core/tests/text_cost.rs`; the tables: `WIDE=1 CASES="contains of one piece" python3 results/pieces-on-search/table.py contains small@-one-x small@-x`.
 
-## F203. A phrase with pieces made a bit set of the segment for a few spans, asked every segment for each segment, and read every place of every word
+## F214. A phrase with pieces made a bit set of the segment for a few spans, asked every segment for each segment, and read every place of every word
 
 **Status: COUNTED (instructions, allocated bytes and the engine's counts). Not timed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/` (`base/`: before, `phrase/`: now). Decisions: D714 to D716. Two of the four data sets are real: the files hold names, hashes and counts only.
 
@@ -12337,7 +12337,7 @@ As the bench loads it (`-x`: after the extra load):
 
 **Run it.** `cargo test --release -p magpiedb --test phrases --test phrase_alloc --test fast`; the tables: `WIDE=1 CASES="q3 phrase;phrase, kind" python3 results/pieces-on-search/table.py phrase small@-one-x heavy small`.
 
-## F204. A plain word and Q8 with pieces: one more list in a segment, and the rest is the number of segments
+## F215. A plain word and Q8 with pieces: one more list in a segment, and the rest is the number of segments
 
 **Status: COUNTED (instructions and the engine's counts). Not timed. Nothing changed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/phrase/`. No decision: the cause is the file format (schema 14).
 

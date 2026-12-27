@@ -984,7 +984,7 @@ impl Measure for Cell {
 
 /// The spans of an answer in one segment. A sorted list while they are few, which the answer of most phrases is: a
 /// bit set of the whole segment was made, copied and read word by word for each segment and field, 39% of a count
-/// that finds 87 spans in 454,445 (F203). One bit for each document of the segment from the moment the list would
+/// that finds 87 spans in 454,445 (F214). One bit for each document of the segment from the moment the list would
 /// take as many bytes, or when spans come in no order and the list is not short.
 enum Found {
     Few(Vec<DocId>),
@@ -1255,7 +1255,7 @@ impl FastWeight {
 
     /// The segments of the search that own pieces, with the numbers they own: asked ONCE for the call, for B of
     /// every segment and both text fields. Before, B of each segment and field asked every segment of the search
-    /// (a lock and a look-up in the reader state for each): 4,900 times for one count over 70 segments (F203).
+    /// (a lock and a look-up in the reader state for each): 4,900 times for one count over 70 segments (F214).
     /// None: no room.
     fn owners(&self) -> tantivy::Result<Option<&[Owner]>> {
         if let Some(o) = self.part.owners.get() {
@@ -3011,7 +3011,7 @@ fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocI
         if keep(target) {
             // The word with the fewest places in this span leads. The places of another word are read when it is
             // asked, and not at all once no start is left: as Tantivy's phrase does. Reading the places of every
-            // word of every span that has all the words was 39% of a count (F203).
+            // word of every span that has all the words was 39% of a count (F214).
             places.iter_mut().for_each(Vec::clear);
             let first = (0..part.words.len()).min_by_key(|i| lists[part.of[*i]].term_freq()).expect("a phrase has words");
             let (o0, u0) = (part.words[first].0, part.of[first]);

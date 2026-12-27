@@ -57,7 +57,7 @@ pub(crate) fn pattern(word: &str, before: bool, after: bool) -> String {
 }
 
 /// The automaton of the pattern of one piece (`RegexQuery::from_pattern` builds the same one and gives the same
-/// error). A build is most of the work of a `contains` or `prefix` of one piece on a small store (F202): a query
+/// error). A build is most of the work of a `contains` or `prefix` of one piece on a small store (F213): a query
 /// builds it once (`fast::Part::pattern`, D711), and every build is counted (`testing::FAST_DONE`).
 pub(crate) fn automaton(pattern: &str) -> tantivy::Result<tantivy_fst::Regex> {
     crate::fast::FAST_DONE[crate::fast::AUTOMATONS].fetch_add(1, std::sync::atomic::Ordering::Relaxed);

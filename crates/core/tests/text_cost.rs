@@ -1,5 +1,5 @@
 //! Not a test: what one text search costs on a store that exists, in INSTRUCTIONS and in the counts of the engine
-//! (F202). Run it on two stores of the same data, one loaded with pieces off and one with pieces on: the answers must
+//! (F213). Run it on two stores of the same data, one loaded with pieces off and one with pieces on: the answers must
 //! be equal, and the instructions say what pieces cost. No time is measured. Never a text of the data: a case goes
 //! out as its name, a hash of its filter and its counts.
 //!

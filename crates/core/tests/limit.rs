@@ -665,7 +665,7 @@ fn validator_cost() -> Result<()> {
 /// Each reached segment and text field walks its own word list ONCE for each pattern of a `contains` or `prefix` of
 /// several pieces (gate 5 steps 2 and 3, D323): where the field has a recipe, or its spans own pieces (an owner field
 /// of B), its cell counts it (with W where it has one) and keeps the own words it meets, and the own text is matched
-/// from them once in the call; elsewhere today's query walks it. Never both. W is NOT walked (D712, F202): the count
+/// from them once in the call; elsewhere today's query walks it. Never both. W is NOT walked (D712, F213): the count
 /// tests the kept list of the words that only W has. A store with pieces off never counts:
 /// Tantivy alone walks, as on main (`testing::walks`: [own walks of the count, W walks of the count, own walks of
 /// today's query, patterns that came again, kept words that did not fit, own answers from the kept words next to a

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The tables of F202 (and later findings of this folder) from the count files.
+"""The tables of F213 (and later findings of this folder) from the count files.
 
 table.py <after folder> <store>[@<variant>] ...     e.g. table.py contains small@-one-x heavy@-one-x small@-x
 CASES="a;b": only these cases. WIDE=1: one table, a column for each store, on / off before -> now.

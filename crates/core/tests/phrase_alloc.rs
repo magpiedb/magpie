@@ -1,5 +1,5 @@
 //! A phrase with a few answers in a large segment of a store with pieces allocates no bit set of the segment
-//! (ANU-72; fast.rs `Found`, D715, F203): a count allocates the same in a segment of 100,000 spans as in one of
+//! (ANU-72; fast.rs `Found`, D715, F214): a count allocates the same in a segment of 100,000 spans as in one of
 //! 12,500, when the lists of its words are as long in both. Before, the fast search made a bit set of the whole
 //! segment for the cell of each text field, copied it for the answer and read it word by word: 39% of a count that
 //! finds 87 spans in 454,445.
