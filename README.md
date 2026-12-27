@@ -62,7 +62,7 @@ Magpie against the best of 13 other engines, on 3 data sets:
 
 Of the 8 queries, Magpie is the fastest in 3 on every data set, and in 1 more on two of them. All numbers, losses and limits: [Benchmarks](https://docs.magpiedb.com/benchmarks).
 
-Measured on one AWS machine with release 0.1.0. Every answer was checked.
+Measured on one AWS machine with release 0.1.0, which stored every text whole. Now Magpie stores a repeated text once by default: the Benchmarks page has both. Every answer was checked.
 
 ## Learn more
 

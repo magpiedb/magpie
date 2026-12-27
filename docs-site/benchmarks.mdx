@@ -6,6 +6,8 @@ icon: "chart-simple"
 
 Every published number has a source file and an answer checked against a known count. Losses are published next to wins. The full record: [the findings record](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md).
 
+Magpie now stores a repeated piece of a long text once (`pieces`, on by default). These tests are older. Every Magpie number on this page is with `pieces` off, unless it says "pieces on".
+
 ## Results at a glance
 
 | Test | Magpie's result | Details |
@@ -22,7 +24,7 @@ The same data and the same 8 queries for Magpie and 13 other engines, one engine
 | Setup | |
 |---|---|
 | Engines | SQLite, DuckDB, Tantivy, LanceDB, chDB, ClickHouse, Quickwit, GreptimeDB, Postgres, ParadeDB, Elasticsearch, OpenObserve, Doris |
-| Settings | the best settings its own docs give for its version, with result caches off; Magpie: the default store (pieces off) |
+| Settings | the best settings its own docs give for its version, with result caches off; Magpie: release 0.1.0 with its default store (pieces off) |
 | Machine | one AWS m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, local NVMe, Linux), nothing else running |
 | Caps | server engines in a container with 6 GiB and 8 CPUs each; engines that run inside the app (Magpie, SQLite, DuckDB, Tantivy, LanceDB, chDB) had no cap |
 | Data | `small` (809,982 spans, 1.13 GB of made-up text), `real-wildchat` (454,445 spans, 0.90 GB of real chats), `heavy` (126,502 large spans, 4.76 GB of made-up text that repeats inside a trace) |
@@ -33,7 +35,7 @@ All the tables, every engine and every limit: [the results tables](https://githu
 
 MB = 10^6 bytes, live files of the store at rest; lower is better. Only an exact size counts as a win.
 
-| data set | Magpie | Magpie, pieces on (option, off by default) | smallest other engine (exact size) | Magpie |
+| data set | Magpie, pieces off | Magpie, pieces on (now the default) | smallest other engine (exact size) | Magpie, pieces off |
 |---|---:|---:|---|---|
 | `small` | 451.7 | 463.7 | Quickwit 472.5 | **4% smaller** |
 | `heavy` | 1,623.7 | 1,012.3 | Quickwit 1,958.2 | **17% smaller** (pieces on: 48% smaller) |
@@ -47,7 +49,7 @@ MB = 10^6 bytes, live files of the store at rest; lower is better. Only an exact
 
 Seconds for the whole file; lower is better. This is Magpie's clear loss. The table is release 0.1.0; [0.2.0](#release-0-2-0) is faster.
 
-| data set | Magpie | Magpie, pieces on (option, off by default) | fastest | Magpie |
+| data set | Magpie, pieces off | Magpie, pieces on (now the default) | fastest | Magpie, pieces off |
 |---|---:|---:|---|---|
 | `small` | 46.3 | 58.3 | DuckDB 12.9 | **3.6x slower** |
 | `real-wildchat` | 40.1 | 41.4 | DuckDB 11.5 | **3.5x slower** |
@@ -72,7 +74,7 @@ ms, median of 7 warm runs, one query at a time; Magpie against the fastest other
 | Q8 count tool spans with a common word since a date | 0.97 vs 1.1 Tantivy: **win** | 0.008 vs 0.011 Tantivy: **win** | 0.28 vs 0.28 Tantivy: **win** by 2% |
 
 - p99 (the slowest of the 7 runs) gives the same result in every cell but Q8 on `heavy`: a tie at 0.30 ms, counted as a loss.
-- With pieces on (option, off by default), Q8 becomes a loss on `small` (1.3 ms) and on `heavy` (0.29 ms), and Q4 on `heavy` takes 1.4 ms; every other result stays.
+- With pieces on (now the default), Q8 becomes a loss on `small` (1.3 ms) and on `heavy` (0.29 ms), and Q4 on `heavy` takes 1.4 ms; every other result stays.
 - The Q1 and Q3 losses are 0.0025 to 0.023 ms. Tantivy merged to one segment after its load (not its default) is faster than Magpie on Q2 and on Q8 (`real-wildchat`, `heavy`).
 
 ### Limits of this run

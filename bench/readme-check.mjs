@@ -69,7 +69,7 @@ const is = (what, ok) => { checked++; if (release) audit.push([ok ? 'still true'
 const DATA = ['small', 'real-wildchat', 'heavy'];
 { // README.md has one short table and one sentence; every other number is in the docs.
   const file = 'README.md', t = fs.readFileSync(file, 'utf8'), section = t.slice(t.indexOf('## Performance'), t.indexOf('## Learn more'));
-  if (release && digest(section) !== '3ab4fa2090bbf324e7778e7228e23c747e485b27b86548c5b6991a4382ca0f19')
+  if (release && digest(section) !== 'dfcceabc9cc357eaf3720f08999531f3b95b944ef6a6fc0c7244c7280138d755')
     throw new Error(file + ' benchmark wording changed, review the audit patterns first');
   const q = (id, p) => me(p).q[id][0], rival = (id, p) => bestRival(rows[p], r => r.q[id]?.[0])[1];
   const size = p => bestRival(rows[p], r => r.L, r => r.Lx)[1];
@@ -91,7 +91,7 @@ const DATA = ['small', 'real-wildchat', 'heavy'];
   const t = fs.readFileSync(file, 'utf8'), lines = t.split('\n');
   if (release) {
     // Stop if new wording might have fallen outside the audited set of claims.
-    if (digest(t.slice(0, t.indexOf('## One billion'))) !== '0168d843d56ce377d652f5779eb5ced435a7965ec34db6980989cc7d37ba8d42') throw new Error(file + ' benchmark wording changed, review the audit patterns first');
+    if (digest(t.slice(0, t.indexOf('## One billion'))) !== '9926e925775b5ec296b46bdb74006ad79001c50816ee941121dff222c6228ec2') throw new Error(file + ' benchmark wording changed, review the audit patterns first');
     prose({rows, me, pieces, file, eq, is, other});
     if (digest(t.slice(t.indexOf('## One billion'), t.indexOf('## Run it yourself'))) !==
         'f7a2f2f158b9f906477e7cfc839fdba10dd224a4256995c4844d5020fe3256fc')

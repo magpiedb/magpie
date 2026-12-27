@@ -1089,3 +1089,9 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | id | decision |
 |---|---|
 | D702 | BUILT. A contract is read-only JSON: `check_contract` and `verify_contract`. The verdict is `PASS`, `FAIL` or `UNKNOWN`. Scope picks the traces; the predicate never narrows that scope. A missing value is `UNKNOWN`, not a pass. One call reads one commit of both indexes. Schema 14 is unchanged. Steps gain `completedBefore`, `completedAfter` and `same` of `attributes.<path>`. `TraceQuery::anyOf` keeps the first branch that holds. The viewer is a later change. The bounds are design limits: their time was not measured. |
+
+## Pieces on by default (ANU-72, 2026-12-27)
+
+| id | decision |
+|---|---|
+| D710 | BUILT. Decided by Anurag on 2026-12-27: `Options::pieces` is on by default in the engine, the packages, `magpie-server` and `import`, and a user can turn it off. No format change: a store opens with either value, and a store that exists keeps its texts as they are. `--pieces` takes `on` or `off` (also `true` and `false`, as every switch after a `=`); a bare `--pieces` still means on, and the next word is its value only when it is `on` or `off`, so an old command line reads as before. Another value is refused; before, it meant off with no message. The test feature `pieces-default` (D95) is replaced by its mirror `pieces-off-default`; a release refuses it as before (D340), and CI runs the core suite in both modes. Every harness of `bench/` and `stress/` says its mode and never takes the default. The published race numbers (F105) are of 0.1.0 with pieces off, and say so. `docs/gate6/acceptance.md` (frozen) names its own condition for the default; this decision is newer. (D703 to D709 are left for other branches.) |
