@@ -25,6 +25,7 @@ jobs:
     outputs:
       engine: ${{ steps.changes.outputs.engine }}
       server: ${{ steps.changes.outputs.server }}
+      bindings: ${{ steps.changes.outputs.bindings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +61,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       # No page for users has a wall of text (AGENTS.md, "Write for a reader").
       - run: python3 docs/agents/check-walls.py --self-test && python3 docs/agents/check-walls.py
+      # Every Cargo.toml of the workspace, in the one job that a path list never leaves out.
+      - run: .github/release-check.sh --manifests
       # Both crates, the copy of Tantivy first: cargo builds `magpiedb` against the package of the copy.
       - run: cargo publish --dry-run -p magpiedb-tantivy -p magpiedb
       # A user of crates.io who turns a test feature of magpiedb on gets a compile error (D340): builds against the
@@ -320,7 +323,7 @@ jobs:
   # examples), and the same 8 checks through it.
   bindings_and_bench:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.bindings != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
