@@ -1,0 +1,53 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52083753594 job 161046313844. The run stopped at a test that fails in both folders (tests.txt).
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.99.1 (58cf8f9c3 2026-10-13), cargo 1.99.1 (5f94df478 2026-08-27), commit dbd4b9bb
+T normal: core tests 161.40 567.27 19.09 1477404 | compiled 125
+T normal: server test 274.54 1037.85 35.98 1322048 | compiled 221
+T normal: server build 166.75 631.51 11.06 1365468 | compiled 22
+T normal: stress 69.68 212.40 2.91 1469508 | compiled 2
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  target/release/.cargo-artifact-lock
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  target/release/.cargo-build-lock
+2c806dbc87a1b50754874157e8eac27239690069b4080032f5ee09d86d8eb8b6  target/release/libmagpie_server.d
+873ef6037c420141c3a319cea635201789035db1ff455e73c160b7126354eb44  target/release/libmagpie_server.rlib
+300f831b171473dfe43ef87c6550377580661c3a40c1d1268a07c0d3ca39d41a  target/release/magpie-server
+983fa23f5df43d05aa76a6dfb1f178f812b37100ff962d887d620d0ad3620f59  target/release/magpie-server.d
+24839795996a024858db92a877431105c9c3f1421c8eb04c9b56c53af13c680e  target/release/magpie-stress
+7a9ba7abb0a1af7abd04b707a424f61823de665e447425c8527a8fb5bec34011  target/release/magpie-stress.d
+1702	target
+T own folder: core tests 158.39 568.93 18.02 1478332 | compiled 125
+T own folder: server build 237.65 889.02 31.80 1356016 | compiled 185
+T own folder: server test 204.91 783.49 15.37 1323608 | compiled 58
+T own folder: stress 70.22 211.51 2.87 1470988 | compiled 2
+3408	target
+T shared folder: core tests 69.03 211.06 3.15 1485564 | compiled 1
+T shared folder: server build 106.60 355.96 5.26 1415500 | compiled 3
+T shared folder: server test 111.85 380.18 5.92 1415512 | compiled 3
+T shared folder: stress 69.96 211.67 2.95 1456416 | compiled 2
+2159	target
+target/release: the same files with the same bytes
+target/release/magpie-server: test format: 0 lines
+target/release/magpie-stress: test format: 0 lines
+target/test-feature-test-next-format/release/magpie-server: test format: 1 lines
+target/test-feature-test-next-format/release/magpie-stress: test format: 1 lines
+the normal builds again: nothing to do, the same files
+T normal again: server build 0.17 0.11 0.05 82428 | compiled 0
+T normal again: stress 0.11 0.07 0.03 66988 | compiled 0
+target/release: the same files with the same bytes
+a changed line of the engine, the test format first, then the normal build
+ 1 file changed, 1 insertion(+)
+T after a change, shared folder: core tests 68.70 212.86 3.23 1482780 | compiled 1
+T after a change, shared folder: server build 106.95 354.18 5.17 1426032 | compiled 3
+T after a change, shared folder: server test 111.85 380.64 6.01 1415048 | compiled 3
+T after a change, shared folder: stress 71.22 214.48 2.98 1463368 | compiled 2
+T after a change: normal server build 107.20 358.69 5.61 1419396 | compiled 3
+target/release/magpie-server: test format: 0 lines
+target/test-feature-test-next-format/release/magpie-server: test format: 1 lines
+target/release/magpie-server: test format: 0 lines
+the tests of the test format, in the shared folder
+     Running tests/fixtures.rs (target/release/deps/fixtures-0132b95eec3a2003)
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.89s
+     Running tests/fixtures_more.rs (target/release/deps/fixtures_more-72b30610acb4e6e2)
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.61s
+     Running tests/upgrade.rs (target/release/deps/upgrade-da52cd7804d845eb)
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.02s
+     Running tests/upgrade.rs (target/release/deps/upgrade-b4fcfde973894f5f)
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.67s
