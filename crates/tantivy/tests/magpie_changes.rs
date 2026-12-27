@@ -6,16 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
-    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
+    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr,
 };
 use tantivy::indexer::{NoMergePolicy, SingleSegmentIndexWriter};
 use tantivy::postings::{Postings, COUNTS};
 use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::{DocSet, Index, IndexWriter, Term, TERMINATED};
+use tantivy::{DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, Term, TERMINATED};
 
 /// `COUNTS` is of the process: one test at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -388,6 +388,8 @@ struct Seen {
     fail_from: Option<String>,
     once: bool,
     failing: bool,
+    /// Each file that was opened for reading, and its bytes for as long as somebody holds a part of them.
+    opened: Vec<(String, Weak<[u8]>)>,
 }
 
 /// A folder on disk that says what is written in which order.
@@ -450,7 +452,9 @@ impl Watched {
 
 impl Directory for Watched {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
-        self.inner.get_file_handle(path)
+        let bytes: Arc<[u8]> = Arc::from(&self.inner.open_read(path)?.read_bytes().unwrap()[..]);
+        self.seen.lock().unwrap().opened.push((path.display().to_string(), Arc::downgrade(&bytes)));
+        Ok(Arc::new(OwnedBytes::new(bytes)))
     }
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
         self.inner.delete(path)
@@ -570,6 +574,70 @@ fn a_new_segment_writes_the_list_of_files_once() {
     writer.add_document(numbered(&index, 0)).unwrap();
     writer.finalize().unwrap();
     check_new_segment(&folder.take_ops(), false, "one segment");
+}
+
+/// The numbers of the documents that a searcher sees.
+fn seen_by(searcher: &Searcher) -> BTreeSet<u64> {
+    let numbers = |s: &tantivy::SegmentReader| -> Vec<u64> {
+        let order = s.fast_fields().u64("order").unwrap();
+        s.doc_ids_alive().map(|doc| order.first(doc).unwrap()).collect()
+    };
+    searcher.segment_readers().iter().flat_map(numbers).collect()
+}
+
+/// `reload_changed` opens a segment that is new or has new deletes, and no other. `reload` opens all of them.
+#[test]
+fn a_reload_opens_only_what_is_new() {
+    for changed in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, index) = watched_index(dir.path(), false);
+        let mut writer = one_writer(&index);
+        let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into().unwrap();
+        // The segments that a reload opens.
+        let opened = || folder.seen.lock().unwrap().opened.clone();
+        let reload = || {
+            let before = opened().len();
+            if changed { reader.reload_changed() } else { reader.reload() }.unwrap();
+            opened()[before..].iter().filter(|(name, _)| name.ends_with(".term")).count()
+        };
+        let mut want = BTreeSet::new();
+        for commit in 0..9 {
+            for n in commit * 3..commit * 3 + 3 {
+                writer.add_document(numbered(&index, n)).unwrap();
+                want.insert(n);
+            }
+            writer.commit().unwrap();
+            assert_eq!(reload(), if changed { 1 } else { commit as usize + 1 }, "commit {commit}");
+            assert_eq!(seen_by(&reader.searcher()), want);
+        }
+        assert_eq!(reload(), if changed { 0 } else { 9 }, "nothing new");
+
+        // Two deletes in one segment, one after the other. The searcher from before them does not see them.
+        let before = reader.searcher();
+        let all = want.clone();
+        for n in [4, 5] {
+            writer.delete_term(Term::from_field_text(index.schema().get_field("text").unwrap(), &format!("n{n}")));
+            writer.commit().unwrap();
+            assert_eq!(reload(), if changed { 1 } else { 9 }, "the delete of {n}");
+            want.remove(&n);
+            assert_eq!(seen_by(&reader.searcher()), want);
+        }
+        assert_eq!(seen_by(&before), all);
+        drop(before);
+
+        // The segments of a merge go: their files leave the folder, and nobody holds them open.
+        let old = opened();
+        assert_eq!(old.iter().filter(|(name, file)| name.ends_with(".term") && file.strong_count() > 0).count(), 9);
+        writer.merge(&index.searchable_segment_ids().unwrap()).wait().unwrap();
+        assert_eq!(reload(), 1, "a merge");
+        assert_eq!(seen_by(&reader.searcher()), want);
+        writer.garbage_collect_files().wait().unwrap();
+        writer.wait_merging_threads().unwrap();
+        for (name, file) in &old {
+            assert_eq!(file.strong_count(), 0, "{name} is open after the merge");
+        }
+        assert_eq!(names(dir.path()).len(), PARTS.len() + 2, "{:?}", names(dir.path())); // and the two lists
+    }
 }
 
 /// Opens an index that a stop left, writes to it, and checks that nothing of the unfinished segment stays: no file,
