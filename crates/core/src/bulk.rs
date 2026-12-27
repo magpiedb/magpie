@@ -112,8 +112,8 @@ pub struct Limits {
     /// the records one after the other and commits by `full` as it goes, F178.)
     pub commit_log: usize,
     /// A write of a load is in a commit after this time at the latest (ms), and after `commit_interval` when no other
-    /// write follows it. (A commit every half second would cut every group short.) From four fifths of this time on the
-    /// load commits at the end of a group, as it does when the facts have no room for one more group (`Writer::full`).
+    /// write follows it. (A commit every half second would cut every group short.) The load commits at the end of a
+    /// group before it, when the next one would end after four fifths of this time (`Writer::full`).
     pub max_wait_ms: u64,
     /// For tests: the worker of every third group sleeps this long first, so later groups are ready before it.
     pub slow_ms: u64,
