@@ -1095,3 +1095,9 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | id | decision |
 |---|---|
 | D703 | BUILT. Amends D35. A merge of the rule that would give less than 1.5 times the documents of its OLDEST segment passes over that segment and looks at the next 8 neighbours. Never over a segment with a deleted span (`Seg::take`): its text leaves the disk as soon as before. `purge_plan` follows the same rule, the merges after a load (D606) do not. The rule holds in the span index only: `GROW_TRACES` in `merge.rs` is `false`, because each commit replaces summaries there, so a deleted summary (it holds previews) cannot be told from an old version, and more segments made paging 33% to 36% slower. Why: all segments under 10,000 documents are one level, so each 7 tiny commits wrote a growing segment of up to 47,000 documents again. Tried and dropped: a lower `MIN_LEVEL_DOCS` (more segments and more text searches over them, in scratch runs), and passing over the biggest segment (2,479 segments after 20,000 commits in bursts, where the oldest leaves 25). The price: some more segments, so a phrase, a `contains` and a word can take longer; and a load that writes each span twice keeps little or none of the gain. No format or API change. Numbers: `results/cost-2026-12-26/merge-grow/`. |
+
+## The word lists of a cold S3 reader (2026-12-27)
+
+| id | decision |
+|---|---|
+| D7xx-S3 | BUILT. A text search opens the word lists it needs in a segment with one read, joined while the bytes between them are at most 5% of the lists. No format or API change. Not chosen: the whole `.term` file at its first read (a question by trace id would fetch every word), and a larger block (every small read pays). Numbers: F2xx-S3. |

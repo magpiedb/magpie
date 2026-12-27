@@ -39,6 +39,13 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 - The bucket holds the `.idx` and `.pos` files as the writer made them (packed); the uploader and `restore` copy bytes, as before. The reader unpacks them in the core (`Store::open_on` wraps `S3Dir` in `packed::Packed`): the sizes of the manifest are the lengths on disk, `FileHandle::len` of a packed file is its logical length. The open of a packed file reads its end only (one request; `prefetch_tails` makes them all at once); the first read of block 0 also reads the head.
 
+## Requests of a cold text search (F2xx-S3, D7xx-S3)
+
+- Tantivy opens a word list whole, with one read. `fast::open_lists` in the core joins the lists that a text search needs in a segment (`SegmentReader::open_inverted_indexes`).
+- `S3File` knows no fields: never read ahead there. A question by trace id must not fetch the words of the texts.
+- A new search that opens several word lists of a segment names them in one call first. Name only lists it reads: each open also reads 8 bytes of the `.idx` file, which can be a block.
+- `Faulty::take_gets` gives the key and the range of each GET. `a_cold_text_count_reads_the_word_lists_of_a_segment_with_one_request` holds the counts. A block of 8 KB in a test shows what a large store does.
+
 ## Real S3 (F88, docs/S3.md sections 6 to 8)
 
 - **A lost answer is not an upload.** A PUT can be done by the service and still end in an error (a timeout, a reset, a 500). `Status::manifest` and `wal_seq` change only in `Up::done`, and `done` is called only with a manifest that the service answered for or that was READ BACK (`Up::put`). A number taken by this writer's own id says nothing about what is under it: compare with `Manifest::same_publication` (everything but the number and the time). Never report from the id alone.

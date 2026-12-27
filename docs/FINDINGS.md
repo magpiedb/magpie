@@ -12191,3 +12191,40 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 - Without the exception for deletes, 582 of 669 deleted spans were still on the disk after an hour at 2 spans/s (`deleted-no-exception.jsonl`).
 
 **OPEN.** Many tenants, `pieces` under this load, days of load, query times on S3.
+
+## F2xx-S3. The first text count of an S3 reader read each word list with up to three requests; now it makes one or two for a segment
+
+**Status: MEASURED (counts, not times).** Date: 2026-12-27. Decision D7xx-S3. Files: `results/s3-term-requests-2026-12-27/`. A bucket in memory, 3 segments, made-up text, blocks of 256 KB, an empty cache.
+
+**Where the requests came from.** A `.term` file holds the word lists of all fields. Opening one list read its end, then its start, then the rest: three requests. A text count opens two lists for a segment, and with `pieces` up to seven, each by itself.
+
+**The change.**
+
+- A word list is opened with one read. All of its bytes were always read.
+- The lists that a text search needs in a segment are read together. Two lists are joined while the bytes between them are at most 5% of the lists.
+
+Requests, blocks and KB of the first count, the open of the store not counted:
+
+| Question | `pieces` | Before | Now |
+|---|---|---|---|
+| A word | off | 9, 18, 4,608 | 3, 18, 4,608 |
+| A word | on | 14, 23, 5,888 | 3, 23, 5,888 |
+| A phrase | off | 12, 21, 5,376 | 6, 21, 5,376 |
+| A phrase | on | 17, 23, 5,888 | 3, 23, 5,888 |
+| `contains` | off | 9, 18, 4,608 | 3, 18, 4,608 |
+| `contains` | on | 17, 23, 5,888 | 3, 23, 5,888 |
+| A word, 400 words in `attributes` | off | 12, 21, 5,376 | 3, 21, 5,376 |
+| A word, 400 words in `attributes` | on | 15, 27, 6,912 | 6, 27, 6,912 |
+
+**What stays the same.** Every answer. A second count makes no request. The cache folder keeps its limit. A question with only a trace id makes the requests it made before.
+
+**A cache smaller than one list** (64 KB, blocks of 8 KB): a word with `pieces` takes 15 requests, before 48. The joined bytes go to the lists directly, never back through the cache.
+
+**Limits.**
+
+- The bytes with `pieces` are still more than without: 28% here. Its extra word lists are read whole. Only another file format could change that.
+- A `contains` of several pieces that finds no word reads up to 1.9% more bytes with `pieces` than before (blocks of 8 KB).
+- The list of `attributes` lies between the lists of the texts and those of the pointers. When it is large, a segment takes two requests.
+- With blocks of 8 KB, as in a store with larger files, each list opened also reads the start of its part of the `.idx` file, as before.
+- One larger read holds its blocks and the joined bytes in memory together until the lists are open. How much on a large store: not measured.
+- Not run on a real bucket, nor on the store that showed 16 and 30 requests.
