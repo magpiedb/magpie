@@ -283,13 +283,30 @@ const WHY: &[(&str, &str)] = &[
     ("c: a page of list 2 has no key", "a key of the next page, or none"),
     ("c: the table names another first key of list 2", "does not start with the key that its table names"),
     ("c: a word that is not UTF-8", "a word of a pack is not UTF-8"),    // 3.7
+    // 3.10: one honest file over each limit (design 13, "A limit needs an honest file"). The file at the limit opens.
+    ("over the limit: the plain bytes of a frame", "4194305 bytes in a frame, over the limit of 4194304"),
+    ("over the limit: the runs of a frame", "4097 runs in a frame, over the limit of 4096"),
+    ("over the limit: the rows of a run", "8193 rows in a run, over the limit of 8192"),
+    ("over the limit: the rows of a pack", "the footer of a pack has wrong numbers of rows"),
+    ("over the limit: the start text", "part 2 of a pack has 4194305 bytes, over the limit of 4194304"),
+    ("over the limit: the plain bytes of a page", "bytes in a page, over the limit of 2162688"),
+    ("over the limit: the plain bytes of a table", "part 4 of a pack has 8516874 bytes, over the limit of 8388608"),
+    ("over the limit: the plain bytes of the popular blocks", "part 10 of a pack has 8388609 bytes, over the limit of 8388608"),
+    ("over the limit: the lists", "16 lists, over the limit of 15"),
+    ("over the limit: the popular blocks", "257 popular blocks, over the limit of 256"),
+    ("over the limit: the bytes of a word", "1024 bytes in a word, over the limit of 1023"),
+    ("over the limit: the footer", "the footer of a pack has a wrong length"),
+    // 3.5: every piece starts and ends between two characters.
+    ("c: a character over two inputs", "a text of a pack is cut inside a character"),
+    ("c: a character over two outputs", "a text of a pack is cut inside a character"),
+    ("c: a character over two runs", "a text of a pack is cut inside a character"),
 ];
 
 #[test]
 fn every_crafted_file_of_the_second_writer() {
     let cases = json("cases.json");
     let cases = cases.as_array().unwrap();
-    assert_eq!(cases.len(), 46, "the files of `writer.py cases`");
+    assert_eq!(cases.len(), 73, "the files of `writer.py cases`");
     let base = read_all(&file("cases/00-base.pack")).expect("base opens");
     let (mut opened, mut refusals, mut wrong) = (0, 0, vec![]);
     for c in cases {
@@ -328,7 +345,7 @@ fn every_crafted_file_of_the_second_writer() {
     }
     eprintln!("files of the second writer: {opened} open, {refusals} are refused");
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!(opened + refusals, 46);
+    assert_eq!(opened + refusals, 73);
 }
 
 #[test]
