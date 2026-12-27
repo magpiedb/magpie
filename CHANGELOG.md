@@ -33,7 +33,7 @@ What it takes:
 
 ### Fixed
 
-- **A full disk is always named.** An upgrade on a disk that filled up could stop with "An index writer was killed". Now the message says that the disk is full. The store was not changed, before and now.
+- **An upgrade names a full disk.** An upgrade on a disk that filled up could stop with "An index writer was killed". Now the message says that the disk is full. The store was not changed, before and now.
 
 ## 0.3.0 (2026-12-26)
 
