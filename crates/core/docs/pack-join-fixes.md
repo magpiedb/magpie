@@ -16,7 +16,7 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 |---|---|---|---|---|
 | 1 | the check passes runs in the wrong order | `c1_runs_that_go_back_by_a_step_near_2_64`, `d_changed_files` | `1d187eb` | the same two tests pass, in a release and in a debug build |
 | 2 | the check passes a zstd header with a dictionary id field that says 0 | `c2_a_dictionary_id_field_that_says_0`, `f_zstd_headers` | `ec17a95` | the same two tests pass |
-| 3 | the reader opens a file with a key that is in no run | `c3_a_key_that_is_in_no_run` | the commit "finding 3" | the same test passes; two made files in `pack_read.rs` |
+| 3 | the reader opens a file with a key that is in no run | `c3_a_key_that_is_in_no_run` | `6017354` | the same test passes; two made files in `pack_read.rs` |
 
 ### 1. Runs in the wrong order
 
