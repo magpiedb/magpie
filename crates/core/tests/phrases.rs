@@ -273,3 +273,77 @@ fn a_count_of_a_phrase_asks_each_segment_once_for_what_it_owns() -> Result<()> {
     }
     close(stores, dirs)
 }
+
+/// A text laid out by hand: own pieces (None) and pointers to pieces by their number, in this order.
+fn lay(first: u64, pieces: &[(Option<u64>, &str)]) -> (String, testing::HandText) {
+    let mut text = String::new();
+    let mut layout = testing::HandText { first, pieces: Vec::new() };
+    for (to, w) in pieces {
+        text.push_str(w);
+        layout.pieces.push(match to {
+            None => testing::HandPiece::Own(w.len()),
+            Some(n) => testing::HandPiece::Pointer(*n, w.len()),
+        });
+    }
+    (text, layout)
+}
+
+/// One commit of the spans to both stores, in this order; the first store gets the layouts of the inputs.
+fn put_hand(stores: &[Store; 2], spans: &[(Span, Option<testing::HandText>)]) -> Result<()> {
+    testing::BY_HAND.with_borrow_mut(|m| {
+        for (s, l) in spans.iter().filter(|x| x.1.is_some()) {
+            m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back([l.clone(), None]);
+        }
+    });
+    for st in stores {
+        st.write(spans.iter().map(|x| x.0.clone()))?;
+        st.commit()?;
+    }
+    Ok(())
+}
+
+/// The list of a segment stays in order when C and B add spans that come BEFORE the span that A found (D715): C
+/// merges and sorts, B puts a span at its place. A list out of order loses a span when a key next to the phrase
+/// makes the scorer seek. The planted bugs P4 (no sort) and P5 (B at the end) passed every test before this one.
+#[test]
+fn the_list_stays_in_order_when_c_and_b_add_earlier_spans() -> Result<()> {
+    // Layouts by hand: both stores have pieces off, the first gets the layouts.
+    let dirs = [dir("order-hand"), dir("order-control")];
+    let opts = Options { pieces: false, ..manual() };
+    let stores = [Store::open(&dirs[0], opts.clone())?, Store::open(&dirs[1], opts)?];
+    let (a, b, c) = (words("oa", 40), words("ob", 40), words("oc", 40));
+    // Both segments have more than 512 spans: a smaller one answers with bits from its first span.
+    let filler = |i: usize| (sp(&format!("f{i}"), "s", "kf", 2_000 + i as i64, &format!("fill{i} word"), "out"), None);
+    // Segment 1: the owner of the pieces 1, 2 and 3. A pointer needs its owner in its trace and hour: one trace.
+    let (t, l) = lay(1, &[(None, &a), (None, &b), (None, &c)]);
+    let mut spans = vec![(sp("t", "owner", "ko", 1_000, &t, ""), Some(l))];
+    spans.extend((5_000..5_600).map(filler));
+    put_hand(&stores, &spans)?;
+    // Segment 2, in this order: Z: two pointers, `oaw39 ocw0` lies over their border (C). X: a pointer to piece 2,
+    // which has `obw10 obw11` (B). W: one own piece with both phrases (A).
+    let (zt, zl) = lay(10, &[(Some(1), &a), (Some(3), &c)]);
+    let (xt, xl) = lay(20, &[(Some(2), &b), (None, &words("ox", 30))]);
+    let (wt, wl) = lay(30, &[(None, &format!("{}oaw39 ocw0 obw10 obw11 {}", words("ow", 20), words("ov", 20)))]);
+    let mut spans = vec![(sp("t", "Z", "kz", 3_000, &zt, ""), Some(zl))];
+    spans.extend((0..700).map(filler));
+    spans.push((sp("t", "X", "kx", 3_001, &xt, ""), Some(xl)));
+    spans.extend((700..1_400).map(filler));
+    spans.push((sp("t", "W", "kw", 3_002, &wt, ""), Some(wl)));
+    spans.extend((1_400..2_100).map(filler));
+    put_hand(&stores, &spans)?;
+    let mut docs: Vec<u32> = span_segments(&stores[0])?.iter().map(|s| s.docs).collect();
+    docs.sort_unstable();
+    assert_eq!(docs, [601, 2_103]);
+    let before = testing::fast_counts(&stores[0]);
+    let (over, inside) = (Text::phrase("oaw39 ocw0"), Text::phrase("obw10 obw11"));
+    assert_eq!(same(&stores[0], &stores[1], &text(over.clone())), 2, "Z by its stitch, W by its own text");
+    assert_eq!(same(&stores[0], &stores[1], &text(inside.clone())), 3, "the owner, X by its pointer, W by its own text");
+    // A key next to the phrase: the scorer of the list seeks the span of the key.
+    for (kind, t) in [("kz", &over), ("kw", &over), ("kx", &inside), ("kw", &inside), ("ko", &inside)] {
+        let f = Filter { kind: Some(kind.into()), and: vec![text(t.clone())], ..Default::default() };
+        assert_eq!(same(&stores[0], &stores[1], &f), 1, "{kind} {t:?}");
+    }
+    let n = since(&stores[0], before);
+    assert!(n[count_of("segments answered by the fast search: a phrase")] > 0 && n[count_of("bit sets of a whole segment")] == 0, "the answers were lists: {n:?}");
+    close(stores, dirs)
+}

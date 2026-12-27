@@ -1,7 +1,7 @@
 {
  "what": "One count of the phrase of Q3 with pieces: how often B asked a segment of the search what it owns.",
  "before": "07062f4f with ONE line added: self.reader().count(REWOUND, 1); after the line \"let Some(yinfo) = self.info(yseg)? else { return Ok(None) };\" of the loop \"for yseg in self.searcher.segment_readers()\" in FastWeight::phrase (fast.rs). Count 38 is never used by a phrase of 9 positions or fewer. Then the ignored test cost of crates/core/tests/text_cost.rs with COST_CASES=\"q3 phrase\".",
- "now": "bae66db7: the counts of results/pieces-on-search/phrase/<store>.jsonl, case \"q3 phrase\" (testing::FAST_NAMES 40 to 42).",
+ "now": "e8af58cd: the counts of results/pieces-on-search/phrase/<store>.jsonl, case \"q3 phrase\" (testing::FAST_NAMES 40 to 42).",
  "rows": [
   {
    "store": "heavy-p1-one-x",

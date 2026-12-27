@@ -1058,6 +1058,8 @@ impl Found {
         }
         match self {
             Found::Few(v) if (v.len() + more.len()) * size_of::<DocId>() < bitset_bytes(max_doc) => {
+                // The room is the length that was tested: a list that doubles can take more bytes than the bits.
+                v.reserve_exact(more.len());
                 v.extend_from_slice(more);
                 v.sort_unstable();
             }
@@ -3063,6 +3065,17 @@ fn read_places(list: &mut SegmentPostings, places: &mut Vec<u32>, room: &mut dyn
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+
+    /// A review of bae66db7: C merged one span into a list of 60 of a segment of 3,000 spans, and the list doubled
+    /// to 480 bytes, where the bits of the segment are 376 (D715: a list takes fewer bytes than the bits).
+    #[test]
+    fn a_merged_list_takes_fewer_bytes_than_the_bits() {
+        let state = ReaderState::default();
+        let mut found = Found::Few((0..60).collect()).copy(&state);
+        found.merge(&[123], 3_000, &state);
+        assert!((0..60).chain([123]).all(|d| found.contains(d)));
+        assert!(found.bytes() <= bitset_bytes(3_000), "{} bytes, the bits {}", found.bytes(), bitset_bytes(3_000));
+    }
 
     /// B2 of the review of 2026-12-03: two workers of one call read a request count at the same moment; the count
     /// must never pass its limit (each of them alone fits, both together do not). The same function admits to the
