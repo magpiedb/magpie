@@ -214,6 +214,15 @@ reading of the code, not a proof:
 - 0 wrong counts. 0 counts that changed with the order of the packs or the number of threads.
 - 25 planted changes: 20 caught, 5 change no answer (the table above).
 
+### What ran before the last push
+
+- `cargo test --release -p magpiedb -- --test-threads=4`: every test file passes but `tests/upgrade.rs`, where the
+  two tests that are known to fail for root in a container fail (`a_cleanup_that_fails_does_not_hide_the_cause`,
+  `check_only_reads_and_every_command_removes_a_leftover`). Cargo stops there, so the files after it ran by name.
+- `pack_read`, `pack_write`, `pack_join` and `pack_search` pass. `pack_search` also passes with `test-next-format`.
+- `cargo check --workspace --all-targets`: no error, and no warning from `search.rs` or `pack_search.rs`.
+- One cloud machine, 4 CPUs, as root. Not run: the Node, Python and server tests (no query shape changed).
+
 ### What is NOT done
 
 - **No time is measured.** Nothing here says that a count is fast.
