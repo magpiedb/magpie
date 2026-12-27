@@ -1842,7 +1842,9 @@ def cmd_verify(a):
             if j.get('reason') == 'compiler-artifact' and j.get('executable') and j.get('profile', {}).get('test'):
                 tests.append(j['executable'])
         for exe in tests:
-            rec = run_step({'id': 'test-' + Path(exe).name, 'argv': [exe, '--test-threads=2'], 'env': {}, 'measure': False}, work / 'logs', m['config']['step_cap_seconds'], m['config'].get('slot'))
+            # load_memory is `#[ignore]` for a plain local run only: here it must run.
+            more = ['--include-ignored'] if Path(exe).name.startswith('load_memory-') else []
+            rec = run_step({'id': 'test-' + Path(exe).name, 'argv': [exe, '--test-threads=2', *more], 'env': {}, 'measure': False}, work / 'logs', m['config']['step_cap_seconds'], m['config'].get('slot'))
             done.setdefault('tests', []).append({'exe': Path(exe).name, 'sha256': sha256_file(exe), 'code': rec['code']})
             print(f"verify test {Path(exe).name}: {rec['code']}", flush=True)
         done['recorder'] = recorder(m, tests, done)
