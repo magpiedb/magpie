@@ -305,6 +305,12 @@ fn b_needs_the_pieces_in_their_order() -> Result<()> {
     }
     let w = testing::walks(&stores[0]);
     assert!(w[9] > 0 && w[11] > 0 && w[12] > 0 && w[10] == 0, "{w:?}");
+    // C walks no word list (D713, F213): the count looks its words up in the stitches' list. Over the seam of the
+    // pieces 1 and 2: 3 patterns, some words each, and the span `ab` found in its stitch.
+    let f = text(Text::contains("aw29 pbw0 pbw"));
+    assert_eq!(stores[0].count(&f)?, 2);
+    let w = testing::walks(&stores[0]);
+    assert!(w[12] > 0 && w[19] > 0 && w[19] < 200 && w[13] == 0, "C spans, words looked up, no walk of the stitches' list: {w:?}");
     close(stores, dirs)
 }
 

@@ -41,6 +41,8 @@ export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20$APP" MAGPIE_READ_KEY=
 export OTEL_EXPORTER_OTLP_CERTIFICATE=$W/ca.pem NODE_EXTRA_CA_CERTS=$W/ca.pem
 W_HTTP=https://localhost:4318 R_HTTP=https://localhost:4320
 COMMON=(--auth keys --keys-file $W/keys.jsonl --tls-cert $W/cert.pem --tls-key $W/key.pem)
+# the default since D710, said here and in the record "setup"
+PIECES=(--pieces on)
 
 api() { curl -sS --cacert $W/ca.pem -H "authorization: Bearer $DASH" "$@"; }
 storage() { api "$1/v1/storage"; }
@@ -122,12 +124,12 @@ finish() {
 }
 
 log "start; prefix $PREFIX"
-jq -n -c --arg url "$URL" --argjson workers $WORKERS --argjson inflight $INFLIGHT --argjson batch $BATCH --argjson runs $RUNS \
+jq -n -c --arg url "$URL" --argjson workers $WORKERS --argjson inflight $INFLIGHT --argjson batch $BATCH --argjson runs $RUNS --arg pieces "${PIECES[1]}" \
   --arg nofile "$(ulimit -Sn)" --arg dataSha "$(cut -c 1-16 $O/data.sha256 | tr '\n' ' ')" \
-  '{url: $url, workersPerTransport: $workers, inflightPerWorker: $inflight, spansPerBatch: $batch, runsPerQuery: $runs, nofileOfThisShell: $nofile, dataSha256Prefixes: $dataSha}' | rec setup
+  '{url: $url, workersPerTransport: $workers, inflightPerWorker: $inflight, spansPerBatch: $batch, runsPerQuery: $runs, pieces: $pieces, nofileOfThisShell: $nofile, dataSha256Prefixes: $dataSha}' | rec setup
 
 # ---------- A: the writer, on an empty folder and an empty prefix ----------
-ms=$(start magpie-w1 $W_HTTP --dir $W/w1 --s3 "$URL" "${COMMON[@]}") || { journal magpie-w1 a; fail "the writer did not start"; }
+ms=$(start magpie-w1 $W_HTTP --dir $W/w1 --s3 "$URL" "${PIECES[@]}" "${COMMON[@]}") || { journal magpie-w1 a; fail "the writer did not start"; }
 jq -n -c --argjson ms "$ms" '{startToHealthyMs: $ms}' | rec w1-start
 log "w1 up in $ms ms"
 
@@ -168,7 +170,7 @@ storage $W_HTTP | jq -c '{storage: .}' | rec w1-storage-after-queries
 # ---------- E: a restart of the writer (SIGTERM, start again on the same folder) ----------
 ms=$(stop magpie-w1); journal magpie-w1 run1
 jq -n -c --argjson ms "$ms" '{stopMs: $ms}' | rec w1-stop
-ms=$(start magpie-w1 $W_HTTP --dir $W/w1 --s3 "$URL" "${COMMON[@]}") || { journal magpie-w1 restart; fail "the writer did not start again"; }
+ms=$(start magpie-w1 $W_HTTP --dir $W/w1 --s3 "$URL" "${PIECES[@]}" "${COMMON[@]}") || { journal magpie-w1 restart; fail "the writer did not start again"; }
 jq -n -c --argjson ms "$ms" '{startToHealthyMs: $ms}' | rec w1-restart
 check $W_HTTP w1-restarted --runs $RUNS --export 1 --wait 120 || STATUS=1
 
@@ -197,7 +199,7 @@ ms=$(stop magpie-w1); journal magpie-w1 run2
 tstop=$(now_ms)
 jq -n -c --argjson ms "$ms" '{stopMs: $ms}' | rec w1-stop-2
 # At once: refused while the lease of the stopped writer is fresh (it may be alive, as far as the new one knows).
-if out=$(timeout 120 runuser -u magpie -- env AWS_REGION=us-east-1 HOME=$W $BIN --dir $W/w2-try --s3 "$URL" "${COMMON[@]}" 2>&1); then
+if out=$(timeout 120 runuser -u magpie -- env AWS_REGION=us-east-1 HOME=$W $BIN --dir $W/w2-try --s3 "$URL" "${PIECES[@]}" "${COMMON[@]}" 2>&1); then
   rc=0
 else
   rc=$?
@@ -209,7 +211,7 @@ rm -rf $W/w2-try
 tries=0
 while :; do
   tries=$((tries + 1))
-  if ms=$(start magpie-w2 $W_HTTP --dir $W/w2 --s3 "$URL" "${COMMON[@]}"); then break; fi
+  if ms=$(start magpie-w2 $W_HTTP --dir $W/w2 --s3 "$URL" "${PIECES[@]}" "${COMMON[@]}"); then break; fi
   journal magpie-w2 try$tries
   [ $tries -ge 20 ] && fail "the new writer did not start in 20 tries"
   sleep 10

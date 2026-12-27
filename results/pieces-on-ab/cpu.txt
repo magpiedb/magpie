@@ -1,0 +1,18 @@
+# /usr/bin/time -l of `magpie-bench ingest <data> <store> zstd9-b1048576`, MAGPIE_BENCH_PIECES=0 or 1, in the order 0 1 1 0.
+# 2026-12-27, code ddcc5b79, the same laptop and session as log.txt (quiet, on battery). wall and cpu in seconds.
+small pieces=0 wall=4.76 cpu=28.97 (user 27.94 sys 1.03) rss=1834MB
+small pieces=1 wall=6.84 cpu=34.26 (user 33.29 sys 0.97) rss=1623MB
+small pieces=1 wall=7.36 cpu=36.30 (user 35.17 sys 1.13) rss=1657MB
+small pieces=0 wall=5.03 cpu=29.60 (user 28.69 sys 0.91) rss=1753MB
+heavy pieces=0 wall=12.27 cpu=77.34 (user 74.45 sys 2.89) rss=1658MB
+heavy pieces=1 wall=18.02 cpu=86.89 (user 84.31 sys 2.58) rss=1115MB
+heavy pieces=1 wall=16.84 cpu=84.50 (user 82.29 sys 2.21) rss=1099MB
+heavy pieces=0 wall=12.37 cpu=78.45 (user 75.68 sys 2.77) rss=1604MB
+real-wildchat pieces=0 wall=5.21 cpu=34.98 (user 33.87 sys 1.11) rss=2079MB
+real-wildchat pieces=1 wall=7.29 cpu=34.15 (user 33.37 sys 0.78) rss=1567MB
+real-wildchat pieces=1 wall=7.58 cpu=34.83 (user 33.94 sys 0.89) rss=1554MB
+real-wildchat pieces=0 wall=4.99 cpu=33.53 (user 32.60 sys 0.93) rss=2029MB
+real-lmcache pieces=0 wall=2.53 cpu=12.04 (user 11.25 sys 0.79) rss=604MB
+real-lmcache pieces=1 wall=4.02 cpu=10.38 (user 9.83 sys 0.55) rss=732MB
+real-lmcache pieces=1 wall=3.94 cpu=10.20 (user 9.64 sys 0.56) rss=730MB
+real-lmcache pieces=0 wall=2.41 cpu=12.02 (user 11.29 sys 0.73) rss=687MB

@@ -10,7 +10,12 @@ PASS (D tests every span with a pointer, with no filter by words: slower, the sa
 whose rule has no code in the store is a row with `"planted": false` and the reason. F1 and F2 are of the filter of
 D by the stitches (D186), which came after the design; V2 must pass too.
 
-Usage: plant-gate4.py <repo> <out.json>   (ONLY=G1,E3 for some of the bugs)
+P1 to P10 (2026-12-27, D714 to D716): the answer of a phrase as a sorted list, the owners of B asked once for a call,
+the places of a word read when asked. V5 must pass.
+
+Usage: plant-gate4.py <repo> <out.json>   (ONLY=G1,E3 for some of the bugs; NO_SLOT=1: no slot wrapper, the caller
+holds a slot; NO_BASE=1: no run of the unchanged code, for the second part of a list; FIRST=1: no more runs of a
+bug after the first run that catches it, so `caught_by` names that run only)
 Run it in a scratch copy of the checkout (`git worktree add --detach <dir> <commit>`): it edits the source. Three to
 six minutes for each bug."""
 import json, os, re, signal, subprocess, sys
@@ -18,13 +23,19 @@ import json, os, re, signal, subprocess, sys
 repo, out = sys.argv[1], sys.argv[2]
 env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk")
 env.pop("MODEL_SEED", None)
-BASE = ["cargo", "test", "--release", "-p", "magpiedb"]
+SLOT = os.path.expanduser("~/magpie-work-notes/slot.sh")
+BASE = ([SLOT] if os.path.exists(SLOT) and not os.environ.get("NO_SLOT") else []) + ["nice", "-n", "15", "cargo", "test", "--release", "-p", "magpiedb"]
 RUNS = {
     "fast": BASE + ["--test", "fast"],
     "model": BASE + ["--test", "model", "--", "model_cut"],
     "pointers": BASE + ["--test", "pointers", "--", "--test-threads=2"],
     "pieces": BASE + ["--test", "pieces"],
+    "phrases": BASE + ["--test", "phrases"],
+    "limit-empty": BASE + ["--test", "limit", "--", "an_empty_phrase_answer"],
+    "lib-merge": BASE + ["--lib", "--", "a_merged_list_takes_fewer_bytes"],
 }
+env["CARGO_BUILD_JOBS"] = env.get("CARGO_BUILD_JOBS", "4")
+NEW = ["phrases", "fast"]
 ALL = ["fast", "model", "pointers", "pieces"]
 FAST = "crates/core/src/fast.rs"
 SCAN = "crates/core/src/scan.rs"
@@ -52,8 +63,8 @@ BUGS = [
     ("G8", "a piece number is cut to 32 bits: the list of r_piece of a number that B looks up", ALL, [
         (FAST, "Term::from_field_u64(self.fs.r_piece, lo)", "Term::from_field_u64(self.fs.r_piece, lo as u32 as u64)")]),
     ("G9", "a part that does not fit is dropped with no scan: a phrase whose part or cell does not fit answers nothing in its segment", ALL, [
-        (FAST, "            Kind::Phrase => self.phrase(seg)?.map(|d| docs(d, boost)),",
-         "            Kind::Phrase => Some(docs(self.phrase(seg)?.unwrap_or_else(|| BitSet::with_max_value(seg.max_doc())), boost)),")]),
+        (FAST, "            Kind::Phrase => self.phrase(seg).map(|d| d.map(|d| d.scorer(boost))),",
+         "            Kind::Phrase => self.phrase(seg).map(|d| Some(d.map_or_else(|| docs(BitSet::with_max_value(seg.max_doc()), boost), |d| d.scorer(boost)))),")]),
     ("G10", "Y is scanned in place of X: a segment that falls back is answered by the scan of another segment of the searcher", ALL, [
         (SCAN, "                    if let Some(s) = fast.answer(seg, boost)? {\n                        return Ok(Some(s));\n                    }\n",
          "                    if let Some(s) = fast.answer(seg, boost)? {\n                        return Ok(Some(s));\n                    }\n"
@@ -77,13 +88,13 @@ BUGS = [
     ("E3", "1e-pieces-of-a-match-in-the-input-only: B reads the cells of the input of each segment Y only", ALL, [(FAST, "                for ywhich in 0..2 {", "                for ywhich in 0..1 {")]),
     ("E4", "1e-match-in-its-first-piece: a match of a cell is the first piece it lies in", ALL, [(FAST, "cell.ranges.push((nth(&own, j0), nth(&own, j1)));", "cell.ranges.push((nth(&own, j0), nth(&own, j0)));")]),
     ("E5", "1e-pieces-of-the-span-s-segment: B looks for the matches of the target segment only", ALL, [
-        (FAST, "                if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {", "                if yseg.segment_id() != seg.segment_id() || !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {")]),
+        (FAST, "                if owner.own.0 > pointed.1 || owner.own.1 <= pointed.0 {", "                if self.searcher.segment_reader(owner.ord).segment_id() != seg.segment_id() || owner.own.0 > pointed.1 || owner.own.1 <= pointed.0 {")]),
     ("E6", "1e-a-match-by-its-first-piece: B takes a span whose recipe names the first piece of the match", ALL, [(FAST, "if names(&recipe, lo, hi) {", "if names(&recipe, lo, lo) {")]),
     ("E7", "1e-owner-bit-by-the-first-piece: the numbers a segment owns are taken from the first piece of each run", ALL, [
         (FAST, OWN_RANGE, "            own = Some(own.map_or((r.start, r.start + 1), |(a, b)| (a.min(r.start), b.max(r.start + 1))));")]),
     ("E8", "1e-short-search-for-long-phrases: a phrase of 10 positions or more is searched as a short one (C, no D)", ALL, [C_LONG, (FAST, D_ON, "        if false {")]),
     ("E9", "1e-phrase-first-place-only: a match in an owner is looked for at the first place of its word only", ALL, [
-        (FAST, "            for q in &places[part.of[first]] {", "            for q in places[part.of[first]].iter().take(1) {")]),
+        (FAST, "            starts.extend(places[u0].iter().filter_map(|q| q.checked_sub(o0)));", "            starts.extend(places[u0].iter().take(1).filter_map(|q| q.checked_sub(o0)));")]),
     ("E10", "1e-candidates-input-only: D tests the input only", ALL, [(FAST, D_ON, "        if self.part.len > STITCH_PHRASE && self.which == 0 {")]),
     ("E11", "1e-candidates-own-only (and 1e-lead-own-only): a candidate of D needs every word in its own text (W is not looked at)", ALL, [
         (FAST, "if info.has_w[which] { winv.get_term_info(&Term::from_field_text(wfield, word))? } else { None }", "None")]),
@@ -122,6 +133,33 @@ BUGS = [
         (FAST, "let b = part.words.partition_point(|w| (w.0 as i64) < d + 8);", "let b = part.words.partition_point(|w| (w.0 as i64) < d + 9);")]),
     ("F2", "the filter of D by the stitches puts the middle of a slot one position off", ALL, [
         (FAST, "let base = *y as i64 - half - rel;", "let base = *y as i64 - half - rel + 1;")]),
+    # --- the answer as a list, the owners asked once, the places read late (D714 to D716)
+    ("P1", "an owner field whose cell was asked once is never asked again (B of the later segments finds nothing in it)", NEW, [
+        (FAST, "                    owner.ranges[ywhich].store(if cell.ranges.is_empty() { NONE } else { SOME }, Relaxed);", "                    owner.ranges[ywhich].store(NONE, Relaxed);")]),
+    ("P2", "the list of the owners ends at the first segment that owns no piece", NEW, [
+        (FAST, "            let Some(own) = yinfo.own else { continue };\n            if !room_search(self, &mut lease, &mut list, 1) {", "            let Some(own) = yinfo.own else { break };\n            if !room_search(self, &mut lease, &mut list, 1) {")]),
+    ("P3", "a list that becomes bits loses the spans it had", NEW, [
+        (FAST, "            v.iter().for_each(|d| {\n                b.insert(*d);\n            });\n            *self = Found::Bits(b);", "            *self = Found::Bits(b);")]),
+    ("P4", "the spans of C are added to the list with no sort", NEW, [
+        (FAST, "                v.extend_from_slice(more);\n                v.sort_unstable();", "                v.extend_from_slice(more);")]),
+    ("P5", "a span of B goes to the end of the list, not to its place", NEW, [
+        (FAST, "                    v.insert(at, d);\n                    return;", "                    v.push(d);\n                    return;")]),
+    ("P6", "the scorer of a list seeks one span too far", NEW, [
+        (FAST, "        self.at += self.docs[self.at..].partition_point(|d| *d < target);", "        self.at += self.docs[self.at..].partition_point(|d| *d <= target);")]),
+    ("P7", "the places of a word stay from the span before (they are not read again)", NEW, [
+        (FAST, "            places.iter_mut().for_each(Vec::clear);\n", "")]),
+    ("P8", "the last word of a phrase is not asked for its place", NEW, [
+        (FAST, "            for ((o, _), u) in part.words.iter().zip(&part.of) {\n                if starts.is_empty() {", "            for ((o, _), u) in part.words.iter().zip(&part.of).take(part.words.len() - 1) {\n                if starts.is_empty() {")]),
+    ("P9", "the span that makes the list of a cell bits is not in them", NEW, [
+        (FAST, "                    cell.docs.bits(max_doc, self.reader()).insert(d);", "                    cell.docs.bits(max_doc, self.reader());")]),
+    ("P10", "the list of the owners reserves its bytes but is not in the list of what is alive", NEW, [
+        (FAST, "        self.reader().register(Arc::downgrade(owners) as Weak<dyn Measure>);\n", "")]),
+    ("P11", "an empty answer of a phrase in a text field is Tantivy's EmptyScorer (the OR of the two fields drops it, and an AND reaches a later condition over the word limit: a refusal that pieces off does not give, D718)", ["limit-empty"], [
+        (FAST, "            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),", "            Found::Few(v) if v.is_empty() => Box::new(tantivy::query::EmptyScorer),\n            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),")]),
+    ("P12", "a merge of C lets the list double its room: more bytes than the bit set that its length was tested against (D715)", ["lib-merge"], [
+        (FAST, "                // The room is the length that was tested: a list that doubles can take more bytes than the bits.\n                v.reserve_exact(more.len());\n", "")]),
+    ("V5", "MUST PASS: a list takes a span at any place up to 4,096 spans, not 64 (fewer bit sets, the same answers)", NEW, [
+        (FAST, "const FEW_ANYWHERE: usize = 64;", "const FEW_ANYWHERE: usize = 4096;")]),
     ("V2", "MUST PASS: D tests its candidates with no filter by the stitches (slower, the same answers)", ALL, [
         (FAST, "                over_a_stitch(&self.part, &places)\n", "                over_a_stitch(&self.part, &places) || true\n")]),
     ("V1", "MUST PASS: D tests every span with a pointer that has the rarest word of the phrase, with no filter by the other words (1e-long-phrase-tests-every-candidate)", ALL, [
@@ -150,7 +188,7 @@ def run(name):
 
 only = [x for x in os.environ.get("ONLY", "").split(",") if x]
 code_at = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-for name in RUNS:
+for name in ([] if os.environ.get("NO_BASE") else RUNS):
     base, err = run(name)
     assert base is None and not isinstance(err, str), f"the unchanged code does not pass {name}: {base} {err}"
 rows = []
@@ -177,6 +215,8 @@ for n, bug, runs, edits, *why_not in BUGS:
             if failed:
                 caught_by[name] = failed
                 why += w
+                if os.environ.get("FIRST"):
+                    break
     finally:
         for file, src in before.items():
             open(os.path.join(repo, file), "w").write(src)
@@ -186,7 +226,7 @@ for n, bug, runs, edits, *why_not in BUGS:
     verdict = ("PASSES (as it must)" if not caught_by else "FAILS (it must pass)") if must_pass else (f"caught by {caught_by}" if caught_by else "NOT CAUGHT")
     print(n, bug, verdict, flush=True)
     json.dump(rows, open(out, "w"), indent=1)
-for name in RUNS:
+for name in ([] if os.environ.get("NO_BASE") else RUNS):
     again, err = run(name)
     assert again is None and not isinstance(err, str), f"the code put back does not pass {name}"
 print("put back: pass")
