@@ -23,7 +23,12 @@ const data = path.join(path.dirname(self), '../../data', profile)
 const dir = path.join(path.dirname(self), `index-${profile}`)
 // bench/magpie variant zstd: core defaults, except no write log and no commit timer (the harness commits).
 // PIECES=1 as in bench/magpie/run.sh: said here, never the default of the package.
-const opts = { durability: 'none', commitInterval: null, pieces: process.env.PIECES === '1' }
+const PIECES = process.env.PIECES || '0'
+if (!['0', '1'].includes(PIECES)) {
+  console.error(`PIECES must be 0 or 1, not ${PIECES}`)
+  process.exit(2)
+}
+const opts = { durability: 'none', commitInterval: null, pieces: PIECES === '1' }
 const COMMIT_EVERY_BYTES = 64 << 20
 const BATCH = 1000
 const RUNS = 8

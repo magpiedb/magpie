@@ -19,7 +19,10 @@ import fair  # noqa: E402  the Q4 value check (bench/fair.py)
 HERE = os.path.dirname(os.path.abspath(__file__))
 # bench/magpie variant zstd: core defaults, except no write log and no commit timer (the harness commits).
 # PIECES=1 as in bench/magpie/run.sh: said here, never the default of the package.
-OPTS = dict(durability="none", commit_interval=None, pieces=os.environ.get("PIECES") == "1")
+PIECES = os.environ.get("PIECES") or "0"
+if PIECES not in ("0", "1"):
+    sys.exit(f"PIECES must be 0 or 1, not {PIECES}")
+OPTS = dict(durability="none", commit_interval=None, pieces=PIECES == "1")
 COMMIT_EVERY_BYTES = 64 << 20
 BATCH = 1000
 RUNS = 8

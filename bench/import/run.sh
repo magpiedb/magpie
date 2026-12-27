@@ -76,7 +76,7 @@ trap finish EXIT
 
 # The export of a store as one file of lines: the server on it, POST /v1/export, the server stopped again.
 export_store() {
-  "$BIN/magpie-server" --dir "$1" --http-addr "127.0.0.1:$HTTP" --grpc-addr "127.0.0.1:$GRPC" --durability none 2>>"$W/server.log" &
+  "$BIN/magpie-server" --dir "$1" --http-addr "127.0.0.1:$HTTP" --grpc-addr "127.0.0.1:$GRPC" --durability none $PFLAG 2>>"$W/server.log" &
   pid=$!
   tries=0
   until curl -sf "127.0.0.1:$HTTP/healthz" >/dev/null; do
@@ -96,12 +96,12 @@ PIECES=${PIECES:-0}
 # 0 or 1, nothing else: a typo must never run an "on" side with the option off (gate 6)
 case "$PIECES" in 0|1) ;; *) echo "PIECES must be 0 or 1, not $PIECES" >&2; exit 2 ;; esac
 # Always said: the default of the server is on since D710.
-FLAG="--pieces off"; [ "$PIECES" = 1 ] && FLAG="--pieces on"
+PFLAG="--pieces off"; [ "$PIECES" = 1 ] && PFLAG="--pieces on"
 # No price table: since d817b8b6 an import prices a span with tokens and no cost as live ingest does (the table in the
 # box), and the direct load has no prices. With it, 258 of the 1,331 spans of `dev` came back with `cost`,
 # `inputCost`, `outputCost` and `costComputed` and "every span equal" failed (gate 6 dry run, 2026-12-11). This proof
 # is of the import, not of the prices (crates/server tests have those).
-FLAG="$FLAG --no-builtin-prices"
+FLAG="$PFLAG --no-builtin-prices"
 import() { /usr/bin/time -l "$BIN/magpie-server" import --dir "$W/$1" --format magpie --memory-mb "$MEM" $FLAG "$W/$2" >"$W/$3.json" 2>"$W/$3.log"; }
 hours() { if [ "$PIECES" = 1 ]; then "$BIN/magpie-bench" hours "$W/$1" >"$W/hours-$2.json"; else echo null >"$W/hours-$2.json"; fi; }
 

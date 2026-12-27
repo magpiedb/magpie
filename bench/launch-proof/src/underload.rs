@@ -469,6 +469,7 @@ pub fn run(a: Args) -> Res<bool> {
     eprintln!("magpie-proof under-load: loading the base store with magpie-bench");
     let base = base_store(&bench_bin, &data, &store, &work.join("bench-ingest.log"))?;
     head.insert("base_store".into(), base.clone());
+    head.insert("pieces".into(), json!("mixed: the base store was loaded with pieces off (as by a release up to 0.3.0), the server writes with pieces on"));
     checks.add("magpie-bench loaded every span of the data set", base["spans"].as_u64() == Some(b.spans), json!({"loaded": base["spans"], "truth": b.spans}));
 
     let mut args = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into()]; // the default, said

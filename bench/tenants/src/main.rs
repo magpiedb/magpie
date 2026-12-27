@@ -506,7 +506,7 @@ fn shared(c: &Cfg) -> Result<Value, String> {
         }
     }
     let mut rep = json!({"mode": "shared", "tenants": c.tenants, "top": c.top, "min": c.min, "span_bytes": c.span_bytes, "rounds": c.rounds,
-        "knobs": c.knobs, "reps": c.reps, "shared_spans": sh.span_count(), "shared_segments": sh.segment_count(),
+        "knobs": c.knobs, "pieces": c.opts.pieces, "reps": c.reps, "shared_spans": sh.span_count(), "shared_segments": sh.segment_count(),
         "note": "times: busy machine (other builds ran), not results; median of --reps runs, warm (files in the OS cache)."});
     rep["disk_bytes"] = json!({"shared": sh.disk_bytes().map_err(e)?, "own_sum": own.iter().map(|s| s.disk_bytes().unwrap_or(0)).sum::<u64>()});
     let mut samples: Vec<usize> = vec![1, 2, c.tenants / 10, c.tenants / 2, c.tenants];
