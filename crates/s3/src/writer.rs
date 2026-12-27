@@ -253,7 +253,8 @@ pub(crate) fn write_note(dir: &Path, note: &Note, durable: bool) -> Res<()> {
 /// with `Ack::Bucket`, or `Ack::Disk` took every write of the log in since.
 pub fn log_of_the_bucket(dir: &Path) -> Option<String> {
     // A note that cannot be read stops the next start with the bucket. Here it says nothing.
-    read_note(dir).ok()?.filter(|n| n.log && !n.ids.is_empty()).map(|n| n.url)
+    // No id and no `download_of`: a copy, which says itself what it holds (`restore` brings the log, `sync` one manifest).
+    read_note(dir).ok()?.filter(|n| n.log && (!n.ids.is_empty() || n.download_of.is_some())).map(|n| n.url)
 }
 
 /// A random id: 32 hex digits.

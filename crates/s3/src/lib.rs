@@ -196,7 +196,7 @@ pub mod testing {
             lists: AtomicUsize,
             /// A PUT of a key with this ending takes 200 ms, and a PUT that is refused waits until one of them has begun.
             pub slow: Mutex<Option<&'static str>>,
-            slow_begun: AtomicBool,
+            pub slow_begun: AtomicBool,
         }
 
         impl std::fmt::Debug for Faulty {

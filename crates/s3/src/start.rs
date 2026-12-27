@@ -102,7 +102,7 @@ impl Prepared {
         if on {
             opts.log_sink = Some(sink.clone());
         }
-        opts.strict_log |= lacks && !plant("no-strict-log");
+        opts.strict_log |= lacks;
         let store = Store::open(&dir, opts).map_err(|e| self.not_opened(e, last))?;
         let guard = FailOnDrop(&sink); // after the store: dropped before it
         let held = if on { sink.opened() } else { last };
@@ -171,6 +171,7 @@ impl Drop for FailOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering::Relaxed;
 
     use object_store::path::Path as Key;
     use object_store::ObjectStoreExt;
@@ -265,17 +266,16 @@ mod tests {
                 end(&s3, store, up);
             }
         }
-        // The disk lost the end of its log, and the bucket did not.
+        // The disk lost the end of its log, and the bucket did not: the folder as it was before the last start, with the
+        // note of that start. (A copy of a folder at rest: an open store takes files away while it is copied.)
+        let before = Dir::new("own-before");
+        copy(&a.0, &before.0);
         let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
-        up.wait_uploaded(Duration::from_secs(20)).unwrap();
-        std::thread::sleep(Duration::from_millis(100)); // its note is written right after
-        let copy = Dir::new("own-before");
-        let cp = std::process::Command::new("cp").arg("-R").args([&a.0, &copy.0]).status().unwrap();
-        assert!(cp.success());
         write(&store, 13, 15);
         end(&s3, store, up);
+        std::fs::copy(a.0.join("s3-writer.json"), before.0.join("s3-writer.json")).unwrap();
         std::fs::remove_dir_all(&a.0).unwrap();
-        std::fs::rename(&copy.0, &a.0).unwrap();
+        std::fs::rename(&before.0, &a.0).unwrap();
         let (store, _) = start(&bucket, &a, Ack::Bucket).unwrap();
         assert_eq!(traces(&store), 15);
     }
@@ -355,6 +355,39 @@ mod tests {
         let elsewhere = Dir::new("c");
         let store = Store::open(&elsewhere.0, Options::default()).unwrap();
         assert!(p.attach(&store).err().unwrap().to_string().contains("Prepared::open"));
+    }
+
+    /// A commit that comes while an upload runs is in no manifest yet. The cleanup after that upload goes by the manifest,
+    /// not by the newest commit of the store.
+    #[test]
+    fn the_cleanup_leaves_the_records_that_no_manifest_holds() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, b) = (Dir::new("a"), Dir::new("b"));
+        let often = WriterOptions { upload_interval: Duration::from_millis(1), gc_interval: Duration::ZERO, gc_grace: Duration::ZERO, ..opts(Ack::Bucket) };
+        let (store, up) = prepare(&bucket, &a.0, often).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
+        let until = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            while !ok() {
+                assert!(std::time::Instant::now() < end, "waited for: {what}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let newest = || bucket.newest().unwrap().unwrap().0;
+        up.wait_uploaded(Duration::from_secs(60)).unwrap(); // no commit waits, so no manifest comes by itself
+        // One more manifest, which takes a while, and none after it.
+        let last = format!("manifest/{:020}.json", newest().n + 1);
+        s3.refuse(move |key| key.starts_with("manifest/") && key > last.as_str());
+        *s3.slow.lock().unwrap() = Some(".json");
+        write(&store, 1, 1);
+        store.commit().unwrap();
+        until("the manifest on its way", &|| s3.slow_begun.load(Relaxed));
+        write(&store, 2, 6);
+        store.commit().unwrap();
+        until("that manifest", &|| newest().wal_seq == 1);
+        // The cleanup runs right after it, before the uploader sees that it must end.
+        end(&s3, store, up);
+        let (next, _) = start(&bucket, &b, Ack::Bucket).unwrap();
+        assert_eq!(traces(&next), 6);
     }
 
     #[test]
