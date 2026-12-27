@@ -1,0 +1,17 @@
+[package]
+name = "gate0"
+version = "0.1.0"
+edition = "2024"
+build = "build.rs"
+[dependencies]
+magpiedb = { path = "../crates/core" }
+tantivy = { package = "magpiedb-tantivy", path = "../crates/tantivy" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+zstd = "0.14"
+crc32fast = "1"
+base64 = "0.23"
+[profile.release]
+codegen-units = 16
+debug = 1
+[workspace]
