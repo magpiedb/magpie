@@ -134,7 +134,10 @@ pub struct Limits {
 /// `pieces`: what the writer's account of the pieces may hold (W: the tables, the word cache, the plans, a reload), in a
 /// store that makes pieces or has some; else 0. It comes off the quarter of the facts, not off the groups: a load with
 /// pieces then has the workers and the groups of a load without, and commits after fewer spans. (Off the groups, an
-/// import with 1 GiB lost its workers, and a load left more and smaller segments.)
+/// import with 1 GiB lost its workers, and a load left more and smaller segments.) The facts keep a sixteenth: with less
+/// than 752 MiB that takes a little from the groups. No import comes there with groups (`import_with_pieces` below).
+/// Off the facts too: a sixteenth more for each group (`more`). The documents of a load with pieces hold 4 to 5% more than
+/// the same without (their pieces, words and previews), and a load must end with as many groups (F208).
 pub(crate) fn limits(opts: &crate::Options, cores: usize, pieces: usize) -> Option<Limits> {
     // A caller who made the store small (a small queue, a small heap) gets a small load too: at most 8 times the two.
     let small = opts.max_queued_bytes.saturating_add(opts.writer_heap_bytes).saturating_mul(8);
@@ -148,17 +151,19 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize, pieces: usize) -> Opti
     // compresses the stored spans. But never so many that a group gets small.
     let most = if cores < MIN_CORES { 0 } else { (cores - cores / 4).min(MAX_WORKERS) };
     let workers = (2..=most).rev().find(|w| of(*w) >= MIN_GROUP)?;
-    let held = of(workers);
+    let held = of(workers).min(2 * GROUP_TEXT);
+    let more = if pieces > 0 { (held / 16).min((facts - memory / 16) / (workers + 2)) } else { 0 };
+    let (held, facts) = (held + more, facts - more * (workers + 2));
     Some(Limits {
         workers,
         text_bytes: GROUP_TEXT,
-        held_bytes: held.min(2 * GROUP_TEXT),
-        heap_bytes: held.min(2 * GROUP_TEXT),
+        held_bytes: held,
+        heap_bytes: held,
         start_bytes: START_BYTES,
         commit_text: COMMIT_TEXT.min(free / 3 * 2),
         commit_facts: facts,
         // A load commits where a group ends, so one more group can come: with few workers that is a large one.
-        commit_log: memory / 8 * 3 - held.min(2 * GROUP_TEXT),
+        commit_log: memory / 8 * 3 - held,
         max_wait_ms: MAX_WAIT_MS,
         slow_ms: 0,
         fail_group: 0,
@@ -705,6 +710,22 @@ mod tests {
         assert_eq!(limits(&small, 16, 0), None);
     }
 
+    /// With pieces: the workers and the groups of a load without, and up to a sixteenth more in a group.
+    fn as_without_pieces(on: Option<Limits>, off: Option<Limits>, memory: usize) -> Option<Limits> {
+        let Some(l) = on else {
+            assert_eq!(off, None, "{memory}");
+            return None;
+        };
+        let held = off.expect("groups with pieces and none without").held_bytes;
+        assert!((held..=held / 16 * 17 + 16).contains(&l.held_bytes) && l.held_bytes == l.heap_bytes, "{memory} {l:?}");
+        assert!(l.held_bytes >= held / 100 * 106 || l.commit_facts < memory / 16 + 32, "{memory} {l:?}: the facts have room for more");
+        assert!(l.commit_facts >= memory / 16, "{memory} {l:?}");
+        assert_eq!(l.commit_log + l.held_bytes, memory / 8 * 3, "{memory} {l:?}");
+        let same = Limits { held_bytes: held, heap_bytes: held, commit_log: memory / 8 * 3 - held, commit_facts: 0, ..l };
+        assert_eq!(Some(same), off.map(|l| Limits { commit_facts: 0, ..l }), "{memory}");
+        on
+    }
+
     /// A store with pieces: the writer's account W comes off the part of the facts. The workers and the groups are those
     /// of a store without, and the sum stays within the limit.
     #[test]
@@ -715,10 +736,8 @@ mod tests {
             for cores in [4, 8, 16, 64] {
                 let opts = crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() };
                 let (off, on) = (limits(&opts, cores, 0), limits(&opts, cores, w));
-                assert_eq!(on, off.map(|l| Limits { commit_facts: on.map_or(0, |l| l.commit_facts), ..l }), "{mb} {cores}");
-                let Some(l) = on else { continue };
+                let Some(l) = as_without_pieces(on, off, mb << 20) else { continue };
                 some += 1;
-                assert!(l.commit_facts >= (mb << 20) / 16, "{mb} {cores} {l:?}");
                 let groups = (l.workers + 2) * l.held_bytes.max(l.heap_bytes);
                 assert!(groups + l.commit_facts + (256 << 20) + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
                 assert!((l.commit_text + l.held_bytes.min(l.text_bytes)) / 2 * 3 + l.commit_facts + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
@@ -727,6 +746,29 @@ mod tests {
         assert!(some > 100, "{some}");
         let least = |pieces: usize| (1000..4200).find(|mb| limits(&crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() }, 8, pieces).is_some());
         assert_eq!((least(0), least(w)), (Some(1225), Some(1225)), "the number in the docs of `Options::load_memory_bytes`");
+    }
+
+    /// `magpie-server import` with every memory limit (`store_options` in its `import.rs`; the numbers are copied): with
+    /// pieces it has the workers and the groups of one without.
+    #[test]
+    fn import_with_pieces() {
+        let w = crate::plan::budget::WRITER_BYTES + crate::seen::SEEN_BYTES;
+        let mut least = None;
+        for mb in 64..4200 {
+            let memory = mb << 20;
+            let opts = crate::Options {
+                load_memory_bytes: Some((memory / 4 * 3).max((memory / 8 * 7).min(896 << 20))),
+                max_queued_bytes: (memory / 4).min(128 << 20),
+                writer_heap_bytes: (memory / 4).max(16 << 20),
+                trace_cache_spans: (memory / 16 / 450).min(500_000),
+                ..Default::default()
+            };
+            for cores in [4, 8, 10, 16, 64] {
+                let (off, on) = (limits(&opts, cores, 0), limits(&opts, cores, w));
+                least = least.or(as_without_pieces(on, off, opts.load_memory_bytes.unwrap()).map(|_| mb));
+            }
+        }
+        assert_eq!(least, Some(971), "the least `--memory-mb` with workers, with pieces and without");
     }
 
     /// A document that is larger than a group gets its room before the writer thread makes it (D645): the group that is
