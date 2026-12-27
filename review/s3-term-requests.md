@@ -113,7 +113,7 @@ All on the merged tree. "Result lines" are test binaries and doc tests.
 - **The whole core suite for each planted bug.** One run takes about an hour here. P5, P8 and P9 got 12 chosen core test files; another file could still catch P5 or P9.
 - **The server, Node and Python tests.** Not asked for and not run. The JSON shape of a query is not changed by the branch.
 - **The numbers of `before.txt`.** I did not build 07c4f4e to make them again; there is no code for it (finding 3).
-- **The first commit of my review branch** has the author name of this container's git settings. The rule on commit messages is kept (no name, no Co-Authored-By line). I did not rewrite it: that would need a force-push.
+- **The commits of my review branch** have the author name of this container's git settings (an AI name, in the author field). The rule on commit messages is kept: no such name and no Co-Authored-By line in a message. I saw it after the first push and did not rewrite it: that would need a force-push.
 
 ## Part 1. The merge
 
