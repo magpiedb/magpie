@@ -4383,10 +4383,14 @@ impl Writer {
         // could not end before it: a commit in the middle of a group leaves one segment more.
         let groups = self.bulk.groups() - self.groups_committed;
         let last = self.bulk.between_groups() && groups > 0;
+        // The facts and the pieces share a part of the memory, and most loads need little of it for the pieces (D739). When
+        // the pieces take more, a commit gives back what the facts have.
+        let facts = facts + self.batch_words.budget().w().reserved().min(l.pieces_bytes);
+        let commit_facts = l.commit_facts.saturating_add(l.pieces_bytes);
         reached(text, l.commit_text)
             || (self.opts.durability != Durability::None && reached(self.uncommitted_bytes, l.commit_log))
-            || facts >= l.commit_facts
-            || (last && facts + facts / groups as usize > l.commit_facts)
+            || facts >= commit_facts
+            || (last && facts + facts / groups as usize > commit_facts)
             // (By four fifths of the time: a group can take longer than those before it. On a slow machine a group takes
             // more than the last fifth, so the rule looks at the next one, not at the time that is left.)
             || (last && self.opts.commit_interval.zip(self.since).is_some_and(|(every, since)| {
@@ -6214,12 +6218,13 @@ impl Store {
             // A store that makes pieces, or has some, has the writer's account W next to the groups (bulk.rs), and the
             // memory of what its texts have in common.
             let pieces = if cut || next_piece > 0 { accounts.w().limit() + if cut { SEEN_BYTES } else { 0 } } else { 0 };
+            let pieces_bytes = pieces.min(accounts.w().limit());
             let load_limits = testing::BULK.get().or_else(|| {
                 let cores = match testing::BULK_CORES.get() {
                     0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
                     n => n,
                 };
-                crate::bulk::limits(&opts, cores, pieces).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l })
+                crate::bulk::limits(&opts, cores, pieces).map(|l| testing::BulkLimits { pieces_bytes, slow_ms: testing::BULK_SLOW_MS.get(), ..l })
             });
             let mut w = Writer {
                 bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),

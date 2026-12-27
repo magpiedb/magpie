@@ -111,6 +111,9 @@ pub struct Limits {
     pub commit_text: usize,
     /// .. or when the facts of the spans that no commit holds take this much ..
     pub commit_facts: usize,
+    /// .. and, of these bytes, what the pieces do not hold now (D739): the most of the writer's account W, which
+    /// `limits` took off the facts. 0 in a store with no pieces ..
+    pub pieces_bytes: usize,
     /// .. or, in a store with a write log, when the two together take this much: what an open after a hard stop applies
     /// again. (It had every span of the log in memory at once, a small span three times its text; since ANU-77 it reads
     /// the records one after the other and commits by `full` as it goes, F178.)
@@ -138,7 +141,8 @@ pub struct Limits {
 ///
 /// `pieces`: what the writer's account of the pieces may hold (W: the tables, the word cache, the plans, a reload), in a
 /// store that makes pieces or has some; else 0. It comes off the quarter of the facts, not off the groups: a load with
-/// pieces then has the workers and the groups of a load without, and commits after fewer spans. (Off the groups, an
+/// pieces then has the workers and the groups of a load without. It commits after fewer spans only when the pieces need
+/// that memory: `Writer::full` counts the facts and what W holds together (`Limits::pieces_bytes`). (Off the groups, an
 /// import with 1 GiB lost its workers, and a load left more and smaller segments.) The facts keep a sixteenth: with less
 /// than 752 MiB that takes a little from the groups. No import comes there with groups (`import_with_pieces` below).
 /// Off the facts too: a sixteenth more for each group (`more`). The documents of a load with pieces hold 4 to 5% more than
@@ -167,6 +171,7 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize, pieces: usize) -> Opti
         start_bytes: START_BYTES,
         commit_text: COMMIT_TEXT.min(free / 3 * 2),
         commit_facts: facts,
+        pieces_bytes: 0, // (the open sets it)
         // A load commits where a group ends, so one more group can come: with few workers that is a large one.
         commit_log: memory / 8 * 3 - held,
         max_wait_ms: MAX_WAIT_MS,

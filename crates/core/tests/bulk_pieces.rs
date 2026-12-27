@@ -41,7 +41,7 @@ impl Drop for Dir {
 
 /// Groups of `text` bytes that the caller sent, from the first span on; the first group of every three is ready last.
 fn groups_of(text: usize) -> BulkLimits {
-    BulkLimits { workers: 3, text_bytes: text, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 5, fail_group: 0 }
+    BulkLimits { workers: 3, text_bytes: text, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 5, fail_group: 0 }
 }
 
 /// Every commit is a call of the test, and nothing is merged away in between that a test counts.
@@ -520,6 +520,32 @@ fn a_load_commits_by_itself_with_pointers_over_the_commit() {
     plain.commit().unwrap();
     same("after the load", &st, &plain);
     assert!(check("after the load", &st)[2] > 200 && testing::bulk_counts(&st)[0] > 10 && testing::rebuild_counts(&st)[1] > 0);
+}
+
+/// The facts of a load and its pieces share a part of the memory: a commit comes for the facts when the two together
+/// fill it. So a load whose pieces need little of it commits as seldom as one with no pieces.
+#[test]
+fn the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need() {
+    let chats: Vec<Span> = (0..100).flat_map(|t| steps(t, 10)).collect();
+    // The groups of the load, and the spans in a commit before its end.
+    let load = |pieces_bytes: usize| {
+        let dir = Dir::new("facts");
+        let st = open(&dir.0, opts(true), Some(BulkLimits { commit_facts: 100 << 10, pieces_bytes, ..groups_of(200 << 10) }));
+        for batch in chats.chunks(10) {
+            st.write(batch.to_vec()).unwrap();
+        }
+        let _ = testing::read_back(&st); // asks the writer thread, so it has every batch now
+        let early = st.span_count();
+        st.commit().unwrap();
+        let groups = testing::bulk_counts(&st)[0];
+        assert!(check("after the load", &st)[2] > 200);
+        st.close().unwrap();
+        (groups, early)
+    };
+    let ((groups, own), all, held) = (load(0), load(1 << 30), load(1));
+    assert!(own > 500, "{own} spans were in a commit before the end");
+    assert_eq!(all, (groups, 0), "the pieces hold little of 1 GiB: one commit, at the end");
+    assert_eq!(held, (groups, own), "the pieces hold all of it");
 }
 
 /// The words of the pieces are most of the work of a plan. In a load the writer thread only decides (which piece is new,

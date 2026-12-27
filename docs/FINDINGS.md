@@ -12619,3 +12619,24 @@ What it costs on `real-lmcache`: 24 segments and not 9 (44 without pieces), 0.9%
 **What stays.** `small` and `real-wildchat` have one commit more with pieces than without: F218.
 
 **Test.** `a_load_with_pieces_starts_and_ends_its_groups_where_a_load_without_them_does` counts the groups: 61 without pieces and 1 with them before the change, now the same.
+
+## F218. A load with pieces committed once more on two sets, for memory that its pieces did not use
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl` (the last two rows; that build cut the texts next to the log record too, D750). Decision D739.
+
+**The cause.** A load commits when the facts of its spans fill their part of the memory. With pieces that part was 320 MiB and not 512, because the most that the pieces may ever hold (128 MiB) came off it. The pieces of `small` held at most 26 MiB, those of `real-wildchat` 7.
+
+**The change.** The facts and the pieces share one part of the memory. A commit comes when the two together fill it. The limit of a load is the same.
+
+The groups in each commit of a load:
+
+| Set | Off | On, before | On, now |
+|---|---|---|---|
+| `small` | 12, 4 | 6, 7, 3 | 9, 7 |
+| `real-wildchat` | 12 | 8, 3 | 11 |
+
+The other three sets commit for their text, and their commits are the same as before. The segments of the two sets did not change, and their bytes changed by less than 0.1%.
+
+**What it costs.** Nothing that these runs show. The peak of the memory is 1,363 MiB on `small` and 1,599 MiB on `real-wildchat`; the build before had 1,228 to 1,554 and 1,456 to 1,822, and without pieces it is 1,753 and 1,958. The peaks of two runs of one build differ by so much, because the laptop had other work. The instructions are the same within 0.5%.
+
+**Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
