@@ -64,8 +64,8 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
   [--no-builtin-prices]          no price table in the box: only --prices (or no cost is computed)
   [--mask <json file>]           a mask policy: private data is replaced in every span and score before it is
                                  stored (README: Masking). One policy for all tenants. `mask-test` tries one
-  [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
-                                 off. A store opens with either value
+  [--pieces on|off]              keep a repeated piece of a long text once (a pointer), in every store. Default:
+                                 on. off: new texts are stored whole. A store opens with either value
   [--store-block-kb 1024]        the stored spans are packed in blocks of about this size (4 to 16384), in every
                                  store. Smaller, such as 256: spans and previews are read faster, more disk. For
                                  new files only; a store opens with any value
@@ -156,7 +156,8 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  that live ingest gives it (over the table in the box, as the server)
          [--no-builtin-prices]   no price table in the box, as the server's flag
          [--mask <json file>]    the mask policy of the server, so old traces are masked as live ingest masks them
-         [--pieces]              keep a repeated piece of a long text once (a pointer), as the server's --pieces
+         [--pieces on|off]       keep a repeated piece of a long text once (a pointer), as the server's --pieces
+                                 (default: on)
          [--store-block-kb 1024]  the size of the blocks of the stored spans, as the server's flag
    or: magpie-server backup [--dir <store directory> | --tenants-dir <directory> [--tenant <id>]] --to <new folder>
                                  copies a store while the server runs on it and takes writes: the last commit, into
@@ -318,7 +319,7 @@ struct Args {
 const ADDR: &str = "must be an IP address and a port, such as 127.0.0.1:4318 or 0.0.0.0:4318 (not a host name)";
 
 /// Flags that take no value.
-const SWITCHES: [&str; 7] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui", "--no-mcp", "--no-builtin-prices", "--cors-allow-no-keys"];
+const SWITCHES: [&str; 6] = ["--read-only", "--s3-take-over", "--no-ui", "--no-mcp", "--no-builtin-prices", "--cors-allow-no-keys"];
 
 /// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
 fn span(s: &str) -> Result<Duration, String> {
@@ -336,7 +337,7 @@ fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, St
 
 /// As `flags`, with the flags that take no value and the usage of a subcommand.
 fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) -> Result<Vec<(String, String)>, String> {
-    let mut it = args;
+    let mut it = args.peekable();
     let mut out = Vec::new();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" || arg == "help" && out.is_empty() {
@@ -349,6 +350,7 @@ fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) 
         }
         out.push(match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), v.to_owned()),
+            None if arg == "--pieces" => (arg, magpie_server::pieces_word(&mut it)),
             None if switches.contains(&arg.as_str()) => (arg, "true".to_owned()),
             // A word that is no command: `docker run <image> sh`, `magpie-server start`.
             None if !arg.starts_with('-') => return Err(format!("{arg:?} is no command and no flag")),
@@ -447,10 +449,10 @@ fn with_store_block(opts: Options, block: Option<usize>) -> Options {
 }
 
 fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String> {
-    let mut it = args;
+    let mut it = args.peekable();
     let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices, mut mask) = (None, None, None, None, None, None, None);
     let mut max_list = magpie_server::MAX_LIST_ITEMS;
-    let (mut memory, mut strict, mut pieces, mut dur, mut files) = (None, false, false, Durability::None, Vec::new());
+    let (mut memory, mut strict, mut pieces, mut dur, mut files) = (None, false, Options::default().pieces, Durability::None, Vec::new());
     let mut no_builtin_prices = false;
     let mut block = None;
     while let Some(arg) = it.next() {
@@ -460,10 +462,6 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         }
         if arg == "--strict" {
             strict = true;
-            continue;
-        }
-        if arg == "--pieces" {
-            pieces = true;
             continue;
         }
         if arg == "--no-builtin-prices" {
@@ -476,6 +474,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         }
         let (flag, value) = match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), v.to_owned()),
+            None if arg == "--pieces" => (arg, magpie_server::pieces_word(&mut it)),
             None => {
                 let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 (arg, v)
@@ -493,6 +492,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
             "--durability" => dur = durability(&value)?,
             "--prices" => prices = Some(PathBuf::from(&value)),
             "--mask" => mask = Some(PathBuf::from(&value)),
+            "--pieces" => pieces = magpie_server::pieces(&value).map_err(|e| bad(&e))?,
             "--store-block-kb" => block = Some(store_block(&value).map_err(|e| bad(&e))?),
             _ => return Err(format!("import: unknown flag {flag}")),
         }
@@ -739,7 +739,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         prices: None,
         no_builtin_prices: false,
         mask: None,
-        pieces: false,
+        pieces: Options::default().pieces,
         store_block: None,
         upgrade: magpiedb::Upgrade::Never,
         min_free: None,
@@ -804,7 +804,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--tenant-settings" => a.tenant_settings = Some(PathBuf::from(&value)),
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
-            "--pieces" => a.pieces = value == "true",
+            "--pieces" => a.pieces = magpie_server::pieces(&value).map_err(|e| bad(&e))?,
             "--store-block-kb" => a.store_block = Some(store_block(&value).map_err(|e| bad(&e))?),
             "--upgrade" => {
                 a.upgrade = match value.as_str() {
