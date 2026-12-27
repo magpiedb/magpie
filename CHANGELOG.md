@@ -2,6 +2,12 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
+## Unreleased
+
+### Fixed
+
+- **A score with a key over 65,530 bytes is refused.** The key is its ids, name, source, author and eval id, with 3 or 6 bytes between them. Before, the same score written again was stored next to the first. A store that has one still opens.
+
 ## 0.4.0 (2026-12-27)
 
 Repeated text is stored once, by default, so a store of agent traces is much smaller. The store format is the same, so there is no upgrade step.
