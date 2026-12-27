@@ -501,6 +501,99 @@ fn a_load_commits_after_a_limit_of_text() {
     st.close().unwrap();
 }
 
+/// The commits that a load makes for its facts come at the end of a group: a commit in the middle of one leaves a segment
+/// more. The groups are those of the same load with one commit.
+#[test]
+fn a_commit_of_a_load_cuts_no_group_short() {
+    // 4 MB in groups of 200 KB: 4 or 5 batches each. The groups of the load, and the spans in a commit before its end.
+    let load = |limits: BulkLimits| {
+        let dir = Dir::new("whole-groups");
+        let st = open(&dir.0, manual(), limits);
+        for batch in spans(0, 1000).chunks(10) {
+            st.write(batch.to_vec()).unwrap();
+        }
+        let _ = testing::read_back(&st); // asks the writer thread, so it has every batch now
+        let early = st.span_count();
+        st.commit().unwrap();
+        let groups = testing::bulk_counts(&st)[0];
+        st.close().unwrap();
+        (groups, early)
+    };
+    let (one, early) = load(groups_of(200 << 10));
+    assert!(early == 0 && one >= 10, "one commit, at the end: {early}, {one} groups");
+    let (facts, early) = load(BulkLimits { commit_facts: 100 << 10, ..groups_of(200 << 10) });
+    assert!(early > 700, "{early} spans were in a commit before the end");
+    assert_eq!(facts, one, "commits for the facts");
+}
+
+/// The same for its time: a load commits at the end of a group when the next one could end after the time. The test asks
+/// the writer after each batch, so it knows where the load is, and it looks at the clock before it says that a commit is
+/// wrong: a round where the machine stood still until the time was over says nothing.
+#[test]
+fn a_commit_of_a_load_for_its_time_cuts_no_group_short() {
+    const WAIT: u64 = 6000;
+    let round = || -> Option<()> {
+        let dir = Dir::new("whole-groups-time");
+        let opts = Options { commit_interval: Some(Duration::from_millis(WAIT)), ..manual() };
+        let st = open(&dir.0, opts, BulkLimits { max_wait_ms: WAIT, ..groups_of(200 << 10) });
+        let all = spans(0, 300);
+        let mut batches = all.chunks(10);
+        // One batch, and the writer has it: the groups that ended, and the spans in a commit.
+        let mut write = || {
+            st.write(batches.next().unwrap().to_vec()).unwrap();
+            let _ = testing::read_back(&st);
+            (testing::bulk_counts(&st)[0], st.span_count())
+        };
+        // Ends the group in work: how many batches it took, and the spans in a commit after it.
+        fn end(write: &mut impl FnMut() -> (u64, u64), groups: u64) -> (u64, u64) {
+            (1..).map(|n| (n, write())).find(|(_, (now, _))| *now > groups).map(|(n, (_, committed))| (n, committed)).unwrap()
+        }
+        let late = |since: Instant, ms: u64| since.elapsed() >= Duration::from_millis(ms);
+        let sleep_until = |since: Instant, ms: u64| std::thread::sleep(Duration::from_millis(ms).saturating_sub(since.elapsed()));
+
+        // A fast group and the first batch of the second: the next group has time enough. No commit. (A group that takes two
+        // fifths of the time gets one: the next could end after four fifths.)
+        let start = Instant::now();
+        let (n, committed) = end(&mut write, 0);
+        let mut written = n * 10;
+        if late(start, WAIT / 5 * 2) {
+            return None;
+        }
+        assert_eq!(committed, 0, "a commit after the first group of a load that has just begun");
+        let first = Instant::now(); // the writer had its first batch before this
+        written += 10;
+        let begun = write();
+        // More than half of the time is over, in the middle of the group: a third one could end too late. The commit waits for
+        // the end of this one, and is there then. (Not later than this: the machine needs the rest of the time to end it.)
+        sleep_until(first, WAIT / 100 * 57);
+        written += 10;
+        let middle = write();
+        let (n, committed) = end(&mut write, 1);
+        written += n * 10;
+        if late(start, WAIT) {
+            return None;
+        }
+        assert_eq!((begun, middle), ((1, 0), (1, 0)), "a commit in the middle of a group");
+        assert_eq!(committed, written, "a third group could end too late: a commit at the end of group 2");
+
+        // A slow load: one group takes half of the time. The next one could end after it, so the commit comes now.
+        let start = Instant::now();
+        written += 10;
+        assert_eq!(write().0, 2);
+        let first = Instant::now();
+        sleep_until(first, WAIT / 2);
+        let (n, committed) = end(&mut write, 2);
+        written += n * 10;
+        if late(start, WAIT) {
+            return None;
+        }
+        assert_eq!(committed, written, "a slow load: a commit at the end of group 3");
+        st.close().unwrap();
+        Some(())
+    };
+    assert!((0..10).any(|_| round().is_some()), "the machine stood still in ten rounds");
+}
+
 fn wait_for(what: &str, f: impl Fn() -> bool) {
     let start = Instant::now();
     while !f() {

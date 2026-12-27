@@ -2,12 +2,41 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
-## Unreleased
+## 0.4.0 (2026-12-27)
+
+Repeated text is stored once, by default, so a store of agent traces is much smaller. The store format is the same, so there is no upgrade step.
+
+### Repeated text is stored once, by default
+
+An agent sends its whole chat again with each call. Magpie now keeps a repeated piece of a long text one time, for the texts of one trace and hour. Every read gives the whole text back. Up to 0.3.0 this was the option `pieces`, off by default.
+
+- **Stores can be smaller.** All seven full test data sets are, by 1% to 78%: [F168](docs/FINDINGS.md).
+- **What is shared.** Texts of the same trace and hour that have at least 1 KB, and 1/16 of their length, in common. Magpie may also cut a new text of a kind that often repeats. The other texts are written whole.
+- **Nothing to do.** The store format is the same, so there is no upgrade step, and 0.3.0 can open the store again. Texts that are in a store stay as they are when you change the option.
+- **To turn it off:** `--pieces off` on `magpie-server` and `magpie-server import`, and `pieces: false` in Rust and Node.js, `pieces=False` in Python.
+- **An old `--pieces` alone still means on.** Only the word `on` or `off` right after it is its value. When an import finds a file of that name, it stops and asks which one you mean: `--pieces=on ./off`.
+- **A wrong value is refused.** `--pieces=no` meant "off" with no message. Now the server says that it takes `on` or `off`, and does not start.
+
+What it takes:
+
+- **Memory for the open traces.** Up to 128 MiB more for each store. It goes after 15 minutes with no write.
+- **Memory of the texts it has seen.** Up to 64 MiB for all stores of a process together, plus 64 KiB for each store. It goes after 15 minutes with no write.
+- **Memory for text searches.** Up to 64 MiB for each store, taken when a search needs it. It stays until the store closes. [All limits of memory](https://docs.magpiedb.com/operations/errors-memory#write-memory).
+- **A first load of a lot of data takes longer.** About 1.5 times on the clock, with about the same CPU: a 4.8 GB data set loaded in 17 s, before 12 s. Searches take as long as before: [F211](docs/FINDINGS.md).
+- **A very small store can be larger:** 29 KB for 1,000 spans of real chats: [F173](docs/FINDINGS.md).
+- **A very broad search can be refused.** A `contains` or `prefix` with several words stops when it matches more than 16,384 different words in one part of the store. With `NOT` and after deletes, a store with pieces can refuse a search that a store without them answers.
+
+### Faster
 
 - **A steady small load writes much less to disk and to S3.** At 20 spans a second: 247 MB in 6 minutes, before 1,385 MB. No gain when each span is sent twice. A phrase search on a large store with live writes takes longer, about 7 ms, not 4: [F202](docs/FINDINGS.md).
+- **A trace id or a span id over 65,530 bytes is refused.** The index cannot hold it. Before, a second version of such a span was stored next to the first, and `get_trace` did not find such a trace. A store that has one still opens.
 - **Small commits flush the disk 29% less.** The answer to a write is not faster: [F199](docs/FINDINGS.md).
 - **The viewer shows where a search matched sooner.** The rows of a list share their searches: 3 to 14 for 50 rows, not 50. Behind an HTTP/2 proxy only a `*piece*` search shares. There, the last rows of long loops with few different words come later: [F200](docs/FINDINGS.md).
 - **The summary strip is faster for searches with a condition on spans or scores.** A `*word*` search over 1.2 million spans with many ids took 24 s and now takes 4 s: [F201](docs/FINDINGS.md).
+
+### Fixed
+
+- **An upgrade names a full disk.** An upgrade on a disk that filled up could stop with "An index writer was killed". Now the message says that the disk is full. The store was not changed, before and now.
 
 ## 0.3.0 (2026-12-26)
 

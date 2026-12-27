@@ -75,6 +75,11 @@ impl CompactDoc {
             + self.field_values.capacity() * std::mem::size_of::<FieldValueAddr>()
     }
 
+    /// A change of Magpie: the bytes of serialized data that the document has room for, used or not.
+    pub fn data_room(&self) -> usize {
+        self.node_data.capacity()
+    }
+
     /// Skrinks the capacity of the document to fit the data
     pub fn shrink_to_fit(&mut self) {
         self.node_data.shrink_to_fit();

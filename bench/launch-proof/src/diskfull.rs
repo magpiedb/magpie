@@ -391,7 +391,7 @@ pub fn run(a: Args) -> Res<bool> {
     }
     let free_after_filler = free_disk_bytes(&mnt);
     let store = mnt.join("store");
-    let mut args = vec!["--dir".to_string(), store.display().to_string()];
+    let mut args = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into()]; // the default, said
     args.extend(server_args.iter().cloned());
     head.insert("server_args".into(), json!(args));
     let log = work.join("server.log");

@@ -1,0 +1,22 @@
+{"set": "small", "pieces": "off", "build": "542920d8", "step": "load", "disk_bytes": 468295448, "segments": 19, "spans": 809982}
+{"set": "small", "pieces": "off", "build": "542920d8", "step": "extra load", "disk_bytes": 524339128, "segments": 22, "spans": 809982}
+{"set": "small", "pieces": "off", "build": "c86c12c5", "step": "load", "groups": 16, "segments_ended_inside_a_group": 0, "disk_bytes": 465775190, "segments": 17, "spans": 809982}
+{"set": "small", "pieces": "off", "build": "c86c12c5", "step": "extra load", "groups": 2, "segments_ended_inside_a_group": 0, "disk_bytes": 521837151, "segments": 20, "spans": 809982}
+{"set": "small", "pieces": "on", "build": "c86c12c5", "step": "load", "groups": 16, "segments_ended_inside_a_group": 0, "disk_bytes": 475528444, "segments": 17, "spans": 809982}
+{"set": "small", "pieces": "on", "build": "c86c12c5", "step": "extra load", "groups": 2, "segments_ended_inside_a_group": 0, "disk_bytes": 533202461, "segments": 20, "spans": 809982}
+{"set": "heavy", "pieces": "off", "build": "542920d8", "step": "load", "disk_bytes": 1592851759, "segments": 64, "spans": 126502}
+{"set": "heavy", "pieces": "off", "build": "542920d8", "step": "extra load", "disk_bytes": 1777050103, "segments": 10, "spans": 126502}
+{"set": "heavy", "pieces": "off", "build": "c86c12c5", "step": "load", "groups": 64, "segments_ended_inside_a_group": 0, "disk_bytes": 1592852187, "segments": 64, "spans": 126502}
+{"set": "heavy", "pieces": "off", "build": "c86c12c5", "step": "extra load", "groups": 7, "segments_ended_inside_a_group": 0, "disk_bytes": 1777050203, "segments": 10, "spans": 126502}
+{"set": "heavy", "pieces": "on", "build": "c86c12c5", "step": "load", "groups": 64, "segments_ended_inside_a_group": 0, "disk_bytes": 1080507327, "segments": 64, "spans": 126502}
+{"set": "heavy", "pieces": "on", "build": "c86c12c5", "step": "extra load", "groups": 7, "segments_ended_inside_a_group": 0, "disk_bytes": 1078416507, "segments": 10, "spans": 126502}
+{"set": "real-wildchat", "pieces": "off", "build": "542920d8", "step": "load", "disk_bytes": 537474002, "segments": 14, "spans": 454445}
+{"set": "real-wildchat", "pieces": "off", "build": "c86c12c5", "step": "load", "groups": 12, "segments_ended_inside_a_group": 0, "disk_bytes": 536321432, "segments": 13, "spans": 454445}
+{"set": "real-wildchat", "pieces": "on", "build": "c86c12c5", "step": "load", "groups": 11, "segments_ended_inside_a_group": 0, "disk_bytes": 530866683, "segments": 12, "spans": 454445}
+{"set": "real-swe-smith", "pieces": "off", "build": "0231c957 before the last change of the trials", "step": "load", "groups": 15, "segments_ended_inside_a_group": 0, "disk_bytes": 342147597, "segments": 16, "spans": 341370}
+{"set": "real-swe-smith", "pieces": "on", "build": "0231c957 before the last change of the trials", "step": "load", "groups": 11, "segments_ended_inside_a_group": 0, "disk_bytes": 299554546, "segments": 12, "spans": 341370}
+{"set": "small", "pieces": "on", "build": "542920d8", "step": "load", "disk_bytes": 490016520, "segments": 24, "spans": 809982}
+{"set": "small", "pieces": "on", "build": "542920d8", "step": "extra load", "disk_bytes": 557701100, "segments": 28, "spans": 809982}
+{"set": "heavy", "pieces": "on", "build": "542920d8", "step": "load", "disk_bytes": 1089281384, "segments": 70, "spans": 126502}
+{"set": "heavy", "pieces": "on", "build": "542920d8", "step": "extra load", "disk_bytes": 1082909167, "segments": 17, "spans": 126502}
+{"set": "real-wildchat", "pieces": "on", "build": "542920d8", "step": "load", "disk_bytes": 538438950, "segments": 28, "spans": 454445}
