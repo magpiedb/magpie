@@ -14,7 +14,8 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 
 | # | finding | reproduced by | fixed in | proved by |
 |---|---|---|---|---|
-| 1 | the check passes runs in the wrong order | `c1_runs_that_go_back_by_a_step_near_2_64`, `d_changed_files` | the commit "finding 1" | the same two tests pass, in a release and in a debug build |
+| 1 | the check passes runs in the wrong order | `c1_runs_that_go_back_by_a_step_near_2_64`, `d_changed_files` | `1d187eb` | the same two tests pass, in a release and in a debug build |
+| 2 | the check passes a zstd header with a dictionary id field that says 0 | `c2_a_dictionary_id_field_that_says_0`, `f_zstd_headers` | the commit "finding 2" | the same two tests pass |
 
 ### 1. Runs in the wrong order
 
@@ -23,3 +24,11 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 - **The root.** The reader and the check each added the steps of RUNS by themselves. The check's sum wrapped at 64 bits.
 - **The fix.** `format::next_run` is the one place that reads a step of RUNS. The reader (`read::list`) and the check (`list_1`, `list_n`, `blocks`) call it. Neither side adds a run number itself any more.
 - **The same for the two numbers of a longer key.** `format::next_pair` reads x and y for both sides. Two made files: a step of 2^64 - 1 for x, and for y.
+
+### 2. A dictionary id field that says 0
+
+- **Seen to fail.** 9 made files (a frame, a page of names, a page of rows; a field of 1, 2 and 4 bytes): the reader refused, the check with the right source said yes. `f_zstd_headers`: 56 of 10,256 headers differed.
+- **The root.** Two functions unpacked a packed block. The check asked zstd "which dictionary", and zstd answers "none" for a field that holds 0. The reader looked at the two bits of the header.
+- **The fix.** `format::unpack` is the one function for a packed block: checksum, one zstd frame, no dictionary id field, the content size, the plain bytes. The reader and the check call it. The check's own `unpack` is gone.
+- **Proved.** The 9 files and all 10,256 headers: both sides say the same.
+- The check now unpacks a frame with the start text as a prefix, as the reader does. Before, it made a dictionary object of it.

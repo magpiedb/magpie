@@ -699,42 +699,6 @@ fn load(src: &dyn Source, foot: &Footer, kind: u16, most: usize) -> Res<Vec<u8>>
     src.read(p.at, &mut z)?;
     unpack(&z, p.crc, p.plain as usize, &[])
 }
-/// Unpacks a packed block (3.1): exactly one zstd frame (zstd itself would read several, one after the other, and
-/// would pass over a skippable one), with no dictionary id in its header. `start`: the start text of a frame of
-/// texts, as raw content, never as a dictionary that zstd made; empty: none.
-///
-/// `plain` was tested against its limit by the caller. A frame that says another content size is refused before
-/// the plain bytes are reserved; zstd never writes more than the bytes that are reserved.
-fn unpack(z: &[u8], crc: u32, plain: usize, start: &[u8]) -> Res<Vec<u8>> {
-    use zstd::zstd_safe;
-    if crc32fast::hash(z) != crc {
-        return bad("a block of a pack is damaged");
-    }
-    if z.len() < 5 || z[..4] != ZSTD || zstd_safe::find_frame_compressed_size(z) != Ok(z.len()) {
-        return bad("a block of a pack is not one zstd frame");
-    }
-    if z[4] & 3 != 0 {
-        return bad("a block of a pack names a dictionary");
-    }
-    match zstd_safe::get_frame_content_size(z) {
-        Ok(Some(n)) if n != plain as u64 => return bad("a block of a pack has another length"),
-        Err(_) => return bad("a block of a pack is not one zstd frame"),
-        _ => {}
-    }
-    let mut out = Vec::new();
-    out.try_reserve_exact(plain).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "no memory for a block of a pack"))?;
-    let mut d = zstd_safe::DCtx::try_create().ok_or_else(|| io::Error::new(io::ErrorKind::OutOfMemory, "no memory for zstd"))?;
-    let wrong = |c| Fault::Wrong(format!("a block of a pack does not unpack: {}", zstd_safe::get_error_name(c)));
-    if !start.is_empty() {
-        d.ref_prefix(start).map_err(wrong)?;
-    }
-    d.decompress(&mut out, z).map_err(wrong)?;
-    if out.len() != plain {
-        return bad("a block of a pack has another length");
-    }
-    Ok(out)
-}
-
 /// The directory (3.4): the frames, the first row of each run and one more, the main tree of each run.
 fn directory(dir: &[u8], foot: &Footer) -> Res<(Vec<Frame>, Vec<u32>, Vec<u32>)> {
     let text = known(foot, FRAMES)?;

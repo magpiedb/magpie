@@ -141,34 +141,6 @@ fn with_row(k: u128, row: u32) -> u128 {
     (mix((k >> 64) as u64 ^ r.wrapping_mul(0x9E37_79B9_7F4A_7C15)) as u128) << 64 | mix((k as u64).wrapping_add(r.wrapping_mul(0xD6E8_FEB8_6659_FD93))) as u128
 }
 
-// ---- packed blocks ----
-
-/// Unpacks one packed block: exactly one zstd frame of `plain` bytes, with no dictionary id and nothing after it.
-fn unpack(z: &[u8], plain: usize, with: &mut zstd::bulk::Decompressor) -> Res<Vec<u8>> {
-    if z.len() > packed_bound(plain) {
-        return bad("a packed block of a pack has more bytes than zstd makes");
-    }
-    if z.len() < 4 || z[..4] != ZSTD {
-        return bad("a packed block of a pack is no zstd frame");
-    }
-    if zstd::zstd_safe::find_frame_compressed_size(z).ok() != Some(z.len()) {
-        return bad("a packed block of a pack is not exactly one zstd frame");
-    }
-    if zstd::zstd_safe::get_dict_id_from_frame(z).is_some() {
-        return bad("a packed block of a pack names a dictionary");
-    }
-    match zstd::zstd_safe::get_frame_content_size(z) {
-        Ok(Some(n)) if n != plain as u64 => return bad("a packed block of a pack has another size than its table says"),
-        Err(_) => return bad("a packed block of a pack has a wrong header"),
-        _ => {}
-    }
-    let Ok(p) = with.decompress(z, plain) else { return bad("a packed block of a pack does not unpack") };
-    if p.len() != plain {
-        return bad("a packed block of a pack has another size than its table says");
-    }
-    Ok(p)
-}
-
 // ---- the directory ----
 
 struct Frame {
@@ -357,7 +329,7 @@ impl Check {
         if p.len > packed_bound(p.plain as usize) as u64 {
             return bad("a packed block of a pack has more bytes than zstd makes");
         }
-        unpack(&self.bytes(p.at, p.len as usize)?, p.plain as usize, &mut zstd::bulk::Decompressor::new()?)
+        unpack(&self.bytes(p.at, p.len as usize)?, p.crc, p.plain as usize, &[])
     }
 
     /// The footer, and step 1 for the parts: every byte of the file against a checksum.
@@ -517,17 +489,14 @@ impl Check {
     }
 
     /// The two blocks of a page, unpacked: its names, and its three streams of rows.
-    fn page(&self, p: &Page, parts: &[Piece; 2], at: &mut [u64; 2], zip: &mut zstd::bulk::Decompressor) -> Res<(Vec<u8>, Vec<u8>)> {
+    fn page(&self, p: &Page, parts: &[Piece; 2], at: &mut [u64; 2]) -> Res<(Vec<u8>, Vec<u8>)> {
         let mut one = |i: usize, (z, plain): (usize, usize), crc: u32| -> Res<Vec<u8>> {
             if at[i] + z as u64 > parts[i].len {
                 return bad("a page of a pack ends after its part");
             }
             let b = self.bytes(parts[i].at + at[i], z)?;
             at[i] += z as u64;
-            if crc32fast::hash(&b) != crc {
-                return bad("a page of a pack is damaged: its checksum is another");
-            }
-            unpack(&b, plain, zip)
+            unpack(&b, crc, plain, &[])
         };
         Ok((one(0, p.names, p.crcs.0)?, one(1, p.rows, p.crcs.1)?))
     }
@@ -535,13 +504,12 @@ impl Check {
     /// List 1: its form, the sum of every (word, row) for each run, and the entries of its common words.
     fn list_1(&mut self, pages: &[Page], buckets: &mut Buckets) -> Res<()> {
         let (mut at, parts) = ([0u64; 2], [self.part(WORD_NAMES)?.clone(), self.part(WORD_ROWS)?.clone()]);
-        let mut zip = zstd::bulk::Decompressor::new()?;
         let (mut last, mut any, mut set): (Vec<u8>, bool, Set) = (vec![], false, vec![]);
         for p in pages {
             if p.before != self.common.len() as u64 {
                 return bad("a page of list 1 of a pack has another number of common words before it than its table says");
             }
-            let (names, rows) = self.page(p, &parts, &mut at, &mut zip)?;
+            let (names, rows) = self.page(p, &parts, &mut at)?;
             let (mut names, mut s0, mut s1, mut s2) = (names.as_slice(), &rows[..p.cuts.0], &rows[p.cuts.0..p.cuts.0 + p.cuts.1], &rows[p.cuts.0 + p.cuts.1..]);
             if names.is_empty() {
                 return bad("a page of a list of a pack has no key");
@@ -608,14 +576,13 @@ impl Check {
 
     /// List `n` >= 2: its form, the sum of the keys that are not common for each run, the entries of its common keys.
     fn list_n(&mut self, n: usize, pages: &[Page], parts: &[Piece; 2], at: &mut [u64; 2], buckets: &mut Buckets) -> Res<()> {
-        let mut zip = zstd::bulk::Decompressor::new()?;
         let below = if n == 2 { self.common.len() } else { self.levels[n - 3].keys.len() };
         let (mut level, mut last, mut sums) = (Level::default(), None, [0u64; 4]);
         for p in pages {
             if p.before != level.keys.len() as u64 {
                 return bad(format!("a page of list {n} of a pack has another number of common keys before it than its table says"));
             }
-            let (names, rows) = self.page(p, parts, at, &mut zip)?;
+            let (names, rows) = self.page(p, parts, at)?;
             let (mut names, mut s0, mut s1, mut s2) = (names.as_slice(), &rows[..p.cuts.0], &rows[p.cuts.0..p.cuts.0 + p.cuts.1], &rows[p.cuts.0 + p.cuts.1..]);
             if names.is_empty() {
                 return bad("a page of a list of a pack has no key");
@@ -718,7 +685,6 @@ impl Check {
     /// Steps 2 to 5, frame by frame and run by run: the rows against the source, the lists against the words of the
     /// whole texts, the blocks, the masks, the times.
     fn texts(&mut self, start: &[u8], mut source: Option<&mut dyn Source>, buckets: &mut Buckets, blocks: &[(Vec<u8>, Vec<u64>)]) -> Res<()> {
-        let mut zip = if start.is_empty() { zstd::bulk::Decompressor::new()? } else { zstd::bulk::Decompressor::with_dictionary(start)? };
         let at = self.part(FRAMES)?.at;
         let mut file = BufReader::with_capacity(1 << 20, &self.file);
         file.seek(SeekFrom::Start(at))?;
@@ -734,10 +700,7 @@ impl Check {
             let (packed, plain_len, runs, lo, hi, crc) = { let f = &self.frames[f]; (f.packed, f.plain, f.runs, f.lo, f.hi, f.crc) };
             z.resize(packed, 0);
             file.read_exact(&mut z)?;
-            if crc32fast::hash(&z) != crc {
-                return bad(format!("frame {f} of a pack is damaged: its checksum is another"));
-            }
-            let bytes = unpack(&z, plain_len, &mut zip)?;
+            let bytes = unpack(&z, crc, plain_len, start)?;
             let mut b = bytes.as_slice();
             let mask = cut(&mut b, 1)?[0];
             if mask & !SPECIAL != 0 {
