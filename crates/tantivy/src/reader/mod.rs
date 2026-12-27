@@ -1,5 +1,6 @@
 mod warming;
 
+use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{atomic, Arc, Weak};
 
@@ -95,7 +96,7 @@ impl IndexReaderBuilder {
             ReloadPolicy::OnCommitWithDelay => {
                 let inner_reader_arc_clone = inner_reader_arc.clone();
                 let callback = move || {
-                    if let Err(err) = inner_reader_arc_clone.reload() {
+                    if let Err(err) = inner_reader_arc_clone.reload(&[]) {
                         error!("Error while loading searcher after commit was detected. {err:?}");
                     }
                 };
@@ -185,6 +186,7 @@ impl InnerIndexReader {
             &warming_state,
             &searcher_generation_counter,
             &searcher_generation_inventory,
+            &[],
         )?;
         Ok(InnerIndexReader {
             doc_store_cache_num_blocks,
@@ -199,13 +201,31 @@ impl InnerIndexReader {
     ///
     /// This function acquires a lock to prevent GC from removing files
     /// as we are opening our index.
-    fn open_segment_readers(index: &Index) -> crate::Result<Vec<SegmentReader>> {
+    ///
+    /// `open`: readers to take from (`IndexReader::reload_changed`). The number of the last delete
+    /// is in the name of the file of the deletes: the same segment with the same number is the same
+    /// files.
+    fn open_segment_readers(
+        index: &Index,
+        open: &[SegmentReader],
+    ) -> crate::Result<Vec<SegmentReader>> {
+        let open: HashMap<_, _> = open
+            .iter()
+            .map(|reader| ((reader.segment_id(), reader.delete_opstamp()), reader))
+            .collect();
         // Prevents segment files from getting deleted while we are in the process of opening them
         let _meta_lock = index.directory().acquire_lock(&META_LOCK)?;
         let searchable_segments = index.searchable_segments()?;
         let segment_readers = searchable_segments
             .iter()
-            .map(SegmentReader::open)
+            .map(|segment| match open.get(&(segment.id(), segment.meta().delete_opstamp())) {
+                Some(&reader) => Ok(reader.clone()),
+                None => {
+                    let count = &crate::postings::COUNTS.loaded_segments;
+                    count.fetch_add(1, atomic::Ordering::Relaxed);
+                    SegmentReader::open(segment)
+                }
+            })
             .collect::<crate::Result<_>>()?;
         Ok(segment_readers)
     }
@@ -227,8 +247,9 @@ impl InnerIndexReader {
         warming_state: &WarmingState,
         searcher_generation_counter: &Arc<AtomicU64>,
         searcher_generation_inventory: &Inventory<SearcherGeneration>,
+        open: &[SegmentReader],
     ) -> crate::Result<Arc<SearcherInner>> {
-        let segment_readers = Self::open_segment_readers(index)?;
+        let segment_readers = Self::open_segment_readers(index, open)?;
         let searcher_generation = Self::track_segment_readers_in_inventory(
             &segment_readers,
             searcher_generation_counter,
@@ -248,13 +269,14 @@ impl InnerIndexReader {
         Ok(searcher)
     }
 
-    fn reload(&self) -> crate::Result<()> {
+    fn reload(&self, open: &[SegmentReader]) -> crate::Result<()> {
         let searcher = Self::create_searcher(
             &self.index,
             self.doc_store_cache_num_blocks,
             &self.warming_state,
             &self.searcher_generation_counter,
             &self.searcher_generation_inventory,
+            open,
         )?;
 
         self.searcher.store(searcher);
@@ -302,7 +324,16 @@ impl IndexReader {
     /// [`reload_after_commit`](https://github.com/quickwit-oss/tantivy/blob/main/examples/reload_after_commit.rs)
     /// example).
     pub fn reload(&self) -> crate::Result<()> {
-        self.inner.reload()
+        self.inner.reload(&[])
+    }
+
+    /// `reload`, but it opens only the segments that are new or have new deletes, and takes the
+    /// others from the searcher of now (change 14 of CHANGES-FROM-TANTIVY.md).
+    ///
+    /// Only for a folder in which a file never gets other bytes under the same name while this
+    /// reader lives: that of the index writer of this process.
+    pub fn reload_changed(&self) -> crate::Result<()> {
+        self.inner.reload(self.searcher().segment_readers())
     }
 
     /// Returns a searcher
