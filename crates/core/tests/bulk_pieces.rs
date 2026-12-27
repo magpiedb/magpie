@@ -588,17 +588,23 @@ fn the_words_of_a_load_are_made_side_by_side() {
     st.close().unwrap();
 }
 
-/// In a load a thread next to the caller cuts the texts of a large write, and the caller makes the log record. The spool of
-/// a store with no log and the log of one that has it hold the same spans, and the answers are those of a store with no
-/// pieces.
+/// Four writes of more than 512 KiB of texts each.
+fn large_writes() -> Vec<Vec<Span>> {
+    (0..4).map(|w| (0..12).flat_map(|t| steps(w * 12 + t, 10)).collect()).collect()
+}
+
+/// In a load a thread next to the caller prepares the large writes, and with no log it cuts the texts while it makes the
+/// record for the spool. The spool and the log hold the same spans, and the answers are those of a store with no pieces.
 #[test]
-fn the_texts_of_a_load_are_cut_next_to_the_record() {
-    let writes: Vec<Vec<Span>> = (0..4).map(|w| (0..12).flat_map(|t| steps(w * 12 + t, 10)).collect()).collect();
+fn a_thread_next_to_the_caller_prepares_the_large_writes_of_a_load() {
+    let writes = large_writes();
     let plain_dir = Dir::new("aside-control");
     let plain = control(&plain_dir.0, &opts(false));
-    writes.iter().for_each(|w| drop(plain.write(w.clone()).unwrap()));
+    for w in &writes {
+        plain.write(w.clone()).unwrap();
+    }
     plain.commit().unwrap();
-    for (what, limits, durability, aside) in [("a load", Some(groups_of(200 << 10)), Durability::None, 3), ("a load with a log", Some(groups_of(200 << 10)), Durability::Os, 3), ("no load", None, Durability::Os, 0)] {
+    for (what, limits, durability, aside) in [("a load", Some(groups_of(200 << 10)), Durability::None, [3, 3]), ("a load with a log", Some(groups_of(200 << 10)), Durability::Os, [0, 3]), ("no load", None, Durability::Os, [0, 0])] {
         let dir = Dir::new("aside");
         let opts = Options { durability, ..opts(true) };
         let st = open(&dir.0, opts.clone(), limits);
@@ -611,6 +617,114 @@ fn the_texts_of_a_load_are_cut_next_to_the_record() {
         check(what, &st);
         same(what, &st, &plain);
         st.close().unwrap();
+    }
+}
+
+/// The calls that come after a write that is still prepared keep their order: the same spans again, a delete of one of its
+/// traces, a small write, a write that is refused.
+#[test]
+fn the_calls_after_a_write_that_is_prepared_keep_their_order() {
+    let writes = large_writes();
+    for durability in [Durability::None, Durability::Os] {
+        let what = format!("{durability:?}");
+        let (dir, plain_dir) = (Dir::new("order"), Dir::new("order-control"));
+        let opts = Options { durability, ..opts(true) };
+        let (st, plain) = (open(&dir.0, opts.clone(), Some(groups_of(200 << 10))), control(&plain_dir.0, &opts));
+        for s in [&st, &plain] {
+            s.write(writes[0].clone()).unwrap();
+            let _ = testing::read_back(s); // the load is on
+            s.write(writes[1].clone()).unwrap();
+            let again = |s: &Span| Span { output: format!("{} and the end", s.output), ..s.clone() };
+            s.upsert(writes[1].iter().map(again)).unwrap();
+            s.delete_trace("t13").unwrap();
+            s.upsert(steps(13, 2)).unwrap();
+            let mut bad = writes[2].clone();
+            bad.last_mut().unwrap().kind.clear();
+            assert!(matches!(s.write(bad), Err(Error::InvalidSpan(_))), "{what}");
+            s.upsert(writes[3].clone()).unwrap();
+            s.delete_trace("t40").unwrap();
+            s.commit().unwrap();
+            s.upsert(writes[1][..5].to_vec()).unwrap();
+        }
+        assert_eq!(testing::cuts_aside(&st)[1], 3, "{what}");
+        for s in [&st, &plain] {
+            s.commit().unwrap();
+        }
+        check(&what, &st);
+        same(&what, &st, &plain);
+        st.close().unwrap();
+        same(&what, &Store::open(&dir.0, opts).unwrap(), &plain);
+    }
+}
+
+/// Several callers at once: some writes go to the thread next to the callers, the others are prepared by their own caller,
+/// and the load commits in between.
+#[test]
+fn several_callers_of_a_load_write_what_one_does() {
+    let writes: Vec<Vec<Span>> = (0..12).map(|w| (0..12).flat_map(|t| steps(w * 12 + t, 10)).collect()).collect();
+    for durability in [Durability::None, Durability::Os] {
+        let what = format!("{durability:?}");
+        let (dir, plain_dir) = (Dir::new("callers"), Dir::new("callers-control"));
+        let opts = Options { durability, ..opts(true) };
+        let limits = BulkLimits { commit_text: 3 << 20, ..groups_of(200 << 10) };
+        let (st, plain) = (open(&dir.0, opts.clone(), Some(limits)), control(&plain_dir.0, &opts));
+        for w in &writes {
+            plain.write(w.clone()).unwrap();
+        }
+        st.write(steps(5000, 1)).unwrap();
+        plain.write(steps(5000, 1)).unwrap();
+        let _ = testing::read_back(&st); // the load is on
+        std::thread::scope(|s| {
+            for mine in writes.chunks(4) {
+                s.spawn(|| mine.iter().for_each(|w| assert!(st.write(w.clone()).is_ok())));
+            }
+        });
+        for s in [&st, &plain] {
+            s.commit().unwrap();
+        }
+        check(&what, &st);
+        same(&what, &st, &plain);
+        let spool = dir.0.join("spool");
+        assert!(durability != Durability::None || std::fs::read_dir(spool).unwrap().all(|f| f.unwrap().metadata().unwrap().len() == 0), "a file of the spool stayed");
+        st.close().unwrap();
+    }
+}
+
+/// A write that fails after its call returned fails the store: the commit says so, and no later write is taken. With a log
+/// the next open has every write, also the one that failed. With none it has what the last good commit has.
+#[test]
+fn a_write_that_fails_next_to_the_caller_fails_the_commit() {
+    let writes = large_writes();
+    for (durability, fail) in [(Durability::None, 2), (Durability::Os, 2), (Durability::None, testing::PANIC_AHEAD), (Durability::Os, testing::PANIC_AHEAD)] {
+        let what = format!("{durability:?} {fail}");
+        let (dir, plain_dir) = (Dir::new("fails"), Dir::new("fails-control"));
+        let opts = Options { durability, ..opts(true) };
+        let (st, plain) = (open(&dir.0, opts.clone(), Some(groups_of(200 << 10))), control(&plain_dir.0, &opts));
+        for s in [&st, &plain] {
+            s.write(writes[0].clone()).unwrap();
+            s.commit().unwrap();
+            s.write(steps(1000, 3)).unwrap();
+            let _ = testing::read_back(s); // the load is on
+        }
+        testing::FAIL_AHEAD.set(fail);
+        st.write(writes[1].clone()).unwrap();
+        testing::FAIL_AHEAD.set(0);
+        let mut taken = vec![&writes[1]];
+        if st.write(writes[2].clone()).is_ok() {
+            taken.push(&writes[2]);
+        }
+        let e = st.commit().unwrap_err().to_string();
+        assert!(e.contains("AHEAD") || e.contains("panicked") || e.contains("has stopped"), "{what}: {e}");
+        assert!(st.write(steps(2000, 2)).is_err() && matches!(st.health(), Health::Failed(_)), "{what}");
+        drop(st);
+        let st = Store::open(&dir.0, opts.clone()).unwrap();
+        if durability == Durability::None {
+            assert_eq!(st.span_count(), writes[0].len() as u64, "{what}");
+        } else {
+            taken.into_iter().for_each(|w| assert!(plain.write(w.clone()).is_ok()));
+            plain.commit().unwrap();
+            same(&what, &st, &plain);
+        }
     }
 }
 

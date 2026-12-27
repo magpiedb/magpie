@@ -1,0 +1,99 @@
+//! The thread next to the caller of a load (ANU-72, D751).
+//!
+//! In a load with pieces the caller was the slow side. It reads its input, and then it made the log record, the cuts of
+//! the texts and the documents of each write, while the writer thread waited (F219). Here one thread does that work, and
+//! the caller goes on to its next write. The thread starts with the first large write of a load and stays until the store
+//! closes; a store with no pieces, and one that never takes a load, has none.
+//!
+//! - The order. From its first write on, everything that the callers send goes through this thread (`Front::tx`), so the
+//!   writer thread gets it in the order of the calls. The caller takes the number of its write, under the lock of the log.
+//! - What a caller was told. Every check that can refuse a write is made before the call returns. With a log the record is
+//!   in the log then too. With none (`Durability::None`) nothing is promised before a commit: an error here fails the store,
+//!   as one of the writer thread does, and that commit and every later call say so.
+//! - The memory. A write counts in the queue (`Shared::queued`) from its call until the writer thread has it.
+//! - Several callers at once make their documents themselves, side by side, as they did (`Store::add`).
+
+use std::io::Write;
+
+use super::*;
+
+/// A write that has its number and no documents yet.
+pub(super) struct Later {
+    pub at: Appended,
+    /// What it counts in the queue.
+    pub bytes: usize,
+    pub replace: bool,
+    pub spans: Vec<Span>,
+    /// Of the spans in the record that the caller put in the log. None: a store with no log; the record is made here, for
+    /// the spool.
+    pub places: Option<Vec<Place>>,
+}
+
+pub(super) struct Ahead {
+    pub fields: Fields,
+    pub seen: Arc<Seen>,
+    pub refs: bool,
+    pub keep: bool,
+    pub wal: Arc<Mutex<Wal>>,
+    pub shared: Arc<Shared>,
+    /// `testing::FAIL_AHEAD`.
+    pub fail: u32,
+}
+
+impl Ahead {
+    /// Until the store closes (`Front::tx` is empty), or the writer thread has ended.
+    pub fn run(mut self, rx: mpsc::Receiver<Msg>, to: mpsc::Sender<Msg>) {
+        let _panicked = Panicked(self.shared.clone(), "the thread that prepares the writes of a load panicked");
+        for msg in rx {
+            let msg = match msg {
+                Msg::Later(w) => {
+                    let bytes = w.bytes;
+                    match self.make(w) {
+                        Ok(op) => op,
+                        Err(e) => {
+                            self.shared.failed.lock().unwrap().get_or_insert_with(|| e.to_string());
+                            *self.shared.queued.lock().unwrap() -= bytes;
+                            self.shared.space.notify_all();
+                            continue;
+                        }
+                    }
+                }
+                other => other,
+            };
+            if to.send(msg).is_err() {
+                return;
+            }
+        }
+    }
+
+    fn make(&mut self, w: Later) -> Result<Msg> {
+        // After an error nothing more is written: the numbers after it would hide the write that is not there.
+        if let Some(why) = self.shared.failed.lock().unwrap().clone() {
+            return Err(refuse(why));
+        }
+        match self.fail {
+            0 => {}
+            1 => return Err(refuse("testing::FAIL_AHEAD".into())),
+            testing::PANIC_AHEAD => panic!("testing::PANIC_AHEAD"),
+            _ => self.fail -= 1,
+        }
+        let Later { mut at, bytes, replace, spans, places } = w;
+        let (places, marks) = match places {
+            Some(places) => (places, self.seen.cut(&spans)),
+            None => {
+                let (record, marks) = record_next_to_cuts(&self.seen, &spans, || Wal::encode(&OpRef::Spans { replace, spans: &spans }, self.refs));
+                let mut record = record?;
+                let places = std::mem::take(&mut record.spans);
+                let (file, num, from) = self.wal.lock().unwrap().spool_room(record.bytes.len() as u64)?;
+                record.bytes.header()[8..16].copy_from_slice(&at.seq.to_le_bytes());
+                record.bytes.blocks().try_for_each(|block| (&*file).write_all(block))?;
+                (at.file, at.at) = (num, from);
+                (places, marks)
+            }
+        };
+        let (made, op) = prepare_spans_how(&self.fields, spans, replace, marks, places, self.keep, false)?;
+        *self.shared.queued.lock().unwrap() += made - bytes; // what the cuts hold next to the texts
+        self.seen.ahead.fetch_add(1, Relaxed);
+        Ok(Msg::Op { at, bytes: made, op })
+    }
+}

@@ -117,3 +117,84 @@ A share is no time: a thread that waits for the disk of a busy laptop has more s
    makes documents                               OFF      0  ON    402  (10% of ON)
    makes the record of the spool                 OFF      0  ON    349  (9% of ON)
    writes the spool                              OFF      0  ON     72  (2% of ON)
+
+== D739, D750 and D751: the thread magpie-ahead makes the record, the cuts and the documents. OFF is the same build with pieces off.
+== real-lmcache magpie-writer: samples OFF 5673 ON 4822
+   commit: waits for the groups                  OFF   3074  ON   2473  (51% of ON)
+   idle: no batch                                OFF    349  ON    964  (20% of ON)
+   plan: the rest                                OFF      0  ON    315  (7% of ON)
+   plan: words of pieces (BatchWords, W)         OFF      0  ON    303  (6% of ON)
+   commit: waits, other                          OFF    252  ON    249  (5% of ON)
+   the document of a planned text                OFF      0  ON    208  (4% of ON)
+   apply: the rest                               OFF    136  ON    133  (3% of ON)
+   commit: works                                 OFF     71  ON    114  (2% of ON)
+   other                                         OFF     50  ON     59  (1% of ON)
+   waits for a free worker                       OFF   1741  ON      4  (0% of ON)
+== real-lmcache main: samples OFF 5694 ON 4850
+   waits: the queue to the writer is full        OFF   2683  ON   2454  (51% of ON)
+   waits for the last commit and the close       OFF   1895  ON   1758  (36% of ON)
+   reads and parses the JSON (the test program)  OFF    980  ON    638  (13% of ON)
+   makes documents                               OFF    136  ON      0  (0% of ON)
+== small magpie-writer: samples OFF 9919 ON 12065
+   commit: waits, other                          OFF   2751  ON   4186  (35% of ON)
+   commit: waits for the groups                  OFF   3046  ON   2977  (25% of ON)
+   idle: no batch                                OFF   1053  ON   2234  (19% of ON)
+   commit: works                                 OFF    736  ON   1121  (9% of ON)
+   apply: the rest                               OFF    335  ON    440  (4% of ON)
+   plan: words of pieces (BatchWords, W)         OFF      0  ON    413  (3% of ON)
+   plan: the rest                                OFF      3  ON    397  (3% of ON)
+   the document of a planned text                OFF      0  ON    205  (2% of ON)
+   waits for a free worker                       OFF   1934  ON      0  (0% of ON)
+== small main: samples OFF 9932 ON 12088
+   waits: the queue to the writer is full        OFF   5756  ON   7424  (61% of ON)
+   waits for the last commit and the close       OFF   2520  ON   3884  (32% of ON)
+   reads and parses the JSON (the test program)  OFF    920  ON    773  (6% of ON)
+   makes documents                               OFF    730  ON      0  (0% of ON)
+== real-wildchat magpie-writer: samples OFF 12073 ON 12314
+   commit: waits, other                          OFF   6409  ON   6997  (57% of ON)
+   idle: no batch                                OFF   1298  ON   2983  (24% of ON)
+   waits for a free worker                       OFF   3134  ON   1101  (9% of ON)
+   commit: works                                 OFF    856  ON    450  (4% of ON)
+   plan: words of pieces (BatchWords, W)         OFF      0  ON    371  (3% of ON)
+   apply: the rest                               OFF    276  ON    219  (2% of ON)
+== real-wildchat main: samples OFF 12112 ON 12328
+   waits for the last commit and the close       OFF   7432  ON   8836  (72% of ON)
+   waits: the queue to the writer is full        OFF   2857  ON   2790  (23% of ON)
+   reads and parses the JSON (the test program)  OFF   1156  ON    649  (5% of ON)
+   makes documents                               OFF    650  ON      7  (0% of ON)
+== real-swe-smith magpie-writer: samples OFF 6350 ON 8217
+   commit: waits for the groups                  OFF   3348  ON   4216  (51% of ON)
+   idle: no batch                                OFF   1069  ON   1961  (24% of ON)
+   commit: waits, other                          OFF    483  ON    807  (10% of ON)
+   plan: words of pieces (BatchWords, W)         OFF      0  ON    422  (5% of ON)
+   commit: works                                 OFF    218  ON    336  (4% of ON)
+   apply: the rest                               OFF    150  ON    177  (2% of ON)
+   plan: the rest                                OFF      1  ON    165  (2% of ON)
+   the document of a planned text                OFF      0  ON     86  (1% of ON)
+   waits for a free worker                       OFF   1040  ON      0  (0% of ON)
+== real-swe-smith main: samples OFF 6373 ON 8249
+   waits: the queue to the writer is full        OFF   2823  ON   4799  (58% of ON)
+   waits for the last commit and the close       OFF   2080  ON   2591  (31% of ON)
+   reads and parses the JSON (the test program)  OFF   1087  ON    760  (9% of ON)
+   makes documents                               OFF    358  ON      8  (0% of ON)
+== heavy magpie-writer: samples OFF 22882 ON 22794
+   commit: waits for the groups                  OFF  11212  ON  10076  (44% of ON)
+   waits for a free worker                       OFF  10654  ON   5694  (25% of ON)
+   idle: no batch                                OFF    219  ON   2550  (11% of ON)
+   plan: words of pieces (BatchWords, W)         OFF      0  ON   1901  (8% of ON)
+   plan: the rest                                OFF      0  ON    708  (3% of ON)
+   commit: waits, other                          OFF    238  ON    628  (3% of ON)
+   the document of a planned text                OFF      0  ON    528  (2% of ON)
+   apply: the rest                               OFF    239  ON    324  (1% of ON)
+   commit: works                                 OFF    144  ON    233  (1% of ON)
+== heavy main: samples OFF 23000 ON 22794
+   waits: the queue to the writer is full        OFF  21895  ON  17759  (78% of ON)
+   waits for the last commit and the close       OFF      0  ON   4092  (18% of ON)
+   reads and parses the JSON (the test program)  OFF    818  ON    939  (4% of ON)
+
+== the thread magpie-ahead of the same runs: samples by phase, and the samples of all magpie-cuts threads
+== real-lmcache of 4820: idle:2442 spool write:1910 record:411 documents:33 waits for the cuts:13 | magpie-cuts 167
+== small of 12033: idle:8097 spool write:2160 waits for the cuts:723 documents:623 record:406 thread start:13 | magpie-cuts 808
+== real-wildchat of 12202: idle:8480 spool write:1981 waits for the cuts:1170 documents:327 record:229 thread start:8 | magpie-cuts 1285
+== real-swe-smith of 8081: idle:5148 spool write:1788 waits for the cuts:484 record:399 documents:250 thread start:6 | magpie-cuts 706
+== heavy of 22794: idle:15019 spool write:5801 waits for the cuts:1367 record:482 documents:102 | magpie-cuts 1289

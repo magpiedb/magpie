@@ -12773,3 +12773,31 @@ Shares in percent, with D739 and pieces on:
 **The change.** The record and the cuts are made side by side, for a write of a load with 512 KiB of text or more. Each of the two reads every byte of the texts. A smaller write does as before.
 
 **What stays.** The caller still waits for the longer of the two, and still makes the documents and writes the spool. On `real-wildchat` it then waited 32% of its samples for the cuts. So this change alone is not enough: F221.
+
+## F221. One thread next to the caller of a load does the work that pieces add for the caller
+
+**Status: COUNTED (shares of samples), no share is a time.** Date: 2026-12-28. One laptop, 10 CPUs, with other work, one run for each number. Files: `results/anu72-writes/load-phases-ahead.txt`, `load-groups.jsonl`. Decision D751. The time of a load with it: not measured yet.
+
+**The change.** In a load of a store with pieces the thread `magpie-ahead` makes the spool record, the cuts and the documents of the large writes. The caller checks its spans, takes the number of the write and goes on. The rules of the thread: `crates/core/docs/agent-ahead.md`.
+
+Shares in percent, with pieces:
+
+| Set | Writer thread: no work, before | Writer thread: no work, now | Caller: work for a write, before | Caller: the same, now | `magpie-ahead`: works |
+|---|---|---|---|---|---|
+| `heavy` | 8 | 11 | 29 | 0 | 34 |
+| `small` | 23 | 19 | 30 | 0 | 33 |
+| `real-wildchat` | 36 | 24 | 35 | 0 | 31 |
+| `real-swe-smith` | 36 | 24 | 40 | 0 | 36 |
+| `real-lmcache` | 16 | 20 | 25 | 0 | 49 |
+
+**How to read it.** The caller now reads its input and waits for room in the queue, as in a load without pieces. On `heavy` and `real-lmcache` the writer thread did not get more work from it in these runs.
+
+**The spool.** It is the largest part of the new thread: 16 to 40% of its samples. Other jobs used the disk in these runs. In an earlier run on `real-wildchat` with a quiet disk it was 2% of the samples of the caller.
+
+**What stays the same.** The groups of each commit, the segments, and the bytes on disk (within 0.001%). The instructions are 0.2 to 0.7% more. A store with no pieces has no such thread.
+
+**The memory.** The peak with pieces, in MiB: 1,161 (`heavy`), 1,655 (`small`), 2,026 (`real-wildchat`), 1,211 (`real-swe-smith`), 654 (`real-lmcache`). Without pieces: 1,331, 1,709, 1,906, 1,309 and 870. The limit of a load is the same, and `tests/load_memory.rs` holds it.
+
+**A changed answer.** With no log, a write that meets a full disk now returns `Ok`, and the commit gives the error. Before, the call itself gave it. In both cases every later write is refused, and the next open has the last commit.
+
+**Tests.** Four in `tests/bulk_pieces.rs`, one on a disk that really fills in `tests/disk_space.rs`, and one of the spool file in `src/wal.rs`. Four planted errors each fail one of them: an error that is not told, a wrong order, two spool files with one name, and a check that comes too late.

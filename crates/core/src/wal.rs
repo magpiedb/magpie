@@ -122,6 +122,11 @@ pub(crate) struct Wal {
     current_len: u64,
     next_seq: u64,
     sync: bool,
+    /// The file of the spool for the thread next to the caller of a load (`spool_room`), made at its first record after a
+    /// commit: its path, its number, and its bytes with those that the thread still writes.
+    ahead: Option<(Arc<File>, PathBuf, u64, u64)>,
+    /// The highest number in the name of a file.
+    newest: u64,
     /// A file of the spool has this number or a higher one. `u64::MAX`: the store has no spool.
     spool_from: u64,
     /// An append failed. A part of the record can be in the file, so the place of the next record is not known
@@ -266,7 +271,7 @@ impl Bytes {
     }
 
     /// The header of the record: its first `HEADER` bytes (`encode` pushes them first, so they are in one block).
-    fn header(&mut self) -> &mut [u8] {
+    pub(crate) fn header(&mut self) -> &mut [u8] {
         &mut self.full.first_mut().unwrap_or(&mut self.last)[..HEADER]
     }
 
@@ -957,7 +962,7 @@ impl Wal {
         }
         let spool_from = if spool { next_seq } else { u64::MAX };
         let fail_unlinks = testing::FAIL_UNLINKS.get();
-        let wal = Wal { dir, files_dir, file, flusher, sealed, current, current_num: next_seq, current_len: 0, next_seq, sync, spool_from, broken: None, damaged: false, fail_unlinks, sink: None, sink_from, commit_seen: committed_seq };
+        let wal = Wal { dir, files_dir, file, flusher, sealed, current, current_num: next_seq, current_len: 0, next_seq, sync, ahead: None, newest: next_seq, spool_from, broken: None, damaged: false, fail_unlinks, sink: None, sink_from, commit_seen: committed_seq };
         Ok((wal, replay))
     }
 
@@ -1047,6 +1052,31 @@ impl Wal {
         }
         self.next_seq += 1;
         Ok(place)
+    }
+
+    /// Room in the spool for a record of `len` bytes, whose write took its number before (`append` with no record): the file,
+    /// and where the record goes. The one caller (store/ahead.rs) writes it with no lock held, one record after the other, so
+    /// it has a file of its own. (With the lock the caller of the load waited a quarter of its time for its next number.)
+    ///
+    /// Numbers after that of the record can be taken already. A file goes when a commit holds every number that was taken
+    /// before the file was left (`committed`), so no span in it is still pending.
+    pub fn spool_room(&mut self, len: u64) -> Result<(Arc<File>, u64, u64)> {
+        if self.ahead.is_none() {
+            let num = self.name();
+            let path = file_for(&self.files_dir, num);
+            self.ahead = Some((Arc::new(new_file(&path)?), path, num, 0));
+        }
+        let (file, _, num, end) = self.ahead.as_mut().expect("made above");
+        let at = *end;
+        *end += len;
+        Ok((file.clone(), *num, at))
+    }
+
+    /// The number for the name of a new file: that of the next record, or a higher one when a file has that name (only in a
+    /// spool: `spool_room`).
+    fn name(&mut self) -> u64 {
+        self.newest = self.next_seq.max(self.newest + 1);
+        self.newest
     }
 
     /// An append of `Store::open` itself, before the writer thread and before any caller: the outcome of a delete
@@ -1173,11 +1203,15 @@ impl Wal {
                 self.file.sync_data()?;
                 self.flusher.mark(self.next_seq - 1);
             }
-            let next = file_for(&self.files_dir, self.next_seq);
+            let num = self.name();
+            let next = file_for(&self.files_dir, num);
             self.file = Arc::new(new_file(&next)?);
             let old = std::mem::replace(&mut self.current, next);
             self.sealed.push((old, self.next_seq - 1));
-            (self.current_num, self.current_len) = (self.next_seq, 0);
+            (self.current_num, self.current_len) = (num, 0);
+        }
+        if let Some((_, path, ..)) = self.ahead.take() {
+            self.sealed.push((path, self.next_seq - 1));
         }
         self.remove_covered()
     }
@@ -2163,14 +2197,31 @@ mod tests {
         assert_eq!(list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count(), 1);
         wal.committed(2).unwrap();
         assert_eq!(list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count(), 0, "a file of the spool stayed after its commit");
+        // The records of writes that took their numbers before (`spool_room`), with commits in between: each can be read until
+        // its commit, and then its file goes. Another record goes to the other file.
+        assert_eq!([(); 3].map(|()| wal.append(None).unwrap().seq), [3, 4, 5]);
+        let place = |file, at| Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, true).unwrap().spans[0].in_file(file, at);
+        let mut refs = vec![wal.append(rec()).map(|b| place(b.file, b.at)).unwrap()];
+        for seq in 3..=5 {
+            for _ in 0..2 {
+                let record = rec().unwrap().bytes;
+                let (file, num, at) = wal.spool_room(record.len() as u64).unwrap();
+                record.blocks().for_each(|b| (&*file).write_all(b).unwrap());
+                refs.push(place(num, at));
+            }
+            wal.committed(seq - 1).unwrap();
+            assert!(refs.iter().all(|r| matches!(wal.read_back().read(r), (Ok(_), _))), "a record is gone after the commit {}", seq - 1);
+        }
+        wal.committed(6).unwrap();
+        assert_eq!(list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count(), 0, "a file of the spool stayed after the last commit");
         wal.append(rec()).unwrap();
         drop(wal);
         // The next open: with a spool or without, the spool is empty and nothing of it comes back.
-        let left = fs::read(file_for(&dir.join(SPOOL_DIR), 3)).unwrap();
+        let left = fs::read(dir.join(SPOOL_DIR).join(&list(SPOOL_DIR).last().unwrap().0)).unwrap();
         assert!(left.len() > HEADER, "the test left no record in the spool");
         for spool in [false, true] {
-            fs::write(file_for(&dir.join(SPOOL_DIR), 3), &left).unwrap(); // a whole record 3, as a kill leaves it
-            let (_wal, replay) = Wal::open(&dir, 2, false, true, spool, false, None).unwrap();
+            fs::write(file_for(&dir.join(SPOOL_DIR), 7), &left).unwrap(); // a whole record 7, as a kill leaves it
+            let (_wal, replay) = Wal::open(&dir, 6, false, true, spool, false, None).unwrap();
             assert_eq!((replay.len(), list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count()), (0, 0), "spool {spool}");
         }
         let _ = fs::remove_dir_all(&dir);

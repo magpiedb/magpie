@@ -618,6 +618,54 @@ mod real_disk {
         Ok(())
     }
 
+    /// A load of a store with pieces and no write log: the thread next to the caller meets the full disk, in the spool
+    /// (store/ahead.rs), when the call has returned. The commit and the next write name the disk, and the next open has the
+    /// last commit.
+    #[test]
+    fn a_full_disk_in_a_load_is_named_by_the_commit() -> Result<()> {
+        let disk = Disk::new("load", 64);
+        let o = Options { min_free_bytes: Some(0), durability: Durability::None, commit_interval: None, pieces: true, ..Default::default() };
+        // One group, which stays in memory until the commit: only the spool writes.
+        let load = testing::BulkLimits { workers: 2, text_bytes: 1 << 40, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+        testing::BULK.set(Some(load));
+        let st = Store::open(disk.mnt.join("store"), o.clone())?;
+        testing::BULK.set(None);
+        let write = |st: &Store, w: u32| st.write((1..=4).map(|n| big(w * 4 + n, 256 << 10)));
+        write(&st, 0)?;
+        st.commit()?;
+        for w in 1..=2 {
+            write(&st, w)?;
+            testing::read_back(&st)?; // asks the writer thread: the load is on after its first write
+        }
+        let made = testing::cuts_aside(&st)[1];
+        assert!(made > 0, "the thread made no write");
+        let path = disk.mnt.join("filler");
+        let mut filler = std::fs::File::create(&path)?;
+        while filler.write_all(&[0x5a; 1 << 16]).is_ok() {}
+        // The volume keeps some room that the filler did not get. A call can return before its record meets the full disk:
+        // nothing is promised before a commit.
+        let mut taken = 0;
+        let e = loop {
+            match write(&st, 3 + taken) {
+                Ok(_) => taken += 1,
+                Err(e) => break e,
+            }
+            assert!(taken < 60, "60 writes of 1 MB were taken on a full disk");
+            std::thread::sleep(std::time::Duration::from_millis(50)); // the thread writes the record
+        };
+        assert!(e.disk_full() && matches!(st.health(), Health::Failed(_)), "write {taken}: {e}; {:?}", st.health());
+        assert!(testing::cuts_aside(&st)[1] < made + taken, "a write whose call returned `Ok` met the full disk");
+        let e = st.commit().unwrap_err();
+        assert!(e.disk_full(), "the commit: {e}");
+        assert!(st.close().is_err(), "the close of a failed store says so");
+        drop(filler);
+        std::fs::remove_file(&path)?;
+        let st = Store::open(disk.mnt.join("store"), o)?;
+        assert_eq!((st.health(), st.span_count()), (Health::Ok, 4), "the last commit");
+        write(&st, 4)?;
+        st.close()
+    }
+
     /// Every live process (not a zombie) as (pid, parent, process group).
     fn processes() -> Vec<(u32, u32, u32)> {
         let out = Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,stat="]).output().expect("ps");
