@@ -913,7 +913,7 @@ impl Store {
         c.work.tell();
         // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
         // block one after the other, so each block is unpacked once. (A reader keeps few big blocks,
-        // `doc_cache_blocks`: in page order, rows that take turns between blocks would unpack them again and again.)
+        // `UNPACKED_BYTES`: in page order, rows that take turns between blocks would unpack them again and again.)
         let mut by_addr: Vec<(DocAddress, usize)> = hits.iter().enumerate().map(|(i, h)| (h.addr, i)).collect();
         by_addr.sort_unstable();
         let mut spans: Vec<SpanRef> =

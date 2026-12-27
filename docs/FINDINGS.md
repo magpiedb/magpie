@@ -12258,7 +12258,8 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 - The first read of a block still costs more with pieces on: the block unpacks slower.
 - The export unpacks each block once on both sides. What is left of its difference is that.
-- The limit of 32 MiB is for each open store. The memory of a server with many tenants in use was not measured.
+- One block that is larger than the limit of 32 MiB stays until the next one comes (a span of 48 MiB is one block).
+- The limit is for each open store. The memory of a server with many tenants in use was not measured.
 
 ## F211. Store once on against off, timed on the code of the switch: every query is inside the lines, and a first load takes 1.4 to 1.6 times longer
 

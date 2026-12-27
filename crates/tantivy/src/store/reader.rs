@@ -28,7 +28,7 @@ pub(crate) const DOCSTORE_CACHE_CAPACITY: usize = 100;
 
 type Block = OwnedBytes;
 
-/// Blocks that readers unpacked in this process, their bytes when unpacked and when packed (change 10 of
+/// Blocks that readers unpacked in this process, their bytes when unpacked and when packed (change 11 of
 /// CHANGES-FROM-TANTIVY.md): for tests and benches, which hold the cost of a read with a count.
 #[doc(hidden)]
 pub static UNPACKED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
@@ -76,7 +76,7 @@ pub struct StoreReader {
     cache: BlockCache,
 }
 
-/// Unpacked blocks of the document stores of many segments, with one limit in bytes for all of them (change 11 of
+/// Unpacked blocks of the document stores of many segments, with one limit in bytes for all of them (change 12 of
 /// CHANGES-FROM-TANTIVY.md). The block used longest ago goes first. The last one stays, also when it is larger than
 /// the limit: the documents of a block are read one after the other.
 ///
@@ -260,7 +260,7 @@ impl StoreReader {
         })
     }
 
-    /// Opens a reader whose unpacked blocks are in `blocks` (change 11 of CHANGES-FROM-TANTIVY.md). `segment`: the
+    /// Opens a reader whose unpacked blocks are in `blocks` (change 12 of CHANGES-FROM-TANTIVY.md). `segment`: the
     /// segment of the file.
     pub(crate) fn open_shared(
         store_file: FileSlice,

@@ -90,7 +90,7 @@ impl Searcher {
         store_reader.get(doc_address.doc_id)
     }
 
-    /// The reader of the documents of one segment, with the blocks that this searcher keeps (change 10 of
+    /// The reader of the documents of one segment, with the blocks that this searcher keeps (change 11 of
     /// CHANGES-FROM-TANTIVY.md): to read the bytes of a document where they are.
     pub fn store_reader(&self, segment_ord: crate::SegmentOrdinal) -> &StoreReader {
         &self.inner.store_readers[segment_ord as usize]

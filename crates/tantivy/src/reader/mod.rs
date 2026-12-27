@@ -137,7 +137,7 @@ impl IndexReaderBuilder {
     }
 
     /// The doc store readers of every segment keep their unpacked blocks here, in place of
-    /// `doc_store_cache_num_blocks` for each segment (change 11 of CHANGES-FROM-TANTIVY.md). A reload keeps the
+    /// `doc_store_cache_num_blocks` for each segment (change 12 of CHANGES-FROM-TANTIVY.md). A reload keeps the
     /// blocks of the segments that are still there.
     #[must_use]
     pub fn doc_store_blocks(mut self, blocks: Arc<SharedBlocks>) -> IndexReaderBuilder {

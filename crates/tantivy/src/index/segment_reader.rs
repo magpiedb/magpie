@@ -148,7 +148,7 @@ impl SegmentReader {
     }
 
     /// The reader of the stored documents that keeps its unpacked blocks in `blocks`, together with other readers
-    /// (change 11 of CHANGES-FROM-TANTIVY.md).
+    /// (change 12 of CHANGES-FROM-TANTIVY.md).
     pub fn get_store_reader_shared(&self, blocks: &Arc<SharedBlocks>) -> io::Result<StoreReader> {
         StoreReader::open_shared(self.store_file.clone(), blocks.clone(), self.segment_id())
     }
