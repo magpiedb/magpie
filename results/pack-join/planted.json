@@ -4,7 +4,10 @@
   "file": "format.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "the_check_and_the_reader_agree_on_every_case_file"
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file"
   ]
  },
  {
@@ -12,6 +15,8 @@
   "file": "format.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
    "the_check_and_the_reader_agree_on_every_case_file"
   ]
  },
@@ -20,7 +25,13 @@
   "file": "format.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "the_check_and_the_reader_agree_on_every_case_file"
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_bytes_of_the_trial",
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_texts_of_made_frames"
   ]
  },
  {
@@ -28,7 +39,20 @@
   "file": "format.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "every_file_of_the_writer_is_read_by_the_reader"
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "a_trace_over_a_limit_stays_out",
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_memory_of_a_small_pack_is_bounded",
+   "the_texts_of_made_frames"
   ]
  },
  {
@@ -36,7 +60,15 @@
   "file": "format.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "every_file_of_the_writer_is_read_by_the_reader"
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_trace_over_a_limit_stays_out",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_memory_of_a_small_pack_is_bounded"
   ]
  },
  {
@@ -44,8 +76,27 @@
   "file": "format.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
+   "a_cut_file_is_an_error",
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "a_trace_over_a_limit_stays_out",
+   "an_open_pack_holds_what_it_says",
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
    "every_file_of_the_writer_is_read_by_the_reader",
-   "the_check_and_the_reader_agree_on_every_case_file"
+   "every_row_and_every_list_of_the_normal_packs",
+   "made_up_stores_pass_the_check",
+   "one_changed_bit_is_an_error",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_example_of_the_page",
+   "the_memory_of_a_small_pack_is_bounded",
+   "the_texts_of_made_frames"
   ]
  },
  {
@@ -53,7 +104,12 @@
   "file": "util.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "every_file_of_the_writer_is_read_by_the_reader"
+   "an_empty_pack_and_an_empty_row",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "every_row_and_every_list_of_the_normal_packs",
+   "made_up_stores_pass_the_check",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source"
   ]
  },
  {
@@ -61,7 +117,10 @@
   "file": "read.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "every_file_of_the_writer_is_read_by_the_reader"
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_example_of_the_page",
+   "the_texts_of_made_frames"
   ]
  },
  {
@@ -69,6 +128,7 @@
   "file": "read.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
    "the_wrong_writers_of_gate_2_with_the_reader"
   ]
  },
@@ -77,6 +137,7 @@
   "file": "read.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
    "the_wrong_writers_of_gate_2_with_the_reader"
   ]
  },
@@ -85,6 +146,8 @@
   "file": "read.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
    "every_file_of_the_writer_is_read_by_the_reader",
    "the_check_and_the_reader_agree_on_every_case_file"
   ]
@@ -94,6 +157,7 @@
   "file": "check.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
    "the_check_and_the_reader_agree_on_every_made_file"
   ]
  },
@@ -119,7 +183,9 @@
   "verdict": "CAUGHT",
   "tests_that_fail": [
    "every_file_of_the_writer_is_read_by_the_reader",
-   "the_check_and_the_reader_agree_on_every_case_file"
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_check_is_of_this_pack_and_of_this_source"
   ]
  },
  {
@@ -127,7 +193,12 @@
   "file": "write.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "every_file_of_the_writer_is_read_by_the_reader"
+   "choices_over_a_limit_are_refused",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug",
+   "the_memory_of_a_small_pack_is_bounded"
   ]
  },
  {
@@ -135,7 +206,15 @@
   "file": "write.rs",
   "verdict": "CAUGHT",
   "tests_that_fail": [
-   "every_file_of_the_writer_is_read_by_the_reader"
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_trace_over_a_limit_stays_out",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_memory_of_a_small_pack_is_bounded"
   ]
  }
 ]
