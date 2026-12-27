@@ -533,13 +533,10 @@ impl Check {
                 (first, any) = (false, true);
                 last.clear();
                 last.extend_from_slice(&word);
-                let c = vget(&mut names)?;
-                if c >> 1 == 0 {
-                    return bad("a key of a pack is in no run");
-                }
+                let (in_runs, is) = key_runs(&mut names, self.runs.len())?;
                 let (h, num) = (word_hash(&word), self.common.len() as u32);
                 let mut next = 0u64;
-                for _ in 0..c >> 1 {
+                for _ in 0..in_runs {
                     let run = next_run(&mut s0, &mut next, self.runs.len())?;
                     let r = &self.runs[run];
                     let (e, before) = (vget(&mut s1)?, s2);
@@ -554,11 +551,11 @@ impl Check {
                     if set.is_empty() {
                         return bad("a list of a pack names a run for a key and no row of it");
                     }
-                    if c & 1 == 1 {
+                    if is {
                         buckets.put(run as u32, 1, num, e, &before[..before.len() - s2.len()])?;
                     }
                 }
-                if c & 1 == 1 {
+                if is {
                     self.common.insert(word.as_slice().into(), num);
                 }
                 self.out.words += 1;
@@ -604,14 +601,11 @@ impl Check {
                 if n > 2 && self.levels[n - 3].keys[key.0 as usize].1 != self.levels[n - 3].keys[key.1 as usize].0 {
                     return bad(format!("a key of list {n} of a pack has two parts that do not follow each other"));
                 }
-                let c = vget(&mut names)?;
-                if c >> 1 == 0 {
-                    return bad("a key of a pack is in no run");
-                }
+                let (in_runs, is) = key_runs(&mut names, self.runs.len())?;
                 let (num, mut next) = (level.keys.len() as u32, 0u64);
-                for _ in 0..c >> 1 {
+                for _ in 0..in_runs {
                     let run = next_run(&mut s0, &mut next, self.runs.len())?;
-                    if c & 1 == 1 {
+                    if is {
                         // Its rows are told from the rows of its parts: they are read run by run, later.
                         let (e, before) = (vget(&mut s1)?, s2);
                         decode(e, &mut s2, None, |_, _| {})?;
@@ -622,7 +616,7 @@ impl Check {
                         sums[3] += 1;
                     }
                 }
-                if c & 1 == 1 {
+                if is {
                     level.nums.insert(key, num);
                     level.keys.push(key);
                 }

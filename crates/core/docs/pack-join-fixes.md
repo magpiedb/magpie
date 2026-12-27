@@ -15,7 +15,8 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 | # | finding | reproduced by | fixed in | proved by |
 |---|---|---|---|---|
 | 1 | the check passes runs in the wrong order | `c1_runs_that_go_back_by_a_step_near_2_64`, `d_changed_files` | `1d187eb` | the same two tests pass, in a release and in a debug build |
-| 2 | the check passes a zstd header with a dictionary id field that says 0 | `c2_a_dictionary_id_field_that_says_0`, `f_zstd_headers` | the commit "finding 2" | the same two tests pass |
+| 2 | the check passes a zstd header with a dictionary id field that says 0 | `c2_a_dictionary_id_field_that_says_0`, `f_zstd_headers` | `ec17a95` | the same two tests pass |
+| 3 | the reader opens a file with a key that is in no run | `c3_a_key_that_is_in_no_run` | the commit "finding 3" | the same test passes; two made files in `pack_read.rs` |
 
 ### 1. Runs in the wrong order
 
@@ -32,3 +33,12 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 - **The fix.** `format::unpack` is the one function for a packed block: checksum, one zstd frame, no dictionary id field, the content size, the plain bytes. The reader and the check call it. The check's own `unpack` is gone.
 - **Proved.** The 9 files and all 10,256 headers: both sides say the same.
 - The check now unpacks a frame with the start text as a prefix, as the reader does. Before, it made a dictionary object of it.
+
+### 3. A key in no run
+
+- **Seen to fail.** 4 made files (a word, a common word, a longer key, a common longer key, each in 0 runs): the check refused, the reader opened the file and gave the key with no row.
+- **The root.** Each side read the number "runs * 2 + common" by itself. The reader tested it against too many runs only.
+- **The fix.** `format::key_runs` reads that number for both sides. It refuses 0 runs and more runs than the pack has.
+- **Proved.** The 4 files are refused by both. `pack_read.rs` has two new made files: "3.7 a word that is in no run", "3.7 a longer key that is in no run".
+- **One old made file changed.** "3.7 a longer key whose part is no common key" had its key in 0 runs, so the new rule refused it first. Its key is now in one run.
+- **A popular block in 0 runs** is taken by both sides, as before (`c4_`). 3.9 does not say. See "Unclear points of the design page".

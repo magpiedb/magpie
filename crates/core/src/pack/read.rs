@@ -592,14 +592,10 @@ impl Pack {
             w.pair = next_pair(&mut w.names, w.pair, w.any)?;
         }
         w.any = true;
-        let x = vget(&mut w.names)?;
-        w.common = (x & 1 == 1).then_some(w.next_common);
-        w.next_common = w.next_common.checked_add((x & 1) as u32).ok_or(Short)?;
-        w.left = x >> 1;
-        if w.left > self.runs() as u64 {
-            return bad("a list of a pack has more runs than the pack");
-        }
-        w.runs = w.left as u32;
+        let (runs, common) = key_runs(&mut w.names, self.runs())?;
+        w.common = common.then_some(w.next_common);
+        w.next_common = w.next_common.checked_add(common as u32).ok_or(Short)?;
+        (w.left, w.runs) = (runs, runs as u32);
         Ok(true)
     }
     fn list(&self, n: u64, s: &mut [&[u8]; 3], streams: Streams, within: Option<[&Bits; 2]>, only_runs: bool, sink: Sink) -> Res<()> {

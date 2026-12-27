@@ -362,6 +362,20 @@ pub fn unpack(z: &[u8], crc: u32, plain: usize, start: &[u8]) -> Res<Vec<u8>> {
 pub fn small(n: u64) -> Res<u32> {
     u32::try_from(n).or_else(|_| bad("a key of a pack has a number that is too large"))
 }
+/// The number that ends a key in a page of names (3.7): runs * 2 + (1 if common). Gives the runs and "common". `of`:
+/// the runs of the pack. A key is in 1 run or more: a key in no run is refused (the reader took it before, the check
+/// did not: finding 3), and so is one in more runs than the pack has.
+#[inline]
+pub fn key_runs(names: &mut &[u8], of: usize) -> Res<(u64, bool)> {
+    let x = vget(names)?;
+    if x >> 1 == 0 {
+        return bad("a key of a pack is in no run");
+    }
+    if x >> 1 > of as u64 {
+        return bad("a list of a pack has more runs than the pack");
+    }
+    Ok((x >> 1, x & 1 == 1))
+}
 /// The next run of a key, from the stream RUNS (3.8): the number there is the runs left out since the last one.
 /// `next`: one more than the last run of the key (0 before its first run). `of`: the runs of the pack. The runs of a
 /// key rise strictly; a step that would leave the pack, or go over 64 bits, is refused.
