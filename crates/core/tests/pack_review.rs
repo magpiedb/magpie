@@ -388,7 +388,7 @@ impl File {
 /// What the reader and the check (the form alone) say of one file. Err: a panic, or an error that is not `Wrong`.
 fn verdicts(d: &Dir, b: &[u8]) -> [Result<(), String>; 2] {
     std::fs::write(d.f(), b).unwrap();
-    let say = |x: std::thread::Result<Res<()>>| match x { Ok(Ok(())) => Ok(()), Ok(Err(Fault::Wrong(m))) => Err(m), Ok(Err(e)) => Err(format!("ODD {e}")), Err(_) => Err("PANIC".into()) };
+    let say = |x: std::thread::Result<Res<()>>| match x { Ok(Ok(())) => Ok(()), Ok(Err(Fault::Wrong(m))) => Err(m), Ok(Err(Fault::Limit(m))) => Err(format!("ROOM {m}")), Ok(Err(e)) => Err(format!("ODD {e}")), Err(_) => Err("PANIC".into()) };
     [say(catch_unwind(AssertUnwindSafe(|| read(b, 9, 2).map(|_| ())))), say(catch_unwind(AssertUnwindSafe(|| check::check_named(&d.f(), &d.0, 9, 2).map(|_| ()))))]
 }
 fn good() -> (Dir, Vec<Row>, File) {
@@ -493,6 +493,16 @@ fn c1_runs_that_go_back_by_a_step_near_2_64() {
     assert!(bad.is_empty(), "{} files on which the sides differ: {bad:#?}", bad.len());
 }
 
+// A dictionary id field in the header of a zstd frame: of 1, 2 or 4 bytes that say 0, and of 1 byte that says 7.
+fn id_field(z: &[u8], bits: u8, bytes: usize, first: u8) -> Vec<u8> { let mut z = z.to_vec(); let at = if z[4] & 0x20 != 0 { 5 } else { 6 }; z[4] |= bits; for _ in 1..bytes { z.insert(at, 0) } z.insert(at, first); z }
+fn id0(z: &[u8]) -> Vec<u8> { id_field(z, 1, 1, 0) }
+fn id0_of_two_bytes(z: &[u8]) -> Vec<u8> { id_field(z, 2, 2, 0) }
+fn id0_of_four_bytes(z: &[u8]) -> Vec<u8> { id_field(z, 3, 4, 0) }
+fn id7(z: &[u8]) -> Vec<u8> { id_field(z, 1, 1, 7) }
+/// The last byte of the packed block is gone; and one byte more at its end.
+fn cut_short(z: &[u8]) -> Vec<u8> { z[..z.len() - 1].to_vec() }
+fn one_more(z: &[u8]) -> Vec<u8> { [z, &[0][..]].concat() }
+
 /// Finding 2 of the review. The header of a zstd frame has a dictionary id field, and the field says 0. zstd's own
 /// question "which dictionary" answers "none" for it. 3.1: "no dictionary id in its header". The reader refuses the
 /// file; the check passed it.
@@ -500,14 +510,14 @@ fn c1_runs_that_go_back_by_a_step_near_2_64() {
 fn c2_a_dictionary_id_field_that_says_0() {
     let (d, src, f) = good();
     let mut bad = vec![];
-    fn id0(z: &[u8]) -> Vec<u8> { let mut z = z.to_vec(); let at = if z[4] & 0x20 != 0 { 5 } else { 6 }; z[4] |= 1; z.insert(at, 0); z }
-    fn id0_of_two_bytes(z: &[u8]) -> Vec<u8> { let mut z = z.to_vec(); let at = if z[4] & 0x20 != 0 { 5 } else { 6 }; z[4] |= 2; z.insert(at, 0); z.insert(at, 0); z }
-    fn id0_of_four_bytes(z: &[u8]) -> Vec<u8> { let mut z = z.to_vec(); let at = if z[4] & 0x20 != 0 { 5 } else { 6 }; z[4] |= 3; for _ in 0..4 { z.insert(at, 0) } z }
     let n = f.frames.len();
     for (size, change) in [(1, id0 as fn(&[u8]) -> Vec<u8>), (2, id0_of_two_bytes), (4, id0_of_four_bytes)] {
-        bad.extend(sides(&d, &format!("a frame whose zstd header has a dictionary id field of {size} bytes that says 0"), f.bytes(Some((0, change))), Some(&src)));
-        bad.extend(sides(&d, &format!("a page of words with such a header ({size} bytes)"), f.bytes(Some((n, change))), Some(&src)));
-        bad.extend(sides(&d, &format!("a page of rows with such a header ({size} bytes)"), f.bytes(Some((n + 1, change))), Some(&src)));
+        for (name, block) in [("a frame", 0), ("a page of words", n), ("a page of rows", n + 1)] {
+            let b = f.bytes(Some((block, change)));
+            // Both must refuse it: the two have one function for a packed block now, so they agree also when it is wrong.
+            if verdicts(&d, &b).iter().any(|v| v.is_ok()) { bad.push(format!("{name}, {size} bytes: a side takes it")) }
+            bad.extend(sides(&d, &format!("{name} whose zstd header has a dictionary id field of {size} bytes that says 0"), b, Some(&src)));
+        }
     }
     println!("differ: {bad:#?}");
     assert!(bad.is_empty(), "{} files on which the sides differ: {bad:#?}", bad.len());
@@ -544,15 +554,31 @@ fn c4_a_popular_block_in_no_run_is_taken_by_both() {
     assert!(v[0].is_ok() && v[1].is_ok(), "{v:?}");
 }
 
-/// Random changes behind right checksums. The two sides must say the same, with no panic; and a frame or a page never
-/// holds more than the reader says before the read.
+/// Random changes behind right checksums: "do the reader and the check say the same of this file?". The reader is
+/// asked for everything it can read (every frame, all lists whole, every block); the check for the form alone
+/// (`check_named`). The answer must be the same for every file, with no panic; and a frame or a page never holds more
+/// than the reader says before the read.
+///
+/// What is changed: the plain bytes of a frame, the numbers of the directory, the names and each of the three streams of
+/// a page, the first key and the number of common keys in a table, the popular blocks, the start text, and the header or
+/// the end of the zstd frame of any packed block. 20,000 files in every test run; the run of the fixes had 100,000:
+/// `REVIEW_CHANGES=100000 cargo test --release -p magpiedb --test pack_review d_changed -- --nocapture`.
+///
+/// CLASSES THAT MUST DIFFER BY DESIGN, each by name. A file of one of them is counted for itself and is no difference:
+///
+/// - `ROOM`: the check refuses a file that is right in form because it is over the room of the check
+///   (`Fault::Limit`: `COMMON_WORDS`, `COMMON_KEYS`, `RUN_KEYS` of `format.rs`). A reader has no such room. No file of
+///   this test is near it: the count must be 0 here, and `e5_the_check_refuses_a_pack_over_its_room` makes the three.
+///
+/// There is no other class. A read of ONE page by the reader sees less than a read of the whole lists (3.11: a key
+/// whose parts are not common, or do not follow each other); this test asks for the whole lists, as the check does.
 #[test]
 fn d_changed_files() {
     let n: u64 = std::env::var("REVIEW_CHANGES").map_or(20_000, |s| s.parse().unwrap());
     let d = Dir::new();
     let mut files = vec![good().2];
     for s in 0..60 { let (t, shape) = store(s); let e = Dir::new(); let Ok((src, _)) = write(&e, &t, Shape { level: 1, ..shape }) else { continue }; if !src.is_empty() && src.len() < 80 { files.push(File::open(&std::fs::read(e.f()).unwrap())) } }
-    let (mut both, mut no, mut differ, mut most) = (0, 0, BTreeMap::<String, (u32, u64)>::new(), 0usize);
+    let (mut both, mut no, mut room, mut headers, mut differ, mut most) = (0, 0, 0, 0, BTreeMap::<String, (u32, u64)>::new(), 0usize);
     let special = [0, 1, 2, 3, 127, 128, 255, 1023, 1024, 4096, 8192, u32::MAX as u64, 1 << 32, (1 << 32) + 1, i64::MAX as u64, 1 << 63, u64::MAX, u64::MAX - 1, u64::MAX - 2, u64::MAX - 5];
     for seed in range("REVIEW_CHANGE_SEEDS", 0..n) {
         let r = &mut Rng::new(seed ^ 0xC0DE);
@@ -585,7 +611,10 @@ fn d_changed_files() {
         // The footer says what the file has: as many rows as its runs.
         let rows: u64 = f.runs.iter().fold(0, |a, x| a.wrapping_add(x[0]));
         if rows < 100_000 && !r.yes(20) { f.foot.rows = rows as u32 }
-        let odd: Option<(usize, fn(&[u8]) -> Vec<u8>)> = None;
+        // One file in eight: the zstd frame of one packed block (a frame, a page, a table) gets another header or end.
+        let blocks = f.frames.len() + 2 * f.lists.iter().map(Vec::len).sum::<usize>() + 5;
+        let odd: Option<(usize, fn(&[u8]) -> Vec<u8>)> = r.yes(8).then(|| (r.to(blocks), [id0, id0_of_two_bytes, id0_of_four_bytes, id7, cut_short, one_more][r.to(6)]));
+        headers += odd.is_some() as u32;
         let b = f.bytes(odd);
         let v = verdicts(&d, &b);
         if let Ok(p) = Pack::open(Box::new(b.clone()), 9, 2) {
@@ -595,12 +624,13 @@ fn d_changed_files() {
         let odd = v.iter().any(|x| x.as_ref().is_err_and(|m| m == "PANIC" || m.starts_with("ODD")));
         match (&v[0], &v[1]) {
             (Ok(_), Ok(_)) => both += 1,
+            (Ok(_), Err(m)) if m.starts_with("ROOM") => room += 1,
             (Err(_), Err(_)) if !odd => no += 1,
             (a, c) => { differ.entry(format!("reader {a:?} / check {c:?}")).or_insert((0, seed)).0 += 1 }
         }
     }
-    println!("changed files: both take {both}, both refuse {no}, most bytes of a frame read {most}; differ: {differ:#?}");
-    assert!(differ.is_empty());
+    println!("changed files: both take {both}, both refuse {no}, of the class ROOM {room}; {headers} with a changed zstd frame; most bytes of a frame read {most}; differ: {differ:#?}");
+    assert!(differ.is_empty() && room == 0 && both > 0 && no > 0);
 }
 
 // ---- memory ----
@@ -743,6 +773,20 @@ fn e5_a_list_goes_to_the_disk_when_its_room_is_full() {
     let (w, _, made, said) = memory_with("one output of 3 MiB of ids, a small room for the entries", &mut traces.into_iter(), Shape { level: 1, chunk: 64 << 10, depth: 2, ..SHAPE });
     said.unwrap();
     assert!(made.lists[0][0] > 400_000 && w <= 64 << 20, "writer {w}: {made:?}");
+}
+
+/// 3,000 small runs of escaped lines in three frames, with lists up to 10 words: each run has a thousand common keys,
+/// so the entries of one frame are far more than the check reads at once (4 MiB), and it splits its files by run
+/// first. The pack must pass, and the check holds little.
+#[test]
+fn e5_the_check_reads_the_entries_of_many_small_runs_in_parts() {
+    let mut traces: Vec<Vec<Row>> = (0..3000).map(|t| vec![Row { i: String::new(), o: "\\na".repeat(13), at: t }]).collect();
+    // Many keys of two words, so that list 2 has more keys than each later list and none is left out.
+    traces.push((0..1200).map(|n| Row { i: String::new(), o: format!("u{} v{}", n % 30, n / 30), at: 5000 + n }).collect());
+    let (_, c, made, said) = memory_with("3,000 runs of 13 escaped lines", &mut traces.into_iter(), Shape { level: 1, depth: 10, ..SHAPE });
+    said.unwrap();
+    let entries: u64 = made.lists.iter().map(|l| l[2]).sum();
+    assert!(made.frames <= 4 && made.lists.len() == 9 && entries > 3_000_000 && c <= 64 << 20, "the check held {c}: {entries} entries, {made:?}");
 }
 
 // Worst cases of the memory of the writer and of the check, with the room and the choices of the product (`SHAPE`,
