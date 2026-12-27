@@ -12,7 +12,8 @@ N1 to N9 (2026-12-27, D711 to D713): one automaton for a query, the count that r
 look-ups of C in the stitches' list. V4 must pass.
 
 Usage: plant-gate5-step3.py <repo> <out.json>   (ONLY=C1,M2 for some of the bugs; NO_SLOT=1: the caller holds a
-slot already; NO_BASE=1: no run of the unchanged code, for the second part of a list)
+slot already; NO_BASE=1: no run of the unchanged code, for the second part of a list; FIRST=1: no more runs of a
+bug after the first run that catches it, so `caught_by` names that run only)
 Run it in a scratch copy of the checkout (`git worktree add --detach <dir> <commit>`) with its own
 `CARGO_TARGET_DIR`: it edits the source. About two minutes for each bug."""
 import json, os, re, signal, subprocess, sys
@@ -75,7 +76,7 @@ BUGS = [
     ("D5", "a cursor of D that starts again from its kept copy stays where it was (no rewind: the owners before it are not found)", ["fast"], [
         (PR, "        self.list = opening(|| start.clone());\n        true", "        let _ = start;\n        true")]),
     ("D4", "the range of the level is applied to the cell of A too (a span outside it is lost for B)", ["fast"], [
-        (F, "            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {", "            if self.range != (None, None) && d % 2 == 0 {\n                return true;\n            }\n            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {")]),
+        (F, "            // The spans come in their order.\n            match &mut cell.docs {", "            if self.range != (None, None) && d % 2 == 0 {\n                return true;\n            }\n            // The spans come in their order.\n            match &mut cell.docs {")]),
     # --- an owner field over the limit (pfast.rs)
     ("L1", "an owner field over the limit gives no matches for B (the rule of D456 off: the scan)", ["limit"], [
         (P, "            if !push || !budget.room(&mut lease, &mut beyond, p.groups) {", "            if true || !budget.room(&mut lease, &mut beyond, p.groups) {")]),
@@ -149,6 +150,8 @@ for n, bug, runs, edits in BUGS:
             if failed:
                 caught_by[name] = failed
                 why += w
+                if os.environ.get("FIRST"):
+                    break
     finally:
         for file, src in before.items():
             open(os.path.join(repo, file), "w").write(src)
