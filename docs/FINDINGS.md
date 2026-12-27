@@ -12192,6 +12192,38 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 **OPEN.** Many tenants, `pieces` under this load, days of load, query times on S3.
 
+## F211. Store once on against off, timed on the code of the switch: every query is inside the lines, and a first load takes 1.4 to 1.6 times longer
+
+**Status: TIMED, answers checked (a wrong answer stops the run).** Date: 2026-12-27. Machine: one macOS laptop, Apple silicon, 10 cores, no other work, **on battery**. Code: ddcc5b79 (the switch D710, the search work D711 to D718, the write work D730 to D735). Files: `results/pieces-on-ab/`.
+
+**In plain words.** With store once (`pieces`) on, a store of agent traces is much smaller and every search here takes as long as before, or the difference is under a millisecond. The cost is the first load of a lot of data: it takes about one and a half times as long on the clock.
+
+**The run.** `bench/magpie/run.sh <set> zstd9-b1048576` with `PIECES=0` and `PIECES=1` in turns, 4 rounds, one program. Each cell is the median of the 4 rounds. Queries: the median of the warm calls.
+
+| Data set | Store, MB off | on | on/off | Load, s off | on | on/off | Peak memory, MB off | on | Segments off, on |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `real-lmcache` | 393 | 85 | 0.22 | 2.5 | 4.2 | 1.64 | 645 | 719 | 44, 9 |
+| `heavy` | 1593 | 1081 | 0.68 | 12.3 | 17.4 | 1.42 | 1586 | 1105 | 64, 64 |
+| `real-swe-smith` | 342 | 300 | 0.88 | 4.1 | 6.2 | 1.52 | 1187 | 1008 | 16, 12 |
+| `real-wildchat` | 536 | 531 | 0.99 | 5.2 | 7.4 | 1.44 | 2094 | 1565 | 13, 12 |
+| `small` | 466 | 476 | 1.02 | 5.2 | 7.6 | 1.47 | 1767 | 1591 | 17, 17 |
+
+**The lines for a user** (set before the run): no wrong answer; a query passes when it takes under 100 ms or at most 1.20 times; a load may take 1.30 times the CPU; a store right after a load is at most 5% larger.
+
+- **Queries: pass.** 68 query rows on 5 sets. The only ones over 100 ms are Q12 (`contains`): `small` 152.7 ms off and 153.3 ms on, `heavy` 76.2 and 77.3.
+- **Over 1.20 times, all under 5 ms:** `heavy` Q22 2.9 to 4.6 ms, Q3 0.13 to 0.23 ms, Q4 0.07 to 0.11 ms, Q7 0.42 to 0.54 ms; `small` Q5 0.29 to 0.48 ms, Q3 0.09 to 0.13 ms; `real-wildchat` Q7 0.004 to 0.038 ms; `real-swe-smith` Q4 0.06 to 0.09 ms.
+- **Size: pass.** `small` is 2.1% larger. The other four are smaller, by 1% to 78%.
+- **CPU of a load: pass.** On divided by off: `small` 1.20, `heavy` 1.10, `real-wildchat` 1.01, `real-lmcache` 0.86 (`cpu.txt`, two loads each side).
+- **The extra load** (spans sent again, `small` and `heavy`): `small` 1.7 s off and 2.1 s on; `heavy` 7.5 and 7.6.
+
+**The loss: the clock of a first load, 1.42 to 1.64 times.** The CPU is about the same, so a part runs on one thread. A sample of the load by the builder (no result file here, so no number): the writer thread makes the list of words of the pieces of each text, one text after the other, and the load workers wait for it.
+
+**The plan.** The writer keeps only the decision (which span owns which piece). The list of words and the document are made by the load workers. No change of the file format or of an answer. Goal: a first load at most 1.2 times off on `heavy` and `real-lmcache`. In work on its own branch.
+
+**Limits.** One laptop, on battery: rule 2 asks for AC power. F21 saw no slower load or query on battery, and the two sides ran in turns in one session; compare within this run only. `small` and `heavy` are synthetic text. Loads of the benchmark program (`Durability::None`, batches of 1,000 spans from one thread), not a live server. Not timed here: S3, a cold start, export.
+
+**Run it.** `cargo build --release -p magpie-bench && zsh results/pieces-on-ab/ab.sh /tmp/ab 4 small heavy real-wildchat real-swe-smith real-lmcache && python3 results/pieces-on-ab/table.py /tmp/ab` (the real sets need `data/real-*`, `bench/real/`).
+
 ## F213. A `contains` with pieces built its automaton up to four times and walked four word lists; now one build and two walks, as with pieces off
 
 **Status: COUNTED (instructions and the engine's counts). Not timed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/`. Decisions: D711 to D713. Two of the four data sets are real: the files hold names, hashes and counts only.

@@ -20,6 +20,7 @@ What it takes:
 - **Memory for the open traces.** Up to 128 MiB more for each store. It goes after 15 minutes with no write.
 - **Memory of the texts it has seen.** Up to 64 MiB for all stores of a process together, plus 64 KiB for each store. It goes after 15 minutes with no write.
 - **Memory for text searches.** Up to 64 MiB for each store, taken when a search needs it. It stays until the store closes. [All limits of memory](https://docs.magpiedb.com/operations/errors-memory#write-memory).
+- **A first load of a lot of data takes longer.** About 1.5 times on the clock, with about the same CPU: a 4.8 GB data set loaded in 17 s, before 12 s. Searches take as long as before: [F211](docs/FINDINGS.md).
 - **A very small store can be larger:** 29 KB for 1,000 spans of real chats: [F173](docs/FINDINGS.md).
 - **A very broad search can be refused.** A `contains` or `prefix` with several words stops when it matches more than 16,384 different words in one part of the store. With `NOT` and after deletes, a store with pieces can refuse a search that a store without them answers.
 
