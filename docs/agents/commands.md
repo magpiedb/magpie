@@ -27,6 +27,7 @@ crates/tantivy/upstream.sh test   # the tests of Tantivy on our copy (debug: two
 crates/tantivy/upstream.sh diff   # every line of ours against tantivy 0.27.0 of crates.io
 cargo test --release -p magpiedb --test repeats   # texts that start with an earlier text: the same index bytes as without, with the tokenizer of the store (ANU-140)
 python3 results/anu140-less-work/plant/plant.py <a COPY of the repository>   # the planted bugs of ANU-140: each must say "found": true
+scripts/plant.py <scratch worktree> <bugs.json> <out.jsonl>   # planted bugs of a new list, one at a time: puts a bug in, runs its test, puts the file back; exit 1 when a bug is missed. The form of the list is at the top of the script; `--self-test` checks the script. rustc keeps its work between the bugs, in target/plant of the worktree. The plant scripts in results/ are records
 ```
 
 ## The whole suite, on GitHub
