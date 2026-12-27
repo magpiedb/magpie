@@ -18,10 +18,8 @@
 #                                           default feature of the crate. Exit 1 if one does. Can stand before files.
 #   .github/release-check.sh --self-test    the proof that the check works (the CI job
 #                                           `a_release_refuses_the_test_feature`): builds the Node binding without the
-#                                           features (must pass) and with each (must be refused). Six release builds; the five with a
-#                                           feature share a target folder, so they compile the dependencies once.
-#   .github/release-check.sh --self-test 1/2|2/2    half of it, for two machines: the builds without a feature and with
-#                                           the first one, or the builds with the other features.
+#                                           features (must pass) and with each (must be refused). Six release builds
+#                                           in one target folder, so they compile the dependencies once.
 set -eu
 MARK='magpiedb-built-with-test-feature:'
 cd_root() { cd "$(dirname "$0")/.."; }
@@ -75,20 +73,12 @@ case "${1:-}" in
     me="$(cd "$(dirname "$0")" && pwd)/release-check.sh"
     cd_root
     lib() { ls "$1"/release/libmagpie_node.so "$1"/release/libmagpie_node.dylib "$1"/release/magpie_node.dll 2>/dev/null | head -1; }
-    first=pieces-default
-    others="test-record-blocks test-pieces-by-hand test-gen-layout test-next-format"
-    case "${2:-}" in
-      "") features="$first $others" ;;
-      1/2) features="$first" ;;
-      2/2) features="$others" ;;
-      *) echo "release-check: no part $2: 1/2 or 2/2"; exit 2 ;;
-    esac
-    if [ "${2:-}" != 2/2 ]; then
-      cargo build --release -p magpie-node
-      "$me" --manifests "$(lib target)"
-    fi
-    # One folder for the builds with a feature, never `target`: no test library may lie where a release is built.
+    features="pieces-default test-record-blocks test-pieces-by-hand test-gen-layout test-next-format"
+    # One folder for every build, so that the dependencies compile once. Never `target`: no test library may lie where a
+    # release is built.
     dir=target/test-feature-self-test
+    cargo build --release -p magpie-node --target-dir $dir
+    "$me" --manifests "$(lib $dir)"
     for feature in $features; do
       # Without the library of the feature before: if a build makes none, the check gets no file and stops.
       built="$(lib $dir)"
@@ -101,9 +91,7 @@ case "${1:-}" in
         exit 1
       fi
     done
-    without=", one built without a feature is not"
-    [ "${2:-}" != 2/2 ] || without=""
-    echo "release-check: self-test passed: a library built with any of ($features) is refused$without"
+    echo "release-check: self-test passed: a library built with any of ($features) is refused, one built without a feature is not"
     ;;
   --manifests)
     shift
