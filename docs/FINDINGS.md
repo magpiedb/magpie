@@ -12238,3 +12238,146 @@ As the bench loads it (`-x`: after the extra load):
 - OPEN: one word list for the whole store would take the segments out of a `contains`, with pieces and without. Not built.
 
 **Run it.** `cargo test --release -p magpiedb --test automaton --test limit --test walks --test pfast`; counts of a store: the command at the top of `crates/core/tests/text_cost.rs`; the tables: `WIDE=1 CASES="contains of one piece" python3 results/pieces-on-search/table.py contains small@-one-x small@-x`.
+
+## F203. A phrase with pieces made a bit set of the segment for a few spans, asked every segment for each segment, and read every place of every word
+
+**Status: COUNTED (instructions, allocated bytes and the engine's counts). Not timed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/` (`base/`: before, `phrase/`: now). Decisions: D714 to D716. Two of the four data sets are real: the files hold names, hashes and counts only.
+
+**In plain words.** With store once (`pieces`) a phrase can lie in a piece that another span owns, or over the border of two pieces. So a phrase search asks three questions where pieces off asks one. That stays. Three parts of the work were waste, and they are gone. A count of a phrase is a small search on both sides: 0.2 M to 4.8 M instructions.
+
+**The causes** (a `sample` profile of one call in a loop; shares of the samples of the fast search).
+
+- The answer of a segment was a bit set of the whole segment. For each text field it was made, copied, and read word by word by the count: 39% for 87 answers in 454,445 spans (`real-wildchat`, one segment).
+- The matcher read the places of EVERY word of the phrase for each span that has all the words: 27% + 12% there. Tantivy's phrase stops when two words are not next to each other.
+- B asked every segment of the search what it owns, once for each segment and text field with a pointer: 26% on `real-wildchat` as loaded (28 segments).
+
+**What changed.**
+
+- D715: the answer of a segment is a sorted list while its spans are few (`fast::Found`). It becomes bits when a list would take as many bytes. A segment with no span gives an empty scorer.
+- D714: the owners are listed once for a call (`FastWeight::owners`). An owner field whose cell has no range is not asked again. B reads the lists of `r_piece` with one reader of blocks.
+- D716: the word with the fewest places in the span leads. The places of the next word are read only while a start is left.
+
+**Instructions of one warm call**, with pieces divided by without, before -> now (`crates/core/tests/text_cost.rs`: the whole process, the middle of 3 rounds; before is 542920d8, now is bae66db7). Every answer is equal on the four sides.
+
+The same data in ONE segment:
+
+| Case | `small-one-x` (1 off, 1 on) | `heavy-one-x` (1 off, 1 on) | `real-wildchat-one` (1 off, 1 on) | `real-swe-smith-one` (1 off, 1 on) |
+|---|---:|---:|---:|---:|
+| q3 phrase | 1.58 -> 1.50 | 2.33 -> 2.03 | 2.01 -> 1.51 | 1.69 -> 1.44 |
+| q3 phrase, newest 50 | 1.15 -> 1.15 | 1.09 -> 1.07 | 1.03 -> 1.01 | 1.03 -> 1.02 |
+| phrase, from | 1.50 -> 1.44 | 2.08 -> 1.83 | 0.34 -> 0.32 | 1.39 -> 1.25 |
+| phrase, kind | 0.94 -> 0.92 | 0.80 -> 0.79 | 1.06 -> 1.06 | 10.34 -> 10.33 |
+| phrase, user | 0.38 -> 0.37 | 0.47 -> 0.47 | 0.80 -> 0.80 | 0.57 -> 0.57 |
+| phrase nested in an and, kind | 1.41 -> 1.35 | 2.05 -> 1.81 | 1.00 -> 1.00 | 1.45 -> 1.29 |
+| or of two phrases | 1.54 -> 1.48 | 2.09 -> 1.86 | 2.01 -> 1.47 | 1.64 -> 1.42 |
+| word and phrase | 1.49 -> 1.43 | 2.12 -> 1.87 | 3.18 -> 2.45 | 1.56 -> 1.37 |
+| not a phrase, kind | 1.03 -> 1.02 | 1.14 -> 1.10 | 0.99 -> 1.00 | 1.03 -> 1.02 |
+| traces with the phrase and a score | 1.01 -> 0.99 | 1.04 -> 1.03 | no such data | no such data |
+
+As the bench loads it (`-x`: after the extra load):
+
+| Case | `small` (19 off, 24 on) | `small-x` (22 off, 28 on) | `heavy` (64 off, 70 on) | `heavy-x` (10 off, 17 on) | `real-wildchat` (14 off, 28 on) | `real-swe-smith` (17 off, 17 on) |
+|---|---:|---:|---:|---:|---:|---:|
+| q3 phrase | 1.72 -> 1.57 | 1.72 -> 1.53 | 2.60 -> 1.83 | 2.07 -> 1.77 | 2.89 -> 1.80 | 1.34 -> 1.11 |
+| q3 phrase, newest 50 | 1.34 -> 1.21 | 1.43 -> 1.24 | 1.98 -> 1.33 | 1.31 -> 1.15 | 1.29 -> 1.20 | 1.25 -> 1.07 |
+| phrase, from | 1.60 -> 1.49 | 1.60 -> 1.46 | 1.95 -> 1.51 | 1.87 -> 1.64 | 1.36 -> 1.27 | 1.20 -> 1.07 |
+| phrase, kind | 1.15 -> 1.15 | 1.13 -> 1.13 | 0.99 -> 0.99 | 0.88 -> 0.87 | 1.43 -> 1.44 | 3.66 -> 3.66 |
+| phrase, user | 0.67 -> 0.67 | 0.67 -> 0.67 | 0.86 -> 0.86 | 0.73 -> 0.73 | 0.93 -> 0.94 | 0.51 -> 0.51 |
+| phrase nested in an and, kind | 1.63 -> 1.51 | 1.63 -> 1.48 | 2.38 -> 1.73 | 1.94 -> 1.69 | 1.26 -> 1.27 | 1.29 -> 1.09 |
+| or of two phrases | 1.71 -> 1.55 | 1.70 -> 1.51 | 2.54 -> 1.78 | 2.02 -> 1.72 | 2.89 -> 1.78 | 1.34 -> 1.11 |
+| word and phrase | 1.68 -> 1.55 | 1.68 -> 1.52 | 2.33 -> 1.72 | 1.92 -> 1.66 | 2.92 -> 1.96 | 1.32 -> 1.12 |
+| not a phrase, kind | 1.09 -> 1.07 | 1.11 -> 1.08 | 2.05 -> 1.47 | 1.23 -> 1.14 | 1.24 -> 1.26 | 1.05 -> 1.02 |
+| traces with the phrase and a score | 1.76 -> 1.49 | 1.06 -> 1.06 | 3.05 -> 1.78 | 1.16 -> 1.13 | no such data | no such data |
+
+**Q3 in instructions** (a count of a phrase; off before, off now, on before, on now).
+
+| Store (segments off, on) | off before | off now | on before | on now |
+|---|---:|---:|---:|---:|
+| `small`, one segment | 781,971 | 782,444 | 1.2 M | 1.2 M |
+| `heavy`, one segment | 293,619 | 294,043 | 683,585 | 595,711 |
+| `real-wildchat`, one segment | 202,958 | 203,552 | 407,634 | 307,792 |
+| `real-swe-smith`, one segment | 290,045 | 290,234 | 489,776 | 416,886 |
+| `small` as loaded (19, 24) | 2.1 M | 2.1 M | 3.6 M | 3.2 M |
+| `heavy` as loaded (64, 70) | 2.6 M | 2.6 M | 6.8 M | 4.8 M |
+| `real-wildchat` as loaded (14, 28) | 708,877 | 694,164 | 2.1 M | 1.2 M |
+| `real-swe-smith` as loaded (17, 17) | 1.3 M | 1.3 M | 1.7 M | 1.4 M |
+
+**The engine's counts of one count of the phrase of Q3 with pieces** (`results/pieces-on-search/owners-asked.json`: before is 07062f4f with one counting line added, the file has the line).
+
+| Store (segments) | segments asked what they own, before -> now | lists of `r_piece` read now | bit sets of a segment made now |
+|---|---:|---:|---:|
+| `small`, one segment (1) | 1 -> 1 | 56 | 1 |
+| `heavy`, one segment (1) | 2 -> 1 | 56 | 1 |
+| `small` as loaded (24) | 576 -> 24 | 60 | 0 |
+| `small` as loaded, extra (28) | 756 -> 28 | 56 | 0 |
+| `heavy` as loaded (70) | 4,900 -> 70 | 28 | 0 |
+| `heavy` as loaded, extra (17) | 221 -> 17 | 31 | 0 |
+| `real-wildchat` as loaded (28) | 1,540 -> 28 | 0 | 4 |
+| `real-swe-smith` as loaded (17) | 578 -> 17 | 10 | 0 |
+
+**Bytes of one count** (`tests/phrase_alloc.rs`: a phrase in 5 spans; every byte the process allocates in one warm count). Before: 21,796 bytes in a segment of 12,500 spans and 54,604 in one of 100,000. Now the two are less than one bit set of the large segment (12,504 bytes) apart: the test holds that.
+
+**What is left.**
+
+- A phrase is 1.1 to 2.0 times pieces off. That is its three questions: the own text (A, the work of pieces off), the stitches (C, one more phrase query) and the pieces of other spans (B).
+- `phrase, kind` on `real-swe-smith` is 10.3 times in one segment: 4.7 M instructions against 0.45 M. The search inside a filter (F77) takes it by its rarest word: 206 candidates, 66 tested. 74% of its samples are the test of 4 spans with a pointer (`holds`).
+- The same phrase and kind inside an AND goes through the cells: 0.56 M instructions. OPEN: the choice of the search inside a filter does not know when the whole answer is the smaller work. Its fuel bounds it: this call spent 822,333 of 1,000,000 steps.
+
+**Tests.**
+
+- `tests/phrases.rs`: segments of thousands of spans, 430 phrases. Every answer is the answer of a store with no pieces and of the scan, before and after deletes. A count asks each segment once. A phrase of few spans makes no bit set, one of 1,500 spans of a segment does.
+- `tests/phrase_alloc.rs`: the bytes above. It fails on the code before (07062f4f).
+- `tests/fast.rs`: the list of the owners is in the count of the budget (`Owners`). Without that, two of its tests fail.
+
+**Limits.**
+
+- Instructions of one warm call on one machine, not times. The timed run is the lead's.
+- A phrase of 10 positions or more still makes the bits of the segment (D works on bits).
+- The profile shares are samples of one run each: they say where the work was, not how much time.
+
+**Run it.** `cargo test --release -p magpiedb --test phrases --test phrase_alloc --test fast`; the tables: `WIDE=1 CASES="q3 phrase;phrase, kind" python3 results/pieces-on-search/table.py phrase small@-one-x heavy small`.
+
+## F204. A plain word and Q8 with pieces: one more list in a segment, and the rest is the number of segments
+
+**Status: COUNTED (instructions and the engine's counts). Not timed. Nothing changed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/phrase/`. No decision: the cause is the file format (schema 14).
+
+**In plain words.** A search for one word reads one more short list for each file of the store when store once (`pieces`) is on. That is how pieces are stored. The search itself is tiny on both sides. A store with more files costs more, with pieces or without.
+
+**Instructions of one warm call**, with pieces divided by without (`crates/core/tests/text_cost.rs`, code bae66db7; the count is the same on both sides).
+
+| Case | `small`, 1 segment | `heavy`, 1 segment | `real-wildchat`, 1 segment | `real-swe-smith`, 1 segment | `small` (19 off, 24 on) | `heavy` (64 off, 70 on) | `real-wildchat` (14 off, 28 on) | `real-swe-smith` (17 off, 17 on) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| q1 rare word | 1.14 | 1.11 | 1.03 | 1.10 | 1.41 | 1.20 | 1.51 | 1.18 |
+| common word | 1.00 | 1.02 | 1.05 | 1.05 | 1.30 | 1.31 | 1.85 | 1.18 |
+| q8 common word, kind, from | 1.00 | 1.00 | 1.00 | 1.00 | 1.04 | 1.15 | 1.31 | 1.02 |
+| errorText word | 1.00 | 1.01 | no such data | 1.01 | 1.11 | 1.08 | no such data | 0.91 |
+
+**The counts of Q1** (the one pass over the lists of a word, F175).
+
+| Store | segments off, on | lists opened off, on | instructions off, on |
+|---|---:|---:|---:|
+| `small`, one segment | 1, 1 | 2, 3 | 33,810, 38,431 |
+| `heavy`, one segment | 1, 1 | 2, 3 | 23,518, 26,148 |
+| `real-swe-smith`, one segment | 1, 1 | 2, 3 | 23,518, 25,849 |
+| `small` as loaded | 19, 24 | 28, 46 | 112,968, 159,117 |
+| `heavy` as loaded | 64, 70 | 12, 14 | 107,207, 129,059 |
+| `real-wildchat` as loaded | 14, 28 | 0, 0 | 41,533, 62,880 |
+
+**The causes.**
+
+- One segment: a word of a piece that a span points to is in the word list W of its field (`w_in`, `w_out`), not in the list of the text field (D80). The pass opens that list too: about 2,500 to 4,600 instructions.
+- As loaded: each segment is asked, also when it has no list to open. `real-wildchat` opens no list on either side (the lengths of the lists answer) and still costs 1.51 times with 28 segments against 14.
+- Q8 costs the same in one segment (1.00): its keys and its time range are most of its work.
+
+**What would change it.** One list for a word needs the words of pointed pieces in the list of the text field. That is another file format. Not proposed: the largest Q1 here is 159,117 instructions. The number of segments is the row of the write side.
+
+**A refusal that only pieces on gives** (seen in the audit of 2026-12-27, a job outside this repo; the cause is read in the code; no test here).
+
+- A `contains` whose pieces match more than 16,384 different words of a segment is refused, with pieces and without.
+- In an AND, Tantivy asks no scorer of the operands after one that has no document in the segment (`create_aligned_scorers_for_intersection`). So such a `contains` after an operand with no document is not refused.
+- The operand was `NOT x`, and `x` matched every span of the segment, also a deleted one. With pieces the answer of `x` leaves a deleted span with a pointer out, so `NOT x` has a document and the refusal comes.
+- It needs a text with more than 16,384 different words that end the same, a delete, and no merge yet. Listed in ANU-81.
+
+**Limits.** Instructions of one warm call on one machine, not times. `errorText` is never cut: its numbers are the segments only.
+
+**Run it.** `WIDE=1 CASES="q1 rare word;common word;q8 common word, kind, from;errorText word" python3 results/pieces-on-search/table.py phrase small@-one-x small heavy`.

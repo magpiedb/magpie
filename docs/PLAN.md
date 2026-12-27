@@ -1105,3 +1105,13 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | D713 | BUILT. C takes its words from the count: each word that the count meets is looked up in the stitches' list (`expand::Seams`). The list is not walked. | Every word of a stitch is a word of the text of its field: in the own list or in W. So the look-ups find the same words as the walk did. |
 
 The bound of D713: the look-ups stop at a quarter of the words of the stitches' list (64 at least), and C then walks the list as before. A look-up costs more than one step of a walk, so for a very broad piece the walk is the smaller work.
+
+## A phrase in a store with pieces (ANU-72, 2026-12-27)
+
+| Decision | What | Why |
+|---|---|---|
+| D714 | BUILT. B of a phrase lists the segments that own pieces ONCE for a call (`FastWeight::owners`, kept in the part of the query). An owner field whose cell has no range is not asked again. | Each segment and text field with a pointer asked every segment of the search: 4,900 look-ups with a lock for one count over 70 segments, 26% of a count on 28 segments (F203). |
+| D715 | BUILT. The answer of a phrase in a segment is a sorted list while its spans are few (`fast::Found`), and bits when a list would take as many bytes. A segment with no span gives an empty scorer. | A bit set of the whole segment was made, copied and read word by word for each text field: 39% of a count that finds 87 spans in 454,445 (F203). |
+| D716 | BUILT. The matcher of the own text reads the places of the word with the fewest places in the span first, and of the next word only while a start is left (`fast::read_places`). | It read the places of every word of the phrase for each span with all the words: 39% of the same count. Tantivy's phrase stops in the same way. |
+
+Not decided: the choice of the search inside a filter (D189, D300) for a phrase whose whole answer is the smaller work (F203, "What is left"). A plain word reads one more list in a segment (F204): that is the format, and no change is proposed.
