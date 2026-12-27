@@ -180,10 +180,12 @@ pub mod testing {
             NotDone,
             /// Nothing was made, and the service says "conflict".
             Conflict,
+            /// An error, and the create lands this many milliseconds later.
+            Late(u64),
         }
 
         pub struct Faulty {
-            pub inner: InMemory,
+            pub inner: Arc<InMemory>,
             /// One entry for each create of a log object that comes; None: no fault.
             pub creates: Mutex<std::collections::VecDeque<Option<Fault>>>,
             /// The answer of the next list: one that is older than the bucket.
@@ -215,7 +217,7 @@ pub mod testing {
 
         impl Faulty {
             pub fn bucket() -> (Arc<Faulty>, Arc<crate::Bucket>) {
-                let s3 = Arc::new(Faulty { inner: InMemory::new(), creates: Mutex::default(), old_list: Mutex::default(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
+                let s3 = Arc::new(Faulty { inner: Arc::new(InMemory::new()), creates: Mutex::default(), old_list: Mutex::default(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
                 let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
                 let bucket = crate::Bucket { s3: s3.clone(), aws: None, root: Path::default(), prefix_len: 0, url: "s3://in-memory".into(), rt: Some(rt), wire: Arc::default(), asks_the_machine: false };
                 (s3, Arc::new(bucket))
@@ -258,6 +260,14 @@ pub mod testing {
                     None => self.inner.put_opts(key, body, opts).await,
                     Some(Fault::NotDone) => Err(refused(500)),
                     Some(Fault::Conflict) => Err(taken("status code: 409")),
+                    Some(Fault::Late(ms)) => {
+                        let (s3, key) = (self.inner.clone(), key.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                            let _ = s3.put_opts(&key, body, opts).await;
+                        });
+                        Err(refused(500))
+                    }
                     Some(done) => self.inner.put_opts(key, body, opts).await.and(Err(match done {
                         Fault::DoneThenTaken => taken("status code: 412"),
                         Fault::DoneThenLost => Error::Generic { store: "S3", source: Box::new(client::HttpError::new(client::HttpErrorKind::Timeout, std::io::Error::from(std::io::ErrorKind::TimedOut))) },

@@ -266,7 +266,12 @@ fn new_id() -> String {
 /// The write-log number of the last commit of the store in `dir` (from the payload of its `meta.json`).
 pub(crate) fn local_seq(dir: &Path) -> Res<u64> {
     // The files of the store: in the store folder, or in its generation after an upgrade in place.
-    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(magpiedb::internals::live_folder_of_any(dir)?.join("meta.json"))?)?;
+    commit_in(&magpiedb::internals::live_folder_of_any(dir)?.join("meta.json"))
+}
+
+/// The write-log number in the payload of this `meta.json`: of the span index, or of the traces index (`traces/`).
+pub(crate) fn commit_in(meta: &Path) -> Res<u64> {
+    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(meta)?)?;
     let Some(payload) = meta["payload"].as_str() else { return Ok(0) };
     Ok(serde_json::from_str::<serde_json::Value>(payload)?["wal_seq"].as_u64().unwrap_or(0))
 }
@@ -526,7 +531,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
             if number != this {
                 // The folder is a store of the older number from here on. The note first: a start after a stop knows
                 // what the folder is.
-                write_note(dir, &Note { url: url.clone(), manifest: Some(m.n), download_of: Some(m.writer_id.clone()), ..Default::default() }, true)?;
+                write_note(dir, &Note { url: url.clone(), manifest: Some(m.n), download_of: Some(m.writer_id.clone()), log: m.log_in_use(), ..Default::default() }, true)?;
                 sync::finish(dir, number)?;
                 return Err(match magpiedb::internals::door(dir, false) {
                     Err(error @ magpiedb::Error::NeedsUpgrade { .. }) => NeedsUpgrade { restored: Some(m.n), error }.into(),
@@ -857,14 +862,17 @@ impl Status {
     /// bucket is damaged. The process must end: the next start reads the log. None with `Ack::Disk`.
     pub fn failed(&self) -> Option<String> {
         let sink = self.sink.get()?;
-        self.fenced().or_else(|| sink.failed())
+        self.fenced().or_else(|| sink.failed()).filter(|_| !plant("failure-is-silent"))
     }
 
-    /// No write of the store succeeds any more (with `Ack::Bucket`): for a stop that must not wait for the bucket.
-    pub fn give_up(&self, why: &str) {
-        if let Some(sink) = self.sink.get() {
-            sink.fail(why);
-        }
+    /// The writes are answered from the bucket (`Ack::Bucket`).
+    pub fn answers_from_the_bucket(&self) -> bool {
+        self.sink.get().is_some()
+    }
+
+    /// With `Ack::Bucket`: how long the writes that are on their way to the bucket have waited for its answer.
+    pub fn writes_wait(&self) -> Option<Duration> {
+        self.sink.get()?.waits()
     }
 
     /// Waits until the commit point of the store that is current now, or a later one, is in a manifest in the
@@ -886,7 +894,7 @@ impl Status {
         let mut s = self.points.state.lock().unwrap();
         let point = s.handed;
         loop {
-            if s.in_bucket.point >= point {
+            if s.in_bucket.point >= point || plant("wait-answers-at-once") {
                 return Ok(s.in_bucket);
             }
             if let Some(why) = self.fenced() {
@@ -1165,8 +1173,9 @@ impl Up {
         let mut trouble = crate::trouble::Trouble::default();
         loop {
             // A manifest that says something else about the log than this writer: the next one soon, and before the end.
-            let told = self.last.as_ref().is_none_or(|m| m.format == self.format());
-            let due = if pending.is_some() || !told { not_before } else { not_before.max(last_put + self.opts.lease / 2) };
+            // (Asked again after the wait: a start that turns the log off says so meanwhile.)
+            let told = |up: &Up| up.last.as_ref().is_none_or(|m| m.format == up.format());
+            let due = if pending.is_some() || !told(&self) { not_before } else { not_before.max(last_put + self.opts.lease / 2) };
             // Not longer than a quarter second: `finish` must be seen soon.
             match waiting.take(due.saturating_duration_since(Instant::now()).min(Duration::from_millis(250))) {
                 // The newest point: it takes the place of one that failed before (its files close here).
@@ -1178,7 +1187,7 @@ impl Up {
             let now = Instant::now();
             let res = match &pending {
                 Some(p) if closing || now >= not_before => self.upload(p).map(|()| pending = None),
-                None if closing && told => break,
+                None if closing && told(&self) => break,
                 None if closing || now >= due => self.renew(),
                 _ => continue,
             };

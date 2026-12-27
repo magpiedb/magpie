@@ -22,7 +22,7 @@ use magpiedb::{internals, Options, Store};
 
 use crate::row::Row;
 use crate::sink::RowSink;
-use crate::writer::{local_seq, Ack, Prepared, Uploader};
+use crate::writer::{commit_in, local_seq, Ack, Prepared, Uploader};
 use crate::{plant, sync, Res};
 
 /// Where the records of the row are written before they take the place of the folder's write log.
@@ -38,7 +38,7 @@ impl Prepared {
         if self.log_in_use() {
             return self.open_with_the_log(opts);
         }
-        let store = Store::open(&self.dir, opts)?;
+        let store = Store::open(&self.dir, opts).map_err(|e| format!("cannot open store {}: {e}", self.dir.display()))?;
         let up = self.attach(&store)?;
         Ok((store, up))
     }
@@ -61,6 +61,12 @@ impl Prepared {
         // record stays too (writes that a server with no such log answered): step 4 brings it to the bucket.
         let whole = sync::whole_store(&dir)? || self.unfinished.is_some();
         let live = internals::live_folder_of_any(&dir)?;
+        // A commit that was cut between its two indexes (the traces index is first): the engine finishes a delete or a
+        // drop, which keeps its record number, and takes back everything else. Its number must be known here: it can be in
+        // no object of the row, because nobody was told that it was done.
+        if whole && self.unfinished.is_none() && commit_in(&live.join("traces/meta.json"))? > local_seq(&dir)? && !plant("no-repair") {
+            internals::repair(&dir, &opts)?;
+        }
         let commit = if whole { local_seq(&dir)? } else { 0 };
         let last = tail.last_record();
         let lacks = last > commit && !(self.unfinished.is_none() && whole && internals::writes_after(&dir, last - 1)?);
@@ -298,6 +304,21 @@ mod tests {
         assert_eq!(traces(&on), 9);
     }
 
+    /// The server stops in the moment after that start: the last manifest says that the log is empty all the same.
+    #[test]
+    fn a_stop_right_after_the_option_was_turned_off_still_says_so() {
+        for _ in 0..5 {
+            let (_, bucket) = Faulty::bucket();
+            let (a, b) = (Dir::new("on"), Dir::new("off"));
+            let (on, _up) = start(&bucket, &a, Ack::Bucket).unwrap();
+            write(&on, 1, 2);
+            let (off, up) = start(&bucket, &b, Ack::Disk).unwrap();
+            off.close().unwrap();
+            up.finish().unwrap();
+            assert_eq!(bucket.newest().unwrap().unwrap().0.format, MANIFEST_FORMAT);
+        }
+    }
+
     fn log_of(d: &Dir) -> Option<String> {
         crate::log_of_the_bucket(&d.0)
     }
@@ -382,6 +403,43 @@ mod tests {
         write(&store, 1, 2);
         let (next, _) = start(&bucket, &c, Ack::Bucket).unwrap();
         assert_eq!(traces(&next), 2);
+    }
+
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        assert!(std::process::Command::new("cp").arg("-R").args([from, to]).status().unwrap().success());
+    }
+
+    /// A kill between the two commits of one commit (the traces index is first). The next open finishes a delete that was
+    /// cut there, and takes a write back. The delete keeps its record number, and its record is in no object of the row:
+    /// nobody was told that it was done. The start must go on from the number that the store has.
+    #[test]
+    fn a_start_goes_on_after_a_commit_that_was_cut_between_the_two_indexes() {
+        for (what, holds) in [("write", 5), ("delete", 4)] {
+            let (s3, bucket) = Faulty::bucket();
+            let (dir, before) = (Dir::new("half"), Dir::new("half-before"));
+            let (store, up) = start(&bucket, &dir, Ack::Bucket).unwrap();
+            write(&store, 1, 5);
+            end(&s3, store, up);
+            // One more change that is on this disk alone.
+            let live = internals::live_folder(&dir.0).unwrap();
+            copy(&live, &before.0);
+            let store = Store::open(&dir.0, Options::default()).unwrap();
+            match what {
+                "write" => write(&store, 9, 9),
+                _ => assert_eq!(store.delete_traces(&magpiedb::DeleteTraces::TraceIds(vec!["t1".into()])).unwrap().traces_deleted, 1),
+            }
+            store.close().unwrap();
+            // The cut: the traces index of after, the span index of before.
+            let files = |d: &std::path::Path| std::fs::read_dir(d).unwrap().flatten().filter(|e| e.file_type().unwrap().is_file()).map(|e| e.path()).collect::<Vec<_>>();
+            files(&live).iter().for_each(|f| std::fs::remove_file(f).unwrap());
+            files(&before.0).iter().for_each(|f| assert!(std::fs::copy(f, live.join(f.file_name().unwrap())).is_ok()));
+            let (store, _up) = start(&bucket, &dir, Ack::Bucket).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(traces(&store), holds, "{what}");
+            write(&store, 20, 20);
+            let next = Dir::new("half-next");
+            let (store, _up) = start(&bucket, &next, Ack::Bucket).unwrap_or_else(|e| panic!("{what}, on an empty folder: {e}"));
+            assert_eq!(traces(&store), holds + 1, "{what}, on an empty folder");
+        }
     }
 
     #[test]

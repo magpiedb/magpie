@@ -727,6 +727,7 @@ mod tests {
                     DoneThenError | DoneThenLost | DoneThenTaken => (2, 1, 0),
                     NotDone => (3, 0, 1),
                     Conflict => (3, 0, 0), // `Bucket::create` sends it again by itself
+                    Late(_) => unreachable!("random_schedules_lose_no_answered_record has these"),
                 };
                 let c = w.counts();
                 assert_eq!((c.created, c.read_back, c.sent_again), want, "{fault:?} on create {at}");
@@ -780,5 +781,196 @@ mod tests {
         assert_eq!(row.numbers().unwrap(), [1, 2, 6], "the fences and the covering object stay");
         // The newest records object stays, whatever a manifest holds: the next start reads down to it.
         assert_eq!((fresh(&row).cleanup(4), row.numbers().unwrap()), (Ok(0), vec![1, 2, 6]));
+    }
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+
+        fn nap(&mut self, most_ms: u64) {
+            std::thread::sleep(Duration::from_millis(self.below(most_ms + 1)));
+        }
+    }
+
+    /// The newest manifest of a schedule: the epoch of its writer, and for each record who wrote it.
+    type Model = Mutex<(u64, Vec<String>)>;
+
+    /// What a tail holds: for each record its number and who wrote it. None: the cleanup of a newer writer took an object.
+    fn records_of(s3: &Faulty, tail: &Tail) -> Option<Vec<(u64, String)>> {
+        let mut out = Vec::new();
+        for (n, h) in tail.objects.iter().filter(|(_, h)| h.kind == Kind::Records) {
+            let bytes = s3.bytes(&format!("{FOLDER}/{n:020}.log"))?;
+            let mut rest = &bytes[wal::decode(&bytes).unwrap().1..];
+            for r in h.first_record..=h.last_record {
+                let (one, after) = rest.split_at(wal::HEADER + u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize);
+                out.push((r, String::from_utf8(one[wal::HEADER..].to_vec()).unwrap()));
+                rest = after;
+            }
+        }
+        Some(out)
+    }
+
+    /// The store after a tail: its records go on top of the ones of the manifest.
+    fn applied(mut store: Vec<String>, tail: &[(u64, String)]) -> Vec<String> {
+        for (n, by) in tail {
+            if *n == store.len() as u64 + 1 {
+                store.push(by.clone());
+            }
+        }
+        store
+    }
+
+    /// One writer of a schedule, as a server starts and works: the claim, the close fence, the tail, a manifest, the start
+    /// fence, then records, manifests and cleanups. It ends when it is fenced, by itself, or with a create on its way.
+    /// Returns the records that it answered.
+    fn writer_of_a_schedule(row: &Row, s3: &Faulty, model: &Model, w: u64, mut dice: Dice, broken: &Mutex<Vec<String>>) -> Vec<(u64, String)> {
+        let mut answered = Vec::new();
+        dice.nap(25);
+        let row = fresh(row);
+        let (epoch, mut store) = {
+            let mut m = model.lock().unwrap();
+            m.0 += 1;
+            (m.0, m.1.clone())
+        };
+        // A writer that is replaced in the model cannot make a manifest any more.
+        let upload = |store: &Vec<String>| {
+            let mut m = model.lock().unwrap();
+            let mine = m.0 == epoch;
+            if mine {
+                m.1.clone_from(store);
+            }
+            mine
+        };
+        let (taker, tail) = match row.close(epoch, &format!("w{w}"), store.len() as u64, false) {
+            Ok(t) => t,
+            Err(Error::Fenced { .. } | Error::Unreachable(_)) => return answered,
+            Err(e) => {
+                broken.lock().unwrap().push(format!("the close of writer {w}: {e}"));
+                return answered;
+            }
+        };
+        dice.nap(10);
+        let Some(records) = records_of(s3, &tail) else { return answered };
+        store = applied(store, &records);
+        if store.len() as u64 != tail.last_record() {
+            broken.lock().unwrap().push(format!("the tail of writer {w} ends at record {}, its records at {}", tail.last_record(), store.len()));
+        }
+        if !upload(&store) {
+            return answered;
+        }
+        dice.nap(10);
+        let Ok(mut writer) = taker.start(store.len() as u64) else { return answered };
+        for group in 0..2 + dice.below(8) {
+            let (first, by) = (store.len() as u64 + 1, format!("w{w}g{group}"));
+            let n = 1 + dice.below(3);
+            let bytes: Vec<u8> = (first..first + n).flat_map(|r| record(r, format!("{by}r{r}").as_bytes())).collect();
+            store.extend((first..first + n).map(|r| format!("{by}r{r}")));
+            // A commit of the store can hold records before they are in the row, and a manifest of it can be first.
+            if dice.below(5) == 0 && !upload(&store) {
+                return answered;
+            }
+            let mut done = writer.append(&bytes);
+            while matches!(done, Err(Error::Unreachable(_))) {
+                if dice.below(6) == 0 {
+                    return answered; // killed with the create on its way
+                }
+                done = writer.retry();
+            }
+            match done {
+                Ok(_) => answered.extend((first..first + n).map(|r| (r, format!("{by}r{r}")))),
+                Err(Error::Fenced { .. }) => return answered,
+                Err(e) => {
+                    broken.lock().unwrap().push(format!("an append of writer {w}: {e}"));
+                    return answered;
+                }
+            }
+            if dice.below(4) == 0 && (!upload(&store) || row.cleanup(store.len() as u64 - dice.below(3).min(store.len() as u64)).is_err()) {
+                return answered;
+            }
+            let most_ms = if dice.below(8) == 0 { 60 } else { 6 }; // a long one: a process that was paused
+            dice.nap(most_ms);
+        }
+        answered
+    }
+
+    /// Random schedules of two to four writers on one row, with random faults on their creates (errors before and after the
+    /// service did them, lost answers, creates that land later), pauses, manifests and cleanups. After each one, a writer
+    /// that starts from the newest manifest and the row has every record that was answered, the row passes its strict
+    /// check, and every fence is there. `ROW_SCHEDULES=<n>`, `ROW_SEED=<n>`: more of them, and others.
+    #[test]
+    fn random_schedules_lose_no_answered_record() {
+        let of = |name: &str, default: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+        let (schedules, seed) = (of("ROW_SCHEDULES", 240), of("ROW_SEED", 1));
+        let (next, totals) = (std::sync::atomic::AtomicU64::new(0), Mutex::new((0usize, 0usize, 0usize)));
+        let one = |k: u64| {
+            let mut dice = Dice((seed << 32 | (k + 1)).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            for _ in 0..8 {
+                dice.below(2);
+            }
+            let (row, s3) = row();
+            let faults = 1 + dice.below(5); // of 10 creates
+            *s3.creates.lock().unwrap() = (0..200)
+                .map(|_| {
+                    (dice.below(10) < faults).then(|| match dice.below(7) {
+                        0 => Fault::DoneThenError,
+                        1 => Fault::DoneThenLost,
+                        2 => Fault::DoneThenTaken,
+                        3 => Fault::NotDone,
+                        4 => Fault::Conflict,
+                        _ => Fault::Late(1 + dice.below(60)),
+                    })
+                })
+                .collect();
+            let (model, broken) = (Model::default(), Mutex::new(Vec::new()));
+            let writers = 2 + dice.below(3);
+            let answered: Vec<(u64, String)> = std::thread::scope(|scope| {
+                let all: Vec<_> = (0..writers)
+                    .map(|w| {
+                        let (row, s3, model, broken, dice) = (&row, &s3, &model, &broken, Dice(dice.below(u64::MAX) | 1));
+                        scope.spawn(move || writer_of_a_schedule(row, s3, model, w, dice, broken))
+                    })
+                    .collect();
+                all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+            });
+            std::thread::sleep(Duration::from_millis(70)); // the last creates land
+            s3.creates.lock().unwrap().clear();
+            let say = |what: String| panic!("schedule {k} of seed {seed}: {what}");
+            if let Some(what) = broken.into_inner().unwrap().into_iter().next() {
+                say(what);
+            }
+            let (epoch, store) = model.into_inner().unwrap();
+            let tail = match fresh(&row).close(epoch + 1, "last", store.len() as u64, false) {
+                Ok((_, tail)) => tail,
+                Err(e) => return say(format!("the next start: {e}")),
+            };
+            let store = applied(store, &records_of(&s3, &tail).unwrap());
+            for (r, by) in &answered {
+                if store.get(*r as usize - 1) != Some(by) {
+                    say(format!("record {r} was answered as {by}, and the next writer has {:?}", store.get(*r as usize - 1)));
+                }
+            }
+            let mut t = totals.lock().unwrap();
+            *t = (t.0 + 1, t.1 + answered.len(), t.2 + usize::from(answered.iter().map(|(_, by)| by.split('g').next()).collect::<std::collections::BTreeSet<_>>().len() > 1));
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..12 {
+                scope.spawn(|| loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if k >= schedules {
+                        break;
+                    }
+                    one(k);
+                });
+            }
+        });
+        let (done, answered, two) = *totals.lock().unwrap();
+        println!("{done} schedules, {answered} answered records, {two} schedules where more than one writer answered");
+        assert!(done as u64 == schedules && answered as u64 > 3 * schedules && two * 5 > done, "the schedules test too little: {done}, {answered}, {two}");
     }
 }

@@ -121,8 +121,15 @@ impl RowSink {
         }
     }
 
+    /// How long the object that is on its way has waited for its answer. None: none is on its way.
+    pub fn waits(&self) -> Option<Duration> {
+        let st = self.lock();
+        matches!(st.phase, Phase::Open(None)).then(|| st.last_put.map_or(Duration::ZERO, |at| at.elapsed()))
+    }
+
     /// The part `log` of the status.
     pub fn json(&self) -> serde_json::Value {
+        let waits = self.waits().map(|d| d.as_millis() as u64);
         let st = self.lock();
         let (state, error) = match &st.phase {
             Phase::Opening | Phase::Held => ("starting", None),
@@ -131,7 +138,7 @@ impl RowSink {
             Phase::Failed(why) => ("failed", Some(why)),
         };
         serde_json::json!({
-            "state": state, "lastError": error, "objects": st.objects, "records": st.records, "bytes": st.bytes,
+            "state": state, "waitingMs": waits, "lastError": error, "objects": st.objects, "records": st.records, "bytes": st.bytes,
             "lastObject": st.last_object, "lastRecord": st.last_record.max(st.holds),
             "sentAgain": st.counts.sent_again, "readBack": st.counts.read_back,
         })
