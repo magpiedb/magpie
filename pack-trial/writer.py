@@ -35,9 +35,13 @@ def has(rows, main): # the rows of a run that have a key, told of those that can
     for a, b in spans: others += v((a - last) * 2 + (b - a > 1)) + (v(b - a - 2) if b - a > 1 else b''); last = b
     return v((k - main + 1 if k < n else 0) * 2 + bool(spans)), others
 
+def places(text, row): # where the text is in the row
+    a = row.find(text)
+    while a >= 0: yield a; a = row.find(text, a + 1)
+
 class Pack:
     """`runs`: for each run its rows (input, output, start). `change(name, value)` can put something wrong into the file."""
-    def __init__(s, runs, per_frame=3, page=400, every=3, lists=4, blocks=(), start=b'', number=0, generation=1, order=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), change=lambda name, x: x):
+    def __init__(s, runs, per_frame=3, page=400, every=3, lists=4, blocks=(), start=b'', number=0, generation=1, order=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), change=lambda name, x: x, back=10**9, extra=0):
         s.runs, s.page, s.every, s.change = runs, page, every, change
         s.frames = [list(range(i, min(i + per_frame, len(runs)))) for i in range(0, len(runs), per_frame)]
         d = zstd.ZstdDict(start, is_raw=True) if start else None
@@ -48,7 +52,7 @@ class Pack:
                 main = 0
                 for i, (text, out, _) in enumerate(runs[r]):
                     best = (0, 0)
-                    for j in range(i): # any earlier row may be the one to share with
+                    for j in range(max(0, i - back), i): # any earlier row may be the one to share with
                         a = runs[r][j][0]; n = len(os.path.commonprefix([a, text]))
                         if not n == len(a) == len(text):
                             while n and not plain(text[n - 1]): n -= 1
@@ -88,11 +92,12 @@ class Pack:
         if blocks:
             b = v(len(blocks))
             for text in blocks:
-                l = [[any(m.start() == 0 or plain(row[0][m.start() - 1]) for m in re.finditer(re.escape(text), row[0])) for row in run] for run in runs]
+                l = [[any(row[0].startswith(text, a) and (a == 0 or plain(row[0][a - 1])) for a in places(text, row[0])) for row in run] for run in runs]
                 b += v(len(text)) + change('block', text) + s.rows([(r, x) for r, x in enumerate(l) if any(x)], True)
             parts[10] = b
+        parts |= {k: b'' for k in range(100, 100 + extra)} # kinds that no reader knows
         file, foot = b'', b''
-        for k in [k for k in order if k in parts]:
+        for k in [k for k in (*order, *range(100, 100 + extra)) if k in parts]:
             z = parts[k] if k in (1, 5, 6, 8, 9) else pack(parts[k])
             foot += struct.pack('<HH', k, 1 if k > 6 else 0) + crc(z) + struct.pack('<QQQ', len(file), len(z), 0 if z is parts[k] else len(parts[k])); file += z
         foot = struct.pack('<IIIIQIIIII', 1, 14, 1, 0, number, generation, sum(map(len, runs)), len(runs), len(s.frames), len(parts)) + foot
@@ -178,6 +183,30 @@ def cases(program, folder):
         other = (v(0) + v(1) + b'!') if i == 1 else v(0) + v(0) # before every key that the list has
         try_(f'c: a page of list {i} has no key', make({f'empty {i}': lambda x: True}), False)
         try_(f'c: the table names another first key of list {i}', make({f'first {i}': once(lambda t: other if t != other else v(0) + v(1))}), False)
+    # Files with right numbers that are truly at a limit of the page (3.10), and over it. A file that only says a wrong size
+    # proves nothing: another test refuses it too.
+    row, few = lambda t: [(t, b'', 1)], dict(lists=0, back=0)
+    many = lambda n, size: [b' '.join(b'%05d' % i + b'x' * (size - 5) for i in range(a, min(a + 3000, n))) for a in range(0, n, 3000)] # n words
+    dots = lambda n: b'.' * n
+    for what, at, over in [
+        ('the plain bytes of a frame', *[lambda n=n: Pack([row(dots(n))], **few) for n in ((4 << 20) - 12, (4 << 20) - 11)]),
+        ('the runs of a frame', *[lambda n=n: Pack([row(b'')] * n, per_frame=n, **few) for n in (4096, 4097)]),
+        ('the rows of a run', *[lambda n=n: Pack([row(b'') * n], **few) for n in (8192, 8193)]),
+        ('the rows of a pack', *[lambda n=n: Pack([row(b'') * 8192] * 64 + [row(b'')] * n, per_frame=1, **few) for n in (0, 1)]),
+        ('the start text', *[lambda n=n: Pack([row(b'a')], start=dots(n), **few) for n in (4 << 20, (4 << 20) + 1)]),
+        ('the plain bytes of a page', *[lambda n=n: Pack([row(t) for t in many(n, 1000)], page=10**9, **few) for n in (2100, 2200)]),
+        ('the plain bytes of a table', *[lambda n=n: Pack([row(t) for t in many(n, 1000)], page=1, per_frame=1, **few) for n in (8100, 8350)]),
+        ('the plain bytes of the popular blocks', *[lambda n=n: Pack([row(b'a')], blocks=[dots(n)], **few) for n in ((8 << 20) - 9, (8 << 20) - 8)]),
+        ('the lists', *[lambda n=n: Pack([row(b'a b')], lists=n) for n in (15, 16)]),
+        ('the popular blocks', *[lambda n=n: Pack([row(b'a')], blocks=[b'%d.' % i for i in range(n)], **few) for n in (256, 257)]),
+        ('the bytes of a word', *[lambda n=n: Pack([row(b'a' * n)], **few) for n in (1023, 1024)]),
+        ('the footer', *[lambda n=n: Pack([row(b'a')], extra=n - 9, **few) for n in (126, 127)])]: # parts; 9 are always there
+        try_(f'limit: {what}', at().file, True); try_(f'over the limit: {what}', over().file, False)
+    # one character over two pieces: the bytes of all pieces together are good UTF-8
+    half = lambda *t: [(x, y, 1) for x, y in t]
+    try_('c: a character over two inputs', Pack([half((b'\xc3', b''), (b'\xa9', b''))], **few).file, False)
+    try_('c: a character over two outputs', Pack([half((b'', b'\xc3'), (b'', b'\xa9'))], **few).file, False)
+    try_('c: a character over two runs', Pack([half((b'\xc3', b'')), half((b'\xa9', b''))], **few).file, False)
     global words
     old = words; words = lambda t: old(t) + ([b'zz\xc3'] if t else []) # the first byte of a character of two
     try_('c: a word that is not UTF-8', make(), False); words = old

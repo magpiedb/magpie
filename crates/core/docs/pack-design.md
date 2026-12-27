@@ -240,8 +240,8 @@ made. A block over a limit is left out. Every other case fails the pack, and its
 | bytes of a word | 1,023 | page |
 | packed bytes for n plain bytes | the zstd bound: n + n / 256 + (n < 128 KiB: (128 KiB - n) / 2,048) | open |
 
-**Why 1,023.** The tokenizer leaves out a word of 256 bytes or more BEFORE it makes the letters small, and U+023A and U+023E
-grow from 2 to 3 bytes. The longest word of today has 382 bytes (`gate0 unit`). The limit has room for a later Unicode.
+**Why 1,023.** The tokenizer leaves out a word of 256 bytes or more BEFORE it makes the letters small, and three letters
+(U+0130, U+023A, U+023E) grow from 2 to 3 bytes. The longest word of today has 382 bytes (`gate0 unit`). The limit has room for a later Unicode.
 
 ### 3.11 Who finds which fault
 
@@ -706,7 +706,7 @@ Each gate is work for one builder, with one review by somebody else. A gate that
 | gate | delivers | test | stop rule |
 |---|---|---|---|
 | **0. Times** | the timed run of the trial, on a quiet machine | the timed run of the trial (run by the main session): 936 questions, 3 kinds, live store next to it | newest 50 spans over 10 ms median or 250 ms worst; count or trace list over 20 ms median or 500 ms worst; under 88x with 64 MiB packs. Then the design changes first |
-| **1. Reader** | `crates/core/src/pack/`: footer, tables, frames, lists of one file. No store uses it | every file of `writer.py cases` in `testdata/packs/`; 3,000 changed bits; cuts; an allocator that counts | one file that must be refused opens; a panic; more memory than the limits say |
+| **1. Reader** | `crates/core/src/pack/`: footer, tables, frames, lists of one file. No store uses it | every file of `writer.py cases` in `testdata/packs/` (73 files, 1.2 MB); 3,000 changed bits; cuts; an allocator that counts | one file that must be refused opens; a panic; more memory than the limits say |
 | **2. Writer and check** | texts -> file, with bounded memory; the check of 5.3; a tool `check` | the made-up texts of `synth.rs`; the planted bugs of the writer; the bytes of the trial for the same input and the same choices | over 512 MiB and no smaller pack holds 88x; a planted bug that the check does not see |
 | **3. Reading documents** | the two columns and the payload in the test format; `Texts` with packs; snapshots; a test-only publish into a store with no traffic | each reader of 7.2 against the control; rule I4; a lost and a damaged file | one empty or wrong text |
 | **4. Pages** | `get_trace` and lists of packed spans, frames kept between rows | counts of frames for a trace, a page of 50, an export | a page over the rule of gate 0: then previews as a new part first |
@@ -719,6 +719,12 @@ Each gate is work for one builder, with one review by somebody else. A gate that
 
 **Order.** 1 and 2 can run side by side: the files of the second writer are the meeting point. 3 needs 1. 5 needs 2 and 3. 6 needs 3. 4, 7 and 8 come
 after them. 9 needs 5 and 8. Turning the option on by default is a decision of its own, after gate 10.
+
+**A limit needs an honest file.** A file that only claims a wrong size proves nothing: another test refuses it too, and nobody sees that
+the limit is not tested. The trial had this fault (REPORT-0C, section 5).
+
+`writer.py cases` makes a pair for each limit of 3.10, with right numbers: once at the limit and once over it. The pairs for a page and
+for a table are only near the limit.
 
 **For the tests of every gate:** the made-up stores of the trial (`synth.rs`) have the hard cases: replaced spans, two copies of one id,
 words after `\n`, long words, runs that are cut, traces over a limit, dead rows, a purge. Copy the cases, not the code.
