@@ -896,6 +896,65 @@ fn deleted_pointer_matches_by_the_real_writer() -> Result<()> {
     Ok(())
 }
 
+/// A review of bae66db7. An empty answer of a phrase in a text field was Tantivy's `EmptyScorer`. Tantivy takes that
+/// one out of the OR of the two text fields, so the scorer of the other field stood alone: Tantivy's own phrase
+/// scorer where that field has no piece. Asked for a row with all the words and no phrase, it names the next row (a
+/// lower bound); a union names the next match, or the end. So an AND went on to a later condition over the word
+/// limit, and the store with pieces refused a query that pieces off answers, with no delete (D718: the answer of a
+/// field is never `EmptyScorer`).
+#[test]
+fn an_empty_phrase_answer_reaches_no_later_condition() -> Result<()> {
+    let dirs = [dir("empty-phrase-on"), dir("empty-phrase-off")];
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
+    let outs: Vec<String> = (0..3).map(|k| family(&format!("k{k}a"), 6_000, "x")).collect();
+    for (k, o) in outs.iter().enumerate() {
+        for st in &stores {
+            st.write(vec![sp("t", &format!("owner{k}"), 1_000 + k as i64, "owner", "hello", o)])?;
+            st.commit()?;
+        }
+    }
+    // One segment. The targets: their inputs are pointers (a recipe; 18,000 words that end with `x`: `x stop` is
+    // over the limit there). `first` has the phrase in its output. `second` has both words in its output, apart,
+    // and in its input, turned: the input has the words and no phrase.
+    let mut spans: Vec<Span> = outs.iter().enumerate().map(|(k, o)| sp("t", &format!("target{k}"), 2_000 + k as i64, "target", &format!("{o}stop"), "bye")).collect();
+    spans.push(sp("u", "first", 2_010, "plain", "unrelated", "alpha beta"));
+    spans.push(sp("v", "second", 2_011, "picked", "beta alpha", "beta gap alpha"));
+    for st in &stores {
+        st.write(spans.clone())?;
+        st.commit()?;
+    }
+    assert_eq!(segments(&stores[0])?, segments(&stores[1])?);
+    let (phrase, over) = (text(Text::phrase("alpha beta")), text(Text::contains("x stop")));
+    let picked = Filter { user_id: Some("picked".into()), ..Default::default() };
+    let cases = [
+        ("key, and[phrase, over]", Filter { user_id: Some("picked".into()), and: vec![phrase.clone(), over.clone()], ..Default::default() }),
+        ("key, phrase, and[over]", Filter { user_id: Some("picked".into()), text: Some(Text::phrase("alpha beta")), and: vec![over.clone()], ..Default::default() }),
+        ("and[key, phrase, over]", Filter { and: vec![picked.clone(), phrase.clone(), over.clone()], ..Default::default() }),
+    ];
+    let (mut bad, mut answered) = (Vec::new(), 0);
+    for (name, f) in cases {
+        let [on, off]: [std::result::Result<u64, String>; 2] = std::array::from_fn(|i| stores[i].count(&f).map_err(|e| e.to_string()));
+        bad.extend(policy(name, &on, &off, 0));
+        if off.is_ok() {
+            answered += 1;
+            if on.is_err() {
+                bad.push(format!("{name}: pieces off answers {off:?}, the store with pieces refuses"));
+            }
+        }
+    }
+    assert_eq!(stores[0].count(&phrase)?, 1, "the phrase alone");
+    assert!(stores.iter().all(|st| st.count(&over).is_err()), "`x stop` alone is over the limit in both");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(answered > 0, "no case that pieces off answers: the test shows nothing");
+    Ok(())
+}
+
 /// The review of 7c048d4 (lead 1): D320's "never refuses where pieces off answers" does not hold through NOT. A
 /// deleted text with a pointer is in A with pieces off (Tantivy's lists keep it) and out of A with pieces on (the
 /// scan reads live texts only), so `NOT(A)` has it with pieces on only, and an AND after it reaches B there. Layout:

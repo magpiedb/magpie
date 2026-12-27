@@ -31,6 +31,7 @@ RUNS = {
     "pointers": BASE + ["--test", "pointers", "--", "--test-threads=2"],
     "pieces": BASE + ["--test", "pieces"],
     "phrases": BASE + ["--test", "phrases"],
+    "limit-empty": BASE + ["--test", "limit", "--", "an_empty_phrase_answer"],
 }
 env["CARGO_BUILD_JOBS"] = env.get("CARGO_BUILD_JOBS", "4")
 NEW = ["phrases", "fast"]
@@ -152,6 +153,8 @@ BUGS = [
         (FAST, "                    cell.docs.bits(max_doc, self.reader()).insert(d);", "                    cell.docs.bits(max_doc, self.reader());")]),
     ("P10", "the list of the owners reserves its bytes but is not in the list of what is alive", NEW, [
         (FAST, "        self.reader().register(Arc::downgrade(owners) as Weak<dyn Measure>);\n", "")]),
+    ("P11", "an empty answer of a phrase in a text field is Tantivy's EmptyScorer (the OR of the two fields drops it, and an AND reaches a later condition over the word limit: a refusal that pieces off does not give, D718)", ["limit-empty"], [
+        (FAST, "            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),", "            Found::Few(v) if v.is_empty() => Box::new(tantivy::query::EmptyScorer),\n            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),")]),
     ("V5", "MUST PASS: a list takes a span at any place up to 4,096 spans, not 64 (fewer bit sets, the same answers)", NEW, [
         (FAST, "const FEW_ANYWHERE: usize = 64;", "const FEW_ANYWHERE: usize = 4096;")]),
     ("V2", "MUST PASS: D tests its candidates with no filter by the stitches (slower, the same answers)", ALL, [

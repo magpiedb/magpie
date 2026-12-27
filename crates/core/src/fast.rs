@@ -1083,8 +1083,10 @@ impl Found {
 
     fn scorer(self, boost: tantivy::Score) -> Box<dyn Scorer> {
         match self {
-            // No span: Tantivy leaves an empty scorer out of an OR (the other text field) and of an AND.
-            Found::Few(v) if v.is_empty() => Box::new(tantivy::query::EmptyScorer),
+            // Also for no span, and never Tantivy's `EmptyScorer` (D718): Tantivy takes that one out of the OR of the
+            // two text fields, and the scorer of the other field then stands alone. Tantivy's own phrase scorer names
+            // a lower bound where a union names the next match, so an AND went on to a later condition and gave its
+            // refusal where pieces off answers (`an_empty_phrase_answer_reaches_no_later_condition`).
             Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),
             Found::Bits(b) => docs(b, boost),
         }

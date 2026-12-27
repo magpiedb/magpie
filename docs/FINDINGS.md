@@ -12256,7 +12256,7 @@ As the bench loads it (`-x`: after the extra load):
 
 **What changed.**
 
-- D715: the answer of a segment is a sorted list while its spans are few (`fast::Found`). It becomes bits when a list would take as many bytes. A segment with no span gives an empty scorer.
+- D715: the answer of a segment is a sorted list while its spans are few (`fast::Found`). It becomes bits when a list would take as many bytes. A segment with no span gives an empty list (D718), not Tantivy's `EmptyScorer`.
 - D714: the owners are listed once for each phrase of a call (`FastWeight::owners`). An owner field whose cell has no range is not asked again. B reads the lists of `r_piece` with one reader of blocks.
 - D716: the word with the fewest places in the span leads. The places of the next word are read only while a start is left.
 
