@@ -1,6 +1,7 @@
 name: ci
 # Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: GitHub gives us
-# few macOS machines at once. Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
+# few macOS machines at once. The whole suite runs here and not on a laptop (AGENTS.md "How to work", step 3). By hand:
+#   gh workflow run ci.yml --ref <branch> -f only=linux | macos | core [-f core_features=pieces-default]
 #
 # The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py), our Tantivy,
 # the server, every S3 test against MinIO, the viewer, the end-to-end runs, and the bindings with the benchmark
@@ -11,6 +12,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Which tests: all, the Linux jobs, the macOS jobs, or the tests of magpiedb on Linux"
+        type: choice
+        options: [all, linux, macos, core]
+        default: all
+      core_features:
+        description: "Test features of magpiedb for the Linux jobs core and core_load_memory, for example pieces-default"
+        type: string
+        default: ""
 # A new push to a pull request stops the run of the push before. Every push to main runs to its end.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -30,8 +41,15 @@ jobs:
           fetch-depth: 2 # the merge commit of the pull request, and its first parent: the base
       - run: .github/ci-changes.py --self-test
       - id: changes
-        if: github.event_name == 'pull_request'
-        run: .github/ci-changes.py HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+        if: github.event_name == 'pull_request' || inputs.only == 'macos' || inputs.only == 'core'
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          case "$ONLY" in
+            macos) printf 'engine=false\nserver=false\nbindings=false\n' ;;
+            core) printf 'engine=true\nserver=false\nbindings=false\n' ;;
+            *) .github/ci-changes.py HEAD^1 HEAD ;;
+          esac >> "$GITHUB_OUTPUT"
   # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
@@ -86,6 +104,7 @@ jobs:
         part: [1, 2, 3]
     env:
       LOAD_MEMORY_PART: ${{ matrix.part }}/${{ strategy.job-total }}
+      CORE_FEATURES: ${{ inputs.core_features }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
@@ -100,7 +119,7 @@ jobs:
           echo "CPUs: $(nproc)"
           args=$(.github/core-tests.py load_memory)
           # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb $args -- --test-threads=4 --show-output 2>&1 | tee "$RUNNER_TEMP/load_memory.log"
+          cargo test --release --locked -p magpiedb --features "$CORE_FEATURES" $args -- --test-threads=4 --show-output 2>&1 | tee "$RUNNER_TEMP/load_memory.log"
           if grep -q SKIPPED "$RUNNER_TEMP/load_memory.log"; then echo "load_memory was SKIPPED on $(nproc) CPUs: that is no pass"; exit 1; fi
   # The other tests of magpiedb: the model test, the scan of gate 6, the slow test files, and `rest`: the unit tests,
   # each test file that no other shard names (a new file runs there with no change of this workflow), the doc tests.
@@ -114,6 +133,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [model_1, model_2, scan, slow, rest]
+    env:
+      CORE_FEATURES: ${{ inputs.core_features }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
@@ -126,13 +147,13 @@ jobs:
           .github/core-tests.py ${{ matrix.shard }} > "$RUNNER_TEMP/processes"
           targets=$(head -1 "$RUNNER_TEMP/processes" | sed 's/ -- .*//')
           # shellcheck disable=SC2086 # $targets is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
+          cargo test --release --locked -p magpiedb --features "$CORE_FEATURES" ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
           # One process for each line, at the same time. The stores of the tests are in memory (/dev/shm): a sync to the
           # disk of the runner costs more than the test.
           pids=()
           while read -r args; do
             # shellcheck disable=SC2086
-            ( set -o pipefail; TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $args < /dev/null 2>&1 | sed -u "s/^/[$((${#pids[@]} + 1))] /" ) &
+            ( set -o pipefail; TMPDIR=/dev/shm cargo test --release --locked -p magpiedb --features "$CORE_FEATURES" $args < /dev/null 2>&1 | sed -u "s/^/[$((${#pids[@]} + 1))] /" ) &
             pids+=($!)
           done < "$RUNNER_TEMP/processes"
           failed=0
@@ -145,9 +166,9 @@ jobs:
       # The unit tests stay on the disk: one asks the system to drop the pages of a file (termfile.rs), and a file in
       # /dev/shm never leaves the memory, so it would say SKIPPED there.
       - if: matrix.shard == 'rest'
-        run: cargo test --release --locked -p magpiedb --lib -- --test-threads=4
+        run: cargo test --release --locked -p magpiedb --features "$CORE_FEATURES" --lib -- --test-threads=4
       - if: matrix.shard == 'rest'
-        run: cargo test --release --locked -p magpiedb --doc
+        run: cargo test --release --locked -p magpiedb --features "$CORE_FEATURES" --doc
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
   tantivy:
     needs: changes
@@ -343,7 +364,7 @@ jobs:
   # (GitHub runs at most 5 macOS jobs of us at once; in one job it took 77 minutes, run 51934464445). The shards of
   # `core-tests.py` are the ones of Linux, so a new test file runs here too. A run by hand from main saves the caches.
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'macos')
     runs-on: macos-latest
     timeout-minutes: 120
     strategy:
