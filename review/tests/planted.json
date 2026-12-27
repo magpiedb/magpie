@@ -1,0 +1,226 @@
+[
+ {
+  "file": "format.rs",
+  "bug": "a backslash is a plain sign",
+  "verdict": "caught",
+  "tests": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "the_bytes_of_the_trial",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_memory_of_a_small_pack_is_bounded"
+  ]
+ },
+ {
+  "file": "format.rs",
+  "bug": "ENDS may start right after the last row",
+  "verdict": "caught",
+  "tests": [
+   "pack::format::tests::the_rows_of_a_run",
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_wrong_writers_of_gate_2_with_the_reader"
+  ]
+ },
+ {
+  "file": "format.rs",
+  "bug": "a footer may have more runs than rows",
+  "verdict": "caught",
+  "tests": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "pack::format::tests::a_footer_against_a_rule_is_refused",
+   "pack::format::tests::a_wrong_footer_is_refused"
+  ]
+ },
+ {
+  "file": "format.rs",
+  "bug": "the start text may have 8 MiB",
+  "verdict": "caught",
+  "tests": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "file": "format.rs",
+  "bug": "a page of a list may have 1 byte more",
+  "verdict": "caught",
+  "tests": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "file": "read.rs",
+  "bug": "the last key of a page may be the first of the next one",
+  "verdict": "caught",
+  "tests": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes"
+  ]
+ },
+ {
+  "file": "read.rs",
+  "bug": "the first word of a page is looked for on the page before",
+  "verdict": "caught",
+  "tests": [
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "file": "read.rs",
+  "bug": "a cut inside a character is not looked at when the rest is ASCII",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ },
+ {
+  "file": "read.rs",
+  "bug": "a dictionary id of 2 bytes is taken",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ },
+ {
+  "file": "read.rs",
+  "bug": "whole() reads the first 64 KiB of a part",
+  "verdict": "caught",
+  "tests": [
+   "every_crafted_file_of_the_second_writer",
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "file": "read.rs",
+  "bug": "frame_of is wrong for the first row of a frame",
+  "verdict": "caught",
+  "tests": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "file": "read.rs",
+  "bug": "main_row leaves out the first row of the run",
+  "verdict": "caught",
+  "tests": [
+   "every_row_and_every_list_of_the_normal_packs"
+  ]
+ },
+ {
+  "file": "write.rs",
+  "bug": "the mask has no bit for the capital sharp s",
+  "verdict": "caught",
+  "tests": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug"
+  ]
+ },
+ {
+  "file": "write.rs",
+  "bug": "the earliest start is the one of the first row of the run",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ },
+ {
+  "file": "write.rs",
+  "bug": "a word too long at the end of a piece is forgotten",
+  "verdict": "caught",
+  "tests": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source"
+  ]
+ },
+ {
+  "file": "write.rs",
+  "bug": "a start text may begin as a dictionary of zstd",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ },
+ {
+  "file": "write.rs",
+  "bug": "a block in another tree may start inside a word",
+  "verdict": "caught",
+  "tests": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug"
+  ]
+ },
+ {
+  "file": "write.rs",
+  "bug": "a failed pack leaves its file",
+  "verdict": "caught",
+  "tests": [
+   "a_directory_over_its_limit_fails_the_pack_and_leaves_no_file",
+   "a_table_of_pages_over_its_limit_fails_the_pack"
+  ]
+ },
+ {
+  "file": "write.rs",
+  "bug": "one row more than a pack can have",
+  "verdict": "caught",
+  "tests": [
+   "a_full_pack_and_the_limits_of_runs_and_frames"
+  ]
+ },
+ {
+  "file": "write.rs",
+  "bug": "a list keeps 2 GiB in memory",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ },
+ {
+  "file": "check.rs",
+  "bug": "a row after the latest time of its frame passes",
+  "verdict": "caught",
+  "tests": [
+   "the_check_is_of_this_pack_and_of_this_source"
+  ]
+ },
+ {
+  "file": "check.rs",
+  "bug": "the Kelvin sign needs no bit",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ },
+ {
+  "file": "check.rs",
+  "bug": "a block may start inside a word",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ },
+ {
+  "file": "check.rs",
+  "bug": "a row with no document may have a text",
+  "verdict": "caught",
+  "tests": [
+   "the_check_is_of_this_pack_and_of_this_source"
+  ]
+ },
+ {
+  "file": "check.rs",
+  "bug": "the checksum of a frame is not tested",
+  "verdict": "caught",
+  "tests": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "file": "check.rs",
+  "bug": "a list 2 or more with a wrong common key passes",
+  "verdict": "NOT CAUGHT",
+  "tests": []
+ }
+]
