@@ -1,0 +1,490 @@
+[
+ {
+  "bug": "a varint in a longer form is read",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_crafted_file_of_the_second_writer",
+   "pack::util::tests::a_number_has_one_form"
+  ]
+ },
+ {
+  "bug": "a 10th byte over 1 is read",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_crafted_file_of_the_second_writer",
+   "pack::util::tests::a_number_has_one_form"
+  ]
+ },
+ {
+  "bug": "an unknown flag is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "pack::format::tests::a_footer_against_a_rule_is_refused"
+  ]
+ },
+ {
+  "bug": "an unknown kind with no SKIP is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "pack::format::tests::a_footer_against_a_rule_is_refused"
+  ]
+ },
+ {
+  "bug": "two parts of one kind are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "pack::format::tests::a_footer_against_a_rule_is_refused"
+  ]
+ },
+ {
+  "bug": "more runs than rows are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "pack::format::tests::a_footer_against_a_rule_is_refused"
+  ]
+ },
+ {
+  "bug": "rows over the limit are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "pack::format::tests::a_footer_against_a_rule_is_refused"
+  ]
+ },
+ {
+  "bug": "another tokenizer is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "pack::format::tests::a_footer_against_a_rule_is_refused"
+  ]
+ },
+ {
+  "bug": "a schema outside the list is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "another pack id or generation is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "parts 7 to 9 need not come together",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a part that is no block may say plain bytes",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a start text of zstd's own kind is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "the limit of a packed part is not tested",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "the bound of a packed part is not tested",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "the checksum of a block is not tested",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "two zstd frames are one block",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "a skippable frame is a block",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a dictionary id is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "the content size is not looked at before the reserve",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a frame with no run is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a frame that ends before it starts is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "the bound of a packed frame is not tested",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a main tree after the last row is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "bytes after the directory are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "pages need not fill their part",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "first keys of pages need not rise",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "common keys before the first page",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "the bound of a packed page is not tested",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "streams longer than their page are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "17 lists are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "lists of an unknown kind are read",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "257 blocks are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a block may end inside a word",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "the rows of a block are not tested at the open",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "bytes after the blocks are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "the number of common keys of a page is not tested",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a page may have a key of the next page",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "a page may have no key",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "the first key of the table is not tested",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "a page that was read whole may have rows left",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "a word may come twice",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "a word over 1,023 bytes with same bytes is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a word that is not UTF-8 is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "a longer key may come twice",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "a key in more runs than the pack has",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a run after the last one is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "rows after the end of a run are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "pack::format::tests::the_rows_of_a_run"
+  ]
+ },
+ {
+  "bug": "an interval after the end of a run is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "pack::format::tests::the_rows_of_a_run"
+  ]
+ },
+ {
+  "bug": "an unknown bit of the mask is taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "texts need not be UTF-8",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a text may be cut inside a character",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a shared part may end inside a word",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "a backslash is a plain sign",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a byte that is not ASCII is a plain sign",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "a whole shared input may go on",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "the main tree of the directory is not compared",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it"
+  ]
+ },
+ {
+  "bug": "bytes after the texts of a frame are taken",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer"
+  ]
+ },
+ {
+  "bug": "the walk up takes the wrong piece of a shared part",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_example_of_the_page",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "a longer key reads its rows among all rows of the run",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "a key that is not common is read with ENDS",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_cut_file_is_an_error",
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "an_open_pack_holds_what_it_says",
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_row_and_every_list_of_the_normal_packs",
+   "one_changed_bit_is_an_error",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "the number of a common key starts at 0 on each page",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_cut_file_is_an_error",
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "an_open_pack_holds_what_it_says",
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_row_and_every_list_of_the_normal_packs",
+   "one_changed_bit_is_an_error",
+   "the_texts_of_made_frames"
+  ]
+ }
+]

@@ -229,3 +229,13 @@ python3 -I bench/gate6/test_run.py && python3 -I bench/gate6/planted.py   # the 
 git worktree add --detach <base dir> 60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f && (cd <base dir> && CARGO_TARGET_DIR=<base dir>/target cargo build --release -p magpie-bench -p magpie-scale -p magpie-stress -p magpie-server)   # the base build of row K of the gate 6 window (main before gate 6): its own checkout and its own target folder; keep the checkout until the window is done (the base bench runs its own bench/fair-disk.mjs)
 bench/gate6/dry-run.sh <bin dir> [<base bin dir> <base checkout>]   # a dry run of the gate 6 window on copies of `dev` (untimed, 2 rounds, a heavy job: in a slot); with the base build also row K; `GATE6_ONLY=K`: row K alone, no sentinel; `GATE6_DRY_PARENT=<folder>`: where its work folder is made; `GATE6_TEST_BUILD_JSON=<cargo test --release -p magpiedb --no-run --message-format=json output>`: its verify also runs the test executables and the three recorder tests above on the `dev` copies (G6-BUDGET)
 ```
+
+## The tight pack (ANU-157)
+
+```sh
+cargo test --release -p magpiedb --test pack_read -- --nocapture   # gate 1, the reader of one pack file: the crafted files, the normal packs against the second reader, changed bits, cuts, the allocator; prints its counts
+cargo test -p magpiedb --test pack_read && cargo test -p magpiedb --lib pack::   # the same in a debug build, where a sum over 64 bits is a panic
+PACK_READ_SAYS=1 cargo test --release -p magpiedb --test pack_read each_rule -- --nocapture   # the words of each refusal, its bytes, and if the open refused it
+python3.14 testdata/packs/make.py   # makes the files of testdata/packs/ again with pack-trial/writer.py (Python 3.14: `uv python install 3.14`); a new zstd can change their bytes
+python3 results/pack-gate1/plant.py   # plants 62 bugs in the reader, one at a time (about 35 minutes): results/pack-gate1/planted.json
+```
