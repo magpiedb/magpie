@@ -52,3 +52,10 @@ $ wc -l diff-main.txt ; diff diff-main.txt diff-merged.txt ; echo $?
 ```
 
 6,204 lines, no line differs, no line is an error. Limit: the folder is a local one (mapped files). The same code joins the lists there, but the bucket reader was compared only by the tests of `crates/s3`.
+
+## Part 5. Tests (first results; the table at the end is the full one)
+
+- `cargo test --release -p magpiedb-tantivy --test magpie_changes`: 9 passed, 0 failed.
+- `cargo test --release -p magpie-s3 -p magpie-s3-fault` (no network): 42 + 8 passed, 0 failed.
+- `cargo check --workspace --all-targets`: finished, exit 0.
+- `cargo test --release -p magpiedb --features pieces-off-default -- --test-threads=4`: 2 tests of `tests/upgrade.rs` fail: `a_cleanup_that_fails_does_not_hide_the_cause` (upgrade.rs:1581) and `check_only_reads_and_every_command_removes_a_leftover` (upgrade.rs:1551). **Not a finding:** the same two fail at the same lines on plain `origin/main` in this container (`cargo test --release -p magpiedb --features pieces-off-default --test upgrade` in a tree of 970796d5: 36 passed, 2 failed). The container runs as root (`id -u` is 0); I did not look further for the cause.
