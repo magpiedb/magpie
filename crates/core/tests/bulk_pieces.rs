@@ -141,8 +141,24 @@ fn check(when: &str, st: &Store) -> invariants::Seen {
     invariants::check(st).unwrap_or_else(|e| panic!("{when}: {e}"))
 }
 
-/// Copies a store folder as it is now (a hard stop of the process), without the lock files.
+/// Copies a store folder as it is now (a hard stop of the process), without the lock files. The files are copied one after
+/// the other, and a merge can end in the middle: its new `meta.json` then names a segment that is not in the copy. No hard
+/// stop leaves such a folder, so the copy starts again when a `meta.json` changed.
 fn copy(from: &Path, to: &Path) {
+    let metas = || ["meta.json", "traces/meta.json"].map(|f| std::fs::read(testing::live(from).join(f)).ok());
+    for _ in 0..100 {
+        let before = metas();
+        let _ = std::fs::remove_dir_all(to);
+        copy_files(from, to);
+        if metas() == before {
+            return;
+        }
+    }
+    panic!("the store {} was never quiet for one copy", from.display());
+}
+
+/// Copies a store folder as it is now (a hard stop of the process), without the lock files.
+fn copy_files(from: &Path, to: &Path) {
     let (from, to) = (&testing::live(from), &testing::copy_layout(from, to).unwrap());
     for sub in ["", "wal", "spool", "traces"] {
         let Ok(files) = std::fs::read_dir(from.join(sub)) else { continue };
