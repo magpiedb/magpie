@@ -184,7 +184,7 @@ fn main() {
             let first = next(1);
             settle();
             // (What the load freed goes back to the system first: the difference to the quiet store is the facts alone.)
-            testing::give_back();
+            internals::give_back();
             let busy = [mb(LIVE.load(Relaxed) - start), rss_anon()];
             testing::REST_MINUTE_MS.store(50, Relaxed);
             // (The timer of the writer thread takes the new minute with the next write.)
