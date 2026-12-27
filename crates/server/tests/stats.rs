@@ -332,6 +332,45 @@ fn the_windows_give_the_answer_of_find() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// ANU-155: a root span written twice with another name. The numbers are those of the list, for every form of a root
+/// condition on the name (which copy a form takes is the rule of the engine: ANU-81, item 33).
+#[test]
+fn a_root_written_twice_has_one_answer_in_the_list_and_in_the_numbers() {
+    // The second copy starts later, or at the same time.
+    for (place, at) in [T0 + 20, T0 + 10].into_iter().enumerate() {
+        let dir = temp(&format!("root-twice-{place}"));
+        let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+        let store = Store::open(dir.join("store"), opts).unwrap();
+        for (name, at) in [("first", T0 + 10), ("later", at)] {
+            let mut s = Span::new("run", "r", "agent_run", at);
+            s.name = name.into();
+            store.write(vec![s]).unwrap();
+        }
+        store.commit().unwrap();
+        let q = |c: Value| -> TraceQuery { serde_json::from_value(c).unwrap() };
+        let name = store.find_traces(&q(json!({}))).unwrap().traces[0].name.clone().unwrap();
+        for asked in ["first", "later", "none"] {
+            for root in [
+                json!({"name": asked}),
+                json!({"name": asked, "kind": "agent_run"}),
+                json!({"name": asked, "from": T0 + 15}),
+                json!({"and": [{"name": asked}]}),
+                json!({"not": {"name": asked}}),
+            ] {
+                for c in [json!({"root": root}), json!({"filter": {"root": root}}), json!({"filter": {"not": {"root": root}}}), json!({"filter": {"or": [{"root": root}]}})] {
+                    let list = store.find_traces(&q(c.clone())).unwrap().count;
+                    let numbers = stats::compute(&store, &q(c.clone()), 48, T0 + MIN).unwrap().count;
+                    assert_eq!(Some(list), numbers, "second copy at {at}, the name is {name}: {c}");
+                }
+            }
+            let only_name = store.find_traces(&q(json!({"root": {"name": asked}}))).unwrap().count;
+            assert_eq!(only_name, u64::from(asked == name), "{asked}, second copy at {at}");
+        }
+        store.close().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// Never more bars than asked (review of 4159e69, item 5): a window that is not on the grid of its width got one more
 /// bucket (49 for 48: the review's request).
 #[tokio::test]

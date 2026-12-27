@@ -153,9 +153,7 @@ fn rank(sorted: &[u64], p: u64) -> Option<u64> {
 /// Every span condition of a trace filter, with `at` as its lowest start (`Filter::from`): the conditions at the top
 /// of the filter, in `and`, `or` and `not` (in `not` too: on traces that start at or after `at`, every span does).
 fn bound_filter(f: &mut TraceFilter, at: i64) {
-    for c in f.root.iter_mut().chain(f.any_span.iter_mut()) {
-        bound_span(c, at);
-    }
+    bound_spans(&mut f.root, &mut f.any_span, at);
     for c in &mut f.and {
         bound_filter(c, at);
     }
@@ -167,8 +165,14 @@ fn bound_filter(f: &mut TraceFilter, at: i64) {
     }
 }
 
-fn bound_span(c: &mut Filter, at: i64) {
-    c.from = Some(c.from.map_or(at, |f| f.max(at)));
+fn bound_spans(root: &mut Option<Filter>, any_span: &mut [Filter], at: i64) {
+    // A root condition with only a name stays as it is: the engine reads the name of the summary, with no join. With
+    // a start it is a join, where any copy of a root span that was written twice counts, and the numbers were then not
+    // those of the list (ANU-155).
+    let root = root.iter_mut().filter(|r| Filter { name: None, ..(**r).clone() } != Filter::default());
+    for c in root.chain(any_span) {
+        c.from = Some(c.from.map_or(at, |f| f.max(at)));
+    }
 }
 
 /// The query has a condition on spans or scores: each window can cost a join.
@@ -224,9 +228,7 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
             q.filter.from = Some(start);
             q.filter.to = upper;
             bound_filter(&mut q.filter, start);
-            for c in q.root.iter_mut().chain(q.any_span.iter_mut()) {
-                bound_span(c, start);
-            }
+            bound_spans(&mut q.root, &mut q.any_span, start);
             if read.len() >= max {
                 complete = false;
                 break;
@@ -253,7 +255,7 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
         // With a time that nothing has, so the check costs nothing on a large store.
         (q.filter.from, q.filter.to) = (Some(i64::MAX), Some(i64::MAX));
         bound_filter(&mut q.filter, i64::MAX);
-        q.root.iter_mut().chain(q.any_span.iter_mut()).for_each(|c| bound_span(c, i64::MAX));
+        bound_spans(&mut q.root, &mut q.any_span, i64::MAX);
         reader.newest(&q, 0, &mut read)?;
     }
     let (mut failed, mut input, mut output, mut cost) = (0u64, 0u64, 0u64, 0u64);
