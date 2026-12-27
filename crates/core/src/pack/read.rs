@@ -636,21 +636,30 @@ impl Pack {
                 Ok(())
             })?;
         }
+        // The two parts of each common key of the list before: 8 bytes a key.
+        let mut parts: Vec<(u32, u32)> = vec![];
         for n in 2..=self.lists() {
-            let mut next = vec![];
+            let (mut next, mut next_parts) = (vec![], vec![]);
             for i in 0..self.pages(n) {
                 self.page(n, i, |_| Some(true), |w| {
                     let mut rows = Bits::new(self.rows());
                     let of = |x: u32| commons.get(x as usize).ok_or_else(|| Fault::Wrong("a key of a pack has a part that is not common".into()));
-                    w.take(Some([of(w.pair().0)?, of(w.pair().1)?]), &mut rows)?;
+                    let (x, y) = w.pair();
+                    // 3.7: a key is n words that follow each other, x the first n-1 and y the last n-1. So the last
+                    // n-2 words of x are the first n-2 of y. Only a read of the whole lists can see it.
+                    if n > 2 && parts.get(x as usize).map(|p| p.1) != parts.get(y as usize).map(|p| p.0) {
+                        return bad(format!("a key of list {n} of a pack has two parts that do not follow each other"));
+                    }
+                    w.take(Some([of(x)?, of(y)?]), &mut rows)?;
                     key(n, w.pair(), &rows, w.exact(), w.common());
                     if w.common().is_some() {
-                        next.push(rows)
+                        next.push(rows);
+                        next_parts.push((x, y))
                     }
                     Ok(())
                 })?;
             }
-            commons = next;
+            (commons, parts) = (next, next_parts);
         }
         Ok(())
     }
@@ -876,6 +885,11 @@ fn list(first_row: &[u32], main: &[u32], n: u64, [a, b, c]: &mut [&[u8]; 3], str
         };
         let Some(rows) = rows else { return bad("the rows of a key are not asked for") };
         if e == 0 {
+            // "All rows that can have the key", and no row of the run has both parts: RUNS names a run that has not
+            // the key (3.8). The check before a publish refuses the same file (`check.rs`).
+            if !x.iter(r.start, r.end).any(|i| y.has(i)) {
+                return bad("a list of a pack names a run for a key and no row of it");
+            }
             rows.or_both(x, y, r.start, r.end);
             continue;
         }

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use magpiedb::internals::pack::check::{self, Checked, Text};
 use magpiedb::internals::pack::format::*;
 use magpiedb::internals::pack::read::Pack;
-use magpiedb::internals::pack::write::{Made, Shape, Writer, SHAPE};
+use magpiedb::internals::pack::write::{self, Made, Shape, Writer, SHAPE};
 use tantivy::tokenizer::TokenStream;
 
 // ---- made-up texts ----
@@ -282,7 +282,8 @@ struct Sums {
     block_rows: usize,
     lists: usize,
 }
-fn compare(seed: u64, source: &[Row], made: &Made, got: &Read, checked: &Checked, shape: &Shape) -> Sums {
+/// `checked`: what the check counted, when it passed the file.
+fn compare(seed: u64, source: &[Row], made: &Made, got: &Read, checked: Option<&Checked>, shape: &Shape) -> Sums {
     let mut sums = Sums::default();
     // The rows (5.3, step 2), the times and the masks (step 5).
     assert_eq!(got.texts.len(), source.len(), "seed {seed}: rows");
@@ -324,13 +325,19 @@ fn compare(seed: u64, source: &[Row], made: &Made, got: &Read, checked: &Checked
         }
         sums.word_rows += r.len();
     }
-    assert_eq!((checked.words, checked.common_words, checked.word_rows), (list1.len() as u64, common.len() as u64, sums.word_rows as u64), "seed {seed}: list 1 as the check counts it");
-    assert_eq!((made.words, made.common_words), (checked.words, checked.common_words), "seed {seed}: list 1 as the writer counts it");
+    if let Some(checked) = checked {
+        assert_eq!((checked.words, checked.common_words, checked.word_rows), (list1.len() as u64, common.len() as u64, sums.word_rows as u64), "seed {seed}: list 1 as the check counts it");
+    }
+    if let Some(checked) = checked {
+        assert_eq!((made.words, made.common_words), (checked.words, checked.common_words), "seed {seed}: list 1 as the writer counts it");
+    }
 
     // Lists 2, 3, .. (3.7, 3.8). A key is a list of common words, here by their numbers of list 1. `at[row][text]`:
     // the common keys of the list before, with their positions.
     assert!(got.lists >= 1 && got.lists <= shape.depth && !got.left_out, "seed {seed}: {} lists, and the choice was {}", got.lists, shape.depth);
-    assert_eq!(checked.lists.len(), got.lists - 1, "seed {seed}: the lists that the check read");
+    if let Some(checked) = checked {
+        assert_eq!(checked.lists.len(), got.lists - 1, "seed {seed}: the lists that the check read");
+    }
     let mut at: Vec<[Vec<(u32, Vec<u32>)>; 2]> = tokens.iter().map(|t| [0, 1].map(|i| t[i].iter().filter_map(|(p, w)| common.get(w.as_bytes()).map(|c| (*p, vec![*c]))).collect())).collect();
     let mut before: Vec<Vec<u32>> = (0..common.len() as u32).map(|c| vec![c]).collect();
     for n in 2..=got.lists {
@@ -382,7 +389,9 @@ fn compare(seed: u64, source: &[Row], made: &Made, got: &Read, checked: &Checked
         }
         // 3.7: a list that is in the file has EVERY key of its kind.
         assert_eq!(seen.len(), want.len(), "seed {seed}: list {n} has {} keys, and the texts give {}", seen.len(), want.len());
-        assert_eq!(checked.lists[n - 2], counts, "seed {seed}: list {n} as the check counts it");
+        if let Some(checked) = checked {
+            assert_eq!(checked.lists[n - 2], counts, "seed {seed}: list {n} as the check counts it");
+        }
         assert_eq!(made.lists[n - 2][..2], counts[..2], "seed {seed}: list {n} as the writer counts it");
         sums.keys += counts[0] as usize;
         sums.key_rows += counts[2] as usize;
@@ -403,8 +412,12 @@ fn compare(seed: u64, source: &[Row], made: &Made, got: &Read, checked: &Checked
         }
         sums.block_rows += rows.len();
     }
-    assert_eq!((checked.blocks as usize, checked.block_rows as usize), (got.blocks.len(), sums.block_rows), "seed {seed}: the blocks as the check counts them");
-    assert_eq!((checked.rows as usize, checked.runs as usize, checked.frames as usize, checked.empty_rows), (source.len(), got.runs.len(), got.frames.len(), 0));
+    if let Some(checked) = checked {
+        assert_eq!((checked.blocks as usize, checked.block_rows as usize), (got.blocks.len(), sums.block_rows), "seed {seed}: the blocks as the check counts them");
+    }
+    if let Some(checked) = checked {
+        assert_eq!((checked.rows as usize, checked.runs as usize, checked.frames as usize, checked.empty_rows), (source.len(), got.runs.len(), got.frames.len(), 0));
+    }
     sums
 }
 
@@ -436,7 +449,7 @@ fn every_file_of_the_writer_is_read_by_the_reader() {
         let c = checked(&dir, &source).unwrap_or_else(|e| panic!("seed {seed}: the check refuses a file of the writer: {e}"));
         let b = std::fs::read(dir.pack()).unwrap();
         let got = read(&b, ID, GENERATION).unwrap_or_else(|e| panic!("seed {seed}: the reader refuses a file of the writer: {e}"));
-        let s = compare(seed, &source, &made, &got, &c, &shape);
+        let s = compare(seed, &source, &made, &got, Some(&c), &shape);
         // The reader asks for the pack and the generation that the commit names (3.11), and so does the check.
         for (id, generation) in [(ID + 1, GENERATION), (ID, GENERATION + 1)] {
             assert!(matches!(read(&b, id, generation), Err(Fault::Wrong(_))), "seed {seed}: the reader takes the file as pack {id} of generation {generation}");
@@ -469,7 +482,12 @@ fn check_takes(dir: &Folder, b: &[u8], id: u64, generation: u32) -> Result<bool,
     std::fs::write(dir.pack(), b).unwrap();
     match catch_unwind(AssertUnwindSafe(|| check::check_named(&dir.pack(), &dir.0, id, generation))) {
         Ok(Ok(_)) => Ok(true),
-        Ok(Err(Fault::Wrong(_))) => Ok(false),
+        Ok(Err(Fault::Wrong(m))) => {
+            if std::env::var_os("PACK_JOIN_SAYS").is_some() {
+                eprintln!("    the check refuses: {m}")
+            }
+            Ok(false)
+        }
         Ok(Err(e)) => Err(format!("the check: {e}")),
         Err(_) => Err("the check: a panic".into()),
     }
@@ -577,4 +595,42 @@ fn the_check_and_the_reader_agree_on_changed_files_of_the_writer() {
     }
     eprintln!("changed files of the writer: both refuse {}, both take {}", n[0], n[1]);
     assert!(n[0] >= 440, "a changed bit that both take: {}", n[1]);
+}
+
+/// The 21 wrong writers of gate 2 (`write::testing::plant`), now with the reader next to the check. On each file
+/// the two say the same of the form. And each wrong writer is seen here with no check at all: the reader refuses
+/// a file of it, or the reader's rows and lists are not those of the texts (`compare`).
+#[test]
+fn the_wrong_writers_of_gate_2_with_the_reader() {
+    let scratch = Folder::new("planted-c");
+    let mut seen = vec![];
+    for bug in 1..=21u32 {
+        let (mut how, mut files) = (None, 0);
+        for seed in 0..60 {
+            let (traces, shape) = store(seed);
+            let dir = Folder::new("planted");
+            write::testing::plant(bug);
+            let made = catch_unwind(AssertUnwindSafe(|| pack(&dir, &traces, shape)));
+            write::testing::plant(0);
+            let Ok((source, made)) = made else { continue };
+            files += 1;
+            let b = std::fs::read(dir.pack()).unwrap();
+            let (r, c) = (reader_takes(&b, ID, GENERATION), check_takes(&scratch, &b, ID, GENERATION));
+            assert!(r.is_ok() && r == c, "wrong writer {bug}, seed {seed}: the reader: {r:?}, the check: {c:?}");
+            if r == Ok(false) {
+                how.get_or_insert(format!("the form (seed {seed}): {}", read(&b, ID, GENERATION).err().unwrap()));
+                continue;
+            }
+            // The times are not in the lists: bug 12 is seen by the frame times against the source.
+            let got = read(&b, ID, GENERATION).unwrap();
+            if catch_unwind(AssertUnwindSafe(|| compare(seed, &source, &made, &got, None, &shape))).is_err() {
+                how.get_or_insert(format!("the rows and lists against the texts (seed {seed})"));
+            }
+        }
+        match how {
+            Some(h) => seen.push(format!("{bug}: {h} ({files} files)")),
+            None => panic!("wrong writer {bug}: no test of the join sees it in {files} files"),
+        }
+    }
+    eprintln!("{}", seen.join("\n"));
 }
