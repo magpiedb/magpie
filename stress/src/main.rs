@@ -2679,7 +2679,7 @@ fn child_bigrebuild(a: &[String]) -> R<()> {
 
 fn child_bigwork(a: &[String]) -> R<()> {
     let (dir, n, mode, every, cache): (&str, u64, &str, u64, usize) = (&a[2], a[3].parse()?, &a[4], a[5].parse()?, a[6].parse()?);
-    let mut opts = Options { commit_interval: None, durability: Durability::None, ..Options::default() };
+    let mut opts = Options { commit_interval: None, durability: Durability::None, pieces: pieces(), ..Options::default() };
     if cache > 0 {
         opts.trace_cache_spans = cache;
     }

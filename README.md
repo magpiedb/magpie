@@ -58,11 +58,11 @@ Magpie against the best of 13 other engines, on 3 data sets:
 | The 50 newest spans with a common word | **1.3x to 3.4x faster** |
 | Disk | **4% and 17% smaller** on two, 6.5% larger on one |
 | Read one whole run | **Slower**: 0.64 to 0.98 ms, the best engine 0.013 to 0.13 ms |
-| Load | **Slower**: 3.5x to 4.6x with 0.1.0. Release 0.2.0 loads 3 to 7 times as fast |
+| Load | **Slower**: 3.5x to 4.6x with the build before 0.1.0. Release 0.2.0 loads 3 to 7 times as fast |
 
 Of the 8 queries, Magpie is the fastest in 3 on every data set, and in 1 more on two of them. All numbers, losses and limits: [Benchmarks](https://docs.magpiedb.com/benchmarks).
 
-Measured on one AWS machine with release 0.1.0. Every answer was checked.
+Measured on one AWS machine with a development build of 0.1.0, with `pieces` off: every text whole. From 0.4.0, Magpie stores repeated long text once by default. The Benchmarks page has both. Every answer was checked.
 
 ## Learn more
 

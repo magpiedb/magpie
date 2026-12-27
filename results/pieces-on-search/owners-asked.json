@@ -1,0 +1,95 @@
+{
+ "what": "One count of the phrase of Q3 with pieces: how often B asked a segment of the search what it owns.",
+ "before": "07062f4f with ONE line added: self.reader().count(REWOUND, 1); after the line \"let Some(yinfo) = self.info(yseg)? else { return Ok(None) };\" of the loop \"for yseg in self.searcher.segment_readers()\" in FastWeight::phrase (fast.rs). Count 38 is never used by a phrase of 9 positions or fewer. Then the ignored test cost of crates/core/tests/text_cost.rs with COST_CASES=\"q3 phrase\".",
+ "now": "e8af58cd: the counts of results/pieces-on-search/phrase/<store>.jsonl, case \"q3 phrase\" (testing::FAST_NAMES 40 to 42).",
+ "rows": [
+  {
+   "store": "heavy-p1-one-x",
+   "segments": 1,
+   "answer": 119,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 2,
+   "segments_asked_now": 1,
+   "lists_of_r_piece_read_now": 56,
+   "bit_sets_of_a_segment_now": 1,
+   "fields_answered_by_the_fast_search": 2
+  },
+  {
+   "store": "heavy-p1-x",
+   "segments": 17,
+   "answer": 119,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 221,
+   "segments_asked_now": 17,
+   "lists_of_r_piece_read_now": 31,
+   "bit_sets_of_a_segment_now": 0,
+   "fields_answered_by_the_fast_search": 13
+  },
+  {
+   "store": "heavy-p1",
+   "segments": 70,
+   "answer": 119,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 4900,
+   "segments_asked_now": 70,
+   "lists_of_r_piece_read_now": 28,
+   "bit_sets_of_a_segment_now": 0,
+   "fields_answered_by_the_fast_search": 70
+  },
+  {
+   "store": "real-swe-smith-p1",
+   "segments": 17,
+   "answer": 87,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 578,
+   "segments_asked_now": 17,
+   "lists_of_r_piece_read_now": 10,
+   "bit_sets_of_a_segment_now": 0,
+   "fields_answered_by_the_fast_search": 34
+  },
+  {
+   "store": "real-wildchat-p1",
+   "segments": 28,
+   "answer": 87,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 1540,
+   "segments_asked_now": 28,
+   "lists_of_r_piece_read_now": 0,
+   "bit_sets_of_a_segment_now": 4,
+   "fields_answered_by_the_fast_search": 55
+  },
+  {
+   "store": "small-p1-one-x",
+   "segments": 1,
+   "answer": 381,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 1,
+   "segments_asked_now": 1,
+   "lists_of_r_piece_read_now": 56,
+   "bit_sets_of_a_segment_now": 1,
+   "fields_answered_by_the_fast_search": 1
+  },
+  {
+   "store": "small-p1-x",
+   "segments": 28,
+   "answer": 381,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 756,
+   "segments_asked_now": 28,
+   "lists_of_r_piece_read_now": 56,
+   "bit_sets_of_a_segment_now": 0,
+   "fields_answered_by_the_fast_search": 27
+  },
+  {
+   "store": "small-p1",
+   "segments": 24,
+   "answer": 381,
+   "filter": "4c7bd21f219424fd",
+   "segments_asked_before": 576,
+   "segments_asked_now": 24,
+   "lists_of_r_piece_read_now": 60,
+   "bit_sets_of_a_segment_now": 0,
+   "fields_answered_by_the_fast_search": 24
+  }
+ ]
+}
