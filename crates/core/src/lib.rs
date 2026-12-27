@@ -57,6 +57,7 @@ mod one_span;
 mod ordered;
 mod owners;
 mod packed;
+mod pack;
 mod plan;
 mod percentile;
 mod pfast;
@@ -133,6 +134,10 @@ pub use load::probe as load_probe;
 /// changes what the store does.
 #[doc(hidden)]
 pub mod internals {
+    /// The reader of one pack file (ANU-157, `src/pack/`). No store uses it yet.
+    pub mod pack {
+        pub use crate::pack::{format, read, util};
+    }
     /// The cut of a long text into pieces: the one copy of the rules (cut.rs).
     pub use crate::cut::{run_of, words_end, Cutter, Tok, CUT_FROM, MIN_POSITIONS, SLOT_POSITIONS, TARGET};
     /// The identity of a piece and of a cut text (docs/DESIGN-PIECES.md 3.3). No writer uses it yet.
