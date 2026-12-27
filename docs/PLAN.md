@@ -1095,3 +1095,21 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | id | decision |
 |---|---|
 | D703 | BUILT. Amends D35. A merge of the rule that would give less than 1.5 times the documents of its OLDEST segment passes over that segment and looks at the next 8 neighbours. Never over a segment with a deleted span (`Seg::take`): its text leaves the disk as soon as before. `purge_plan` follows the same rule, the merges after a load (D606) do not. The rule holds in the span index only: `GROW_TRACES` in `merge.rs` is `false`, because each commit replaces summaries there, so a deleted summary (it holds previews) cannot be told from an old version, and more segments made paging 33% to 36% slower. Why: all segments under 10,000 documents are one level, so each 7 tiny commits wrote a growing segment of up to 47,000 documents again. Tried and dropped: a lower `MIN_LEVEL_DOCS` (more segments and more text searches over them, in scratch runs), and passing over the biggest segment (2,479 segments after 20,000 commits in bursts, where the oldest leaves 25). The price: some more segments, so a phrase, a `contains` and a word can take longer; and a load that writes each span twice keeps little or none of the gain. No format or API change. Numbers: `results/cost-2026-12-26/merge-grow/`. |
+
+## The tight pack, gate 1: the reader of one pack file (ANU-157, 2026-12-27)
+
+The design: `crates/core/docs/pack-design.md`. Facts for the builders: `crates/core/docs/agent-pack.md`. The numbers `D-pack-..` are of the work branch; the main session gives the final ones.
+
+| id | decision |
+|---|---|
+| D-pack-1 | BUILT. The reader of one pack file is `crates/core/src/pack/` (`format.rs`, `util.rs`, `read.rs`). No store uses it, schema 14 is unchanged, and nothing of the engine behaves in another way. Tests reach it as `internals::pack`. |
+| D-pack-2 | BUILT. The bytes of a file come through the trait `read::Source` (a length, a read at a place). A `File` and a `Vec<u8>` have it. Why: a map, a bucket and a test folder need a few lines each (design 7.1), and the reader reserves every buffer itself, so a test can count them. |
+| D-pack-3 | BUILT. A frame is unpacked with the start text as a prefix of zstd (`ZSTD_DCtx_refPrefix`), not as a dictionary object. It is always raw content, and no copy of the start text is made. Not chosen: `DDict`, which copies up to 4 MiB into the C heap for each open pack. |
+| D-pack-4 | BUILT. A packed block is tested before zstd unpacks it: the magic of a zstd frame, one frame as long as the block, no dictionary id, and a content size equal to the plain bytes when the header has one. So a block that lies about its size reserves nothing. |
+| D-pack-5 | BUILT. The list of schema numbers is `[14]`, and `[14, 15]` in a build with `test-next-format`. A unit test fails when its last number is not `SCHEMA_VERSION`. OPEN until gate 10: the first schema with packs, where the list must start. |
+| D-pack-6 | BUILT. The open is stricter than the trial where the page gives a rule: parts 7 to 9 come together, a part that is no packed block says 0 plain bytes, no common key is before the first page, and the first keys of pages rise. Lists of kind 0 are left out as every unknown kind is. |
+| D-pack-7 | BUILT. An open pack keeps the streams of its popular blocks and tests them at the open. It makes the set of rows of a block when a caller asks. Not chosen: a set for each block at the open, up to 16 MiB for 256 blocks (calculated: 256 sets of 524,288 bits). |
+| D-pack-8 | BUILT. The reader says what it holds: `Pack::memory`, and before a read `frame_memory` and `page_memory`. The account of design 8.6 can reserve first with them. zstd's context (96,000 bytes, `an_open_pack_holds_what_it_says`) is in the C heap and in none of the three. |
+| D-pack-9 | BUILT. A frame whose latest time is before its earliest time is refused, as in the trial. Section 3.4 of the design does not say it: OPEN for the page. A writer that lets a sum of times wrap would make such a frame. |
+| D-pack-10 | Limits of gate 1, each in `agent-pack.md`: the work of a crafted frame is not bounded by a constant for each row; the limits of 3.10 allow an open pack far over the 4 MB of 8.6; no read is timed. None blocks gate 2 or 3. |
+

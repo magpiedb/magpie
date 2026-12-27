@@ -695,18 +695,46 @@ fn block(r: Raw, f: impl FnOnce(&mut Vec<u8>, usize, usize)) -> Vec<u8> {
         f(b, at, n)
     })
 }
+/// The first popular block with another first number of its stream `which` (0 RUNS, 1 ENDS).
+fn block_rows(r: Raw, which: usize, n: u64) -> Vec<u8> {
+    block(r, |b, at, len| {
+        let mut s = &b[at + len..];
+        let [_, runs, ends, others]: [u64; 4] = numbers(&mut s);
+        let (lengths, streams) = (at + len..b.len() - s.len(), s.to_vec());
+        let mut old = &streams[if which == 0 { 0 } else { runs as usize }..];
+        let before = old.len();
+        vget(&mut old).unwrap();
+        let (gone, new) = (before - old.len(), v(n));
+        let place = if which == 0 { 0 } else { runs as usize };
+        let mut made = streams.clone();
+        made.splice(place..place + gone, new.iter().copied());
+        let l = [runs, ends].map(|x| x as usize);
+        let now = if which == 0 { [l[0] + new.len() - gone, l[1]] } else { [l[0], l[1] + new.len() - gone] };
+        // The number of runs stays; the lengths of the two first streams are written again.
+        let mut head = &b[lengths.clone()];
+        let runs_of = vget(&mut head).unwrap();
+        let text_end = lengths.start;
+        let rest = b[lengths.end + streams.len()..].to_vec();
+        b.truncate(text_end);
+        b.extend([v(runs_of), v(now[0] as u64), v(now[1] as u64), v(others), made, rest].concat());
+    })
+}
 fn v(n: u64) -> Vec<u8> {
     let mut b = vec![];
     vput(&mut b, n);
     b
 }
 
-/// What a made file must do: open (and read to its end), or be refused with these words.
+/// What a made file must do: open (and read to its end), or be refused with these words. Who finds the fault is a part
+/// of the format (3.11): `No` is refused by the open, `Later` opens and a read of a frame, of a page or of the whole
+/// file refuses it.
 enum Want {
     Opens,
     No(&'static str),
+    Later(&'static str),
 }
 use Want::*;
+
 type Make = fn(Raw) -> Vec<u8>;
 
 /// (the rule and its place on the format page, what the file must do, the change). The good file is `normal/c.pack`.
@@ -735,8 +763,8 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.2 two parts of one kind", No("two parts of one kind"), |mut r| { let (p, b) = (r.foot.parts[1].clone(), r.bytes[1].clone()); r.foot.parts.push(p); r.bytes.push(b); r.file() }),
         ("3.2 a part that is not one packed block says plain bytes", No("is not one packed block, and says plain bytes"), |r| says(r, FRAMES, 5)),
         ("3.2 another checksum of a part that is one packed block", No("a block of a pack is damaged"), |r| { let i = r.at(DIRECTORY); r.file_with(|f| f.parts[i].crc ^= 1) }),
-        ("3.2 another checksum of the part FRAMES", No("part 1 of a pack is damaged"), |r| { let i = r.at(FRAMES); r.file_with(|f| f.parts[i].crc ^= 1) }),
-        ("3.2 another checksum of a part that is passed over", No("part 77 of a pack is damaged"), |mut r| { r.foot.parts.push(Piece { kind: 77, flags: SKIP, crc: 0, at: 0, len: 0, plain: 0 }); r.bytes.push(b"later".to_vec()); let i = r.foot.parts.len() - 1; r.file_with(|f| f.parts[i].crc ^= 1) }),
+        ("3.2 another checksum of the part FRAMES", Later("part 1 of a pack is damaged"), |r| { let i = r.at(FRAMES); r.file_with(|f| f.parts[i].crc ^= 1) }),
+        ("3.2 another checksum of a part that is passed over", Later("part 77 of a pack is damaged"), |mut r| { r.foot.parts.push(Piece { kind: 77, flags: SKIP, crc: 0, at: 0, len: 0, plain: 0 }); r.bytes.push(b"later".to_vec()); let i = r.foot.parts.len() - 1; r.file_with(|f| f.parts[i].crc ^= 1) }),
         ("3.12 format 2", No("a pack of format 2"), |r| r.file_with(|f| f.format = 2)),
         ("3.12 a schema number after the list", No("a pack of a store with schema"), |r| r.file_with(|f| f.schema = SCHEMAS[SCHEMAS.len() - 1] + 1)),
         ("3.12 a schema number before the list", No("a pack of a store with schema"), |r| r.file_with(|f| f.schema = SCHEMAS[0] - 1)),
@@ -772,25 +800,25 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.10 a frame of 1 GiB", No("bytes in a frame, over the limit"), |r| dir(r, |d| d.frames[0].0[1] = 1 << 30)),
         ("3.10 a frame of 1 EiB", No("bytes in a frame, over the limit"), |r| dir(r, |d| d.frames[0].0[1] = 1 << 60)),
         ("3.10 a frame one byte over the limit", No("4194305 bytes in a frame, over the limit"), |r| dir(r, |d| d.frames[0].0[1] = MAX_FRAME as u64 + 1)),
-        ("3.4 a frame with one plain byte more", No("has another length"), |r| dir(r, |d| d.frames[0].0[1] += 1)),
-        ("3.4 a frame with one plain byte less", No("has another length"), |r| dir(r, |d| d.frames[0].0[1] -= 1)),
+        ("3.4 a frame with one plain byte more", Later("has another length"), |r| dir(r, |d| d.frames[0].0[1] += 1)),
+        ("3.4 a frame with one plain byte less", Later("has another length"), |r| dir(r, |d| d.frames[0].0[1] -= 1)),
         ("3.10 a packed frame of 1 EiB", No("a frame of a pack has wrong numbers"), |r| dir(r, |d| d.frames[0].0[0] = 1 << 60)),
         ("3.10 a packed frame over the bound of its plain bytes", No("a frame of a pack has wrong numbers"), |r| dir(r, |d| d.frames[0].0[1] = 1)),
-        ("3.4 a packed frame one byte longer, the next one shorter", No("a block of a pack is damaged"), |r| dir(r, |d| { d.frames[0].0[0] += 1; d.frames[1].0[0] -= 1 })),
+        ("3.4 a packed frame one byte longer, the next one shorter", Later("a block of a pack is damaged"), |r| dir(r, |d| { d.frames[0].0[0] += 1; d.frames[1].0[0] -= 1 })),
         ("3.4 frames that do not fill the part FRAMES", No("frames of a pack do not fit its footer"), |r| dir(r, |d| { let n = d.frames.len() - 1; d.frames[n].0[0] -= 1 })),
         ("3.4 frames longer than the part FRAMES", No("a frame of a pack has wrong numbers"), |r| dir(r, |d| { let n = d.frames.len() - 1; d.frames[n].0[0] += 1 })),
-        ("3.4 another checksum of a frame", No("a block of a pack is damaged"), |r| dir(r, |d| d.frames[1].1 ^= 1)),
+        ("3.4 another checksum of a frame", Later("a block of a pack is damaged"), |r| dir(r, |d| d.frames[1].1 ^= 1)),
         ("3.4 a frame with no run", No("a frame of a pack has wrong numbers"), |r| dir(r, |d| d.frames[0].0[2] = 0)),
         ("3.10 a frame with 2^40 runs", No("runs in a frame, over the limit"), |r| dir(r, |d| d.frames[0].0[2] = 1 << 40)),
         ("3.10 a frame with one run over the limit", No("4097 runs in a frame, over the limit"), |r| dir(r, |d| d.frames[0].0[2] = MAX_FRAME_RUNS as u64 + 1)),
-        ("3.4 a frame with one run more, the next with one less", No("ends too early"), |r| dir(r, |d| { d.frames[0].0[2] += 1; d.frames[1].0[2] -= 1; assert!(d.frames[1].0[2] > 0) })),
+        ("3.4 a frame with one run more, the next with one less", Later("ends too early"), |r| dir(r, |d| { d.frames[0].0[2] += 1; d.frames[1].0[2] -= 1; assert!(d.frames[1].0[2] > 0) })),
         ("3.4 a frame that ends before it starts", No("a frame of a pack has wrong numbers"), |r| dir(r, |d| d.frames[0].0[4] = 1 << 63)),
         ("3.4 times that enclose no row: right in form, wrong in fact (3.11: the check of 5.3 finds it)", Opens, |r| dir(r, |d| { d.frames[0].0[3] = zig(-77); d.frames[0].0[4] = 0; d.frames[1].0[3] = zig(1 << 40) })),
         ("3.10 a run with one row over the limit", No("8193 rows in a run, over the limit"), |r| dir(r, |d| d.runs[0][0] = MAX_RUN_ROWS as u64 + 1)),
         ("3.4 a run with no row", No("a run of a pack has wrong numbers"), |r| dir(r, |d| { d.runs[0] = [0, 0]; d.runs[1][0] += 1 })),
-        ("3.4 a run with one row more, another with one less", No("pack"), |r| dir(r, |d| { let i = d.runs.iter().rposition(|r| r[0] > 1).unwrap(); let j = if i == 0 { 1 } else { 0 }; d.runs[i][0] -= 1; d.runs[i][1] = 0; d.runs[j][0] += 1 })),
+        ("3.4 a run with one row more, another with one less", Later("the main tree of a run is not where the directory says"), |r| dir(r, |d| { let i = d.runs.iter().rposition(|r| r[0] > 1).unwrap(); let j = if i == 0 { 1 } else { 0 }; d.runs[i][0] -= 1; d.runs[i][1] = 0; d.runs[j][0] += 1 })),
         ("3.4 a main tree after the last row", No("a run of a pack has wrong numbers"), |r| dir(r, |d| d.runs[0][1] = d.runs[0][0])),
-        ("3.5 a main tree at another row than the heads say", No("the main tree of a run is not where the directory says"), |r| { let i = r.made_run(); dir(r, |d| { let x = &mut d.runs[i]; x[1] = (x[1] + 1) % x[0] }) }),
+        ("3.5 a main tree at another row than the heads say", Later("the main tree of a run is not where the directory says"), |r| { let i = r.made_run(); dir(r, |d| { let x = &mut d.runs[i]; x[1] = (x[1] + 1) % x[0] }) }),
         // 3.6 Tables of pages
         ("3.10 the table of list 1 says 1 GiB", No("part 4 of a pack has 1073741824 bytes, over the limit"), |r| says(r, WORD_PAGES, 1 << 30)),
         ("3.10 the tables of the longer lists say one byte over the limit", No("part 7 of a pack has 8388609 bytes, over the limit"), |r| says(r, KEY_PAGES, MAX_TABLE as u64 + 1)),
@@ -803,10 +831,10 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.6 pages that do not fill their part", No("pages of a pack do not fill their part"), |mut r| { let i = r.at(WORD_NAMES); r.bytes[i].push(0); r.file() }),
         ("3.6 streams longer than the page", No("a page of a pack has wrong streams"), |r| pages(r, |l| l[0].n[5] = u64::MAX)),
         ("3.6 two streams one byte longer than the page", No("a page of a pack has wrong streams"), |r| pages(r, |l| l[0].n[6] = l[0].n[4] - l[0].n[5] + 1)),
-        ("3.6 a page of names with one plain byte more", No("has another length"), |r| pages(r, |l| l[0].n[2] += 1)),
-        ("3.6 another checksum of a page of names", No("a block of a pack is damaged"), |r| pages(r, |l| l[1].crc[0] ^= 1)),
-        ("3.6 another checksum of a page of rows", No("a block of a pack is damaged"), |r| pages(r, |l| l[1].crc[1] ^= 1)),
-        ("3.6 another number of common words before the last page", No("another number of common keys"), |r| pages(r, |l| { let i = l.len() - 1; l[i].n[0] += 1 })),
+        ("3.6 a page of names with one plain byte more", Later("has another length"), |r| pages(r, |l| l[0].n[2] += 1)),
+        ("3.6 another checksum of a page of names", Later("a block of a pack is damaged"), |r| pages(r, |l| l[1].crc[0] ^= 1)),
+        ("3.6 another checksum of a page of rows", Later("a block of a pack is damaged"), |r| pages(r, |l| l[1].crc[1] ^= 1)),
+        ("3.6 another number of common words before the last page", Later("another number of common keys"), |r| pages(r, |l| { let i = l.len() - 1; l[i].n[0] += 1 })),
         ("3.6 a common word before the first page", No("another number of common keys"), |r| pages(r, |l| l.iter_mut().for_each(|p| p.n[0] += 1))),
         ("3.6 fewer common words before a page than before the one before it", No("another number of common keys"), |r| pages(r, |l| { assert!(l[1].n[0] > 0); l[2].n[0] = l[1].n[0] - 1 })),
         ("3.6 pages in a wrong order", No("pages of a list are not in order"), |r| pages(r, |l| { let n = l.len(); assert!(n > 1); let last = l[n - 1].first.clone(); l[n - 1].first = std::mem::replace(&mut l[0].first, last) })),
@@ -822,27 +850,27 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.6 lists of an unknown kind, and nothing else of them is read", Opens, |r| part(r, KEY_PAGES, |b| { b[1] = 9; b.truncate(2); b.extend([255; 40]) })),
         // 3.7 The keys
         ("3.10 a word of 1,023 bytes", Opens, |mut r| { let k = r.last_page(); r.word(k, 0, ("\u{10FFFF}".repeat(255) + "abc").as_bytes()); r.file() }),
-        ("3.10 a word of 1,024 bytes", No("1024 bytes in a word, over the limit"), |mut r| { let k = r.last_page(); r.word(k, 0, "\u{10FFFF}".repeat(256).as_bytes()); r.file() }),
-        ("3.10 a word of 1,024 bytes, one of them from the word before", No("a word of a pack has a wrong length"), |mut r| { let k = r.last_page(); r.word(k, 0, "\u{10FFFF}".as_bytes()); r.word(k, 4, &[b'z'; 1020]); r.file() }),
-        ("3.7 a word after the first word of the next page", No("a key of the next page"), |mut r| { r.word(0, 0, "\u{10FFFF}".as_bytes()); r.file() }),
-        ("3.7 a word that takes more than the one before it has", No("a word of a pack has a wrong length"), |mut r| { r.page(0, 0, |b, _| b.extend([200, 1, 1, b'z', 2])); r.file() }),
-        ("3.7 an empty word", No("words of a pack are not in order"), |mut r| { let k = r.last_page(); r.page(k, 0, |b, _| b.splice(..0, [0, 0, 0]).for_each(drop)); r.file() }),
-        ("3.7 a word that is the start of the one before it", No("words of a pack are not in order"), |mut r| { let k = r.last_page(); r.word(k, 0, b"zzzz"); r.word(k, 2, b""); r.file() }),
-        ("3.7 a word cut inside a character", No("a word of a pack is not UTF-8"), |mut r| { let k = r.last_page(); r.word(k, 0, "zz\u{e9}".as_bytes()); r.word(k, 3, &[0xC3]); r.file() }),
-        ("3.7 a word in more runs than there are", No("more runs than the pack"), |mut r| { r.page(0, 0, |b, _| { b.extend([0, 4, 0xF4, 0x8F, 0xBF, 0xBF]); b.extend(v(1 << 40)) }); r.file() }),
-        ("3.7 names that end in the middle", No("ends too early"), |mut r| { r.page(0, 0, |b, _| { b.pop(); }); r.file() }),
-        ("3.7 a longer key with a number over 32 bits", No("a number that is too large"), |mut r| { r.page_of(false, 0, 0, 0, |b, _| { b.extend(v(1 << 40)); b.extend([0, 0]) }); r.file() }),
-        ("3.7 a longer key whose part is no common key", No("a part that is not common"), |mut r| { let k = r.tables(false)[0].len() - 1; r.page_of(false, 0, k, 0, |b, _| { b.extend(v(1 << 20)); b.extend([0, 0]) }); r.file() }),
-        ("3.7 a longer key that goes back", No("keys of a pack are not in order"), |mut r| { r.page_of(false, 0, 0, 0, |b, _| b.extend([0, 0, 0])); r.file() }),
+        ("3.10 a word of 1,024 bytes", Later("1024 bytes in a word, over the limit"), |mut r| { let k = r.last_page(); r.word(k, 0, "\u{10FFFF}".repeat(256).as_bytes()); r.file() }),
+        ("3.10 a word of 1,024 bytes, one of them from the word before", Later("a word of a pack has a wrong length"), |mut r| { let k = r.last_page(); r.word(k, 0, "\u{10FFFF}".as_bytes()); r.word(k, 4, &[b'z'; 1020]); r.file() }),
+        ("3.7 a word after the first word of the next page", Later("a key of the next page"), |mut r| { r.word(0, 0, "\u{10FFFF}".as_bytes()); r.file() }),
+        ("3.7 a word that takes more than the one before it has", Later("a word of a pack has a wrong length"), |mut r| { r.page(0, 0, |b, _| b.extend([200, 1, 1, b'z', 2])); r.file() }),
+        ("3.7 an empty word", Later("words of a pack are not in order"), |mut r| { let k = r.last_page(); r.page(k, 0, |b, _| b.splice(..0, [0, 0, 0]).for_each(drop)); r.file() }),
+        ("3.7 a word that is the start of the one before it", Later("words of a pack are not in order"), |mut r| { let k = r.last_page(); r.word(k, 0, b"zzzz"); r.word(k, 2, b""); r.file() }),
+        ("3.7 a word cut inside a character", Later("a word of a pack is not UTF-8"), |mut r| { let k = r.last_page(); r.word(k, 0, "zz\u{e9}".as_bytes()); r.word(k, 3, &[0xC3]); r.file() }),
+        ("3.7 a word in more runs than there are", Later("more runs than the pack"), |mut r| { r.page(0, 0, |b, _| { b.extend([0, 4, 0xF4, 0x8F, 0xBF, 0xBF]); b.extend(v(1 << 40)) }); r.file() }),
+        ("3.7 names that end in the middle", Later("ends too early"), |mut r| { r.page(0, 0, |b, _| { b.pop(); }); r.file() }),
+        ("3.7 a longer key with a number over 32 bits", Later("a number that is too large"), |mut r| { r.page_of(false, 0, 0, 0, |b, _| { b.extend(v(1 << 40)); b.extend([0, 0]) }); r.file() }),
+        ("3.7 a longer key whose part is no common key", Later("a part that is not common"), |mut r| { let k = r.tables(false)[0].len() - 1; r.page_of(false, 0, k, 0, |b, _| { b.extend(v(1 << 20)); b.extend([0, 0]) }); r.file() }),
+        ("3.7 a longer key that goes back", Later("keys of a pack are not in order"), |mut r| { r.page_of(false, 0, 0, 0, |b, _| b.extend([0, 0, 0])); r.file() }),
         // 3.8 The rows of a key
-        ("3.8 rows that end in the middle", No("ends too early"), |mut r| { r.page(0, 1, |b, p| { b.pop(); if p.n[5] + p.n[6] > b.len() as u64 { p.n[6] -= 1 } }); r.file() }),
-        ("3.8 a stream OTHERS with a byte too many", No("a page of a pack has bytes too many"), |mut r| { r.page(0, 1, |b, _| b.push(0)); r.file() }),
-        ("3.8 a stream ENDS with a byte too many", No("a page of a pack has bytes too many"), |mut r| { r.page(0, 1, |b, p| { b.insert((p.n[5] + p.n[6]) as usize, 0); p.n[6] += 1 }); r.file() }),
-        ("3.8 a stream RUNS with a byte too many", No("pack"), |mut r| { r.page(0, 1, |b, p| { b.insert(p.n[5] as usize, 0); p.n[5] += 1 }); r.file() }),
-        ("3.8 a list with a run after the last one", No("names a run that is not there"), |r| first_number(r, 0, 1 << 50)),
-        ("3.8 a list with the run after the last one", No("names a run that is not there"), |r| { let runs = r.foot.runs as u64; first_number(r, 0, runs) }),
-        ("3.8 a list with rows after the end of its run", No("names rows that its run does not have"), |r| first_number(r, 1, 1 << 45)),
-        ("3.8 a list with an interval after the end of its run", No("pack"), |mut r| { r.page(0, 1, |b, p| { let at = (p.n[5] + p.n[6]) as usize; let ends = p.n[5] as usize; let mut s = &b[ends..]; let before = s.len(); vget(&mut s).unwrap(); let gone = before - s.len(); b.splice(ends..ends + gone, [1]); p.n[6] = p.n[6] + 1 - gone as u64; let at = at + 1 - gone; b.splice(at..at, [0, 255, 255, 3]); }); r.file() }),
+        ("3.8 rows that end in the middle", Later("ends too early"), |mut r| { r.page(0, 1, |b, p| { b.pop(); if p.n[5] + p.n[6] > b.len() as u64 { p.n[6] -= 1 } }); r.file() }),
+        ("3.8 a stream OTHERS with a byte too many", Later("a page of a pack has bytes too many"), |mut r| { r.page(0, 1, |b, _| b.push(0)); r.file() }),
+        ("3.8 a stream ENDS with a byte too many", Later("a page of a pack has bytes too many"), |mut r| { r.page(0, 1, |b, p| { b.insert((p.n[5] + p.n[6]) as usize, 0); p.n[6] += 1 }); r.file() }),
+        ("3.8 a stream RUNS with a byte too many", Later("a page of a pack has bytes too many"), |mut r| { r.page(0, 1, |b, p| { b.insert(p.n[5] as usize, 0); p.n[5] += 1 }); r.file() }),
+        ("3.8 a list with a run after the last one", Later("names a run that is not there"), |r| first_number(r, 0, 1 << 50)),
+        ("3.8 a list with the run after the last one", Later("names a run that is not there"), |r| { let runs = r.foot.runs as u64; first_number(r, 0, runs) }),
+        ("3.8 a list with rows after the end of its run", Later("names rows that its run does not have"), |r| first_number(r, 1, 1 << 45)),
+        ("3.8 a list with an interval after the end of its run", Later("names rows that its run does not have"), |mut r| { r.page(0, 1, |b, p| { let at = (p.n[5] + p.n[6]) as usize; let ends = p.n[5] as usize; let mut s = &b[ends..]; let before = s.len(); vget(&mut s).unwrap(); let gone = before - s.len(); b.splice(ends..ends + gone, [1]); p.n[6] = p.n[6] + 1 - gone as u64; let at = at + 1 - gone; b.splice(at..at, [0, 255, 255, 3]); }); r.file() }),
         // 3.9 Popular blocks
         ("3.10 the popular blocks say one byte over the limit", No("part 10 of a pack has 8388609 bytes, over the limit"), |r| says(r, BLOCKS, MAX_TABLE as u64 + 1)),
         ("3.10 2^40 popular blocks", No("popular blocks, over the limit"), |r| part(r, BLOCKS, |b| { let mut n = v(1 << 40); n.extend(&b[1..]); *b = n })),
@@ -854,40 +882,42 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.9 a popular block that is not UTF-8", No("a popular block of a pack is not UTF-8"), |r| block(r, |b, at, _| b[at] = 0xFF)),
         ("3.9 a popular block with no text", No("a popular block of a pack ends inside a word"), |r| block(r, |b, at, n| { b.splice(at - v(n as u64).len()..at + n, [0]); })),
         ("3.9 a popular block in more runs than there are", No("runs of a block, over the limit"), |r| block(r, |b, at, n| { let mut s = &b[at + n..]; let before = s.len(); vget(&mut s).unwrap(); let gone = before - s.len(); b.splice(at + n..at + n + gone, v(1 << 30)); })),
+        ("3.9 a popular block with a run after the last one", No("names a run that is not there"), |r| { let runs = r.foot.runs as u64; block_rows(r, 0, runs) }),
+        ("3.9 a popular block with rows after the end of its run", No("names rows that its run does not have"), |r| block_rows(r, 1, 1 << 45)),
         ("3.9 a popular block with a byte too many", No("popular blocks of a pack have bytes too many"), |r| part(r, BLOCKS, |b| b.push(0))),
-        ("3.9 a popular block with a stream that ends early", No("pack"), |r| part(r, BLOCKS, |b| { b.pop(); })),
+        ("3.9 a popular block with a stream that ends early", No("ends too early"), |r| part(r, BLOCKS, |b| { b.pop(); })),
         // 3.5 A frame
         ("3.10 a frame of 64 MiB that says 1,000 bytes", No("a frame of a pack has wrong numbers"), |mut r| { let start = r.plain(START); let z = zstd::bulk::Compressor::with_dictionary(3, &start).unwrap().compress(&vec![0; 64 << 20]).unwrap(); r.packed_frame(z, 1000); r.file() }),
-        ("3.1 a frame of 64 MiB that says 100,000 bytes", No("has another length"), |mut r| { let start = r.plain(START); let z = zstd::bulk::Compressor::with_dictionary(3, &start).unwrap().compress(&vec![0; 64 << 20]).unwrap(); r.packed_frame(z, 100_000); r.file() }),
-        ("3.1 a frame of 64 MiB with no content size that says 100,000 bytes", No("does not unpack"), |mut r| { let z = zip_no_size(&vec![0; 64 << 20], &r.plain(START)); r.packed_frame(z, 100_000); r.file() }),
+        ("3.1 a frame of 64 MiB that says 100,000 bytes", Later("has another length"), |mut r| { let start = r.plain(START); let z = zstd::bulk::Compressor::with_dictionary(3, &start).unwrap().compress(&vec![0; 64 << 20]).unwrap(); r.packed_frame(z, 100_000); r.file() }),
+        ("3.1 a frame of 64 MiB with no content size that says 100,000 bytes", Later("does not unpack"), |mut r| { let z = zip_no_size(&vec![0; 64 << 20], &r.plain(START)); r.packed_frame(z, 100_000); r.file() }),
         ("3.1 a frame with no content size in its header", Opens, |mut r| { let (p, start) = (open(&r.clone().file()).unwrap(), r.plain(START)); let b = std::fs::read(format!("{DATA}/normal/c.pack")).unwrap(); let f = &p.frames()[0]; let plain = zstd::bulk::Decompressor::with_dictionary(&start).unwrap().decompress(&b[f.at as usize..(f.at + f.len as u64) as usize], f.plain as usize).unwrap(); r.packed_frame(zip_no_size(&plain, &start), plain.len() as u64); r.file() }),
-        ("3.1 a frame with a dictionary id", No("names a dictionary"), |mut r| { let (d, i) = (r.dir(), r.at(FRAMES)); let z = with_dictionary_id(&r.bytes[i][..d.frames[0].0[0] as usize]); r.packed_frame(z, d.frames[0].0[1]); r.file() }),
-        ("3.5 a frame of one byte", No("ends too early"), |mut r| { r.frame(&[0]); r.file() }),
-        ("3.5 a frame with heads longer than itself", No("bytes of heads in a frame, over the limit"), |mut r| { let mut b = vec![0]; b.extend(v(u64::MAX)); r.frame(&b); r.file() }),
-        ("3.5 a frame with rests longer than itself", No("ends too early"), |mut r| { r.frame(&[0, 0, 4, b'a']); r.file() }),
+        ("3.1 a frame with a dictionary id", Later("names a dictionary"), |mut r| { let (d, i) = (r.dir(), r.at(FRAMES)); let z = with_dictionary_id(&r.bytes[i][..d.frames[0].0[0] as usize]); r.packed_frame(z, d.frames[0].0[1]); r.file() }),
+        ("3.5 a frame of one byte", Later("ends too early"), |mut r| { r.frame(&[0]); r.file() }),
+        ("3.5 a frame with heads longer than itself", Later("bytes of heads in a frame, over the limit"), |mut r| { let mut b = vec![0]; b.extend(v(u64::MAX)); r.frame(&b); r.file() }),
+        ("3.5 a frame with rests longer than itself", Later("ends too early"), |mut r| { r.frame(&[0, 0, 4, b'a']); r.file() }),
         ("3.5 a frame of good texts", Opens, |r| r.rows(0, &[&[0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
         ("3.5 every known bit of the mask", Opens, |r| r.rows(SPECIAL, &[&[0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 bit 8 of the mask", No("special characters that are not known"), |r| r.rows(8, &[&[0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 bit 128 of the mask", No("special characters that are not known"), |r| r.rows(128, &[&[0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 bit 8 of the mask", Later("special characters that are not known"), |r| r.rows(8, &[&[0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 bit 128 of the mask", Later("special characters that are not known"), |r| r.rows(128, &[&[0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
         ("3.5 a row that shares a part up to a space", Opens, |r| r.rows(0, &[&[0, 5, 0], &[1, 2, 0, 0]], b"ab cd", b"", 0)),
-        ("3.5 a row that shares a part of a word", No("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 1, 0, 0]], b"ab cd", b"", 0)),
-        ("3.5 a row that shares a part up to a backslash", No("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 2, 0, 0]], b"ab\\cd", b"", 0)),
-        ("3.5 a row that shares a part up to a character that is not ASCII", No("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 3, 0, 0]], "é cd".as_bytes(), b"", 0)),
-        ("3.5 a row that shares a whole text and goes on", No("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 0, 1, 0]], b"ab cde", b"", 0)),
+        ("3.5 a row that shares a part of a word", Later("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 1, 0, 0]], b"ab cd", b"", 0)),
+        ("3.5 a row that shares a part up to a backslash", Later("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 2, 0, 0]], b"ab\\cd", b"", 0)),
+        ("3.5 a row that shares a part up to a character that is not ASCII", Later("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 3, 0, 0]], "é cd".as_bytes(), b"", 0)),
+        ("3.5 a row that shares a whole text and goes on", Later("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 0, 1, 0]], b"ab cde", b"", 0)),
         ("3.5 two equal inputs that end inside a word", Opens, |r| r.rows(0, &[&[0, 5, 0], &[1, 0, 0, 0]], b"ab cd", b"", 0)),
-        ("3.5 a part that is shared through two rows, and ends inside a word of the first", No("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 2, 1, 0], &[1, 3, 0, 0]], b"ab cdx", b"", 0)),
-        ("3.5 a row cut inside a character", No("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 2, 0], &[1, 1, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 a rest that ends inside a character", No("a text of a pack is cut inside a character"), |r| r.rows(0, &[&[0, 1, 0], &[0, 1, 0]], "é".as_bytes(), b"", 1)),
-        ("3.5 an output that ends inside a character", No("a text of a pack is cut inside a character"), |r| r.rows(0, &[&[0, 0, 1], &[0, 0, 1]], b"", "é".as_bytes(), 1)),
-        ("3.5 a text that is not UTF-8", No("a text of a pack is not UTF-8"), |r| r.rows(0, &[&[0, 2, 0], &[1, 0, 0, 0]], &[0xC3, 0xC3], b"", 0)),
-        ("3.5 an output that is not UTF-8", No("a text of a pack is not UTF-8"), |r| r.rows(0, &[&[0, 0, 2], &[1, 0, 0, 0]], b"", &[0xC3, 0xC3], 0)),
-        ("3.5 a row that shares more than there is", No("shares more than the earlier row has"), |r| r.rows(0, &[&[0, 2, 0], &[1, 3, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 a first row that shares with a row before its run", No("rows between a row and its earlier row"), |r| r.rows(0, &[&[1, 0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 a row that shares with a row two before the first", No("rows between a row and its earlier row"), |r| r.rows(0, &[&[0, 2, 0], &[3, 0, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 a row longer than its frame", No("bytes in a row, over the limit"), |r| r.rows(0, &[&[0, 1 << 62, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 an output longer than its frame", No("bytes in a row, over the limit"), |r| r.rows(0, &[&[0, 2, 1], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
-        ("3.5 rests that no row has", No("a frame of a pack has bytes too many"), |r| r.rows(0, &[&[0, 2, 0], &[1, 0, 0, 0]], "é!".as_bytes(), b"", 0)),
-        ("3.5 two trees, and the directory names the first", No("the main tree of a run is not where the directory says"), |r| r.rows(0, &[&[0, 2, 0], &[0, 2, 0]], b"a b ", b"", 0)),
+        ("3.5 a part that is shared through two rows, and ends inside a word of the first", Later("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 5, 0], &[1, 2, 1, 0], &[1, 3, 0, 0]], b"ab cdx", b"", 0)),
+        ("3.5 a row cut inside a character", Later("shares a part that ends inside a word"), |r| r.rows(0, &[&[0, 2, 0], &[1, 1, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 a rest that ends inside a character", Later("a text of a pack is cut inside a character"), |r| r.rows(0, &[&[0, 1, 0], &[0, 1, 0]], "é".as_bytes(), b"", 1)),
+        ("3.5 an output that ends inside a character", Later("a text of a pack is cut inside a character"), |r| r.rows(0, &[&[0, 0, 1], &[0, 0, 1]], b"", "é".as_bytes(), 1)),
+        ("3.5 a text that is not UTF-8", Later("a text of a pack is not UTF-8"), |r| r.rows(0, &[&[0, 2, 0], &[1, 0, 0, 0]], &[0xC3, 0xC3], b"", 0)),
+        ("3.5 an output that is not UTF-8", Later("a text of a pack is not UTF-8"), |r| r.rows(0, &[&[0, 0, 2], &[1, 0, 0, 0]], b"", &[0xC3, 0xC3], 0)),
+        ("3.5 a row that shares more than there is", Later("shares more than the earlier row has"), |r| r.rows(0, &[&[0, 2, 0], &[1, 3, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 a first row that shares with a row before its run", Later("rows between a row and its earlier row"), |r| r.rows(0, &[&[1, 0, 2, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 a row that shares with a row two before the first", Later("rows between a row and its earlier row"), |r| r.rows(0, &[&[0, 2, 0], &[3, 0, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 a row longer than its frame", Later("bytes in a row, over the limit"), |r| r.rows(0, &[&[0, 1 << 62, 0], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 an output longer than its frame", Later("bytes in a row, over the limit"), |r| r.rows(0, &[&[0, 2, 1], &[1, 0, 0, 0]], "é".as_bytes(), b"", 0)),
+        ("3.5 rests that no row has", Later("a frame of a pack has bytes too many"), |r| r.rows(0, &[&[0, 2, 0], &[1, 0, 0, 0]], "é!".as_bytes(), b"", 0)),
+        ("3.5 two trees, and the directory names the first", Later("the main tree of a run is not where the directory says"), |r| r.rows(0, &[&[0, 2, 0], &[0, 2, 0]], b"a b ", b"", 0)),
         ("3.5 two trees, and the directory names the last", Opens, |r| r.rows(0, &[&[0, 2, 0], &[0, 2, 0]], b"a b ", b"", 1)),
         ("3.14 a dead row, and a live row after it that has its text itself", Opens, |r| r.rows(0, &[&[0, 5, 2], &[1, 5, 0, 0], &[2, 2, 1, 0]], b"ab cdx", b"ok", 0)),
         ("3.14 a dead first row", Opens, |r| r.rows(0, &[&[0, 0, 0], &[1, 0, 3, 1]], b"ab ", b"!", 0)),
@@ -913,10 +943,17 @@ fn each_rule_of_the_format_has_a_file_that_breaks_it() {
                     Err(_) => wrong.push(format!("{name}: a panic")),
                 }
             }
-            No(why) => {
+            No(why) | Later(why) => {
                 n[1] += 1;
+                let at_open = catch_unwind(AssertUnwindSafe(|| open(&b).is_err())).unwrap_or(true);
+                if at_open != matches!(want, No(_)) {
+                    wrong.push(format!("{name}: refused by the open: {at_open}"))
+                }
                 match refused(&b) {
                     Ok((e, peak)) => {
+                        if std::env::var_os("PACK_READ_SAYS").is_some() {
+                            eprintln!("{name}: {e} ({peak} bytes, at the open: {at_open})")
+                        }
                         if !e.contains(why) {
                             wrong.push(format!("{name}: refused by another rule: {e}"))
                         }
@@ -950,6 +987,15 @@ fn the_texts_of_made_frames() {
     // 3.14: a dead row is empty, starts no tree, and the row after it has its text itself.
     assert_eq!(made_texts(&raw.clone().rows(0, &[&[0, 5, 2], &[1, 5, 0, 0], &[2, 2, 1, 0]], b"ab cdx", b"ok", 0), 3), [t("ab cd", "ok"), t("", ""), t("ab x", "")]);
     assert_eq!(made_texts(&raw.clone().rows(0, &[&[0, 0, 0], &[1, 0, 3, 1]], b"ab ", b"!", 0), 2), [t("", ""), t("ab ", "!")]);
+    // 3.11: a fault in the streams of a page is found when all its keys are asked for, else only up to the last key
+    // that is asked for. Here the stream OTHERS of the first page has a byte too many.
+    let mut r = raw.clone();
+    r.page(0, 1, |b, _| b.push(0));
+    let (b, good) = (r.file(), open(&raw.clone().file()).unwrap());
+    let (p, first, mut rows, mut want) = (open(&b).unwrap(), good.first_word(0).to_vec(), Bits::new(good.rows()), Bits::new(good.rows()));
+    assert!(good.word(&first, &mut want).unwrap().is_some());
+    assert!(p.word(&first, &mut rows).unwrap().is_some() && rows == want, "the first word of the page answers");
+    assert!(matches!(p.page(1, 0, |_| Some(true), |w| w.take(None, &mut rows)), Err(Error::Wrong(m)) if m.contains("bytes too many")));
     // 3.6: lists of another kind are left out, and the words still answer.
     let b = part(raw.clone(), KEY_PAGES, |b| b[1] = 2);
     let (p, r) = (open(&b).unwrap(), read_all(&b).unwrap());

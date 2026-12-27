@@ -250,7 +250,7 @@ pub fn decode(e: u64, others: &mut &[u8], nm: Option<(usize, usize)>, mut put: i
     for _ in 0..=intervals {
         let x = vget(others)?;
         at = at.saturating_add(x >> 1);
-        let to = at.saturating_add(1 + if x & 1 == 1 { vget(others)?.saturating_add(1) } else { 0 });
+        let to = at.saturating_add(1).saturating_add(if x & 1 == 1 { vget(others)?.saturating_add(1) } else { 0 });
         if let Some((n, _)) = nm {
             if to > n as u64 {
                 return wrong();
@@ -421,6 +421,11 @@ mod tests {
         assert_eq!(rows(1, &[0, 1, 1], 3, 0).unwrap(), [0, 1, 2]);
         assert!(rows(1, &[0, 1, 2], 3, 0).is_err(), "an interval longer than the run");
         assert!(rows(1, &[1, 0], 3, 0).is_err(), "OTHERS ends early");
+        // The largest numbers: no sum goes over 64 bits (a debug build would stop there).
+        let max = [255, 255, 255, 255, 255, 255, 255, 255, 255, 1];
+        assert!(rows(1, &[&[0, 1][..], &max].concat(), 3, 0).is_err() && rows(1, &[&[0][..], &max, &max].concat(), 3, 0).is_err());
+        assert!(rows(u64::MAX, &[], 3, 2).is_err() && rows(u64::MAX - 1, &[], 3, usize::MAX).is_err());
+        assert!(decode(1, &mut &[&[0, 1][..], &max].concat()[..], None, |_, _| ()).is_ok());
         assert!(rows(u64::MAX, &[0, 0], 3, 0).is_err() && rows(1, &[0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1], 3, 0).is_err());
     }
 }

@@ -50,6 +50,9 @@ impl Source for std::fs::File {
             }
         }
         Ok(())
+    }    #[cfg(not(any(unix, windows)))]
+    fn read(&self, _: u64, _: &mut [u8]) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "no read at a place of a file on this system"))
     }
 }
 
