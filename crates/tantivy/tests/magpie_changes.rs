@@ -386,6 +386,8 @@ struct Seen {
     copies: Option<(PathBuf, Vec<String>)>,
     /// The write with this name fails, and every later one, or only this one (`once`).
     fail_from: Option<String>,
+    /// The bytes of each read of a `.term` file.
+    term_reads: Vec<std::ops::Range<usize>>,
     once: bool,
     failing: bool,
 }
@@ -448,9 +450,26 @@ impl Watched {
     }
 }
 
+#[derive(Debug)]
+struct WatchedTerms(Arc<dyn FileHandle>, Arc<Mutex<Seen>>);
+
+impl tantivy::HasLen for WatchedTerms {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl FileHandle for WatchedTerms {
+    fn read_bytes(&self, range: std::ops::Range<usize>) -> io::Result<tantivy::directory::OwnedBytes> {
+        self.1.lock().unwrap().term_reads.push(range.clone());
+        self.0.read_bytes(range)
+    }
+}
+
 impl Directory for Watched {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
-        self.inner.get_file_handle(path)
+        let file = self.inner.get_file_handle(path)?;
+        Ok(if path.extension().is_some_and(|e| e == "term") { Arc::new(WatchedTerms(file, self.seen.clone())) } else { file })
     }
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
         self.inner.delete(path)
@@ -671,4 +690,56 @@ fn a_new_segment_that_cannot_be_written_leaves_nothing() {
         drop(writer);
         goes_on(dir.path(), 1..=1, &what);
     }
+}
+
+/// `open_inverted_indexes`: dictionaries that are neighbours are read with one read, one behind a large gap is left
+/// alone, and each has the words that it has when it is opened by itself.
+#[test]
+fn neighbour_dictionaries_are_read_with_one_read() {
+    let root = tempfile::tempdir().unwrap();
+    let mut schema = tantivy::schema::Schema::builder();
+    // In the order of the file. `tiny` is a gap of less than 5%, `big` is not.
+    let fields = ["a", "tiny", "b", "big", "c"].map(|name| schema.add_text_field(name, tantivy::schema::TEXT));
+    let unused = schema.add_text_field("unused", tantivy::schema::TEXT);
+    let [a, tiny, b, big, c] = fields;
+    let folder = Watched::new(root.path());
+    let index = Index::create(folder.clone(), schema.build(), tantivy::IndexSettings { docstore_compression: tantivy::store::Compressor::None, ..Default::default() }).unwrap();
+    let mut writer = one_writer(&index);
+    let mut doc = tantivy::TantivyDocument::default();
+    for (field, words) in [(a, 2000u64), (tiny, 3), (b, 1500), (big, 3000), (c, 1000)] {
+        let text: Vec<String> = (0..words).map(|n| format!("w{:x}", (n + field.field_id() as u64 * 10_000).wrapping_mul(0x9E37_79B9_7F4A_7C15))).collect();
+        doc.add_text(field, text.join(" "));
+    }
+    writer.add_document(doc).unwrap();
+    writer.commit().unwrap();
+    let take = || std::mem::take(&mut folder.seen.lock().unwrap().term_reads);
+    let words = |seg: &tantivy::SegmentReader, field| {
+        let list = seg.inverted_index(field).unwrap();
+        let (mut out, mut stream) = (Vec::new(), list.terms().stream().unwrap());
+        while stream.advance() {
+            out.push((stream.key().to_vec(), stream.value().clone()));
+        }
+        out
+    };
+    // Each by itself: one read for each.
+    let alone = index.reader().unwrap().searcher();
+    take();
+    let want = fields.map(|f| words(alone.segment_reader(0), f));
+    assert_eq!(want.each_ref().map(Vec::len), [2000, 3, 1500, 3000, 1000]);
+    let one_by_one = take();
+    assert_eq!(one_by_one.len(), 5, "{one_by_one:?}");
+    // Together, in any order, with a field that has no word and one named twice.
+    let together = index.reader().unwrap().searcher();
+    let seg = together.segment_reader(0);
+    take();
+    seg.open_inverted_indexes(&[c, unused, b, a, b]).unwrap();
+    assert_eq!(take(), [one_by_one[0].start..one_by_one[2].end], "a and b with one read, c not yet");
+    assert_eq!([words(seg, a), words(seg, b)], [want[0].clone(), want[2].clone()]);
+    assert!(take().is_empty());
+    seg.open_inverted_indexes(&[a, b, c]).unwrap();
+    assert!(take().is_empty(), "a and b are open, and c has no neighbour to be read with");
+    assert_eq!(words(seg, c), want[4]);
+    assert_eq!(take(), [one_by_one[4].clone()]);
+    assert_eq!([words(seg, tiny), words(seg, big)], [want[1].clone(), want[3].clone()]);
+    assert!(words(seg, unused).is_empty());
 }
