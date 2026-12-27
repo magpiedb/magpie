@@ -1,0 +1,562 @@
+//! Review of `claude/pack-join`: tests that share no line with the tests of the builders.
+//! Run: `cp review/tests/review_pack.rs crates/core/tests/ && cargo test --release -p magpiedb --test review_pack -- --nocapture --test-threads=1`
+//! `REVIEW_SEEDS=from..to` (random packs), `REVIEW_CHANGES=n` (changed files). Made-up text only.
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+
+use magpiedb::internals::pack::check::{self, Checked, Text};
+use magpiedb::internals::pack::format::*;
+use magpiedb::internals::pack::read::Pack;
+use magpiedb::internals::pack::write::{Made, Over, Shape, Writer, MAX_ROW, SHAPE};
+use tantivy::tokenizer::TokenStream;
+
+// ---- an allocator that counts the bytes of this thread ----
+struct Count;
+thread_local! { static ON: Cell<bool> = const { Cell::new(false) }; static LIVE: Cell<i64> = const { Cell::new(0) }; static PEAK: Cell<i64> = const { Cell::new(0) }; }
+fn add(n: i64) {
+    let _ = ON.try_with(|on| if on.get() {
+        let l = LIVE.with(|l| { l.set(l.get() + n); l.get() });
+        PEAK.with(|p| p.set(p.get().max(l)))
+    });
+}
+unsafe impl GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { add(l.size() as i64); unsafe { System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { add(-(l.size() as i64)); unsafe { System.dealloc(p, l) } }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 { add(n as i64 - l.size() as i64); unsafe { System.realloc(p, l, n) } }
+}
+#[global_allocator]
+static COUNT: Count = Count;
+/// The most bytes that this thread held in `f`.
+fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    LIVE.with(|l| l.set(0)); PEAK.with(|l| l.set(0)); ON.with(|o| o.set(true));
+    let x = f();
+    ON.with(|o| o.set(false));
+    (x, PEAK.with(|p| p.get()).max(0) as usize)
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 { // xorshift64*
+        self.0 ^= self.0 >> 12; self.0 ^= self.0 << 25; self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn new(s: u64) -> Rng { let mut r = Rng(s.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA5A5_1234); if r.0 == 0 { r.0 = 1 } for _ in 0..4 { r.next(); } r }
+    fn to(&mut self, n: usize) -> usize { ((self.next() >> 11) % n.max(1) as u64) as usize }
+    fn yes(&mut self, n: usize) -> bool { self.to(n) == 0 }
+}
+struct Dir(PathBuf);
+impl Dir {
+    fn new() -> Dir {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let d = std::env::temp_dir().join(format!("review-pack-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(&d).unwrap();
+        Dir(d)
+    }
+    fn f(&self) -> PathBuf { self.0.join("p") }
+}
+impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
+#[derive(Clone, Debug)]
+struct Row { i: String, o: String, at: i64 }
+
+fn write(dir: &Dir, traces: &[Vec<Row>], shape: Shape) -> Res<(Vec<Row>, Made)> {
+    let mut w = Writer::new(&dir.0, shape)?;
+    let mut rows: BTreeMap<u32, Row> = BTreeMap::new();
+    for t in traces {
+        let over = t.iter().try_fold(None, |a: Option<Over>, r| -> Res<_> { if a.is_some() { Ok(a) } else { w.row(&r.i, &r.o, r.at) } })?;
+        if over.is_some() { continue }
+        for (n, r) in w.end_trace()?.iter().zip(t) { assert!(rows.insert(*n, r.clone()).is_none(), "a row number twice") }
+    }
+    let made = w.finish(&dir.f(), 9, 2)?;
+    assert!(rows.keys().copied().eq(0..rows.len() as u32), "row numbers with a hole");
+    Ok((rows.into_values().collect(), made))
+}
+fn full_check(dir: &Dir, src: &[Row]) -> Res<Checked> {
+    check::check(&dir.f(), &dir.0, 9, 2, &mut |n: u32| Ok(src.get(n as usize).map(|r| Text { input: r.i.clone(), output: r.o.clone(), started_at: r.at })))
+}
+
+type Lists = (Vec<(Vec<u8>, Option<u32>, Vec<usize>)>, Vec<(usize, (u32, u32), Option<u32>, Vec<usize>)>);
+/// Reads every byte that the reader can read. An error of any call is the error of the file.
+fn read(b: &[u8], id: u64, gen: u32) -> Res<(Vec<(Vec<u8>, Vec<u8>)>, Lists, Pack)> {
+    let p = Pack::open(Box::new(b.to_vec()), id, gen)?;
+    p.whole()?;
+    let mut texts = vec![];
+    for f in 0..p.frames().len() {
+        let u = p.frame(f)?;
+        for r in u.rows() {
+            let mut i = vec![];
+            assert!(u.input(r, &mut i) && std::str::from_utf8(&i).is_ok() && u.input_len(r) == Some(i.len()));
+            texts.push((i, u.output(r).unwrap().to_vec()));
+        }
+    }
+    let l = RefCell::new((vec![], vec![]));
+    let all = |b: &Bits| b.iter(0, p.rows()).collect::<Vec<_>>();
+    p.all_lists(|w, r, c| l.borrow_mut().0.push((w.to_vec(), c, all(r))), |n, k, r, _, c| l.borrow_mut().1.push((n, k, c, all(r))))?;
+    for i in 0..p.blocks() { p.block_rows(i, &mut Bits::new(p.rows()))? }
+    Ok((texts, l.into_inner(), p))
+}
+
+/// Everything that a pack says against the source rows, counted by brute force from the analyzer.
+fn compare(tag: &str, src: &[Row], b: &[u8], r: &mut Rng) -> usize {
+    let (texts, (words, keys), p) = read(b, 9, 2).unwrap_or_else(|e| panic!("{tag}: {e}"));
+    assert_eq!(texts.len(), src.len(), "{tag}");
+    for (n, (s, g)) in src.iter().zip(&texts).enumerate() { assert!(s.i.as_bytes() == g.0 && s.o.as_bytes() == g.1, "{tag}: row {n} is another text") }
+    for (f, x) in p.frames().iter().enumerate() {
+        let mask = p.frame(f).unwrap().mask();
+        for n in p.frame_rows(f) {
+            assert!(x.earliest <= src[n].at && src[n].at <= x.latest, "{tag}: the time of row {n}");
+            for c in src[n].i.chars().chain(src[n].o.chars()) { let need = match c { 'ß' | 'ẞ' => 1, 'İ' => 2, '\u{212A}' => 4, _ => 0 }; assert_eq!(need & !mask, 0, "{tag}: mask") }
+            assert_eq!(p.frame_of(n), Some(f)); assert!(p.run_rows(p.run_of(n).unwrap()).contains(&n));
+        }
+    }
+    let mut a = magpiedb::internals::analyzer();
+    // tok[row][text][position] = the words there
+    let tok: Vec<[BTreeMap<usize, Vec<String>>; 2]> = src.iter().map(|s| [&s.i, &s.o].map(|t| { let (mut m, mut ts) = (BTreeMap::<usize, Vec<String>>::new(), a.token_stream(t)); while ts.advance() { m.entry(ts.token().position).or_default().push(ts.token().text.clone()) } m })).collect();
+    let mut l1: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (n, t) in tok.iter().enumerate() { for w in t.iter().flat_map(|m| m.values().flatten()) { l1.entry(w).or_default().insert(n); } }
+    assert_eq!(words.len(), l1.len(), "{tag}: number of words");
+    let mut common: Vec<Vec<String>> = vec![];
+    for ((w, rows), g) in l1.iter().zip(&words) {
+        assert!(w.as_bytes() == g.0 && rows.iter().eq(&g.2), "{tag}: the word {w:?}: {:?} / {rows:?}", g.2);
+        if let Some(c) = g.2.first().and(g.1) { assert_eq!(c as usize, common.len()); common.push(vec![w.to_string()]) }
+    }
+    // Some words alone, and some that are not there.
+    for _ in 0..words.len().min(8) {
+        let w = &words[r.to(words.len())];
+        let mut s = Bits::new(p.rows());
+        assert_eq!(p.word(&w.0, &mut s).unwrap(), Some(w.1), "{tag}");
+        assert_eq!(s.iter(0, p.rows()).collect::<Vec<_>>(), w.2, "{tag}: one word");
+        let no = [&w.0[..], b"\x01"].concat();
+        assert_eq!(p.word(&no, &mut s).unwrap(), None, "{tag}");
+    }
+    // One page, some of its keys: the same rows as the whole walk.
+    if p.pages(1) > 0 {
+        let page = r.to(p.pages(1));
+        let (mut ask, m) = (Rng(r.next() | 1), 1 + r.to(4));
+        p.page(1, page, |_| Some(ask.yes(m)), |w| { let mut s = Bits::new(p.rows()); w.take(None, &mut s)?; let i = words.binary_search_by(|x| x.0.as_slice().cmp(w.word())).unwrap(); assert_eq!(s.iter(0, p.rows()).collect::<Vec<_>>(), words[i].2, "{tag}: some keys of a page"); Ok(()) }).unwrap();
+    }
+    // The longer keys, each as its words.
+    let mut n_keys = 0;
+    for n in 2..=p.lists() {
+        let set: BTreeSet<&Vec<String>> = common.iter().collect();
+        let mut want: BTreeMap<Vec<String>, BTreeSet<usize>> = BTreeMap::new();
+        for (row, t) in tok.iter().enumerate() { for m in t { for q in m.keys() {
+            // every choice of n words at q, q+1, .. whose first n-1 and last n-1 are common keys
+            let mut c: Vec<Vec<String>> = vec![vec![]];
+            for k in 0..n {
+                let Some(ws) = m.get(&(q + k)) else { c.clear(); break };
+                c = c.iter().flat_map(|x| ws.iter().map(move |w| [&x[..], &[w.clone()]].concat())).collect();
+                if k + 2 == n { c.retain(|x| set.contains(x)) }
+                if c.is_empty() { break }
+            }
+            for x in c { if set.contains(&x[1..].to_vec()) { want.entry(x).or_default().insert(row); } }
+        } } }
+        let mut next = vec![];
+        let mut got = BTreeSet::new();
+        for (_, (x, y), c, rows) in keys.iter().filter(|k| k.0 == n) {
+            let key = [&common[*x as usize][..], &common[*y as usize][n - 2..]].concat();
+            let w = want.get(&key).unwrap_or_else(|| panic!("{tag}: list {n} has {key:?}, no text has"));
+            if c.is_some() { assert!(w.iter().eq(rows), "{tag}: list {n} {key:?}"); next.push(key.clone()) }
+            else {
+                assert!(w.iter().all(|r| rows.contains(r)), "{tag}: list {n} {key:?}");
+                let runs = |i: &mut dyn Iterator<Item = &usize>| i.map(|r| p.run_of(*r).unwrap()).collect::<BTreeSet<_>>();
+                assert_eq!(runs(&mut w.iter()), runs(&mut rows.iter()), "{tag}: runs, list {n} {key:?}");
+            }
+            assert!(got.insert(key));
+        }
+        assert_eq!(got.len(), want.len(), "{tag}: keys of list {n}");
+        n_keys += got.len();
+        common = next;
+    }
+    for i in 0..p.blocks() {
+        let (mut s, t) = (Bits::new(p.rows()), p.block_text(i));
+        p.block_rows(i, &mut s).unwrap();
+        for n in s.iter(0, p.rows()) { assert!(src[n].i.match_indices(t).next().is_some() && (0..src[n].i.len()).any(|a| src[n].i.as_bytes()[a..].starts_with(t.as_bytes()) && (a == 0 || plain(src[n].i.as_bytes()[a - 1]))), "{tag}: block {i} row {n}") }
+    }
+    n_keys
+}
+
+// ---- random packs ----
+const PIECES: &[&str] = &["a", "b", "the", "Error", "n", "nn", "t", "\\n", "\\n", "\\t", "\\", "\\\\", "\\u00e9", "\\u12", " ", " ", " ", " ", "  ", "\n", "\n", ",", ".", ":", "-", "_", "/", "\"", "{", "}", "\0", "\u{7f}", "ß", "ẞ", "İ", "\u{212A}", "k", "ς", "Σ", "é", "e\u{301}", "\u{301}", "漢", "字", "かな", "ไทย", "ก", "한", "국어", "\u{200B}", "🙂", "\u{FFFD}", "\u{10FFFF}", "Ⱥ", "0", "12", "x9", "ﬁ", "ǅ", "हिन्दी"];
+fn piece(r: &mut Rng, few: usize) -> String {
+    match r.to(60) {
+        0 => { let n = [254, 255, 256, 257, 382, 1022, 1023, 1024, 1025][r.to(9)]; "q".repeat(n) }
+        1 => "Ⱥ".repeat([85, 126, 127, 128, 341, 512][r.to(6)]),
+        2 => format!("\\n{}", "z".repeat([253, 254, 255, 256][r.to(4)])),
+        3..=9 => format!("w{} ", r.to(500)),
+        _ => { let n = if r.yes(3) { PIECES.len() } else { few }; PIECES[r.to(n)].to_string() }
+    }
+}
+fn text(r: &mut Rng, few: usize, max: usize) -> String { let n = r.to(max + 1); (0..n).map(|_| piece(r, few)).collect() }
+fn store(seed: u64) -> (Vec<Vec<Row>>, Shape) {
+    let r = &mut Rng::new(seed);
+    let few = 2 + r.to(PIECES.len() - 2);
+    let shape = Shape {
+        frame: [1, 50, 700, 5000, 64 << 10][r.to(5)], start_text: [0, 1, 7, 8, 200, 4 << 20][r.to(6)], page: [1, 40, 900, 32 << 10][r.to(4)], every: 1 + r.to(10), depth: 1 + r.to(16),
+        blocks: [0, 100, 3000, MAX_TABLE][r.to(4)], cut: [1, 100, 3000, 1 << 20][r.to(4)], level: [1, 3, 19][if r.yes(20) { 2 } else { r.to(2) }], chunk: [1, 3000, 32 << 20][r.to(3)],
+    };
+    let prompt: String = (0..r.to(30)).map(|i| if r.yes(3) { format!("{}\n", text(r, few, 8)) } else { format!("rule {i} is here\n") }).collect();
+    let times = [0, i64::MIN, i64::MAX, -5, 1_700_000_000_000];
+    let mut old: Vec<String> = vec![String::new()];
+    let traces = (0..r.to(12)).map(|_| {
+        let same = r.yes(6).then(|| text(r, few, 20));
+        let base = times[r.to(5)];
+        let len = if r.yes(15) { 150 } else { 14 };
+        let mut last = String::new();
+        (0..1 + r.to(len)).map(|_| {
+            let i = match (r.to(9), &same) {
+                (_, Some(s)) => s.clone(),
+                (0, _) => String::new(),
+                (1, _) => text(r, few, 30),
+                (2, _) => old[r.to(old.len())].clone(),
+                (3, _) => { let mut k = r.to(last.len() + 1); while !last.is_char_boundary(k) { k -= 1 } last[..k].to_string() + &text(r, few, 10) }
+                (4, _) => format!("{prompt}{}", text(r, few, 10)),
+                (5, _) => format!("{}{prompt}{}", ["x", " ", "\n", "é"][r.to(4)], text(r, few, 5)),
+                _ => format!("{last}{}", text(r, few, 12)),
+            };
+            if i.len() < 20_000 { last = i.clone() } else { last.clear() }
+            old.push(i.clone());
+            Row { i, o: if r.yes(3) { String::new() } else { text(r, few, 12) }, at: if r.yes(9) { times[r.to(5)] } else { base.saturating_add(r.to(99) as i64) } }
+        }).collect()
+    }).collect();
+    (traces, shape)
+}
+fn range(name: &str, or: std::ops::Range<u64>) -> std::ops::Range<u64> {
+    std::env::var(name).map_or(or, |s| { let (a, b) = s.split_once("..").unwrap(); a.parse().unwrap()..b.parse().unwrap() })
+}
+
+#[test]
+fn a_random_packs_come_back() {
+    let (mut packs, mut rows, mut keys, mut blocks, mut bad) = (0, 0, 0, 0, vec![]);
+    for seed in range("REVIEW_SEEDS", 0..2500) {
+        let one = catch_unwind(AssertUnwindSafe(|| {
+            let (traces, shape) = store(seed);
+            let (d, e) = (Dir::new(), Dir::new());
+            let (src, made) = write(&d, &traces, shape).unwrap_or_else(|x| panic!("the writer: {x}"));
+            write(&e, &traces, shape).unwrap();
+            let b = std::fs::read(d.f()).unwrap();
+            assert!(b == std::fs::read(e.f()).unwrap(), "two runs gave two files");
+            assert_eq!(src.len(), traces.iter().map(Vec::len).sum::<usize>());
+            let c = full_check(&d, &src).unwrap_or_else(|x| panic!("the check: {x}"));
+            assert_eq!(c.rows as usize, src.len());
+            assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1, "temporary files are left");
+            let k = compare("", &src, &b, &mut Rng::new(seed ^ 77));
+            (src.len(), k, made.blocks)
+        }));
+        match one {
+            Ok((n, k, m)) => { packs += 1; rows += n; keys += k; blocks += m }
+            Err(e) => bad.push(format!("seed {seed}: {}", e.downcast_ref::<String>().cloned().unwrap_or_default().chars().take(300).collect::<String>())),
+        }
+    }
+    println!("random packs {packs}, rows {rows}, longer keys {keys}, blocks {blocks}, bad {}", bad.len());
+    assert!(bad.is_empty(), "{:#?}", &bad[..bad.len().min(20)]);
+}
+
+#[test]
+fn b_the_edges() {
+    let row = |i: String, o: String, at| Row { i, o, at };
+    let small = Shape { level: 1, ..SHAPE };
+    let fill = |n: usize, r: &mut Rng| { let mut s = String::new(); while s.len() < n { s += &format!("k{} ", r.to(3000)) } s.truncate(n); s };
+    let r = &mut Rng::new(5);
+    let big = fill(MAX_ROW, r);
+    let half = big[..MAX_ROW / 2].to_string();
+    let uni = "é".repeat(MAX_ROW / 2);
+    let cases: Vec<(&str, Vec<Vec<Row>>, usize)> = vec![
+        ("no trace", vec![], 0),
+        ("one empty row", vec![vec![row("".into(), "".into(), 0)]], 1),
+        ("largest input", vec![vec![row(big.clone(), "".into(), 0)]], 1),
+        ("largest output", vec![vec![row("".into(), big.clone(), 0)]], 1),
+        ("largest, both, three equal rows", vec![vec![row(half.clone(), half.clone(), 0); 3]], 3),
+        ("largest, then one byte over", vec![vec![row(big.clone(), "".into(), 0)], vec![row(big.clone(), "x".into(), 0)], vec![row("after".into(), "".into(), 0)]], 2),
+        ("one word of 4 MiB", vec![vec![row("x".repeat(MAX_ROW), "".into(), 0), row("x y".into(), "".into(), 0)]], 2),
+        ("not ASCII, 4 MiB", vec![vec![row(uni, "".into(), 0), row("é".into(), "".into(), 0)]], 2),
+        ("65,536 equal rows", vec![vec![row(half[..300].into(), "yes".into(), 7); 65_536]], 65_536),
+        ("65,536 rows", vec![(0..65_536).map(|n| row(format!("r{} x{}", n % 700, n % 9), if n % 5 == 0 { "ok ß".into() } else { String::new() }, n as i64)).collect()], 65_536),
+        ("65,537 rows stay out", vec![vec![row("a".into(), "".into(), 0); 65_537], vec![row("b".into(), "".into(), 0)]], 1),
+    ];
+    for (name, traces, n) in cases {
+        let d = Dir::new();
+        let (src, made) = write(&d, &traces, small).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(src.len(), n, "{name}");
+        full_check(&d, &src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let b = std::fs::read(d.f()).unwrap();
+        if n > 60_000 || b.len() > 3_000_000 {
+            let (t, (w, _), _) = read(&b, 9, 2).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(t.iter().zip(&src).all(|(a, s)| a.0 == s.i.as_bytes() && a.1 == s.o.as_bytes()), "{name}");
+            for (x, _, rows) in &w { let x = std::str::from_utf8(x).unwrap(); if x.len() > 2 { assert!(rows.iter().take(50).all(|n| src[*n].i.contains(x) || src[*n].o.contains(x) || x == "ss"), "{name}: {x}") } }
+        } else { compare(name, &src, &b, r); }
+        println!("edge {name}: rows {n}, runs {}, frames {}, file {}", made.runs, made.frames, b.len());
+    }
+}
+
+// ---- files taken apart and put together again, right checksums ----
+#[derive(Clone)]
+struct Pg { first: Vec<u8>, before: u64, names: Vec<u8>, s: [Vec<u8>; 3] }
+#[derive(Clone)]
+struct File { foot: Footer, start: Vec<u8>, frames: Vec<(Vec<u8>, [u64; 3])>, runs: Vec<[u64; 2]>, lists: Vec<Vec<Pg>>, blocks: Option<Vec<u8>>, dir_tail: Vec<u8> }
+fn unz(z: &[u8], n: u64) -> Vec<u8> { zstd::bulk::decompress(z, n as usize).unwrap() }
+fn z(b: &[u8]) -> Vec<u8> { zstd::bulk::compress(b, 1).unwrap() }
+impl File {
+    fn open(b: &[u8]) -> File {
+        let foot = Footer::read(b.len() as u64, |a, n| Ok(b[a as usize..a as usize + n].to_vec())).unwrap();
+        let of = |k: u16| foot.part(k).map(|p| (&b[p.at as usize..(p.at + p.len) as usize], p.plain));
+        let start = unz(of(START).unwrap().0, of(START).unwrap().1);
+        let d = unz(of(DIRECTORY).unwrap().0, of(DIRECTORY).unwrap().1);
+        let (mut d, mut fr, mut frames) = (d.as_slice(), of(FRAMES).unwrap().0, vec![]);
+        let v = |b: &mut &[u8]| vget(b).unwrap();
+        for _ in 0..foot.frames {
+            let (len, pl, runs, lo, hi) = (v(&mut d), v(&mut d), v(&mut d), v(&mut d), v(&mut d));
+            get32(&mut d).unwrap();
+            let one = cut(&mut fr, len as usize).unwrap();
+            frames.push((zstd::bulk::Decompressor::with_dictionary(&start).unwrap().decompress(one, pl as usize).unwrap(), [runs, lo, hi]));
+        }
+        let runs = (0..foot.runs).map(|_| [v(&mut d), v(&mut d)]).collect();
+        let mut lists = vec![];
+        for (t, nk, rk) in [(WORD_PAGES, WORD_NAMES, WORD_ROWS), (KEY_PAGES, KEY_NAMES, KEY_ROWS)] {
+            let Some((tb, n)) = of(t) else { continue };
+            let tb = unz(tb, n);
+            let (mut t, mut names, mut rows) = (tb.as_slice(), of(nk).unwrap().0, of(rk).unwrap().0);
+            let n = if nk == WORD_NAMES { 1 } else { let n = v(&mut t); v(&mut t); n };
+            for _ in 0..n {
+                lists.push((0..v(&mut t)).map(|_| {
+                    let f = t;
+                    let (_, y) = (v(&mut t), v(&mut t));
+                    if nk == WORD_NAMES { cut(&mut t, y as usize).unwrap(); }
+                    let first = f[..f.len() - t.len()].to_vec();
+                    let x: Vec<u64> = (0..7).map(|_| v(&mut t)).collect();
+                    cut(&mut t, 8).unwrap();
+                    let (a, c) = (unz(cut(&mut names, x[1] as usize).unwrap(), x[2]), unz(cut(&mut rows, x[3] as usize).unwrap(), x[4]));
+                    let (p, q) = (x[5] as usize, (x[5] + x[6]) as usize);
+                    Pg { first, before: x[0], names: a, s: [c[..p].to_vec(), c[p..q].to_vec(), c[q..].to_vec()] }
+                }).collect());
+            }
+        }
+        let blocks = of(BLOCKS).map(|(b, n)| unz(b, n));
+        File { foot, start, frames, runs, lists, blocks, dir_tail: vec![] }
+    }
+    /// `odd`: what happens to the packed bytes of block number `.0` (counted as they are made).
+    fn bytes(&self, odd: Option<(usize, fn(&[u8]) -> Vec<u8>)>) -> Vec<u8> {
+        let n = Cell::new(0);
+        let pack = |b: Vec<u8>| { let i = n.get(); n.set(i + 1); match odd { Some((k, f)) if k == i => f(&b), _ => b } };
+        let mut parts: Vec<(u16, Vec<u8>, u64)> = vec![];
+        let (mut fr, mut dir) = (vec![], vec![]);
+        for (b, x) in &self.frames {
+            let mut c = if self.start.is_empty() { zstd::bulk::Compressor::new(1) } else { zstd::bulk::Compressor::with_dictionary(1, &self.start) }.unwrap();
+            let one = pack(c.compress(b).unwrap());
+            for x in [one.len() as u64, b.len() as u64, x[0], x[1], x[2]] { vput(&mut dir, x) }
+            dir.extend(crc32fast::hash(&one).to_le_bytes());
+            fr.extend(one);
+        }
+        for x in self.runs.iter().flatten() { vput(&mut dir, *x) }
+        dir.extend(&self.dir_tail);
+        parts.push((FRAMES, fr, 0));
+        let mut tables = vec![];
+        for (i, k) in [(0..1, [WORD_NAMES, WORD_ROWS]), (1..self.lists.len(), [KEY_NAMES, KEY_ROWS])] {
+            if k[0] == KEY_NAMES && self.foot.part(KEY_PAGES).is_none() { continue }
+            let (mut names, mut rows, mut t) = (vec![], vec![], vec![]);
+            if k[0] == KEY_NAMES { vput(&mut t, i.len() as u64); vput(&mut t, KEY_KIND) }
+            for l in &self.lists[i] {
+                vput(&mut t, l.len() as u64);
+                for p in l {
+                    t.extend(&p.first);
+                    let r = p.s.concat();
+                    let (a, c) = (pack(z(&p.names)), pack(z(&r)));
+                    for x in [p.before, a.len() as u64, p.names.len() as u64, c.len() as u64, r.len() as u64, p.s[0].len() as u64, p.s[1].len() as u64] { vput(&mut t, x) }
+                    t.extend(crc32fast::hash(&a).to_le_bytes()); t.extend(crc32fast::hash(&c).to_le_bytes());
+                    names.extend(a); rows.extend(c);
+                }
+            }
+            parts.push((k[0], names, 0)); parts.push((k[1], rows, 0));
+            tables.push((if k[0] == KEY_NAMES { KEY_PAGES } else { WORD_PAGES }, t));
+        }
+        if let Some(b) = &self.blocks { tables.push((BLOCKS, b.clone())) }
+        tables.push((START, self.start.clone())); tables.push((DIRECTORY, dir));
+        for (k, b) in tables { let n = b.len() as u64; parts.push((k, pack(z(&b)), n)) }
+        let (mut f, mut at) = (self.foot.clone(), 0);
+        f.parts = parts.iter().map(|(k, b, n)| { at += b.len() as u64; Piece { kind: *k, flags: (*k > 6) as u16, crc: crc32fast::hash(b), at: at - b.len() as u64, len: b.len() as u64, plain: *n } }).collect();
+        let mut o: Vec<u8> = parts.into_iter().flat_map(|p| p.1).collect();
+        o.extend(f.bytes());
+        o
+    }
+}
+/// What the reader and the check (the form alone) say of one file. Err: a panic, or an error that is not `Wrong`.
+fn verdicts(d: &Dir, b: &[u8]) -> [Result<(), String>; 2] {
+    std::fs::write(d.f(), b).unwrap();
+    let say = |x: std::thread::Result<Res<()>>| match x { Ok(Ok(())) => Ok(()), Ok(Err(Fault::Wrong(m))) => Err(m), Ok(Err(e)) => Err(format!("ODD {e}")), Err(_) => Err("PANIC".into()) };
+    [say(catch_unwind(AssertUnwindSafe(|| read(b, 9, 2).map(|_| ())))), say(catch_unwind(AssertUnwindSafe(|| check::check_named(&d.f(), &d.0, 9, 2).map(|_| ()))))]
+}
+fn good() -> (Dir, Vec<Row>, File) {
+    let d = Dir::new();
+    let r = &mut Rng::new(3);
+    let traces: Vec<Vec<Row>> = (0..12).map(|t| { let mut s = String::from("You are an agent of the shop. Do the work well and say so.\nAnswer in short words, always, for all of the people.\nNever give a price that the list of the shop does not have, and never say that a thing is there when it is not.\nAsk one question at a time, wait for the answer, and then go on with the work.\n"); (0..1 + r.to(6)).map(|k| { s += &format!("the red fox {} runs ", r.to(5)); Row { i: s.clone(), o: format!("ok fox {t}"), at: 100 * t + k as i64 } }).collect() }).collect();
+    let (src, _) = write(&d, &traces, Shape { frame: 200, page: 60, start_text: 300, depth: 4, every: 4, ..SHAPE }).unwrap();
+    let f = File::open(&std::fs::read(d.f()).unwrap());
+    (d, src, f)
+}
+/// By hand: files on which I expected the reader, the check and the page to differ.
+#[test]
+fn c_files_by_hand() {
+    let (d, src, f) = good();
+    let mut bad = vec![];
+    let mut one = |name: &str, b: Vec<u8>, src: Option<&[Row]>| {
+        let v = verdicts(&d, &b);
+        let full = src.map(|s| full_check(&d, s).map(|_| ()).map_err(|e| e.to_string()));
+        println!("{name}\n    reader: {:?}\n    check_named: {:?}\n    check with the source: {full:?}", v[0], v[1]);
+        if v[0].is_ok() != v[1].is_ok() || v.iter().any(|x| x.as_ref().is_err_and(|m| m == "PANIC" || m.starts_with("ODD"))) || full.is_some_and(|x| x.is_ok() && v[0].is_err()) { bad.push(name.to_string()) }
+    };
+    one("nothing changed", f.bytes(None), Some(&src));
+    // 1. The runs of a word go back by a number near 2^64.
+    let (mut g, mut done) = (f.clone(), false);
+    'x: for p in &mut g.lists[0] {
+        // a word with two runs or more: its first two runs change places, with their ENDS (all rows: 0) the same
+        let (mut names, mut at) = (p.names.as_slice(), 0);
+        while !names.is_empty() {
+            vget(&mut names).unwrap(); let n = vget(&mut names).unwrap(); cut(&mut names, n as usize).unwrap();
+            let runs = (vget(&mut names).unwrap() >> 1) as usize;
+            let read = |s: &[u8]| { let (mut s, mut o) = (s, vec![]); while !s.is_empty() { o.push(vget(&mut s).unwrap()) } o };
+            let (a, e) = (read(&p.s[0]), read(&p.s[1]));
+            if runs >= 2 && e[at..at + 2] == [0, 0] {
+                let (x, y) = (a[at], a[at] + 1 + a[at + 1]); // run numbers x < y; now y first, then x
+                let mut a = a.clone();
+                a[at] = y; a[at + 1] = x.wrapping_sub(y + 1);
+                if runs > 2 { a[at + 2] += y - x } // the third run stays where it is
+                p.s[0].clear(); a.iter().for_each(|x| vput(&mut p.s[0], *x));
+                done = true;
+                break 'x;
+            }
+            at += runs;
+        }
+    }
+    assert!(done);
+    one("a word names its two runs in the wrong order (a step near 2^64)", g.bytes(None), Some(&src));
+    // 2. A dictionary id field with the number 0 in the header of a zstd frame.
+    fn id0(z: &[u8]) -> Vec<u8> { let mut z = z.to_vec(); let at = if z[4] & 0x20 != 0 { 5 } else { 6 }; z[4] |= 1; z.insert(at, 0); z }
+    one("a frame whose zstd header has a dictionary id field that says 0", f.bytes(Some((0, id0))), Some(&src));
+    let n = f.frames.len();
+    one("a page of words with such a header", f.bytes(Some((n, id0))), Some(&src));
+    // 3. A word in no run.
+    let mut g = f.clone();
+    let p = g.lists[0].last_mut().unwrap();
+    vput(&mut p.names, 0); vput(&mut p.names, 2); p.names.extend(b"zz"); vput(&mut p.names, 0);
+    one("a word that is in no run", g.bytes(None), Some(&src));
+    let mut g = f.clone();
+    let p = g.lists[0].last_mut().unwrap();
+    vput(&mut p.names, 0); vput(&mut p.names, 2); p.names.extend(b"zz"); vput(&mut p.names, 1);
+    one("a common word that is in no run", g.bytes(None), Some(&src));
+    let mut g = f.clone();
+    let p = g.lists[1].last_mut().unwrap();
+    vput(&mut p.names, 0); vput(&mut p.names, 1); vput(&mut p.names, 0);
+    one("a longer key that is in no run", g.bytes(None), Some(&src));
+    // 4. A block in no run; a block of only a sign.
+    let mut g = f.clone();
+    let mut b = g.blocks.clone().unwrap(); b[0] += 1; b.extend([1, b'\n', 0, 0, 0, 0]); g.blocks = Some(b);
+    one("a popular block in no run", g.bytes(None), Some(&src));
+    println!("differ: {bad:#?}");
+    assert!(bad.is_empty(), "{} files on which the sides differ: {bad:#?}", bad.len());
+}
+
+/// Random changes behind right checksums. The two sides must say the same, with no panic; and a frame or a page never
+/// holds more than the reader says before the read.
+#[test]
+fn d_changed_files() {
+    let n: u64 = std::env::var("REVIEW_CHANGES").map_or(20_000, |s| s.parse().unwrap());
+    let d = Dir::new();
+    let mut files = vec![good().2];
+    for s in 0..60 { let (t, shape) = store(s); let e = Dir::new(); let Ok((src, _)) = write(&e, &t, Shape { level: 1, ..shape }) else { continue }; if !src.is_empty() && src.len() < 80 { files.push(File::open(&std::fs::read(e.f()).unwrap())) } }
+    let (mut both, mut no, mut differ, mut most) = (0, 0, BTreeMap::<String, (u32, u64)>::new(), 0usize);
+    let special = [0, 1, 2, 3, 127, 128, 255, 1023, 1024, 4096, 8192, u32::MAX as u64, 1 << 32, (1 << 32) + 1, i64::MAX as u64, 1 << 63, u64::MAX, u64::MAX - 1, u64::MAX - 2, u64::MAX - 5];
+    for seed in range("REVIEW_CHANGE_SEEDS", 0..n) {
+        let r = &mut Rng::new(seed ^ 0xC0DE);
+        let mut f = files[if r.yes(3) { 0 } else { r.to(files.len()) }].clone();
+        for _ in 0..1 + r.to(2) {
+            let l = r.to(f.lists.len());
+            let which = r.to(13);
+            let mut tmp = vec![];
+            if which == 10 { vput(&mut tmp, 0) }
+            let b: &mut Vec<u8> = match which {
+                0 | 1 => { let i = r.to(f.frames.len()); &mut f.frames[i].0 }
+                2 => { let i = r.to(f.frames.len()); f.frames[i].1[r.to(3)] = if r.yes(2) { special[r.to(special.len())] } else { r.to(5) as u64 }; continue }
+                3 => { let i = r.to(f.runs.len()); f.runs[i][r.to(2)] = if r.yes(3) { special[r.to(special.len())] } else { r.to(9) as u64 }; continue }
+                4..=9 if !f.lists[l].is_empty() => { let i = r.to(f.lists[l].len()); let p = &mut f.lists[l][i]; match which { 4 | 5 => &mut p.names, 6 | 7 => &mut p.s[0], 8 => &mut p.s[1], _ => &mut p.s[2] } }
+                10 if !f.lists[l].is_empty() => { let i = r.to(f.lists[l].len()); if r.yes(2) { f.lists[l][i].before ^= 1; continue } &mut f.lists[l][i].first }
+                11 if f.blocks.is_some() => f.blocks.as_mut().unwrap(),
+                _ => { f.start = [&b""[..], b"x", b"some start text of a pack that is not the old one"][r.to(3)].to_vec(); continue }
+            };
+            let most = if r.yes(2) { 40 } else { usize::MAX };
+            let at = r.to(b.len().min(most).max(1)).min(b.len());
+            match r.to(6) {
+                0 if at < b.len() => b[at] = b[at].wrapping_add([1, 2, 255, 254][r.to(4)]),
+                1 if at < b.len() => b[at] ^= 1 << r.to(8),
+                2 if at < b.len() => { b.remove(at); }
+                3 => b.insert(at, r.to(6) as u8),
+                4 | 5 => { let mut s = &b[at..]; let n = vget(&mut s).map_or(0, |_| b.len() - at - s.len()); let mut v = vec![]; let x = if r.yes(3) { 0u64.wrapping_sub(1 + r.to(12) as u64) } else { special[r.to(special.len())] }; vput(&mut v, x); b.splice(at..at + n, v); }
+                _ => {}
+            }
+        }
+        // The footer says what the file has: as many rows as its runs.
+        let rows: u64 = f.runs.iter().fold(0, |a, x| a.wrapping_add(x[0]));
+        if rows < 100_000 && !r.yes(20) { f.foot.rows = rows as u32 }
+        let odd: Option<(usize, fn(&[u8]) -> Vec<u8>)> = None;
+        let b = f.bytes(odd);
+        let v = verdicts(&d, &b);
+        if let Ok(p) = Pack::open(Box::new(b.clone()), 9, 2) {
+            for i in 0..p.frames().len() { let (_, k) = peak(|| drop(p.frame(i))); let m = p.frame_memory(i); assert!(k <= m + 400, "seed {seed}: frame {i} held {k}, says {m}"); most = most.max(k) }
+            for i in 0..p.pages(1) { let mut s = Bits::new(p.rows()); let (_, k) = peak(|| drop(p.page(1, i, |_| Some(true), |w| w.take(None, &mut s)))); let m = p.page_memory(1, i).unwrap(); assert!(k <= m + 400, "seed {seed}: page {i} held {k}, says {m}") }
+        }
+        let odd = v.iter().any(|x| x.as_ref().is_err_and(|m| m == "PANIC" || m.starts_with("ODD")));
+        match (&v[0], &v[1]) {
+            (Ok(_), Ok(_)) => both += 1,
+            (Err(_), Err(_)) if !odd => no += 1,
+            (a, c) => { differ.entry(format!("reader {a:?} / check {c:?}")).or_insert((0, seed)).0 += 1 }
+        }
+    }
+    println!("changed files: both take {both}, both refuse {no}, most bytes of a frame read {most}; differ: {differ:#?}");
+    assert!(differ.is_empty());
+}
+
+// ---- memory ----
+fn memory(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>, limit: usize) -> bool {
+    let d = Dir::new();
+    let (mut w, mut src) = (Writer::new(&d.0, SHAPE).unwrap(), BTreeMap::new());
+    let (mut hold, mut kept) = (0, 0);
+    let t0 = std::time::Instant::now();
+    // The rows come one trace at a time and are not counted; the source of the check is kept outside of the count.
+    for t in traces {
+        let mut over = None;
+        for r in &t { let (x, k) = peak(|| w.row(&r.i, &r.o, r.at).unwrap()); hold = hold.max(k); if x.is_some() { over = x; break } }
+        if over.is_some() { println!("{name}: a trace stays out: {over:?}"); continue }
+        for (n, r) in w.end_trace().unwrap().iter().zip(t) { src.insert(*n, r); }
+        kept += 1;
+    }
+    let (made, a) = peak(|| w.finish(&d.f(), 9, 2));
+    let (made, wt) = (made.unwrap(), t0.elapsed());
+    let t0 = std::time::Instant::now();
+    let (c, b) = peak(|| check::check(&d.f(), &d.0, 9, 2, &mut |n: u32| { ON.with(|o| o.set(false)); let r = &src[&n]; let t = Text { input: r.i.clone(), output: r.o.clone(), started_at: r.at }; ON.with(|o| o.set(true)); Ok(Some(t)) }));
+    c.unwrap();
+    println!("{name}: traces {kept}, rows {}, frames {}, new text {}, file {}, words {}, common {}, lists {:?}, left out {}\n    writer: {} MiB (rows: {} MiB), {wt:?}; check: {} MiB, {:?}", made.rows, made.frames, made.new_text, made.bytes, made.words, made.common_words, made.lists, made.lists_left_out, a >> 20, hold >> 20, b >> 20, t0.elapsed());
+    a.max(b) <= limit
+}
+/// Five large outputs, each word once in the pack: numbers, ids. The stop rule of the page is 512 MiB.
+#[test]
+#[ignore]
+fn e_memory_of_large_outputs() {
+    let mut r = Rng::new(1);
+    let mut one = |n: usize| { let mut s = String::with_capacity(n); while s.len() + 8 < n { s += &format!("{:x} ", r.next() & 0xFF_FFFF) } s };
+    let traces: Vec<Vec<Row>> = (0..5).map(|t| vec![Row { i: format!("read file {t}"), o: one(MAX_ROW - 100), at: t }]).collect();
+    assert!(memory("5 outputs of 4 MiB of ids", &mut traces.into_iter(), 512 << 20));
+}
+/// One output of lines that hold one word each, in a JSON string (`\nab\ncd`): two words at each position.
+#[test]
+#[ignore]
+fn e_memory_of_escaped_lines() {
+    let kb: usize = std::env::var("REVIEW_KB").map_or(1024, |s| s.parse().unwrap());
+    let long: String = "\\nsrc".repeat((kb << 10) / 5);
+    // Many short outputs of two words, so that list 2 has more keys than the later ones.
+    let mut t = vec![Row { i: "list".into(), o: long, at: 0 }];
+    t.extend((0..600).map(|n| Row { i: String::new(), o: format!("u{} v{}", n % 25, n / 25), at: 1 + n }));
+    let traces = vec![t];
+    assert!(memory(&format!("{kb} KiB of escaped lines"), &mut traces.into_iter(), 512 << 20));
+}
