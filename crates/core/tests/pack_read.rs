@@ -1032,6 +1032,109 @@ fn the_check_and_the_reader_agree_on_every_made_file() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// One small change of some plain bytes: a bit, a number one higher, a byte less, a byte more.
+fn changed(b: &mut Vec<u8>, r: &mut Rng) {
+    if b.is_empty() {
+        return b.push(r.below(256) as u8);
+    }
+    let i = r.below(b.len());
+    match r.below(4) {
+        0 => b[i] ^= 1 << r.below(8),
+        1 => b[i] = b[i].wrapping_add(1),
+        2 => {
+            b.remove(i);
+        }
+        _ => b.insert(i, r.below(256) as u8),
+    }
+}
+/// The join: a good pack with one small change INSIDE a packed block, a page, a frame, the directory or the footer,
+/// put together again with right lengths and checksums. A changed bit of the file itself is found by a checksum; these
+/// files reach every rule behind the checksums. The check and the reader must say the same of each.
+#[test]
+fn the_check_and_the_reader_agree_on_changed_plain_bytes() {
+    let per_file: usize = std::env::var("PACK_READ_CHANGES").ok().and_then(|n| n.parse().ok()).unwrap_or(1500);
+    let (mut wrong, mut n, mut r) = (vec![], [0; 2], Rng(2026));
+    for name in ["normal/c.pack", "normal/larger.pack"] {
+        let raw = Raw::read(&file(name));
+        for i in 0..per_file {
+            let mut x = raw.clone();
+            let what = r.below(10);
+            let b = match what {
+                0..=2 => {
+                    let kind = [START, DIRECTORY, WORD_PAGES, KEY_PAGES, BLOCKS][r.below(5)];
+                    let mut p = x.plain(kind);
+                    changed(&mut p, &mut r);
+                    x.put(kind, &p);
+                    x.file()
+                }
+                3..=5 => {
+                    let words = r.below(3) == 0;
+                    let t = x.tables(words);
+                    let list = r.below(t.len());
+                    if t[list].is_empty() {
+                        continue;
+                    }
+                    let (k, which) = (r.below(t[list].len()), r.below(2));
+                    x.page_of(words, list, k, which, |b, _| changed(b, &mut r));
+                    x.file()
+                }
+                6 | 7 => {
+                    let (d, start) = (x.dir(), x.plain(START));
+                    let z = &x.bytes[x.at(FRAMES)][..d.frames[0].0[0] as usize];
+                    let mut p = zstd::bulk::Decompressor::with_dictionary(&start).unwrap().decompress(z, d.frames[0].0[1] as usize).unwrap();
+                    changed(&mut p, &mut r);
+                    x.frame(&p);
+                    x.file()
+                }
+                8 => {
+                    let mut d = x.dir();
+                    let up = r.below(2) == 0;
+                    let n = if r.below(2) == 0 {
+                        let f = r.below(d.frames.len());
+                        &mut d.frames[f].0[r.below(5)]
+                    } else {
+                        let run = r.below(d.runs.len());
+                        &mut d.runs[run][r.below(2)]
+                    };
+                    *n = if up { n.wrapping_add(1) } else { n.wrapping_sub(1) };
+                    x.put_dir(&d);
+                    x.file()
+                }
+                _ => {
+                    let (field, up, part) = (r.below(6), r.below(2) == 0, r.below(x.foot.parts.len()));
+                    x.file_with(|f| {
+                        let step = |n: &mut u32| *n = if up { n.wrapping_add(1) } else { n.wrapping_sub(1) };
+                        match field {
+                            0 => step(&mut f.rows),
+                            1 => step(&mut f.runs),
+                            2 => step(&mut f.frames),
+                            3 => f.parts[part].plain = if up { f.parts[part].plain + 1 } else { f.parts[part].plain.wrapping_sub(1) },
+                            4 => f.parts[part].flags ^= 1 << (part % 3),
+                            _ => f.parts[part].kind ^= 1 << (part % 5),
+                        }
+                    })
+                }
+            };
+            let reader = match catch_unwind(AssertUnwindSafe(|| read_all(&b))) {
+                Ok(Ok(_)) => Ok(true),
+                Ok(Err(Fault::Wrong(_))) => Ok(false),
+                Ok(Err(e)) => Err(format!("the reader: {e}")),
+                Err(_) => Err("the reader: a panic".to_string()),
+            };
+            match (reader, check_takes(&b)) {
+                (Ok(x), Ok(y)) if x == y => n[x as usize] += 1,
+                (x, y) => {
+                    let says = read_all(&b).err().map(|e| e.to_string());
+                    wrong.push(format!("{name}, change {i} (kind {what}): the reader takes it: {x:?} ({says:?}), the check takes it: {y:?}"))
+                }
+            }
+        }
+    }
+    eprintln!("changed plain bytes: both take {}, both refuse {}", n[1], n[0]);
+    assert!(wrong.is_empty(), "{} files:\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
+    assert!(n[0] > 100 && n[1] > 100, "the changes are of one kind only: {n:?}");
+}
+
 /// What the made frames give, not only that they open.
 #[test]
 fn the_texts_of_made_frames() {

@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn the_bound_of_a_packed_block_is_the_one_of_zstd() {
-        for n in [0, 1, 100, 2047, 2048, (128 << 10) - 1, 128 << 10, (128 << 10) + 1, MAX_PAGE, MAX_FRAME, MAX_TABLE, 1 << 30] {
+        for n in [0, 1, 100, 2047, 2048, 65_536, (128 << 10) - 1, 128 << 10, (128 << 10) + 1, MAX_PAGE, MAX_FRAME, MAX_TABLE, 1 << 30] {
             assert_eq!(packed_bound(n), zstd::zstd_safe::compress_bound(n), "{n}");
         }
     }
@@ -524,6 +524,27 @@ mod tests {
             code(&has, 0, &mut a, &mut b);
             assert_eq!((a, b), (ends, others));
         }
+    }
+
+    /// The same as `the_longest_word_fits`, with the words as the WRITER gets them (`each_word`, not the analyzer).
+    #[test]
+    fn the_longest_word_of_the_writer_fits() {
+        use crate::tokenizer::{each_word, MAX_WORD_BYTES};
+        let (mut most, mut room) = (0, Default::default());
+        for c in '\0'..=char::MAX {
+            let (a, b) = (c.len_utf8(), c.to_lowercase().map(char::len_utf8).sum::<usize>());
+            if b <= a {
+                continue;
+            }
+            let k = (MAX_WORD_BYTES - 1) / a;
+            let w = c.to_string().repeat(k) + &"a".repeat(MAX_WORD_BYTES - 1 - k * a);
+            each_word::<()>(&w, &mut room, |_, w| {
+                most = most.max(w.len());
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert!(most == 382 && most <= MAX_WORD, "the longest word has {most} bytes");
     }
 
     // ---- the tests of the writer (gate 2): a footer with a SKIP part, an unknown kind and an empty part ----

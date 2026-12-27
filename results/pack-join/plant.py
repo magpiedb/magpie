@@ -3,7 +3,7 @@
     python3 results/pack-join/plant.py [a part of a name ..]     from the repo root, with nothing else building
 
 It plants one bug at a time in crates/core/src/pack/, runs the tests of the join in a release build
-(`--test pack_join --test pack_read`), puts the file back, and says which tests fail. A bug that no test catches
+(`--test pack_join --test pack_read --test pack_write`, every test to its end), puts the file back, and says which tests fail. A bug that no test catches
 is NOT CAUGHT. With no name it plants every bug and writes planted.json next to itself.
 The bugs of each side alone have their own lists: results/pack-gate1/plant.py (the reader) and
 `write::testing::plant` (the writer; test `the_check_finds_every_planted_bug`). The bugs here are of the JOIN: a
@@ -34,7 +34,7 @@ bugs=[
  ("the writer says kind 0 for its longer lists", W, "vput(&mut head, KEY_KIND);", "vput(&mut head, 0);"),
  ("the writer gives the latest time of a frame a ms too early", W, "zig(lo.wrapping_sub(time)), hi.wrapping_sub(lo) as u64] {", "zig(lo.wrapping_sub(time)), (hi.wrapping_sub(lo) as u64).saturating_sub(1)] {"),
 ]
-TESTS='cargo test --release -p magpiedb --test pack_join --test pack_read -- --test-threads=4 2>&1'
+TESTS='cargo test --release --no-fail-fast -p magpiedb --test pack_join --test pack_read --test pack_write -- --test-threads=4 2>&1'
 out=[]; only=sys.argv[1:]
 clean=subprocess.run(TESTS,shell=True,capture_output=True,text=True)
 assert clean.returncode==0 and 'FAILED' not in clean.stdout, 'the tests fail with no planted bug'
