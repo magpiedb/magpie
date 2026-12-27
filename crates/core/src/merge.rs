@@ -66,10 +66,11 @@ const MIN_LEVEL_DOCS: usize = 10_000;
 /// The grow rule (D703): a merge gives at least this many times the documents of its oldest segment (3 / 2). Else the
 /// rule passes over that segment (`merge_run`).
 const GROW: (usize, usize) = (3, 2);
-/// Does the grow rule hold in `traces/` too? `true`: both indexes. `false`: the span index only. This is the one place.
-/// `true` writes fewer bytes, `false` keeps lists of traces at fewer segments
-/// (`results/cost-2026-12-26/merge-grow/README.md` has both).
-const GROW_TRACES: bool = true;
+/// Does the grow rule hold in `traces/` too? This is the one place. `false`: the span index only. With `true` fewer bytes
+/// are written, but paging the traces is slower, and the summary of a deleted trace, with its previews of the input and
+/// the output, stays on the disk longer: there every commit replaces summaries, so `Seg::take` cannot tell a delete
+/// (`results/cost-2026-12-26/merge-grow/README.md`).
+const GROW_TRACES: bool = false;
 /// `Cap::Share` never goes below this: smaller indexes are searched on one thread anyway (`query.rs`, `run`).
 const MIN_SHARE_DOCS: usize = 50_000;
 
@@ -239,6 +240,9 @@ struct Seg {
     held: bool,
     /// Worth writing again alone, to drop its deleted documents (`CappedMerges::seg`).
     dead: bool,
+    /// The grow rule never passes over it: the merge takes deleted documents off the disk. In the span index: it has ANY
+    /// deleted document. In `traces/`, where each commit replaces summaries: it is `dead`.
+    take: bool,
 }
 
 impl Seg {
@@ -361,13 +365,14 @@ impl CappedMerges {
 
     fn seg(&self, s: &SegmentMeta, held: bool) -> Seg {
         let times = (self.times)(s);
-        let mut seg = Seg { ids: vec![s.id()], newest: times.map_or(i64::MAX, |t| t.1), docs: s.num_docs() as usize, max_doc: s.max_doc() as usize, held, dead: false };
+        let mut seg = Seg { ids: vec![s.id()], newest: times.map_or(i64::MAX, |t| t.1), docs: s.num_docs() as usize, max_doc: s.max_doc() as usize, held, dead: false, take: false };
         // Is it worth writing again alone, to drop its deleted documents? Not a segment that crosses the retention
         // cutoff: its dead documents are the old ones, and the rest of it gets old too, soon. It goes as a whole
         // file then (module doc).
         let cutoff = self.retire_before.load(Relaxed);
         let retiring = times.is_some_and(|(oldest, newest)| oldest < cutoff && newest.saturating_sub(cutoff) <= RETIRE_WITHIN_MS);
         seg.dead = seg.many_dead() && (!retiring || crate::store::testing::REWRITE_RETIRING.load(Relaxed));
+        seg.take = if matches!(self.cap, Cap::Docs(_)) { seg.max_doc > seg.docs } else { seg.dead };
         seg
     }
 
@@ -401,7 +406,7 @@ impl CappedMerges {
         let (cap, count_dead) = self.cap(&listed);
         let mut order = self.order(&listed, &held);
         for s in order.iter_mut().filter(|s| !s.held) {
-            (s.max_doc, s.dead) = (s.docs, false); // as it is after the purge
+            (s.max_doc, s.dead, s.take) = (s.docs, false, false); // as it is after the purge
         }
         loop {
             let mut next = merges(&order, cap, count_dead, RULE, true, self.grow());
@@ -419,6 +424,7 @@ impl CappedMerges {
                     max_doc: docs,
                     held: false,
                     dead: false,
+                    take: false,
                 };
                 order.splice(r, [joined]);
             }
@@ -501,7 +507,9 @@ fn old_versions(order: &[Seg], cap: usize, found: &[Range<usize>]) -> Vec<Range<
 /// `GROW` times the documents of its OLDEST segment, that segment stays, and the next 8 neighbours are looked at.
 /// - Only the oldest, never the biggest: a small segment before a big one would wait for ever (20,000 commits in
 ///   bursts left 2,479 segments, `commits_in_bursts_do_not_pile_up_segments`).
-/// - Not a `dead` one: the merge takes its deleted documents off the disk.
+/// - Not one with a deleted document (`Seg::take`): the merge takes it off the disk, as soon as without this rule. The
+///   segment is clean then, and is passed over again. Without this, 582 of 669 deleted traces were still on the disk after
+///   an hour of 2 spans/s; before the grow rule each was gone in 13 s.
 // ponytail: a few small segments with an old time, between two finished ones (a late import of old spans), wait for
 // neighbours that may never come. Give such a run its own rule if `Store::segments` shows them pile up.
 fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, (least, max): (usize, usize), same_level: bool, grow: bool, out: &mut Vec<Range<usize>>) {
@@ -526,7 +534,7 @@ fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, (least, max): (usize, 
                 sum += rest[n].docs;
                 n += 1;
             }
-            if grow && !rest[0].dead && sum * GROW.1 < rest[0].docs * GROW.0 {
+            if grow && !rest[0].take && sum * GROW.1 < rest[0].docs * GROW.0 {
                 i += 1; // the oldest one stays: the merge would write it again for too little
                 continue;
             }
@@ -1523,10 +1531,11 @@ mod tests {
         }
     }
 
-    /// What the grow rule passes over, and what not: a segment with many deleted documents is written again with the 7
-    /// after it, so that its deleted documents leave the disk.
+    /// What the grow rule passes over, and what not: a segment with ONE deleted span is written again with the 7 after it,
+    /// so that the text of the span leaves the disk as soon as without the rule. `traces/` without the grow rule merges it
+    /// always; with it, only with many deleted documents (every commit replaces summaries there).
     #[test]
-    fn the_grow_rule_passes_over_one_large_old_segment_and_never_over_a_dead_one() {
+    fn the_grow_rule_passes_over_one_large_old_segment_and_never_over_a_deleted_span() {
         let cap = Cap::Docs(1_000_000);
         let started = |cap: Cap, sizes: &[(u32, u32)]| -> Vec<Vec<u32>> {
             let (_i, m) = metas(&sizes.iter().map(|s| s.0).collect::<Vec<_>>());
@@ -1535,30 +1544,38 @@ mod tests {
         };
         for cap in growing() {
             let few = [(10, 0); 7];
-            assert!(started(cap, &[&[(30_000, 0)], &few[..]].concat()).is_empty(), "{cap:?}: 70 documents do not write 30,000 again");
-            assert_eq!(started(cap, &[&[(30_000, 0)], &few[..], &[(10, 0)]].concat()), [vec![10; 8]], "{cap:?}");
+            assert!(started(cap, &[&[(20_000, 0)], &few[..]].concat()).is_empty(), "{cap:?}: 70 documents do not write 20,000 again");
+            assert_eq!(started(cap, &[&[(20_000, 0)], &few[..], &[(10, 0)]].concat()), [vec![10; 8]], "{cap:?}");
             // Just 1.5 times the oldest: one merge of all.
             assert_eq!(started(cap, &[&[(700, 0)], &[(50, 0); 7][..]].concat()).len(), 1, "{cap:?}");
             assert!(started(cap, &[&[(701, 0)], &[(50, 0); 7][..]].concat()).is_empty(), "{cap:?}");
-            // 40% deleted: it goes with the 7 after it. 30%: it waits, as a segment with no deleted document.
-            assert_eq!(started(cap, &[&[(30_000, 12_000)], &few[..]].concat()), [[&[18_000], &[10; 7][..]].concat()], "{cap:?}");
-            assert!(started(cap, &[&[(30_000, 9_000)], &few[..]].concat()).is_empty(), "{cap:?}");
+            assert_eq!(started(cap, &[&[(20_000, 8_000)], &few[..]].concat()), [[&[12_000], &[10; 7][..]].concat()], "{cap:?}");
+            for deleted in [1, 6_000] {
+                let want: Vec<Vec<u32>> = if cap == Cap::Share(8) { vec![] } else { vec![[&[20_000 - deleted], &[10; 7][..]].concat()] };
+                assert_eq!(started(cap, &[&[(20_000, deleted)], &few[..]].concat()), want, "{cap:?}, {deleted} deleted");
+            }
+            // The second one has it: the clean one before it stays, and the second goes with the 7 after it.
+            if cap != Cap::Share(8) {
+                assert_eq!(started(cap, &[&[(20_000, 0), (6_000, 1)], &few[..]].concat()), [[&[5_999], &[10; 7][..]].concat()], "{cap:?}");
+            }
         }
         if !GROW_TRACES {
-            assert_eq!(started(Cap::Share(8), &[&[(30_000, 0)], &[(10, 0); 7][..]].concat()).len(), 1);
+            for deleted in [0, 1] {
+                assert_eq!(started(Cap::Share(8), &[&[(20_000, deleted)], &[(10, 0); 7][..]].concat()).len(), 1);
+            }
         }
-        assert_eq!(started(cap, &[&[(10, 0); 7][..], &[(30_000, 0)]].concat()).len(), 1, "a large one that is not the oldest is taken");
+        assert_eq!(started(cap, &[&[(10, 0); 7][..], &[(20_000, 0)]].concat()).len(), 1, "a large one that is not the oldest is taken");
     }
 
-    /// A purge asks the same rule: it does not join a segment with 7 small neighbours that have nothing deleted.
+    /// A purge asks the same rule: for one deleted document in a small segment it does not write the large one before it.
     #[test]
     fn a_purge_follows_the_grow_rule() {
         for cap in growing() {
-            let (_i, m) = metas(&[30_000, 10, 10, 10, 10, 10, 10, 10]);
-            let all: Vec<SegmentMeta> = m.into_iter().enumerate().map(|(i, s)| if i == 0 { s.with_delete_meta(300, 1) } else { s }).collect();
+            let (_i, m) = metas(&[20_000, 10, 10, 10, 10, 10, 10, 10]); // (a deleted document in the first: the rule takes all 8)
+            let all: Vec<SegmentMeta> = m.into_iter().enumerate().map(|(i, s)| if i == 1 { s.with_delete_meta(5, 1) } else { s }).collect();
             let (rule, started) = asked(cap, &all, &[]);
             assert!(started.is_empty(), "{cap:?}");
-            assert_eq!(plan_of(&rule, &all), [vec![0]], "{cap:?}");
+            assert_eq!(plan_of(&rule, &all), [vec![1]], "{cap:?}");
         }
     }
 
