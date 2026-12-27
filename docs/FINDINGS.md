@@ -12187,7 +12187,7 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 **Forms that were wrong.**
 
-- Passing over the biggest segment, not the oldest, left 2,479 segments after 20,000 commits in bursts. The rule leaves 25.
-- Without the exception for deletes, 582 of 669 deleted spans were still on the disk after an hour at 2 spans/s (an earlier run, not in the folder).
+- Passing over the biggest segment, not the oldest, left up to 2,479 segments at once in 20,000 commits in bursts. With the rule: at most 25 (`bursts.txt`).
+- Without the exception for deletes, 582 of 669 deleted spans were still on the disk after an hour at 2 spans/s (`deleted-no-exception.jsonl`).
 
 **OPEN.** Many tenants, `pieces` under this load, days of load, query times on S3.
