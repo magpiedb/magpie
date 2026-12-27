@@ -934,3 +934,54 @@ fn the_shared_query_examples_are_read() {
         assert!(Question::new(f).is_ok_and(|q| q.has_text()), "{f:?}");
     }
 }
+
+/// The normal packs of the second writer (`pack-trial/writer.py`, made from the format page alone): files that the
+/// writer of the engine did not make, one with longer lists of a kind that is left out, one with no longer list,
+/// one with no start text and no block. The control scans the texts that the reader gives of the file itself.
+#[test]
+fn the_packs_of_the_second_writer_have_the_count_of_their_texts() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/packs");
+    let normal: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("normal.json")).unwrap()).unwrap();
+    let (mut a, mut files, mut asked, mut with_rows, mut left_out) = (magpiedb::internals::analyzer(), 0, 0, 0, 0);
+    for n in normal.as_array().unwrap() {
+        let name = n["file"].as_str().unwrap();
+        // Its lists are right only for ASCII text (`pack-join.md`, part 2, G): the check before a publish refuses it.
+        if name == "utf8.pack" {
+            continue;
+        }
+        let bytes = std::fs::read(dir.join("normal").join(name)).unwrap();
+        let foot = Footer::read(bytes.len() as u64, |at, n| Ok(bytes[at as usize..at as usize + n].to_vec())).expect("a footer");
+        let pack = Pack::open(Box::new(bytes.clone()), foot.id, foot.generation).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (mut rows, mut input) = (vec![], vec![]);
+        for i in 0..pack.frames().len() {
+            let u = pack.frame(i).unwrap();
+            for row in u.rows() {
+                input.clear();
+                u.input(row, &mut input);
+                rows.push(Row { input: String::from_utf8(input.clone()).unwrap(), output: String::from_utf8(u.output(row).unwrap().to_vec()).unwrap(), at: 0, kind: KINDS[0] });
+            }
+        }
+        left_out += pack.lists_left_out() as u64;
+        let docs = rows.iter().map(|x| [doc(&mut a, &x.input), doc(&mut a, &x.output)]).collect();
+        let w = World { packs: vec![pack], files: vec![bytes], rows: vec![rows], docs: vec![docs], dead: vec![None], starts: AtomicU64::new(0) };
+        files += 1;
+        let r = &mut Rng(files);
+        for i in 0..150 {
+            let t = |r: &mut Rng| Filter { text: Some(a_text(r, &w).0), ..Default::default() };
+            let f = match i % 4 {
+                0 => t(r),
+                1 => Filter { not: Some(Box::new(t(r))), ..Default::default() },
+                2 => Filter { and: vec![t(r), t(r)], ..Default::default() },
+                _ => Filter { or: Some(vec![t(r), t(r)]), ..Default::default() },
+            };
+            let (Ok(q), Ok(c)) = (Question::new(&f), ready(&mut a, &f)) else { continue };
+            let want = w.control(&c)[0].len() as u64;
+            let (n, _) = q.count(&w.all(), &alone(&w), &Limits { threads: 1, sets: if i % 3 == 0 { 0 } else { MAX_SETS } }).unwrap_or_else(|e| panic!("{name}: {f:?}: {e}"));
+            assert_eq!(n, want, "{name}: {f:?}");
+            asked += 1;
+            with_rows += (n > 0) as u64;
+        }
+    }
+    println!("files {files}, questions {asked}, with a row {with_rows}, files with lists left out {left_out}");
+    assert!(files == 8 && asked > 800 && with_rows > 300 && left_out == 1);
+}
