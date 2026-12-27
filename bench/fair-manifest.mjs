@@ -119,7 +119,7 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     versions,
     keep_stores: process.env.KEEP_STORES === '1',
     untimed: process.env.FAIR_UNTIMED === '1', // a check of answers only (bench/run-fair.sh): never publishable
-    pieces: process.env.FAIR_PIECES === '1', // Magpie's stores with Options::pieces (bench/run-fair.sh FAIR_PIECES=1); not the default
+    pieces: process.env.FAIR_PIECES === '1', // Magpie's stores with Options::pieces (bench/run-fair.sh FAIR_PIECES=1), the default of the product since D710
     heavy_wrap: process.env.FAIR_HEAVY_WRAP || null, // a command each build and step ran under (bench/run-fair.sh), e.g. a heavy-job slot
     // bench/fair-quiet.mjs: the limits of this run; a timed run with other limits than GATE_DEFAULTS is not publishable
     quiet_gate: { max_load: Number(process.env.FAIR_MAX_LOAD ?? GATE_DEFAULTS.max_load), timed_max_load: Number(process.env.FAIR_TIMED_MAX_LOAD ?? GATE_DEFAULTS.timed_max_load),

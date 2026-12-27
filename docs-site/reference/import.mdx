@@ -42,7 +42,7 @@ The server must not run on the same store: the import is a writer, and with a se
 | `--durability` | `none` | As for the server. `none` is right for an import: after a crash, run it again. |
 | `--prices` | the built-in table | The server's price table. Since 0.2.0: the table in the box, the file over it, and `--no-builtin-prices` (only the file). A span with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
 | `--mask` | none | The server's mask policy. Old traces are masked as live ingest masks them, before they are stored ([Masking](/reference/mapping-cost-masking#masking)). |
-| `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
+| `--pieces` | `on` | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). `off`: every new text whole. A store opens with either value. Up to 0.3.0 the default was off. A file named `on` or `off` right after `--pieces`: write `--pieces=on ./off`. |
 | `--store-block-kb` | `1024` | As the server's flag: the [size of the blocks](/reference/server#block-size) of the stored spans. Since 0.3.0. |
 
 ## Formats
@@ -99,7 +99,7 @@ Every span is written with `upsert`: it replaces the stored span with the same t
 
 ## Bad lines
 
-A line is skipped when it is not JSON, is of another format, or holds a span the store refuses. The store refuses a span with no ids, no start time, an end before the start, or `attributes` or `events` nested deeper than 64 levels.
+A line is skipped when it is not JSON, is of another format, or holds a span the store refuses. The store refuses a span with no ids, an id over 65,530 bytes, no start time, an end before the start, or `attributes` or `events` nested deeper than 64 levels.
 
 The import goes on, counts the line, and names the first 10 with file, line number and reason. In an OTLP line a refused span is skipped alone, as in live ingest. With `--strict` the first bad line ends the import.
 

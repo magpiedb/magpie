@@ -48,7 +48,11 @@ const USERS: [&str; 7] = ["u", "user-1", "user-10", "user-2", "ünï", "", "大"
 fn trace_id(r: &mut Rng, long: bool) -> String {
     let n = r.below(60);
     match n % 6 {
-        _ if long && r.chance(3) => "L".repeat(65_531 + n as usize % 2), // too long for the term dictionary
+        // Too long for the term dictionary: no build since the rule of `Span::check_ids` takes it.
+        _ if long && r.chance(3) => {
+            testing::OLD_IDS.set(true);
+            "L".repeat(65_531 + n as usize % 2)
+        }
         0 => "a".repeat(1 + n as usize / 6),
         1 => format!("{:032x}", Rng(n).next() as u128 * 0x1234_5678_9ABC_DEF1),
         2 => format!("t{n}"),
@@ -453,6 +457,7 @@ fn a_very_long_id_is_read_from_the_column() {
         s.user_id = Some("u".into());
         s
     };
+    testing::OLD_IDS.set(true); // a store of an older build
     // "b..." sorts between "a" and "c": with the terms alone, "c" would be read for the long id, and nothing for "c".
     st.write(vec![of("a".into(), 1), of("b".repeat(65_531), 2), of("c".into(), 3)]).unwrap();
     st.commit().unwrap();

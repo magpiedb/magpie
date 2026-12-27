@@ -1,0 +1,8 @@
+20,000 commits of 1 to 4,096 documents, the test `commits_in_bursts_do_not_pile_up_segments` of crates/core/src/merge.rs
+with one more line that prints its numbers. Commit efd7dd73, 2026-12-27.
+  cargo test --release -p magpiedb --lib commits_in_bursts -- --nocapture
+
+the rule (passes over the OLDEST segment):
+  Docs(1000000): at most 25 segments at once, 31367994 documents written for 6306709   (test passes)
+planted: passes over the BIGGEST segment of the window, and goes on after it:
+  Docs(1000000): at most 2479 segments at once, 17619163 documents written for 6306709   (test fails: the bound is 70)

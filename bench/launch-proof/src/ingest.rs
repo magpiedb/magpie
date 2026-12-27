@@ -67,7 +67,7 @@ pub fn run(a: Args) -> Res<bool> {
         return usage(format!("less than {min_free} GB free at {}: nothing started", work.display()));
     }
     let store = work.join("store");
-    let mut args = vec!["--dir".to_string(), store.display().to_string()];
+    let mut args = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into()]; // the default, said
     if plant == Plant::Refused {
         // planted: the server refuses every request (fewer spans allowed than one request has)
         server_args.extend(["--max-spans-per-request".into(), (batch_traces * spt as u64 - 1).max(1).to_string()]);

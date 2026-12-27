@@ -2,7 +2,8 @@ name: ci
 # Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: GitHub gives us
 # few macOS machines at once. Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
 #
-# The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py), our Tantivy,
+# The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py; all but the load
+# memory with `Options::pieces` on and off), our Tantivy,
 # the server, every S3 test against MinIO, the viewer, the end-to-end runs, and the bindings with the benchmark
 # checks. Each Rust job keeps its dependencies in a cache (Swatinem/rust-cache, never the crates of this workspace);
 # only a push to main saves one, so pull requests do not push out the caches of main.
@@ -32,7 +33,7 @@ jobs:
       - id: changes
         if: github.event_name == 'pull_request'
         run: .github/ci-changes.py HEAD^1 HEAD >> "$GITHUB_OUTPUT"
-  # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default`,
+  # The release workflows refuse a library built with a test feature of magpiedb, `pieces-off-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
   # published by hand (docs/RELEASE.md): its package refuses the test features itself (D340), and
@@ -114,6 +115,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: [model_1, model_2, scan, slow, rest]
+        # The whole suite in both modes: a store of a test opens with the default of `Options::pieces`, and the test
+        # feature turns that default off.
+        pieces: ['on', 'off']
+    env:
+      MODE: ${{ matrix.pieces == 'off' && '--features pieces-off-default' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
@@ -121,18 +127,18 @@ jobs:
         with:
           shared-key: core
           cache-bin: false
-          save-if: ${{ matrix.shard == 'rest' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+          save-if: ${{ matrix.shard == 'rest' && matrix.pieces == 'on' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: |
           .github/core-tests.py ${{ matrix.shard }} > "$RUNNER_TEMP/processes"
           targets=$(sed 's/ -- .*//' "$RUNNER_TEMP/processes" | sort -u | tr '\n' ' ')
-          # shellcheck disable=SC2086 # $targets is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
+          # shellcheck disable=SC2086 # $MODE and $targets (the list of --test flags) are split on purpose
+          cargo test --release --locked -p magpiedb $MODE ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
           # One process for each line, at the same time. The stores of the tests are in memory (/dev/shm): a sync to the
           # disk of the runner costs more than the test.
           pids=()
           while read -r args; do
             # shellcheck disable=SC2086
-            ( set -o pipefail; TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $args < /dev/null 2>&1 | sed -u "s/^/[$((${#pids[@]} + 1))] /" ) &
+            ( set -o pipefail; TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $MODE $args < /dev/null 2>&1 | sed -u "s/^/[$((${#pids[@]} + 1))] /" ) &
             pids+=($!)
           done < "$RUNNER_TEMP/processes"
           failed=0
@@ -145,8 +151,8 @@ jobs:
       # The unit tests stay on the disk: one asks the system to drop the pages of a file (termfile.rs), and a file in
       # /dev/shm never leaves the memory, so it would say SKIPPED there.
       - if: matrix.shard == 'rest'
-        run: cargo test --release --locked -p magpiedb --lib -- --test-threads=4
-      - if: matrix.shard == 'rest'
+        run: cargo test --release --locked -p magpiedb $MODE --lib -- --test-threads=4
+      - if: matrix.shard == 'rest' && matrix.pieces == 'on'
         run: cargo test --release --locked -p magpiedb --doc
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
   tantivy:
@@ -329,16 +335,17 @@ jobs:
         with:
           node-version: 24
       - run: sudo apt-get update && sudo apt-get install -y wamerican
-      - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
+      # The harnesses say their mode (PIECES=0 when unset). 1 is the default of the product.
+      - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4 && PIECES=1 bench/magpie/run.sh dev lz4
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node
-      - run: node bench/node/run.mjs dev
+      - run: PIECES=1 node bench/node/run.mjs dev
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
         working-directory: bindings/python
-      - run: bindings/python/.venv/bin/python bench/python/run.py dev
+      - run: PIECES=1 bindings/python/.venv/bin/python bench/python/run.py dev
   # macOS, only when started by hand: the whole of the Linux tests but the S3 tests, in 5 parts of about the same time
   # (GitHub runs at most 5 macOS jobs of us at once; in one job it took 77 minutes, run 51934464445). The shards of
   # `core-tests.py` are the ones of Linux, so a new test file runs here too. A run by hand from main saves the caches.
@@ -391,14 +398,14 @@ jobs:
       - if: matrix.part == 'packages'
         run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
       - if: matrix.part == 'packages'
-        run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
+        run: node bench/gen.mjs dev && PIECES=1 bench/magpie/run.sh dev lz4
       - if: matrix.part == 'packages'
         run: cargo build --release --locked -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
       - if: matrix.part == 'packages'
         run: npm ci && npm run build && npm test
         working-directory: bindings/node
       - if: matrix.part == 'packages'
-        run: node bench/node/run.mjs dev
+        run: PIECES=1 node bench/node/run.mjs dev
       - if: matrix.part == 'packages'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -407,4 +414,4 @@ jobs:
         run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
         working-directory: bindings/python
       - if: matrix.part == 'packages'
-        run: bindings/python/.venv/bin/python bench/python/run.py dev
+        run: PIECES=1 bindings/python/.venv/bin/python bench/python/run.py dev
