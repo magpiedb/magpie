@@ -30,7 +30,6 @@ pub(crate) mod single_segment_index_writer;
 mod stamper;
 
 use crossbeam_channel as channel;
-use smallvec::SmallVec;
 
 pub use self::doc_id_mapping::DocIdMapping;
 pub use self::index_writer::{advance_deletes, IndexWriter, IndexWriterOptions};
@@ -53,7 +52,10 @@ pub type DefaultMergePolicy = LogMergePolicy;
 // - all docs in the operation will happen on the same segment and continuous doc_ids.
 // - all operations in the group are committed at the same time, making the group
 // atomic.
-type AddBatch<D> = SmallVec<[AddOperation<D>; 4]>;
+//
+// A `Vec` (a change of Magpie): the queue has 10,000 places from the start, in each writer and again after each commit. With
+// room for four documents in each place, an empty queue was 2.5 MB.
+type AddBatch<D> = Vec<AddOperation<D>>;
 type AddBatchSender<D> = channel::Sender<AddBatch<D>>;
 type AddBatchReceiver<D> = channel::Receiver<AddBatch<D>>;
 

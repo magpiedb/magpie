@@ -1,0 +1,6 @@
+https://github.com/magpiedb/magpie/actions/runs/52083103199
+CAUGHT: before: room for four documents in each place: an_open_store_with_no_write_holds_little
+    thread 'an_open_store_with_no_write_holds_little' (3760) panicked at crates/core/tests/tenant_memory.rs:163:5: an open store with no write holds 5253875 bytes
+CAUGHT: a queue of 100,000 places: an_open_store_with_no_write_holds_little
+    thread 'an_open_store_with_no_write_holds_little' (4032) panicked at crates/core/tests/tenant_memory.rs:163:5: an open store with no write holds 6693875 bytes
+PASSES with no plant: an_open_store_with_no_write_holds_little
