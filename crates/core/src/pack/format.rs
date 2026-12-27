@@ -3,7 +3,11 @@
 //!
 //! file = parts, one after the other with no gap, then the footer, then the tail. Numbers are varints (7 bits a byte,
 //! low first) but in the footer and for checksums (CRC-32, little-endian). A packed block is one zstd frame.
-use super::util::*;
+//!
+//! THE ONE COPY of every number and limit of the format. The reader (`read.rs`), the writer (`write.rs`) and the check
+//! (`check.rs`) use this file and `util.rs`, and nothing else of each other. What the two builders had in two ways, and
+//! which one stands: `crates/core/docs/pack-join.md`.
+pub use super::util::*;
 
 /// The last 8 bytes of a pack file.
 pub const MAGIC: &[u8; 8] = b"MAGPACK\0";
@@ -63,14 +67,16 @@ pub const BLOCKS: u16 = 10;
 /// The flag of a part: a reader that does not know the part may go on, its answers are right without it. Every other
 /// flag bit is refused.
 pub const SKIP: u16 = 1;
-/// The second number of KEY_PAGES that this reader knows: the lists give the rows of a common key (3.6). With another
-/// number the parts 7 to 9 are left out.
+/// The second number of KEY_PAGES that this build writes and reads: the lists give the rows of a common key (3.6).
+/// A reader that finds another number leaves the parts 7 to 9 out.
 pub const KEY_KIND: u64 = 1;
 /// The bits of the special characters that a frame can name (3.5): ß or ẞ (1), İ (2), the Kelvin sign (4). A frame with
 /// another bit is refused.
 pub const SPECIAL: u8 = 7;
 /// The first bytes of a dictionary that zstd made itself: a start text that begins so is refused (3.3).
 pub const TRAINED: [u8; 4] = [0x37, 0xA4, 0x30, 0xEC];
+/// The first bytes of a zstd frame. A packed block is exactly one (3.1): a skippable frame has other ones.
+pub const ZSTD: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 
 /// A PLAIN sign (3.5): an ASCII byte that is no letter, no digit and no backslash. After it the tokenizer is in its
 /// start state, so no word goes over the place of a cut (the same rule as in `scan_stream.rs`, "PLAIN SIGN").
@@ -223,7 +229,46 @@ impl Footer {
 // are other rows). OTHERS: how many intervals, one less; for each the rows between * 2 + (longer than one row), and
 // for a longer one its length less 2.
 
-/// Reads the rows of one run of a key. `e`: its number of ENDS. `others`: the stream OTHERS, at this run. `nm`: the
+/// Writes the rows `has` (one for each row that can have the key, at least one of them true) to ENDS and OTHERS.
+pub fn code(has: &[bool], m: usize, ends: &mut Vec<u8>, others: &mut Vec<u8>) {
+    if has.iter().all(|x| *x) {
+        ends.push(0);
+        return;
+    }
+    let (mut k, mut c) = (has.len(), 0);
+    while k > m && has[k - 1] {
+        k -= 1;
+    }
+    if k < has.len() {
+        c = k - m + 1;
+    }
+    let (mut l, mut i) = (vec![], 0);
+    while i < k {
+        if !has[i] {
+            i += 1;
+            continue;
+        }
+        let a = i;
+        while i < k && has[i] {
+            i += 1;
+        }
+        l.push((a, i));
+    }
+    vput(ends, c as u64 * 2 + !l.is_empty() as u64);
+    if l.is_empty() {
+        return;
+    }
+    vput(others, l.len() as u64 - 1);
+    let mut last = 0;
+    for (a, b) in l {
+        vput(others, (a - last) as u64 * 2 + (b - a > 1) as u64);
+        if b - a > 1 {
+            vput(others, (b - a - 2) as u64);
+        }
+        last = b;
+    }
+}
+/// Reads what `code` wrote, but for its first number: the rows of one run of a key. `e`: its number of ENDS. `others`: the stream OTHERS, at this run. `nm`: the
 /// rows that can have the key and how many of them are before the main tree: `put(a, b)` gets each interval [a, b) of
 /// them. `nm` None: goes past the run, and tests only the form of the numbers.
 #[inline]
@@ -310,7 +355,7 @@ mod tests {
             change(&mut f);
             let b = [vec![0; 60], f.bytes()].concat();
             match read(&b) {
-                Err(Error::Wrong(m)) => assert!(m.contains(says), "{name}: {m}"),
+                Err(Fault::Wrong(m)) => assert!(m.contains(says), "{name}: {m}"),
                 other => panic!("{name}: {other:?}"),
             }
         }
@@ -345,12 +390,12 @@ mod tests {
             foot.truncate(foot.len() - TAIL);
             if change > 0 { foot.push(0) } else { foot.pop(); }
             let tail = [(foot.len() as u32).to_le_bytes().to_vec(), crc32fast::hash(&foot).to_le_bytes().to_vec(), MAGIC.to_vec()].concat();
-            assert!(matches!(read(&[vec![0; 60], foot, tail].concat()), Err(Error::Wrong(_))));
+            assert!(matches!(read(&[vec![0; 60], foot, tail].concat()), Err(Fault::Wrong(_))));
         }
         // A footer over 4 KiB: 127 parts.
         let mut f = footer();
         f.parts = (0..127).map(|i| Piece { kind: 100 + i, flags: SKIP, crc: 0, at: 0, len: 0, plain: 0 }).collect();
-        assert!(matches!(read(&f.bytes()), Err(Error::Wrong(m)) if m.contains("wrong length")));
+        assert!(matches!(read(&f.bytes()), Err(Fault::Wrong(m)) if m.contains("wrong length")));
         f.parts.pop();
         assert!(read(&f.bytes()).is_ok(), "126 parts are 4,076 bytes");
     }
@@ -427,5 +472,124 @@ mod tests {
         assert!(rows(u64::MAX, &[], 3, 2).is_err() && rows(u64::MAX - 1, &[], 3, usize::MAX).is_err());
         assert!(decode(1, &mut &[&[0, 1][..], &max].concat()[..], None, |_, _| ()).is_ok());
         assert!(rows(u64::MAX, &[0, 0], 3, 0).is_err() && rows(1, &[0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1], 3, 0).is_err());
+    }
+
+    /// splitmix64
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+
+    #[test]
+    fn the_rows_of_a_run_come_back() {
+        let mut r = Rng(5);
+        for i in 0..20_000 {
+            let n = 1 + r.below(if i % 10 == 0 { 400 } else { 12 });
+            let (m, p) = (r.below(n + 1), 1 + r.below(4));
+            let mut has: Vec<bool> = (0..n).map(|_| r.below(p) == 0).collect();
+            if r.below(2) == 0 {
+                let k = r.below(n);
+                has[k..].fill(true)
+            }
+            if !has.contains(&true) {
+                continue;
+            }
+            let (mut a, mut b) = (vec![], vec![]);
+            code(&has, m, &mut a, &mut b);
+            let (mut got, mut s, mut t) = (vec![false; n], a.as_slice(), b.as_slice());
+            let e = vget(&mut s).unwrap();
+            decode(e, &mut t, Some((n, m)), |a, b| got[a..b].fill(true)).unwrap();
+            assert!(got == has && s.is_empty() && t.is_empty());
+            let mut t = b.as_slice();
+            decode(e, &mut t, None, |_, _| panic!()).unwrap();
+            assert!(t.is_empty());
+        }
+    }
+
+    /// The example of section 3.15: the rows of `big` (rows 0 and 2 of 3, the main tree at 0), `no` and `old`.
+    #[test]
+    fn the_rows_of_the_example_of_the_page() {
+        for (has, ends, others) in [([true, false, true], vec![7], vec![0, 0]), ([false, false, true], vec![6], vec![]), ([false, true, false], vec![1], vec![0, 2])] {
+            let (mut a, mut b) = (vec![], vec![]);
+            code(&has, 0, &mut a, &mut b);
+            assert_eq!((a, b), (ends, others));
+        }
+    }
+
+    // ---- the tests of the writer (gate 2): a footer with a SKIP part, an unknown kind and an empty part ----
+
+    fn footer_w() -> Footer {
+        let mut f = Footer { format: FORMAT, schema: 14, tokenizer: TOKENIZER, start_in: START_HERE, id: 7, generation: 2, rows: 5, runs: 3, frames: 2, parts: vec![] };
+        let mut at = 0;
+        for (kind, len) in [(FRAMES, 100u64), (WORD_NAMES, 0), (KEY_PAGES, 9), (77, 4)] {
+            f.parts.push(Piece { kind, flags: if kind > WORD_ROWS { SKIP } else { 0 }, crc: kind as u32 * 3, at, len, plain: if kind == KEY_PAGES { 2 } else { 0 } });
+            at += len;
+        }
+        f
+    }
+    fn file_w(f: &Footer) -> Vec<u8> {
+        let mut b = vec![0u8; f.parts.iter().map(|p| p.len).sum::<u64>() as usize];
+        b.extend(f.bytes());
+        b
+    }
+    fn read_w(b: &[u8]) -> Res<Footer> {
+        Footer::read(b.len() as u64, |at, n| Ok(b.get(at as usize..at as usize + n).ok_or(Short)?.to_vec()))
+    }
+
+    #[test]
+    fn a_footer_with_other_parts_comes_back() {
+        let f = footer_w();
+        let b = file_w(&f);
+        assert_eq!(read_w(&b).unwrap(), f);
+        assert_eq!(f.bytes().len(), 44 + 32 * 4 + 16);
+        assert_eq!(f.part(KEY_PAGES).unwrap().at, 100);
+        assert!(f.part(START).is_none());
+    }
+
+    #[test]
+    fn a_wrong_footer_is_refused() {
+        let wrong = |change: &dyn Fn(&mut Footer), words: &str| {
+            let mut f = footer_w();
+            change(&mut f);
+            let e = read_w(&file_w(&f)).unwrap_err().to_string();
+            assert!(e.contains(words), "{e}");
+        };
+        wrong(&|f| f.format = 2, "format 2");
+        wrong(&|f| f.tokenizer = 2, "tokenizer 2");
+        wrong(&|f| f.start_in = 1, "place that is not known");
+        wrong(&|f| f.rows = MAX_PACK_ROWS as u32 + 1, "wrong numbers of rows");
+        wrong(&|f| f.runs = 6, "wrong numbers of rows");
+        wrong(&|f| f.frames = 4, "wrong numbers of rows");
+        wrong(&|f| f.parts[1].flags = 2, "a flag that is not known");
+        wrong(&|f| f.parts[3].flags = 0, "of kind 77");
+        wrong(&|f| f.parts[2].kind = FRAMES, "two parts of one kind");
+        wrong(&|f| f.parts[2].at = 99, "do not follow each other");
+        wrong(&|f| f.parts[1].len = 5, "do not follow each other");
+        // Every changed bit of the footer and of the tail, and every cut of the file.
+        let good = file_w(&footer_w());
+        for bit in (good.len() - 44 - 32 * 4 - 16) * 8..good.len() * 8 {
+            let mut b = good.clone();
+            b[bit / 8] ^= 1 << (bit % 8);
+            assert!(read_w(&b).is_err(), "bit {bit}");
+        }
+        for n in 0..good.len() {
+            assert!(read_w(&good[..n]).is_err() && read_w(&good[good.len() - n..]).is_err(), "cut at {n}");
+        }
+        // A footer over its limit: 127 parts of no bytes are 4,108 bytes.
+        let mut f = footer_w();
+        f.parts = (0..127).map(|i| Piece { kind: 100 + i, flags: SKIP, crc: 0, at: 0, len: 0, plain: 0 }).collect();
+        assert!(read_w(&file_w(&f)).unwrap_err().to_string().contains("wrong length"));
+        f.parts.pop();
+        assert!(read_w(&file_w(&f)).is_ok());
     }
 }

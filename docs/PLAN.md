@@ -1113,3 +1113,19 @@ The design: `crates/core/docs/pack-design.md`. Facts for the builders: `crates/c
 | D-pack-9 | BUILT. A frame whose latest time is before its earliest time is refused, as in the trial. Section 3.4 of the design does not say it: OPEN for the page. A writer that lets a sum of times wrap would make such a frame. |
 | D-pack-10 | Limits of gate 1, each in `agent-pack.md`: the work of a crafted frame is not bounded by a constant for each row; the limits of 3.10 allow an open pack far over the 4 MB of 8.6; no read is timed. None blocks gate 2 or 3. |
 
+
+## The tight pack: the writer of a pack file and its check (ANU-157, gate 2, 2026-12-27)
+
+The design: `crates/core/docs/pack-design.md`. The facts of the code: `crates/core/docs/agent-pack-write.md`. No store uses the module.
+
+| id | decision |
+|---|---|
+| D-pack-2-1 | BUILT. `pack::write::Writer` takes texts trace by trace and row by row. It holds the last 8 inputs and the open run. Each finished run goes to a temporary file, and `finish` makes the pack in passes over that file. |
+| D-pack-2-2 | BUILT. A list is made from sorted files on the disk, not in memory. One pass holds one run, one page and 32 MiB of entries (`Shape::chunk`). The design asked for this in 5.2. |
+| D-pack-2-3 | BUILT. What the format leaves free is chosen as the trial chose it. For the same input the file has the trial's bytes (`the_bytes_of_the_trial`, three stores). The three differences are in the agent page. |
+| D-pack-2-4 | BUILT. The writer tests the limits of a trace (5.1), not the job. The new text of a trace is known only after the rows are shared. `Writer::row` reports the trace (`Over`) and drops its rows. |
+| D-pack-2-5 | BUILT. The check (5.3, steps 1 to 5) has its own reading of the file. It also refuses every fault of form, so a file that passes is one that no reader refuses. Step 6 needs a store: gate 5. |
+| D-pack-2-6 | BUILT. Step 3 of the check compares, for each run, sums of 128-bit hashes from the lists and from the whole texts. The entries of the common keys are sorted by run on the disk, because the rows of a longer key are told from the rows of its parts. |
+| D-pack-2-7 | BUILT. An error of a pack is `pack::format::Fault`: `Io`, `Wrong` (form), `Differs` (the check), `Limit` (the writer). The public `Error` of the crate has no new case yet: gate 3 decides how a call shows a damaged pack. |
+| D-pack-2-8 | BUILT. The wrong writer of the tests (`write::testing::plant`) is only in a build with the test feature `test-pieces-by-hand`. The tool `pack-check` is an example, out of the package. |
+| D-pack-2-9 | MEASURED, one run, made-up text, a cloud machine. A pack of 64.1 MiB of new text: the writer thread held 78.1 MiB of Rust, the check thread 55.1 MiB, the process 179.4 MiB at most. The bound of 512 MiB holds. Source: `the_memory_of_a_full_pack_is_under_512_mib`. Not measured: a real data set. |

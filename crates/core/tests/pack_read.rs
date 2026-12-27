@@ -20,7 +20,6 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use magpiedb::internals::pack::format::*;
 use magpiedb::internals::pack::read::*;
-use magpiedb::internals::pack::util::*;
 
 // ---- the allocator that counts ----
 
@@ -996,7 +995,7 @@ fn the_texts_of_made_frames() {
     let (p, first, mut rows, mut want) = (open(&b).unwrap(), good.first_word(0).to_vec(), Bits::new(good.rows()), Bits::new(good.rows()));
     assert!(good.word(&first, &mut want).unwrap().is_some());
     assert!(p.word(&first, &mut rows).unwrap().is_some() && rows == want, "the first word of the page answers");
-    assert!(matches!(p.page(1, 0, |_| Some(true), |w| w.take(None, &mut rows)), Err(Error::Wrong(m)) if m.contains("bytes too many")));
+    assert!(matches!(p.page(1, 0, |_| Some(true), |w| w.take(None, &mut rows)), Err(Fault::Wrong(m)) if m.contains("bytes too many")));
     // 3.6: lists of another kind are left out, and the words still answer.
     let b = part(raw.clone(), KEY_PAGES, |b| b[1] = 2);
     let (p, r) = (open(&b).unwrap(), read_all(&b).unwrap());
@@ -1159,8 +1158,8 @@ fn an_error_of_the_folder_is_not_a_wrong_file() {
     }
     let b = file("normal/c.pack");
     let foot = (b.len() - MAX_FOOTER.min(b.len())) as u64;
-    assert!(matches!(Pack::open(Box::new(Fails(b.clone(), u64::MAX)), 0, 1), Err(Error::Io(_))));
-    assert!(matches!(Pack::open(Box::new(Fails(b.clone(), foot)), 0, 1), Err(Error::Io(_))), "the parts cannot be read");
+    assert!(matches!(Pack::open(Box::new(Fails(b.clone(), u64::MAX)), 0, 1), Err(Fault::Io(_))));
+    assert!(matches!(Pack::open(Box::new(Fails(b.clone(), foot)), 0, 1), Err(Fault::Io(_))), "the parts cannot be read");
     // And a real file reads as its bytes do.
     let f = std::fs::File::open(format!("{DATA}/normal/c.pack")).unwrap();
     let p = Pack::open(Box::new(f), 0, 1).unwrap();
@@ -1168,5 +1167,5 @@ fn an_error_of_the_folder_is_not_a_wrong_file() {
     assert_eq!(p.rows(), open(&b).unwrap().rows());
     let mut i = vec![];
     assert!(p.frame(0).unwrap().input(0, &mut i) && !p.frame(0).unwrap().input(p.rows(), &mut i));
-    assert!(matches!(p.frame(p.frames().len()), Err(Error::Wrong(_))) && matches!(p.page(1, p.pages(1), |_| None, |_| Ok(())), Err(Error::Wrong(_))));
+    assert!(matches!(p.frame(p.frames().len()), Err(Fault::Wrong(_))) && matches!(p.page(1, p.pages(1), |_| None, |_| Ok(())), Err(Fault::Wrong(_))));
 }

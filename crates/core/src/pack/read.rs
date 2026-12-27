@@ -1,6 +1,6 @@
 //! Reads ONE pack file (format 1; `crates/core/docs/pack-design.md`, section 3).
 //!
-//! Every number of the file is tested before it is used: a wrong file is an error (`Error::Wrong`), never a panic.
+//! Every number of the file is tested before it is used: a wrong file is an error (`Fault::Wrong`), never a panic.
 //! Memory: a number is tested against its limit of `format.rs` (3.10) before anything is reserved for it, and a list
 //! that is read from a part is never reserved for more entries than the bytes of that part can hold. `Pack::memory`
 //! says what an open pack holds; `tests/pack_read.rs` counts both with an allocator.
@@ -10,7 +10,6 @@
 //! wrong in fact (a list, a mark "common", a block, a mask, a time) no reader finds: that is the check before a
 //! publish (5.3).
 use super::format::*;
-use super::util::*;
 use std::io;
 use std::ops::Range;
 
@@ -642,7 +641,7 @@ impl Pack {
             for i in 0..self.pages(n) {
                 self.page(n, i, |_| Some(true), |w| {
                     let mut rows = Bits::new(self.rows());
-                    let of = |x: u32| commons.get(x as usize).ok_or_else(|| Error::Wrong("a key of a pack has a part that is not common".into()));
+                    let of = |x: u32| commons.get(x as usize).ok_or_else(|| Fault::Wrong("a key of a pack has a part that is not common".into()));
                     w.take(Some([of(w.pair().0)?, of(w.pair().1)?]), &mut rows)?;
                     key(n, w.pair(), &rows, w.exact(), w.common());
                     if w.common().is_some() {
@@ -698,8 +697,6 @@ fn load(src: &dyn Source, foot: &Footer, kind: u16, most: usize) -> Res<Vec<u8>>
     src.read(p.at, &mut z)?;
     unpack(&z, p.crc, p.plain as usize, &[])
 }
-/// The first bytes of a zstd frame.
-const ZSTD: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 /// Unpacks a packed block (3.1): exactly one zstd frame (zstd itself would read several, one after the other, and
 /// would pass over a skippable one), with no dictionary id in its header. `start`: the start text of a frame of
 /// texts, as raw content, never as a dictionary that zstd made; empty: none.
@@ -725,7 +722,7 @@ fn unpack(z: &[u8], crc: u32, plain: usize, start: &[u8]) -> Res<Vec<u8>> {
     let mut out = Vec::new();
     out.try_reserve_exact(plain).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "no memory for a block of a pack"))?;
     let mut d = zstd_safe::DCtx::try_create().ok_or_else(|| io::Error::new(io::ErrorKind::OutOfMemory, "no memory for zstd"))?;
-    let wrong = |c| Error::Wrong(format!("a block of a pack does not unpack: {}", zstd_safe::get_error_name(c)));
+    let wrong = |c| Fault::Wrong(format!("a block of a pack does not unpack: {}", zstd_safe::get_error_name(c)));
     if !start.is_empty() {
         d.ref_prefix(start).map_err(wrong)?;
     }

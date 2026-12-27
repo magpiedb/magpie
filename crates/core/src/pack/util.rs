@@ -1,21 +1,27 @@
-//! Small readers of the bytes of a pack file, and a set of rows. A wrong file is an error, never a panic.
+//! Small readers and writers of the bytes of a pack file, the one error type, and a set of rows. A wrong file is an error, never a panic.
 use std::fmt;
 
-/// What a read of a pack can say.
+/// What went wrong with a pack. One type for the reader, the writer and the check.
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The folder could not give the bytes.
-    #[error("pack: {0}")]
+pub enum Fault {
+    /// The folder could not give or take the bytes. Never a wrong file.
+    #[error("pack: io: {0}")]
     Io(#[from] std::io::Error),
     /// The file is not a pack that this build reads: damaged, cut, of another format, or made against the rules of
     /// the format page.
     #[error("pack: {0}")]
     Wrong(String),
+    /// A file is right in form and says something else than its source (the check before a publish, 5.3).
+    #[error("pack: {0}")]
+    Differs(String),
+    /// A pack cannot be made inside the limits of the format (3.10). No file is left, and its traces stay live.
+    #[error("pack: {0}")]
+    Limit(String),
 }
-pub type Res<T> = std::result::Result<T, Error>;
+pub type Res<T> = std::result::Result<T, Fault>;
 /// The error of a wrong file.
 pub fn bad<T>(m: impl fmt::Display) -> Res<T> {
-    Err(Error::Wrong(m.to_string()))
+    Err(Fault::Wrong(m.to_string()))
 }
 
 /// The bytes of a part of a file end before its content does, or a number is not in its one form (`vget`).
@@ -27,9 +33,14 @@ impl fmt::Display for Short {
     }
 }
 impl std::error::Error for Short {}
-impl From<Short> for Error {
-    fn from(s: Short) -> Error {
-        Error::Wrong(s.to_string())
+impl From<Short> for Fault {
+    fn from(s: Short) -> Fault {
+        Fault::Wrong(s.to_string())
+    }
+}
+impl From<std::str::Utf8Error> for Fault {
+    fn from(_: std::str::Utf8Error) -> Fault {
+        Fault::Wrong("a text of a pack is not UTF-8".into())
     }
 }
 
@@ -235,7 +246,7 @@ mod tests {
     #[test]
     fn a_limit_is_tested_and_a_cut_never_panics() {
         assert!(upto(&mut &[5][..], 5, "things").is_ok());
-        assert!(matches!(upto(&mut &[6][..], 5, "things"), Err(Error::Wrong(m)) if m.contains("6 things")));
+        assert!(matches!(upto(&mut &[6][..], 5, "things"), Err(Fault::Wrong(m)) if m.contains("6 things")));
         let mut b = &[1u8, 2, 3][..];
         assert!(cut(&mut b, 4).is_err() && b.len() == 3);
         assert_eq!(cut(&mut b, 3).unwrap(), &[1, 2, 3]);
