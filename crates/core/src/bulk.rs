@@ -289,7 +289,12 @@ pub(crate) fn give_back() {
 
 /// Builds the segment of one group: more than one when its index grows over `heap` (a text of words that are all
 /// different takes many times its size). Their order is the order of the documents.
+///
+/// For the last eighth of its documents a group has an eighth more heap: a segment that is full there would leave a very
+/// small one behind it. That is less than a heap that is full in the middle of a group, next to the documents behind it.
 fn build(index: &Index, docs: Vec<Doc>, heap: usize, stop: &AtomicBool) -> Built {
+    let mut left = docs.iter().flatten().count();
+    let tail = left / 8;
     let mut docs = docs.into_iter().flatten().peekable();
     let mut out = Vec::new();
     while docs.peek().is_some() {
@@ -301,7 +306,8 @@ fn build(index: &Index, docs: Vec<Doc>, heap: usize, stop: &AtomicBool) -> Built
                 return Err("the load was stopped".into());
             }
             w.add_document(AddOperation { opstamp: 0, document }).map_err(|e| e.to_string())?;
-            if w.mem_usage() >= heap {
+            left -= 1;
+            if w.mem_usage() >= if left <= tail { heap + heap / 8 } else { heap } {
                 break;
             }
         }
@@ -782,6 +788,30 @@ mod tests {
         assert_eq!(group_limit(&dir, ""), Some(700), "no groups named: the root");
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(machine_memory().is_none_or(|m| m > 1 << 20));
+    }
+
+    /// A heap that gets full in the last eighth of a group leaves no small segment behind it; one that is full before does
+    /// end its segment.
+    #[test]
+    fn the_end_of_a_group_is_no_segment_of_its_own() {
+        let index = Index::create_in_ram(crate::span::schema());
+        crate::tokenizer::register(&index);
+        let input = index.schema().get_field("input").unwrap();
+        let docs: Vec<TantivyDocument> = (0..2000).map(|i| {
+            let mut d = TantivyDocument::default();
+            d.add_text(input, (0..100).map(|w| format!("w{} ", (i * 100 + w) * 7919)).collect::<String>());
+            d
+        }).collect();
+        let mut w = SegmentWriter::for_segment(64 << 20, index.new_segment()).unwrap();
+        docs.iter().for_each(|d| drop(w.add_document(AddOperation { opstamp: 0, document: d.clone() }).unwrap()));
+        let all = w.mem_usage();
+        // The documents of each segment, for heaps from less than two thirds of what the index needs to all of it.
+        let built: Vec<Vec<u32>> = (all / 3 * 2..all).step_by(1 << 20).map(|heap| {
+            let segments = build(&index, docs.iter().cloned().map(Some).collect(), heap, &AtomicBool::new(false)).unwrap();
+            segments.iter().map(|s| s.max_doc()).collect()
+        }).collect();
+        assert!(built.iter().all(|s| s.iter().sum::<u32>() == 2000 && s.last().is_some_and(|last| *last > 250)), "{all} {built:?}");
+        assert!(built[0].len() > 1 && built.last().unwrap().len() == 1, "{all} {built:?}");
     }
 
     fn tempfile_dir(name: &str) -> std::path::PathBuf {
