@@ -86,7 +86,7 @@ A store of 20,000 spans, then small commits. Each 10th commit deletes one trace 
 | 200, 30 min | new | 331, 276.0 s, 1,096.0 s | 28, 140 s |
 
 - **At 2 and 20 spans/s as before or faster.** At 200 the p50 is 15% and the max 21% longer, and fewer are left at the end: the merges of large segments come at other moments.
-- Without the exception, 582 of 669 were still there after an hour at 2 spans/s.
+- Without the exception, 582 of 669 were still there after an hour at 2 spans/s: `deleted-no-exception.jsonl`, the first run, with the `deleted.rs` that saw a merge one commit late.
 - The two sides never had a fixed limit: a segment of more than about 47,000 spans waits for neighbours of its size, or for a purge.
 - These numbers differ from the first version of this page: `deleted.rs` now waits until each merge has ended. Before, it saw a merge one commit late.
 - **`traces/`:** a summary holds previews of the input and the output (up to 200 characters each). It keeps the old rule, so the summary of a deleted trace goes as before. That was not timed apart.
@@ -144,7 +144,7 @@ Each was put into a copy of the code. The tests that failed, of 26 in `merge.rs`
 | none | 0 |
 | no exception for a deleted span | `the_grow_rule_passes_over_one_large_old_segment_and_never_over_a_deleted_span`, `a_deleted_span_leaves_the_disk_with_few_new_spans` |
 | the exception only from 30% deleted on | the same two |
-| passes over the biggest segment | `commits_in_bursts_do_not_pile_up_segments` and 2 more |
+| passes over the biggest segment | `commits_in_bursts_do_not_pile_up_segments` (2,479 segments, not 25: `bursts.txt`) and 2 more |
 | the rule also in `join_among` | `the_merges_after_a_load` and 1 more |
 | no rule | `small_commits_do_not_write_a_growing_segment_again_and_again` and 4 more |
 | not in `purge_plan` | `a_purge_follows_the_grow_rule` |

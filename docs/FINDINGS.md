@@ -12156,6 +12156,42 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 - One request at a time, no real bucket. Queries with steps keep the small windows. `*word*` over 30 days still costs more than its list.
 - OPEN: with an empty query, the window loop does not end when two traces start near both ends of a 64-bit number of milliseconds. OTLP cannot send such times; a file made by hand can.
 
+## F202. A steady small load wrote one growing segment again and again; now it writes up to 8 times less to the disk
+
+**Status: MEASURED.** Date: 2026-12-26. One shared cloud VM, 4 CPUs, made-up text. Files: `results/cost-2026-12-26/merge-grow/`. Decision D703, amends D35.
+
+**The fault.** All segments under 10,000 documents are one size level, and a level spans 4.8 times. With a commit each 0.5 s, every 7 tiny commits wrote one growing segment of up to 47,000 documents again.
+
+**The rule now.** A merge passes over its oldest segment when it would give less than 1.5 times that segment's documents. It never passes over a segment with a deleted span. It holds in the span index only.
+
+| 6 minutes of steady load | Before | Now |
+|---|---|---|
+| To the disk, 2 spans/s | 1,084 MB | 138 MB |
+| To the disk, 20 spans/s | 1,385 MB | 247 MB |
+| To the disk, 200 spans/s | 1,486 MB | 848 MB |
+| To the disk, 20 spans/s on 3 M spans | 541 MB | 397 MB |
+| To S3, 20 spans/s | 824 MB, 2,152 PUTs | 107 MB, 1,929 PUTs |
+
+**The price**, on 3 M spans with live writes (p50 of two runs):
+
+| | Before | Now |
+|---|---|---|
+| Phrase | 4.1 and 3.3 ms | 6.8 and 6.9 ms |
+| `contains` | 14.0 and 12.6 ms | 14.8 and 15.0 ms |
+| `contains`, count | 71.4 and 68.8 ms | 75.8 and 76.2 ms |
+| GETs when an S3 reader starts, mean of 6 | 45 | 63 |
+
+- **Each span written twice** (at its start and at its end), 20 spans/s: no gain, 1,456 and 1,454 MB.
+- **Deleted spans** leave the disk about as before: p50 1.0 s at 2 spans/s (before 1.5 s), 276 s at 200 spans/s (before 240.5 s).
+- **Why the phrase is slower:** a list searches segments in rounds of 1, 2, 4, 8. With more small segments at the new end it reached the large ones in 186 of 480 searches, before in 85.
+
+**Forms that were wrong.**
+
+- Passing over the biggest segment, not the oldest, left up to 2,479 segments at once in 20,000 commits in bursts. With the rule: at most 25 (`bursts.txt`).
+- Without the exception for deletes, 582 of 669 deleted spans were still on the disk after an hour at 2 spans/s (`deleted-no-exception.jsonl`).
+
+**OPEN.** Many tenants, `pieces` under this load, days of load, query times on S3.
+
 ## F205. Reading stored text: with pieces on it now costs less than it did with pieces off
 
 **Status: COUNTED** (instructions, unpacked blocks, requests). No times: other work ran on the machine. Date: 2026-12-27. Machine: the Mac of F21. Files: `results/pieces-reads-2026-12-27/`. They hold counts and hashes, no text.
