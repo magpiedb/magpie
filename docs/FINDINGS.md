@@ -12244,6 +12244,7 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 - The store with pieces has 24 span segments here and the one without has 19: the two loads merged at other moments. A read of one trace asks one word list of each segment. For each segment the two stores now ask the same.
 - A result page still asks for twice as much with pieces on. That is the word search: it looks into four word lists of each segment, not two. The previews add nothing to it, long previews 22 requests.
+- The 253 requests by the kind of the file: 135 for word lists, 71 for the documents of a word, 47 for columns. With pieces off: 57, 19 and 38.
 - With blocks of 1 MiB in the S3 reader the page asks for 55 requests and not 114 (off), 117 and not 253 (on), and for 1.2 to 1.6 times the bytes. A trace gets the same number and 4 times the bytes. Not measured on Amazon S3, so the default stays (D724).
 
 **Proof.**
