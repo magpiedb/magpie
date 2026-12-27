@@ -8,7 +8,7 @@ import readline from 'node:readline'
 const [pkg, file, dir, mode] = process.argv.slice(2)
 const { Store } = await import(path.join(pkg, 'index.js'))
 fs.rmSync(dir, { recursive: true, force: true })
-const s = await Store.open(dir, { durability: 'none', commitInterval: null })
+const s = await Store.open(dir, { durability: 'none', commitInterval: null, pieces: false })
 let batch = []
 let [spans, withUsage] = [0, 0]
 // U+2028 and U+2029 end a line for readline; the generator's words have none (AGENTS.md).

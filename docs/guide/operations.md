@@ -669,8 +669,9 @@ The limit is:
   - The open after a hard stop has the same limit: it applies the write log one record after the other and commits as it goes (`docs/FINDINGS.md` F178).
   - The queue counts the input, the output and the error of each span, plus about 4 KB. Not its attributes and events: spans with very large attributes can take more.
 - **A tenant store:** 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured).
-- **A store with `--pieces`:** up to 128 MiB more, for the traces that are open. And the memory of the texts it has seen (`docs/FINDINGS.md` F168, F173):
+- **Repeated texts (`--pieces`, on by default):** up to 128 MiB more for a store, for the traces that are open. And the memory of the texts it has seen (`docs/FINDINGS.md` F168, F173):
   - At most 64 MiB for all stores together, plus 64 KB for each open store (100 stores: 70.4 MiB). Both parts go after 15 minutes with no write.
+  - After text searches: up to 64 MiB of word lists for each store, kept for the next search. They go when the store closes.
 - **Requests in flight:** `--ingest-memory-mb` (512) is the budget for the decodes of writes. The bodies (at most 16 at once, each at most `--max-body-bytes`) and the mapped spans are not in it.
 - **An import:** `--memory-mb`, with [measured peaks](https://docs.magpiedb.com/reference/import#memory).
 - **Not covered by these limits:** merges in the background, and queries ([limits.md](limits.md#queries)).

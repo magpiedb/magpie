@@ -74,6 +74,7 @@ await store.aggregate({ groupBy: { field: 'model' }, metrics: ['totalTokens', 'c
 - **One writer.** One process writes to a store folder. Others can open it with `{ readOnly: true }`.
 - **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s (in a big load, 10 s at most).
 - **Off the main thread.** Calls return a Promise, and the engine works on a worker thread.
+- **Repeated text is stored once.** An agent sends the same history again and again. The store keeps the repeated part one time, and you read every text back whole. `{ pieces: false }` turns this off.
 - **Many apps or machines?** Send OpenTelemetry traces to [`magpie-server`](https://docs.magpiedb.com/quickstart). It uses the same engine.
 
 All limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits).

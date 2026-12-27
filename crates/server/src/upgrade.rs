@@ -49,7 +49,8 @@ other tenants are done; \"failed\" names the ones that are not); 2: wrong flags.
                               server; default: 5% of the volume, at least 16 MiB, at most 1 GiB). The upgrade
                               asks for room before it writes the first byte: 2 times the files of the store, 3
                               times its write log, and this reserve
-  [--pieces]                  the store is used with --pieces (give it when the server has it)
+  [--pieces on|off]           taken as the server's flag, and changes nothing here: the new files keep each text as
+                              the store has it
   [--durability disk|os]      how the upgrade flushes what it applies from the write log (default disk, as the server)";
 
 /// What to do.
@@ -72,13 +73,15 @@ pub enum Target {
 pub struct Args {
     pub action: Action,
     pub target: Target,
-    /// The options of the store: `min_free_bytes`, `pieces`, `durability`.
+    /// The options of the store: `min_free_bytes`, `pieces`, `durability`. (`pieces` is for the command line of a server
+    /// that a person copies: an upgrade makes pieces when the store has them.)
     pub opts: Options,
 }
 
 /// The flags of `upgrade`. `default_store`: the store of the server with no `--dir`. Err: a message for a wrong
 /// flag (`USAGE` for `--help`).
-pub fn args(mut it: impl Iterator<Item = String>, default_store: Option<PathBuf>) -> Result<Args, String> {
+pub fn args(it: impl Iterator<Item = String>, default_store: Option<PathBuf>) -> Result<Args, String> {
+    let mut it = it.peekable();
     let (mut dir, mut tenants, mut tenant) = (None::<PathBuf>, None::<PathBuf>, None::<String>);
     let (mut check, mut finalize, mut undo, mut lose) = (false, false, false, false);
     let mut opts = Options { durability: Durability::Disk, ..Options::default() };
@@ -97,10 +100,10 @@ pub fn args(mut it: impl Iterator<Item = String>, default_store: Option<PathBuf>
             "--finalize" => switch(&mut finalize)?,
             "--undo" => switch(&mut undo)?,
             "--lose-writes" => switch(&mut lose)?,
-            "--pieces" => opts.pieces = true,
             _ => {
                 let (flag, value) = match arg.split_once('=') {
                     Some((f, v)) if f.starts_with("--") => (f.to_owned(), v.to_owned()),
+                    _ if arg == "--pieces" => (arg.clone(), crate::pieces_word(&mut it)),
                     _ => {
                         if !arg.starts_with("--") {
                             return Err(format!("upgrade: {arg:?} is not a flag"));
@@ -117,6 +120,7 @@ pub fn args(mut it: impl Iterator<Item = String>, default_store: Option<PathBuf>
                     "--min-free-mb" => {
                         opts.min_free_bytes = Some(value.parse::<u64>().ok().filter(|m| *m < 1 << 40).ok_or("upgrade: --min-free-mb needs a whole number of megabytes (0: no reserve)")? << 20)
                     }
+                    "--pieces" => opts.pieces = crate::pieces(&value).map_err(|e| format!("upgrade: --pieces {value:?}: {e}"))?,
                     "--durability" => {
                         opts.durability = match value.as_str() {
                             "disk" => Durability::Disk,
@@ -538,6 +542,15 @@ mod tests {
         let a = parse(&["--tenants-dir=t", "--tenant", "acme", "--min-free-mb", "5", "--pieces", "--durability", "os"]).unwrap();
         assert!(matches!(a.target, Target::Store(ref d) if d == Path::new("t/acme")));
         assert!(a.opts.min_free_bytes == Some(5 << 20) && a.opts.pieces && a.opts.durability == Durability::Os);
+        let pieces = |a: &[&str]| parse(a).map(|a| a.opts.pieces);
+        assert_eq!(pieces(&["--dir", "s"]), Ok(Options::default().pieces));
+        for on in [["--dir=s", "--pieces"].as_slice(), &["--pieces", "--dir", "s"], &["--pieces", "on", "--dir=s"], &["--pieces=on", "--dir=s"], &["--pieces=true", "--dir=s"]] {
+            assert_eq!(pieces(on), Ok(true), "{on:?}");
+        }
+        for off in [["--pieces", "off", "--dir=s"].as_slice(), &["--pieces=off", "--dir=s"], &["--pieces=false", "--dir=s"]] {
+            assert_eq!(pieces(off), Ok(false), "{off:?}");
+        }
+        assert!(pieces(&["--pieces=no"]).unwrap_err().contains("must be on or off"));
         assert!(matches!(parse(&["--tenants-dir", "t"]).unwrap().target, Target::Tenants(_)));
         assert!(parse(&["--dir", "s", "--tenants-dir", "t"]).is_err());
         assert!(parse(&["--tenant", "acme"]).unwrap_err().contains("--tenant is for --tenants-dir"));
