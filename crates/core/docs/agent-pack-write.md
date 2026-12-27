@@ -28,7 +28,7 @@ No store uses the module yet. The file format of a store is unchanged.
 ## What it holds in memory
 
 - While rows come: the last 8 inputs, and the rests and outputs of the open run. A run is under 4 MiB.
-- Each finished run goes to the temporary file `runs`. A run in memory is 68 bytes.
+- Each finished run goes to the temporary file `runs`. A run in memory is about 80 bytes (`Run`).
 - `finish` makes passes over that file. A pass holds one run, one page, and `Shape::chunk` bytes (32 MiB) of entries.
 - A list is made from sorted files (`Sorter`): entries by key and run, merged with a heap.
 - One pass for each list: list 8 means 8 passes that read the words of all new text.
