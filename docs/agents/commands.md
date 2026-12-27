@@ -238,4 +238,9 @@ cargo test -p magpiedb --test pack_read && cargo test -p magpiedb --lib pack::  
 PACK_READ_SAYS=1 cargo test --release -p magpiedb --test pack_read each_rule -- --nocapture   # the words of each refusal, its bytes, and if the open refused it
 python3.14 testdata/packs/make.py   # makes the files of testdata/packs/ again with pack-trial/writer.py (Python 3.14: `uv python install 3.14`); a new zstd can change their bytes
 python3 results/pack-gate1/plant.py   # plants 63 bugs in the reader, one at a time (about 35 minutes): results/pack-gate1/planted.json
+cargo test --release -p magpiedb --test pack_write -- --nocapture   # gate 2, the writer and the check before a publish: made-up stores, every limit, the 21 wrong writers, the bytes of the trial
+cargo test --release -p magpiedb --test pack_join -- --nocapture   # the join: files of the writer read by the reader (160 seeds), the check and the reader on every case file, the wrong writers with the reader
+PACK_JOIN_SEEDS=160..3000 cargo test --release -p magpiedb --test pack_join every_file -- --nocapture   # other seeds (about a minute for 2,840)
+python3 results/pack-join/plant.py   # plants the bugs of the join, one at a time (about 40 minutes): results/pack-join/planted.json
+cargo run --release -p magpiedb --example pack-check -- <file>   # the check for one pack file (its top says the arguments)
 ```

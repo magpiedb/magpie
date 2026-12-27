@@ -5,14 +5,15 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `pack-d
 ## Status
 
 - Gate 1 is built: the reader of ONE pack file. No store uses it, and no byte of a store changed.
-- Gates 2 to 10 are not built. The writer of gate 2 is made in another branch at the same time.
+- Gate 2 (the writer and its check) is built and joined: `agent-pack-write.md`. What the two had in two ways: `pack-join.md`.
+- Gates 3 to 10 are not built.
 
 ## Files
 
 | file | what |
 |---|---|
-| `src/pack/format.rs` | the numbers, the hard limits, the footer, `decode` (the rows of one run of a key), `plain` |
-| `src/pack/util.rs` | `Error`, `vget`, `upto`, `cut`, `Bits` (a set of rows) |
+| `src/pack/format.rs` | the numbers, the hard limits, the footer, `code` and `decode` (the rows of one run of a key), `plain`. Shared with the writer |
+| `src/pack/util.rs` | `Fault` (the one error type), `vget`, `upto`, `cut`, `Bits` (a set of rows). Shared with the writer |
 | `src/pack/read.rs` | `Source`, `Pack`, `Unpacked`, `Walk` |
 | `tests/pack_read.rs` | the tests of the gate, with an allocator that counts |
 | `testdata/packs/` | the files, and `make.py`, the command that makes them |
@@ -35,9 +36,13 @@ Tests reach the module as `magpiedb::internals::pack`. It is not an API.
 - A common key gives its exact rows. Another key gives the rows of its runs that have x and y: each MAY have the key.
 - With no sets (`take(None, ..)`) a longer key gives every row of its runs. That is also a MAY.
 
+- A common key in a run where no row has x and y is refused, when `take` has the two sets (`pack-join.md`, D).
+- `all_lists` also refuses a key of list 3 or more whose parts do not follow each other. A read of one page cannot see it.
+
 ## Errors
 
-- `Error::Wrong` is a file against the format page. `Error::Io` is the folder that could not give bytes. Never turn the second into the first.
+- `Fault::Wrong` is a file against the format page. `Fault::Io` is the folder that could not give bytes. Never turn the second into the first.
+- The reader never gives `Fault::Differs` or `Fault::Limit`: they are of the check and of the writer.
 - A wrong file is never a panic. Run the tests in a debug build too: a sum over 64 bits stops only there (`decode` had one).
 - Each refusal has words of its own. The tests name them (`WHY`, `made_files`), so a file refused by another rule fails.
 
@@ -60,6 +65,7 @@ Tests reach the module as `magpiedb::internals::pack`. It is not an API.
 
 - Make them again: `python3.14 testdata/packs/make.py` from the repo root. Python 3.14 has `compression.zstd`; here it came with `uv python install 3.14`.
 - The packed bytes depend on the version of zstd. A new run can change every file, so commit the files of one run together.
+- 73 crafted files since the join (gate 1 had 46). The words of the rule that refuses each: `WHY` in `pack_read.rs`.
 - `cases.json` comes from the lines that `writer.py cases` prints. `make.py` gives it a program that always says yes.
 - `normal/*.json` is what `read` of `make.py` reads: the reading code of `spec.py`, with a result. The unchanged `spec.py` runs too, and its sums must agree.
 - `writer.py` writes the mask 0. So no test text has ß, ẞ, İ or the Kelvin sign: `spec.py` would refuse it.
@@ -74,11 +80,11 @@ Tests reach the module as `magpiedb::internals::pack`. It is not an API.
 
 | trial | here | why |
 |---|---|---|
-| `util::Res` = a boxed error | `util::Res` with `util::Error` (`Io`, `Wrong`) | a caller must tell a folder error from a wrong file |
+| `util::Res` = a boxed error | `util::Res` with `util::Fault` (`Io`, `Wrong`, and two cases of the writer) | a caller must tell a folder error from a wrong file |
 | `rules::plain` | `format::plain` | the rule of 3.5 belongs to the format |
 | `MAX_FOOTER`, `HEAD`, `PIECE` private | `pub` | the tests cut files at these places |
 | `packed_bound` calls zstd | a `const fn` with the formula of 3.10 | a test compares it with zstd |
-| `format::code`, `longest_word`, `schemas`, `rows_of_a_run` | not here, or unit tests | `code` is the writer's (gate 2) |
+| `format::longest_word`, `schemas`, `rows_of_a_run` | unit tests | `format::code` is there since the join |
 | `SCHEMAS` = `[14, 15]` | `[14]`, and `[14, 15]` with `test-next-format` | 3.12: a number after the build's schema is refused |
 | `read::Pack::open(path, ..)` | `open(Box<dyn Source>, ..)` | 7.1: a map, a bucket, a test folder |
 | `scan::Parsed`, `Layout` | `read::Unpacked`, `Row` | no tree of nodes: that is the search (gate 6) |

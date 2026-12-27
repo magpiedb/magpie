@@ -7,7 +7,8 @@ No store uses the module yet. The file format of a store is unchanged.
 
 | file | what |
 |---|---|
-| `src/pack/format.rs` | the numbers, limits, footer, varints, the code of the rows of a key (3.8). Shared with the reader |
+| `src/pack/format.rs` | the numbers, limits, footer, the code of the rows of a key (3.8). Shared with the reader |
+| `src/pack/util.rs` | varints, `Fault`. Shared with the reader (since the join: `pack-join.md`) |
 | `src/pack/write.rs` | `Writer`: texts in, one pack file out |
 | `src/pack/check.rs` | `check`, `check_alone`: section 5.3, steps 1 to 5 |
 | `tests/pack_write.rs` | every test of this page |
@@ -59,7 +60,9 @@ What the format leaves free is chosen as the trial chose it. The size numbers of
 - `check(path, tmp, id, generation, source)`: `source.row(n)` is asked once for each row, in order. `None` = no
   document names the row; it must be empty.
 - `check_alone(path, tmp)`: no source. It tests the form, and lists, blocks and masks against the file's own texts.
-- The check has its own reading of the file. It uses `format.rs` and no line of `write.rs`.
+- `check_named(path, tmp, id, generation)`: the form alone. `Wrong` exactly when a reader refuses the file. Not for a publish.
+- `check` and `check_alone` stop at the first fault. So `Differs` does not say that the form is right (`pack-join.md`, F).
+- The check has its own reading of the file. It uses `format.rs`, `util.rs` and no line of `write.rs` or `read.rs`.
 - It tests every rule of form of section 3. A file that passes is one that no reader refuses.
 - A fault of form is `Fault::Wrong`. A file that is right in form and wrong in fact is `Fault::Differs`.
 
@@ -182,6 +185,6 @@ with `from backports.zstd import *`.
 
 ## Not built here
 
-- The reader of the product (gate 1). A pack that is made again with empty rows (3.14, gate 8).
+- A pack that is made again with empty rows (3.14, gate 8). The reader is `agent-pack.md`.
 - Step 6 of the check. The job, its thread and the flush of the folder (gate 5).
 - The test of the tokenizer number: a hash of `is_alphanumeric` and `to_lowercase` for every `char` (3.12).

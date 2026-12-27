@@ -1129,3 +1129,18 @@ The design: `crates/core/docs/pack-design.md`. The facts of the code: `crates/co
 | D-pack-2-7 | BUILT. An error of a pack is `pack::format::Fault`: `Io`, `Wrong` (form), `Differs` (the check), `Limit` (the writer). The public `Error` of the crate has no new case yet: gate 3 decides how a call shows a damaged pack. |
 | D-pack-2-8 | BUILT. The wrong writer of the tests (`write::testing::plant`) is only in a build with the test feature `test-pieces-by-hand`. The tool `pack-check` is an example, out of the package. |
 | D-pack-2-9 | MEASURED, one run, made-up text, a cloud machine. A pack of 64.1 MiB of new text: the writer thread held 78.1 MiB of Rust, the check thread 55.1 MiB, the process 179.4 MiB at most. The bound of 512 MiB holds. Source: `the_memory_of_a_full_pack_is_under_512_mib`. Not measured: a real data set. |
+
+## The tight pack: the join of the reader and the writer (ANU-157, 2026-12-27)
+
+What the two builders had in two ways, each with its reason: `crates/core/docs/pack-join.md`. The numbers `D-pack-j-..` are of the work branch.
+
+| id | decision |
+|---|---|
+| D-pack-j-1 | BUILT. ONE `pack/format.rs` for the reader, the writer and the check: every number and limit of section 3 once. The tools (varints, `cut`, `upto`) and the error type are in `pack/util.rs`, and `format.rs` gives them on. |
+| D-pack-j-2 | BUILT. Amends D-pack-2-7. The one error type is `pack::util::Fault` with four cases: `Io`, `Wrong`, `Differs`, `Limit`. The reader's `Error` is gone. The reader gives only the first two. |
+| D-pack-j-3 | BUILT. One door: `internals::pack` (D-pack-1). The writer's `pub mod pack` is gone. |
+| D-pack-j-4 | BUILT. Amends D-pack-2-5. Three rules of form that the check took and the reader refused, or the other way: plain bytes of a part that is no block (refused), a frame that ends before it starts (refused, D-pack-9), the limit of 15 lists for an unknown kind (not tested). Both now say the same. |
+| D-pack-j-5 | BUILT. Two rules of the longer lists that only the check had are now also in the reader: a common key in a run where no row has both parts, and a key whose two parts do not follow each other. The second is seen only by a read of the whole lists (`all_lists`). |
+| D-pack-j-6 | BUILT. `check::check_named` tests the form alone. `check` and `check_alone` stop at the first fault, so their `Differs` does not say that the form is right. Tests of "the reader and the check agree" use `check_named`. |
+| D-pack-j-7 | BUILT. `testdata/packs/cases/` has the 73 files of the `writer.py` of the base (gate 1: 46). The reader needed no change for the 28 new ones. |
+| D-pack-j-8 | OPEN for the design page: seven proposed texts for sections 3.2, 3.4, 3.6, 3.7, 3.8, 5.3 and 13 (`pack-join.md`, part 2). The code follows them already. |
