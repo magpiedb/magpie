@@ -12050,3 +12050,108 @@ The reference row does no new work: its differences are the noise of the threads
 
 - A folder whose download had not finished still drops the id of the killed start. The start says that another writer took the store, or waits for the lease. The next start works, and nothing is lost.
 - A disk snapshot of a running writer, taken in the moment before its claim, can take the store from it with no wait for the lease. A snapshot taken after the claim could do that before too.
+
+## F198. Waits and cost: eight small wins in the server, the viewer and S3 (PRs 64 to 71)
+
+**Status: MEASURED.** Date: 2026-12-26. Machine: one cloud VM, Linux, 4 CPUs. All data is made up. Each folder of `results/cost-2026-12-26/` has its scripts, raw files and limits.
+
+**How they were found.** Agents counted requests, bytes, unpacked blocks and disk flushes of real runs. A separate agent then tried to prove each idea wrong. Of the first 20 ideas 10 were dropped.
+
+| What | Before | Now | Folder |
+|---|---|---|---|
+| MCP `get_trace`, 25 of 2,000 spans, p50 | 24.10 ms | 3.70 ms | `mcp-trace/` |
+| The tree of a trace of 2,000 spans, in the engine | 36.6 ms | 5.1 ms | `trace-ids/` |
+| A search of 1,000 spans in one trace, in the engine | 35 ms | 3.3 ms | `trace-ids/` |
+| `/healthz` p99 while 4 clients read a 10,000-span trace | 174 ms | 8 ms | `get-trace-json/` |
+| Model column of a session of 500 traces, 50 ms round trip | 500 requests, 4,397 ms | 7 requests, 196 ms | `models-batch/` |
+| LIST answers of an idle S3 reader (95 s, times / 20) | 4.74 MB | 0.13 MB | `s3-list/` |
+| Log lines of a writer in 100 s of `403` from the bucket | 91 | 1 | `log-lines/` |
+
+**Causes.**
+
+- **MCP `get_trace`** read each span of a page on its own, and each read unpacked a block. The page is now read together.
+- **Span ids** of a page: one look-up in the dictionary per row, now one walk per segment.
+- **A big trace** was written as JSON on a thread that serves every other request. Now on a thread that may block.
+- **The model column** sent one request per row. A browser sends 6 at once over HTTP/1.1, so the rest waited.
+- **An S3 reader** listed every manifest at each refresh. It now lists from the one it knows (`start-after`).
+
+**What did not change.**
+
+- A LIST costs the same however short its answer is: no money saved there.
+- A session with more models than a quarter of its rows still asks row by row (200 models: 136 to 152 ms on loopback).
+- Lists of 2,000 rows show no gain from the other thread.
+
+**The S3 bill of a busy writer** is the files of each upload: about 69 USD per 30 days at the default 10 s, 20 to 22 USD with `--s3-upload-interval 30s` (counted for 5 minutes on MinIO, then arithmetic): `s3-cost-docs/`, `docs/S3.md`.
+
+**Limits.** One machine, made-up text, no real bucket. Segments of many millions of spans: not measured.
+
+## F199. A small commit flushes the disk 26 times, not 37: the list of files is written once per new segment
+
+**Status: COUNTED (flushes); the waits with a simulated slow disk.** Date: 2026-12-26. Files: `results/cost-2026-12-26/managed-list/`.
+
+**The cause.** The commit of a small batch makes one segment in each index. Tantivy wrote and flushed `.managed.json` for each of the six files of a segment. Our copy now registers the six together, still before any of them exists (`crates/tantivy/CHANGES-FROM-TANTIVY.md`).
+
+| For one batch of 5 spans | Before | Now |
+|---|---|---|
+| All flushes (strace, 20 batches) | 37.4 | 26.4 |
+| Findable after, p50, 3 ms added to each flush | 577.5 ms | 560.2 ms |
+| Findable after, p50, nothing added | 514.7 ms | 513.1 ms (no difference) |
+
+**What did not change.** The answer to a write is not faster: it waits for the write log only.
+
+**Proof.** 90 kills (45 plain, 45 with pieces), `--durability disk`: no accepted write lost (`crash.json`).
+
+**Limits.** One Linux machine. macOS and a real slow disk: not measured.
+
+## F200. The first match of 50 rows takes 3 to 14 searches, not 50
+
+**Status: MEASURED.** Date: 2026-12-26. One VM, made-up runs, Chromium, a network modelled in a proxy. Files: `results/cost-2026-12-26/first-hit/` and `h2-contains/`.
+
+**The cause.** When a search matched in a deeper step, each row of the viewer's trace list sent its own `POST /v1/search` (D-ui-11). Rows of one tick now share them. A loop repeats its match in every later step, so a search takes traces only until their `spanCount` reaches its limit.
+
+**HTTP/1.1, 100 ms round trip, medians of 5, all 50 rows:**
+
+| Runs | Before | Now |
+|---|---|---|
+| short | 2,107 ms | 1,409 ms |
+| loops of 40 turns | 2,104 ms | 1,593 ms |
+
+On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 turns the last row comes later: 174 to 186 ms.
+
+**HTTP/2.** Rows ask alone for words, phrases and prefixes, as before: sharing made loops slower (675 to 929 ms). A `contains` walks the whole word list in each search, so its rows share there too.
+
+| `*piece*`, HTTP/2, 100 ms | All rows, before | Now | Server CPU, before | Now |
+|---|---|---|---|---|
+| 160k spans, 10 ids each | 2,019 ms | 883 ms | 5,510 ms | 1,340 ms |
+| 160k spans, 40 ids each | 22,561 ms | 4,192 ms | 78,440 ms | 7,380 ms |
+| **loops of 40 turns, few words** | 691 ms | **921 ms** | 340 ms | 180 ms |
+| **worst: 199-span loops, few words** | 687 ms | **1,262 ms** | 330 ms | 260 ms |
+
+**Proof.** The text of every row is the same, old against new, in all runs.
+
+**Limits.** Not measured: S3, HTTP/3, a real nginx or Caddy, Firefox and WebKit.
+
+## F201. The summary strip ran one query plan for each of about 16 time windows; a query with a join now runs a few
+
+**Status: MEASURED.** Date: 2026-12-26. Machine: Linux x64, 4 CPUs, 15 GB, no other work. Files: `results/cost-2026-12-26/stats-window/`. All data is made up.
+
+**The situation.** `POST /v1/traces/stats` reads the newest matches in windows that double from one minute (D-ui-9). Each window is a whole query plan, and a `contains` walks the word list in each.
+
+**The change.** A query with a condition on spans or scores reads its first windows as one, up to the first that holds 100,000 traces, whatever they match. The reading could never stop before that window, so the answer, `complete` and the matches counted are the same.
+
+| Warm median, two runs | Before | Now |
+|---|---|---|
+| `*efun*`, 1.2 M spans with 7.2 M unique words | 24.2 and 24.4 s | 4.2 and 4.4 s |
+| the same, 24 hours | 17.6 and 17.6 s | 1.6 and 1.5 s |
+| a score condition, 800,030 traces | 1,363 and 1,331 ms | 394 and 391 ms |
+| no condition on spans or scores | 5 to 25 ms | the same |
+
+**Two forms that were wrong.** A test fails for each.
+
+- Windows that grow by 16 counted 778,696 matches where 43,517 were counted before (a scratch run, not in the folder).
+- A first window from the newest trace number 100,000 on said `complete: false` for whole answers.
+
+**Limits.**
+
+- One request at a time, no real bucket. Queries with steps keep the small windows. `*word*` over 30 days still costs more than its list.
+- OPEN: with an empty query, the window loop does not end when two traces start near both ends of a 64-bit number of milliseconds. OTLP cannot send such times; a file made by hand can.
