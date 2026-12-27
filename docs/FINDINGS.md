@@ -12222,3 +12222,41 @@ An import works on several threads from 971 MiB, with pieces and without. Before
 **The answers.** The export and two answers are equal in the four stores of each row (before and now, with pieces and without).
 
 **Tests.** `a_span_with_the_same_texts_keeps_its_pieces_after_a_reopen` and `a_span_that_is_sent_again_after_a_reopen_is_not_written`.
+
+## F210. The writer thread of a load made the words of every piece; now four threads do
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. Files: `results/anu72-writes/load-words.jsonl`, `load-phases-words.txt`. Decisions D736, D737.
+
+**The cause.** A load has one writer thread and 8 workers. With pieces the writer thread also read the words of each piece, for the search inside a text that is stored as pointers. The workers then had nothing to do.
+
+**The change.** The writer thread still decides in order which piece is new and which one is a pointer. The words need no order. They are made later, for the texts of a batch at once, a trace on one thread, on 4 threads at most.
+
+Samples of the writer thread in one load (one every 2 ms), and the part that is words:
+
+| Set | Off | On, before | On, now | Words, before | Words, now |
+|---|---|---|---|---|---|
+| `small` | 1,602 | 2,423 | 2,404 | 26% | 11% |
+| `heavy` | 3,734 | 5,446 | 4,663 | 59% | 29% |
+| `real-lmcache` | 737 | 1,369 | 1,327 | 31% | 14% |
+
+Instructions of the whole load, on divided by off. The segments and the bytes of the store did not change (17, 64 and 9 segments with pieces).
+
+| Set | Before (735c7865) | Now |
+|---|---|---|
+| `small` | 1.24 | 1.25 |
+| `heavy` | 1.17 | 1.19 |
+| `real-lmcache` | 1.08 | 1.10 |
+
+The small rise is words that are read again: a thread knows only the pieces of its own traces, and the words are forgotten each time the waiting texts are done.
+
+**Eight threads bring nothing.** On `heavy` the words fell to 21% of the writer thread, but it then waited for a free worker (8%). The load had as many samples (4,661).
+
+**What stays, `heavy`.** The largest part of the writer thread is now the wait in a commit for the groups that still run: 42%. A load without pieces waits there too (44%).
+
+**What stays, `real-lmcache`.** The caller is the slow side. It makes the record of the temporary file (18% of its samples), writes it (6%) and cuts the texts (9%). OPEN: a cheaper temporary file.
+
+**What stays, `small`.** It commits three times and not two, because the memory of the pieces comes off the facts (D730).
+
+**The memory.** The waiting texts take their room from the 128 MiB of the writer before the table changes. `tests/load_memory.rs` holds the limit of a load.
+
+**Tests.** `the_words_of_a_load_are_made_side_by_side` counts who made the words, and `the_plan_is_the_reference` has the plans of a load.
