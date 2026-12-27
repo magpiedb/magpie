@@ -847,6 +847,7 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.6 one list less than the tables have", No("pages of a pack do not fill their part"), |r| part(r, KEY_PAGES, |b| b[0] -= 1)),
         ("3.6 lists of longer keys of kind 2 are left out", Opens, |r| part(r, KEY_PAGES, |b| b[1] = 2)),
         ("3.6 lists of longer keys of kind 0 are left out", Opens, |r| part(r, KEY_PAGES, |b| b[1] = 0)),
+        ("3.6 99 lists of an unknown kind are left out: the limit of 15 is of the kind that is known", Opens, |r| part(r, KEY_PAGES, |b| { b[0] = 99; b[1] = 2 })),
         ("3.6 lists of an unknown kind, and nothing else of them is read", Opens, |r| part(r, KEY_PAGES, |b| { b[1] = 9; b.truncate(2); b.extend([255; 40]) })),
         // 3.7 The keys
         ("3.10 a word of 1,023 bytes", Opens, |mut r| { let k = r.last_page(); r.word(k, 0, ("\u{10FFFF}".repeat(255) + "abc").as_bytes()); r.file() }),

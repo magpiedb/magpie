@@ -328,9 +328,13 @@ impl Pack {
         if keys[0] {
             let t = load(&*src, &foot, KEY_PAGES, MAX_TABLE)?;
             let (mut b, mut at) = (t.as_slice(), [0, 0]);
-            let n = upto(&mut b, MAX_LISTS, "lists")?;
+            let (n, kind) = (vget(&mut b)?, vget(&mut b)?);
             // Lists of another kind are left out, as a part that is not known: the answers are right without them.
-            if vget(&mut b)? == KEY_KIND {
+            // Nothing else of them is read, also not how many they are: a later kind can have its own limit.
+            if kind == KEY_KIND {
+                if n > MAX_LISTS as u64 {
+                    return bad(format!("a pack has {n} lists, over the limit of {MAX_LISTS}"));
+                }
                 let parts = [known(&foot, KEY_NAMES)?, known(&foot, KEY_ROWS)?];
                 for _ in 0..n {
                     levels.push(table(&mut b, parts, &mut at, false)?)
@@ -414,7 +418,9 @@ impl Pack {
     pub fn start(&self) -> &[u8] {
         &self.start
     }
-    /// The rows of a run. A run that is not there is a fault of the caller.
+    // The reads below take a number of a run, a frame, a page or a block that the pack has (`runs`, `frames`,
+    // `pages`, `blocks`). Another number is a fault of the caller, and a panic.
+    /// The rows of a run.
     pub fn run_rows(&self, run: usize) -> Range<usize> {
         self.first_row[run] as usize..self.first_row[run + 1] as usize
     }

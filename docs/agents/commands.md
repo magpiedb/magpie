@@ -237,5 +237,5 @@ cargo test --release -p magpiedb --test pack_read -- --nocapture   # gate 1, the
 cargo test -p magpiedb --test pack_read && cargo test -p magpiedb --lib pack::   # the same in a debug build, where a sum over 64 bits is a panic
 PACK_READ_SAYS=1 cargo test --release -p magpiedb --test pack_read each_rule -- --nocapture   # the words of each refusal, its bytes, and if the open refused it
 python3.14 testdata/packs/make.py   # makes the files of testdata/packs/ again with pack-trial/writer.py (Python 3.14: `uv python install 3.14`); a new zstd can change their bytes
-python3 results/pack-gate1/plant.py   # plants 62 bugs in the reader, one at a time (about 35 minutes): results/pack-gate1/planted.json
+python3 results/pack-gate1/plant.py   # plants 63 bugs in the reader, one at a time (about 35 minutes): results/pack-gate1/planted.json
 ```

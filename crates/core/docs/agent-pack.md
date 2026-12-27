@@ -27,6 +27,7 @@ Tests reach the module as `magpiedb::internals::pack`. It is not an API.
 - `Pack::page(list, page, want, f)` walks the keys of one page. `want` looks at each key, `f` gets a wanted key and can `take` its rows.
 - `Pack::word(word, &mut Bits)` is one word. `Pack::all_lists` is every list, for a check and for tests only.
 - `Pack::block_text(i)` and `Pack::block_rows(i, &mut Bits)` are a popular block.
+- Lists of longer keys of an unknown kind are left out whole (`lists_left_out`). Nothing else of them is tested, also not how many they are.
 
 ## The rows of a longer key
 
