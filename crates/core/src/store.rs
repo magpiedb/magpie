@@ -52,6 +52,8 @@ use crate::{switch, tokenizer, Error, Result, Score, Span};
 
 mod delete;
 mod known;
+#[cfg(feature = "test-next-format")]
+pub(crate) mod publish;
 pub(crate) mod upgrade;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
@@ -395,6 +397,18 @@ struct CommitInfo {
     /// does it. Left out when it is not so: the payload of a store with no load is that of 0.1.0.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     after_load: bool,
+    /// The tight pack (ANU-157, docs/pack-design.md section 4): the packs of the store, by id, and the id that the
+    /// next one gets (never used again). In the payload of the SPAN index only; every later commit carries the list
+    /// on. Both are left out when there is no pack: the payload of a store with no pack has the bytes it had
+    /// (D-pack-3-3). Only the test format has a pack (the test feature `test-next-format`, gate 3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    packs: Vec<crate::packs::Named>,
+    #[serde(default, skip_serializing_if = "no_pack_yet")]
+    next_pack: u64,
+}
+
+fn no_pack_yet(next: &u64) -> bool {
+    *next == 0
 }
 
 /// Spans of one trace written since the last commit.
@@ -802,7 +816,9 @@ const REF_BYTES: usize = 32;
 /// Both indexes at one commit. The writer puts a new pair here after it reloaded both, and a read-only store after
 /// it loaded both at one commit (`Follow`), so a query that reads both (a join, a sum with rows and spans) never
 /// mixes two commits (ANU-27).
-type Snapshot = Arc<Mutex<(Searcher, Searcher)>>;
+/// What the readers of a store read: the span index and the traces index at one commit, and the packs that this commit
+/// of the span index names (packs.rs; docs/pack-design.md 7.1). The three change in one step.
+type Snapshot = Arc<Mutex<(Searcher, Searcher, Arc<crate::packs::Set>)>>;
 
 /// Saved-sum rows the writer remembers between commits.
 const ROW_CACHE: usize = 100_000;
@@ -1419,6 +1435,35 @@ pub mod testing {
         #[cfg(not(feature = "test-next-format"))]
         false
     }
+    /// Rule I4 of the tight pack (docs/pack-design.md 6.2), asked of the snapshot that the store shows now: every
+    /// packed document has both numbers and no field of text or of pieces, its pack is in the commit, its row is in
+    /// the pack, and no other live document names that row. It reads every word list of the text fields.
+    pub fn pack_rule(store: &super::Store) -> crate::Result<crate::packs::Rule> {
+        let (s, packs) = store.spans();
+        crate::packs::rule(&store.fields, &s, &packs)
+    }
+    /// What the readers of the packs of this store did so far (`PACK_COUNT_NAMES`): packs opened, frames unpacked,
+    /// rows read, bytes of texts given. All 0 in a store with no pack.
+    pub fn pack_counts(store: &super::Store) -> [u64; 4] {
+        let (_, packs) = store.spans();
+        std::array::from_fn(|i| packs.counts[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub use crate::packs::{Rule as PackRule, COUNT_NAMES as PACK_COUNT_NAMES};
+    /// The packs that the snapshot of the store names: (id, generation, the file name in `packs/`, bytes).
+    pub fn packs(store: &super::Store) -> Vec<(u64, u32, String, u64)> {
+        store.spans().1.named().into_iter().map(|n| (n.id, n.generation, n.file, n.len)).collect()
+    }
+    /// The TEST-ONLY publish of one pack (docs/pack-design.md section 13, gate 3; docs/agent-pack-docs.md): every live
+    /// span of these traces that is not packed yet goes into one new pack, in one commit of the span index. For a
+    /// store with no traffic: no job, no touched rule, no ready segment (gate 5). `shape`: the choices of the pack
+    /// writer (None: `pack::write::SHAPE`). A trace over a limit of the writer stays live.
+    #[cfg(feature = "test-next-format")]
+    pub fn publish_packs(store: &super::Store, traces: &[String], shape: Option<crate::pack::write::Shape>) -> crate::Result<super::publish::Published> {
+        let traces = traces.to_vec();
+        store.ask(|ack| super::Msg::Publish { traces, shape, ack })
+    }
+    #[cfg(feature = "test-next-format")]
+    pub use super::publish::Published;
     /// How many live span documents of the store have a value in the column `x_next` of the test format 15. 0 in
     /// every build without the test feature (no such column).
     pub fn x_next_count(store: &super::Store) -> crate::Result<u64> {
@@ -2488,6 +2533,10 @@ enum Msg {
     Close(mpsc::SyncSender<Result<()>>),
     /// `Store::set_retention`: the retention from now on. The timer looks at once.
     Retention(Option<Duration>),
+    /// `testing::publish_packs`: the TEST-ONLY publish of a pack (store/publish.rs; docs/pack-design.md, gate 3). Only
+    /// a build with the test feature `test-next-format` has it.
+    #[cfg(feature = "test-next-format")]
+    Publish { traces: Vec<String>, shape: Option<crate::pack::write::Shape>, ack: mpsc::SyncSender<Result<publish::Published>> },
 }
 
 /// Shared by the callers and the writer thread.
@@ -2580,6 +2629,14 @@ struct Writer {
     /// committed: the replay of the log takes them again. It moves only when a text is planned with a table
     /// (change 3b-2, `plan.rs`); at `plan::MAX_PIECE` the numbers ran out and every text is written whole.
     next_piece: u64,
+    /// The packs of the store as its commits name them, the id of the next one, the same packs open as files (the
+    /// snapshot's), and the folder of the span index, where `packs/` is (packs.rs, ANU-157). Empty and 0 in every
+    /// store that never published a pack: only the test format can.
+    packs: Vec<crate::packs::Named>,
+    next_pack: u64,
+    pack_set: Arc<crate::packs::Set>,
+    #[cfg_attr(not(feature = "test-next-format"), allow(dead_code))] // only a publish reads it, and only the test format has one (gate 3)
+    pack_dir: (IndexDir, PathBuf),
     merge_limit_docs: usize,
     /// The merge rules of the span index and of the traces index (`merge.rs`), as the index writers hold them: a
     /// purge asks them which segments to write again together (`purge_round`). The span rule gets a new cap when
@@ -3610,7 +3667,7 @@ impl Writer {
     /// that stays points to a piece of it. The columns say no first: the stored span is read only when both say that it
     /// may be so.
     fn stored(&self, trace_id: &str, fact: &SpanFact, doc: &TantivyDocument) -> Result<Stored> {
-        let s = self.view.searcher();
+        let (s, packs) = self.view.spans();
         let found = s.search(&OneSpan::new([self.fields.trace_id, self.fields.span_id], trace_id, &fact.span_id), &DocSetCollector)?;
         let (1, Some(&a)) = (found.len(), found.iter().next()) else { return Ok(Stored::Other) };
         let seg = s.segment_reader(a.segment_ord);
@@ -3622,7 +3679,7 @@ impl Writer {
         if own.concat().is_empty() || !self.pointed(&s, &own.concat(), replaced, &mut stays)? {
             return Ok(Stored::Other);
         }
-        let mut texts = crate::owners::Texts::new(self.fields, std::borrow::Cow::Borrowed(s.segment_readers()), crate::owners::CALL_CACHE, self.view.owner_counts.clone());
+        let mut texts = crate::owners::Texts::new(self.fields, std::borrow::Cow::Borrowed(s.segment_readers()), crate::owners::CALL_CACHE, self.view.owner_counts.clone(), packs);
         let old = self.fields.from_doc(&texts.whole(seg, a.doc_id, s.doc(a)?)?)?;
         let new = self.fields.from_doc(doc)?;
         if same_span(&old, &new) {
@@ -3707,11 +3764,11 @@ impl Writer {
         let fs = self.fields;
         // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
         // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
-        let searcher = self.view.searcher();
+        let (searcher, packs) = self.view.spans();
         let mut texts = crate::owners::Texts::new(fs, std::borrow::Cow::Borrowed(searcher.segment_readers()), match testing::REBUILD_CACHE.load(Relaxed) {
             0 => crate::owners::REBUILD_CACHE,
             n => n,
-        }, self.view.owner_counts.clone());
+        }, self.view.owner_counts.clone(), packs);
         for (trace_id, hour) in todo {
             // The hour is the half-open range from `hour * HOUR_MS` to the next hour line (the floor rule, negative
             // times too). Where a line would pass the ends of `i64`, that end of the range is open.
@@ -3729,10 +3786,13 @@ impl Writer {
                     let inv = seg.inverted_index(fs.trace_id)?;
                     let Some(info) = inv.terms().get(trace_id.as_bytes())? else { continue };
                     let ids = ff.str(f::SPAN_ID)?.expect("the schema has a span id column");
+                    // A packed span of the hour is not written again (docs/pack-design.md 6.2, step 8): its text is
+                    // in its pack, and a copy made here would have none. The delete below leaves it too.
+                    let packed = crate::packs::row_column(&fs, seg)?;
                     let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
                     let mut doc = list.doc();
                     while doc != TERMINATED {
-                        if !seg.is_deleted(doc) {
+                        if !seg.is_deleted(doc) && !packed.as_ref().is_some_and(|rows| rows.first(doc).is_some()) {
                             visits += 1;
                             let inside = time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour);
                             if inside && !column_text(&ids, doc)?.is_some_and(|id| p.replaced.contains_key(&id)) {
@@ -3756,7 +3816,10 @@ impl Writer {
 
             let mut gone: Vec<Box<dyn Query>> = vec![Box::new(TermQuery::new(Term::from_field_text(fs.trace_id, &trace_id), IndexRecordOption::Basic))];
             gone.extend(time_range(fs.started_at, from, to));
-            self.bulk.delete_now(&self.index, Box::new(BooleanQuery::intersection(gone)))?;
+            let gone: Box<dyn Query> = Box::new(BooleanQuery::intersection(gone));
+            // With packs in the format: "and the document has no `pk_row`". A build with no packs gives the same query
+            // as before.
+            self.bulk.delete_now(&self.index, if fs.pk.is_some() { Box::new(crate::packs::Unpacked(gone)) } else { gone })?;
             testing::abort_in_rebuild(0);
 
             let mut added = 0;
@@ -3972,13 +4035,13 @@ impl Writer {
     /// index's commit, so both indexes hold the same commit again.
     fn finish_spans(&mut self, seq: u64) -> Result<()> {
         let committing = testing::Committing::new();
-        let payload = self.payload(seq);
+        let payload = self.span_payload(seq);
         let mut prepared = self.index.prepare_commit()?;
         prepared.set_payload(&payload);
         self.last_opstamp = prepared.commit()?;
         drop(committing);
         self.reader.reload()?;
-        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        self.show();
         (self.applied_seq, self.committed_seq) = (seq, seq);
         let mut wal = self.wal.lock().unwrap();
         wal.used_up_to(seq); // the record of the drop or delete may not be in the log (no log, or lost with the machine)
@@ -4162,7 +4225,9 @@ impl Writer {
                     Want { trace_id: &now[i].0, span_id: &src.span_id, which, of }
                 })
                 .collect();
-            let (texts, read) = stored_texts(&self.reader.searcher(), &self.fields, &self.view.owner_counts, &wanted, KEPT_PREVIEW_CHARS)?;
+            // The last commit, with the packs that it names: an old preview of a packed span comes from its row
+            // (docs/pack-design.md 6.2, step 13).
+            let (texts, read) = stored_texts(&self.reader.searcher(), &self.pack_set, &self.fields, &self.view.owner_counts, &wanted, KEPT_PREVIEW_CHARS)?;
             testing::work(7, read as usize);
             drop(wanted);
             for ((i, which), text) in gaps.into_iter().zip(texts) {
@@ -4227,6 +4292,7 @@ impl Writer {
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
         let payload = self.payload(self.commit_as.unwrap_or(seq));
+        let span_payload = self.span_payload(self.commit_as.unwrap_or(seq));
         testing::add_time(7, part);
         let committing = testing::Committing::new();
         Self::no_thread(&self.shared, 0)?;
@@ -4272,7 +4338,7 @@ impl Writer {
         if let Some(mut prepared) = spans {
             Self::no_thread(&self.shared, 1)?;
             let part = Instant::now();
-            prepared.set_payload(&payload);
+            prepared.set_payload(&span_payload);
             self.last_opstamp = prepared.commit()?;
             testing::add_time(11, part);
         }
@@ -4287,7 +4353,7 @@ impl Writer {
         self.known.committed(&self.treader.searcher());
         testing::add_time(13, part);
         let part = Instant::now();
-        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        self.show();
         self.committed_seq = seq;
         self.dirty = false;
         (self.uncommitted_bytes, self.uncommitted_text, self.uncommitted_held, self.since) = (0, 0, 0, None);
@@ -4416,8 +4482,24 @@ impl Writer {
     /// The payload of a commit that holds every log record up to `seq`. Merges of `join` that still run are lost if the
     /// process dies now, so they are due until they end.
     fn payload(&self, seq: u64) -> String {
+        self.payload_with(seq, false)
+    }
+
+    /// The payload of a commit of the SPAN index: `payload` and the packs of the store (packs.rs). With no pack it has
+    /// the same bytes.
+    fn span_payload(&self, seq: u64) -> String {
+        self.payload_with(seq, true)
+    }
+
+    fn payload_with(&self, seq: u64, packs: bool) -> String {
         let after_load = self.join_due || (self.joining && self.merges_run());
-        serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes: self.text_bytes, spans: self.spans, next_piece: self.next_piece, after_load }).unwrap()
+        let (packs, next_pack) = if packs { (self.packs.clone(), self.next_pack) } else { (Vec::new(), 0) };
+        serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes: self.text_bytes, spans: self.spans, next_piece: self.next_piece, after_load, packs, next_pack }).unwrap()
+    }
+
+    /// The readers of this store see the last commit of both indexes, with the packs that it names.
+    fn show(&self) {
+        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher(), self.pack_set.clone());
     }
 
     fn merges_run(&self) -> bool {
@@ -4490,7 +4572,7 @@ impl Writer {
             let now: HashSet<SegmentId> = index.index().searchable_segment_ids()?.into_iter().collect();
             if now != reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
                 reader.reload()?;
-                *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+                self.show();
             }
         }
         Ok(running)
@@ -4704,6 +4786,23 @@ impl Writer {
                     self.retire_before.store(keep.map_or(i64::MIN, too_old), Relaxed);
                     next_drop = keep.map(|_| Instant::now());
                 }
+                #[cfg(feature = "test-next-format")]
+                Some(Msg::Publish { traces, shape, ack }) => {
+                    // An error before the first change of the index is an answer. After it, the index writer holds
+                    // a part of the swap: the writer fails (D68), and the next open applies the log again.
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => self.publish_packs(&traces, shape).map_err(|(changed, e)| {
+                            if changed {
+                                fail(&shared, &e);
+                            }
+                            e
+                        }),
+                    };
+                    deadline = None;
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
+                    let _ = ack.send(res);
+                }
                 Some(Msg::Flush(ack)) => {
                     let res = match failed(&shared) {
                         Some(e) => Err(e),
@@ -4757,6 +4856,9 @@ struct CopyColumns {
     flags: [(Field, tantivy::columnar::Column<bool>); 4],
     /// The column of the test format 15 (`f::X_NEXT`), when the schema and the segment have it.
     next: Option<(Field, tantivy::columnar::Column<u64>)>,
+    /// The two columns of a packed span (`f::PK_PACK`, `f::PK_ROW`), when the schema has them: a physical copy of a
+    /// packed document stays packed.
+    pk: Option<[(Field, tantivy::columnar::Column<u64>); 2]>,
 }
 
 /// The fields of a span document that are not stored: `copy_document` takes them from their columns. A new field
@@ -4764,6 +4866,9 @@ struct CopyColumns {
 /// `a_rebuild_copies_every_field_that_is_not_stored` walks the schema and fails until it is.
 const COPIED_NUMBERS: [&str; 4] = [f::DOC_TYPE, f::TRACE_NUM, f::DURATION_MS, f::TOTAL_TOKENS];
 const COPIED_FLAGS: [&str; 4] = [f::IS_ROOT, f::HAS_ERROR, f::HAS_INPUT, f::HAS_OUTPUT];
+/// Columns that only the test format 15 has: copied when the schema has them.
+#[cfg(test)]
+const COPIED_IF_THERE: [&str; 3] = [f::X_NEXT, f::PK_PACK, f::PK_ROW];
 
 impl CopyColumns {
     fn open(seg: &SegmentReader) -> Result<CopyColumns> {
@@ -4778,7 +4883,33 @@ impl CopyColumns {
                 Ok(field) => ff.column_opt::<u64>(f::X_NEXT)?.map(|column| (field, column)),
                 Err(_) => None,
             },
+            pk: match (schema.get_field(f::PK_PACK), schema.get_field(f::PK_ROW)) {
+                (Ok(pack), Ok(row)) => Some([(pack, ff.u64(f::PK_PACK)?), (row, ff.u64(f::PK_ROW)?)]),
+                _ => None,
+            },
         })
+    }
+}
+
+impl CopyColumns {
+    /// The facts of `doc` that are not stored, from their columns: the numbers, the flags, and the column of the test
+    /// format.
+    fn put_facts(&self, new: &mut TantivyDocument, doc: DocId) {
+        for (field, column) in &self.numbers {
+            if let Some(n) = column.first(doc) {
+                new.add_u64(*field, n);
+            }
+        }
+        for (field, column) in &self.flags {
+            if let Some(b) = column.first(doc) {
+                new.add_bool(*field, b);
+            }
+        }
+        if let Some((field, column)) = &self.next {
+            if let Some(n) = column.first(doc) {
+                new.add_u64(*field, n);
+            }
+        }
     }
 }
 
@@ -4809,22 +4940,29 @@ fn copy_document(fs: &Fields, stored: &TantivyDocument, columns: &CopyColumns, d
             new.add_field_value(field, value);
         }
     }
-    for (field, column) in &columns.numbers {
-        if let Some(n) = column.first(doc) {
-            new.add_u64(*field, n);
-        }
-    }
-    for (field, column) in &columns.flags {
-        if let Some(b) = column.first(doc) {
-            new.add_bool(*field, b);
-        }
-    }
-    if let Some((field, column)) = &columns.next {
+    columns.put_facts(&mut new, doc);
+    for (field, column) in columns.pk.iter().flatten() {
         if let Some(n) = column.first(doc) {
             new.add_u64(*field, n);
         }
     }
     (new, bytes)
+}
+
+/// The FACTS of a committed span document, for the document of a packed span (docs/pack-design.md 5.2, step 4): every
+/// stored value as it is stored and in the stored order, but no text (`input`, `output`), no stored field of pieces
+/// (the end bytes, the stored previews), and of the columns only the facts. The fields of pieces that are not stored
+/// (own numbers, ends, recipes, `r_piece`, W, the stitches) are in no stored document, so they are left out by
+/// themselves. The caller adds `pk_pack` and `pk_row`. Only the publish of the tests calls it (gate 3).
+#[cfg_attr(not(feature = "test-next-format"), allow(dead_code))]
+fn facts_document(fs: &Fields, stored: &TantivyDocument, columns: &CopyColumns, doc: DocId) -> TantivyDocument {
+    let mut new = TantivyDocument::default();
+    let text = [fs.input, fs.output, fs.r_end[0], fs.r_end[1], fs.pv[0], fs.pv[1]];
+    for (field, value) in stored.field_values().filter(|(field, _)| !text.contains(field)) {
+        new.add_field_value(field, value);
+    }
+    columns.put_facts(&mut new, doc);
+    new
 }
 
 /// `Writer::text_bytes`, `Writer::spans`, `Writer::next_piece` and `Writer::join_due` as the last commit of the span
@@ -4969,6 +5107,23 @@ pub(crate) fn commit_seq_as(meta: &[u8], what: &str, number: u32) -> Result<Opti
         None if m.segments.is_empty() => Ok(None),
         None => Err(refuse(format!("{what}: a Tantivy index, but not a magpie store"))),
     }
+}
+
+/// The packs that a commit payload of the span index names, and the id of the next one (packs.rs).
+fn payload_packs(payload: &str, what: &str) -> Result<(Vec<crate::packs::Named>, u64)> {
+    let info: CommitInfo = serde_json::from_str(payload).map_err(|_| refuse(format!("{what}: not a magpie store")))?;
+    Ok((info.packs, info.next_pack))
+}
+
+/// The packs that a `meta.json` of the span index names. Read from the same bytes as its segment list
+/// (docs/pack-design.md 7.1): the pinned file of a read-only store.
+fn named_packs(meta: &[u8], what: &str) -> Result<Vec<crate::packs::Named>> {
+    #[derive(Deserialize)]
+    struct Meta {
+        payload: Option<String>,
+    }
+    let m: Meta = serde_json::from_slice(meta).map_err(|e| refuse(format!("{what}: meta.json cannot be read: {e}")))?;
+    Ok(m.payload.map(|p| payload_packs(&p, what)).transpose()?.map_or(Vec::new(), |(packs, _)| packs))
 }
 
 fn check_schema(index: &Index, what: &str) -> Result<()> {
@@ -5347,16 +5502,19 @@ impl Follow {
                     if prefetch {
                         prefetch_tails(&Self::new_files(&dirs, &files, &[vec![], vec![]]));
                     }
-                    let opened = (|| -> Result<[IndexReader; 2]> {
-                        Ok([reader(&ix[0])?, reader(&ix[1])?])
+                    // The packs of this commit are opened as files before it is shown (docs/pack-design.md 7.1). A file
+                    // that is not there is tried again with the newest `meta.json`, as a segment file.
+                    let opened = (|| -> Result<([IndexReader; 2], Arc<crate::packs::Set>)> {
+                        let readers = [reader(&ix[0])?, reader(&ix[1])?];
+                        Ok((readers, crate::packs::Set::open(&dirs[0], &named_packs(&metas[0], &what)?, &crate::packs::Set::none())?))
                     })();
                     match opened {
                         Ok(_) if !Self::still(&home, &token)? => {
                             Self::forget(&dirs, &home)?;
                             (Self::switching(&what), look.started + Duration::from_millis(testing::OPEN_WAIT_MS.get()))
                         }
-                        Ok(readers) => {
-                            let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
+                        Ok((readers, packs)) => {
+                            let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher(), packs)));
                             return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files, token)), prefetch, what, home, asked: AtomicU64::new(0), born: Instant::now() });
                         }
                         // A merge of the writer may have deleted a file of this commit already: again.
@@ -5477,9 +5635,9 @@ impl Follow {
                         }
                         match self.load(&metas, &at.1) {
                             Ok(_) if !Self::still(&self.home, &token)? => Self::switching(&self.what),
-                            Ok((files, pair)) => {
-                                // Only now: until both reloaded, queries keep the old pair.
-                                *self.snap.lock().unwrap() = pair;
+                            Ok((files, all)) => {
+                                // Only now: until both reloaded, queries keep the old pair and its packs.
+                                *self.snap.lock().unwrap() = all;
                                 *at = (metas, files, token);
                                 return Ok(());
                             }
@@ -5496,7 +5654,7 @@ impl Follow {
     }
 
     /// Opens both indexes at these `meta.json`. Returns the files they name, and the pair for the snapshot.
-    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher))> {
+    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher, Arc<crate::packs::Set>))> {
         Self::pause(&self.home);
         for (d, m) in self.dirs.iter().zip(metas) {
             d.pin(m);
@@ -5505,10 +5663,14 @@ impl Follow {
         if self.prefetch {
             prefetch_tails(&Self::new_files(&self.dirs, &files, had));
         }
+        // The packs that this `meta.json` names, before its searcher is shown: those that the snapshot before had open
+        // stay open, a new one is opened.
+        let before = self.snap.lock().unwrap().2.clone();
+        let packs = crate::packs::Set::open(&self.dirs[0], &named_packs(&metas[0], &self.what)?, &before)?;
         for r in &self.readers {
             r.reload()?;
         }
-        Ok((files, (self.readers[0].searcher(), self.readers[1].searcher())))
+        Ok((files, (self.readers[0].searcher(), self.readers[1].searcher(), packs)))
     }
 
     /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest): of a
@@ -6129,7 +6291,14 @@ impl Store {
         }
         let fields = Fields::new(&index.schema())?;
         let (reader, treader) = (reader(&index)?, reader(&tindex)?);
-        let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
+        // The packs that the last commit of the span index names, open as files: a lost one stops the open.
+        let (packs, next_pack) = match index.load_metas()?.payload {
+            Some(p) => payload_packs(&p, &path.display().to_string())?,
+            None => (Vec::new(), 0),
+        };
+        let pack_dir = IndexDir::open(&path).map_err(tantivy::TantivyError::from)?;
+        let pack_set = crate::packs::Set::open(&pack_dir, &packs, &crate::packs::Set::none())?;
+        let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher(), pack_set.clone())));
         let executor = search_executor()?;
         testing::hold(1);
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
@@ -6239,6 +6408,10 @@ impl Store {
                 text_bytes,
                 spans: spans_sized,
                 next_piece,
+                packs,
+                next_pack,
+                pack_set,
+                pack_dir: (pack_dir, path.clone()),
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
                 span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 34), merge_room(&space, &shared, 0)),
@@ -6424,7 +6597,7 @@ impl Store {
             w.hold = testing::take_hold(1);
             w.fail_apply = testing::FAIL_APPLY.get();
             w.panic_in_rebuild = testing::PANIC_IN_REBUILD.get();
-            *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
+            w.show();
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
             let for_thread = shared.clone();
@@ -7124,7 +7297,20 @@ impl Store {
 
     /// (span index, traces index) at the same commit.
     pub(crate) fn both(&self) -> (Searcher, Searcher) {
+        let snap = self.snap.lock().unwrap();
+        (snap.0.clone(), snap.1.clone())
+    }
+
+    /// Both indexes and the packs, at one commit: for a list of traces or of sessions that reads a text of a span.
+    pub(crate) fn all(&self) -> (Searcher, Searcher, Arc<crate::packs::Set>) {
         self.snap.lock().unwrap().clone()
+    }
+
+    /// The span index and the packs of its commit, taken together (docs/pack-design.md 7.1): for every read of a text
+    /// of a stored span (`owners::Texts`). A pack list taken apart from its searcher could be of another commit.
+    pub(crate) fn spans(&self) -> (Searcher, Arc<crate::packs::Set>) {
+        let snap = self.snap.lock().unwrap();
+        (snap.0.clone(), snap.2.clone())
     }
 
     /// The span index.
@@ -7659,7 +7845,7 @@ mod tests {
             let name = entry.name();
             let is_copied = COPIED_NUMBERS.contains(&name) || COPIED_FLAGS.contains(&name);
             copied += is_copied as usize;
-            assert!(is_copied || name == f::X_NEXT || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
+            assert!(is_copied || COPIED_IF_THERE.contains(&name) || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
         }
         assert_eq!(copied, 8, "a name of the copy list is not a field that is not stored");
     }

@@ -25,6 +25,7 @@ use crate::store::column_text;
 use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies, stored_fact};
 use crate::owners::{with_texts, Counts, Texts, CALL_CACHE};
+use crate::packs::Set;
 use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
@@ -905,10 +906,10 @@ impl Store {
         self.still_live()?;
         q.filter.check_depth()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let query = self.build(&q.filter)?;
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, None);
-        let hits = c.finish(&s, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1)?;
+        let hits = c.finish(&s, &packs, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
         c.work.tell();
         // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
@@ -921,7 +922,7 @@ impl Store {
         if let Some(n) = q.preview_chars {
             // Up to 200 characters: one stored document for each row, as before (a text with a pointer inside them
             // has its stored preview, 5.3). More: the owners of the pieces that hold them (owners.rs).
-            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone());
+            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone(), packs);
             for (addr, i) in by_addr {
                 let d: TantivyDocument = s.doc(addr)?;
                 testing::preview_read(0, 1);
@@ -945,7 +946,7 @@ impl Store {
     /// start (`write` twice) by the copy order (D140: the fact part, the kept texts, the line of `export`).
     pub fn get_trace(&self, trace_id: &str) -> Result<Vec<Span>> {
         self.still_live()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let q = term(self.fields.trace_id, trace_id);
         let mut addrs: Vec<DocAddress> = s.search(&*q, &DocSetCollector)?.into_iter().collect();
         addrs.sort(); // doc store order: neighbours share a compressed block
@@ -953,7 +954,8 @@ impl Store {
         // pieces of each those are kept that another document needs (the columns say it before the first read,
         // D611); then the texts with a pointer are put together from them. Every owner is a document of the trace
         // (1.4): no other document is read.
-        let mut texts = Texts::of_trace(self.fields, self.owner_counts.clone());
+        // A packed span (docs/pack-design.md 7.2) is read in the second step too: its texts come from its pack.
+        let mut texts = Texts::of_trace(self.fields, self.owner_counts.clone(), packs);
         let mut pointed = false;
         for a in &addrs {
             pointed |= texts.need(s.segment_reader(a.segment_ord), a.doc_id)?;
@@ -965,7 +967,7 @@ impl Store {
             let seg = s.segment_reader(a.segment_ord);
             if pointed {
                 texts.keep_own(seg, a.doc_id, &d)?;
-                if texts.pointed(seg, a.doc_id)?.contains(&true) {
+                if texts.apart(seg, a.doc_id)? {
                     later.push((spans.len(), d));
                     spans.push((Span::new("", "", "", 0), a)); // put together below
                     continue;
@@ -992,9 +994,9 @@ impl Store {
                     .iter()
                     .map(|(span, a)| {
                         let d: TantivyDocument = s.doc(*a)?;
-                        Ok(match texts.pointed(s.segment_reader(a.segment_ord), a.doc_id)? {
-                            [false, false] => d,
-                            _ => with_texts(&self.fields, &d, [&span.input, &span.output]), // put together above
+                        Ok(match texts.apart(s.segment_reader(a.segment_ord), a.doc_id)? {
+                            false => d,
+                            true => with_texts(&self.fields, &d, [&span.input, &span.output]), // put together above
                         })
                     })
                     .collect::<Result<Vec<_>>>()?;
@@ -1085,7 +1087,7 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         if let Some(n) = tq.preview_chars {
             let rows: Vec<(&str, DocAddress)> = traces.iter().map(|t| t.trace_id.as_str()).zip(addrs.iter().copied()).collect();
-            let texts = self.trace_texts(&p.spans, &p.s, &rows, n)?;
+            let texts = self.trace_texts(&p.spans, &p.packs, &p.s, &rows, n)?;
             for (t, (input, output)) in traces.iter_mut().zip(texts) {
                 (t.input_preview, t.output_preview) = (Some(input), Some(output));
             }
@@ -1136,10 +1138,10 @@ impl Store {
     fn trace_page(&self, tq: &TraceQuery) -> Result<Option<TracePage>> {
         self.still_live()?;
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
-        let (spans, s) = self.both();
+        let (spans, s, packs) = self.all();
         let Some((q, found, after)) = self.trace_match(tq, &spans, &s)? else { return Ok(None) };
-        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
-        Ok(Some(TracePage { spans, s, count, hits, next_cursor, found }))
+        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after, &Set::none())?;
+        Ok(Some(TracePage { spans, packs, s, count, hits, next_cursor, found }))
     }
 
     /// The checks of a trace query, and the one query on the summaries that its conditions and joins come to, with the
@@ -1524,7 +1526,7 @@ impl Store {
     /// comes from. So this reads one summary per trace, from the traces index (small blocks, `TRACES_DOC_STORE`).
     /// It reads a stored span (`spans` is the span index) only for a text that is longer than the kept part, when
     /// more than `KEPT_PREVIEW_CHARS` characters are asked for.
-    pub(crate) fn trace_texts(&self, spans: &Searcher, ts: &Searcher, rows: &[(&str, DocAddress)], n: usize) -> Result<Vec<(String, String)>> {
+    pub(crate) fn trace_texts(&self, spans: &Searcher, packs: &Arc<Set>, ts: &Searcher, rows: &[(&str, DocAddress)], n: usize) -> Result<Vec<(String, String)>> {
         let fs = &self.fields;
         let mut out: Vec<[String; 2]> = Vec::with_capacity(rows.len());
         // Texts to read from stored spans: (place in `rows`, 0 input or 1 output, span id). Until then `out` holds
@@ -1557,7 +1559,7 @@ impl Store {
         if !long.is_empty() {
             let wanted: Vec<Want> =
                 long.iter().map(|(i, which, from)| Want { trace_id: rows[*i].0, span_id: from, which: *which, of: Of::Starts(&out[*i][*which]) }).collect();
-            let (texts, read) = stored_texts(spans, fs, &self.owner_counts, &wanted, n)?;
+            let (texts, read) = stored_texts(spans, packs, fs, &self.owner_counts, &wanted, n)?;
             testing::preview_read(0, read);
             drop(wanted);
             for ((i, which, _), text) in long.iter().zip(texts) {
@@ -2004,6 +2006,8 @@ pub(crate) fn rollup_plan(fl: &Filter, time: Option<i64>, by: &GroupBy) -> Optio
 /// The page of a trace query (`Store::trace_page`), and the searchers that it was read from.
 struct TracePage {
     spans: Searcher,
+    /// The packs of the commit of `spans` (packs.rs).
+    packs: Arc<Set>,
     s: Searcher,
     count: u64,
     hits: Vec<Hit>,
@@ -2469,10 +2473,11 @@ fn find_copies(s: &Searcher, fs: &Fields, wanted: &[Want], look: &[bool], every:
 // ponytail: two dictionary lookups per text per segment, until the span is found. Fine for a page of a list; a
 // commit that needs very many of them (`repair` after a crash between the two commits of a big commit, a drop that
 // cuts very many traces) pays one stored-span read per trace.
-pub(crate) fn stored_texts(s: &Searcher, fs: &Fields, counts: &Counts, wanted: &[Want], n: usize) -> Result<(Vec<String>, u64)> {
+pub(crate) fn stored_texts(s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: &Counts, wanted: &[Want], n: usize) -> Result<(Vec<String>, u64)> {
     // A text with a pointer: up to 200 characters from the stored preview or the own values, more from the owners;
     // the copy order sees the whole texts (owners.rs).
-    let mut owners = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone());
+    // A text of a packed span comes from its row in a pack of the same commit (packs.rs).
+    let mut owners = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone(), packs.clone());
     let tied: Vec<bool> = wanted.iter().map(|w| matches!(w.of, Of::Tied { .. })).collect();
     let first = find_copies(s, fs, wanted, &tied.iter().map(|t| !t).collect::<Vec<_>>(), false)?;
     let mut docs: HashMap<DocAddress, TantivyDocument> = HashMap::new();
@@ -2628,10 +2633,11 @@ impl Store {
         sort: Sort,
         limit: usize,
         after: Option<Pos>,
+        packs: &Arc<Set>,
     ) -> Result<(u64, Vec<Hit>, Option<String>)> {
         let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after, self.terms());
         let (count, top) = self.top_by_time(s, q, &c, true)?;
-        let (top, next) = c.page(c.finish(s, &self.fields, &self.owner_counts, top)?, list, limit);
+        let (top, next) = c.page(c.finish(s, packs, &self.fields, &self.owner_counts, top)?, list, limit);
         c.work.tell();
         Ok((count, top, next))
     }
@@ -2999,7 +3005,9 @@ impl TopByTime {
     /// (`write` twice): of a list of spans, they come by the copy order of their stored values (export.rs
     /// `order_copies`, D143), so that the `n` of a cursor skips the same copies on every page of one commit, also
     /// when a merge moved the documents between two pages. A key with one row does no such work.
-    fn finish(&self, s: &Searcher, fs: &Fields, counts: &Counts, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
+    /// `packs`: of the commit of `s`, for a list of spans (`Store::spans`); `Set::none()` for a list of summaries or
+    /// of session rows, which reads no text of a span.
+    fn finish(&self, s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: &Counts, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
         // Everything strictly better than the time at the cut is in. Ties at the cut are decided by the ids.
         cands.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         if cands.len() > self.limit {
@@ -3033,7 +3041,7 @@ impl TopByTime {
             for run in hits.chunk_by_mut(|a, b| (a.time, &a.id, &a.id2) == (b.time, &b.id, &b.id2)).filter(|r| r.len() > 1) {
                 if self.time_field == f::STARTED_AT {
                     // The copy order sees the whole texts of the copies (owners.rs).
-                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone());
+                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone(), packs.clone());
                     let docs = run
                         .iter()
                         .map(|h| texts.whole(s.segment_reader(h.addr.segment_ord), h.addr.doc_id, s.doc::<TantivyDocument>(h.addr)?))

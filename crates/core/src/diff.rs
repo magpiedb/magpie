@@ -420,16 +420,16 @@ impl Store {
     /// The steps of one run, in tree order. None: no span has this trace id.
     fn diff_run(&self, trace_id: &str, max_steps: usize, preview: usize, keys: &RandomState) -> Result<Option<Run>> {
         // One searcher for the whole run: its list and its texts are of one commit.
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let q = term(self.fields.trace_id, trace_id);
-        let (count, mut hits, next) = self.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None)?;
+        let (count, mut hits, next) = self.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None, &packs)?;
         if count == 0 {
             return Ok(None);
         }
         let mut seen = HashSet::new();
         hits.retain(|h| seen.insert(h.id.clone())); // a copy of a span id listed already is no step
         let places = self.latest_copies(&s, trace_id, &hits)?;
-        let mut spans = SpanReader::new(self, &s);
+        let mut spans = SpanReader::new(self, &s, packs);
         let mut step = |i: usize| -> Result<(Read, usize)> {
             let span = spans.span(&places[i])?;
             let bytes = span.input.len() + span.output.len() + span.error.as_ref().map_or(0, String::len);
@@ -1488,7 +1488,7 @@ mod tests {
         let (count, hits, next) = {
             let s = st.searcher();
             let q = term(st.fields.trace_id, trace_id);
-            st.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None).unwrap()
+            st.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None, &st.spans().1).unwrap()
         };
         if count == 0 {
             return None;
@@ -1595,7 +1595,7 @@ mod tests {
                 }
                 let s = st.searcher();
                 had[2] += u64::from(s.segment_readers().len() > 3);
-                let hits = st.count_and_page(&s, &*term(st.fields.trace_id, trace), f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, 1, None).unwrap().1;
+                let hits = st.count_and_page(&s, &*term(st.fields.trace_id, trace), f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, 1, None, &st.spans().1).unwrap().1;
                 had[3] += u64::from(st.latest_copies(&s, trace, &hits).unwrap()[0].len() > 1);
                 for max_steps in [1, 7, 40, MAX_DIFF_STEPS] {
                     for budget in [1, 900, 20_000, MAX_DIFF_TEXT_BYTES] {

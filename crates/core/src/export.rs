@@ -16,6 +16,8 @@ use tantivy::tokenizer::MAX_TOKEN_LEN;
 use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, TERMINATED};
 
 use crate::owners::{Texts, CALL_CACHE, EXPORT_CACHE};
+use crate::packs::Set;
+use std::sync::Arc;
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, ListWork, Pos, Strings};
 use crate::rollup::HOUR_MS;
 use crate::store::testing;
@@ -229,9 +231,9 @@ impl Store {
     pub fn trace_spans(&self, q: &TraceSpansQuery) -> Result<TraceSpanList> {
         self.still_live()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACE_SPANS, Sort::Oldest)).transpose()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let query = term(self.fields.trace_id, &q.trace_id);
-        let (count, hits, next_cursor) = self.count_and_page(&s, &*query, f::STARTED_AT, f::SPAN_ID, LIST_TRACE_SPANS, Sort::Oldest, q.limit, after)?;
+        let (count, hits, next_cursor) = self.count_and_page(&s, &*query, f::STARTED_AT, f::SPAN_ID, LIST_TRACE_SPANS, Sort::Oldest, q.limit, after, &packs)?;
         let mut cols: HashMap<SegmentOrdinal, SpanColumns> = HashMap::new(); // opened once per segment
         let mut spans = Vec::with_capacity(hits.len());
         let mut with_parent: Vec<(DocAddress, usize)> = Vec::new();
@@ -280,7 +282,7 @@ impl Store {
     /// each is dropped after its `f`: only what `f` gives is kept.
     pub(crate) fn map_spans<T>(&self, trace_id: &str, span_ids: &[&str], mut f: impl FnMut(&Span) -> T) -> Result<Vec<Option<T>>> {
         self.still_live()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let mut found = Vec::with_capacity(span_ids.len());
         for (i, id) in span_ids.iter().enumerate() {
             let places = self.latest_of(&s, trace_id, id)?;
@@ -290,7 +292,7 @@ impl Store {
         }
         found.sort_unstable();
         let mut out: Vec<Option<T>> = span_ids.iter().map(|_| None).collect();
-        let mut spans = SpanReader::new(self, &s);
+        let mut spans = SpanReader::new(self, &s, packs);
         for (places, i) in found {
             out[i] = Some(f(&spans.span(&places)?));
             spans.texts.keep_few_stores();
@@ -306,10 +308,11 @@ impl Store {
     /// texts, the line of `export`), so the answer does not depend on where the copies lie in the index.
     pub fn get_span(&self, trace_id: &str, span_id: &str) -> Result<Option<Span>> {
         self.still_live()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let latest = self.latest_of(&s, trace_id, span_id)?;
         // A text with a pointer is put together from its owners (owners.rs): the copy order sees whole texts too.
-        let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone());
+        // A packed span gives its texts from its pack (packs.rs).
+        let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone(), packs);
         let mut read = |a: DocAddress| -> Result<TantivyDocument> {
             let seg = s.segment_reader(a.segment_ord);
             testing::doc_read(a.segment_ord, a.doc_id);
@@ -425,7 +428,8 @@ impl Store {
         self.still_live()?;
         q.filter.check_depth()?;
         let query = self.build(&q.filter)?;
-        Export::new(&self.searcher(), &*query, self.fields, Kind::Spans, self.owner_counts.clone())
+        let (s, packs) = self.spans();
+        Export::new(&s, packs, &*query, self.fields, Kind::Spans, self.owner_counts.clone())
     }
 
     /// Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `write_scores` takes.
@@ -439,7 +443,7 @@ impl Store {
         self.still_live()?;
         let mut must = vec![self.of_type(DOC_SCORE)];
         must.extend(time_range(self.fields.sc_at, q.from, q.to));
-        Export::new(&self.tsearcher(), &BooleanQuery::intersection(must), self.fields, Kind::Scores, crate::owners::counts())
+        Export::new(&self.tsearcher(), Set::none(), &BooleanQuery::intersection(must), self.fields, Kind::Scores, crate::owners::counts())
     }
 }
 
@@ -460,8 +464,9 @@ pub(crate) struct SpanReader<'a> {
 }
 
 impl<'a> SpanReader<'a> {
-    pub(crate) fn new(st: &Store, s: &'a Searcher) -> SpanReader<'a> {
-        let texts = Texts::new(st.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, st.owner_counts.clone());
+    /// `packs`: of the commit of `s` (`Store::spans`).
+    pub(crate) fn new(st: &Store, s: &'a Searcher, packs: Arc<Set>) -> SpanReader<'a> {
+        let texts = Texts::new(st.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, st.owner_counts.clone(), packs);
         SpanReader { s, fields: st.fields, texts, open: [const { None }; OPEN_READERS] }
     }
 
@@ -549,15 +554,17 @@ impl Export {
     /// The spans that `q` finds in the span index of `s`, by start: for a reader that has no `Store` (the source
     /// of an upgrade in place, `store/upgrade.rs`).
     pub(crate) fn spans_of(s: &Searcher, q: &dyn Query, fields: Fields) -> Result<Export> {
-        Export::new(s, q, fields, Kind::Spans, crate::owners::counts())
+        // No store, so no packs: a packed span is an error of the read, never an empty text (gate 9 carries packs).
+        Export::new(s, Set::none(), q, fields, Kind::Spans, crate::owners::counts())
     }
 
     /// The scores that `q` finds in the traces index of `s`.
     pub(crate) fn scores_of(s: &Searcher, q: &dyn Query, fields: Fields) -> Result<Export> {
-        Export::new(s, q, fields, Kind::Scores, crate::owners::counts())
+        Export::new(s, Set::none(), q, fields, Kind::Scores, crate::owners::counts())
     }
 
-    fn new(s: &Searcher, q: &dyn Query, fields: Fields, kind: Kind, counts: crate::owners::Counts) -> Result<Export> {
+    /// `packs`: of the commit of `s`. The export holds them until it ends, as it holds the segments.
+    fn new(s: &Searcher, packs: Arc<Set>, q: &dyn Query, fields: Fields, kind: Kind, counts: crate::owners::Counts) -> Result<Export> {
         let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
         let (mut owners, mut owner_ends) = (Vec::new(), Vec::new());
         if let Kind::Spans = kind {
@@ -572,7 +579,7 @@ impl Export {
                 owners.push(seg.clone());
             }
         }
-        let texts = Texts::new(fields, Cow::Owned(owners), EXPORT_CACHE, counts);
+        let texts = Texts::new(fields, Cow::Owned(owners), EXPORT_CACHE, counts, packs);
         let mut waiting = Vec::with_capacity(s.segment_readers().len());
         for (i, seg) in s.segment_readers().iter().enumerate() {
             let lo = match kind {
@@ -848,7 +855,7 @@ impl Iterator for Export {
         let res = self.chunk();
         if res.is_err() {
             (self.waiting, self.open, self.heap, self.pending, self.owner_ends) = Default::default(); // nothing more after an error
-            self.texts = Texts::new(self.fields, Cow::Owned(Vec::new()), 0, crate::owners::counts());
+            self.texts = Texts::new(self.fields, Cow::Owned(Vec::new()), 0, crate::owners::counts(), Set::none());
         }
         res.transpose()
     }

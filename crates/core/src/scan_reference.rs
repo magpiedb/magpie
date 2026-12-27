@@ -195,7 +195,7 @@ impl ReferenceWeight {
         let mut next = 0;
         while next < candidates.len() || waiting.is_some() {
             let _turn = self.state.turn(); // ONE batch in work in the store; let go at the end of this loop
-            let mut texts = Texts::new(self.fields, Cow::Borrowed(searcher.segment_readers()), CALL_CACHE, self.counts.clone());
+            let mut texts = Texts::new(self.fields, Cow::Borrowed(searcher.segment_readers()), CALL_CACHE, self.counts.clone(), crate::packs::Set::none());
             let mut small = self.small()?;
             let add = |small: &mut Small, doc: DocId, text: String| -> tantivy::Result<()> {
                 let mut d = TantivyDocument::default();

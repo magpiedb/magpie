@@ -505,6 +505,10 @@ pub(crate) mod f {
     pub const PIECE_PREVIEWS: [&str; 2] = ["pv_in", "pv_out"];
     /// The one field that the test format 15 adds, as the first of the schema (`before_pieces`): a number column.
     pub const X_NEXT: &str = "x_next";
+    /// The tight pack (ANU-157, docs/pack-design.md section 4), in the test format 15 only: the pack that holds the two
+    /// texts of the span, and the row in it. Columns with no terms, not stored. A span document has both or none.
+    pub const PK_PACK: &str = "pk_pack";
+    pub const PK_ROW: &str = "pk_row";
     // saved sums (rollup.rs); a row also has `kind` and `model`
     pub const RU_KEY: &str = "ru_key";
     pub const RU_HOUR: &str = "ru_hour";
@@ -653,6 +657,9 @@ pub(crate) struct Fields {
     /// The column of the test format 15 (`f::X_NEXT`). None: a schema of format 14 (every release build, and the
     /// source of an upgrade).
     pub x_next: Option<Field>,
+    /// The two columns of a packed span (`f::PK_PACK`, `f::PK_ROW`). None: a schema with no packs (every release
+    /// build, and the source of an upgrade): no document of such a store is packed, and nothing looks.
+    pub pk: Option<[Field; 2]>,
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -716,6 +723,10 @@ fn before_pieces() -> SchemaBuilder {
     // answer and fails a test.
     if crate::store::testing::next_format() {
         b.add_u64_field(f::X_NEXT, FAST);
+        // The tight pack, gate 3 (docs/agent-pack-docs.md, D-pack-3-2): the two columns of a packed span exist in the
+        // test format only. The real format step is gate 10.
+        b.add_u64_field(f::PK_PACK, FAST);
+        b.add_u64_field(f::PK_ROW, FAST);
     }
     b.add_u64_field(f::DOC_TYPE, terms() | FAST);
     b.add_text_field(f::TRACE_ID, exact.clone());
@@ -961,6 +972,7 @@ impl Fields {
             x: [g(f::PIECE_STITCHES[0])?, g(f::PIECE_STITCHES[1])?],
             pv: [g(f::PIECE_PREVIEWS[0])?, g(f::PIECE_PREVIEWS[1])?],
             x_next: s.get_field(f::X_NEXT).ok(),
+            pk: s.get_field(f::PK_PACK).ok().zip(s.get_field(f::PK_ROW).ok()).map(|(pack, row)| [pack, row]),
         })
     }
 

@@ -197,6 +197,8 @@ const SHARDS: usize = 64;
 pub(super) struct Reader<'a> {
     pub fs: Fields,
     pub spans: &'a Searcher,
+    /// The packs of the commit of `spans` (packs.rs): a packed span gives its texts from there.
+    pub packs: std::sync::Arc<crate::packs::Set>,
     pub counts: Counts,
     /// For each run: nothing after this moment is compared (the start of its first failed step), or None.
     pub cuts: Vec<Option<i64>>,
@@ -212,10 +214,11 @@ pub(super) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    pub(super) fn new(fs: Fields, spans: &'a Searcher, counts: Counts) -> Reader<'a> {
+    pub(super) fn new(fs: Fields, spans: &'a Searcher, packs: std::sync::Arc<crate::packs::Set>, counts: Counts) -> Reader<'a> {
         Reader {
             fs,
             spans,
+            packs,
             counts,
             cuts: Vec::new(),
             first_failed: Vec::new(),
@@ -352,7 +355,7 @@ impl<'a> Reader<'a> {
         let parts = spread(
             threads,
             rows.len().div_ceil(STEP),
-            || (HashMap::new(), Texts::new(self.fs, Cow::Borrowed(self.spans.segment_readers()), CALL_CACHE, self.counts.clone()), crate::tokenizer::analyzer(), Vec::new()),
+            || (HashMap::new(), Texts::new(self.fs, Cow::Borrowed(self.spans.segment_readers()), CALL_CACHE, self.counts.clone(), self.packs.clone()), crate::tokenizer::analyzer(), Vec::new()),
             |(stores, owners, analyzer, out), t| {
                 for &(i, r) in &rows[t * STEP..rows.len().min((t + 1) * STEP)] {
                     let d = self.doc(r, stores, owners)?;
@@ -603,7 +606,7 @@ impl<'r, 'a> Worker<'r, 'a> {
             r,
             out: Found::default(),
             stores: HashMap::new(),
-            owners: Texts::new(r.fs, Cow::Borrowed(r.spans.segment_readers()), CALL_CACHE, r.counts.clone()),
+            owners: Texts::new(r.fs, Cow::Borrowed(r.spans.segment_readers()), CALL_CACHE, r.counts.clone(), r.packs.clone()),
             analyzer: crate::tokenizer::analyzer(),
             run: None,
             noted: HashSet::new(),

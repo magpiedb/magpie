@@ -99,7 +99,7 @@ impl Store {
         if let Some(n) = q.preview_chars {
             // Up to 200 characters: one stored document for each row, as before (a text with a pointer inside them
             // has its stored preview, 5.3). More: the owners of the pieces that hold them (owners.rs).
-            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone());
+            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone(), crate::packs::Set::none());
             for (addr, i) in by_addr {
                 let d: TantivyDocument = s.doc(addr)?;
                 testing::preview_read(0, 1);
@@ -170,7 +170,7 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         if let Some(n) = tq.preview_chars {
             let rows: Vec<(&str, DocAddress)> = traces.iter().map(|t| t.trace_id.as_str()).zip(addrs.iter().copied()).collect();
-            let texts = self.trace_texts(&spans, &s, &rows, n)?;
+            let texts = self.trace_texts(&spans, &crate::packs::Set::none(), &s, &rows, n)?;
             for (t, (input, output)) in traces.iter_mut().zip(texts) {
                 (t.input_preview, t.output_preview) = (Some(input), Some(output));
             }
@@ -498,7 +498,7 @@ impl TopByTime {
             for run in hits.chunk_by_mut(|a, b| (a.time, &a.id, &a.id2) == (b.time, &b.id, &b.id2)).filter(|r| r.len() > 1) {
                 if self.time_field == f::STARTED_AT {
                     // The copy order sees the whole texts of the copies (owners.rs).
-                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone());
+                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone(), crate::packs::Set::none());
                     let docs = run
                         .iter()
                         .map(|h| texts.whole(s.segment_reader(h.addr.segment_ord), h.addr.doc_id, s.doc::<TantivyDocument>(h.addr)?))

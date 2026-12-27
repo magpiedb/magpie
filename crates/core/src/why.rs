@@ -541,7 +541,7 @@ impl Store {
         let stop = Stop { until, off: gone.clone() };
         let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
         let threads = if lim.threads > 0 { lim.threads } else { (cpus / 2).clamp(1, 8) };
-        let (spans, ts) = self.both();
+        let (spans, ts, packs) = self.all();
 
         // The groups.
         let a = self.why_group(&spans, &ts, &q.a, None, keep, &lim)?;
@@ -616,7 +616,7 @@ impl Store {
         let mut runs: Vec<Run> = runs.into_iter().map(|r| r.1).collect();
 
         // The spans of those runs, and the moment of the first failed step of each.
-        let mut reader = Reader::new(self.fields, &spans, self.owner_counts.clone());
+        let mut reader = Reader::new(self.fields, &spans, packs, self.owner_counts.clone());
         let by_num: HashMap<u64, u16> = runs.iter().enumerate().map(|(i, r)| (r.num, i as u16)).collect();
         let from = runs.iter().map(|r| r.start).min().unwrap_or(i64::MIN);
         out.work.spans_looked_at = reader.find(&by_num, from, threads)?;
