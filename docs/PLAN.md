@@ -1033,7 +1033,7 @@ The plan of D655 had two ideas. One is built (D679). The other, "a store that th
 
 So the loads are a part of the work of the writes in any order of the traffic, with nothing to set and no second state to find the way out of. A trace whose table was not read back has its texts written whole, as a store without pieces does.
 
-**Quiet stores (D680).** After 15 minutes with no write a store gives back what it remembers of the texts, and the tables of its traces. When more than half of the 64 MiB is in use, the first part goes after one minute. Then the first copy of a text is whole once more, as after an open.
+**Quiet stores (D680).** After 15 minutes with no write a store gives back what it remembers of the texts, and what it caches of its traces (tables, facts of the spans, rows of the saved sums; also a store with no pieces). When more than half of the 64 MiB is in use, the first part goes after one minute. Then the first copy of a text is whole once more, as after an open.
 
 Not chosen:
 - A setting: an operator with 100 tenants does not know which of them will write.

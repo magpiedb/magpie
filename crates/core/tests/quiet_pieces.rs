@@ -1,6 +1,7 @@
 //! What a store with pieces remembers, and when it gives it back (ANU-72 step C; D676 to D680, F173.5): the memory of the
 //! texts that were seen and the tables of the open traces, after a replay of the log, with commits by hand, with tables
 //! that were pushed out, and in a random run next to a store with no pieces. Found or asked for by the review of step C.
+//! And what every store caches of its traces: a store that let it go answers like one that did not.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -313,4 +314,59 @@ fn a_random_run_with_quiet_minutes_is_the_same_as_without_pieces() {
     let seeds = std::env::var("SEEDS").unwrap_or("1,2,3,4".into());
     let ops = std::env::var("OPS").map_or(200, |n| n.parse().unwrap());
     seeds.split(',').for_each(|s| random(s.parse().unwrap(), ops));
+}
+
+/// Appends, new versions, deletes and scores of a few old traces, with a pause after some of the commits. Gives every
+/// answer after each commit, and how many facts the commits read from the span index.
+fn old_traces(tag: &str, pause: Duration) -> (Vec<String>, u64) {
+    let d = Dir::new(tag);
+    let st = open(&d.0, by_hand(false), 0);
+    let (mut r, before, mut answers) = (Rng(7), testing::work_now()[3], Vec::new());
+    for op in 0..240 {
+        let trace = format!("t{}", r.below(TRACES));
+        let s = |r: &mut Rng, id: usize| Span {
+            session_id: Some(format!("s{}", r.below(3))),
+            user_id: Some(format!("u{}", r.below(3))),
+            cost: Some(r.below(1000) as f64 / 1000.0),
+            ended_at: Some((id % 40) as i64 * 600_000 + r.below(5_000) as i64),
+            status: if r.below(5) == 0 { Status::Error } else { Status::Ok },
+            ..span(&trace, &format!("{id}"), (id % 40) as i64 * 600_000, &format!("word{}", r.below(50)), "out")
+        };
+        match r.below(20) {
+            0 => st.delete_trace(&trace).unwrap(),
+            1..=2 => drop(st.write_scores([Score::new(&trace, "quality", r.below(10) as f64, op as i64)]).unwrap()),
+            3..=9 => {
+                let old = r.below(5); // most of the time a new version of a span that is there
+                st.upsert([s(&mut r, old)]).map(drop).unwrap();
+            }
+            _ => st.write([s(&mut r, 1_000 + op)]).map(drop).unwrap(),
+        }
+        if op % 6 == 5 {
+            st.commit().unwrap();
+            std::thread::sleep(pause);
+            let traces = st.find_traces(&TraceQuery { limit: 1_000, ..Default::default() }).unwrap();
+            let spans: Vec<_> = (0..TRACES).map(|t| (st.get_trace(&format!("t{t}")).unwrap(), st.get_scores(&format!("t{t}")).unwrap())).collect();
+            let sessions = st.find_sessions(&SessionQuery::default()).unwrap();
+            let sums = st.aggregate(&Filter::default(), GroupBy::Field(StrField::UserId), &[Metric::DurationMs, Metric::CostNanos]).unwrap();
+            answers.push(serde_json::to_string(&(traces, spans, sessions, sums, st.span_count(), st.trace_count())).unwrap());
+        }
+    }
+    invariants::check(&st).unwrap();
+    (answers, testing::work_now()[3] - before)
+}
+
+/// After 15 quiet minutes the facts of the traces are gone, in a store with no pieces too. What comes later to an old
+/// trace is planned with the facts of the index: the summaries, the sessions and the sums stay the same.
+#[test]
+fn a_store_that_rested_answers_like_one_that_did_not() {
+    let one = minute(60_000);
+    let (busy, few) = old_traces("busy", Duration::ZERO);
+    drop(one);
+    let _one = minute(1);
+    let (rested, many) = old_traces("rested", Duration::from_millis(60));
+    for (n, (a, b)) in busy.iter().zip(&rested).enumerate() {
+        assert!(a == b, "commit {n}: other answers after a quiet time\n{a}\n{b}");
+    }
+    eprintln!("facts read from the span index: {few}, with quiet times {many}");
+    assert!(many > few + 200, "the store let the facts go between the commits: {few} and {many} facts read from the index");
 }
