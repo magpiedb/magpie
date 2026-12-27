@@ -771,6 +771,11 @@ pub(crate) fn words_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields, wh
     state.part(seg.segment_id(), WORDS + which as u8, |st| words_only(st, seg, fs, which))
 }
 
+/// `words_of` when the list is made already: a look that makes nothing (D717).
+pub(crate) fn words_made(state: &ReaderState, seg: &SegmentReader, which: usize) -> Option<Arc<Words>> {
+    state.peek(seg.segment_id(), WORDS + which as u8)
+}
+
 pub(crate) fn cols_whole(ask: &Ask, state: &ReaderState, seg: &SegmentReader) -> tantivy::Result<Option<Arc<Cols>>> {
     cols_of(ask, state, seg, &mut crate::prim::Tank::free())
 }

@@ -12172,6 +12172,7 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 - One automaton for a query (D711, `fast::Part::pattern`). Both text fields and the fast search share it. Pieces off gains too: two builds became one.
 - The count does not walk W (D712). It tests the kept list of the words that only W has. A piece with no letters before it tests only the words with its start.
+- A `prefix` of several pieces does not make that list (D717). It takes the list when a `contains` made it. Else it walks the words of W with each start, as before.
 - C does not walk the stitches' list (D713). Each word that the count meets is looked up there.
 
 **Instructions of one warm call**, with pieces divided by without, before -> now (`crates/core/tests/text_cost.rs`: the whole process, the middle of 3 rounds; before is 542920d8, now is 0f4f43e8). Every answer is equal on the four sides. Segments are in brackets.
@@ -12228,6 +12229,7 @@ As the bench loads it (`-x`: after the extra load):
 
 - `tests/automaton.rs`: one build for a query, with pieces and without, for `contains`, `prefix` and `errorText` (`contains::automaton` counts each build).
 - `tests/limit.rs` and `tests/walks.rs` count no walk of W (count 18 of `testing::walks`); `tests/pfast.rs` counts look-ups and no walk of the stitches (counts 19 and 13).
+- `tests/limit.rs`, `a_prefix_makes_no_kept_list_of_w`: a `prefix` as the first search walks W twice and makes no list. Before D717 it made the list (the test failed: 0 walks, 2 counts with the list).
 - The answers: the tests of the word limit and of the cells compare each answer with a store with no pieces and with the scan, as before.
 
 **Limits.**
@@ -12235,6 +12237,7 @@ As the bench loads it (`-x`: after the extra load):
 - Instructions of one warm call on one machine, not times. The timed run is the lead's.
 - The look-ups of C stop after a quarter of the words of the stitches' list (64 at least). C then walks the list, as before.
 - With no room for the kept list of W the count walks W, as before.
+- The first `contains` of a segment and text field makes the kept list of W: one stream of W and one look-up for each of its words. That first call is NOT counted here: every number is a warm call.
 - OPEN: one word list for the whole store would take the segments out of a `contains`, with pieces and without. Not built.
 
 **Run it.** `cargo test --release -p magpiedb --test automaton --test limit --test walks --test pfast`; counts of a store: the command at the top of `crates/core/tests/text_cost.rs`; the tables: `WIDE=1 CASES="contains of one piece" python3 results/pieces-on-search/table.py contains small@-one-x small@-x`.

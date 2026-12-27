@@ -254,6 +254,11 @@ impl Pattern {
         let len = reqs.iter().map(|r| r.0).max().unwrap_or(0) + 1;
         Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), len, limit, starts: reqs.iter().map(|r| r.2.clone()).collect() })
     }
+
+    /// A requirement takes words with any start: its count walks a whole word list.
+    pub(crate) fn any_start(&self) -> bool {
+        self.starts.iter().any(String::is_empty)
+    }
 }
 
 /// The budget of the kept words and of the matcher: the store's, and the search budget of the call.

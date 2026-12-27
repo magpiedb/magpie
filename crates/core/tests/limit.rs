@@ -737,6 +737,31 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     close(stores, dirs)
 }
 
+/// The kept list of the words that only W has (D712) is made by a stream of the whole of W. A pattern whose pieces
+/// all have a start (a `prefix`) never makes it (D717): its count walks the words of W with each start, as before
+/// D712. A piece that is open on its left (a `contains`) makes the list, and a `prefix` after it takes it.
+/// (count, walks of W, counts with the kept list; `words`: the kept lists that are alive.)
+#[test]
+fn a_prefix_makes_no_kept_list_of_w() -> Result<()> {
+    let (stores, dirs, _) = fixture("cold", 0)?;
+    let st = &stores[0];
+    let words = || testing::state_parts(st).iter().filter(|p| p.0 == "words").count();
+    assert_eq!(words(), 0, "the list of the parts starts here");
+    let count = |t: Text| -> Result<(u64, u64, u64)> {
+        testing::walks(st);
+        let n = st.count(&text(t))?;
+        let w = testing::walks(st);
+        Ok((n, w[1], w[18]))
+    };
+    // The first text search of the store. Only segment 4's input has W: walked for each of the two patterns.
+    assert_eq!(count(Text::prefix("stopab k1a"))?, (0, 2, 0), "a `prefix` first: W walked by its starts");
+    assert_eq!(words(), 0, "a `prefix` made the kept list of W");
+    assert_eq!(count(Text::contains("x stopab"))?, (2, 0, 2), "a piece that is open on its left: the kept list");
+    assert_eq!(words(), 1);
+    assert_eq!(count(Text::prefix("stopab k1a"))?, (0, 0, 2), "the list is there: the `prefix` takes it");
+    close(stores, dirs)
+}
+
 /// D320 (as revised after the reviews of 733a698 and 7c048d4): the scorer of a text condition holds deleted
 /// documents that Tantivy's lists keep (pieces off) and a store with pieces cannot (a deleted text with a pointer is
 /// not put together: its owners may be gone). Where Tantivy's Boolean tree decides to go on by such documents (an AND

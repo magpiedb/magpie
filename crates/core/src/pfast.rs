@@ -213,9 +213,12 @@ impl Cells {
         // of B for the spans of other fields that point into it, and its limit is no error of theirs
         // (`the_limit_is_the_targets_alone`): its own words are taken below with no limit, for B alone (D456).
         // The count reads W from the kept list of the words that only W has (D712; with no room: a walk of W), and
-        // looks its words up in the stitches' list for C (D713).
+        // looks its words up in the stitches' list for C (D713). The list is MADE (a stream of the whole of W) only
+        // for a pattern that walks a whole word list anyway. A pattern whose pieces all have a start takes the list
+        // when it is there; else it walks the words of W with each start, as before D712 (D717).
         let only = match winv.terms().num_terms() > 0 {
-            true => crate::fast::words_of(c.state, seg, c.fs, which)?,
+            true if p.any_start() => crate::fast::words_of(c.state, seg, c.fs, which)?,
+            true => crate::fast::words_made(c.state, seg, which),
             false => None,
         };
         let xinv = match full && info.as_ref().is_some_and(|i| i.has_x[which]) {

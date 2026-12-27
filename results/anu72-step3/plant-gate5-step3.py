@@ -100,7 +100,11 @@ BUGS = [
     ("N8", "a piece that is open on its left has its word as its start (a word of W that ends with it is not counted)", ALL, [
         (E, "let start = |w: &String, pattern: &str| if pattern.starts_with(w.as_str()) && ", "let start = |w: &String, _: &str| if ")]),
     ("N9", "the count reads the kept words of W of the other text field", ALL, [
-        (P, "            true => crate::fast::words_of(c.state, seg, c.fs, which)?,", "            true => crate::fast::words_of(c.state, seg, c.fs, 1 - which)?,")]),
+        (P, "            true if p.any_start() => crate::fast::words_of(c.state, seg, c.fs, which)?,", "            true if p.any_start() => crate::fast::words_of(c.state, seg, c.fs, 1 - which)?,")]),
+    ("N10", "a pattern whose pieces all have a start makes the kept list of W (the first `prefix` streams the whole of W, D717)", ALL, [
+        (P, "            true if p.any_start() => crate::fast::words_of(c.state, seg, c.fs, which)?,", "            true if p.any_start() || p.len > 0 => crate::fast::words_of(c.state, seg, c.fs, which)?,")]),
+    ("N11", "only a pattern whose pieces ALL take any start makes the kept list of W (a `contains` walks W again)", ALL, [
+        (E, "        self.starts.iter().any(String::is_empty)", "        self.starts.iter().all(String::is_empty)")]),
     ("V4", "the words that the count looked up are not sorted in the order of the stitches' list (the same answers; the order saves seeks)", ALL, [
         (E, "        self.lists.iter_mut().for_each(|l| l.sort_unstable_by_key(|i| i.postings_range.start));", "")]),
     # --- a variant that must pass
