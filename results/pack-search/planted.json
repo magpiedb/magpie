@@ -1,0 +1,233 @@
+{
+ "file": "crates/core/src/pack/search.rs",
+ "tests": "crates/core/tests/pack_search.rs",
+ "bugs": [
+  {
+   "bug": 1,
+   "what": "a dead row is not taken out",
+   "builds": true,
+   "fails": [
+    "a_pack_with_no_row_inside_costs_no_read",
+    "random_questions_have_the_count_of_the_control"
+   ]
+  },
+  {
+   "bug": 2,
+   "what": "`not` keeps SURE and MAY as they are below it",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 3,
+   "what": "the end of a time range is inside it",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine"
+   ]
+  },
+  {
+   "bug": 4,
+   "what": "a frame that a border of a time range cuts is taken whole",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine"
+   ]
+  },
+  {
+   "bug": 5,
+   "what": "a popular block gives rows that are not inside (changes no answer: every `and` above cuts them again)",
+   "builds": true,
+   "fails": []
+  },
+  {
+   "bug": 6,
+   "what": "the output of a row is not looked at",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 7,
+   "what": "the positions of a piece of shared text start at 0 again",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 8,
+   "what": "a match that ends with the last word of an input is lost",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 9,
+   "what": "the rows of a longer list are sure also when it has not all words of the part",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine"
+   ]
+  },
+  {
+   "bug": 10,
+   "what": "a piece at the start of a word finds only the whole word",
+   "builds": true,
+   "fails": [
+    "a_word_of_1023_bytes_is_found_by_its_start_and_its_middle",
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 11,
+   "what": "in an `or`, a row that MAY meet one branch is not asked of the next",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 12,
+   "what": "the rows of a key that is not common are sure",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 13,
+   "what": "a word that is not common on the second side is forgotten",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 14,
+   "what": "the last pack is not asked when several threads run",
+   "builds": true,
+   "fails": [
+    "a_damaged_pack_is_an_error_also_under_not",
+    "a_pack_with_no_row_inside_costs_no_read",
+    "one_word_opens_no_frame",
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine"
+   ]
+  },
+  {
+   "bug": 15,
+   "what": "a piece inside a word is looked for from the page of the piece on",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 16,
+   "what": "a fact of the caller is not cut to the rows inside (changes no answer: every `and` above cuts them again)",
+   "builds": true,
+   "fails": []
+  },
+  {
+   "bug": 17,
+   "what": "an `and` takes MAY of its last condition as it is (changes no answer: that condition saw only the rows left)",
+   "builds": true,
+   "fails": []
+  },
+  {
+   "bug": 18,
+   "what": "the answer of the first part of a text is given for every part",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 19,
+   "what": "a popular block gives its rows also when it has not the part",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 20,
+   "what": "the walk over the words that start with a piece ends at the first page that starts after the piece",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ]
+  },
+  {
+   "bug": 21,
+   "what": "the row that owns a shared byte is found one row too far up",
+   "builds": true,
+   "fails": []
+  },
+  {
+   "bug": 22,
+   "what": "a sure row is also a row to look at",
+   "builds": true,
+   "fails": [
+    "one_word_opens_no_frame",
+    "random_questions_have_the_count_of_the_control"
+   ]
+  },
+  {
+   "bug": 23,
+   "what": "a frame whose latest time is the start of a time range is left out",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine"
+   ]
+  },
+  {
+   "bug": 24,
+   "what": "two chains of words are joined though the second does not go on from the first",
+   "builds": true,
+   "fails": []
+  },
+  {
+   "bug": 25,
+   "what": "a word too long to index at the end of a piece of text takes no position",
+   "builds": true,
+   "fails": [
+    "random_questions_have_the_count_of_the_control"
+   ]
+  }
+ ],
+ "caught": 20,
+ "of": 25
+}
