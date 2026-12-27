@@ -12175,7 +12175,7 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 - A `prefix` of several pieces does not make that list (D717). It takes the list when a `contains` made it. Else it walks the words of W with each start, as before.
 - C does not walk the stitches' list (D713). Each word that the count meets is looked up there.
 
-**Instructions of one warm call**, with pieces divided by without, before -> now (`crates/core/tests/text_cost.rs`: the whole process, the middle of 3 rounds; before is 542920d8, now is 0f4f43e8). Every answer is equal on the four sides. Segments are in brackets.
+**Instructions of one warm call**, with pieces divided by without, before -> now (`crates/core/tests/text_cost.rs`: the whole process, the middle of 3 rounds; before is 542920d8, now is 0f4f43e8). The count of every case is equal on the four sides (Q12: the count and the length of the page). The tool compares no rows: the tests below do. Segments are in brackets.
 
 The same data in ONE segment:
 
@@ -12257,10 +12257,10 @@ As the bench loads it (`-x`: after the extra load):
 **What changed.**
 
 - D715: the answer of a segment is a sorted list while its spans are few (`fast::Found`). It becomes bits when a list would take as many bytes. A segment with no span gives an empty scorer.
-- D714: the owners are listed once for a call (`FastWeight::owners`). An owner field whose cell has no range is not asked again. B reads the lists of `r_piece` with one reader of blocks.
+- D714: the owners are listed once for each phrase of a call (`FastWeight::owners`). An owner field whose cell has no range is not asked again. B reads the lists of `r_piece` with one reader of blocks.
 - D716: the word with the fewest places in the span leads. The places of the next word are read only while a start is left.
 
-**Instructions of one warm call**, with pieces divided by without, before -> now (`crates/core/tests/text_cost.rs`: the whole process, the middle of 3 rounds; before is 542920d8, now is bae66db7). Every answer is equal on the four sides.
+**Instructions of one warm call**, with pieces divided by without, before -> now (`crates/core/tests/text_cost.rs`: the whole process, the middle of 3 rounds; before is 542920d8, now is bae66db7). The count of every case is equal on the four sides (a list: its length). The tool compares no rows: the tests below do.
 
 The same data in ONE segment:
 
@@ -12335,7 +12335,9 @@ As the bench loads it (`-x`: after the extra load):
 **Limits.**
 
 - Instructions of one warm call on one machine, not times. The timed run is the lead's.
-- A phrase of 10 positions or more still makes the bits of the segment (D works on bits).
+- A phrase of 10 positions or more still makes the bits of the segment (D works on bits), also for no span.
+- A list of 64 spans or more becomes bits when B adds a span that is not its last.
+- Each phrase of a query lists the owners for itself: an OR of two phrases asks each segment twice. With no room for the list, each segment asks again, as before.
 - The profile shares are samples of one run each: they say where the work was, not how much time.
 
 **Run it.** `cargo test --release -p magpiedb --test phrases --test phrase_alloc --test fast`; the tables: `WIDE=1 CASES="q3 phrase;phrase, kind" python3 results/pieces-on-search/table.py phrase small@-one-x heavy small`.

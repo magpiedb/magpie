@@ -241,7 +241,7 @@ fn phrases_in_large_segments_answer_as_the_control_and_the_scan() -> Result<()> 
     close(stores, dirs)
 }
 
-/// B of a phrase asks each segment of the search what it owns ONCE for a call. Before, each segment and text field
+/// B of a phrase asks each segment of the search what it owns ONCE for a call of one phrase. Before, each segment and text field
 /// with a pointer asked every segment: up to 2 x S x S look-ups with a lock for one count (4,900 over 70 segments,
 /// F214). And only the lists of `r_piece` of the pieces that a match lies in are read: none for a phrase of the
 /// short spans.

@@ -836,7 +836,7 @@ pub(crate) struct Part {
     /// The cells of B: the matches in the segments Y, by segment and text field, for the searches of both text
     /// fields. Kept while the query lives; their bytes count in the search budget of the call (6.7 point 3, D191).
     cells: Cells,
-    /// The segments of the search that own pieces, for B: asked once for the call (`FastWeight::owners`), by one
+    /// The segments of the search that own pieces, for B: asked once for this part (`FastWeight::owners`), by one
     /// worker (`asking`) while the others wait for its list.
     owners: OnceLock<Arc<Owners>>,
     asking: Mutex<()>,
@@ -1258,10 +1258,10 @@ impl FastWeight {
         hold(self.reader());
     }
 
-    /// The segments of the search that own pieces, with the numbers they own: asked ONCE for the call, for B of
-    /// every segment and both text fields. Before, B of each segment and field asked every segment of the search
-    /// (a lock and a look-up in the reader state for each): 4,900 times for one count over 70 segments (F214).
-    /// None: no room.
+    /// The segments of the search that own pieces, with the numbers they own: asked ONCE for this phrase of the call
+    /// (the list is the part's: an OR of two phrases has two), for B of every segment and both text fields. Before, B
+    /// of each segment and field asked every segment of the search (a lock and a look-up in the reader state for
+    /// each): 4,900 times for one count over 70 segments (F214). None: no room (the next one asks again).
     fn owners(&self) -> tantivy::Result<Option<&[Owner]>> {
         if let Some(o) = self.part.owners.get() {
             return Ok(Some(&o.list));

@@ -1,6 +1,7 @@
 //! Not a test: what one text search costs on a store that exists, in INSTRUCTIONS and in the counts of the engine
-//! (F213). Run it on two stores of the same data, one loaded with pieces off and one with pieces on: the answers must
-//! be equal, and the instructions say what pieces cost. No time is measured. Never a text of the data: a case goes
+//! (F213). Run it on two stores of the same data, one loaded with pieces off and one with pieces on: the number of
+//! each case (a count, the length of a list) must be equal, and the instructions say what pieces cost. It compares no
+//! rows: the tests of the engine do. No time is measured. Never a text of the data: a case goes
 //! out as its name, a hash of its filter and its counts.
 //!
 //! `COST_STORE=<store> COST_DATA=<data/<set>> [COST_CASES="a;b"] [COST_OUT=<file.jsonl>] [COST_SIDE=<label>] [COST_LOOP=<seconds>]
