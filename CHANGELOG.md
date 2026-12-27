@@ -2,6 +2,16 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
+## Unreleased
+
+### Added
+
+- **A lost disk takes no answered write with it: `--s3-ack bucket`.** `magpie-server --s3` can now answer a write when it is in the bucket. Start a new server with an empty `--dir` on the same bucket, and it has every write that was answered. Off by default: [Store on S3](docs-site/operations/s3.mdx), [F212](docs/FINDINGS.md).
+- **`GET /v1/storage` says when a write is answered** (`ack`), and how the write log in the bucket does (`log`).
+- In Rust, `magpie_s3` has `WriterOptions::ack` and `Prepared::open`.
+
+Before you turn it on: update every read-only server of that bucket. 0.3.0 refuses a bucket whose write log is in use, as a writer and as a reader. After one start with `--s3-ack disk` it works again.
+
 ## 0.3.0 (2026-12-26)
 
 Faster commits and searches, a lighter viewer, and a safer S3 writer. The store format is the same, so there is no upgrade step.

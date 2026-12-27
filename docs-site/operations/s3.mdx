@@ -74,10 +74,27 @@ The disk needs room for the whole store, and for the old and the new files durin
 ## Know what can be lost
 
 <Warning>
-If the writer's disk is lost, the writes after its last upload are lost. That is about 10 s with the defaults, **while the bucket can be reached**: the write log is not in the bucket. **While the bucket cannot be reached, the writer goes on taking writes**, and the bucket falls behind with no limit.
+By default a write is answered when it is on the writer's disk. If that disk is lost, the writes after the last upload are lost: about 10 s with the defaults. **While the bucket cannot be reached, the writer goes on taking writes**, and the bucket falls behind with no limit.
 </Warning>
 
 If only the process dies, nothing is lost: start it again on the same folder.
+
+### Lose nothing when the disk is lost
+
+From the next release, `--s3-ack bucket` answers a write only when it is in the bucket:
+
+```sh
+magpie-server --dir traces --s3 s3://my-bucket/traces \
+  --s3-ack bucket
+```
+
+After a lost disk, start the same command on a new machine with an empty `--dir`. It has every write that was answered.
+
+Each write now waits for a request to the bucket. While the bucket cannot be reached, a write gets `503` after 8 s, and an OpenTelemetry SDK sends it again.
+
+The server checks at its start that no lifecycle rule can delete its log. That needs one more line in the [IAM policy](/operations/s3-aws#grant-the-iam-policy). Turn it on, turn it off, and every rule: [`--s3-ack bucket`](/reference/server-s3#an-answer-after-the-bucket).
+
+### Watch the bucket
 
 Watch `notUploadedForMs` in `GET /v1/storage`: how long the oldest commit that is not in the bucket has waited (`null`: nothing waits). `walSeq` is the last write in the bucket, `localWalSeq` the last one on the disk, and `lastError` says why. Every case: [What can be lost](/reference/server-s3#what-can-be-lost).
 
@@ -102,6 +119,7 @@ A clean stop does not end the lease. To move the writer, wait up to 60 s, or sta
 
 | flag | default | why change it |
 |---|---|---|
+| `--s3-ack` | `disk` | `bucket` (next release): a lost disk loses no answered write, and each write waits for the bucket. |
 | `--s3-upload-interval` | `10s` | Shorter loses less when the disk is lost and costs more requests. At most half of `--s3-lease`. |
 | `--s3-lease` | `60s` | How soon a new writer may start after the old one's machine is lost. |
 | `--s3-refresh` | `5s` | How fresh a read-only server is. At most half of the writer's `--s3-gc-grace` (30 min), or it does not start. |

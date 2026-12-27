@@ -98,6 +98,18 @@ The least that a **writer** needs, for the bucket `BUCKETNAME` and the prefix `P
 }
 ```
 
+### More rights for `--s3-ack bucket`
+
+From the next release, a writer can keep its write log in the bucket ([`--s3-ack bucket`](/reference/server-s3#an-answer-after-the-bucket)). It then also needs:
+
+| right | on |
+|---|---|
+| `s3:ListBucket` | the bucket, for `PREFIX/cluster/*` too |
+| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `PREFIX/cluster/*` too |
+| `s3:GetLifecycleConfiguration` | the bucket. Without it, check the rules yourself and give `--s3-no-lifecycle-rule`. |
+
+### Special cases
+
 | case | what to grant |
 |---|---|
 | a read-only server | `s3:ListBucket` for `PREFIX/manifest/*`, and `s3:GetObject` on `PREFIX/manifest/*` and `PREFIX/seg/*`. Not run. Keep `ListBucket`: without it a missing object answers 403, not 404, and the reader needs the 404 to load the newest manifest ([GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)). |

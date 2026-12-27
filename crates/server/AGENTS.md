@@ -38,6 +38,13 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 - tonic's close of a connection (graceful or not, HTTP/2 preface), read in its source: `crates/server/docs/agent-notes.md`.
 - A memory measure of repeated requests can grow because of the macOS allocator alone (F78): read `docs/agents/lessons.md` and `vmmap --summary` before you blame the code.
 
+## A write that waits for a bucket (`--s3-ack bucket`, F212)
+
+- `Server::blocking` gives such a write 8 s, then `503 BUCKET_SLOW`: shorter than the 10 s of an OTLP client.
+- A new route that deletes goes through `blocking_delete`. One that reads the body of a write takes it through `body_of_a_write` with its `Place` (16 permits for large bodies, or 256 places hold 256 bodies of 64 MiB).
+- `end_when_failed` ends the process (exit code 3) when it can answer no write any more. Never keep it alive.
+- Tests: `tests/s3/ack.rs`.
+
 ## A full disk (F98)
 
 - Before you change `local.rs`, the reopen in `tenants.rs` or `/healthz`: `crates/core/docs/agent-storage.md`, "A full disk" (the rules for the owner of a store). Tests: `tests/disk_full.rs` (macOS).
