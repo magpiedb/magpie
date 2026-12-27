@@ -4,7 +4,6 @@ use std::thread;
 use std::thread::JoinHandle;
 
 use common::BitSet;
-use smallvec::smallvec;
 
 use super::operation::{AddOperation, UserOperation};
 use super::segment_updater::SegmentUpdater;
@@ -361,8 +360,7 @@ impl<D: Document> IndexWriter<D> {
         for join_handle in former_workers_handles {
             join_handle
                 .join()
-                .map_err(|_| error_in_index_worker_thread("Worker thread panicked."))?
-                .map_err(|_| error_in_index_worker_thread("Worker thread failed."))?;
+                .map_err(|_| error_in_index_worker_thread("Worker thread panicked."))??;
         }
 
         let result = self
@@ -448,13 +446,16 @@ impl<D: Document> IndexWriter<D> {
                         return Ok(());
                     }
 
-                    index_documents(
+                    if let Err(error) = index_documents(
                         mem_budget,
                         index.new_segment(),
                         &mut document_iterator,
                         &segment_updater,
                         delete_cursor.clone(),
-                    )?;
+                    ) {
+                        index_writer_bomb.explode(error.clone());
+                        return Err(error);
+                    }
                 }
             })?;
         self.worker_id += 1;
@@ -740,7 +741,7 @@ impl<D: Document> IndexWriter<D> {
     /// document queue.
     pub fn add_document(&self, document: D) -> crate::Result<Opstamp> {
         let opstamp = self.stamper.stamp();
-        self.send_add_documents_batch(smallvec![AddOperation { opstamp, document }])?;
+        self.send_add_documents_batch(vec![AddOperation { opstamp, document }])?;
         Ok(opstamp)
     }
 
@@ -813,7 +814,11 @@ impl<D: Document> IndexWriter<D> {
         if self.index_writer_status.is_alive() && self.operation_sender.send(add_ops).is_ok() {
             Ok(())
         } else {
-            Err(error_in_index_worker_thread("An index writer was killed."))
+            // The error of the worker (a full disk), the same that `prepare_commit` gives.
+            Err(self
+                .index_writer_status
+                .error()
+                .unwrap_or_else(|| error_in_index_worker_thread("An index writer was killed.")))
         }
     }
 }

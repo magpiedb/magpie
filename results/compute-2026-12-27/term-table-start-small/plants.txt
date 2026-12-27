@@ -1,0 +1,14 @@
+https://github.com/magpiedb/magpie/actions/runs/52083080414
+CAUGHT: before: the table has all its slots at the start: a_commit_of_one_span_makes_no_large_table
+    thread 'a_commit_of_one_span_makes_no_large_table' (3810) panicked at crates/core/tests/write_memory.rs:357:5: a commit of one span asked for a block of 4194304 bytes
+CAUGHT: mem_usage says the real size: a_load_ends_its_segments_where_tantivy_ends_them
+    thread 'a_load_ends_its_segments_where_tantivy_ends_them' (4756) panicked at crates/tantivy/tests/magpie_changes.rs:414:5: assertion `left == right` failed
+CAUGHT: mem_usage says the real size: a_large_table_starts_small_and_counts_as_a_large_one
+    thread 'postings::term_table::tests::a_large_table_starts_small_and_counts_as_a_large_one' (4913) panicked at crates/tantivy/src/postings/term_table.rs:306:13: assertion `left == right` failed: 0
+CAUGHT: a term is lost when the table grows: a_load_ends_its_segments_where_tantivy_ends_them
+    thread 'a_load_ends_its_segments_where_tantivy_ends_them' (5017) panicked at crates/tantivy/tests/magpie_changes.rs:416:5: the segments of the load do not have the same bytes
+CAUGHT: a term is lost when the table grows: a_large_table_starts_small_and_counts_as_a_large_one
+    thread 'postings::term_table::tests::a_large_table_starts_small_and_counts_as_a_large_one' (5156) panicked at crates/tantivy/src/postings/term_table.rs:311:9: thread 'postings::term_table::tests::it_is_the_table_of_the_stacker' (5158) panicked at crates/ta
+PASSES with no plant: a_commit_of_one_span_makes_no_large_table
+PASSES with no plant: a_load_ends_its_segments_where_tantivy_ends_them
+PASSES with no plant: a_large_table_starts_small_and_counts_as_a_large_one

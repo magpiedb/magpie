@@ -328,7 +328,7 @@ impl IndexReader {
     }
 
     /// `reload`, but it opens only the segments that are new or have new deletes, and takes the
-    /// others from the searcher of now (change 13 of CHANGES-FROM-TANTIVY.md).
+    /// others from the searcher of now (change 14 of CHANGES-FROM-TANTIVY.md).
     ///
     /// Only for a folder in which a file never gets other bytes under the same name while this
     /// reader lives: that of the index writer of this process.

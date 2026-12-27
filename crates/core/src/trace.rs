@@ -1011,19 +1011,19 @@ pub(crate) fn committed_facts(s: &Searcher, fs: &Fields, sorted_ids: &[&str]) ->
 /// in the traces index) or spans (`trace_id` in the span index). Traces with no such document are absent.
 /// `sorted_ids` must be sorted.
 pub(crate) fn trace_nums(s: &Searcher, id_field: Field, sorted_ids: &[&str]) -> Result<HashMap<String, u64>> {
-    trace_nums_counted(s, id_field, sorted_ids, &mut 0, &mut 0)
+    Ok(trace_nums_counted(s, id_field, sorted_ids, &mut 0, &mut 0)?.into_iter().map(|(id, (num, _))| (id, num)).collect())
 }
 
-/// `trace_nums` counting actual dictionary probes and the subset that hit,
-/// deleted documents or not (`testing::COMMIT_TIMES`, ANU-89 step 3).
-pub(crate) fn trace_nums_counted(s: &Searcher, id_field: Field, sorted_ids: &[&str], probes: &mut u64, hits: &mut u64) -> Result<HashMap<String, u64>> {
+/// `trace_nums` with the spans that the summary of each trace counts (0 from a span), counting actual dictionary
+/// probes and the subset that hit, deleted documents or not (`testing::COMMIT_TIMES`, ANU-89 step 3).
+pub(crate) fn trace_nums_counted(s: &Searcher, id_field: Field, sorted_ids: &[&str], probes: &mut u64, hits: &mut u64) -> Result<HashMap<String, (u64, u64)>> {
     let mut out = HashMap::new();
     if sorted_ids.is_empty() {
         return Ok(out);
     }
     for seg in s.segment_readers() {
         let inv = seg.inverted_index(id_field)?;
-        let mut col: Option<Column<u64>> = None;
+        let mut col: Option<[Column<u64>; 2]> = None;
         for id in sorted_ids {
             *probes += 1;
             let Some(info) = inv.terms().get(id.as_bytes())? else { continue };
@@ -1032,12 +1032,12 @@ pub(crate) fn trace_nums_counted(s: &Searcher, id_field: Field, sorted_ids: &[&s
             let mut doc = postings.doc();
             while doc != TERMINATED {
                 if !seg.is_deleted(doc) {
-                    let c = match &col {
+                    let [num, spans] = match &col {
                         Some(c) => c,
-                        None => col.insert(seg.fast_fields().u64(f::TRACE_NUM)?),
+                        None => col.insert([seg.fast_fields().u64(f::TRACE_NUM)?, seg.fast_fields().u64(f::TR_SPAN_COUNT)?]),
                     };
-                    if let Some(n) = c.first(doc) {
-                        out.insert((*id).to_string(), n);
+                    if let Some(n) = num.first(doc) {
+                        out.insert((*id).to_string(), (n, spans.first(doc).unwrap_or(0)));
                     }
                 }
                 doc = postings.advance();

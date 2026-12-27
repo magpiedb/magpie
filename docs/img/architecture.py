@@ -168,12 +168,11 @@ def engine():
         h = 76 + 26 * len(wrap(body, 382, 18))
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
-    # Pieces (docs/DESIGN-PIECES.md; the memory limits: F101, F102). "partly": the loads, the long run and the default are open.
-    p.box(40, 1190, 1520, 150, "Pieces: a long text that repeats is kept once (an option, off by default)",
-          "An agent sends its whole chat again with each model call. With this option the store cuts each long text into pieces and keeps "
+    # Pieces (docs/DESIGN-PIECES.md; the memory limits: F101, F102; the default: D710).
+    p.box(40, 1190, 1520, 150, "Pieces: a long text that repeats is kept once (on by default)",
+          "An agent sends its whole chat again with each model call. The store cuts each long text into pieces and keeps "
           "a repeated piece once. Its memory has fixed limits: 128 MiB for the writer of a store, 64 MiB for a scan, 64 MiB for a reader. "
-          "Built and tested, on main. Open: loads that are as fast as without it, then one long run with every check, "
-          "then on by default.", "partly")
+          "A user can turn it off, and a store opens with either value.", "built")
     p.box(40, 1365, 1520, 115, "Next in the engine (planned)",
           "Open one whole trace faster (needs a new file format; the upgrade in place is built). Rank by best match. Fewer open files at 1 billion spans.", "planned")
     p.legend(1531)

@@ -102,7 +102,7 @@ pub fn run(a: Args) -> Res<bool> {
         return usage(format!("less than {min_free} GB free at {}: nothing started", work.display()));
     }
     let store = work.join("store");
-    let mut args = vec!["--dir".to_string(), store.display().to_string()];
+    let mut args = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into()]; // the default, said
     args.extend(server_args.iter().cloned());
     let mut checks = Checks::default();
     let mut head = Map::new();

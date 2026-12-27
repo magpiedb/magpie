@@ -264,8 +264,8 @@ fn a_load_in_the_middle_of_a_commit_knows_what_the_commit_did() {
         match pointed {
             // `c` owns its text, `d` points to `b` and to `c`.
             false => assert!(p[POINTERS] >= 2 && p[12] == 0 && p[17] == 0, "{p:?}"),
-            // The hour is written again whole.
-            true => assert!(p[POINTERS] == 0 && p[17] == 1, "{p:?}"),
+            // The tables know that `p` points to the old `a`: the hour is written again whole.
+            true => assert!(p[POINTERS] == 0 && p[16] == 1, "{p:?}"),
         }
         same(&format!("pointed {pointed}"), &with, &without);
         with.close().unwrap();

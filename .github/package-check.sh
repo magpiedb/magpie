@@ -1,11 +1,12 @@
 #!/bin/sh
-# The published crate `magpiedb` must refuse its test features (`pieces-default`, `test-record-blocks`,
+# The published crate `magpiedb` must refuse its test features (`pieces-off-default`, `test-record-blocks`,
 # `test-pieces-by-hand`, `test-gen-layout`, `test-next-format`; docs/PLAN.md D309). This script builds against the package that
 # `cargo publish` would upload, as a user of crates.io would: it makes the package and the one of our copy of Tantivy
 # (`cargo package -p magpiedb-tantivy -p magpiedb`), unpacks them in a new folder, and builds a small program that
 # depends on `magpiedb`. (The copy comes from the package next to it, not from crates.io: this version may not be there.)
-#   - With no feature, the program must build, run, and see no test switch (`testing::PIECES_DEFAULT`,
-#     `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`, `testing::GEN_LAYOUT_SWITCH`, `testing::NEXT_FORMAT`, `Options::default().pieces`).
+#   - With no feature, the program must build, run, and see no test switch (`testing::PIECES_OFF_DEFAULT`,
+#     `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`, `testing::GEN_LAYOUT_SWITCH`, `testing::NEXT_FORMAT`), and
+#     `Options::default().pieces` must be on, as the docs say.
 #   - With each test feature in the dependency line (`magpiedb = { version = "...", features = ["<feature>"] }`),
 #     the build must fail at the guard of `crates/core/src/lib.rs`, and at nothing else.
 # Exit 1 when one of them does not hold; exit 2 when the package cannot be made.
@@ -15,7 +16,7 @@
 #                                another one), so a second run builds the crate only.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
-TEST="pieces-default test-record-blocks test-pieces-by-hand test-gen-layout test-next-format"
+TEST="pieces-off-default test-record-blocks test-pieces-by-hand test-gen-layout test-next-format"
 GUARD="is for the tests of the magpie repository only"
 work="$(mktemp -d "${TMPDIR:-/tmp}/magpiedb-package-check.XXXXXX")"
 trap 'rm -rf "$work"' EXIT INT TERM HUP
@@ -53,12 +54,12 @@ cp "$root/Cargo.lock" "$user/Cargo.lock"
 cat >"$user/src/main.rs" <<'EOF'
 fn main() {
     let switches = [
-        ("testing::PIECES_DEFAULT", magpiedb::testing::PIECES_DEFAULT),
+        ("testing::PIECES_OFF_DEFAULT", magpiedb::testing::PIECES_OFF_DEFAULT),
         ("testing::RECORD_BLOCK_SWITCH", magpiedb::testing::RECORD_BLOCK_SWITCH),
         ("testing::BY_HAND_SWITCH", magpiedb::testing::BY_HAND_SWITCH),
         ("testing::GEN_LAYOUT_SWITCH", magpiedb::testing::GEN_LAYOUT_SWITCH),
         ("testing::NEXT_FORMAT", magpiedb::testing::NEXT_FORMAT),
-        ("Options::default().pieces", magpiedb::Options::default().pieces),
+        ("Options::default().pieces is off", !magpiedb::Options::default().pieces),
     ];
     let on: Vec<&str> = switches.iter().filter(|s| s.1).map(|s| s.0).collect();
     if on.is_empty() {

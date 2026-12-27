@@ -250,6 +250,15 @@ pub(crate) struct Marks {
     at: u32,
 }
 
+impl Marks {
+    /// Of a cut that is made next to `Seen` (the writer thread, for a text that is stored already).
+    pub fn of(text: &str, cut: Cut, hour: i64, hasher: &PieceHasher) -> Marks {
+        let starts = std::iter::once(0).chain(cut.pieces.iter().map(|p| p.0));
+        let ids: Vec<PieceId> = starts.zip(&cut.pieces).map(|(from, p)| hasher.piece(hour, &text.as_bytes()[from..p.0])).collect();
+        Marks { hash: hasher.text(&ids, &text.as_bytes()[cut.end..]), pieces: cut.pieces, end: cut.end, ids, hashes: Vec::new(), from: None, by_content: 0, at: 0 }
+    }
+}
+
 pub(crate) struct Seen {
     all_stores: Arc<All>,
     /// It is one of `All::stores`.

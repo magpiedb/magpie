@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tables from the result files of bench.py: report.py <results folder>. Prints markdown, and nothing that is not in a
-file. The last column is Magpie with its default settings against the better of the two SpurDB formats of that row; a
+file. The last column is one Magpie against the better of the two SpurDB formats of that row: in the tables of a release
+the default (pieces on, D710), in the tables of F145 pieces off (the default of Magpie 0.1.0). A
 tie is a difference under 10%. Several passes of one load: the median. A question with several right ways to ask it: the
 fastest right one (report.py <folder> sql prints each way, its SQL and its time)."""
 import glob, json, os, re, statistics, sys
@@ -88,11 +89,11 @@ def question(e, data, q, kind, step="queries"):
     return min(ok) if ok else "FAIL" if recs and not any(x["ok"] for x in recs) else None
 
 
-def rows(title, cols, cells, data, spur, magpie, load=True):
+def rows(title, cols, cells, data, spur, magpie, load=True, against="Magpie"):
     """cols: column titles; cells: an engine (or (engine, step of the questions)) per column; spur, magpie: the columns of the last column."""
     eng = [c if isinstance(c, tuple) else (c, "queries") for c in cells]
     notes = []
-    print(f"\n{title}\n\n| | " + " | ".join(cols) + " | Magpie against SpurDB |\n|---|" + "---:|" * len(cols) + "---|")
+    print(f"\n{title}\n\n| | " + " | ".join(cols) + f" | {against} against SpurDB |\n|---|" + "---:|" * len(cols) + "---|")
 
     def row(name, fn, fmt, high):
         v = [fn(*e) for e in eng]
@@ -175,14 +176,15 @@ def sql():
 
 
 if release:
+    ON = "Magpie (default, pieces on)"
     # Only the unmodified public binaries. Never pool versions or include the patched thread columns.
     for data in ("long", "swe", "heavy"):
-        rows(f"### `{data}` local disk, 4 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie", "Magpie, pieces on"],
-             [x.format("@local") for x in S + M[::2]], data, (0, 1), 2)
-    rows("### `long` S3, 4 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie"],
-         [x.format("@s3") for x in S + M[:1]], "long", (0, 1), 2)
-    rows("### `long` local disk, 8 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie", "Magpie, pieces on"],
-         [x.format("+c8@local") for x in S + M[::2]], "long", (0, 1), 2)
+        rows(f"### `{data}` local disk, 4 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie, pieces off", ON],
+             [x.format("@local") for x in S + M[::2]], data, (0, 1), 3, against="Default Magpie")
+    rows("### `long` S3, 4 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", ON],
+         [x.format("@s3") for x in S + M[2:3]], "long", (0, 1), 2, against="Default Magpie")
+    rows("### `long` local disk, 8 CPUs", ["SpurDB Iceberg", "SpurDB Parquet", "Magpie, pieces off", ON],
+         [x.format("+c8@local") for x in S + M[::2]], "long", (0, 1), 3, against="Default Magpie")
 elif len(sys.argv) > 2:
     sql()
 else:

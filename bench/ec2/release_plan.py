@@ -100,13 +100,14 @@ def jobs(plan, out):
 
 def version_jobs(version, dry, out):
     variants = [(version, "spurdb-" + fmt) for fmt in ("iceberg", "parquet")]
+    # Pieces off, and on: the default of the product (D710). Where only one of them runs, it is the default.
     magpie = [("magpie", "magpie"), ("magpie", "magpie+pieces")]
     cases = [("swe", 3, "@local"), ("heavy", 2, "@local"), ("long", 2, "@local"),
              ("long", 1, "+c8@local"), ("long", 2, "@s3")]
     if dry:
         cases = [("dev", 1, "@local")]
     for data, passes, suffix in cases:
-        engines = variants + ([] if version != BASE else magpie[:1] if suffix == "@s3" else magpie)
+        engines = variants + ([] if version != BASE else magpie[1:] if suffix == "@s3" else magpie)
         best = {}
         if not dry and version != BASE:
             # A newer wheel has no F145 sweep. Try the public defaults across the F145 connection range.
@@ -136,7 +137,7 @@ def version_jobs(version, dry, out):
         if data == "long":
             for v, e in engines:
                 # Only the 300 s rows that F145 could count. Parquet on S3 stopped answering at ~1k files.
-                if (suffix == "@s3" and e != "spurdb-iceberg") or ("c8" in suffix and e == "magpie+pieces"):
+                if (suffix == "@s3" and e != "spurdb-iceberg") or ("c8" in suffix and e == "magpie"):
                     continue
                 n = 32 if v == "magpie" else 1024 if suffix == "@local" else 2048
                 yield v, "steady", (e + suffix).replace("@", "+steady@"), data, 0, best.get(e, n)
@@ -167,7 +168,7 @@ def check_spur(r, plan, job):
                 "load count, stop or disk failed")
         if not dry:
             require(dict(zip(r["oom_kills"][::2], r["oom_kills"][1::2]))["oom_kill"] == "0", "OOM")
-            if engine == "magpie@s3":
+            if engine == "magpie+pieces@s3":
                 require(r["all_in_the_bucket_seconds_after_the_last_200"] < 900, "S3 upload timed out")
         if step == "steady":
             require(s["steady"]["seconds"] == 300 and valid_time(s["steady"]["mb_per_s"]), "short steady load")
@@ -177,7 +178,7 @@ def check_spur(r, plan, job):
             require(s["spans"] == 1331, "short dev load")
         return
     latest = step == "queries-latest"
-    require(r["read_only_from_the_bucket"] is (engine == "magpie@s3"), "wrong S3 reader")
+    require(r["read_only_from_the_bucket"] is (engine == "magpie+pieces@s3"), "wrong S3 reader")
     require(r["store_of"] == engine and set(r["queries"]) == set(QUESTIONS[:1] if latest else QUESTIONS)
             and r["table"] == (None if v == "magpie" else "traces_latest" if latest else "traces"), "wrong query set")
     runs = 1 if dry else 20
