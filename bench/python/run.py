@@ -18,7 +18,8 @@ import fair  # noqa: E402  the Q4 value check (bench/fair.py)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # bench/magpie variant zstd: core defaults, except no write log and no commit timer (the harness commits).
-OPTS = dict(durability="none", commit_interval=None)
+# PIECES=1 as in bench/magpie/run.sh: said here, never the default of the package.
+OPTS = dict(durability="none", commit_interval=None, pieces=os.environ.get("PIECES") == "1")
 COMMIT_EVERY_BYTES = 64 << 20
 BATCH = 1000
 RUNS = 8
@@ -127,6 +128,7 @@ def query(data, store_dir):
     q["Q8"] = bench(lambda: store.count({"text": {"words": common}, "kind": "tool_call", "from": agg_from}), truth["q8_spans"])
     store.close()
 
+    print(f"pieces {OPTS['pieces']}")
     print("times are not results: they count only from a timed run on a quiet machine (AGENTS.md rule 2)")
     for name, ok, note in checks:
         print(f"{name} ok={str(ok).lower()} {note}")

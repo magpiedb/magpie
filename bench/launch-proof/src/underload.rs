@@ -471,7 +471,7 @@ pub fn run(a: Args) -> Res<bool> {
     head.insert("base_store".into(), base.clone());
     checks.add("magpie-bench loaded every span of the data set", base["spans"].as_u64() == Some(b.spans), json!({"loaded": base["spans"], "truth": b.spans}));
 
-    let mut args = vec!["--dir".to_string(), store.display().to_string()];
+    let mut args = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into()]; // the default, said
     args.extend(server_args.iter().cloned());
     head.insert("server_args".into(), json!(args));
     let mut srv = Server::start(&bin, &args, &work.join("server.log"), Duration::from_secs(600))?;

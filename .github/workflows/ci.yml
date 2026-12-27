@@ -335,16 +335,17 @@ jobs:
         with:
           node-version: 24
       - run: sudo apt-get update && sudo apt-get install -y wamerican
-      - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
+      # The harnesses say their mode (PIECES=0 when unset). 1 is the default of the product.
+      - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4 && PIECES=1 bench/magpie/run.sh dev lz4
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node
-      - run: node bench/node/run.mjs dev
+      - run: PIECES=1 node bench/node/run.mjs dev
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
         working-directory: bindings/python
-      - run: bindings/python/.venv/bin/python bench/python/run.py dev
+      - run: PIECES=1 bindings/python/.venv/bin/python bench/python/run.py dev
   # macOS, only when started by hand: the whole of the Linux tests but the S3 tests, in 5 parts of about the same time
   # (GitHub runs at most 5 macOS jobs of us at once; in one job it took 77 minutes, run 51934464445). The shards of
   # `core-tests.py` are the ones of Linux, so a new test file runs here too. A run by hand from main saves the caches.
@@ -397,14 +398,14 @@ jobs:
       - if: matrix.part == 'packages'
         run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
       - if: matrix.part == 'packages'
-        run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
+        run: node bench/gen.mjs dev && PIECES=1 bench/magpie/run.sh dev lz4
       - if: matrix.part == 'packages'
         run: cargo build --release --locked -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
       - if: matrix.part == 'packages'
         run: npm ci && npm run build && npm test
         working-directory: bindings/node
       - if: matrix.part == 'packages'
-        run: node bench/node/run.mjs dev
+        run: PIECES=1 node bench/node/run.mjs dev
       - if: matrix.part == 'packages'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -413,4 +414,4 @@ jobs:
         run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
         working-directory: bindings/python
       - if: matrix.part == 'packages'
-        run: bindings/python/.venv/bin/python bench/python/run.py dev
+        run: PIECES=1 bindings/python/.venv/bin/python bench/python/run.py dev

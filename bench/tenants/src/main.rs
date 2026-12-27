@@ -25,6 +25,7 @@ const USAGE: &str = "usage: magpie-tenants many|shared|cycle [flags]
   --cap N              many: stores open at once; tenants go in groups of N (default: all)
   --knobs default|small  small: 15 MB writer heap, durability os, 8 MB queue, 10k cached spans
   --durability none|os|disk   overrides the knobs
+  --pieces             the stores keep a repeated piece once (Options::pieces); without it they do not
   --heap-mb N          overrides the knobs (Tantivy's minimum is 15)
   --reopen             many: at the end, open each store again, count, close (the cost of open on demand)
   --reps N             shared: runs of each query; the median is reported (15)
@@ -58,7 +59,7 @@ fn parse(args: &[String]) -> Result<Cfg, String> {
         tenants: 100, top: 10_000, min: 5, span_bytes: 500, rounds: 2, cap: 0, knobs: "default".into(), opts: Options::default(), reopen: false,
         reps: 15, work: std::env::temp_dir().join("magpie-tenants"), out: None, max_gb: 5.0, keep: false, pause_secs: 0,
     };
-    let (mut durability, mut heap) = (None, None);
+    let (mut durability, mut heap, mut pieces) = (None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut v = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -79,6 +80,7 @@ fn parse(args: &[String]) -> Result<Cfg, String> {
             "--out" => c.out = Some(PathBuf::from(v()?)),
             "--max-gb" => c.max_gb = v()?.parse().map_err(|e| format!("--max-gb: {e}"))?,
             "--keep" => c.keep = true,
+            "--pieces" => pieces = true,
             "--pause-secs" => c.pause_secs = num(v()?)?,
             _ => return Err(format!("unknown flag {a}")),
         }
@@ -100,6 +102,8 @@ fn parse(args: &[String]) -> Result<Cfg, String> {
         },
         k => return Err(format!("--knobs {k}: must be default or small")),
     };
+    // Off without the flag, as bench/scale and stress: never the default of the engine. `options` of the result says it.
+    c.opts.pieces = pieces;
     if let Some(d) = durability {
         c.opts.durability = match d.as_str() {
             "none" => Durability::None,
