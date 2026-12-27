@@ -187,7 +187,7 @@ const STEP_ANY: &[&str] = &[
     "steps: anyOf has at most 64 steps in all its branches",
 ];
 
-/// The rules of a span (`Span::rules`, `check_depth`): the rule, then ` (trace "..", span "..")`.
+/// The rules of a span (`Span::rules`, `check_depth`, `check_ids`): the rule, then ` (trace "..", span "..")`.
 const SPAN_RULES: &[&str] = &[
     "trace_id, span_id and kind must not be empty",
     "ended_at is before started_at",
@@ -201,6 +201,8 @@ const SPAN_RULES: &[&str] = &[
     "events must be a JSON array",
     "attributes is nested deeper than ",
     "events is nested deeper than ",
+    "trace_id is longer than ",
+    "span_id is longer than ",
 ];
 
 /// The rules of a score (`Score::normalized`): `score "<name>" on trace|session "<id>": ` and the rule.
@@ -263,6 +265,8 @@ mod tests {
         let s = |m: &str| error(&Error::InvalidSpan(m.into()));
         let out = s(r#"ended_at is before started_at (trace "secret", span "s")"#);
         assert!(out.starts_with("invalid span: ended_at is before started_at (detail") && !out.contains("secret"), "{out}");
+        let out = error(&magpiedb::Span::new("secret", "s".repeat(65_531), "k", 1).validate().unwrap_err());
+        assert!(out.starts_with("invalid span: span_id is longer than 65530 bytes (detail") && !out.contains("secret"), "{out}");
         let out = s(r#"score "secret" on trace "t": a boolean score is 0 or 1"#);
         assert!(out.starts_with("invalid span: score: a boolean score is 0 or 1 (detail") && !out.contains("secret"), "{out}");
         // A shape that is not known: a fixed reason, never the message.

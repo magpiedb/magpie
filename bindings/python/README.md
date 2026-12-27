@@ -76,6 +76,7 @@ Put these inside the `with` block:
 - **Searchable after a commit.** Call `commit()`, or wait: the store commits by itself after 0.5 s (in a big load, 10 s at most).
 - **Names.** Methods are in snake_case (`find_traces`). Keys inside the dicts are in camelCase (`anySpan`), as in the other languages.
 - **Threads.** A call releases the GIL, so other threads run. There is no asyncio API.
+- **Long text that repeats can be stored once.** An agent sends the same history with each call. When long texts of one trace share enough, the store keeps the shared part one time. You read every text back whole. `pieces=False` turns this off.
 - **Many apps or machines?** Send OpenTelemetry traces to [`magpie-server`](https://docs.magpiedb.com/quickstart). It uses the same engine.
 
 All limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits).

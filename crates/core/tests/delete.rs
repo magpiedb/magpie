@@ -795,3 +795,41 @@ fn bytes_of_pointed_pieces_gone(durability: Durability) -> Result<()> {
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }
+
+/// A deleted span leaves the disk after a few small commits, with no purge (D703). The merge rule does not write a large
+/// segment again for a few new spans, but a deleted span in it is a reason to. Without that exception this one waits for
+/// 1,500 new spans.
+#[test]
+fn a_deleted_span_leaves_the_disk_with_few_new_spans() -> Result<()> {
+    let d = dir("few-new");
+    let st = Store::open(&d, manual(Durability::None))?;
+    let one = |i: i64| span(&format!("t{i}"), "s", None, i, "u", None, "a short text");
+    st.write((0..3_000).map(one).collect::<Vec<_>>())?;
+    st.commit()?;
+    let first = || -> Result<Option<SegmentInfo>> { Ok(st.segments()?.into_iter().find(|s| s.index == "spans" && s.from == Some(0))) };
+    let id = first()?.expect("the first segment").id;
+    let mut n = 3_000;
+    let mut commit = || -> Result<()> {
+        st.write(vec![one(n)])?;
+        n += 1;
+        st.commit()?;
+        std::thread::sleep(std::time::Duration::from_millis(5)); // most merges end here; none has to
+        Ok(())
+    };
+    for _ in 0..40 {
+        commit()?;
+    }
+    assert_eq!(first()?.unwrap().id, id, "with nothing deleted, 40 spans do not write 3,000 again");
+    st.delete_trace("t7")?;
+    let mut waited = 0;
+    while first()?.is_some_and(|s| s.id == id) {
+        commit()?;
+        waited += 1;
+        assert!(waited < 200, "the deleted span is still on the disk after {waited} commits");
+    }
+    let now = first()?.unwrap();
+    assert_eq!((now.docs >= 2_999, now.deleted_docs), (true, 0));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}

@@ -62,7 +62,7 @@ fn pair(trace: &str) -> Vec<Span> {
 }
 
 const POINTERS: usize = 3;
-const TRIED: usize = 17;
+const HARD: usize = 16;
 const LOADS: usize = 24;
 
 /// The bytes of the texts that were seen, and those of the writer's account.
@@ -130,7 +130,7 @@ fn a_replay_with_tables_that_were_pushed_out_keeps_every_text() {
         st.write([Span { span_id: "c".into(), ..first[1].clone() }]).unwrap();
         testing::read_back(&st).unwrap();
         let n = testing::piece_counts(&st);
-        assert!(n[LOADS] > 0 && n[TRIED] > 0, "{n:?}");
+        assert!(n[LOADS] > 0 && n[HARD] > 0, "{n:?}");
         testing::fail_commits(&st, 1, at);
         assert!(st.commit().is_err());
         drop(st);

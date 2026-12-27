@@ -1,0 +1,1253 @@
+[
+ {
+  "step": "gate 4",
+  "n": "P1",
+  "bug": "an owner field whose cell was asked once is never asked again (B of the later segments finds nothing in it)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                    owner.ranges[ywhich].store(if cell.ranges.is_empty() { NONE } else { SOME }, Relaxed);",
+    "planted": "                    owner.ranges[ywhich].store(NONE, Relaxed);"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "a_count_of_a_phrase_asks_each_segment_once_for_what_it_owns",
+    "phrases_in_large_segments_answer_as_the_control_and_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t0q0w3 t0q0w4 t0q0w5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_",
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t1q0w3 t1q0w4 t1q0w5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P2",
+  "bug": "the list of the owners ends at the first segment that owns no piece",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let Some(own) = yinfo.own else { continue };\n            if !room_search(self, &mut lease, &mut list, 1) {",
+    "planted": "            let Some(own) = yinfo.own else { break };\n            if !room_search(self, &mut lease, &mut list, 1) {"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "an_owner_with_a_gap",
+    "dead_owners_and_dead_pointers"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"bw150 bw151 bw152 bw153 bw154\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: N",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"daw30 daw31 daw32 daw33 daw34 daw35 daw36 daw37 daw38 daw39\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: N"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P3",
+  "bug": "a list that becomes bits loses the spans it had",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            v.iter().for_each(|d| {\n                b.insert(*d);\n            });\n            *self = Found::Bits(b);",
+    "planted": "            *self = Found::Bits(b);"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "phrases_in_large_segments_answer_as_the_control_and_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"often five six\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error:"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P4",
+  "bug": "the spans of C are added to the list with no sort",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                v.extend_from_slice(more);\n                v.sort_unstable();",
+    "planted": "                v.extend_from_slice(more);"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P5",
+  "bug": "a span of B goes to the end of the list, not to its place",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                    v.insert(at, d);\n                    return;",
+    "planted": "                    v.push(d);\n                    return;"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P6",
+  "bug": "the scorer of a list seeks one span too far",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        self.at += self.docs[self.at..].partition_point(|d| *d < target);",
+    "planted": "        self.at += self.docs[self.at..].partition_point(|d| *d <= target);"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "phrases_in_large_segments_answer_as_the_control_and_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t1q0w3 t1q0w4 t1q0w5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P7",
+  "bug": "the places of a word stay from the span before (they are not read again)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            places.iter_mut().for_each(Vec::clear);\n",
+    "planted": ""
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "phrases_in_large_segments_answer_as_the_control_and_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"v1 v2\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, fr"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P8",
+  "bug": "the last word of a phrase is not asked for its place",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            for ((o, _), u) in part.words.iter().zip(&part.of) {\n                if starts.is_empty() {",
+    "planted": "            for ((o, _), u) in part.words.iter().zip(&part.of).take(part.words.len() - 1) {\n                if starts.is_empty() {"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "phrases_in_large_segments_answer_as_the_control_and_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"v1 v2\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, fr"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P9",
+  "bug": "the span that makes the list of a cell bits is not in them",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                    cell.docs.bits(max_doc, self.reader()).insert(d);",
+    "planted": "                    cell.docs.bits(max_doc, self.reader());"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "a_count_of_a_phrase_asks_each_segment_once_for_what_it_owns",
+    "phrases_in_large_segments_answer_as_the_control_and_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"often five six\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error:",
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"rare one two\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: N"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "P10",
+  "bug": "the list of the owners reserves its bytes but is not in the list of what is alive",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        self.reader().register(Arc::downgrade(owners) as Weak<dyn Measure>);\n",
+    "planted": ""
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_lease_over_a_commit_that_replaces_the_searcher",
+    "the_places_of_a_word_in_an_owner_are_reserved",
+    "two_searches_under_one_budget"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:367:5: assertion `left == right` failed: a search held: the count of the budget is not the sum of what is alive: [(\"segment\", 80, 80), (\"columns\", 65280, 65280), (\"cell\", 520, 264), (\"bits\", 8, 8), (\"segment\", 80, 80), (\"cell\", 0, 0)]",
+   "crates/core/tests/fast.rs:835:5: assertion `left == right` failed: the count of the budget is the sum of what is alive: [(\"segment\", 80, 80), (\"columns\", 65280, 65280), (\"cell\", 0, 0), (\"bits\", 8, 8), (\"segment\", 80, 80), (\"columns\", 65472, 65472), (\"cell\", 0, 0), (\"work o",
+   "crates/core/tests/fast.rs:367:5: assertion `left == right` failed: a search held: the count of the budget is not the sum of what is alive: [(\"segment\", 80, 80), (\"columns\", 65088, 65088), (\"cell\", 520, 264), (\"bits\", 8, 8), (\"segment\", 80, 80), (\"segment\", 80, 80), (\"segme"
+  ],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 4",
+  "n": "V5",
+  "bug": "MUST PASS: a list takes a span at any place up to 4,096 spans, not 64 (fewer bit sets, the same answers)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "const FEW_ANYWHERE: usize = 64;",
+    "planted": "const FEW_ANYWHERE: usize = 4096;"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b8d770ea"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N1",
+  "bug": "today's query of a `contains` of one piece builds its automaton again (two builds for a text field)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/query.rs",
+    "code": "                Some(automaton) => Box::new(tantivy::query::RegexQuery::from_regex(automaton, fld)),",
+    "planted": "                Some(_) => crate::contains::query(fld, words, inside, limit)?,"
+   }
+  ],
+  "runs": [
+   "automaton"
+  ],
+  "caught": true,
+  "caught_by": {
+   "automaton": [
+    "a_contains_or_a_prefix_of_one_piece_builds_its_automaton_once"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/automaton.rs:42:13: assertion `left == right` failed: pieces true: Filter { text: Some(Contains(\"phaword39\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, "
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N2",
+  "bug": "the words that only W has are not counted (the word limit counts the own words alone, and C has no word of W)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "                if let Some(list) = only.filter(|_| has_w) {",
+    "planted": "                if let Some(list) = only.filter(|_| false) {"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once",
+    "a_delete_by_filter_gives_the_error_of_the_limit",
+    "a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores",
+    "a_prefix_makes_no_kept_list_of_w",
+    "deleted_matches_and_the_refusal",
+    "every_call_gives_the_error_of_the_limit",
+    "not_through_deleted_pointer_matches",
+    "stores_with_other_segments_differ_in_the_refusal_alone",
+    "the_cap_never_stops_a_long_lowercased_word",
+    "the_limit_counts_the_whole_text_of_a_segment",
+    "the_limit_is_asked_where_the_text_is_reached",
+    "the_limit_is_the_targets_alone",
+    "the_real_writer_keeps_the_limit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:687:13: assertion `left == right` failed: Contains(\"x stopab\") store 0",
+   "crates/core/tests/limit.rs:338:5: assertion `left == right` failed",
+   "crates/core/tests/limit.rs:383:5: assertion `left == right` failed",
+   "crates/core/tests/limit.rs:759:5: assertion `left == right` failed: a piece that is open on its left: the kept list",
+   "crates/core/tests/limit.rs:818:5: or: Ok(0) Err(\"invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone\"), want Err(()) Err(())",
+   "crates/core/tests/limit.rs:959:5: not(a) and b: expected pieces on to refuse and pieces off to answer 0: Ok(0) Ok(0)",
+   "crates/core/tests/limit.rs:310:5: assertion `left == right` failed",
+   "crates/core/tests/limit.rs:990:5: Contains(\"x \u023a\u023a\"): Ok(0) Ok([]) with pieces, Ok(1) Ok([\"t/target\"]) without",
+   "crates/core/tests/limit.rs:562:21: assertion `left == right` failed: Filter { text: Some(Contains(\"2x t3k1a3x\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: N",
+   "crates/core/tests/limit.rs:252:9: pointer in field 0:",
+   "crates/core/tests/limit.rs:281:5: Filter { text: Some(Contains(\"x stop\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"ghost\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, ro",
+   "crates/core/tests/limit.rs:445:5: Filter { text: Some(Contains(\"x stop\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"target\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, r",
+   "crates/core/tests/limit.rs:485:5: Filter { text: Some(Contains(\"x stop\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: "
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N3",
+  "bug": "a word that only W has is counted but not looked up in the stitches (C has no match with it)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "                            n += 1;\n                            if let Some(seams) = seams.as_deref_mut() {\n                                seams.look(g, word, walks)?;\n                            }\n",
+    "planted": "                            n += 1;\n"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "the_cap_never_stops_a_long_lowercased_word"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:990:5: Contains(\"x \u023a\u023a\"): Ok(0) Ok([]) with pieces, Ok(1) Ok([\"t/target\"]) without"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N4",
+  "bug": "an own word of the count is not looked up in the stitches",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "                    if let Some(seams) = seams.as_deref_mut() {\n                        seams.look(g, if take_own { a.key() } else { b.as_ref().expect(\"a word of W\").key() }, walks)?;\n                    }\n",
+    "planted": ""
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "the_cap_never_stops_a_long_lowercased_word"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:990:5: Contains(\"x \u023a\u023a\"): Ok(0) Ok([]) with pieces, Ok(1) Ok([\"t/target\"]) without"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N5",
+  "bug": "look-ups that ran out leave the words found so far as the whole list (C does not walk, and misses the later words)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "        if self.left == 0 {\n            self.whole = false;\n            return Ok(());",
+    "planted": "        if self.left == 0 {\n            return Ok(());"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pfast": [
+    "a_prefix_of_several_pieces_is_answered_without_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/pfast.rs:155:5: answered fast, B found spans, the stitches walked, cells made: own walks of the count: 2475, W walks of the count: 1635, own walks of today's query: 0, patterns that came again (not walked): 0, kept words that did not fit: 0, own answers fr"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N6",
+  "bug": "C takes the words of the count when they are not the whole list",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "seams.filter(|s| s.whole), &mut docs)?;",
+    "planted": "seams, &mut docs)?;"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pfast": [
+    "a_prefix_of_several_pieces_is_answered_without_the_scan"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/pfast.rs:155:5: answered fast, B found spans, the stitches walked, cells made: own walks of the count: 2475, W walks of the count: 1635, own walks of today's query: 0, patterns that came again (not walked): 0, kept words that did not fit: 0, own answers fr"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N7",
+  "bug": "the kept words of W are read from the start of the first requirement for every requirement",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "                    let start = p.starts[i].as_bytes();",
+    "planted": "                    let start = p.starts[0].as_bytes();"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "stores_with_other_segments_differ_in_the_refusal_alone",
+    "the_limit_counts_the_whole_text_of_a_segment"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:562:21: assertion `left == right` failed: Filter { text: Some(Prefix(\"t5k2b7y t5k2b8y t5k2b\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has",
+   "crates/core/tests/limit.rs:252:9: pointer in field 0:"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N8",
+  "bug": "a piece that is open on its left has its word as its start (a word of W that ends with it is not counted)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "let start = |w: &String, pattern: &str| if pattern.starts_with(w.as_str()) && ",
+    "planted": "let start = |w: &String, _: &str| if "
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once",
+    "a_prefix_makes_no_kept_list_of_w"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:693:22: assertion `left == right` failed: Contains(\"x stopab\"): every own word list walked once for each pattern, W never",
+   "crates/core/tests/limit.rs:759:5: assertion `left == right` failed: a piece that is open on its left: the kept list"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N9",
+  "bug": "the count reads the kept words of W of the other text field",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "            true if p.any_start() => crate::fast::words_of(c.state, seg, c.fs, which)?,",
+    "planted": "            true if p.any_start() => crate::fast::words_of(c.state, seg, c.fs, 1 - which)?,"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once",
+    "a_delete_by_filter_gives_the_error_of_the_limit",
+    "a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores",
+    "a_prefix_makes_no_kept_list_of_w",
+    "deleted_matches_and_the_refusal",
+    "every_call_gives_the_error_of_the_limit",
+    "not_through_deleted_pointer_matches",
+    "stores_with_other_segments_differ_in_the_refusal_alone",
+    "the_cap_never_stops_a_long_lowercased_word",
+    "the_limit_counts_the_whole_text_of_a_segment",
+    "the_limit_is_asked_where_the_text_is_reached",
+    "the_real_writer_keeps_the_limit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:687:13: assertion `left == right` failed: Contains(\"x stopab\") store 0",
+   "crates/core/tests/limit.rs:338:5: assertion `left == right` failed",
+   "crates/core/tests/limit.rs:383:5: assertion `left == right` failed",
+   "crates/core/tests/limit.rs:759:5: assertion `left == right` failed: a piece that is open on its left: the kept list",
+   "crates/core/tests/limit.rs:818:5: or: Ok(0) Err(\"invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone\"), want Err(()) Err(())",
+   "crates/core/tests/limit.rs:959:5: not(a) and b: expected pieces on to refuse and pieces off to answer 0: Ok(0) Ok(0)",
+   "crates/core/tests/limit.rs:310:5: assertion `left == right` failed",
+   "crates/core/tests/limit.rs:990:5: Contains(\"x \u023a\u023a\"): Ok(0) Ok([]) with pieces, Ok(1) Ok([\"t/target\"]) without",
+   "crates/core/tests/limit.rs:562:21: assertion `left == right` failed: Filter { text: Some(Contains(\"2x t3k1a3x\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: N",
+   "crates/core/tests/limit.rs:252:9: pointer in field 0:",
+   "crates/core/tests/limit.rs:281:5: Filter { text: Some(Contains(\"x stop\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"ghost\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, ro",
+   "crates/core/tests/limit.rs:485:5: Filter { text: Some(Contains(\"x stop\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: "
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N10",
+  "bug": "a pattern whose pieces all have a start makes the kept list of W (the first `prefix` streams the whole of W, D717)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "            true if p.any_start() => crate::fast::words_of(c.state, seg, c.fs, which)?,",
+    "planted": "            true if p.any_start() || p.len > 0 => crate::fast::words_of(c.state, seg, c.fs, which)?,"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_prefix_makes_no_kept_list_of_w"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:757:5: assertion `left == right` failed: a `prefix` first: W walked by its starts"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "N11",
+  "bug": "only a pattern whose pieces ALL take any start makes the kept list of W (a `contains` walks W again)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "        self.starts.iter().any(String::is_empty)",
+    "planted": "        self.starts.iter().all(String::is_empty)"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once",
+    "a_prefix_makes_no_kept_list_of_w"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:693:22: assertion `left == right` failed: Contains(\"x stopab\"): every own word list walked once for each pattern, W never",
+   "crates/core/tests/limit.rs:759:5: assertion `left == right` failed: a piece that is open on its left: the kept list"
+  ],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "V4",
+  "bug": "the words that the count looked up are not sorted in the order of the stitches' list (the same answers; the order saves seeks)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "        self.lists.iter_mut().for_each(|l| l.sort_unstable_by_key(|i| i.postings_range.start));",
+    "planted": ""
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "V1",
+  "bug": "the candidates of the matcher are the spans with a word of ANY group (more candidates, the same answers)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "            cand.iter_mut().zip(&tmp).for_each(|(c, t)| *c &= *t);",
+    "planted": "            cand.iter_mut().zip(&tmp).for_each(|(c, t)| *c |= *t);"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "2cc4eff2"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "C1",
+  "bug": "B: the recipe of a target must have the first piece only, not the pieces lo ..= hi one after the other",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "                            if !crate::fast::names(&recipe, lo, hi) {",
+    "planted": "                            if !crate::fast::names(&recipe, lo, lo) {"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pfast": [
+    "b_needs_the_pieces_in_their_order"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/pfast.rs:110:5: assertion `left == right` failed: Prefix(\"paw29 pbw0 pbw\"): the fast search"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "C2",
+  "bug": "a text of 10 positions is answered from the cells (a stitch holds 8 on each side)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "pub(crate) const MOST: u32 = 9;",
+    "planted": "pub(crate) const MOST: u32 = 10;"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pfast": [
+    "a_prefix_of_several_pieces_is_answered_without_the_scan",
+    "b_needs_the_pieces_in_their_order"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/pfast.rs:110:5: assertion `left == right` failed: Prefix(\"pbw21 pbw22 pbw23 pbw24 pbw25 pbw26 pbw27 pbw28 pbw29 pa\"): the fast search",
+   "crates/core/tests/pfast.rs:160:5: a prefix of 10 positions is scanned: 0 texts read, 3 spans"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "C3",
+  "bug": "C looks in the stitches of the other text field",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "            true => Some(seg.inverted_index(c.fs.x[which])?),",
+    "planted": "            true => Some(seg.inverted_index(c.fs.x[1 - which])?),"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "the_cap_never_stops_a_long_lowercased_word"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:1049:5: Contains(\"x \u023a\u023a\"): Ok(0) Ok([]) with pieces, Ok(1) Ok([\"t/target\"]) without"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "C4",
+  "bug": "B pushes a hit to the same text field of a target only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "                        for xwhich in 0..2 {",
+    "planted": "                        for xwhich in [which] {"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once",
+    "a_prefix_makes_no_kept_list_of_w",
+    "stores_with_other_segments_differ_in_the_refusal_alone",
+    "the_limit_counts_the_whole_text_of_a_segment",
+    "the_limit_is_the_targets_alone"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:687:13: assertion `left == right` failed: Contains(\"x stopab\") store 0",
+   "crates/core/tests/limit.rs:759:5: assertion `left == right` failed: a piece that is open on its left: the kept list",
+   "crates/core/tests/limit.rs:562:21: assertion `left == right` failed: Filter { text: Some(Contains(\"2x t3k1a3x\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: N",
+   "crates/core/tests/limit.rs:252:9: pointer in field 0:",
+   "crates/core/tests/limit.rs:445:5: Filter { text: Some(Contains(\"x stop\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"target\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, r"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "V2",
+  "bug": "B pushes a hit to a deleted span of a target (no answer changes: a count, a list and a sum leave deleted documents out; not tested: D320's refusal where an AND goes on by deleted documents alone)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "                        if t.seg.is_deleted(x) {\n                            continue;\n                        }\n",
+    "planted": ""
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "C6",
+  "bug": "the answer of a field takes the hits of its other text field",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "        if let Some(h) = lock(&self.hits).get(&(seg.segment_id(), which as u8)).cloned() {",
+    "planted": "        if let Some(h) = lock(&self.hits).get(&(seg.segment_id(), 1 - which as u8)).cloned() {"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once",
+    "a_prefix_makes_no_kept_list_of_w",
+    "the_limit_counts_the_whole_text_of_a_segment"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:687:13: assertion `left == right` failed: Contains(\"x stopab\") store 0",
+   "crates/core/tests/limit.rs:759:5: assertion `left == right` failed: a piece that is open on its left: the kept list",
+   "crates/core/tests/limit.rs:252:9: pointer in field 0:"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "C7",
+  "bug": "the answer of a field does not wait for the cells of its owner fields (their hits are not pushed yet)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "                if !self.cell(c, p, yseg, ywhich)?.full {\n                    return Ok(None);\n                }\n",
+    "planted": ""
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once",
+    "a_prefix_makes_no_kept_list_of_w",
+    "stores_with_other_segments_differ_in_the_refusal_alone",
+    "the_limit_counts_the_whole_text_of_a_segment",
+    "the_limit_is_the_targets_alone"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:687:13: assertion `left == right` failed: Contains(\"x stopab\") store 0",
+   "crates/core/tests/limit.rs:759:5: assertion `left == right` failed: a piece that is open on its left: the kept list",
+   "crates/core/tests/limit.rs:562:21: assertion `left == right` failed: Filter { text: Some(Contains(\"2x t3k1a3x\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: N",
+   "crates/core/tests/limit.rs:252:9: pointer in field 0:",
+   "crates/core/tests/limit.rs:445:5: Filter { text: Some(Contains(\"x stop\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"target\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, r"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "V3",
+  "bug": "C has no check of the slot and takes dead spans (a match of at most 9 positions never lies over two slots: the check is of the layout; dead spans as V2)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/pfast.rs",
+    "code": "            if !seg.is_deleted(d) && !docs.contains(d) && starts.iter().any(|s| s / slot == (s + last) / slot) {",
+    "planted": "            if !docs.contains(d) && !starts.is_empty() {"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "C9",
+  "bug": "an owner field with no recipe is not answered from its cell (today's query walks its word list again)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/scan.rs",
+    "code": "            if !owner {\n                return Ok(Answer::Today);",
+    "planted": "            if true {\n                return Ok(Answer::Today);"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit": [
+    "a_contains_walks_each_word_list_once"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:693:22: assertion `left == right` failed: Contains(\"x stopab\"): every own word list walked once for each pattern, W never"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 5 step 3",
+  "n": "M1",
+  "bug": "a step made again with half its candidates starts at its second half (the first half is lost)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/expand.rs",
+    "code": "            walks.add(HALVED, 1);\n            size = chunk.len() / 2;\n",
+    "planted": "            walks.add(HALVED, 1);\n            size = chunk.len() / 2;\n            from = chunk[size];\n"
+   }
+  ],
+  "runs": [
+   "limit",
+   "walks",
+   "pfast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "walks": [
+    "the_matcher_works_in_steps_when_the_places_do_not_fit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/walks.rs:267:9: assertion `left == right` failed: Contains(\"q0 tai\")"
+  ],
+  "code_at": "e8af58cd"
+ },
+ {
+  "step": "gate 4",
+  "n": "F1",
+  "bug": "the filter of D by the stitches takes a window of 9 positions after the seam (a stitch holds 8)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "let b = part.words.partition_point(|w| (w.0 as i64) < d + 8);",
+    "planted": "let b = part.words.partition_point(|w| (w.0 as i64) < d + 9);"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "the_fast_search_answers_as_the_scan_and_the_control"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t0q5w38 t0q5w39 t0q5w40 t0q5w41 t0q5w42 t0q5w43 t0q5w44 t0q5w45 t0q5w46 t0q5w47 t0q5w48 t0q5w49 t0a5w0 t0a5w1 t0a5w2 t0a5w3 t0a5w4 t0a5w5 t0a5w6 t0a5w7 t0a5w8 t0a5w9 t0a5w10 t0a5"
+  ],
+  "code_at": "217d338e"
+ },
+ {
+  "step": "gate 4",
+  "n": "F2",
+  "bug": "the filter of D by the stitches puts the middle of a slot one position off",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "let base = *y as i64 - half - rel;",
+    "planted": "let base = *y as i64 - half - rel + 1;"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_pointer_text_with_an_empty_w",
+    "a_query_that_falls_back_after_it_filled_cells",
+    "an_owner_text_of_two_runs",
+    "d_finds_an_owner_before_its_cursors",
+    "d_tests_every_word_of_the_phrase",
+    "d_tests_only_the_spans_in_the_time_range",
+    "dead_owners_and_dead_pointers",
+    "parallel_segment_fallback_releases_query_leases",
+    "the_fast_search_answers_as_the_scan_and_the_control",
+    "the_work_of_d_starts_again_past_what_it_keeps"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:533:5: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"ew30 ew31 ew32 ew33 ew34 ew35 ew36 ew37 ew38 ew39 ew39 ew38 ew37 ew36 ew35 ew34\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, na",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"r290xw14 r290xw15 r290xw16 r290xw17 r290xw18 r290xw19 minew0 minew1 minew2 minew3 minew4 minew5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, sess",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"aw28 aw29 aw30 aw31 aw32 aw33 aw34 aw35 aw36 aw37 aw38 aw39 bw0 bw1 bw2 bw3 bw4 bw5 bw6 bw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"aw28 aw29 aw30 aw31 aw32 aw33 aw34 aw35 aw36 aw37 aw38 aw39 bw0 bw1 bw2 bw3 bw4 bw5 bw6 bw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_",
+   "crates/core/tests/fast.rs:862:9: assertion `left == right` failed: Some(1300) Some(1301): the fast search",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"dbw34 dbw35 dbw36 dbw37 dbw38 dbw39 minew0 minew1 minew2 minew3 minew4 minew5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t0q5w38 t0q5w39 t0q5w40 t0q5w41 t0q5w42 t0q5w43 t0q5w44 t0q5w45 t0q5w46 t0q5w47 t0q5w48 t0q5w49 t0a5w0 t0a5w1 t0a5w2 t0a5w3 t0a5w4 t0a5w5 t0a5w6 t0a5w7 t0a5w8 t0a5w9 t0a5w10 t0a5",
+   "crates/core/tests/fast.rs:617:9: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:92:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"zw0 zw1 zw2 zw3 zw4 zw5 zw6 zw7 zw8 zw9 zw10 zw11 mw0 mw1 mw2 mw3 mw4 mw5 mw6 mw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, "
+  ],
+  "code_at": "217d338e"
+ },
+ {
+  "step": "gate 4",
+  "n": "P4",
+  "bug": "the spans of C are added to the list with no sort",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                v.extend_from_slice(more);\n                v.sort_unstable();",
+    "planted": "                v.extend_from_slice(more);"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "the_list_stays_in_order_when_c_and_b_add_earlier_spans"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: None, error_text: None, trace_id: None, kind: Some(\"kz\"), model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, t"
+  ],
+  "code_at": "217d338e"
+ },
+ {
+  "step": "gate 4",
+  "n": "P5",
+  "bug": "a span of B goes to the end of the list, not to its place",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                    v.insert(at, d);\n                    return;",
+    "planted": "                    v.push(d);\n                    return;"
+   }
+  ],
+  "runs": [
+   "phrases",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "phrases": [
+    "the_list_stays_in_order_when_c_and_b_add_earlier_spans"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/phrases.rs:121:5: assertion `left == right` failed: Filter { text: None, error_text: None, trace_id: None, kind: Some(\"kx\"), model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, t"
+  ],
+  "code_at": "217d338e"
+ },
+ {
+  "step": "gate 4",
+  "n": "P11",
+  "bug": "an empty answer of a phrase in a text field is Tantivy's EmptyScorer (the OR of the two fields drops it, and an AND reaches a later condition over the word limit: a refusal that pieces off does not give, D718)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),",
+    "planted": "            Found::Few(v) if v.is_empty() => Box::new(tantivy::query::EmptyScorer),\n            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),"
+   }
+  ],
+  "runs": [
+   "limit-empty"
+  ],
+  "caught": true,
+  "caught_by": {
+   "limit-empty": [
+    "an_empty_phrase_answer_reaches_no_later_condition"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/limit.rs:953:5: key, and[phrase, over]: pieces off answers Ok(0), the store with pieces refuses"
+  ],
+  "code_at": "217d338e"
+ },
+ {
+  "step": "gate 4",
+  "n": "P12",
+  "bug": "a merge of C lets the list double its room: more bytes than the bit set that its length was tested against (D715)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                // The room is the length that was tested: a list that doubles can take more bytes than the bits.\n                v.reserve_exact(more.len());\n",
+    "planted": ""
+   }
+  ],
+  "runs": [
+   "lib-merge"
+  ],
+  "caught": true,
+  "caught_by": {
+   "lib-merge": [
+    "fast::admission_tests::a_merged_list_takes_fewer_bytes_than_the_bits"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/fast.rs:3075:9: 480 bytes, the bits 376"
+  ],
+  "code_at": "217d338e"
+ },
+ {
+  "step": "gate 4",
+  "n": "V2",
+  "bug": "MUST PASS: D tests its candidates with no filter by the stitches (slower, the same answers)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                over_a_stitch(&self.part, &places)\n",
+    "planted": "                over_a_stitch(&self.part, &places) || true\n"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "217d338e"
+ },
+ {
+  "step": "gate 4",
+  "n": "V1",
+  "bug": "MUST PASS: D tests every span with a pointer that has the rarest word of the phrase, with no filter by the other words (1e-long-phrase-tests-every-candidate)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            cands.retain(|d| lists.iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));",
+    "planted": "            let _ = &mut lists;"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "217d338e"
+ }
+]
