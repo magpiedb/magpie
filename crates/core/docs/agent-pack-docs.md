@@ -124,3 +124,218 @@ A trace over a limit of the writer stays live. A failure before step 5 removes t
   `InvalidData`, "the store is damaged: pack file packs/<name>: ..". A folder that fails keeps its own kind.
 - **Counts.** `testing::pack_counts`: packs opened, frames unpacked, rows read, bytes given. Gate 4 can count with them.
 
+## Report
+
+Gate 3 is built on the branch `claude/pack-gate3`. Its stop rule is one empty or wrong text: no test found one.
+
+### What is built
+
+| what | where | state |
+|---|---|---|
+| The two columns `pk_pack`, `pk_row` | `span.rs` (`f::PK_PACK`, `Fields::pk`) | only with `test-next-format` |
+| The pack list of the commit | `store.rs` (`CommitInfo::packs`, `next_pack`), `packs.rs` (`Named`) | written only when a pack exists |
+| A snapshot with its packs | `store.rs` (`Snapshot`, `Store::spans`, `Writer::show`, `Follow`) | every build; the set is empty with no pack |
+| `Texts` with packs | `owners.rs` (`packed`, `apart`, `whole`, `start`, `text`, `need`) | every reader of 7.2 gets its packs |
+| The rebuild leaves packed spans | `store.rs` (`Writer::rebuild`), `packs.rs` (`Unpacked`) | 6.2, step 8 |
+| The test-only publish | `store/publish.rs`, `testing::publish_packs` | only with `test-next-format` |
+| Rule I4 | `packs.rs` (`rule`), `testing::pack_rule` | reads every word list: for tests and a check tool |
+| A lost and a damaged file | `packs.rs` (`Set::open`, `Open::pack`, `Set::texts`) | an error with the name of the file |
+
+### The tests
+
+All are in `tests/pack_docs.rs` (15 tests) and `tests/pack_rule.rs` (1 test). They build only with `test-next-format`.
+
+| test | what it holds |
+|---|---|
+| `every_reader_gives_the_bytes_of_the_control` | The property test. 24 seeds: pieces on and off, every text cut or the rule of the product. Two packs, writes to packed traces, a merge, two reopens, a read-only store |
+| `a_packed_document_has_its_two_numbers_and_no_text` | Section 4: the document, the file name, the payload. Filters of facts and sums as the control |
+| `every_later_commit_names_the_packs` | The list goes on over commits, a reopen and a delete. The next pack gets the next id |
+| `a_store_with_no_pack_has_no_new_file_and_no_new_byte_in_its_payload` | Packs off in the test format |
+| `a_rebuild_of_an_hour_leaves_its_packed_spans` | Reader 12, step 8 of 6.2 |
+| `a_packed_span_that_is_replaced` | Reader 11, step 7 of 6.2: the same text, another text, none |
+| `a_span_with_the_old_prompt_right_after_the_publish_owns_its_text` | Step 5 of 6.2 |
+| `a_reader_that_follows_the_writer_gets_the_packs_of_its_commit` | Section 7.1, a read-only store over two publishes |
+| `an_export_that_is_open_over_a_publish_gives_its_snapshot` | Section 7.1, in the writer's store |
+| `a_lost_pack_file_stops_the_open_with_its_name` | A lost file. The open store still reads it |
+| `a_pack_file_of_another_length_stops_the_open` | A cut file, a longer file, an empty file |
+| `a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text` | 151 changed bits all over one file |
+| `another_pack_under_the_name_of_the_commit_is_refused` | The footer against the commit |
+| `a_trace_over_a_limit_stays_live` | A row over 4 MiB: its trace is not packed |
+| `a_text_condition_reads_no_packed_span_yet` | Reader 13. It holds the state of gate 3, for gate 6 to change |
+| `a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader` | Six ways to break I4 |
+
+**Every read path of the property test:** `get_span`, `get_trace`, `export` (whole, by trace, from a time), `trace_spans`
+with cursors, `internals::map_spans`, `search_query` with previews of 0 to 1,000 characters and with cursors,
+`find_traces` with previews, `find_sessions`, `get_session`, `diff_traces`, `why_traces`. And a look that each span
+has a text that was written for it, not only the text of the control.
+
+**Counts of one run of the 24 seeds** (the test prints them): 1,587 packed documents at the end, 1,646 rows, 59 dead
+rows, 47 packs, 18,285 frames unpacked, 75,269 rows read. The test fails when the cases get fewer.
+
+**The damaged file, one run:** of 151 changed bits, 31 were seen by no read of a text (a list, a page), 44 were an
+error of some reads (a frame), 76 an error of every read (the start text, the directory, the footer). No read gave
+an empty or another text.
+
+### Test counts, in each mode
+
+One machine: a cloud container with 4 CPUs, as root. `--test-threads=4`. Counts, no times.
+
+| mode | command | passed | failed | ignored |
+|---|---|---|---|---|
+| normal build, pieces on | `cargo test --release -p magpiedb` | 1,078 | 2 | 51 |
+| normal build, pieces off | the same with `--features pieces-off-default` | 1,078 | 2 | 51 |
+| test format, pieces on | the same with `--features test-next-format` and its target folder | 1,094 | 2 | 51 |
+| test format, pieces off | the same with `--features test-next-format,pieces-off-default` | 1,094 | 2 | 51 |
+| the server | `cargo test --release -p magpie-server` | 537 | 1 | 88 |
+
+- **The 2 failures** are the same in every core mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
+  `check_only_reads_and_every_command_removes_a_leftover` of `tests/upgrade.rs`. They fail for root (known).
+- **The 1 failure of the server** is `the_flags_of_the_login_are_checked` (`tests/oauth.rs`). It makes a folder
+  read-only too; as root the server starts and the test waits for ever. I stopped that child. The same test binary
+  passes under `setpriv --reuid=65534`.
+- **The S3 tests of the server did not run:** no MinIO here. They print SKIPPED (86 lines), which is not a pass.
+- `cargo check --workspace --all-targets` passes.
+- **How the counts were made.** `cargo test` stops at the first test file that fails. So the two normal modes and
+  the server are sums of two runs: up to the failing file, then the files after it. The two test-format rows are
+  one run each, with `--no-fail-fast`.
+- **Which code.** Both test-format rows have the 16 tests of the gate. The row "pieces on" ran on the last commit
+  of code and tests (`b3ff8a8a`). Both normal modes and the server ran before `tests/pack_rule.rs` and the last
+  test of `pack_docs.rs` were added. Those are files of the test format: a normal build compiles neither.
+
+### Packs off changes nothing
+
+- **No new file:** a store with no pack has no folder `packs/` (test, in the test format).
+- **No new byte in a payload:** `packs` and `next_pack` are left out when empty and 0 (the same test).
+- **`SCHEMA_VERSION`** is unchanged: 14, and 15 with `test-next-format` as before.
+- **The files, against `main`:** `results/pack-gate3/bytes.sh` writes one fixed input with a build of `origin/main`
+  (`1f5854d3`) and with this branch. Result: `results/pack-gate3/bytes.txt`.
+
+| compared | pieces on | pieces off |
+|---|---|---|
+| segment files of the span index, by SHA-256 | 27 of 27 the same | 27 of 27 the same |
+| both commit payloads | the same | the same |
+| names and kinds of all files | 58 the same | 58 the same |
+| answers of the store (every trace, session, span) | 2,137,398 bytes the same | 2,137,398 bytes the same |
+
+**What is not byte-equal, and why.** The segment files of `traces/` differ between two runs of ONE build. The writer
+keeps the traces of a commit in a hash map, and writes their summaries in its order. The script proves it with a
+second run of this branch. So for `traces/` it compares kinds, counts and the answers, not hashes.
+
+**One input, one machine.** 336 spans written in 48 traces, four commits, a replaced span and a deleted trace in
+three of them, one indexing thread, no groups of a load.
+
+### The planted bugs
+
+`python3 results/pack-gate3/plant.py <scratch folder>` plants each bug alone in a worktree of its own and runs
+`pack_docs` and `pack_rule`. Result: `results/pack-gate3/planted.json`. **35 of 36 caught.**
+
+| # | the bug | in | tests that fail |
+|---|---|---|---|
+| 1 | whole() does not look for a pack: a packed span has no text | `owners.rs` | 11 tests, with the property test |
+| 2 | a preview of a packed span is its output for its input | `owners.rs` | 9 tests, with the property test |
+| 3 | a preview of a packed span is not cut to its length | `owners.rs` | 9 tests, with the property test |
+| 4 | get_trace does not read a packed span in its second step | `owners.rs` | 11 tests, with the property test |
+| 5 | apart() does not know a packed span | `owners.rs` | 11 tests, with the property test |
+| 6 | the row of a document is read one too high | `owners.rs` | 10 tests, with the property test |
+| 7 | a packed document with a text of its own is read | `owners.rs` | rule I4 |
+| 8 | the kept frame is told by its number alone, not by its pack | `packs.rs` | property test |
+| 9 | the kept frame is told by its pack alone, not by its number | `packs.rs` | 9 tests, with the property test |
+| 10 | the output of a row is the output of the row before | `packs.rs` | 10 tests, with the property test |
+| 11 | a pack file of another length opens | `packs.rs` | another length |
+| 12 | the footer of a pack is not compared with the commit | `packs.rs` | another pack |
+| 13 | a lost pack file is left out of the snapshot | `packs.rs` | lost file |
+| 14 | the delete of unpacked documents takes packed ones too | `packs.rs` | rebuild, property test |
+| 15 | a fault of a pack that is not UTF-8 gives the bytes as they are | `packs.rs` | **none** |
+| 16 | a normal commit does not carry the pack list on | `store.rs` | 5 tests, with the property test |
+| 17 | a writer that opens does not read the pack list | `store.rs` | 8 tests, with the property test |
+| 18 | a reader that follows keeps the packs of its first commit | `store.rs` | reader follows |
+| 19 | the rebuild of an hour copies its packed spans too | `store.rs` | rebuild |
+| 20 | the rebuild of an hour deletes its packed spans | `store.rs` | rebuild |
+| 21 | an old preview that a commit needs is read with no packs | `store.rs` | 4 tests, with the property test |
+| 22 | the document of a packed span keeps its input | `store.rs` | 12 tests, with the property test |
+| 23 | the document of a packed span keeps its stored preview | `store.rs` | 8 tests, with the property test |
+| 24 | the publish reads the own pieces of a text only | `publish.rs` | 9 tests, with the property test |
+| 25 | the publish gives two documents the row of each other | `publish.rs` | 10 tests, with the property test |
+| 26 | the publish leaves the tables of the packed traces in the cache | `publish.rs` | replaced span, old prompt |
+| 27 | the publish deletes the packed documents of older packs too | `publish.rs` | property test |
+| 28 | the publish writes the pack id of the pack before into its documents | `publish.rs` | reader follows, later commits, property test |
+| 29 | rule I4 does not look for a stored text of a packed document | `packs.rs` | rule I4 |
+| 30 | rule I4 takes two documents that name one row | `packs.rs` | rule I4 |
+| 31 | rule I4 takes a row after the last one of its pack | `packs.rs` | rule I4 |
+| 32 | rule I4 takes a document with one of its two numbers | `packs.rs` | rule I4 |
+| 33 | rule I4 does not read the word lists | `packs.rs` | rule I4 |
+| 34 | rule I4 does not read the columns of pieces | `packs.rs` | rule I4 |
+| 35 | the previews of a page of spans are read with no packs | `query.rs` | 9 tests, with the property test |
+| 36 | the copy order of a list of spans is read with no packs | `query.rs` | property test |
+
+- **Bug 15 is not caught, and cannot be by a file.** The reader of gate 1 refuses a frame whose pieces are not
+  UTF-8, and a shared part ends at an ASCII sign. So the text that `packs.rs` puts together is always UTF-8. The
+  check there is a second guard.
+- **Bug 7 was not caught at first.** No test could make a packed document with a text. `testing::publish_wrong` and
+  `tests/pack_rule.rs` came from it, and with them the six bugs of rule I4 itself (29 to 34).
+- **Two runs.** Bugs 1 to 28, 35 and 36 ran on commit `964e70e7`, bugs 7 and 29 to 34 on `12c45dfe`.
+- **Bugs caught by one test only:** 8, 11, 12, 13, 18, 19, 20, 27, 36. Each of those tests is the only guard of its rule.
+
+### The decisions
+
+The table "Decisions" above, D-pack-3-1 to D-pack-3-17, and `docs/PLAN.md`. Nothing was decided against the design.
+Three places where the design page could say more:
+
+- **Section 4** does not say where the payload field lives when the traces index commits alone. Taken: the pack
+  list is in the payload of the span index only (D-pack-3-3).
+- **Section 7.1** says "opened as files" and "tables at first use", and not when the footer is compared with the
+  commit. Taken: at the first read (D-pack-3-7).
+- **Section 13, gate 3** does not say if the rebuild (6.2, step 8) is of this gate or of gate 5. Taken: of this
+  gate, because reader 6 needs a write after a publish (D-pack-3-15).
+
+### What is NOT done
+
+- **Search over packs** (section 8). A text condition does not find a packed span (D-pack-3-16). What a `not`
+  around it answers was not tested.
+- **The real publish** (gate 5): the job, candidates, the touched rule, a ready segment, the swap, step 6 of the
+  check, the clean-up of `packs/` at the open, the status. A stop inside the test publish can leave a file in `packs/`.
+- **Purge** (gate 8). `purge_deleted` leaves the rows of deleted spans in a pack file. No pack is made again.
+- **Copies** (gate 9): `CommitPoint::files`, the backup, S3 and `disk_bytes` do not know `packs/`. By the code, a
+  copy of a store with packs has no pack file, and its open then names the missing file. Not run.
+- **Upgrade** (gate 9): by the code, the upgrade in place reads a packed span as an error before it changes the
+  store. Not run.
+- **Frames kept between rows** (gate 4): a reader keeps one frame. No count of frames for a trace or a page is held.
+- **The memory account of 8.6:** an open pack and a kept frame are in no account.
+- **A refused open is not fully "nothing changed":** a writer that finds a pack file lost has emptied the spool
+  and removed segment files of no commit before. A crash leaves both anyway.
+- **No time is measured.** No real data set was read. No `docs/FINDINGS.md` section: no number of the product changed.
+- **Not run here:** the S3 tests (no MinIO), the Node and Python packages, `bench/magpie/run.sh`, the crash test.
+
+### What the next builders must know
+
+**Gate 4 (pages).**
+
+- `Set::texts` keeps one frame for each `Texts` (`Kept`). A page of previews reads the documents in the order of
+  the doc store, and the rows of a pack are in tree order. Count first: `testing::pack_counts`, slot 1.
+- A preview reads the whole row and cuts it. There is no preview in a pack (7.3).
+- `get_trace` reads a packed span in its second step (`Texts::need` says true). The texts of a trace are put
+  together once.
+
+**Gate 5 (job and publish).**
+
+- Keep from `store/publish.rs`: the texts through `Texts::whole`, the check before the first change, `Set::open`
+  BEFORE the commit that names the pack, the commit at the number of the last commit, `forget_nums`, then `show`.
+- Replace: documents added one by one (use a ready segment), the delete by trace id (use trace numbers), the
+  read of the texts three times (pack, check, documents), the missing clean-up.
+- `facts_document` and `CopyColumns::put_facts` (`store.rs`) are the copy of the facts. `copy_document` now copies
+  the two numbers too: a physical copy of a packed document stays packed.
+- A new delete of the span index that can meet a packed document needs `packs::Unpacked`, or a reason why not.
+- Step 6 of the check (5.3) is the only guard, with rule I4, against two documents that name one row. No reader
+  sees that fault (`tests/pack_rule.rs`, way 2).
+- `Published::over` names the traces over a limit. `Over::Pack` ends the pack: the traces after it stay live.
+
+**Gate 6 (search).** A packed document has no word in any list, and rule I4 tests it. `Texts::pointed` is false for
+it, so the scan never gets one. `a_text_condition_reads_no_packed_span_yet` must change with your first step.
+
+**Gates 8 and 9.** `Set::open` takes an open pack over from the snapshot before only when the whole name is the
+same: id, generation, file, length, checksum. A new generation is a new file and is opened. The old snapshot keeps
+the old file open until its last reader goes.
+
+**Everybody.** The tests of gates 1 and 2 pass in the test format since this branch (two expectations knew only
+schema 14). Run the test format with `--no-fail-fast`: two tests of `upgrade.rs` fail for root and stop the run.
+
