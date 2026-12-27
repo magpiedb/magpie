@@ -21,7 +21,6 @@ What it takes:
 - **Memory of the texts it has seen.** Up to 64 MiB for all stores of a process together, plus 64 KiB for each store. It goes after 15 minutes with no write.
 - **Memory for text searches.** Up to 64 MiB for each store, taken when a search needs it. It stays until the store closes. [All limits of memory](https://docs.magpiedb.com/operations/errors-memory#write-memory).
 - **A very small store can be larger:** 29 KB for 1,000 spans of real chats: [F173](docs/FINDINGS.md).
-- **Fast loads need more memory.** A load on several threads starts at a limit of about 1.4 GB. A store without pieces needs 1.2 GB. For `magpie-server import` it is `--memory-mb 1434`, or 971. With less, it loads on one thread.
 - **A very broad search can be refused.** A `contains` or `prefix` with several words stops when it matches more than 16,384 different words in one part of the store. With `NOT` and after deletes, a store with pieces can refuse a search that a store without them answers.
 
 ### Faster

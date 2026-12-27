@@ -1181,7 +1181,7 @@ class Options(TypedDict, total=False):
     #: Spans of recent traces the writer remembers. Default 500000.
     trace_cache_spans: int
     #: The memory a bulk load may use, in bytes. Default: a quarter of the memory of the machine or of its container, at
-    #: most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.4 GB (about 1.2 GB with `pieces=False`):
+    #: most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.2 GB:
     #: one thread, as for a small write.
     #:
     #: A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side (2 to

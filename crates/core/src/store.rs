@@ -185,7 +185,7 @@ pub struct Options {
     ///
     /// - a value of 0
     /// - fewer than 4 CPUs
-    /// - less than about 1.4 GB, with the other options as they are (about 1.2 GB with `pieces: false`)
+    /// - less than about 1.2 GB, with the other options as they are
     ///
     /// While a load runs, the timer of `commit_interval` waits for a pause, at most 10 seconds (longer only when
     /// `commit_interval` is longer). The store also commits after about 700 MB of text (with 2 GiB; 1 GiB at most). The
