@@ -12598,7 +12598,10 @@ Seconds of a first load, median of 4, and B divided by A:
 
 ## F217. A load of texts that repeat had three large groups in a commit, and five of eight workers had nothing to do
 
-**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl`. Decision D738.
+**Status: MEASURED.** Decision D738.
+
+- The counts: 2026-12-27, one laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl`.
+- The times: 2026-12-28, 02:27 to 02:36, the same laptop with no other work and ON BATTERY, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-groups/`.
 
 **The cause.** A load commits after 710 MiB of text as it was sent (on this laptop). A group ended after 128 MiB of the text that the pieces LEFT. On `real-lmcache` little is left, so a commit had three large groups. The writer thread then waits for the last of them.
 
@@ -12616,13 +12619,31 @@ The groups in each commit of a load, from a trace of the writer thread:
 
 What it costs on `real-lmcache`: 24 segments and not 9 (44 without pieces), 0.9% more bytes on disk, and 1.6% more instructions. The peak of the memory went down. The other sets keep their segments and their bytes.
 
+**The times on `real-lmcache` with pieces**, median of 3:
+
+| | Before (1f5854d3) | Now (dd6acd3e) |
+|---|---|---|
+| first load | 3.77 s | 3.42 s |
+| the same, divided by a load without pieces | 1.68 | 1.54 |
+| peak of the memory | 719 MB | 622 MB |
+| open | 2.6 ms | 4.3 ms |
+| slowest query (Q4) | 0.51 ms | 0.50 ms |
+| Q2, the newest spans | 0.26 ms | 0.28 ms |
+| slowest first run of a query (Q1) | 5.7 ms | 18.9 ms |
+
+**The other sets.** With pieces a load of the other four takes 1.01 times as long as before. Without pieces all five take 0.99 to 1.01 times as long. The segments are equal in each of these cells, and every answer was checked.
+
+**Still over the goal of 1.2.** With pieces a load takes 1.22 (`heavy`), 1.44 (`small`), 1.56 (`real-wildchat`), 1.47 (`real-swe-smith`) and 1.54 (`real-lmcache`) times as long as without.
+
+**Limits.** The laptop was on battery, so compare only the two builds of this session (F21). The first run of a query has one value for each round, from 1.8 to 23.7 ms for Q1 now.
+
 **What stays.** `small` and `real-wildchat` have one commit more with pieces than without: F218.
 
 **Test.** `a_load_with_pieces_starts_and_ends_its_groups_where_a_load_without_them_does` counts the groups: 61 without pieces and 1 with them before the change, now the same.
 
 ## F218. A load with pieces committed once more on two sets, for memory that its pieces did not use
 
-**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl` (the last two rows; that build cut the texts next to the log record too, D750). Decision D739.
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl` (the rows with D739; in two of them the build cut the texts next to the log record too, D750). Decision D739.
 
 **The cause.** A load commits when the facts of its spans fill their part of the memory. With pieces that part was 320 MiB and not 512, because the most that the pieces may ever hold (128 MiB) came off it. The pieces of `small` held at most 26 MiB, those of `real-wildchat` 7.
 
@@ -12637,6 +12658,8 @@ The groups in each commit of a load:
 
 The other three sets commit for their text, and their commits are the same as before. The segments of the two sets did not change, and their bytes changed by less than 0.1%.
 
-**What it costs.** Nothing that these runs show. The peak of the memory is 1,363 MiB on `small` and 1,599 MiB on `real-wildchat`; the build before had 1,228 to 1,554 and 1,456 to 1,822, and without pieces it is 1,753 and 1,958. The peaks of two runs of one build differ by so much, because the laptop had other work. The instructions are the same within 0.5%.
+**The memory.** The peaks of two runs, in MiB: 1,363 and 1,631 on `small`, 1,599 and 1,826 on `real-wildchat`. The build before had 1,228 to 1,554 and 1,456 to 1,822. Without pieces it is 1,753 and 1,958. Two runs of one build differ this much, because the laptop had other work.
+
+**The instructions** are the same within 0.7%.
 
 **Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
