@@ -251,10 +251,25 @@ impl Span {
     /// The checks `write` makes on a span: ids and kind set, end not before start, sums that fit, a valid cost,
     /// attributes an object, events an array. A batch with one bad span is refused whole; call this to find it first.
     ///
-    /// Also: `attributes` and `events` nested at most `MAX_JSON_DEPTH` (64) levels deep.
+    /// Also: `attributes` and `events` nested at most `MAX_JSON_DEPTH` (64) levels deep, and a trace id and a span id of at
+    /// most 65,530 bytes.
     pub fn validate(&self) -> Result<()> {
         self.rules()?;
+        self.check_ids()?;
         self.check_depth()
+    }
+
+    /// The rule of the two ids of a span that comes in: at most `MAX_ID` bytes. `Store::add` asks it before the log record
+    /// is made. NOT asked when a record of the write log is applied again, as `check_depth`: an older build took such ids,
+    /// and its store must open.
+    pub(crate) fn check_ids(&self) -> Result<()> {
+        let start = |id: &str| id.chars().take(64).collect::<String>();
+        for (name, id) in [("trace_id", &self.trace_id), ("span_id", &self.span_id)] {
+            if id.len() > MAX_ID {
+                return Err(Error::InvalidSpan(format!("{name} is longer than {MAX_ID} bytes (trace {:?}, span {:?})", start(&self.trace_id), start(&self.span_id))));
+            }
+        }
+        Ok(())
     }
 
     /// The depth rule of a span that comes in (`json::MAX_JSON_DEPTH`). `Store::add` asks it before the log
@@ -313,6 +328,10 @@ impl Span {
         Ok(())
     }
 }
+
+/// The most bytes of a trace id or a span id. A longer one has no term in the index (Tantivy leaves the term out and says
+/// nothing): an `upsert` or a delete would not find the stored span, and with pieces a text could lose its owner.
+pub(crate) const MAX_ID: usize = tantivy::tokenizer::MAX_TOKEN_LEN;
 
 /// JSON -> Tantivy value. Not Tantivy's own conversion: that one turns strings that look like dates into dates,
 /// which changes the stored text and breaks exact match on it.

@@ -132,13 +132,15 @@ pub struct Limits {
 /// larger of the two (`tests/load_memory.rs` measures it).
 ///
 /// `pieces`: what the writer's account of the pieces may hold (W: the tables, the word cache, the plans, a reload), in a
-/// store that makes pieces or has some; else 0.
+/// store that makes pieces or has some; else 0. It comes off the quarter of the facts, not off the groups: a load with
+/// pieces then has the workers and the groups of a load without, and commits after fewer spans. (Off the groups, an
+/// import with 1 GiB lost its workers, and a load left more and smaller segments.)
 pub(crate) fn limits(opts: &crate::Options, cores: usize, pieces: usize) -> Option<Limits> {
     // A caller who made the store small (a small queue, a small heap) gets a small load too: at most 8 times the two.
     let small = opts.max_queued_bytes.saturating_add(opts.writer_heap_bytes).saturating_mul(8);
     let memory = opts.load_memory_bytes.unwrap_or_else(|| small.min(default_memory() as usize));
     let cache = opts.trace_cache_spans.saturating_mul(450); // `tests::cache_memory`
-    let facts = memory / 4;
+    let facts = (memory / 4).saturating_sub(pieces).max(memory / 16);
     let free = memory.saturating_sub(BASE + cache + pieces).saturating_sub(facts);
     let rest = free.saturating_sub(opts.max_queued_bytes);
     let of = |workers: usize| rest / (workers + 2);
@@ -697,31 +699,28 @@ mod tests {
         assert_eq!(limits(&small, 16, 0), None);
     }
 
-    /// A store with pieces: the writer's account W comes off the memory first. So the groups are smaller, then there are
-    /// fewer workers, then there are none, and the sum stays within the limit.
+    /// A store with pieces: the writer's account W comes off the part of the facts. The workers and the groups are those
+    /// of a store without, and the sum stays within the limit.
     #[test]
     fn the_account_of_the_pieces_is_a_part_of_the_memory_of_a_load() {
-        let w = crate::plan::budget::WRITER_BYTES;
-        let (mut fewer, mut none) = (0, 0);
+        let w = crate::plan::budget::WRITER_BYTES + crate::seen::SEEN_BYTES;
+        let mut some = 0;
         for mb in (1000..4200).step_by(50) {
             for cores in [4, 8, 16, 64] {
                 let opts = crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() };
                 let (off, on) = (limits(&opts, cores, 0), limits(&opts, cores, w));
-                let Some(l) = on else {
-                    none += off.is_some() as usize;
-                    continue;
-                };
-                let off = off.expect("more memory is free with no pieces");
-                assert!(l.workers <= off.workers && l.held_bytes >= MIN_GROUP, "{mb} {cores} {l:?} {off:?}");
-                fewer += usize::from(l.workers < off.workers);
+                assert_eq!(on, off.map(|l| Limits { commit_facts: on.map_or(0, |l| l.commit_facts), ..l }), "{mb} {cores}");
+                let Some(l) = on else { continue };
+                some += 1;
+                assert!(l.commit_facts >= (mb << 20) / 16, "{mb} {cores} {l:?}");
                 let groups = (l.workers + 2) * l.held_bytes.max(l.heap_bytes);
                 assert!(groups + l.commit_facts + (256 << 20) + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
                 assert!((l.commit_text + l.held_bytes.min(l.text_bytes)) / 2 * 3 + l.commit_facts + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
             }
         }
-        assert!(fewer > 0 && none > 0, "{fewer} {none}");
+        assert!(some > 100, "{some}");
         let least = |pieces: usize| (1000..4200).find(|mb| limits(&crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() }, 8, pieces).is_some());
-        assert_eq!((least(0), least(w)), (Some(1225), Some(1396)), "the numbers in the docs of `Options::load_memory_bytes`");
+        assert_eq!((least(0), least(w)), (Some(1225), Some(1225)), "the number in the docs of `Options::load_memory_bytes`");
     }
 
     /// A document that is larger than a group gets its room before the writer thread makes it (D645): the group that is

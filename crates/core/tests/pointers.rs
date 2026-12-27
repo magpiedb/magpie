@@ -602,6 +602,101 @@ fn row_2_after_a_reopen() -> Result<()> {
     close(stores, dirs)
 }
 
+/// A store is opened again and every trace is sent again (an import that runs twice): in one batch, in two, and with the
+/// spans the other way round; the same texts, and other ones. The old versions all go, so no hour is written twice,
+/// nothing is loaded, and no old version is looked up; the new versions share among themselves as in a new trace.
+#[test]
+fn a_trace_that_is_sent_again_is_written_once() -> Result<()> {
+    for (tag, size, parts, turned) in [("same", 50, 1, false), ("other", 60, 1, false), ("two-batches", 60, 2, false), ("turned", 60, 1, true)] {
+        let (stores, dirs) = two(&format!("again-{tag}"), &manual())?;
+        for t in 0..3 {
+            both(&stores, &chat(&format!("t{t}"), t * 1000, 8, 50), false)?;
+        }
+        let [x, y] = stores;
+        x.close()?;
+        y.close()?;
+        let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+        for st in &stores {
+            let mut spans: Vec<Span> = (0..3).flat_map(|t| chat(&format!("t{t}"), t * 1000, 8, size)).collect();
+            if turned {
+                spans.reverse();
+            }
+            for part in spans.chunks(spans.len().div_ceil(parts)) {
+                st.upsert(part.to_vec())?;
+            }
+            st.commit()?;
+        }
+        let (c, r) = (testing::piece_counts(&stores[0]), testing::rebuild_counts(&stores[0]));
+        if parts == 1 {
+            assert_eq!((c[16], c[17], c[18], c[24], c[27], r[1]), (0, 0, 0, 0, 0, 0), "{tag}: hard cases, old versions looked at, loads, documents read, rebuilds: {c:?}");
+        }
+        // The line between two batches cuts one trace: at its first batch the spans of the second still point to the old
+        // versions, so its hour is written again, whole. The other two traces share.
+        assert_eq!(r[1], parts as u64 - 1, "{tag}: rebuilds");
+        assert!(c[3] > if parts == 1 { 50 } else { 30 }, "{tag}: the new versions share: {c:?}");
+        check(&stores, tag, &finds())?;
+        // The next writes of the traces: a new span, and an update of one.
+        let more = |t: i64| chat(&format!("t{t}"), t * 1000, 10, size).split_off(7);
+        for t in 0..3 {
+            both(&stores, &more(t), true)?;
+        }
+        check(&stores, &format!("{tag}, and more"), &finds())?;
+        close(stores, dirs)?;
+    }
+    Ok(())
+}
+
+/// As many writes as a trace has spans look like the trace sent again, and are not: an update of the owner of a text with
+/// new spans next to it, while the span that points to the owner stays. The commit finds the pointer and writes the hour
+/// again, whole. Then the same with an owner that nothing points to; then the spans that stayed get updates too: the
+/// table of the trace does not know their pieces.
+#[test]
+fn a_trace_that_only_looks_sent_again_keeps_every_text() -> Result<()> {
+    let (stores, dirs) = two("looks-again", &manual())?;
+    let (a, b) = (words("a", 300), words("b", 300));
+    let base = |t: &str| [sp(t, "O", 1_000, &a, ""), sp(t, "P", 1_100, &a, ""), sp(t, "Q", HOUR, &b, ""), sp(t, "R", HOUR + 1, &b, ""), sp(t, "L", 1_200, &words("l", 300), "")];
+    for t in ["t", "u", "v"] {
+        both(&stores, &base(t), false)?;
+    }
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+    let new = |t: &str, tag: &str| (0..6).map(|i| sp(t, &format!("{tag}{i}"), 1_300 + i, &a, "")).collect::<Vec<_>>();
+    let rebuilt = || testing::rebuild_counts(&stores[0])[1];
+    let finds = [Text::phrase("aw2 aw3"), Text::phrase("bw2 bw3"), Text::phrase("zw2 zw3"), Text::prefix("lw29")];
+    let z = words("z", 300);
+    // The owner goes, P stays and points to it.
+    let mut spans = vec![sp("t", "O", 1_000, &z, "")];
+    spans.extend(new("t", "n"));
+    both(&stores, &spans, true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[17], c[18], rebuilt()), (0, 1, 0, 1), "P points to the old O: {c:?}");
+    check(&stores, "the owner of a text that stays", &finds)?;
+    // Nothing points to L: proved, no rebuild.
+    let mut spans = vec![sp("u", "L", 1_200, &z, "")];
+    spans.extend(new("u", "n"));
+    both(&stores, &spans, true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[17], c[18], rebuilt()), (0, 1, 1, 1), "nothing points to L: {c:?}");
+    assert!(c[3] > 0, "the new spans of u share: {c:?}");
+    check(&stores, "an owner that nothing points to", &finds)?;
+    // The traces have tables now, which do not know the pieces of the versions that stayed.
+    both(&stores, &[sp("u", "R", HOUR + 1, &z, "")], true)?;
+    assert_eq!(rebuilt(), 1, "R only pointed");
+    both(&stores, &[sp("u", "Q", HOUR, &b, "a new output"), sp("u", "S", HOUR + 2, &b, "")], true)?;
+    assert_eq!(rebuilt(), 1, "nothing points to Q any more");
+    both(&stores, &[sp("u", "O", 1_000, &a, "done")], true)?;
+    assert_eq!(rebuilt(), 2, "P points to the old O of u");
+    check(&stores, "updates of the spans that stayed", &finds)?;
+    // A trace that grows by as many NEW spans as it has: it loads, and shares with the spans it had.
+    let loads = testing::piece_counts(&stores[0])[24];
+    both(&stores, &new("v", "n"), true)?;
+    assert_eq!(testing::piece_counts(&stores[0])[24], loads + 1, "a growing trace is not taken for one that is sent again");
+    check(&stores, "a trace that grows", &finds)?;
+    close(stores, dirs)
+}
+
 /// Two upserts of one span in one commit, the hour dirty (planted bug 7 of change 3b-2). The first upsert of the
 /// owner O, which P points to, with a changed input, is a hard case of row 1: its hour is dirty, and O's new version is written to the
 /// dirty hour (not planned: its piece part is not known). The second upsert of O finds that pending version: it
@@ -990,18 +1085,17 @@ fn a_text_is_not_kept_over_an_hour_line() -> Result<()> {
 fn a_trace_that_does_not_share_keeps_no_text() -> Result<()> {
     let (stores, dirs) = two("no-share-keep", &manual())?;
     let task = words("task", 400);
-    both(&stores, &[sp("t", "root", 1_000, &task, ""), sp("t", "child", 1_100, &format!("{task}{}", words("c", 40)), "")], true)?;
+    both(&stores, &[sp("t", "root", 1_000, &task, ""), sp("t", "child", 1_100, &format!("{task}{}", words("c", 40)), ""), sp("t", "more", 1_200, "a third span", "")], true)?;
     let [x, y] = stores;
     x.close()?;
     y.close()?;
     let stores = [refusing(|| Store::open(&dirs[0], Options { pieces: true, ..manual() }))?, Store::open(&dirs[1], manual())?];
     both(&stores, &[sp("t", "root", 1_000, &task, &words("done", 80)), sp("t", "late", HOUR + 1, &task, &words("late", 80))], true)?;
     let c = testing::piece_counts(&stores[0]);
-    // the root's two texts go to its dirty hour (row 2 found the child's pointer); the new span of the next hour:
-    // two whole texts
-    assert_eq!((c[20], c[17], c[19], c[10], testing::rebuild_counts(&stores[0])[1]), (0, 1, 2, 2, 1), "not shared: row 2, one rebuild, whole texts: {c:?}");
+    // four whole texts; at the commit row 2 finds the child's pointer to the old root
+    assert_eq!((c[20], c[17], c[19], c[10], testing::rebuild_counts(&stores[0])[1]), (0, 1, 0, 4, 1), "not shared: row 2, one rebuild, whole texts: {c:?}");
     both(&stores, &[sp("t", "late", HOUR + 1, &task, &words("late", 80))], true)?;
-    assert_eq!((testing::piece_counts(&stores[0])[20], testing::piece_counts(&stores[0])[10]), (0, 4), "the same texts again: whole, nothing kept");
+    assert_eq!((testing::piece_counts(&stores[0])[20], testing::piece_counts(&stores[0])[10]), (0, 6), "the same texts again: whole, nothing kept");
     check(&stores, "a trace that does not share", &[Text::phrase("taskw3 taskw4"), Text::words("donew7"), Text::prefix("latew7")])?;
     close(stores, dirs)
 }
@@ -1134,19 +1228,100 @@ fn a_reopen_then_the_parent_pattern_keeps() -> Result<()> {
     close(stores, dirs)
 }
 
-/// Gate 3d: a second import (every span of three chats upserted again with the same texts, in a new process): every
-/// trace loads, every text with own pieces is kept, no hour is rebuilt.
+/// Gate 3d: a second import of all but the last span of three chats (with the same texts, in a new process): every
+/// trace loads, every text with own pieces is kept, no hour is rebuilt. (Of ALL their spans:
+/// `a_trace_that_is_sent_again_is_written_once`.)
 #[test]
 fn a_second_import_rebuilds_no_hour() -> Result<()> {
     let (stores, dirs) = two("second-import", &manual())?;
-    let spans: Vec<Span> = (0..3).flat_map(|t| chat(&format!("t{t}"), t * 1000, 8, 50)).collect();
-    both(&stores, &spans, true)?;
+    let chats = |n: usize| -> Vec<Span> { (0..3).flat_map(|t| chat(&format!("t{t}"), t * 1000, n, 50)).collect() };
+    both(&stores, &chats(9), true)?;
     let stores = reopen(stores, &dirs, &manual())?;
-    both(&stores, &spans, true)?;
+    both(&stores, &chats(8), true)?;
     let c = testing::piece_counts(&stores[0]);
     assert_eq!((c[24], c[16], c[17], c[10], testing::rebuild_counts(&stores[0])[1]), (3, 0, 0, 0, 0), "three loads, no hard case, no whole text, no rebuild: {c:?}");
     assert!(c[20] >= 20, "texts kept: {c:?}");
     check(&stores, "a second import", &finds())?;
+    close(stores, dirs)
+}
+
+/// A client sends a span again after a restart (one of a long trace, the same in every field), and later spans point to
+/// its pieces. The new process has not seen its text, so it is not cut: before, the commit wrote every span of the hour
+/// again, whole. Now nothing is written. A span that differs in one field is written as before, also right after the
+/// same one, and so is a span with two copies.
+#[test]
+fn a_span_that_is_sent_again_after_a_reopen_is_not_written() -> Result<()> {
+    let (stores, dirs) = two("sent-again", &manual())?;
+    let spans = chat("t0", 3 * HOUR, 12, 50);
+    both(&stores, &spans, true)?;
+    both(&stores, &[sp("u", "x", 5, "a short one", "")], true)?;
+    let pieces = |st: &Store| (0..12).map(|i| piece_row(st, "t0", &format!("c{i:02}"))).collect::<Result<Vec<_>>>();
+    let before = pieces(&stores[0])?;
+    testing::CUT_ALL.set(false);
+    let mut stores = reopen(stores, &dirs, &manual())?;
+    let state = |st: &Store| (testing::piece_counts(st)[31], testing::piece_counts(st)[17], testing::rebuild_counts(st)[1], testing::piece_counts(st)[24]);
+    // One of the middle: it points to spans before it, and spans after it point to it.
+    both(&stores, &spans[4..5], true)?;
+    assert_eq!(state(&stores[0]), (1, 0, 0, 0), "not written, no hard case, no rebuild, no load");
+    assert_eq!(pieces(&stores[0])?, before, "every span keeps its part");
+    check(&stores, "sent again", &finds())?;
+    // Two times in one commit, and then a span that points to nobody and nobody to it.
+    stores = reopen(stores, &dirs, &manual())?;
+    for st in &stores {
+        st.upsert(spans[4..5].to_vec())?;
+        st.upsert(spans[4..5].to_vec())?;
+        st.upsert(vec![sp("u", "x", 5, "a short one", "")])?;
+        st.commit()?;
+    }
+    assert_eq!(state(&stores[0]), (2, 0, 0, 0), "two times in a commit");
+    check(&stores, "sent again two times", &finds())?;
+    // One field differs: the hour is written again, as before. In one commit after the same span, and before it.
+    let mut other = spans[4].clone();
+    other.user_id = Some("somebody".into());
+    for (when, sent, want) in [("the same, then another", [spans[4].clone(), other.clone()], (1, 1, 1, 0)), ("another, then the same", [other.clone(), spans[4].clone()], (0, 0, 0, 0))] {
+        stores = reopen(stores, &dirs, &manual())?;
+        for st in &stores {
+            for s in &sent {
+                st.upsert(vec![s.clone()])?;
+            }
+            st.commit()?;
+        }
+        assert_eq!(state(&stores[0]), want, "{when}");
+        check(&stores, when, &finds())?;
+    }
+    close(stores, dirs)
+}
+
+/// The same span is the same in every BYTE that a reader gets, not only equal: `0.0 == -0.0` is true for a number. Each
+/// change is sent after a reopen, when the span is not cut (the test above), and both stores must have it.
+#[test]
+fn a_span_that_is_only_equal_is_written() -> Result<()> {
+    let set = |s: &mut Span, v: &str| {
+        s.attributes = Some(serde_json::from_str(&format!("{{\"n\": {v}, \"list\": [{{\"m\": {v}}}]}}")).unwrap());
+        s.events = Some(serde_json::from_str(&format!("[{{\"n\": {v}}}]")).unwrap());
+    };
+    let (stores, dirs) = two("only-equal", &manual())?;
+    let mut spans = chat("t0", 3 * HOUR, 12, 50);
+    set(&mut spans[4], "0.0");
+    both(&stores, &spans, true)?;
+    testing::CUT_ALL.set(false);
+    let mut stores = stores;
+    // The last one of each line is the one before it again: that one is not written.
+    for v in ["-0.0", "0", "0.0", "1", "1.0", "1.0000000000000002", "null", "false", "\"\"", "\"0\"", "[]", "{}", "18446744073709551615", "1.8446744073709552e19", "5e-324", "0.0"] {
+        stores = reopen(stores, &dirs, &manual())?;
+        let mut s = spans[4].clone();
+        set(&mut s, v);
+        both(&stores, std::slice::from_ref(&s), true)?;
+        assert_eq!(testing::piece_counts(&stores[0])[31], 0, "{v}: it was not written");
+        for st in &stores {
+            let got = st.get_span("t0", "c04")?.expect("the span");
+            assert_eq!(serde_json::to_string(&got).unwrap(), serde_json::to_string(&s).unwrap(), "{v}");
+        }
+        check(&stores, v, &finds())?;
+        stores = reopen(stores, &dirs, &manual())?;
+        both(&stores, &[s], true)?;
+        assert_eq!(testing::piece_counts(&stores[0])[24], 0, "{v}: no load");
+    }
     close(stores, dirs)
 }
 
@@ -1215,7 +1390,7 @@ fn a_pointer_to_the_span_itself_loads_without_pointed() -> Result<()> {
     let (stores, dirs) = two("self-load", &manual())?;
     let (x, y) = (words("x", 900), words("y", 900));
     let out = format!("{x}{}", words("s", 40));
-    both(&stores, &[sp("t", "S", 1_000, &x, &out)], true)?;
+    both(&stores, &[sp("t", "S", 1_000, &x, &out), sp("t", "Z", 1_100, "a span that stays", "")], true)?;
     assert!(piece_row(&stores[0], "t", "S")?.texts[1].has_recipe, "the output points to the input of S");
     let stores = reopen(stores, &dirs, &manual())?;
     both(&stores, &[sp("t", "S", 1_000, &y, &out)], true)?;

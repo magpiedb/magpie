@@ -99,7 +99,7 @@ Every span is written with `upsert`: it replaces the stored span with the same t
 
 ## Bad lines
 
-A line is skipped when it is not JSON, is of another format, or holds a span the store refuses. The store refuses a span with no ids, no start time, an end before the start, or `attributes` or `events` nested deeper than 64 levels.
+A line is skipped when it is not JSON, is of another format, or holds a span the store refuses. The store refuses a span with no ids, an id over 65,530 bytes, no start time, an end before the start, or `attributes` or `events` nested deeper than 64 levels.
 
 The import goes on, counts the line, and names the first 10 with file, line number and reason. In an OTLP line a refused span is skipped alone, as in live ingest. With `--strict` the first bad line ends the import.
 

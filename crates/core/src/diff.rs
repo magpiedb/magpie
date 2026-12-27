@@ -1615,6 +1615,7 @@ mod tests {
     fn a_span_id_with_no_term_is_no_step_as_get_span_does_not_find_it() {
         let dir = Tmp::new();
         let st = Store::open(&dir.0, crate::Options { durability: crate::Durability::None, commit_interval: None, ..Default::default() }).unwrap();
+        crate::store::testing::OLD_IDS.set(true); // a store of an older build
         for (i, n) in [3, 65_530, 65_531].into_iter().enumerate() {
             st.write(vec![Span::new("a", "x".repeat(n), "tool_call", 1000 + i as i64)]).unwrap();
         }
