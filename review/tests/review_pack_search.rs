@@ -164,9 +164,10 @@ impl Rows for See<'_> {
     }
 }
 
-fn world(seed: u64) -> World {
+/// `big`: 4 packs of 150 to 250 traces each, with the choices of the writer (`SHAPE`: 64 KiB frames, lists 2 to 8).
+fn world(seed: u64, big: bool) -> World {
     let r = &mut R(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let npacks = [1, 17, 2, 5, 17, 9][seed as usize % 6];
+    let npacks = if big { 4 } else { [1, 17, 2, 5, 17, 9][seed as usize % 6] };
     let far = [1i64, 50, 1_000_000][r.b(3)];
     let system = if r.yes(4) { String::new() } else { let n = 5 + r.b(60); prose(r, n) + "\n" + &code(r, 4) };
     let (dirs, mut n) = ([Tmp::new(), Tmp::new()], 0i64);
@@ -183,11 +184,12 @@ fn world(seed: u64) -> World {
             level: 1,
             chunk: 1 << 20,
         };
+        let shape = if big { Shape { level: 1, ..SHAPE } } else { shape };
         let mut w = Writer::new(&dirs[0].0, shape).unwrap();
         let mut mine: Vec<Option<Src>> = vec![];
         // One word that only this pack has, and it is common there.
         let own = format!("only{p}");
-        for _ in 0..1 + r.b(8) {
+        for _ in 0..if big { 150 + r.b(100) } else { 1 + r.b(8) } {
             n += 1;
             let start = 1_700_000_000_000 + n * far;
             let mut chat = if r.yes(3) { String::new() } else { system.clone() };
@@ -395,12 +397,24 @@ fn range(var: &str, d: std::ops::Range<u64>) -> std::ops::Range<u64> {
 /// little or no room for sets.
 #[test]
 fn the_engine_and_the_packs_give_one_count() {
+    compare(range("REVIEW_SEEDS", 0..36), false)
+}
+/// The same on packs of the size of many frames, where a key can be not common (REVIEW_BIG=0..4).
+#[test]
+fn larger_packs_of_the_shape_of_the_writer() {
+    compare(range("REVIEW_BIG", 1000..1003), true)
+}
+fn compare(seeds: std::ops::Range<u64>, big: bool) {
     let asks: usize = std::env::var("REVIEW_ASK").map_or(300, |s| s.parse().unwrap());
     let (mut asked, mut refused, mut with, mut other_words, mut wrong, mut live) = (0, 0, 0, 0, vec![], 0);
     let mut kinds: BTreeMap<&str, [u64; 2]> = BTreeMap::new();
     let mut work = Work::default();
-    for seed in range("REVIEW_SEEDS", 0..36) {
-        let w = world(seed);
+    for seed in seeds {
+        let w = world(seed, big);
+        let frames: usize = w.packs.iter().map(|p| p.frames().len()).sum();
+        if big {
+            println!("seed {seed}: rows {}, frames {frames}, pages of the lists of pack 0: {:?}", w.packs.iter().map(Pack::rows).sum::<usize>(), (1..=w.packs[0].lists()).map(|l| w.packs[0].pages(l)).collect::<Vec<_>>())
+        }
         live += w.rows.iter().flatten().filter(|x| !x.dead).count();
         let r = &mut R(seed * 7919 + 3);
         for _ in 0..asks {
@@ -455,4 +469,115 @@ fn the_engine_and_the_packs_give_one_count() {
     println!("asked {asked}, refused by both {refused} (with other words {other_words}), with a row {with}, live rows {live}");
     println!("kinds (asked, with a row): {kinds:?}\nwork: {work:?}\nwrong: {}", wrong.len());
     assert!(wrong.is_empty(), "{}", wrong.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// The two borders of the refusals: 63, 64 and 65 words too long to index between two words, and 4,094 to 4,097 positions.
+#[test]
+fn borders_of_the_refusals() {
+    let w = world(3, false);
+    let order: Vec<usize> = (0..w.packs.len()).collect();
+    let packs: Vec<&Pack> = w.packs.iter().collect();
+    let mut said = vec![];
+    for n in [62usize, 63, 64, 65] {
+        said.push((format!("{n} long words"), format!("the {}end", format!("{} ", "x".repeat(256)).repeat(n))));
+    }
+    for n in [4094usize, 4095, 4096, 4097] {
+        said.push((format!("{n} words"), "zz ".repeat(n)));
+    }
+    for (what, s) in said {
+        for t in [Text::Phrase(s.clone()), Text::Contains(s.clone())] {
+            let f = Filter { text: Some(t), ..Default::default() };
+            let ours = match Question::new(&f) {
+                Ok(q) => q.count(&packs, &See(&w, &order), &Limits::default()).map(|x| x.0).map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let theirs = w.store.count(&f).map_err(|e| e.to_string());
+            println!("{what}: {}", theirs.as_ref().map_or_else(|e| e.chars().take(70).collect(), |n| n.to_string()));
+            assert_eq!(ours, theirs, "{what}");
+        }
+    }
+}
+
+/// `testdata/query-examples.json`: its spans in a store and in packs (one pack, and one pack for each trace), and every
+/// span filter of its examples that has a text in it. A condition on facts is answered by the engine.
+#[test]
+fn the_shared_examples_have_the_count_of_the_engine() {
+    let all: serde_json::Value = serde_json::from_str(include_str!("../../../testdata/query-examples.json")).unwrap();
+    let spans: Vec<Span> = all["spans"].as_array().unwrap().iter().map(|s| serde_json::from_value(s.clone()).unwrap()).collect();
+    let dir = Tmp::new();
+    let store = Store::open(dir.0.join("store"), Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    store.write(spans.clone()).unwrap();
+    store.commit().unwrap();
+    struct ByStore<'a>(&'a Store, Vec<Vec<Span>>);
+    impl Rows for ByStore<'_> {
+        fn dead(&self, _: usize) -> Option<&Bits> {
+            None
+        }
+        fn start(&self, p: usize, row: usize) -> Res<i64> {
+            Ok(self.1[p][row].started_at)
+        }
+        fn fact(&self, p: usize, f: &Filter) -> Res<Bits> {
+            let hits = self.0.search(f, Default::default(), 1000).unwrap();
+            let mut b = Bits::new(self.1[p].len());
+            for (i, s) in self.1[p].iter().enumerate() {
+                if hits.iter().any(|h| h.trace_id == s.trace_id && h.span_id == s.span_id) {
+                    b.set(i)
+                }
+            }
+            Ok(b)
+        }
+    }
+    let mut traces: BTreeMap<String, Vec<Span>> = BTreeMap::new();
+    spans.iter().for_each(|s| traces.entry(s.trace_id.clone()).or_default().push(s.clone()));
+    let mut worlds = vec![];
+    for groups in [vec![traces.values().cloned().collect::<Vec<_>>()], traces.values().map(|t| vec![t.clone()]).collect()] {
+        let (mut packs, mut rows) = (vec![], vec![]);
+        for g in groups {
+            let (mut w, mut mine) = (Writer::new(&dir.0, Shape { level: 1, ..SHAPE }).unwrap(), BTreeMap::new());
+            for t in g {
+                t.iter().for_each(|s| assert!(w.row(&s.input, &s.output, s.started_at).unwrap().is_none()));
+                w.end_trace().unwrap().iter().zip(t).for_each(|(k, s)| {
+                    mine.insert(*k, s);
+                });
+            }
+            let path = dir.0.join(format!("{}-{}", worlds.len(), packs.len()));
+            w.finish(&path, 1, 1).unwrap();
+            packs.push(Pack::open(Box::new(std::fs::File::open(path).unwrap()), 1, 1).unwrap());
+            rows.push(mine.into_values().collect::<Vec<_>>());
+        }
+        worlds.push((packs, rows));
+    }
+    fn filters(v: &serde_json::Value, out: &mut Vec<Filter>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Ok(f) = serde_json::from_value::<Filter>(v.clone()) {
+                    out.push(f)
+                }
+                m.values().for_each(|x| filters(x, out))
+            }
+            serde_json::Value::Array(l) => l.iter().for_each(|x| filters(x, out)),
+            _ => {}
+        }
+    }
+    let (mut l, mut asked, mut refused, mut with) = (vec![], 0, 0, 0);
+    all["examples"].as_array().unwrap().iter().for_each(|e| filters(&e["arg"], &mut l));
+    for f in l {
+        let Ok(q) = Question::new(&f) else {
+            assert!(store.count(&f).is_err(), "{f:?}");
+            refused += 1;
+            continue;
+        };
+        let Ok(n) = store.count(&f) else { continue }; // a fact that the engine refuses: the caller's work
+        if !q.has_text() {
+            continue;
+        }
+        for (packs, rows) in &worlds {
+            let got = q.count(&packs.iter().collect::<Vec<_>>(), &ByStore(&store, rows.clone()), &Limits::default()).unwrap().0;
+            assert_eq!(got, n, "{f:?}");
+        }
+        asked += 1;
+        with += (n > 0) as u64;
+    }
+    println!("shared examples: {asked} filters with a text, {with} with a row, {refused} refused by both");
+    assert!(asked > 20);
 }
