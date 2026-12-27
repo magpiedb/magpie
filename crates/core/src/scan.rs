@@ -234,6 +234,8 @@ impl ScanWeight {
     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Answer> {
         let several = self.pattern.as_ref().zip(self.cells.as_ref());
         let recipe = self.recipes(seg)?;
+        // The other text field is asked next, for the same segment: the word lists of both with one read.
+        crate::fast::open_lists(seg, &self.fields, true, recipe)?;
         if !recipe {
             // A field with no recipe in which spans OWN pieces (a store with pieces: the answers of a chat own what
             // the next inputs point to) is an owner field of B: its own text is matched once in the call, by its

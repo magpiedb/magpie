@@ -545,6 +545,9 @@ pub(crate) struct Ask {
     pub(crate) fuel: Arc<crate::prim::Fuel>,
     /// The fuel could not pay a primitive: every later segment of the call takes the whole answer with no try.
     pub(crate) out: std::sync::atomic::AtomicBool,
+    /// The call is a count of a text and nothing else: it reads the text fields' word lists of every segment
+    /// (`info_of`). A list of rows can stop before the last segment, and a key can rule a segment out.
+    pub(crate) every_text: std::sync::atomic::AtomicBool,
     cols: Mutex<HashMap<SegmentId, Arc<Cols>>>,
     /// The positions of each text field of a segment (the slice of its `.pos` file), opened once for the call.
     pos: Mutex<HashMap<SegmentId, Arc<PosPart>>>,
@@ -562,7 +565,7 @@ impl Ask {
         if state.fuel_log.load(Relaxed) {
             *lock(&state.last_fuel) = Some(fuel.clone());
         }
-        Ask { search: Arc::default(), direct: Arc::default(), fuel, out: Default::default(), cols: Mutex::default(), pos: Mutex::default(), ids: Mutex::default() }
+        Ask { search: Arc::default(), direct: Arc::default(), fuel, out: Default::default(), every_text: Default::default(), cols: Mutex::default(), pos: Mutex::default(), ids: Mutex::default() }
     }
 }
 
@@ -747,8 +750,19 @@ pub(crate) fn call_lease(state: &ReaderState, ask: &Ask) -> Lease {
 
 /// Gate 5 (pfast.rs): the parts of a segment that the whole answer of a phrase uses, for a pattern: its first part,
 /// the bits of the numbers it points to, its kept columns (free work, as the whole answer). None: no room.
-pub(crate) fn info_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields) -> tantivy::Result<Option<Arc<SegInfo>>> {
-    state.part(seg.segment_id(), SEG_INFO, |st| seg_info(st, seg, fs))
+pub(crate) fn info_of(state: &ReaderState, ask: &Ask, seg: &SegmentReader, fs: &Fields) -> tantivy::Result<Option<Arc<SegInfo>>> {
+    state.part(seg.segment_id(), SEG_INFO, |st| {
+        open_lists(seg, fs, ask.every_text.load(Relaxed), true)?;
+        seg_info(st, seg, fs)
+    })
+}
+
+/// Opens the word lists of a segment that a search is about to read, with one read of the folder where they are
+/// neighbours in the file: a reader of a bucket made up to three requests for each list. `texts`: the two text fields.
+/// `pieces`: what the first part of the segment looks at (`seg_info`).
+pub(crate) fn open_lists(seg: &SegmentReader, fs: &Fields, texts: bool, pieces: bool) -> tantivy::Result<()> {
+    let all = [fs.input, fs.output, fs.r_piece, fs.w[0], fs.w[1], fs.x[0], fs.x[1]];
+    seg.open_inverted_indexes(&all[if texts { 0 } else { 2 }..if pieces { 7 } else { 2 }])
 }
 
 pub(crate) fn bits_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields, pointed: (u64, u64)) -> tantivy::Result<Option<Arc<Bits>>> {
@@ -1060,7 +1074,7 @@ impl FastWeight {
     }
 
     fn info(&self, seg: &SegmentReader) -> tantivy::Result<Option<Arc<SegInfo>>> {
-        self.reader().part(seg.segment_id(), SEG_INFO, |st| seg_info(st, seg, &self.fs))
+        info_of(self.reader(), &self.part.ask, seg, &self.fs)
     }
 
     fn hold(&self) {

@@ -186,7 +186,7 @@ impl Cells {
         let Some(searcher) = c.searcher else { return Ok(Some(Vec::new())) };
         let mut out = Vec::new();
         for seg in searcher.segment_readers() {
-            let Some(info) = crate::fast::info_of(c.state, seg, c.fs)? else { return Ok(None) };
+            let Some(info) = crate::fast::info_of(c.state, c.ask, seg, c.fs)? else { return Ok(None) };
             let Some(pointed) = info.pointed.filter(|p| own.0 <= p.1 && own.1 > p.0) else { continue };
             let Some(bits) = crate::fast::bits_of(c.state, seg, c.fs, pointed)? else { return Ok(None) };
             let Some(cols) = crate::fast::cols_whole(c.ask, c.state, seg)? else { return Ok(None) };
@@ -220,7 +220,7 @@ impl Cells {
         // B and C are made only where the fast search can answer with them.
         let mut full = !c.every && p.len <= MOST && c.searcher.is_some();
         let info = match full {
-            true => crate::fast::info_of(c.state, seg, c.fs)?,
+            true => crate::fast::info_of(c.state, c.ask, seg, c.fs)?,
             false => None,
         };
         full &= info.is_some();
@@ -409,7 +409,7 @@ impl Cells {
     pub(crate) fn answer(&self, c: &Ctx<'_>, p: &Pattern, seg: &SegmentReader, which: usize, own: &Cell) -> tantivy::Result<Option<(BitSet, Lease)>> {
         let (Some(docs), true, Some(searcher)) = (&own.docs, own.full, c.searcher) else { return Ok(None) };
         let budget = c.budget();
-        let Some(info) = crate::fast::info_of(c.state, seg, c.fs)? else { return Ok(None) };
+        let Some(info) = crate::fast::info_of(c.state, c.ask, seg, c.fs)? else { return Ok(None) };
         let mut lease = budget.lease();
         if !budget.grow(&mut lease, crate::expand::bitset_bytes(seg.max_doc())) {
             return Ok(None);
@@ -417,7 +417,7 @@ impl Cells {
         let mut found = docs.clone();
         let Some(pointed) = info.pointed else { return Ok(Some((found, lease))) };
         for yseg in searcher.segment_readers() {
-            let Some(yinfo) = crate::fast::info_of(c.state, yseg, c.fs)? else { return Ok(None) };
+            let Some(yinfo) = crate::fast::info_of(c.state, c.ask, yseg, c.fs)? else { return Ok(None) };
             if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {
                 continue;
             }
