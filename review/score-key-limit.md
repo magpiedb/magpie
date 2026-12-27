@@ -54,7 +54,7 @@ Fix: add tests 1 to 3 of `review/tests/score_key_extra.rs`. Each passes on the b
 
 ### 3. No test of the undo of a commit with an old long key (later)
 
-`crates/core/src/store.rs:3228`. `agent-storage.md` and `score.rs:166` say the undo of a commit must take a score with a long key. It can meet one: a commit that deletes a trace keeps the trace's scores in its undo record (`scores_now`, `store.rs:3926`, found by trace id). A check planted there (P9) passes the score tests and the three server files. PENDING: the wider run.
+`crates/core/src/store.rs:3228`. `agent-storage.md` and `score.rs:166` say the undo of a commit must take a score with a long key. It can meet one: a commit that deletes a trace keeps the trace's scores in its undo record (`scores_now`, `store.rs:3926`, found by trace id). A check planted there (P9) passes the wider core set (see the table).
 
 The code is right today. Only the test is missing. Fix: a test that writes a long key with `OLD_IDS`, commits, deletes the trace, stops between the two index commits, and opens. I did not write it: it needs a stop hook I did not learn.
 
@@ -108,7 +108,9 @@ Each bug alone on the merged branch, then reverted. Core run: `cargo test --rele
 | P14 | `redact.rs:217` the rule is not in `SCORE_RULES` | yes: `redact::tests::engine_messages_by_their_shape`, `server.rs` `a_score_with_a_key_too_long_for_the_index_gets_400`, `import.rs` `bad_lines_...` | - |
 | P15 | no check at all in `write_scores` | yes: same `depth.rs` test | yes |
 
-PENDING: P3, P8 and P9 against a wider set of tests.
+P3, P8 and P9 again, each alone, against a wider core set: `--lib` and the 21 test files that write scores (`backup bulk compat delete depth disk_space export fixtures generations list_work log_sink mask model packed pieces refused_delete release_0_1_0 score_joins scores smoke upgrade`). Each time: 521 passed, 2 failed. The 2 are the `upgrade.rs` tests that fail on plain main too (below). So no test of that set catches P3, P8 or P9.
+
+Limit: I did not run the rest of the core files or the whole server suite with P3, P8 and P9.
 
 ## Test counts
 
