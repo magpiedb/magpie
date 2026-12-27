@@ -9,7 +9,7 @@ export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Ma
 cargo test --release -p magpiedb --test <file> [<name>]   # the tests of your change: do this here
 gh workflow run ci.yml --ref <pushed branch> -f only=linux   # the whole suite on GitHub's machines (about 11 min, the laptop stays free); a pull request starts the same jobs by itself
 gh workflow run ci.yml --ref <pushed branch> -f only=core -f core_features=pieces-default   # the tests of magpiedb in a build with a test feature, on Linux
-gh workflow run ci.yml --ref <pushed branch> -f only=macos   # the macOS jobs alone: for a change of files, memory or system calls, before the merge
+gh workflow run ci.yml --ref <pushed branch> -f only=macos   # the macOS jobs alone: before the merge of every change of `crates/core` or `crates/tantivy`, on the commit that you merge
 cargo test --release -p magpiedb -- --test-threads=4   # the whole suite of magpiedb here: 24 min in the middle of 92 kept runs of December 2026, up to 92 min next to other jobs (results/compute-2026-12-27/laptop-suites/)
 cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with stores that make pointers (Options::pieces, ANU-72 change 3b-2): prints the long texts and shapes it made, the counts of the pointer writer and what the invariant checks saw; fails under a floor
 cargo test --release -p magpiedb --test trace_memory   # the bytes that get_trace allocates with pieces on against off, on seven traces (D611); TRACE_SPANS=100000 and `-- --nocapture` print the table of F159

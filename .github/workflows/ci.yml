@@ -57,7 +57,7 @@ jobs:
   # `.github/package-check.sh` in `packages_pack` is the proof.
   a_release_refuses_the_test_feature:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' && inputs.only != 'core' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -71,6 +71,7 @@ jobs:
   # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
   # Nothing is published: `--dry-run` stops before the upload.
   packages_pack:
+    if: inputs.only != 'core' && inputs.only != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,7 +173,7 @@ jobs:
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
   tantivy:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' && inputs.only != 'core' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
