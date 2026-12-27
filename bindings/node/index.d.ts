@@ -1103,7 +1103,8 @@ export interface Options {
   traceCacheSpans?: number
   /**
    * The memory a bulk load may use, in bytes. Default: a quarter of the memory of the machine or of its container, at
-   * most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.2 GB: one thread, as for a small write.
+   * most 2 GiB. 0, fewer than 4 CPUs, or less than about 1.4 GB (about 1.2 GB with `pieces: false`):
+   * one thread, as for a small write.
    *
    * A store that takes 32 MB of spans with no commit in between builds its files on several threads side by side (2 to
    * 7 times as fast), until the first pause. For the most speed write in batches and call `commit()` once, at the end.
@@ -1145,11 +1146,11 @@ export interface Options {
    */
   mask?: MaskPolicy | null
   /**
-   * Keep a repeated piece of a long text once (a pointer). Default false.
+   * Keep a repeated piece of a long text once (a pointer). Default true; `false` writes every text whole.
    *
    * A text that has at least 1 KB, and one sixteenth of its length, in common with other texts of the same trace and
    * hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is stored once. Every other
-   * text is written as without this option.
+   * text is written whole.
    *
    * Not a part of the file format: a store opens with either value.
    */
