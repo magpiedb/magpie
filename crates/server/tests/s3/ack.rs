@@ -7,7 +7,7 @@
 //! `S3_ACK_KILLS=<n>` (default 24): the kills of `ack_lost_disks_lose_no_answered_write`. `S3_ACK_SEED=<n>`: other
 //! moments. `S3_ACK_RESULT=<file>`: its counts. `S3_ACK_OFF_KILLS=<n>` (default 6) and `S3_ACK_OFF_RESULT=<file>`: the same
 //! kills of a server without the option, which must lose writes. `S3_ACK_COUNT_SECONDS=<n>` (default 8) and
-//! `S3_ACK_COUNT_RESULT=<file>`: the requests per second. `MAGPIE_RELEASE_BIN=<a magpie-server of 0.3.0>`: the tests with
+//! `S3_ACK_COUNT_RESULT=<file>`: the requests per second. `MAGPIE_RELEASE_BIN=<a magpie-server of 0.4.0>`: the tests with
 //! an older server; without it they print NOT RUN.
 
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient;
@@ -854,12 +854,12 @@ pub fn a_damaged_log_stops_the_start(env: &Env) -> Res<Value> {
 
 // ---------- a release that knows nothing of the log ----------
 
-/// The server of release 0.3.0, if the caller has it.
+/// The server of release 0.4.0, if the caller has it.
 pub fn release() -> Res<PathBuf> {
-    std::env::var_os("MAGPIE_RELEASE_BIN").map(PathBuf::from).filter(|p| p.is_file()).ok_or_else(|| "MAGPIE_RELEASE_BIN names no server of release 0.3.0".into())
+    std::env::var_os("MAGPIE_RELEASE_BIN").map(PathBuf::from).filter(|p| p.is_file()).ok_or_else(|| "MAGPIE_RELEASE_BIN names no server of release 0.4.0".into())
 }
 
-/// The server of 0.3.0 on a bucket whose log is in use: refused, as writer and as reader, and nothing in the bucket is
+/// The server of 0.4.0 on a bucket whose log is in use: refused, as writer and as reader, and nothing in the bucket is
 /// changed. After a run with the option off it starts, with every write.
 pub fn an_older_server_is_refused(env: &Env) -> Res<Value> {
     let old = release()?;
@@ -877,14 +877,14 @@ pub fn an_older_server_is_refused(env: &Env) -> Res<Value> {
     let mut texts = Vec::new();
     for (what, dir) in [("on the folder of the writer", &own), ("on an empty folder", &new)] {
         let (code, text) = refused(env, &old, &["--s3", &url, "--s3-endpoint", &endpoint, "--dir", dir.to_str().ok_or("a path")?, "--s3-take-over"])?;
-        ensure!(code != 0 && text.contains("magpie-s3-2"), "0.3.0 {what}: exit {code}, {text}");
+        ensure!(code != 0 && text.contains("magpie-s3-2"), "0.4.0 {what}: exit {code}, {text}");
         texts.push(text.lines().last().unwrap_or("").to_string());
     }
     let (code, text) = refused(env, &old, &["--s3", &url, "--s3-endpoint", &endpoint, "--read-only", "--cache-dir", cache.to_str().ok_or("a path")?])?;
-    ensure!(code != 0 && text.contains("magpie-s3-2"), "0.3.0 as a reader: exit {code}, {text}");
+    ensure!(code != 0 && text.contains("magpie-s3-2"), "0.4.0 as a reader: exit {code}, {text}");
     // (A probe object of the start check may be there: it is under `probe/`.)
     let after: Vec<_> = objects()?.into_iter().filter(|(k, _)| !k.starts_with("probe")).collect();
-    ensure!(after == before, "0.3.0 changed the bucket: {before:?} and then {after:?}");
+    ensure!(after == before, "0.4.0 changed the bucket: {before:?} and then {after:?}");
     // Off with this build, then the older one.
     let srv = Srv::writer(env, "ack-older-off", p, &env.dir("ack-older-off"), &["--s3-take-over"])?;
     check(&srv, &state(&ops), 10, "the option off")?;
@@ -892,11 +892,11 @@ pub fn an_older_server_is_refused(env: &Env) -> Res<Value> {
     let formats: Vec<_> = b.manifests().map_err(s)?.into_iter().map(|(n, _)| (n, b.manifest(n).map(|m| (m.format, m.wal_seq)).map_err(s))).collect();
     ensure!(formats.last().is_some_and(|(_, m)| m.as_ref().is_ok_and(|m| m.0 == "magpie-s3-1")), "the manifests after a run with the option off: {formats:?}");
     let srv = Srv::start_bin(env, &old, env.endpoint.as_deref(), "ack-older-last", p, &["--dir", env.dir("ack-older-last").to_str().ok_or("a path")?, "--s3-take-over"], &[])?.served("ack-older-last")?;
-    check(&srv, &state(&ops), 10, "0.3.0 after the option was off")?;
+    check(&srv, &state(&ops), 10, "0.4.0 after the option was off")?;
     Ok(json!({"refused": texts}))
 }
 
-/// With the option off, this build and 0.3.0 send the same requests for the same work, and leave the same kinds of objects
+/// With the option off, this build and 0.4.0 send the same requests for the same work, and leave the same kinds of objects
 /// and manifests with the same fields.
 pub fn off_is_as_the_release_before(env: &Env) -> Res<Value> {
     let old = release()?;
@@ -933,7 +933,7 @@ pub fn off_is_as_the_release_before(env: &Env) -> Res<Value> {
         both.push((kinds, names, fields));
     }
     ensure!(both[0].1 == both[1].1 && both[0].2 == both[1].2, "manifests: {:?} and {:?}, {:?} and {:?}", both[0].1, both[1].1, both[0].2, both[1].2);
-    ensure!(both[0].0 == both[1].0, "the requests of 0.3.0 and of this build differ:\n{:?}\n{:?}", both[0].0, both[1].0);
+    ensure!(both[0].0 == both[1].0, "the requests of 0.4.0 and of this build differ:\n{:?}\n{:?}", both[0].0, both[1].0);
     ensure!(!both[1].0.keys().any(|k| k.contains("cluster") || k.contains("lifecycle")), "a server with the option off asked for the log: {:?}", both[1].0);
     Ok(json!({"requests": both[1].0}))
 }

@@ -3854,7 +3854,7 @@ enum Needs {
     Proxy,
     /// `Proxy`, a build with the test format, and a server of format 14 (`MAGPIE_OLD_BIN`).
     OldBuild,
-    /// `Proxy`, and the server of release 0.3.0 (`MAGPIE_RELEASE_BIN`).
+    /// `Proxy`, and the server of release 0.4.0 (`MAGPIE_RELEASE_BIN`).
     Release,
 }
 

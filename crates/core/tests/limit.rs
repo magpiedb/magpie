@@ -665,10 +665,12 @@ fn validator_cost() -> Result<()> {
 /// Each reached segment and text field walks its own word list ONCE for each pattern of a `contains` or `prefix` of
 /// several pieces (gate 5 steps 2 and 3, D323): where the field has a recipe, or its spans own pieces (an owner field
 /// of B), its cell counts it (with W where it has one) and keeps the own words it meets, and the own text is matched
-/// from them once in the call; elsewhere today's query walks it. Never both. A store with pieces off never counts:
+/// from them once in the call; elsewhere today's query walks it. Never both. W is NOT walked (D712, F213): the count
+/// tests the kept list of the words that only W has. A store with pieces off never counts:
 /// Tantivy alone walks, as on main (`testing::walks`: [own walks of the count, W walks of the count, own walks of
 /// today's query, patterns that came again, kept words that did not fit, own answers from the kept words next to a
-/// scan, .., 9: fields answered fast, 14: cells made, 16: owner fields with no recipe answered from their cell]).
+/// scan, .., 9: fields answered fast, 14: cells made, 16: owner fields with no recipe answered from their cell, 18:
+/// counts with the kept words of W]).
 #[test]
 fn a_contains_walks_each_word_list_once() -> Result<()> {
     let (stores, dirs, _) = fixture("walks", 0)?;
@@ -685,9 +687,10 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
             assert_eq!(st.count(&f)?, want, "{t:?} store {i}");
             let w = testing::walks(st);
             match i {
-                // the store with pointers: 4 cells (W is walked only in segment 4's input), 4 fields by today's query;
-                // segment 4's input answered by the fast search, owner 1's output from its cell; no scan
-                0 => assert_eq!((&w[..6], w[9], w[10], w[14], w[16]), (&[own, 2, 8, 0, 0, 0][..], 1, 0, 4, 1), "{t:?}: every own word list walked once for each pattern"),
+                // the store with pointers: 4 cells (only segment 4's input has W: its kept words are tested for each
+                // of the 2 patterns, with no walk of W), 4 fields by today's query; segment 4's input answered by
+                // the fast search, owner 1's output from its cell; no scan
+                0 => assert_eq!((&w[..6], w[18], w[9], w[10], w[14], w[16]), (&[own, 0, 8, 0, 0, 0][..], 2, 1, 0, 4, 1), "{t:?}: every own word list walked once for each pattern, W never"),
                 // pieces off: no count, today's query walks the 8 fields
                 _ => assert_eq!(w[..6], [0, 0, 16, 0, 0, 0], "{t:?}: the control"),
             }
@@ -708,7 +711,8 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     testing::scan_search(&stores[0], true);
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 2);
-    assert_eq!(testing::walks(&stores[0])[..6], [12, 2, 0, 0, 0, 2], "W has words only in segment 4's input");
+    let w = testing::walks(&stores[0]);
+    assert_eq!((&w[..6], w[18]), (&[12, 0, 0, 0, 0, 2][..], 2), "W has words only in segment 4's input: its kept words, no walk");
     testing::scan_search(&stores[0], false);
     // No room for the kept words: the count goes on, and today's query answers the own text (it walks again,
     // counted). The answer is the same.
@@ -729,7 +733,32 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 0);
     let w = testing::walks(&stores[0]);
-    assert_eq!((&w[..6], w[9]), (&[2, 2, 2, 0, 0, 0][..], 1), "one segment: its input by its cell (answered fast), its output by today's query");
+    assert_eq!((&w[..6], w[18], w[9]), (&[2, 0, 2, 0, 0, 0][..], 2, 1), "one segment: its input by its cell (answered fast), its output by today's query");
+    close(stores, dirs)
+}
+
+/// The kept list of the words that only W has (D712) is made by a stream of the whole of W. A pattern whose pieces
+/// all have a start (a `prefix`) never makes it (D717): its count walks the words of W with each start, as before
+/// D712. A piece that is open on its left (a `contains`) makes the list, and a `prefix` after it takes it.
+/// (count, walks of W, counts with the kept list; `words`: the kept lists that are alive.)
+#[test]
+fn a_prefix_makes_no_kept_list_of_w() -> Result<()> {
+    let (stores, dirs, _) = fixture("cold", 0)?;
+    let st = &stores[0];
+    let words = || testing::state_parts(st).iter().filter(|p| p.0 == "words").count();
+    assert_eq!(words(), 0, "the list of the parts starts here");
+    let count = |t: Text| -> Result<(u64, u64, u64)> {
+        testing::walks(st);
+        let n = st.count(&text(t))?;
+        let w = testing::walks(st);
+        Ok((n, w[1], w[18]))
+    };
+    // The first text search of the store. Only segment 4's input has W: walked for each of the two patterns.
+    assert_eq!(count(Text::prefix("stopab k1a"))?, (0, 2, 0), "a `prefix` first: W walked by its starts");
+    assert_eq!(words(), 0, "a `prefix` made the kept list of W");
+    assert_eq!(count(Text::contains("x stopab"))?, (2, 0, 2), "a piece that is open on its left: the kept list");
+    assert_eq!(words(), 1);
+    assert_eq!(count(Text::prefix("stopab k1a"))?, (0, 0, 2), "the list is there: the `prefix` takes it");
     close(stores, dirs)
 }
 
@@ -862,6 +891,106 @@ fn deleted_pointer_matches_by_the_real_writer() -> Result<()> {
     }
     for d in dirs {
         std::fs::remove_dir_all(d)?;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    Ok(())
+}
+
+/// A review of bae66db7. An empty answer of a phrase in a text field was Tantivy's `EmptyScorer`. Tantivy takes that
+/// one out of the OR of the two text fields, so the scorer of the other field stood alone: Tantivy's own phrase
+/// scorer where that field has no piece. Asked for a row with all the words and no phrase, it names the next row (a
+/// lower bound); a union names the next match, or the end. So an AND went on to a later condition over the word
+/// limit, and the store with pieces refused a query that pieces off answers, with no delete (D718: the answer of a
+/// field is never `EmptyScorer`).
+#[test]
+fn an_empty_phrase_answer_reaches_no_later_condition() -> Result<()> {
+    let dirs = [dir("empty-phrase-on"), dir("empty-phrase-off")];
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
+    let outs: Vec<String> = (0..3).map(|k| family(&format!("k{k}a"), 6_000, "x")).collect();
+    for (k, o) in outs.iter().enumerate() {
+        for st in &stores {
+            st.write(vec![sp("t", &format!("owner{k}"), 1_000 + k as i64, "owner", "hello", o)])?;
+            st.commit()?;
+        }
+    }
+    // One segment. The targets: their inputs are pointers (a recipe; 18,000 words that end with `x`: `x stop` is
+    // over the limit there). `first` has the phrase in its output. `second` has both words in its output, apart,
+    // and in its input, turned: the input has the words and no phrase.
+    let mut spans: Vec<Span> = outs.iter().enumerate().map(|(k, o)| sp("t", &format!("target{k}"), 2_000 + k as i64, "target", &format!("{o}stop"), "bye")).collect();
+    spans.push(sp("u", "first", 2_010, "plain", "unrelated", "alpha beta"));
+    spans.push(sp("v", "second", 2_011, "picked", "beta alpha", "beta gap alpha"));
+    for st in &stores {
+        st.write(spans.clone())?;
+        st.commit()?;
+    }
+    assert_eq!(segments(&stores[0])?, segments(&stores[1])?);
+    let (phrase, over) = (text(Text::phrase("alpha beta")), text(Text::contains("x stop")));
+    let picked = Filter { user_id: Some("picked".into()), ..Default::default() };
+    let cases = [
+        ("key, and[phrase, over]", Filter { user_id: Some("picked".into()), and: vec![phrase.clone(), over.clone()], ..Default::default() }),
+        ("key, phrase, and[over]", Filter { user_id: Some("picked".into()), text: Some(Text::phrase("alpha beta")), and: vec![over.clone()], ..Default::default() }),
+        ("and[key, phrase, over]", Filter { and: vec![picked.clone(), phrase.clone(), over.clone()], ..Default::default() }),
+    ];
+    let (mut bad, mut answered) = (Vec::new(), 0);
+    for (name, f) in cases {
+        let [on, off]: [std::result::Result<u64, String>; 2] = std::array::from_fn(|i| stores[i].count(&f).map_err(|e| e.to_string()));
+        bad.extend(policy(name, &on, &off, 0));
+        if off.is_ok() {
+            answered += 1;
+            if on.is_err() {
+                bad.push(format!("{name}: pieces off answers {off:?}, the store with pieces refuses"));
+            }
+        }
+    }
+    assert_eq!(stores[0].count(&phrase)?, 1, "the phrase alone");
+    assert!(stores.iter().all(|st| st.count(&over).is_err()), "`x stop` alone is over the limit in both");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(answered > 0, "no case that pieces off answers: the test shows nothing");
+    Ok(())
+}
+
+/// A KNOWN LIMIT, held here so that a change of it is seen (F215, ANU-81; the same on main before the phrase work).
+/// With no delete, an AND of a key, a phrase and a `contains` over the word limit: pieces off refuses, and the store
+/// with pieces answers 0, in two cases. (1) No input of the segment has a word of the phrase: with pieces off
+/// Tantivy gives no scorer for the input, the phrase scorer of the output stands alone and names a lower bound for
+/// the row of the key, so the AND goes on to the `contains`. (2) The phrase has a match in the input. The store with
+/// pieces answers each field with a list or bits, which name the next match.
+#[test]
+fn a_refusal_that_only_pieces_off_gives_with_no_delete() -> Result<()> {
+    // 8,193 words that start and end with `x`: `x x` counts each for both of its pieces, 16,386 words.
+    let body = family("x", 8_193, "x");
+    let cases = [
+        ("no word of the phrase in an input", [(body.clone(), "left right"), (body.clone(), "left away right")]),
+        ("a match of the phrase in an input", [(format!("left right {body}"), ""), (format!("left away right {body}"), "")]),
+    ];
+    let mut bad = Vec::new();
+    for (i, (name, texts)) in cases.into_iter().enumerate() {
+        let dirs = [dir(&format!("off-only-{i}-on")), dir(&format!("off-only-{i}-off"))];
+        let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
+        let spans: Vec<Span> = texts.iter().zip(["skip", "select"]).enumerate().map(|(k, ((input, output), user))| sp("t", user, 1_000 + k as i64, user, input, output)).collect();
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+        assert!(testing::pieces_of(&stores[0])?.iter().any(|r| r.texts[0].has_recipe), "{name}: the second input points to the first");
+        let f = Filter { user_id: Some("select".into()), text: Some(Text::contains("x x")), and: vec![text(Text::phrase("left right"))], ..Default::default() };
+        let [on, off]: [std::result::Result<u64, String>; 2] = std::array::from_fn(|i| stores[i].count(&f).map_err(|e| e.to_string()));
+        bad.extend(policy(name, &on, &off, 0));
+        if on != Ok(0) || off.is_ok() {
+            bad.push(format!("{name}: pieces on {on:?}, pieces off {off:?}; the known limit is Ok(0) and a refusal"));
+        }
+        for st in stores {
+            st.close()?;
+        }
+        for d in dirs {
+            std::fs::remove_dir_all(d)?;
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
     Ok(())

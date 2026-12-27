@@ -73,6 +73,21 @@ pub fn store_options() -> magpiedb::Options {
     magpiedb::Options { load_memory_bytes: Some(0), ..magpiedb::Options::default() }
 }
 
+/// The value of `--pieces`: `on` or `off`, and `true` or `false` as every switch of the server takes after a `=`.
+pub fn pieces(value: &str) -> Result<bool, &'static str> {
+    match value {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        _ => Err("must be on or off"),
+    }
+}
+
+/// The value of a `--pieces` with no `=`. It took no value until it was on by default, and scripts have it so: the next
+/// word is its value only when it is `on` or `off`. (It can be another flag, or a file of an import.)
+pub fn pieces_word(rest: &mut std::iter::Peekable<impl Iterator<Item = String>>) -> String {
+    rest.next_if(|v| v == "on" || v == "off").unwrap_or_else(|| "on".into())
+}
+
 /// Writes (OTLP exports, scores) that read, decode and write at the same time (D263), if `with_ingest_places` does not
 /// say it.
 const INGEST_SLOTS: usize = 16;

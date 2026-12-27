@@ -116,7 +116,7 @@ From the next release. With `--s3-ack bucket` a write is answered when it is in 
 | turn it off | Start with `--s3-ack disk`. Every write of the log goes into the store and a manifest first. Then the log is emptied. |
 | the folder with no `--s3` | Refused, also by `magpie-server import`: the bucket can hold answered writes that the folder lacks. Start once with `--s3-ack disk`. |
 | read-only servers | They show the newest manifest, as before. Update them before you turn the option on. |
-| release 0.3.0 or older | Refuses a bucket whose log is in use, and changes nothing in it. It works again after a start with `--s3-ack disk`. |
+| release 0.4.0 or older | Refuses a bucket whose log is in use, and changes nothing in it. It works again after a start with `--s3-ack disk`. |
 | a lifecycle rule | One that can delete or move objects under `<prefix>/cluster/` stops the start. |
 | a damaged log | A missing or changed object stops the start, with its number. The server never goes on with a gap. |
 
