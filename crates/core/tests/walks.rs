@@ -206,7 +206,8 @@ fn no_room_for_the_kept_words() -> Result<()> {
 /// D324: one walk of a pattern visits each letter of a word list at most once (the stream of the FST takes each
 /// transition of its trie once), so the count of a segment and text field makes at most `L` automaton steps for each
 /// different pattern, `L` the letters of its own list and its W; a pattern that may start anywhere (`.*a`) visits
-/// them all, so the bound is reached. The walk is capped at 256 letters a word: over it, it is an error.
+/// every letter of the own list. W is not walked (D712, F198): the count tests the kept list of the words that only
+/// W has, and those are no steps of a walk. The walk is capped at 256 letters a word: over it, it is an error.
 #[test]
 fn the_walk_is_bounded_by_the_letters_of_its_lists() -> Result<()> {
     let (stores, dirs) = stores("bound")?;
@@ -215,6 +216,7 @@ fn the_walk_is_bounded_by_the_letters_of_its_lists() -> Result<()> {
     let l: u64 = rows.iter().filter(|r| r[4] == 1).map(|r| r[2] + r[3]).sum();
     let words_letters: u64 = rows.iter().filter(|r| r[4] == 1).map(|r| r[3]).sum();
     assert!(l > 1_000 && words_letters > 0, "fields with a recipe, with W: {rows:?}");
+    let own = l - words_letters;
     for (t, patterns, broad) in [
         (Text::contains("a qqqq"), 2, true),
         (Text::contains("ha beta"), 2, true),
@@ -227,7 +229,7 @@ fn the_walk_is_bounded_by_the_letters_of_its_lists() -> Result<()> {
         let steps = testing::walks(st)[8];
         assert!(steps <= patterns * l, "{t:?}: {steps} steps, the bound {patterns} x {l}");
         if broad {
-            assert!(steps >= l, "{t:?}: {steps} steps: a first pattern `.*` visits every letter ({l})");
+            assert!(steps >= own, "{t:?}: {steps} steps: a first pattern `.*` visits every letter of the own lists ({own})");
         } else {
             assert!(steps < l / 10, "{t:?}: {steps} steps: a pattern with a first word visits few letters ({l})");
         }

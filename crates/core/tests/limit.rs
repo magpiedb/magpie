@@ -665,10 +665,12 @@ fn validator_cost() -> Result<()> {
 /// Each reached segment and text field walks its own word list ONCE for each pattern of a `contains` or `prefix` of
 /// several pieces (gate 5 steps 2 and 3, D323): where the field has a recipe, or its spans own pieces (an owner field
 /// of B), its cell counts it (with W where it has one) and keeps the own words it meets, and the own text is matched
-/// from them once in the call; elsewhere today's query walks it. Never both. A store with pieces off never counts:
+/// from them once in the call; elsewhere today's query walks it. Never both. W is NOT walked (D712, F198): the count
+/// tests the kept list of the words that only W has. A store with pieces off never counts:
 /// Tantivy alone walks, as on main (`testing::walks`: [own walks of the count, W walks of the count, own walks of
 /// today's query, patterns that came again, kept words that did not fit, own answers from the kept words next to a
-/// scan, .., 9: fields answered fast, 14: cells made, 16: owner fields with no recipe answered from their cell]).
+/// scan, .., 9: fields answered fast, 14: cells made, 16: owner fields with no recipe answered from their cell, 18:
+/// counts with the kept words of W]).
 #[test]
 fn a_contains_walks_each_word_list_once() -> Result<()> {
     let (stores, dirs, _) = fixture("walks", 0)?;
@@ -685,9 +687,10 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
             assert_eq!(st.count(&f)?, want, "{t:?} store {i}");
             let w = testing::walks(st);
             match i {
-                // the store with pointers: 4 cells (W is walked only in segment 4's input), 4 fields by today's query;
-                // segment 4's input answered by the fast search, owner 1's output from its cell; no scan
-                0 => assert_eq!((&w[..6], w[9], w[10], w[14], w[16]), (&[own, 2, 8, 0, 0, 0][..], 1, 0, 4, 1), "{t:?}: every own word list walked once for each pattern"),
+                // the store with pointers: 4 cells (only segment 4's input has W: its kept words are tested for each
+                // of the 2 patterns, with no walk of W), 4 fields by today's query; segment 4's input answered by
+                // the fast search, owner 1's output from its cell; no scan
+                0 => assert_eq!((&w[..6], w[18], w[9], w[10], w[14], w[16]), (&[own, 0, 8, 0, 0, 0][..], 2, 1, 0, 4, 1), "{t:?}: every own word list walked once for each pattern, W never"),
                 // pieces off: no count, today's query walks the 8 fields
                 _ => assert_eq!(w[..6], [0, 0, 16, 0, 0, 0], "{t:?}: the control"),
             }
@@ -708,7 +711,8 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     testing::scan_search(&stores[0], true);
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 2);
-    assert_eq!(testing::walks(&stores[0])[..6], [12, 2, 0, 0, 0, 2], "W has words only in segment 4's input");
+    let w = testing::walks(&stores[0]);
+    assert_eq!((&w[..6], w[18]), (&[12, 0, 0, 0, 0, 2][..], 2), "W has words only in segment 4's input: its kept words, no walk");
     testing::scan_search(&stores[0], false);
     // No room for the kept words: the count goes on, and today's query answers the own text (it walks again,
     // counted). The answer is the same.
@@ -729,7 +733,7 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 0);
     let w = testing::walks(&stores[0]);
-    assert_eq!((&w[..6], w[9]), (&[2, 2, 2, 0, 0, 0][..], 1), "one segment: its input by its cell (answered fast), its output by today's query");
+    assert_eq!((&w[..6], w[18], w[9]), (&[2, 0, 2, 0, 0, 0][..], 2, 1), "one segment: its input by its cell (answered fast), its output by today's query");
     close(stores, dirs)
 }
 

@@ -695,7 +695,7 @@ fn bits(state: &ReaderState, seg: &SegmentReader, fs: &Fields, (first, last): (u
 }
 
 /// The words that only the words field of a text field of a segment has (not its text field), one after the other.
-struct Words {
+pub(crate) struct Words {
     lease: Lease,
     bytes: Vec<u8>,
     ends: Vec<u32>,
@@ -714,7 +714,7 @@ impl Words {
     }
 
     /// The words from the first one that is not before `start` (the list is in the order of the bytes).
-    fn from(&self, start: &[u8]) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn from(&self, start: &[u8]) -> impl Iterator<Item = &[u8]> {
         let (mut lo, mut hi) = (0, self.ends.len());
         while lo < hi {
             let mid = (lo + hi) / 2;
@@ -757,6 +757,12 @@ pub(crate) fn info_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields) -> 
 
 pub(crate) fn bits_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields, pointed: (u64, u64)) -> tantivy::Result<Option<Arc<Bits>>> {
     state.part(seg.segment_id(), BITS, |st| bits(st, seg, fs, pointed))
+}
+
+/// The words that only W of text field `which` of the segment has: the kept list of `Within`, for the count of
+/// several pieces too (expand.rs, D712). None: no room.
+pub(crate) fn words_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields, which: usize) -> tantivy::Result<Option<Arc<Words>>> {
+    state.part(seg.segment_id(), WORDS + which as u8, |st| words_only(st, seg, fs, which))
 }
 
 pub(crate) fn cols_whole(ask: &Ask, state: &ReaderState, seg: &SegmentReader) -> tantivy::Result<Option<Arc<Cols>>> {
@@ -2630,7 +2636,7 @@ fn put(inv: &InvertedIndexReader, info: &TermInfo, block: &mut Option<BlockSegme
 }
 
 /// The pattern takes the whole word.
-fn accepts(a: &Regex, word: &[u8]) -> bool {
+pub(crate) fn accepts(a: &Regex, word: &[u8]) -> bool {
     let mut s = a.start();
     for b in word {
         if !a.can_match(&s) {

@@ -76,8 +76,14 @@ pub const WALK_NAMES: [&str; WALK_COUNT] = [
     // 17: an owner field over the word limit whose own words were taken with no limit, for B of the fields that
     // point into it (its own answer stays the error)
     "owner fields over the limit matched for B alone",
+    // 18: the count read W from the kept list of the words that only W has: no stream over W (D712)
+    "counts with the kept words of W (no W walk)",
+    // 19: a word of the count looked up in the word list of the stitches, for C (no walk of that list, D713)
+    "words looked up in the stitches' list",
 ];
-pub const WALK_COUNT: usize = 18;
+pub const WALK_COUNT: usize = 20;
+const KEPT_W: usize = 18;
+const LOOKED: usize = 19;
 /// 17: see `WALK_NAMES`.
 pub(crate) const BEYOND: usize = 17;
 const OWN: usize = 0;
@@ -210,6 +216,9 @@ pub(crate) struct Pattern {
     pub(crate) len: u32,
     /// The word limit of the query (`contains::query`): `MAX_WORDS`, or none for the replay of a delete that ran.
     pub(crate) limit: u32,
+    /// For each requirement: the letters that every word it takes starts with (its word, when no letters may come
+    /// before it and the word is plain letters); empty: any start.
+    starts: Vec<String>,
 }
 
 impl Pattern {
@@ -217,7 +226,15 @@ impl Pattern {
     pub(crate) fn new(words: &[(usize, String)], inside: bool, q: &RegexPhraseQuery, limit: u32) -> tantivy::Result<Pattern> {
         let first = words.iter().map(|w| w.0).min().unwrap_or(0);
         let last = words.iter().map(|w| w.0).max().unwrap_or(0);
-        let mut reqs: Vec<(u32, String)> = words.iter().map(|(p, w)| ((p - first) as u32, crate::contains::pattern(w, inside && *p == first, *p == last))).collect();
+        // The start of a requirement: only of a word that is its own pattern (no sign that a pattern reads).
+        let start = |w: &String, pattern: &str| if pattern.starts_with(w.as_str()) && tantivy::query::wildcard_query_to_regex_str(w) == *w { w.clone() } else { String::new() };
+        let mut reqs: Vec<(u32, String, String)> = words
+            .iter()
+            .map(|(p, w)| {
+                let pattern = crate::contains::pattern(w, inside && *p == first, *p == last);
+                ((p - first) as u32, pattern.clone(), start(w, &pattern))
+            })
+            .collect();
         reqs.sort_by_key(|r| r.0); // stable, as Tantivy's
         let regexes = q.regexes()?.to_vec();
         if regexes.len() != reqs.len() {
@@ -226,7 +243,7 @@ impl Pattern {
         let mut seen: Vec<&str> = Vec::new();
         let group = reqs
             .iter()
-            .map(|(_, p)| match seen.iter().position(|s| *s == p) {
+            .map(|(_, p, _)| match seen.iter().position(|s| *s == p) {
                 Some(i) => i,
                 None => {
                     seen.push(p);
@@ -235,7 +252,7 @@ impl Pattern {
             })
             .collect();
         let len = reqs.iter().map(|r| r.0).max().unwrap_or(0) + 1;
-        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), len, limit })
+        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), len, limit, starts: reqs.iter().map(|r| r.2.clone()).collect() })
     }
 }
 
@@ -287,6 +304,59 @@ pub(crate) enum Walk {
     Legal(Option<Plan>),
 }
 
+/// The words of the stitches of one segment and text field that each pattern takes, for C, found by the count
+/// (D713). Every word of a stitch is a word of the texts of the field: in its own word list or in W. So the words
+/// that the count meets are looked up in the stitches' list, and that list is not walked (it was one more walk of
+/// a whole list for a piece that is open on its left: a quarter of a `contains` of several pieces, F198).
+pub(crate) struct Seams<'a> {
+    inv: &'a InvertedIndexReader,
+    budget: Budget<'a>,
+    /// For each pattern (`Pattern::group`): the term infos of its words, in the order of the stitches' list.
+    pub(crate) lists: Vec<Vec<TermInfo>>,
+    /// Every word of the count was looked up and kept. False: C walks the list (`takes`), as before.
+    pub(crate) whole: bool,
+    /// The look-ups left: a quarter of the words of the list. A count that meets more words (a very broad piece)
+    /// stops them: the walk of the list is then the smaller work.
+    left: u64,
+    pub(crate) lease: Lease,
+}
+
+impl<'a> Seams<'a> {
+    pub(crate) fn new(p: &Pattern, inv: &'a InvertedIndexReader, budget: Budget<'a>) -> Seams<'a> {
+        let (mut lease, mut lists) = (budget.lease(), Vec::new());
+        let whole = budget.room(&mut lease, &mut lists, p.groups);
+        if whole {
+            lists.resize_with(p.groups, Vec::new);
+        }
+        Seams { inv, budget, lists, whole, left: (inv.terms().num_terms() as u64 / 4).max(64), lease }
+    }
+
+    /// A word that pattern `g` takes in the text of the field.
+    fn look(&mut self, g: usize, word: &[u8], walks: &Walks) -> tantivy::Result<()> {
+        if !self.whole {
+            return Ok(());
+        }
+        if self.left == 0 {
+            self.whole = false;
+            return Ok(());
+        }
+        self.left -= 1;
+        walks.add(LOOKED, 1);
+        if let Some(info) = self.inv.terms().get(word)? {
+            match self.budget.room(&mut self.lease, &mut self.lists[g], 1) {
+                true => self.lists[g].push(info),
+                false => self.whole = false,
+            }
+        }
+        Ok(())
+    }
+
+    /// The lists in the order of the stitches' list: the count met the own words first, then the words of W.
+    fn sort(&mut self) {
+        self.lists.iter_mut().for_each(|l| l.sort_unstable_by_key(|i| i.postings_range.start));
+    }
+}
+
 /// Tantivy's word limit of several pieces (`RegexPhraseWeight::phrase_scorer`, 0.27), counted on the WHOLE text of
 /// one text field of one segment (D320): its own word list `own` and its words field `w` together. For each
 /// requirement, in order: the DIFFERENT words of the two lists that its pattern takes (a word in both is one word);
@@ -297,7 +367,20 @@ pub(crate) enum Walk {
 ///
 /// `keep`: the own words met are kept (`Plan`), each reserved before it is kept; with no room the count goes on
 /// and gives `Legal(None)`.
-pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexReader, keep: Option<Budget<'_>>, walks: &Walks) -> tantivy::Result<Walk> {
+///
+/// `only`: the words that only W has (`fast::Words`, D712). With it W is not walked: a word of W that the own list
+/// has too is one word, counted there, so the words of W to count are the ones of this list that the pattern takes
+/// (a pattern with a start: the words with that start alone). With one segment the list is nearly empty, and the
+/// walk of W was as long as the walk of the own list. `seams`: every word counted is looked up for C (`Seams`).
+pub(crate) fn walk(
+    p: &Pattern,
+    own: &InvertedIndexReader,
+    w: &InvertedIndexReader,
+    only: Option<&crate::fast::Words>,
+    mut seams: Option<&mut Seams<'_>>,
+    keep: Option<Budget<'_>>,
+    walks: &Walks,
+) -> tantivy::Result<Walk> {
     let mut sum = 0u64;
     // One count for each different pattern: bounded by the query (at most `query::MAX_PHRASE_POSITIONS` requirements),
     // like Tantivy's own state for each requirement: the mandatory count of D321, not the reserved optional work.
@@ -325,21 +408,23 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                 let room = u64::from(p.limit) - sum;
                 walks.add(OWN, 1);
                 // An owner field with no recipe has no W: nothing is walked there.
-                walks.add(W, u64::from(w.terms().num_terms() > 0));
+                let has_w = w.terms().num_terms() > 0;
+                walks.add(if only.is_some() { KEPT_W } else { W }, u64::from(has_w));
                 // The two lists are sorted: walk both with the pattern, a word that both have once. Each walk visits
                 // each letter of its list at most once (D324): its steps are counted and capped.
                 let (sa, sb) = (std::cell::Cell::new(0u64), std::cell::Cell::new(0u64));
                 let (ca, cb) = (cap(walks, own.terms().num_terms()), cap(walks, w.terms().num_terms()));
-                let (mut a, mut b) = (
-                    own.terms().search(Counted { re: regex, steps: &sa, cap: ca }).into_stream()?,
-                    w.terms().search(Counted { re: regex, steps: &sb, cap: cb }).into_stream()?,
-                );
-                let (mut more_a, mut more_b) = (a.advance(), b.advance());
+                let mut a = own.terms().search(Counted { re: regex, steps: &sa, cap: ca }).into_stream()?;
+                let mut b = match only {
+                    None => Some(w.terms().search(Counted { re: regex, steps: &sb, cap: cb }).into_stream()?),
+                    Some(_) => None,
+                };
+                let (mut more_a, mut more_b) = (a.advance(), b.as_mut().is_some_and(|b| b.advance()));
                 let mut n = 0u64;
                 while (more_a || more_b) && n <= room {
                     n += 1;
-                    let take_own = match (more_a, more_b) {
-                        (true, true) => match a.key().cmp(b.key()) {
+                    let take_own = match (more_a, b.as_mut().filter(|_| more_b)) {
+                        (true, Some(b)) => match a.key().cmp(b.key()) {
                             std::cmp::Ordering::Less => true,
                             std::cmp::Ordering::Greater => false,
                             std::cmp::Ordering::Equal => {
@@ -347,9 +432,12 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                                 true
                             }
                         },
-                        (true, false) => true,
+                        (true, None) => true,
                         _ => false,
                     };
+                    if let Some(seams) = seams.as_deref_mut() {
+                        seams.look(g, if take_own { a.key() } else { b.as_ref().expect("a word of W").key() }, walks)?;
+                    }
                     let mut full = false;
                     if let Some((lists, lease)) = &mut kept {
                         let bud = keep.expect("kept words have a budget");
@@ -368,7 +456,7 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                             kept = None;
                             walks.add(NO_ROOM, 1);
                         }
-                        more_b = b.advance();
+                        more_b = b.as_mut().is_some_and(|b| b.advance());
                         continue;
                     }
                     if full {
@@ -376,6 +464,21 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                         walks.add(NO_ROOM, 1);
                     }
                     more_a = a.advance();
+                }
+                // The words that only W has, after the own ones (no word is in both: the sum is the same).
+                if let Some(list) = only.filter(|_| has_w) {
+                    let start = p.starts[i].as_bytes();
+                    for word in list.from(start).take_while(|x| x.starts_with(start)) {
+                        if n > room {
+                            break;
+                        }
+                        if crate::fast::accepts(regex, word) {
+                            n += 1;
+                            if let Some(seams) = seams.as_deref_mut() {
+                                seams.look(g, word, walks)?;
+                            }
+                        }
+                    }
                 }
                 walks.add(STEPS, sa.get() + sb.get());
                 if sa.get() > ca || sb.get() > cb {
@@ -398,6 +501,9 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
         if sum > u64::from(p.limit) {
             return Err(tantivy::TantivyError::InvalidArgument(format!("{TANTIVY_LIMIT} {sum}")));
         }
+    }
+    if let Some(seams) = seams {
+        seams.sort();
     }
     Ok(Walk::Legal(kept.map(|(own, lease)| Plan { own, _lease: lease })))
 }

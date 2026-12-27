@@ -201,22 +201,6 @@ impl Cells {
         let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(c.fs.w[which])?);
         let mut lease = budget.lease();
         let not_made = |verdict, lease| Cell { verdict, docs: None, full: false, _lease: lease };
-        // The count (D320, D321): the word limit on the whole text of the field, and the own words it keeps (D323).
-        // A field over the limit (D320: the error of this field, where the query reaches it) is still an owner field
-        // of B for the spans of other fields that point into it, and its limit is no error of theirs
-        // (`the_limit_is_the_targets_alone`): its own words are taken below with no limit, for B alone (D456).
-        let (plan, refused) = match crate::expand::walk(p, &inv, &winv, Some(budget), c.walks) {
-            Err(tantivy::TantivyError::InvalidArgument(m)) if m.starts_with(TANTIVY_LIMIT) => (None, Some(m)),
-            Err(e) => return Err(e),
-            Ok(crate::expand::Walk::Empty) => return Ok(Cell { verdict: Verdict::Empty, docs: None, full: true, _lease: lease }),
-            Ok(crate::expand::Walk::Legal(None)) => return Ok(not_made(Verdict::Legal, lease)),
-            Ok(crate::expand::Walk::Legal(Some(plan))) => (Some(plan), None),
-        };
-        let verdict = || refused.clone().map_or(Verdict::Legal, Verdict::Refused);
-        if !budget.grow(&mut lease, crate::expand::bitset_bytes(seg.max_doc())) {
-            return Ok(not_made(verdict(), lease));
-        }
-        let mut docs = BitSet::with_max_value(seg.max_doc());
         // B and C are made only where the fast search can answer with them.
         let mut full = !c.every && p.len <= MOST && c.searcher.is_some();
         let info = match full {
@@ -224,6 +208,34 @@ impl Cells {
             false => None,
         };
         full &= info.is_some();
+        // The count (D320, D321): the word limit on the whole text of the field, and the own words it keeps (D323).
+        // A field over the limit (D320: the error of this field, where the query reaches it) is still an owner field
+        // of B for the spans of other fields that point into it, and its limit is no error of theirs
+        // (`the_limit_is_the_targets_alone`): its own words are taken below with no limit, for B alone (D456).
+        // The count reads W from the kept list of the words that only W has (D712; with no room: a walk of W), and
+        // looks its words up in the stitches' list for C (D713).
+        let only = match winv.terms().num_terms() > 0 {
+            true => crate::fast::words_of(c.state, seg, c.fs, which)?,
+            false => None,
+        };
+        let xinv = match full && info.as_ref().is_some_and(|i| i.has_x[which]) {
+            true => Some(seg.inverted_index(c.fs.x[which])?),
+            false => None,
+        };
+        let mut seams = xinv.as_deref().map(|x| crate::expand::Seams::new(p, x, budget));
+        let (plan, refused) = match crate::expand::walk(p, &inv, &winv, only.as_deref(), seams.as_mut(), Some(budget), c.walks) {
+            Err(tantivy::TantivyError::InvalidArgument(m)) if m.starts_with(TANTIVY_LIMIT) => (None, Some(m)),
+            Err(e) => return Err(e),
+            Ok(crate::expand::Walk::Empty) => return Ok(Cell { verdict: Verdict::Empty, docs: None, full: true, _lease: lease }),
+            Ok(crate::expand::Walk::Legal(None)) => return Ok(not_made(Verdict::Legal, lease)),
+            Ok(crate::expand::Walk::Legal(Some(plan))) => (Some(plan), None),
+        };
+        drop(only);
+        let verdict = || refused.clone().map_or(Verdict::Legal, Verdict::Refused);
+        if !budget.grow(&mut lease, crate::expand::bitset_bytes(seg.max_doc())) {
+            return Ok(not_made(verdict(), lease));
+        }
+        let mut docs = BitSet::with_max_value(seg.max_doc());
         let cols = match full {
             true => crate::fast::cols_whole(c.ask, c.state, seg)?,
             false => None,
@@ -357,32 +369,40 @@ impl Cells {
         if let Some(m) = refused {
             return Ok(Cell { verdict: Verdict::Refused(m), docs: None, full, _lease: lease });
         }
-        // C: the stitches of the field.
-        if full && info.as_ref().is_some_and(|i| i.has_x[which]) {
-            full = self.stitches(c, p, seg, which, &mut docs)?;
+        // C: the stitches of the field, with the words that the count found there.
+        if let (true, Some(xinv)) = (full, &xinv) {
+            full = self.stitches(c, p, seg, xinv, seams.filter(|s| s.whole), &mut docs)?;
         }
         Ok(Cell { verdict: Verdict::Legal, docs: Some(docs), full, _lease: lease })
     }
 
     /// C: the live spans with a match in the stitches of the field, in one slot, added to `docs`. Ok(false): no room.
-    fn stitches(&self, c: &Ctx<'_>, p: &Pattern, seg: &SegmentReader, which: usize, docs: &mut BitSet) -> tantivy::Result<bool> {
+    /// `seams`: the words of each pattern in the stitches' list `xinv`, found by the count; None: one walk of the
+    /// list for each pattern.
+    fn stitches(&self, c: &Ctx<'_>, p: &Pattern, seg: &SegmentReader, xinv: &tantivy::InvertedIndexReader, seams: Option<crate::expand::Seams<'_>>, docs: &mut BitSet) -> tantivy::Result<bool> {
         let budget = c.budget();
-        let xinv = seg.inverted_index(c.fs.x[which])?;
-        let mut lease = budget.lease();
-        let mut lists: Vec<Vec<TermInfo>> = Vec::new();
-        if !budget.room(&mut lease, &mut lists, p.groups) {
-            return Ok(false);
-        }
-        lists.resize_with(p.groups, Vec::new);
-        for g in 0..p.groups {
-            let i = p.group.iter().position(|x| *x == g).expect("a group has a requirement");
-            c.walks.add(crate::expand::X_WALKS, 1);
-            if !crate::expand::takes(p, i, &xinv, budget, &mut lease, c.walks, &mut lists[g])? {
+        let (mut lists, mut lease) = match seams {
+            Some(s) => (s.lists, s.lease),
+            None => (Vec::new(), budget.lease()),
+        };
+        if lists.is_empty() {
+            if !budget.room(&mut lease, &mut lists, p.groups) {
                 return Ok(false);
             }
-            if lists[g].is_empty() {
-                return Ok(true);
+            lists.resize_with(p.groups, Vec::new);
+            for g in 0..p.groups {
+                let i = p.group.iter().position(|x| *x == g).expect("a group has a requirement");
+                c.walks.add(crate::expand::X_WALKS, 1);
+                if !crate::expand::takes(p, i, xinv, budget, &mut lease, c.walks, &mut lists[g])? {
+                    return Ok(false);
+                }
+                if lists[g].is_empty() {
+                    return Ok(true);
+                }
             }
+        }
+        if lists.iter().any(Vec::is_empty) {
+            return Ok(true);
         }
         let mut infos: Vec<&[TermInfo]> = Vec::new();
         if !budget.room(&mut lease, &mut infos, lists.len()) {
@@ -391,7 +411,7 @@ impl Cells {
         infos.extend(lists.iter().map(Vec::as_slice));
         let (slot, last) = (cut::SLOT_POSITIONS, p.len - 1);
         let mut hits = 0;
-        let all = crate::expand::matches(&xinv, seg.max_doc(), &p.offsets, &p.group, &infos, budget, c.walks, |d, starts| {
+        let all = crate::expand::matches(xinv, seg.max_doc(), &p.offsets, &p.group, &infos, budget, c.walks, |d, starts| {
             // In one slot: a stitch is 16 positions of a slot of 32, so a match of at most 9 never spans two; kept as
             // a check of the layout.
             if !seg.is_deleted(d) && !docs.contains(d) && starts.iter().any(|s| s / slot == (s + last) / slot) {
