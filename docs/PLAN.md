@@ -1123,3 +1123,14 @@ The bound of D713: the look-ups stop at a quarter of the words of the stitches' 
 | D718 | BUILT. The answer of a phrase in a text field with no span is an empty list, never Tantivy's `EmptyScorer` (it was that from D715 to this decision, in no release). | Tantivy takes an `EmptyScorer` out of the OR of the two text fields. The scorer of the other field then stands alone, and Tantivy's phrase scorer names a lower bound where a union names the next match. An AND went on to a later condition over the word limit: a refusal that pieces off does not give (`an_empty_phrase_answer_reaches_no_later_condition`). |
 
 Not decided: the choice of the search inside a filter (D189, D300) for a phrase whose whole answer is the smaller work (F214, "What is left"). A plain word reads one more list in a segment (F215): that is the format, and no change is proposed.
+
+## Pieces on by default: the costs of a write (2026-12-27)
+
+| id | decision |
+|---|---|
+| D730 | BUILT. Changes D645 and D652. The memory of the pieces (W and the seen table) comes off the quarter of the facts, not off the groups. A load with pieces has the workers and the groups of one without, and commits after fewer spans. An import with 1 GiB keeps its workers. |
+| D731 | BUILT. An old version that is replaced is judged at the COMMIT, when every replacement of the batch is known (`prove`). At the first upsert another old version still pointed to it, so a trace that was sent again whole had its hour written again. |
+| D732 | BUILT. A span that is sent again after a restart, when nothing in memory knows its text: the same span is not written (`Writer::stored`). One with other fields and the same texts is written, and its texts keep their pieces: they are cut where the stored ones are (`cut_as`). Before, its hour was written again. |
+| D733 | BUILT. Changes D601. A load commits for its facts and for its time at the END of a group, when the next group could not end before the limit. A commit in the middle of a group leaves one segment more. |
+| D734 | BUILT. A group of a load with pieces has up to a sixteenth more room, off the quarter of the facts (`limits`). Its documents hold 4 to 5% more than the same without pieces, and the load must end with as many groups. |
+| D735 | BUILT, with and without pieces. For the last eighth of a group its segment may hold an eighth more (`build`). A segment that got full there left a very small one behind it. |

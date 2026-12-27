@@ -112,7 +112,8 @@ pub struct Limits {
     /// the records one after the other and commits by `full` as it goes, F178.)
     pub commit_log: usize,
     /// A write of a load is in a commit after this time at the latest (ms), and after `commit_interval` when no other
-    /// write follows it. (A commit every half second would cut every group short.)
+    /// write follows it. (A commit every half second would cut every group short.) From four fifths of this time on the
+    /// load commits at the end of a group, as it does when the facts have no room for one more group (`Writer::full`).
     pub max_wait_ms: u64,
     /// For tests: the worker of every third group sleeps this long first, so later groups are ready before it.
     pub slow_ms: u64,
@@ -134,7 +135,10 @@ pub struct Limits {
 /// `pieces`: what the writer's account of the pieces may hold (W: the tables, the word cache, the plans, a reload), in a
 /// store that makes pieces or has some; else 0. It comes off the quarter of the facts, not off the groups: a load with
 /// pieces then has the workers and the groups of a load without, and commits after fewer spans. (Off the groups, an
-/// import with 1 GiB lost its workers, and a load left more and smaller segments.)
+/// import with 1 GiB lost its workers, and a load left more and smaller segments.) The facts keep a sixteenth: with less
+/// than 752 MiB that takes a little from the groups. No import comes there with groups (`import_with_pieces` below).
+/// Off the facts too: a sixteenth more for each group (`more`). The documents of a load with pieces hold 4 to 5% more than
+/// the same without (their pieces, words and previews), and a load must end with as many groups (F208).
 pub(crate) fn limits(opts: &crate::Options, cores: usize, pieces: usize) -> Option<Limits> {
     // A caller who made the store small (a small queue, a small heap) gets a small load too: at most 8 times the two.
     let small = opts.max_queued_bytes.saturating_add(opts.writer_heap_bytes).saturating_mul(8);
@@ -148,17 +152,19 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize, pieces: usize) -> Opti
     // compresses the stored spans. But never so many that a group gets small.
     let most = if cores < MIN_CORES { 0 } else { (cores - cores / 4).min(MAX_WORKERS) };
     let workers = (2..=most).rev().find(|w| of(*w) >= MIN_GROUP)?;
-    let held = of(workers);
+    let held = of(workers).min(2 * GROUP_TEXT);
+    let more = if pieces > 0 { (held / 16).min((facts - memory / 16) / (workers + 2)) } else { 0 };
+    let (held, facts) = (held + more, facts - more * (workers + 2));
     Some(Limits {
         workers,
         text_bytes: GROUP_TEXT,
-        held_bytes: held.min(2 * GROUP_TEXT),
-        heap_bytes: held.min(2 * GROUP_TEXT),
+        held_bytes: held,
+        heap_bytes: held,
         start_bytes: START_BYTES,
         commit_text: COMMIT_TEXT.min(free / 3 * 2),
         commit_facts: facts,
         // A load commits where a group ends, so one more group can come: with few workers that is a large one.
-        commit_log: memory / 8 * 3 - held.min(2 * GROUP_TEXT),
+        commit_log: memory / 8 * 3 - held,
         max_wait_ms: MAX_WAIT_MS,
         slow_ms: 0,
         fail_group: 0,
@@ -289,7 +295,12 @@ pub(crate) fn give_back() {
 
 /// Builds the segment of one group: more than one when its index grows over `heap` (a text of words that are all
 /// different takes many times its size). Their order is the order of the documents.
+///
+/// For the last eighth of its documents a group has an eighth more heap: a segment that is full there would leave a very
+/// small one behind it. That is less than a heap that is full in the middle of a group, next to the documents behind it.
 fn build(index: &Index, docs: Vec<Doc>, heap: usize, stop: &AtomicBool) -> Built {
+    let mut left = docs.iter().flatten().count();
+    let tail = left / 8;
     let mut docs = docs.into_iter().flatten().peekable();
     let mut out = Vec::new();
     while docs.peek().is_some() {
@@ -301,7 +312,8 @@ fn build(index: &Index, docs: Vec<Doc>, heap: usize, stop: &AtomicBool) -> Built
                 return Err("the load was stopped".into());
             }
             w.add_document(AddOperation { opstamp: 0, document }).map_err(|e| e.to_string())?;
-            if w.mem_usage() >= heap {
+            left -= 1;
+            if w.mem_usage() >= if left <= tail { heap + heap / 8 } else { heap } {
                 break;
             }
         }
@@ -441,6 +453,11 @@ impl Bulk {
     /// Is no group collected now? Then a commit cuts none short.
     pub fn between_groups(&self) -> bool {
         self.docs.is_empty()
+    }
+
+    /// The groups so far.
+    pub fn groups(&self) -> u64 {
+        self.groups
     }
 
     fn count(&self, i: usize, n: usize) {
@@ -699,6 +716,22 @@ mod tests {
         assert_eq!(limits(&small, 16, 0), None);
     }
 
+    /// With pieces: the workers and the groups of a load without, and up to a sixteenth more in a group.
+    fn as_without_pieces(on: Option<Limits>, off: Option<Limits>, memory: usize) -> Option<Limits> {
+        let Some(l) = on else {
+            assert_eq!(off, None, "{memory}");
+            return None;
+        };
+        let held = off.expect("groups with pieces and none without").held_bytes;
+        assert!((held..=held / 16 * 17 + 16).contains(&l.held_bytes) && l.held_bytes == l.heap_bytes, "{memory} {l:?}");
+        assert!(l.held_bytes >= held / 100 * 106 || l.commit_facts < memory / 16 + 32, "{memory} {l:?}: the facts have room for more");
+        assert!(l.commit_facts >= memory / 16, "{memory} {l:?}");
+        assert_eq!(l.commit_log + l.held_bytes, memory / 8 * 3, "{memory} {l:?}");
+        let same = Limits { held_bytes: held, heap_bytes: held, commit_log: memory / 8 * 3 - held, commit_facts: 0, ..l };
+        assert_eq!(Some(same), off.map(|l| Limits { commit_facts: 0, ..l }), "{memory}");
+        on
+    }
+
     /// A store with pieces: the writer's account W comes off the part of the facts. The workers and the groups are those
     /// of a store without, and the sum stays within the limit.
     #[test]
@@ -709,10 +742,8 @@ mod tests {
             for cores in [4, 8, 16, 64] {
                 let opts = crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() };
                 let (off, on) = (limits(&opts, cores, 0), limits(&opts, cores, w));
-                assert_eq!(on, off.map(|l| Limits { commit_facts: on.map_or(0, |l| l.commit_facts), ..l }), "{mb} {cores}");
-                let Some(l) = on else { continue };
+                let Some(l) = as_without_pieces(on, off, mb << 20) else { continue };
                 some += 1;
-                assert!(l.commit_facts >= (mb << 20) / 16, "{mb} {cores} {l:?}");
                 let groups = (l.workers + 2) * l.held_bytes.max(l.heap_bytes);
                 assert!(groups + l.commit_facts + (256 << 20) + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
                 assert!((l.commit_text + l.held_bytes.min(l.text_bytes)) / 2 * 3 + l.commit_facts + BASE + w <= mb << 20, "{mb} {cores} {l:?}");
@@ -721,6 +752,29 @@ mod tests {
         assert!(some > 100, "{some}");
         let least = |pieces: usize| (1000..4200).find(|mb| limits(&crate::Options { load_memory_bytes: Some(mb << 20), ..Default::default() }, 8, pieces).is_some());
         assert_eq!((least(0), least(w)), (Some(1225), Some(1225)), "the number in the docs of `Options::load_memory_bytes`");
+    }
+
+    /// `magpie-server import` with every memory limit (`store_options` in its `import.rs`; the numbers are copied): with
+    /// pieces it has the workers and the groups of one without.
+    #[test]
+    fn import_with_pieces() {
+        let w = crate::plan::budget::WRITER_BYTES + crate::seen::SEEN_BYTES;
+        let mut least = None;
+        for mb in 64..4200 {
+            let memory = mb << 20;
+            let opts = crate::Options {
+                load_memory_bytes: Some((memory / 4 * 3).max((memory / 8 * 7).min(896 << 20))),
+                max_queued_bytes: (memory / 4).min(128 << 20),
+                writer_heap_bytes: (memory / 4).max(16 << 20),
+                trace_cache_spans: (memory / 16 / 450).min(500_000),
+                ..Default::default()
+            };
+            for cores in [4, 8, 10, 16, 64] {
+                let (off, on) = (limits(&opts, cores, 0), limits(&opts, cores, w));
+                least = least.or(as_without_pieces(on, off, opts.load_memory_bytes.unwrap()).map(|_| mb));
+            }
+        }
+        assert_eq!(least, Some(971), "the least `--memory-mb` with workers, with pieces and without");
     }
 
     /// A document that is larger than a group gets its room before the writer thread makes it (D645): the group that is
@@ -782,6 +836,30 @@ mod tests {
         assert_eq!(group_limit(&dir, ""), Some(700), "no groups named: the root");
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(machine_memory().is_none_or(|m| m > 1 << 20));
+    }
+
+    /// A heap that gets full in the last eighth of a group leaves no small segment behind it; one that is full before does
+    /// end its segment.
+    #[test]
+    fn the_end_of_a_group_is_no_segment_of_its_own() {
+        let index = Index::create_in_ram(crate::span::schema());
+        crate::tokenizer::register(&index);
+        let input = index.schema().get_field("input").unwrap();
+        let docs: Vec<TantivyDocument> = (0..2000).map(|i| {
+            let mut d = TantivyDocument::default();
+            d.add_text(input, (0..100).map(|w| format!("w{} ", (i * 100 + w) * 7919)).collect::<String>());
+            d
+        }).collect();
+        let mut w = SegmentWriter::for_segment(64 << 20, index.new_segment()).unwrap();
+        docs.iter().for_each(|d| drop(w.add_document(AddOperation { opstamp: 0, document: d.clone() }).unwrap()));
+        let all = w.mem_usage();
+        // The documents of each segment, for heaps from less than two thirds of what the index needs to all of it.
+        let built: Vec<Vec<u32>> = (all / 3 * 2..all).step_by(1 << 20).map(|heap| {
+            let segments = build(&index, docs.iter().cloned().map(Some).collect(), heap, &AtomicBool::new(false)).unwrap();
+            segments.iter().map(|s| s.max_doc()).collect()
+        }).collect();
+        assert!(built.iter().all(|s| s.iter().sum::<u32>() == 2000 && s.last().is_some_and(|last| *last > 250)), "{all} {built:?}");
+        assert!(built[0].len() > 1 && built.last().unwrap().len() == 1, "{all} {built:?}");
     }
 
     fn tempfile_dir(name: &str) -> std::path::PathBuf {
