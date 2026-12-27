@@ -4693,10 +4693,11 @@ fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize, pack
     Ok((index, seq))
 }
 
-/// The unpacked blocks of stored spans that a store keeps for its reads, in bytes, for all its segments together (F198).
+/// The unpacked blocks of stored spans that a store keeps for its reads, in bytes, for all its segments together (F205).
 /// A page of the 50 newest results with previews needs up to about 20 blocks of 1 MiB, and the next page or another
 /// filter mostly the same ones. The block used longest ago goes first; a commit takes away only the blocks of segments
 /// that are gone. (Before: 4 blocks for each segment, and none after a commit.)
+// ponytail: for each open store; one limit for the process when many open tenants need it
 pub(crate) const UNPACKED_BYTES: usize = 32 << 20;
 /// The same for the traces index, whose blocks are small (`TRACES_DOC_STORE`).
 const TRACES_UNPACKED_BYTES: usize = 8 << 20;

@@ -21,6 +21,8 @@ FILES = (["AGENTS.md", "CLAUDE.md"]
          + ["docs/agents/commands.md", "docs/agents/lessons.md"])
 # Old lines reworded on purpose: old line -> reason. Empty: nothing was reworded.
 ALLOW = {
+    "- The reader's block cache is bounded in bytes (`doc_cache_blocks`, D70). If the default block size changes, read that function.":
+        "since D721 (F205, 2026-12-27) the unpacked blocks of all segments have one limit in bytes: the line names `UNPACKED_BYTES`",
     "bench/report.mjs    results/*.json -> results/TABLES.md":
         "results/TABLES.md is the fair race on AWS since 2026-12-06 (ANU-70, F105); report.mjs prints the old laptop tables, kept in results/TABLES-old-laptop.md",
     "node bench/report.mjs > results/TABLES.md":

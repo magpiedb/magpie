@@ -12,7 +12,7 @@
 //! that has it, and reads no document twice. Every other read (`Texts`: `get_span`, the export, the previews, the
 //! writer's `stored_texts`, the rebuild, the scan search) looks for the owners. For one trace and hour the map of its own
 //! runs is made once (columns only: `p_in`, `p_out` of each live document of the trace that starts in the hour), the
-//! segment of the reader first and another one only while a piece is not found (on S3 each is a request, F198); the
+//! segment of the reader first and another one only while a piece is not found (on S3 each is a request, F205); the
 //! requests of a document are grouped by owner: an owner is read once for it, also when the cache is smaller than one
 //! piece. A piece with no live owner is an ERROR in both, never a shorter text (the store is damaged).
 

@@ -1,4 +1,4 @@
-//! What a read of stored text costs, held down with counts (ANU-72, F198): the blocks of the document store that it
+//! What a read of stored text costs, held down with counts (ANU-72, F205): the blocks of the document store that it
 //! unpacks, the owner documents it reads, the places of a text it looks at, the bytes it asks from the allocator. Not a
 //! time. Each with pieces off and on, and with the same answer.
 //!
@@ -91,7 +91,7 @@ fn reads_of_stored_text_have_a_bounded_cost() -> Result<()> {
         let again = cost(|| st.get_span("chat", "c039"))?;
         assert_eq!((again.0 == last, again.1), (true, 0), "{what}: the store has its block still");
 
-        // A trace: the texts of the answer, and little more. (Before F198: 3 to 4 times the texts, once the blocks are there.)
+        // A trace: the texts of the answer, and little more. (Before F205: 3 to 4 times the texts, once the blocks are there.)
         cost(|| st.get_trace("chat"))?;
         let (trace, blocks, asked) = cost(|| st.get_trace("chat"))?;
         let texts: usize = trace.iter().map(text_of).sum();

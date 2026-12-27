@@ -247,7 +247,7 @@ fn the_check_of_the_recipes_is_paid_once_for_a_segment() -> Result<()> {
 }
 
 /// On S3 every part of a file is a request. A cold read of one span reads the span and its owners: of the other segments
-/// only the word lists, to see that the trace is not there. Before F198 it read the head of the `.idx` file and the times
+/// only the word lists, to see that the trace is not there. Before F205 it read the head of the `.idx` file and the times
 /// of every segment, also of those with no span of the trace, and with pieces on it looked for the owners in all of them.
 #[test]
 fn a_cold_read_of_one_span_asks_nothing_of_the_other_segments() -> Result<()> {

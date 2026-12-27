@@ -1,4 +1,4 @@
-//! What the reads of stored text cost, as COUNTS (F198): instructions of the process, blocks of the document store
+//! What the reads of stored text cost, as COUNTS (F205): instructions of the process, blocks of the document store
 //! unpacked, bytes asked from the allocator. No times. macOS only (the instruction counter).
 //!
 //!   cargo build --release -p magpie-bench --example reads
