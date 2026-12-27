@@ -111,7 +111,9 @@ pub struct Made {
     pub parts: [u64; 11],
 }
 
-/// For tests only: a wrong writer, to see that the check before a publish finds it. Not an API.
+/// For tests only: a wrong writer, to see that the check before a publish finds it. Only in a build with the test
+/// feature `test-pieces-by-hand` (the tests of this crate turn it on), never in a release. Not an API.
+#[cfg(any(test, feature = "test-pieces-by-hand"))]
 #[doc(hidden)]
 pub mod testing {
     use std::cell::Cell;
@@ -127,7 +129,14 @@ pub mod testing {
         PLANT.with(|p| p.get()) == n
     }
 }
+#[cfg(any(test, feature = "test-pieces-by-hand"))]
 use testing::planted;
+/// A release has no wrong writer: each line with `planted` is the right one.
+#[cfg(not(any(test, feature = "test-pieces-by-hand")))]
+#[inline(always)]
+fn planted(_: u32) -> bool {
+    false
+}
 
 fn limit<T>(m: impl std::fmt::Display) -> Res<T> {
     Err(Fault::Limit(m.to_string()))

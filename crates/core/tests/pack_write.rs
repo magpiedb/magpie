@@ -557,3 +557,373 @@ fn the_check_finds_every_planted_bug() {
     }
     println!("{}", seen.join("\n"));
 }
+
+// ---- the limits (section 3.10, section 5.1) ----
+
+fn row(input: impl Into<String>, output: &str, at: i64) -> Row {
+    Row { input: input.into(), output: output.into(), at }
+}
+/// Fast choices for stores that are large in rows and small in text.
+const FAST: Shape = Shape { level: 1, ..SHAPE };
+
+/// A row of 4 MiB less 36 bytes fits in a frame. One byte more: its trace stays out, and the pack is made of the
+/// other traces. The largest row fills its frame up to the limit of a frame.
+#[test]
+fn the_largest_row_fits_and_one_byte_more_keeps_its_trace_out() {
+    let big = "word ".repeat(write::MAX_ROW / 5 + 1);
+    let traces = vec![vec![row("a first trace", "yes", 1)], vec![row(&big[..write::MAX_ROW - 2], "ok", 2)], vec![row("before the large row", "", 3), row(&big[..write::MAX_ROW - 1], "ok", 4)], vec![row("a last trace", "no", 5)]];
+    let dir = Folder::new("row");
+    let p = pack(&dir, &traces, FAST).unwrap();
+    assert_eq!(p.over, vec![(2, Over::Row)]);
+    assert_eq!((p.made.rows, p.made.runs), (3, 3));
+    assert!(p.made.largest_frame <= MAX_FRAME && p.made.largest_frame > MAX_FRAME - 36, "{}", p.made.largest_frame);
+    checked(&dir, &p).unwrap();
+}
+
+/// The limits of one trace: 65,536 rows, 16 MiB of new text, 1 GiB of whole text. A trace over one stays out, with
+/// every row of it, and the traces around it are packed.
+#[test]
+fn a_trace_over_a_limit_stays_out() {
+    let dir = Folder::new("trace");
+    let mut w = Writer::new(&dir.0, FAST).unwrap();
+    let mut source: Vec<Row> = vec![];
+    let whole = |w: &mut Writer, rows: Vec<Row>, source: &mut Vec<Row>| {
+        for r in &rows {
+            assert_eq!(w.row(&r.input, &r.output, r.at).unwrap(), None);
+        }
+        let n = w.end_trace().unwrap().to_vec();
+        source.resize(source.len() + rows.len(), row("", "", 0));
+        n.iter().zip(rows).for_each(|(n, r)| source[*n as usize] = r);
+    };
+    whole(&mut w, vec![row("the first trace", "one", 1), row("the first trace goes on", "two", 2)], &mut source);
+    // Rows: the 65,537th row is over.
+    for i in 0..write::MAX_ROWS {
+        assert_eq!(w.row("r", "", i as i64).unwrap(), None, "row {i}");
+    }
+    assert_eq!(w.row("r", "", 0).unwrap(), Some(Over::Rows));
+    assert!(w.end_trace().unwrap().is_empty());
+    // New text: five rows of 3.9 MiB that share nothing are over 16 MiB.
+    let texts: Vec<String> = (0..5).map(|i| format!("{i} ").repeat(3_900_000 / 2)).collect();
+    let got: Vec<_> = texts.iter().map(|t| w.row(t, "", 7).unwrap()).collect();
+    assert_eq!(got, [None, None, None, None, Some(Over::NewText)]);
+    // Whole text: a chat of 3.9 MiB that grows by a word a row is over 1 GiB at its 276th row, with little new text.
+    let mut chat = "history ".repeat(3_900_000 / 8);
+    let mut over = None;
+    for i in 0..300 {
+        chat += "more ";
+        if let Some(o) = w.row(&chat, "", i).unwrap() {
+            over = Some((i, o));
+            break;
+        }
+    }
+    assert_eq!(over, Some((275, Over::WholeText)));
+    whole(&mut w, vec![row("the last trace", "three", 9)], &mut source);
+    assert_eq!((w.rows(), w.new_text()), (3, 63));
+    let made = w.finish(&dir.pack(), ID, GENERATION).unwrap();
+    assert_eq!((made.rows, made.runs), (3, 2));
+    checked(&dir, &Packed { rows: source, over: vec![], made }).unwrap();
+    nothing_left(&dir);
+}
+
+/// A pack has at most 524,288 rows: the trace that would go over them stays out (`Over::Pack`), and the full pack
+/// is a file that the check takes. A run has at most 8,192 rows and a frame at most 4,096 runs: the writer cuts.
+#[test]
+fn a_full_pack_and_the_limits_of_runs_and_frames() {
+    let dir = Folder::new("full");
+    let mut w = Writer::new(&dir.0, FAST).unwrap();
+    let mut source = vec![row("", "", 0); MAX_PACK_ROWS];
+    // 60,000 traces of one row (frames of 4,096 runs), then traces of 9,000 rows (runs of 8,192 rows).
+    let (mut given, mut t) = (0, 0i64);
+    while given < MAX_PACK_ROWS {
+        let n = if given < 60_000 { 1 } else { 9_000.min(MAX_PACK_ROWS - given) };
+        let rows: Vec<Row> = (0..n).map(|i| row(format!("t{} ", t % 97), ["", "x"][i % 2], t + (i / 100) as i64)).collect();
+        for r in &rows {
+            assert_eq!(w.row(&r.input, &r.output, r.at).unwrap(), None);
+        }
+        let numbers = w.end_trace().unwrap();
+        numbers.iter().zip(rows).for_each(|(n, r)| source[*n as usize] = r);
+        (given, t) = (given + n, t + 1000);
+    }
+    assert_eq!(w.rows() as usize, MAX_PACK_ROWS);
+    assert_eq!(w.row("one row more", "", 0).unwrap(), Some(Over::Pack));
+    let made = w.finish(&dir.pack(), ID, GENERATION).unwrap();
+    assert_eq!(made.rows as usize, MAX_PACK_ROWS);
+    // 60,000 runs of one row, and each trace of 9,000 rows is two runs: 8,192 rows and 808.
+    let traces = (MAX_PACK_ROWS - 60_000).div_ceil(9_000);
+    assert_eq!(made.runs as usize, 60_000 + 2 * traces - 1 + ((MAX_PACK_ROWS - 60_000) % 9_000 > 8_192) as usize);
+    assert!(made.frames >= 60_000 / MAX_FRAME_RUNS as u32);
+    let c = checked(&dir, &Packed { rows: source, over: vec![], made }).unwrap();
+    assert_eq!(c.rows as usize, MAX_PACK_ROWS);
+}
+
+/// The directory has at most 8 MiB. A pack of 524,288 frames of one row, each far in time from the one before, would
+/// have more: the pack fails with the reason, and no file is left.
+#[test]
+fn a_directory_over_its_limit_fails_the_pack_and_leaves_no_file() {
+    let dir = Folder::new("directory");
+    let mut w = Writer::new(&dir.0, Shape { frame: 1, ..FAST }).unwrap();
+    for i in 0..MAX_PACK_ROWS as i64 {
+        assert_eq!(w.row("x", "", if i % 2 == 0 { i64::MIN / 2 + i } else { i64::MAX / 2 - i }).unwrap(), None);
+        w.end_trace().unwrap();
+    }
+    match w.finish(&dir.pack(), ID, GENERATION) {
+        Err(Fault::Limit(m)) => assert!(m.contains("bytes in the directory, over the limit of 8388608"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(std::fs::read_dir(&dir.0).unwrap().next().is_none(), "a file is left");
+}
+
+/// A table of pages has at most 8 MiB. With one key on each page, 400,000 words would have more: the pack fails.
+#[test]
+fn a_table_of_pages_over_its_limit_fails_the_pack() {
+    let dir = Folder::new("table");
+    let mut w = Writer::new(&dir.0, Shape { page: 1, ..FAST }).unwrap();
+    let text: String = (0..400_000).map(|i| format!("w{i} ")).collect();
+    assert_eq!(w.row(&text, "", 0).unwrap(), None);
+    w.end_trace().unwrap();
+    match w.finish(&dir.pack(), ID, GENERATION) {
+        Err(Fault::Limit(m)) => assert!(m.contains("bytes in a table of pages, over the limit of 8388608"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(std::fs::read_dir(&dir.0).unwrap().next().is_none(), "a file is left");
+}
+
+/// Lists 2 to 16 at most; and choices that make no file are refused before a row is taken.
+#[test]
+fn choices_over_a_limit_are_refused() {
+    let dir = Folder::new("choices");
+    for shape in [Shape { depth: 17, ..SHAPE }, Shape { depth: 0, ..SHAPE }, Shape { every: 0, ..SHAPE }, Shape { page: 0, ..SHAPE }] {
+        assert!(matches!(Writer::new(&dir.0, shape), Err(Fault::Limit(_))), "{shape:?}");
+    }
+    // 16 lists are right. The text has one word 40 times, so each list has one key.
+    let traces = vec![vec![row("again ".repeat(40), "", 1)]];
+    let p = pack(&dir, &traces, Shape { depth: 16, every: 1, ..FAST }).unwrap();
+    assert_eq!(p.made.lists.len(), MAX_LISTS);
+    assert_eq!(checked(&dir, &p).unwrap().lists.len(), MAX_LISTS);
+}
+
+/// At most 256 popular blocks, and at most `Shape::blocks` bytes of them: a block with no room is left out, and
+/// the pack does not fail for it. Here each of 300 lines is a block of its own, for no two lines are in the same runs.
+#[test]
+fn popular_blocks_over_their_limits_are_left_out() {
+    let head = format!("{}\n", "the same first line of every run ".repeat(10));
+    let line = |i: usize| format!("line {i} of the start that many runs share, with words of its own: n{i}x n{i}y n{i}z\n");
+    let traces: Vec<Vec<Row>> = (0..40)
+        .map(|k| {
+            let first = head.clone() + &(0..300).filter(|i| (i + k) % 3 != 0).map(line).collect::<String>();
+            vec![row(first.clone(), "", k as i64), row(first + "and a question", "an answer", k as i64 + 1)]
+        })
+        .collect();
+    let dir = Folder::new("blocks");
+    let p = pack(&dir, &traces, FAST).unwrap();
+    assert_eq!(p.made.blocks as usize, MAX_BLOCKS);
+    let c = checked(&dir, &p).unwrap();
+    assert_eq!(c.blocks as usize, MAX_BLOCKS);
+    // Every row of a block has its text: the blocks name rows.
+    assert!(c.block_rows > 256);
+    // Little room: fewer blocks, and no more bytes than the room.
+    let room = 3000;
+    let p = pack(&dir, &traces, Shape { blocks: room, ..FAST }).unwrap();
+    assert!(p.made.blocks > 0 && (p.made.blocks as usize) < MAX_BLOCKS, "{}", p.made.blocks);
+    let c = checked(&dir, &p).unwrap();
+    assert_eq!(c.blocks, p.made.blocks);
+    // No room at all: no part of blocks.
+    let p = pack(&dir, &traces, Shape { blocks: 2, ..FAST }).unwrap();
+    assert_eq!((p.made.blocks, p.made.parts[BLOCKS as usize]), (0, 0));
+    checked(&dir, &p).unwrap();
+}
+
+/// A pack of no row and a pack of one empty row are files that the check takes.
+#[test]
+fn an_empty_pack_and_an_empty_row() {
+    let dir = Folder::new("empty");
+    let p = pack(&dir, &[], SHAPE).unwrap();
+    assert_eq!((p.made.rows, p.made.frames, p.made.start_text), (0, 0, 0));
+    let c = checked(&dir, &p).unwrap();
+    assert_eq!((c.rows, c.words), (0, 0));
+    let p = pack(&dir, &[vec![row("", "", -5)]], SHAPE).unwrap();
+    assert_eq!((p.made.rows, p.made.runs, p.made.frames, p.made.words), (1, 1, 1, 0));
+    checked(&dir, &p).unwrap();
+    assert_eq!(check::check_alone(&dir.pack(), &dir.0).unwrap().rows, 1);
+    // A row with no document (section 3.14) is right when it is empty.
+    let c = check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |_: u32| Ok(None)).unwrap();
+    assert_eq!((c.rows, c.empty_rows), (1, 1));
+}
+
+/// The check is of this pack and of this generation, and of these texts: another id, another generation, a row of
+/// another start, and a row with no document that has a text are refused.
+#[test]
+fn the_check_is_of_this_pack_and_of_this_source() {
+    let (traces, _) = store(3);
+    let dir = Folder::new("source");
+    let p = pack(&dir, &traces, FAST).unwrap();
+    checked(&dir, &p).unwrap();
+    let source = |change: &dyn Fn(u32, &mut Text) -> bool| {
+        check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |n: u32| {
+            let r = &p.rows[n as usize];
+            let mut t = Text { input: r.input.clone(), output: r.output.clone(), started_at: r.at };
+            Ok(change(n, &mut t).then_some(t))
+        })
+    };
+    let says = |r: Res<Checked>, words: &str| {
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains(words), "{e}");
+    };
+    says(check::check(&dir.pack(), &dir.0, ID + 1, GENERATION, &mut |_: u32| panic!("no row is asked")), "not pack 8 of generation 1");
+    says(check::check(&dir.pack(), &dir.0, ID, GENERATION + 1, &mut |_: u32| panic!("no row is asked")), "not pack 7 of generation 2");
+    let last = p.rows.len() as u32 - 1;
+    says(source(&|n, t| { if n == last { t.input.push('!') } true }), &format!("row {last}: its input is not the one of its source"));
+    says(source(&|n, t| { if n == 0 { t.output.push('!') } true }), "row 0: its output is not the one of its source");
+    let (lo, hi) = (p.rows.iter().map(|r| r.at).min().unwrap(), p.rows.iter().map(|r| r.at).max().unwrap());
+    let first = p.rows.iter().position(|r| r.at == lo).unwrap() as u32;
+    says(source(&|n, t| { if n == first { t.started_at = lo.wrapping_sub(1) } true }), "its start is not between the two times");
+    let latest = p.rows.iter().position(|r| r.at == hi).unwrap() as u32;
+    says(source(&|n, t| { if n == latest { t.started_at = hi.wrapping_add(1) } true }), "its start is not between the two times");
+    let with_text = p.rows.iter().position(|r| !r.input.is_empty()).unwrap() as u32;
+    says(source(&|n, _| n != with_text), &format!("row {with_text} has no document and has a text"));
+    // A file that is cut, and a file with one byte changed in each of its parts, are refused by form.
+    let good = std::fs::read(dir.pack()).unwrap();
+    let foot = Footer::read(good.len() as u64, |at, n| Ok(good[at as usize..at as usize + n].to_vec())).unwrap();
+    for part in &foot.parts {
+        if part.len == 0 {
+            continue;
+        }
+        let mut b = good.clone();
+        b[(part.at + part.len / 2) as usize] ^= 0x10;
+        std::fs::write(dir.pack(), &b).unwrap();
+        says(checked(&dir, &p), "its checksum is another");
+    }
+    std::fs::write(dir.pack(), &good[..good.len() - 1]).unwrap();
+    assert!(matches!(checked(&dir, &p), Err(Fault::Wrong(_))));
+    std::fs::write(dir.pack(), &good).unwrap();
+    checked(&dir, &p).unwrap();
+}
+
+// ---- memory ----
+
+/// One trace of a store like the runs of an agent: a system prompt of lines that all traces share, then a chat that
+/// grows by a message and by the output of a tool each row. The words are of a list of 40,000 (few are common), and
+/// some rows carry text that is in no other row (ids, numbers). The same `t` gives the same trace.
+fn agent_trace(t: u64) -> Vec<Row> {
+    use std::fmt::Write;
+    let r = &mut Rng(0xA6E27 + t);
+    let word = |r: &mut Rng, s: &mut String| {
+        let u = r.below(1 << 20) as f64 / (1 << 20) as f64;
+        let _ = write!(s, "w{}", (u * u * u * 40_000.0) as u32);
+    };
+    let mut input = String::new();
+    for l in 0..40 {
+        let p = &mut Rng(7000 + l);
+        for _ in 0..12 {
+            word(p, &mut input);
+            input.push(' ');
+        }
+        input.push('\n');
+    }
+    let _ = writeln!(input, "The task of run {t}:");
+    let mut rows = vec![];
+    for i in 0..5 + r.below(36) {
+        for _ in 0..40 + r.below(500) {
+            word(r, &mut input);
+            input += if r.one_in(12) { ".\\n" } else if r.one_in(9) { "\n" } else { " " };
+        }
+        if r.one_in(4) {
+            // the output of a tool: lines of ids that no other row has
+            for _ in 0..10 + r.below(60) {
+                let _ = writeln!(input, "{{\"id\":\"{:016x}\",\"path\":\"src/m{}/f{}.rs\",\"line\":{}}}", r.next(), r.below(50), r.below(4000), r.below(900));
+            }
+        }
+        let mut output = String::new();
+        for _ in 0..20 + r.below(250) {
+            word(r, &mut output);
+            output.push(' ');
+        }
+        rows.push(Row { input: input.clone(), output: output.clone(), at: 1_767_000_000_000 + 60_000 * t as i64 + 900 * i as i64 });
+        input += &output;
+        input.push('\n');
+    }
+    rows
+}
+
+/// Packs traces of `agent_trace` until the pack has `new_text` bytes of new text, as the job closes a pack, and
+/// checks it against the same traces. Gives what the writer made and the most bytes that this thread held while it
+/// wrote and while it checked, by the allocator.
+fn memory_of(new_text: u64, shape: Shape) -> (Made, Checked, [usize; 2], [f64; 2]) {
+    let dir = Folder::new("memory");
+    let now = std::time::Instant::now;
+    // The row of the pack -> (trace, row of the trace): 8 bytes a row, held outside the count.
+    let mut places: Vec<(u32, u32)> = vec![];
+    let start = now();
+    let (made, write_peak) = counted(|| {
+        let mut w = Writer::new(&dir.0, shape).unwrap();
+        let mut t = 0u64;
+        while w.new_text() < new_text {
+            let rows = agent_trace(t);
+            for r in &rows {
+                assert_eq!(w.row(&r.input, &r.output, r.at).unwrap(), None);
+            }
+            let numbers = w.end_trace().unwrap();
+            ON.set(false);
+            for (i, n) in numbers.iter().enumerate() {
+                if places.len() <= *n as usize {
+                    places.resize(*n as usize + 1, (0, 0));
+                }
+                places[*n as usize] = (t as u32, i as u32);
+            }
+            ON.set(true);
+            t += 1;
+        }
+        w.finish(&dir.pack(), ID, GENERATION).unwrap()
+    });
+    let write_seconds = start.elapsed().as_secs_f64();
+    let start = now();
+    let (c, check_peak) = counted(|| {
+        // The source gives the texts of one trace at a time, as the job reads them from its snapshot.
+        let mut held: (u32, Vec<Row>) = (u32::MAX, vec![]);
+        check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |row: u32| {
+            let (t, i) = places[row as usize];
+            if held.0 != t {
+                held = (t, agent_trace(t as u64));
+            }
+            let r = &held.1[i as usize];
+            Ok(Some(Text { input: r.input.clone(), output: r.output.clone(), started_at: r.at }))
+        })
+        .unwrap()
+    });
+    nothing_left(&dir);
+    (made, c, [write_peak, check_peak], [write_seconds, start.elapsed().as_secs_f64()])
+}
+
+/// The memory of the writer and of the check does not grow with the pack: a pack of 6 MiB of new text, with lists
+/// that go to the disk every 2 MiB, stays under 96 MiB. (What zstd allocates in C is not in the count: see the test
+/// of the full pack.)
+#[test]
+fn the_memory_of_a_small_pack_is_bounded() {
+    let (made, c, peaks, _) = memory_of(6 << 20, Shape { level: 3, chunk: 2 << 20, ..SHAPE });
+    println!("a pack of {} bytes of new text, {} rows, {} bytes: the writer held {} bytes, the check {}", made.new_text, made.rows, made.bytes, peaks[0], peaks[1]);
+    assert!(made.new_text >= 6 << 20 && c.lists.len() == 7);
+    assert!(peaks[0] < 96 << 20 && peaks[1] < 96 << 20, "{peaks:?}");
+}
+
+/// The stop rule of gate 2: a pack of 64 MiB of new text, with the choices of the product (zstd 19, a start text of
+/// up to 4 MiB, lists 2 to 8), is written and checked with less than 512 MiB. The allocator counts the bytes of
+/// Rust of the thread; `resident` is the most memory of the whole process as the system counts it, with what zstd
+/// holds in C. It takes minutes, so it runs by name:
+/// `cargo test --release -p magpiedb --test pack_write -- --ignored --nocapture --test-threads=1 a_full_pack`.
+#[test]
+#[ignore]
+fn the_memory_of_a_full_pack_is_under_512_mib() {
+    let before = most_resident();
+    let (made, c, peaks, seconds) = memory_of(64 << 20, SHAPE);
+    let resident = most_resident();
+    println!(
+        "MEASURED {}",
+        serde_json::json!({"new_text": made.new_text, "rows": made.rows, "runs": made.runs, "frames": made.frames, "file_bytes": made.bytes, "packed_frames": made.packed_frames, "start_text": made.start_text,
+            "whole_text": c.whole_text, "words": made.words, "word_rows": c.word_rows, "lists": c.lists, "blocks": made.blocks,
+            "writer_peak_bytes": peaks[0], "check_peak_bytes": peaks[1], "process_resident_before": before, "process_most_resident": resident,
+            "writer_seconds": seconds[0], "check_seconds": seconds[1]})
+    );
+    assert!(made.new_text >= 64 << 20 && made.start_text <= MAX_START);
+    assert!(peaks[0] < 512 << 20 && peaks[1] < 512 << 20, "{peaks:?}");
+    assert!(resident == 0 || resident < 512 << 20, "the process had {resident} bytes");
+}

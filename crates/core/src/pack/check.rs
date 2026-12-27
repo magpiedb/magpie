@@ -422,8 +422,9 @@ impl Check {
             }
         }
         let rows_bytes: usize = word_pages.iter().chain(key_pages.iter().flatten()).map(|p| p.rows.1).sum();
-        // About 16 MiB of entries in a file, and at most 256 files.
-        let files = (rows_bytes * 3 / (16 << 20) + 1).min(256).min(self.frames.len().max(1));
+        // About 4 MiB of entries in a file (an entry takes about three times its bytes in a page of rows, and in memory
+        // four times that), and at most 512 files.
+        let files = (rows_bytes * 3 / (4 << 20) + 1).min(512).min(self.frames.len().max(1));
         let text: u64 = self.frames.iter().map(|f| f.plain as u64).sum();
         let (mut starts, mut run, mut sum) = (vec![0u32], 0u32, 0u64);
         for f in &self.frames {
@@ -435,7 +436,7 @@ impl Check {
         let mut buckets = Buckets { files: vec![], starts };
         for i in 0..buckets.starts.len() {
             let p = dir.join(format!("runs-{i}"));
-            buckets.files.push((p.clone(), BufWriter::with_capacity(64 << 10, File::create(&p)?)));
+            buckets.files.push((p.clone(), BufWriter::with_capacity(8 << 10, File::create(&p)?)));
         }
         (self.sum_words, self.sum_runs) = (vec![0; self.runs.len()], vec![0; self.runs.len()]);
         self.list_1(&word_pages, &mut buckets)?;
