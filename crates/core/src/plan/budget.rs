@@ -6,14 +6,16 @@
 //! - the word cache of a batch (`BatchWords`), a sublimit of `WORD_BYTES` inside W;
 //! - the plan of one text: its scratch while it is planned, and what its document gets (`plan::Planned`) until the
 //!   document is made;
+//! - in a load the room of the texts whose words are made later (`plan::Room`), until they are made: at most 48 MiB and one
+//!   word cache, and 16 MiB stay free for the tables;
 //! - a load (gate 3d): everything it holds while it runs, in the reload sublimit of `RELOAD_BYTES` inside W, by a
 //!   lease that grows as the load needs it (`load::load_in`); the tables it makes are W's own from their birth
 //!   (`load::Stage::give`, `Tables::of_load`).
 //!
 //! Under pressure nothing that is accepted fails (design 2.2): a text with no room for its plan is written whole; a
 //! text with a pointer whose words do not fit, even in an empty cache, becomes own text (its pointers are own pieces,
-//! decided before anything of the table changes); a table with no room for what it would learn stops learning (its
-//! stop place, as at `TABLE_LIMIT`); a trial (3.6) with no room fails, and the text follows the rules of a changed
+//! decided before anything of the table changes; in a load a text that finds no room to wait gets its words at once);
+//! a table with no room for what it would learn stops learning (its stop place, as at `TABLE_LIMIT`); a trial (3.6) with no room fails, and the text follows the rules of a changed
 //! text (row 1, or a dirty hour and its rebuild). Between two operations the store evicts the tables of committed traces
 //! (the facts stay in the cache, D677), and asks for a commit when the pending tables alone hold W (`Budget::pressed`).
 //!
@@ -71,6 +73,14 @@ pub const COUNT_NAMES: [&str; 11] = [
 pub const LARGEST_TABLES: usize = 11;
 pub const LARGEST_TABLES_AT_A_STOP: usize = 12;
 
+/// Notes of W: the texts with a pointer by who made their words. The writer thread before the table changed (all of them
+/// outside a load); in a load after it (`plan::finish_all`) the writer thread, or a thread next to it; and a text that had
+/// no room then (0 in a correct build).
+pub const WORDS_NOW: usize = 13;
+pub const WORDS_LATER: usize = 14;
+pub const WORDS_OF_A_HELPER: usize = 15;
+pub const WORDS_WITH_NO_ROOM: usize = 16;
+
 /// The accounts of one writer: W, and inside it the word cache and the reload sublimit (of the phase `Load`: its
 /// blocks are a load's own, `piece_memory::Account::sub_as`). The counts are on W (`COUNT_NAMES`).
 #[derive(Clone)]
@@ -98,6 +108,11 @@ impl Budget {
         let words = w.sub("words", words);
         let reload = w.sub_as("reload", Phase::Load, reload);
         Budget { w, words, reload }
+    }
+    /// With no limit and no phase: for what must not fail (`plan::finish_all`).
+    pub fn unmetered() -> Budget {
+        let a = pm::unmetered();
+        Budget { w: a.clone(), words: a.clone(), reload: a.clone() }
     }
     /// The word cache's sublimit (for the ledger of a store: `testing::ledger`).
     pub fn words(&self) -> &Arc<Account> {

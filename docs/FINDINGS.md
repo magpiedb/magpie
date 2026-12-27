@@ -12261,6 +12261,113 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 - One block that is larger than the limit of 32 MiB stays until the next one comes (a span of 48 MiB is one block).
 - The limit is for each open store. The memory of a server with many tenants in use was not measured.
 
+## F208. A load with pieces left more segments than one without; now it leaves as many or fewer
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, busy with other work. One run for each number. Files: `results/anu72-writes/segments.jsonl`. Decisions D730, D733 to D735.
+
+**Why it matters.** Each query looks at each segment. A load with pieces left up to twice as many, so searches after a load cost more.
+
+**The causes**, found with a print line for each group of a load:
+
+- The memory of the pieces (141 MiB) came off the groups, so each group was smaller.
+- The room of a document was counted with its list of values two times, so a group ended early.
+- The documents of a load with pieces hold 4 to 5% more, so a set could need one group more.
+- A commit for the facts or for the time cut a group in two.
+- A segment that got full near the end of a group left a very small one behind it.
+
+| Segments, bytes of the store | Off, before | Off, now | On, before | On, now |
+|---|---|---|---|---|
+| `small`, load | 19, 468,295,448 | 17, 465,775,190 | 24, 490,016,520 | **17**, 475,528,444 |
+| `small`, extra load | 22, 524,339,128 | 20, 521,837,151 | 28, 557,701,100 | **20**, 533,202,461 |
+| `heavy`, load | 64, 1,592,851,759 | 64, 1,592,852,187 | 70, 1,089,281,384 | **64**, 1,080,507,327 |
+| `heavy`, extra load | 10, 1,777,050,103 | 10, 1,777,050,203 | 17, 1,082,909,167 | **10**, 1,078,416,507 |
+| `real-wildchat`, load | 14, 537,474,002 | 13, 536,321,432 | 28, 538,438,950 | **12**, 530,866,683 |
+
+Before is commit 542920d8, now is c86c12c5.
+
+**What stays.** Right after a load `small` is 2.1% larger with pieces, and 2.2% after the extra load: its texts repeat little, and each segment has its own word lists.
+
+**An import with little memory** (`magpie-server import`, one run each, `results/anu72-writes/import.jsonl`, code c86c12c5). Segments, and the peak memory of the process in MiB:
+
+| `--memory-mb` | `small`, off | `small`, on | `real-lmcache`, off | `real-lmcache`, on |
+|---|---|---|---|---|
+| 960 | 5, 514 | 5, 638 | 6, 541 | 6, 529 |
+| 971 | 28, 780 | 27, 660 | 51, 621 | 15, 584 |
+| 1,024 | 24, 851 | 24, 695 | 44, 578 | 14, 677 |
+| 1,434 | 24, 1,301 | 24, 1,167 | 45, 771 | 12, 740 |
+| 2,048 | 21, 1,697 | 21, 1,557 | 38, 1,105 | 11, 1,188 |
+
+An import works on several threads from 971 MiB, with pieces and without. Before, it did so with pieces at 1,434 but not at 1,024 (commit 542920d8, `small`). Under 971 there are no groups: one thread, few segments. No peak was over its limit.
+
+**A slow machine.** The first rule for the time let a load commit only in the last fifth of it. On the macOS machine of GitHub a group of the test took longer than that fifth, so a commit still cut one. Now the rule asks if the NEXT group would end too late (735c7865).
+
+**Tests.** `a_commit_of_a_load_cuts_no_group_short`, `a_commit_of_a_load_for_its_time_cuts_no_group_short`, `the_end_of_a_group_is_no_segment_of_its_own`, `import_with_pieces`, `the_room_of_a_planned_document_is_enough`.
+
+## F209. A span that is sent again after a restart costs no more with pieces; one with a changed text does
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. Instructions of the process for one `upsert` and its commit, one run each. Files: `results/anu72-writes/probes.jsonl`. Decisions D731, D732.
+
+**The store.** One trace of 128 steps, each with the whole chat before it, so most of a text is in earlier steps. The table has the instructions with pieces, divided by those without.
+
+| What is sent | Before (542920d8) | Now (735c7865) |
+|---|---|---|
+| An early step again, same span, after a restart | 5.75 | **0.66** |
+| The same, no restart, after a quiet time | 6.04 | **0.56** |
+| The same, no restart | 1.04 | 1.04 |
+| The last step again, after a restart | 1.01 | 1.03 |
+| The first step again, after a restart | 1.04 | 1.07 |
+| Two new steps, after a restart | 1.53 | 1.49 |
+| All 128 steps again, after a restart | 2.03 | 1.98 |
+| An early step with a CHANGED text, after a restart | 6.44 | 6.34 |
+
+**The cause of the 5.75.** After a restart nothing in memory knew the text, so it was written whole. Its pieces went, later steps pointed to them, and the whole hour was read and written again. Now the stored span is read first (D732).
+
+**What stays over 1.30.** The changed text: later steps point to its old pieces, so the hour is written again (`hours_rebuilt` 1). Two new steps, and a trace that is sent again whole: OPEN, the work is not split further here.
+
+**The answers.** The export and two answers are equal in the four stores of each row (before and now, with pieces and without).
+
+**Tests.** `a_span_with_the_same_texts_keeps_its_pieces_after_a_reopen` and `a_span_that_is_sent_again_after_a_reopen_is_not_written`.
+
+## F210. The writer thread of a load made the words of every piece; now four threads do
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. Files: `results/anu72-writes/load-words.jsonl`, `load-phases-words.txt`. Decisions D736, D737.
+
+**The cause.** A load has one writer thread and 8 workers. With pieces the writer thread also read the words of each piece, for the search inside a text that is stored as pointers. The workers then had nothing to do.
+
+**The change.** The writer thread still decides in order which piece is new and which one is a pointer. The words need no order. They are made later, for the texts of a batch at once, a trace on one thread, on 4 threads at most.
+
+Samples of the writer thread in one load (one every 2 ms), and the part that is words:
+
+| Set | Off | On, before | On, now | Words, before | Words, now |
+|---|---|---|---|---|---|
+| `small` | 1,602 | 2,423 | 2,404 | 26% | 11% |
+| `heavy` | 3,734 | 5,446 | 4,663 | 59% | 29% |
+| `real-lmcache` | 737 | 1,369 | 1,327 | 31% | 14% |
+
+Instructions of the whole load, on divided by off. The segments and the bytes of the store did not change (17, 64 and 9 segments with pieces).
+
+| Set | Before (735c7865) | Now |
+|---|---|---|
+| `small` | 1.24 | 1.25 |
+| `heavy` | 1.17 | 1.19 |
+| `real-lmcache` | 1.08 | 1.10 |
+
+The small rise is words that are read again: a thread knows only the pieces of its own traces, and the words are forgotten each time the waiting texts are done.
+
+**Eight threads bring nothing.** On `heavy` the words fell to 21% of the writer thread, but it then waited for a free worker (8%). The load had as many samples (4,661).
+
+**What stays, `heavy`.** The largest part of the writer thread is now the wait in a commit for the groups that still run: 42%. A load without pieces waits there too (44%).
+
+**What stays, `real-lmcache`.** The caller is the slow side. It makes the record of the temporary file (18% of its samples), writes it (6%) and cuts the texts (9%). OPEN: a cheaper temporary file.
+
+**What stays, `small`.** It commits three times and not two, because the memory of the pieces comes off the facts (D730).
+
+**The memory.** The waiting texts take their room from the 128 MiB of the writer before the table changes. `tests/load_memory.rs` holds the limit of a load.
+
+**The answers and the bytes.** Three whole loads under the byte counter of gate 6 (`real_load`, `real_compare`, file `load-real.jsonl`): `small`, `heavy`, `real-lmcache`, with a commit for each 64 MiB. The export and 24 of 24 searches are those of pieces off. No byte was used without its reservation, and no reservation was refused.
+
+**Tests.** `the_words_of_a_load_are_made_side_by_side` counts who made the words, and `the_plan_is_the_reference` has the plans of a load.
+
 ## F211. Store once on against off, timed on the code of the switch: every query is inside the lines, and a first load takes 1.4 to 1.6 times longer
 
 **Status: TIMED, answers checked (a wrong answer stops the run).** Date: 2026-12-27. Machine: one macOS laptop, Apple silicon, 10 cores, no other work, **on battery**. Code: ddcc5b79 (the switch D710, the search work D711 to D718, the write work D730 to D735). Files: `results/pieces-on-ab/`.
