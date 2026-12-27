@@ -12155,3 +12155,86 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 - One request at a time, no real bucket. Queries with steps keep the small windows. `*word*` over 30 days still costs more than its list.
 - OPEN: with an empty query, the window loop does not end when two traces start near both ends of a 64-bit number of milliseconds. OTLP cannot send such times; a file made by hand can.
+
+## F202. A `contains` with pieces built its automaton four times and walked four word lists; now one build and two walks, as with pieces off
+
+**Status: COUNTED (instructions and the engine's counts). Not timed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/`. Decisions: D711 to D713. Two of the four data sets are real: the files hold names, hashes and counts only.
+
+**In plain words.** A search for a part of a word did the same work several times when store once (`pieces`) was on. It now does it once. In one segment (one of the files a store is made of), such a search costs the same with store once on and off. A store with more segments still costs more: each segment is searched alone.
+
+**The causes** (a profile of one call in a loop, then counts).
+
+- One piece: today's query built the automaton of the pattern for each text field, and the fast search of pieces built it again for each. Four builds with pieces, two without. One build is about 20 M instructions for a `contains` and 4.4 M for a `prefix`.
+- Several pieces: the count of the word limit walked the own word list and the list of W, and C walked the list of the stitches. With today's query of the output that is four walks of a whole list. Pieces off has two.
+- As loaded: on `small` each segment costs the same on both sides (114.4 M instructions off, 114.7 M on, before the change). The store with pieces has more segments.
+
+**What changed.**
+
+- One automaton for a query (D711, `fast::Part::pattern`). Both text fields and the fast search share it. Pieces off gains too: two builds became one.
+- The count does not walk W (D712). It tests the kept list of the words that only W has. A piece with no letters before it tests only the words with its start.
+- C does not walk the stitches' list (D713). Each word that the count meets is looked up there.
+
+**Instructions of one warm call**, with pieces divided by without, before -> now (`crates/core/tests/text_cost.rs`: the whole process, the middle of 3 rounds; before is 542920d8, now is 0f4f43e8). Every answer is equal on the four sides. Segments are in brackets.
+
+The same data in ONE segment:
+
+| Case | `small-one-x` (1 off, 1 on) | `heavy-one-x` (1 off, 1 on) | `real-wildchat-one` (1 off, 1 on) | `real-swe-smith-one` (1 off, 1 on) |
+|---|---:|---:|---:|---:|
+| q12 contains of one piece, count and newest 50 | 1.13 -> 1.00 | 1.26 -> 1.00 | 1.04 -> 1.00 | 0.91 -> 0.81 |
+| contains of one piece | 1.13 -> 1.01 | 1.26 -> 1.00 | 1.04 -> 1.00 | 0.92 -> 0.81 |
+| prefix of one piece | 1.42 -> 1.00 | 1.96 -> 1.00 | 1.94 -> 1.00 | 1.94 -> 1.00 |
+| contains of several pieces | 1.84 -> 1.02 | 1.93 -> 1.03 | 1.27 -> 1.05 | 1.31 -> 0.84 |
+| prefix of several pieces | 1.07 -> 1.06 | 1.05 -> 1.04 | 1.03 -> 1.01 | 1.05 -> 1.02 |
+| contains, from | 1.13 -> 1.00 | 1.26 -> 1.00 | 1.04 -> 1.00 | 0.92 -> 0.81 |
+| contains, kind | 1.13 -> 1.00 | 1.26 -> 1.00 | 1.01 -> 1.00 | 0.92 -> 0.81 |
+| contains, user | 1.13 -> 1.00 | 1.26 -> 1.01 | 1.04 -> 0.99 | 0.92 -> 0.81 |
+| errorText contains | 1.00 -> 1.00 | 1.00 -> 1.00 | no such data | 1.00 -> 1.00 |
+
+As the bench loads it (`-x`: after the extra load):
+
+| Case | `small` (19 off, 24 on) | `small-x` (22 off, 28 on) | `heavy` (64 off, 70 on) | `heavy-x` (10 off, 17 on) | `real-wildchat` (14 off, 28 on) | `real-swe-smith` (17 off, 17 on) |
+|---|---:|---:|---:|---:|---:|---:|
+| q12 contains of one piece, count and newest 50 | 1.30 -> 1.26 | 1.30 -> 1.27 | 1.08 -> 1.07 | 1.25 -> 1.19 | 1.13 -> 1.09 | 0.92 -> 0.83 |
+| contains of one piece | 1.27 -> 1.26 | 1.28 -> 1.26 | 1.07 -> 1.07 | 1.23 -> 1.19 | 1.11 -> 1.12 | 0.87 -> 0.82 |
+| prefix of one piece | 1.43 -> 1.06 | 1.40 -> 1.06 | 1.46 -> 1.09 | 1.94 -> 1.04 | 1.91 -> 1.18 | 1.81 -> 1.02 |
+| contains of several pieces | 2.31 -> 1.29 | 2.22 -> 1.29 | 1.81 -> 1.12 | 1.97 -> 1.23 | 1.37 -> 1.16 | 1.40 -> 0.86 |
+| prefix of several pieces | 1.24 -> 1.13 | 1.25 -> 1.15 | 1.40 -> 1.26 | 1.11 -> 1.07 | 1.32 -> 1.15 | 1.28 -> 1.05 |
+| contains, from | 1.27 -> 1.26 | 1.27 -> 1.27 | 1.07 -> 1.07 | 1.02 -> 0.98 | 1.04 -> 1.01 | 0.87 -> 0.84 |
+| contains, kind | 1.27 -> 1.26 | 1.28 -> 1.26 | 1.07 -> 1.07 | 1.23 -> 1.19 | 0.99 -> 1.00 | 0.87 -> 0.83 |
+| contains, user | 1.27 -> 1.26 | 1.27 -> 1.26 | 1.04 -> 1.03 | 1.05 -> 0.99 | 1.09 -> 1.09 | 0.92 -> 0.86 |
+| errorText contains | 1.02 -> 1.01 | 1.01 -> 1.01 | 1.01 -> 1.01 | 1.01 -> 1.00 | no such data | 1.01 -> 1.00 |
+
+**Q12 in instructions** (count, then the newest 50; off before, off now, on before, on now).
+
+| Store | off before | off now | on before | on now |
+|---|---:|---:|---:|---:|
+| `small`, one segment | 314.1 M | 274.9 M | 354.9 M | 275.8 M |
+| `heavy`, one segment | 313.4 M | 273.1 M | 395.0 M | 273.7 M |
+| `small` as loaded, extra | 5,043.7 M | 5,023.5 M | 6,551.4 M | 6,365.1 M |
+| `heavy` as loaded, extra | 2,345.9 M | 2,318.3 M | 2,940.8 M | 2,758.1 M |
+
+**The engine's counts of one `contains` of several pieces with pieces** (`testing::walks`), before -> now.
+
+| Store (segments) | walks of W | walks of the stitches | words looked up | automaton steps of the count |
+|---|---:|---:|---:|---:|
+| `small`, one segment | 3 -> 0 | 3 -> 0 | 0 -> 3 | 536,236 -> 178,751 |
+| `small` as loaded, extra (28) | 81 -> 0 | 65 -> 0 | 0 -> 81 | 11,906,538 -> 4,812,180 |
+| `heavy` as loaded (70) | 140 -> 0 | 87 -> 0 | 0 -> 105 | 39,778,223 -> 24,326,002 |
+| `real-wildchat` as loaded (28) | 91 -> 0 | 18 -> 0 | 0 -> 54 | 15,789,387 -> 13,135,993 |
+
+**What is left.** As loaded, a `contains` of `small` is 1.26 to 1.29 times pieces off. That is its segments: 24 against 19, and 28 against 22 after the extra load. The search has no more work of its own there. Off itself pays for its segments: 2,511.5 M instructions in 22 segments, 134.7 M in one.
+
+**Tests.**
+
+- `tests/automaton.rs`: one build for a query, with pieces and without, for `contains`, `prefix` and `errorText` (`contains::automaton` counts each build).
+- `tests/limit.rs` and `tests/walks.rs` count no walk of W (count 18 of `testing::walks`); `tests/pfast.rs` counts look-ups and no walk of the stitches (counts 19 and 13).
+- The answers: the tests of the word limit and of the cells compare each answer with a store with no pieces and with the scan, as before.
+
+**Limits.**
+
+- Instructions of one warm call on one machine, not times. The timed run is the lead's.
+- The look-ups of C stop after a quarter of the words of the stitches' list (64 at least). C then walks the list, as before.
+- With no room for the kept list of W the count walks W, as before.
+- OPEN: one word list for the whole store would take the segments out of a `contains`, with pieces and without. Not built.
+
+**Run it.** `cargo test --release -p magpiedb --test automaton --test limit --test walks --test pfast`; counts of a store: the command at the top of `crates/core/tests/text_cost.rs`; the tables: `WIDE=1 CASES="contains of one piece" python3 results/pieces-on-search/table.py contains small@-one-x small@-x`.
