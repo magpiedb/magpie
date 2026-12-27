@@ -1125,7 +1125,8 @@ impl Writer {
                 work.set.resize(r.tree.w, 0);
                 of.iter().for_each(|o| r.tree.add(o.1, &mut work.set));
                 work.has.clear();
-                work.has.extend((0..rows).map(|i| work.set[i >> 6] >> (i & 63) & 1 != 0));
+                let all = planted(21) && of[0].0 % 7 == 3; // a wrong writer: some words are in every row of their run
+                work.has.extend((0..rows).map(|i| all || work.set[i >> 6] >> (i & 63) & 1 != 0));
                 work.code(main);
                 sorter.add(of[0].0, r.run, &work.ends, &work.others);
             }
@@ -1215,7 +1216,7 @@ impl Writer {
                     work.has.clear();
                     for i in (0..rows).filter(|i| planted(7) || (bit(&work.first, *i) && bit(&work.second, *i))) {
                         m += (i < r.tree.main) as usize;
-                        work.has.push(bit(&work.set, i));
+                        work.has.push(bit(&work.set, i) || planted(20));
                     }
                     work.code(m);
                     let id = sorter.id(&key, || key);

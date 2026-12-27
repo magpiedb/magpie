@@ -778,7 +778,6 @@ impl Check {
                 let mut sums = vec![[0u128; 2]; depth + 1]; // for each list: from the list, from the texts
                 let mut run_sum = 0u128; // the keys that are not common, from the texts
                 let mut word_sum = 0u128;
-                common_rows(&self.levels, &mut self.out.lists, &entries.0[of], &entries.1, rows, main, &mut sums)?;
                 run_keys.clear();
                 for i in 0..rows {
                     let (row, (d, keep, at, x, out, y)) = (first + i as u32, head[i]);
@@ -894,6 +893,8 @@ impl Check {
                 if word_sum != self.sum_words[run] {
                     return differs(format!("list 1 is not what the texts of run {run} give: a word with a row too many or too few"));
                 }
+                // List 1 is right for this run, so the rows of its common words are those that list 2 counts from.
+                common_rows(&self.levels, &mut self.out.lists, &entries.0[of], &entries.1, rows, main, &mut sums)?;
                 for n in 2..=depth {
                     if sums[n][0] != sums[n][1] {
                         return differs(format!("list {n} is not what the texts of run {run} give: a common key with a row too many or too few"));

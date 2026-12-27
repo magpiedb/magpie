@@ -284,6 +284,9 @@ struct Packed {
 /// Packs the traces, each with its rows in the order of their start (a tie keeps the order of the source), as the
 /// job will give them.
 fn pack(dir: &Folder, traces: &[Vec<Row>], shape: Shape) -> Res<Packed> {
+    pack_as(dir, traces, shape, ID)
+}
+fn pack_as(dir: &Folder, traces: &[Vec<Row>], shape: Shape, id: u64) -> Res<Packed> {
     let mut w = Writer::new(&dir.0, shape)?;
     let (mut rows, mut over): (Vec<Option<Row>>, Vec<(usize, Over)>) = (vec![], vec![]);
     'traces: for (i, t) in traces.iter().enumerate() {
@@ -305,7 +308,7 @@ fn pack(dir: &Folder, traces: &[Vec<Row>], shape: Shape) -> Res<Packed> {
         }
     }
     assert_eq!(w.rows() as usize, rows.len());
-    let made = w.finish(&dir.pack(), ID, GENERATION)?;
+    let made = w.finish(&dir.pack(), id, GENERATION)?;
     assert_eq!(made.bytes, std::fs::metadata(dir.pack())?.len());
     Ok(Packed { rows: rows.into_iter().map(|r| r.expect("every row of the pack has a row of the source")).collect(), over, made })
 }
@@ -375,4 +378,182 @@ fn made_up_stores_pass_the_check() {
             assert!(sum[k] > 0, "no store has the case {k}");
         }
     }
+}
+
+// ---- the bytes of the trial ----
+
+/// A larger made-up store for the comparison with the trial's writer: many traces that share a start of some lines
+/// (in two variants, so there are popular blocks), enough text for many frames and pages, and the traces at a limit.
+/// `escapes`: every word of the shared start follows the letters `\n`, so a list of longer keys is left out.
+fn corpus(seed: u64, n: usize, escapes: bool, large: bool) -> Vec<Vec<Row>> {
+    let r = &mut Rng(seed);
+    let v = vocabulary(r);
+    let common = 12;
+    let line = |r: &mut Rng| {
+        let n = 10 + r.below(90);
+        text(r, &v, n, common) + ["\n", "\nVARIABLE\n", " VARIABLE\n"][r.below(3)]
+    };
+    let lines: Vec<String> = (0..6).map(|_| line(r)).collect();
+    let prompts: Vec<String> = if escapes {
+        vec![(0..150).map(|_| r.pick(&v).clone() + "\\n").collect()]
+    } else {
+        // The second variant has another fourth line.
+        vec![lines.concat(), [&lines[..3], &[line(r)], &lines[4..]].concat().concat()]
+    };
+    let mut traces = vec![];
+    for t in 0..n {
+        let prompt = if r.one_in(6) { "" } else { &prompts[r.below(prompts.len())] };
+        traces.push(trace(r, &v, 1_767_000_000_000 + 1000 * t as i64, 1, common, prompt));
+    }
+    if large {
+        for (n, words) in [(1usize, 900_000usize), (4, 400_000), (9_000, 3)] {
+            let at = 1_767_000_000_000 + 1000 * traces.len() as i64;
+            traces.push((0..n).map(|i| Row { input: (0..words).map(|k| format!("w{} ", (k * (i + 7)) % 997)).collect(), output: format!("the end of {i}"), at: at + (i % 500) as i64 }).collect());
+        }
+    }
+    traces
+}
+/// The stores that the trial's writer packed too.
+const CORPORA: [(&str, u64, usize, bool, bool); 3] = [("lines", 11, 2500, false, false), ("escapes", 12, 600, true, false), ("limits", 13, 300, false, true)];
+
+/// Writes each store of `CORPORA` as the trial reads it, and its pack with the files that `pack-trial/spec.py` wants:
+/// `PACK_TRIAL_DIR=<folder> cargo test --release -p magpiedb --test pack_write -- --ignored sources`. The commands
+/// that follow: `docs/agent-pack-write.md`.
+#[test]
+#[ignore]
+fn sources_for_the_trial_and_for_the_second_reader() {
+    use std::io::Write;
+    let to = PathBuf::from(std::env::var("PACK_TRIAL_DIR").expect("PACK_TRIAL_DIR"));
+    for (name, seed, n, escapes, large) in CORPORA {
+        let traces = corpus(seed, n, escapes, large);
+        let dir = to.join(name);
+        std::fs::create_dir_all(dir.join("c")).unwrap();
+        // One span a line. The trial sorts the rows of a trace by their start and then by their span id, and the
+        // traces by their first start: the ids here keep the order of the source for a tie.
+        let (mut f, mut at, mut places) = (std::io::BufWriter::new(std::fs::File::create(dir.join("spans.ndjson")).unwrap()), 0u64, std::collections::HashMap::new());
+        for (t, rows) in traces.iter().enumerate() {
+            for (i, r) in rows.iter().enumerate() {
+                let mut s = magpiedb::Span::new(format!("t{t:05}"), format!("s{i:05}"), "agent", r.at);
+                (s.input, s.output) = (r.input.clone(), r.output.clone());
+                let line = serde_json::to_string(&s).unwrap() + "\n";
+                f.write_all(line.as_bytes()).unwrap();
+                places.entry((&r.input, &r.output, r.at)).or_insert_with(Vec::new).push((at, line.len()));
+                at += line.len() as u64;
+            }
+        }
+        f.flush().unwrap();
+        let folder = Folder(dir.join("c"));
+        let p = pack_as(&folder, &traces, SHAPE, 0).unwrap();
+        // For the second reader: the line of the source of each row of the pack. Two equal rows may take each other's line.
+        let lines: Vec<(u64, usize)> = p.rows.iter().map(|r| places.get_mut(&(&r.input, &r.output, r.at)).unwrap().pop().unwrap()).collect();
+        std::fs::write(dir.join("runs.json"), serde_json::json!({"source": dir.join("spans.ndjson"), "runs": [{"lines": lines}]}).to_string()).unwrap();
+        println!("{name}: {:?}", p.made);
+        std::mem::forget(folder);
+    }
+}
+
+fn sha256(path: &std::path::Path) -> String {
+    ring::digest::digest(&ring::digest::SHA256, &std::fs::read(path).unwrap()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What the trial's writer made of each store of `CORPORA` (its file: bytes and SHA-256), and what the second reader
+/// `pack-trial/spec.py` counted in the file of this writer: (word, row) pairs, rows of common longer keys, runs of
+/// other longer keys, popular blocks. How they were made: `docs/agent-pack-write.md`, "The bytes of the trial".
+const THE_TRIAL: [(u64, &str, [u64; 4]); 3] = [
+    (2_583_549, "a53191bef1ba874a2132b11d22e99b80042fab6d25eaf5147355a3e67e305e3b", [1_528_837, 30_859_557, 243_451, 11]),
+    (485_716, "037f49dde939457d88cf6fa347b57ba95744a46a5e3b7be0b03c7161d84ffce4", [382_267, 16_489_348, 48_592, 0]),
+    (390_320, "9226c57d670e76361b3facf79f9aac0fd91f6d245af38c114736ea27f9d66c5c", [270_759, 2_807_034, 32_155, 21]),
+];
+
+/// For the same input and the same choices, the file is the file of the trial's writer, byte for byte: the frames
+/// and their order of rows, the start text, every list and its pages, the popular blocks, the tables, the footer.
+/// The packed bytes are those of zstd 1.6.0 at level 19 (`zstd-sys` 2.2.0 in `Cargo.lock`): with another zstd only
+/// the plain bytes of each block are fixed, and this test must get new numbers.
+#[test]
+fn the_bytes_of_the_trial() {
+    for ((name, seed, n, escapes, large), (bytes, hash, counts)) in CORPORA.into_iter().zip(THE_TRIAL) {
+        let traces = corpus(seed, n, escapes, large);
+        let dir = Folder::new("trial");
+        let p = pack_as(&dir, &traces, SHAPE, 0).unwrap();
+        assert_eq!((p.made.bytes, sha256(&dir.pack()).as_str()), (bytes, hash), "{name}: not the bytes of the trial");
+        assert_eq!(p.over.len(), large as usize, "{name}");
+        let c = check::check(&dir.pack(), &dir.0, 0, GENERATION, &mut |row: u32| {
+            let r = &p.rows[row as usize];
+            Ok(Some(Text { input: r.input.clone(), output: r.output.clone(), started_at: r.at }))
+        })
+        .unwrap();
+        // The check counts what the second reader counted.
+        assert_eq!([c.word_rows, c.lists.iter().map(|l| l[2]).sum(), c.lists.iter().map(|l| l[3]).sum(), c.blocks as u64], counts, "{name}");
+        nothing_left(&dir);
+    }
+}
+
+// ---- a wrong writer ----
+
+/// A store for the planted bugs: the shared start in two variants, escapes, long words, the characters of the mask
+/// in outputs only, traces of several trees.
+fn planted_store() -> Vec<Vec<Row>> {
+    let mut traces = corpus(21, 160, false, false);
+    traces.extend(corpus(22, 40, true, false));
+    // A text of ASCII with the characters of the mask in its output only, long enough to fill a frame alone.
+    traces.push(vec![Row { input: "plain words only ".repeat(40), output: "Straße in İstanbul at 300 \u{212A}".into(), at: 5 }]);
+    traces
+}
+
+/// Each bug of a wrong writer, the choices that make it show, and what the check must say. The check must find
+/// every one (the stop rule of gate 2): a bug that it does not see would be published.
+#[test]
+fn the_check_finds_every_planted_bug() {
+    let traces = planted_store();
+    let small = Shape { frame: 3000, start_text: 3000, page: 700, every: 4, depth: 5, level: 1, ..SHAPE };
+    let one_run_a_frame = Shape { frame: 1, ..small };
+    let many_runs_a_frame = Shape { frame: 200_000, every: 1, ..small };
+    // With no bug every one of these packs passes.
+    for shape in [small, one_run_a_frame, many_runs_a_frame] {
+        let dir = Folder::new("planted");
+        let p = pack(&dir, &traces, shape).unwrap();
+        let c = checked(&dir, &p).unwrap();
+        assert!(c.blocks > 0 && c.lists.len() == 4 && c.lists.iter().all(|l| l[2] > 0) && c.lists[..2].iter().all(|l| l[3] > 0), "the store has not every case: {c:?}");
+    }
+    let bugs: [(u32, &str, Shape, &[&str]); 21] = [
+        (1, "list 1 has not the words of some outputs", small, &["list 1 is not what the texts"]),
+        (2, "list 1 gives the words of a shared piece of input to one row only", small, &["list 1 is not what the texts"]),
+        (3, "the rows of list 1 are told with the main tree at row 0", small, &["list 1 is not what the texts", "names rows that its run does not have"]),
+        (4, "a key of two words on both sides of a cut is not found", small, &["is not what the texts"]),
+        (5, "a key goes over a word that is too long to index", small, &["is not what the texts"]),
+        (6, "a key of three words whose two parts are not of one text", small, &["is not what the texts", "two parts that do not follow each other"]),
+        (7, "the rows of a common longer key are told from all rows of the run", small, &["is not what the texts", "names rows that its run does not have", "bytes too many"]),
+        (8, "a longer key that is not common is left out", small, &["a key that is not common too many or too few"]),
+        (9, "two common words have other numbers in list 2 than in list 1", small, &["is not what the texts", "has not both of its parts"]),
+        (10, "a run of a longer key that is not common is left out", small, &["a key that is not common too many or too few"]),
+        (11, "the mask of a frame is made from the inputs only", one_run_a_frame, &["and its texts need"]),
+        (12, "the times of a frame are those of its first run", many_runs_a_frame, &["is not between the two times"]),
+        (13, "an output loses a space at its end", small, &["its output is not the one of its source"]),
+        (14, "of two words at one position only the first is in list 1", small, &["list 1 is not what the texts"]),
+        (15, "a popular block names a row that has not its text", small, &["and has not its text"]),
+        (16, "the checksum of a part is of other bytes", small, &["its checksum is another"]),
+        (17, "the directory names another first row of the main tree", small, &["main tree of a run of a pack is not where", "names rows that its run does not have", "list 1 is not what the texts"]),
+        (18, "list 1 gives the words of an output to the next row", small, &["list 1 is not what the texts"]),
+        (19, "a table of pages counts the common keys before a page wrong", small, &["another number of common"]),
+        (20, "a common longer key has every row that can have it", small, &["a common key with a row too many or too few"]),
+        (21, "some words of list 1 have every row of their run", small, &["list 1 is not what the texts"]),
+    ];
+    let mut seen = vec![];
+    for (bug, what, shape, words) in bugs {
+        let dir = Folder::new("planted");
+        write::testing::plant(bug);
+        let p = pack(&dir, &traces, shape);
+        write::testing::plant(0);
+        let p = p.unwrap_or_else(|e| panic!("bug {bug} ({what}): the writer itself failed: {e}"));
+        match checked(&dir, &p) {
+            Ok(_) => panic!("bug {bug} ({what}): THE CHECK DID NOT SEE IT"),
+            Err(e) => {
+                let e = e.to_string();
+                assert!(words.iter().any(|w| e.contains(w)), "bug {bug} ({what}): the check failed for another reason: {e}");
+                seen.push(format!("{bug}: {what} -> {e}"));
+            }
+        }
+        nothing_left(&dir);
+    }
+    println!("{}", seen.join("\n"));
 }
