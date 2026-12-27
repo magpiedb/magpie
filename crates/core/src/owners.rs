@@ -11,7 +11,8 @@
 //! Two ways (5.1). `get_trace` (`read_trace`) has every owner in its answer: it copies a piece out of the finished text
 //! that has it, and reads no document twice. Every other read (`Texts`: `get_span`, the export, the previews, the
 //! writer's `stored_texts`, the rebuild, the scan search) looks for the owners. For one trace and hour the map of its own
-//! runs is made once (columns only: `p_in`, `p_out` of each live document of the trace that starts in the hour); the
+//! runs is made once (columns only: `p_in`, `p_out` of each live document of the trace that starts in the hour), the
+//! segment of the reader first and another one only while a piece is not found (on S3 each is a request, F198); the
 //! requests of a document are grouped by owner: an owner is read once for it, also when the cache is smaller than one
 //! piece. A piece with no live owner is an ERROR in both, never a shorter text (the store is damaged).
 
@@ -107,6 +108,20 @@ struct Run {
     base: u32,
 }
 
+/// The own runs of a trace and hour, by number, in the segments that were `looked` at (their places in the list).
+#[derive(Default)]
+struct Map {
+    runs: Vec<Run>,
+    looked: Vec<usize>,
+}
+
+impl Map {
+    fn find(&self, n: u64) -> Option<Run> {
+        let run = self.runs[self.runs.partition_point(|run| run.first <= n).checked_sub(1)?];
+        (n < run.first + run.count).then_some(run)
+    }
+}
+
 /// One text in work: its recipe, the places in it of the pieces of other spans, the owner of each such piece (its
 /// run in the map of the trace and hour), and the pieces got so far.
 struct Plan {
@@ -200,7 +215,7 @@ pub(crate) struct Texts<'a> {
     recipes: HashMap<SegmentId, Option<Arc<Recipes>>>,
     /// Of `Owners::Segments`: the readers that are open.
     stores: HashMap<SegmentId, StoreReader>,
-    maps: HashMap<(String, i64), Arc<Vec<Run>>>,
+    maps: HashMap<(String, i64), Map>,
     map_bytes: usize,
     /// number -> (bytes, the tick of its last use); `used`: tick -> number, the oldest first.
     cache: HashMap<u64, (Arc<str>, u64)>,
@@ -325,12 +340,10 @@ impl<'a> Texts<'a> {
             })
             .collect();
         if plans.iter().any(|p| !p.pointers.is_empty()) {
-            let map = self.map(&trace, hour)?;
+            let map = self.map(seg, &trace, hour, plans.iter().flat_map(|p| p.pointers.iter().map(|i| p.recipe[*i])).collect())?;
             for p in &mut plans {
                 for &i in &p.pointers {
-                    let n = p.recipe[i];
-                    let at = map.partition_point(|run| run.first <= n);
-                    p.owner_of[i] = Some(at.checked_sub(1).map(|a| map[a]).filter(|run| n < run.first + run.count).ok_or_else(|| lost(n, p.which, &d.span_id(), &trace))?);
+                    p.owner_of[i] = Some(map.find(p.recipe[i]).ok_or_else(|| lost(p.recipe[i], p.which, &d.span_id(), &trace))?);
                 }
             }
         }
@@ -470,53 +483,73 @@ impl<'a> Texts<'a> {
         }
     }
 
-    /// The own runs of the live spans of a trace that start in an hour, from the columns of the segments whose
-    /// spans can start in it: once for a trace and hour in a resolver.
-    fn map(&mut self, trace: &str, hour: i64) -> Result<Arc<Vec<Run>>> {
-        if let Some(m) = self.maps.get(&(trace.to_string(), hour)) {
-            return Ok(m.clone());
-        }
-        let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
-        let (mut runs, mut visits) = (Vec::new(), 0);
-        for (i, seg) in self.owners.segs().iter().enumerate() {
-            let ff = seg.fast_fields();
-            let time = ff.i64(f::STARTED_AT)?;
-            if time.values.num_vals() == 0 || from.is_some_and(|from| time.max_value() < from) || to.is_some_and(|to| time.min_value() >= to) {
+    /// The own runs of the live spans of a trace that start in an hour, from the columns of the segments whose spans can
+    /// start in it, until each number of `wanted` has its run: `seg`, the segment of the reader, comes first. A segment is
+    /// looked at once for a trace and hour in a resolver.
+    fn map(&mut self, seg: &SegmentReader, trace: &str, hour: i64, mut wanted: Vec<u64>) -> Result<&Map> {
+        let key = (trace.to_string(), hour);
+        let bytes = |m: &Map| m.runs.capacity() * std::mem::size_of::<Run>() + trace.len() + 64;
+        let mut map = self.maps.remove(&key).unwrap_or_default();
+        self.map_bytes = self.map_bytes.saturating_sub(bytes(&map));
+        let segs = self.owners.segs();
+        let own = segs.iter().position(|s| s.segment_id() == seg.segment_id());
+        let mut visits = 0;
+        wanted.retain(|n| map.find(*n).is_none());
+        for i in own.into_iter().chain(0..segs.len()) {
+            if wanted.is_empty() {
+                break;
+            }
+            if map.looked.contains(&i) {
                 continue;
             }
-            let inv = seg.inverted_index(self.fs.trace_id)?;
-            let Some(info) = inv.terms().get(trace.as_bytes())? else { continue };
-            let p = [ff.u64(f::PIECE_COLUMNS[0])?, ff.u64(f::PIECE_COLUMNS[1])?];
-            let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
-            let mut doc = list.doc();
-            while doc != TERMINATED {
-                // A dead document is no owner: I1 gives a live one, and after a purge a dead one cannot be read.
-                if !seg.is_deleted(doc) && time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour) {
-                    visits += 1;
-                    for (which, column) in p.iter().enumerate() {
-                        let mut base = 0u32;
-                        for v in column.values_for_doc(doc) {
-                            let r = cut::run_of(v);
-                            runs.push(Run { first: r.start, count: r.end - r.start, seg: i as u32, doc, which: which as u8, base });
-                            base += (r.end - r.start) as u32;
-                        }
-                    }
-                }
-                doc = list.advance();
+            map.looked.push(i);
+            let before = map.runs.len();
+            visits += runs_of(&self.fs, &segs[i], i as u32, trace, hour, &mut map.runs)?;
+            if map.runs.len() > before {
+                map.runs.sort_unstable_by_key(|r| r.first);
+                wanted.retain(|n| map.find(*n).is_none());
             }
         }
         count(&self.counts, 0, visits);
-        runs.sort_unstable_by_key(|r| r.first);
-        let bytes = runs.capacity() * std::mem::size_of::<Run>() + trace.len() + 64;
-        if self.map_bytes + bytes > self.limit {
+        if self.map_bytes + bytes(&map) > self.limit {
             // ponytail: forget every map; an order of use if exports of many big trace hours show it
             (self.maps, self.map_bytes) = (HashMap::new(), 0);
         }
-        let map = Arc::new(runs);
-        self.map_bytes += bytes;
-        self.maps.insert((trace.to_string(), hour), map.clone());
-        Ok(map)
+        self.map_bytes += bytes(&map);
+        Ok(self.maps.entry(key).insert_entry(map).into_mut())
     }
+}
+
+/// Puts the own runs of the live spans of a trace that start in an hour, in one segment, at the end of `runs`. Gives how
+/// many spans it looked at.
+fn runs_of(fs: &Fields, seg: &SegmentReader, at: u32, trace: &str, hour: i64, runs: &mut Vec<Run>) -> Result<usize> {
+    let ff = seg.fast_fields();
+    let time = ff.i64(f::STARTED_AT)?;
+    let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
+    if time.values.num_vals() == 0 || from.is_some_and(|from| time.max_value() < from) || to.is_some_and(|to| time.min_value() >= to) {
+        return Ok(0);
+    }
+    let inv = seg.inverted_index(fs.trace_id)?;
+    let Some(info) = inv.terms().get(trace.as_bytes())? else { return Ok(0) };
+    let p = [ff.u64(f::PIECE_COLUMNS[0])?, ff.u64(f::PIECE_COLUMNS[1])?];
+    let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
+    let (mut doc, mut visits) = (list.doc(), 0);
+    while doc != TERMINATED {
+        // A dead document is no owner: I1 gives a live one, and after a purge a dead one cannot be read.
+        if !seg.is_deleted(doc) && time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour) {
+            visits += 1;
+            for (which, column) in p.iter().enumerate() {
+                let mut base = 0u32;
+                for v in column.values_for_doc(doc) {
+                    let r = cut::run_of(v);
+                    runs.push(Run { first: r.start, count: r.end - r.start, seg: at, doc, which: which as u8, base });
+                    base += (r.end - r.start) as u32;
+                }
+            }
+        }
+        doc = list.advance();
+    }
+    Ok(visits)
 }
 
 /// Where the pieces of one own run are in the answer of `read_trace`.

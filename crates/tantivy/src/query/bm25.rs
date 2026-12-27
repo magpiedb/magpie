@@ -30,7 +30,7 @@ impl Bm25StatisticsProvider for Searcher {
 
         for segment_reader in self.segment_readers() {
             let inverted_index = segment_reader.inverted_index(field)?;
-            total_num_tokens += inverted_index.total_num_tokens();
+            total_num_tokens += inverted_index.total_num_tokens()?;
         }
         Ok(total_num_tokens)
     }

@@ -101,6 +101,9 @@ pub(crate) fn text(bytes: &[u8]) -> Result<&str> {
 
 /// The first `n` characters of a stored text: only the bytes that can hold them are looked at.
 pub(crate) fn first(bytes: &[u8], n: usize) -> Result<&str> {
+    if bytes.len() <= n {
+        return text(bytes); // a character has at least one byte
+    }
     let part = &bytes[..bytes.len().min(n.saturating_mul(4))];
     let good = match std::str::from_utf8(part) {
         Ok(t) => t,

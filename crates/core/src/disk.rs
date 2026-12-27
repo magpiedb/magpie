@@ -159,7 +159,7 @@ fn text_counts(st: &Store) -> Value {
         let (mut words, mut entries, mut positions) = (0u64, 0u64, 0u64);
         for seg in s.segment_readers() {
             let inv = seg.inverted_index(field).unwrap();
-            positions += inv.total_num_tokens();
+            positions += inv.total_num_tokens().unwrap();
             let mut stream = inv.terms().stream().unwrap();
             while stream.advance() {
                 (words, entries) = (words + 1, entries + stream.value().doc_freq as u64);

@@ -5,16 +5,17 @@
 //!   reads <data dir> <store>              one JSON line for each read; `answer` is a hash of what the read gave
 //!   reads <data dir> <store> cold         what each read asks from a bucket when nothing of it is in the cache: the
 //!                                         ranged requests and their bytes, by the rule of the reader of crates/s3
+//!                                         (`READS_BLOCK_KB`: another block than its 256 KB)
 //!
 //! Compare two stores of one data set (pieces off and on), or two builds on one store: the answers must be equal.
 //! The lines hold counts and hashes only, no text of the data set.
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use magpiedb::*;
 use serde_json::{json, Value};
@@ -67,6 +68,10 @@ fn hash(s: &[u8]) -> u64 {
 /// `f` once cold, then warm: the counts of one warm call (the mean of `n`, n so that they are over 200 M
 /// instructions, at most 400).
 fn row(name: &str, calls: usize, mut f: impl FnMut() -> Result<u64>) -> Result<()> {
+    // For a profiler: `READS_LOOP=<a part of the name>` runs this read again and again.
+    while std::env::var("READS_LOOP").is_ok_and(|part| name.contains(&part)) {
+        f()?;
+    }
     let a = now();
     let answer = f()?;
     let b = now();
@@ -100,13 +105,17 @@ fn of_span(h: &mut DefaultHasher, s: &Span) {
 }
 
 /// A folder that is read as `magpie_s3::Reader` reads one (blocks of 256 KB, one request for each run of blocks that are
-/// not in the cache), and only counts. `seen`: the blocks in the cache, the requests, their bytes.
+/// not in the cache), and only counts.
 #[derive(Clone, Debug)]
 struct Bucket {
     inner: tantivy::directory::MmapDirectory,
     sub: &'static str,
-    seen: Arc<Mutex<(HashSet<(String, usize)>, u64, u64)>>,
+    seen: Arc<Mutex<Seen>>,
 }
+
+/// The blocks in the cache; the requests and their bytes, by the kind of the file.
+#[derive(Debug, Default)]
+struct Seen(HashSet<(String, usize)>, BTreeMap<String, [u64; 2]>);
 
 #[derive(Debug)]
 struct BucketFile(Arc<dyn FileHandle>, String, Bucket);
@@ -119,14 +128,17 @@ impl HasLen for BucketFile {
 
 impl FileHandle for BucketFile {
     fn read_bytes(&self, r: Range<usize>) -> std::io::Result<OwnedBytes> {
-        const BLOCK: usize = 256 << 10;
+        static BLOCK: LazyLock<usize> = LazyLock::new(|| std::env::var("READS_BLOCK_KB").map_or(256, |kb| kb.parse().unwrap()) << 10);
+        let block = *BLOCK;
         if !r.is_empty() {
             let (mut seen, mut open) = (self.2.seen.lock().unwrap(), false);
-            for b in r.start / BLOCK..=(r.end - 1) / BLOCK {
+            for b in r.start / block..=(r.end - 1) / block {
                 let missing = seen.0.insert((self.1.clone(), b));
                 if missing {
-                    seen.1 += u64::from(!open);
-                    seen.2 += ((b + 1) * BLOCK).min(self.0.len()) as u64 - (b * BLOCK) as u64;
+                    let kind = self.1.rsplit_once('.').map_or("", |(_, kind)| kind);
+                    let kind = seen.1.entry(format!("{}{kind}", self.2.sub)).or_default();
+                    kind[0] += u64::from(!open);
+                    kind[1] += ((b + 1) * block).min(self.0.len()) as u64 - (b * block) as u64;
                 }
                 open = missing;
             }
@@ -167,19 +179,24 @@ impl Directory for Bucket {
 
 /// `f` on a store that was only opened: the requests and the bytes it asks from the bucket, the mean of `calls`.
 fn cold(dir: &Path, name: &str, calls: usize, f: impl Fn(&Store, usize) -> Result<()>) -> Result<()> {
-    let mut sum = [0; 2];
+    let mut sum: BTreeMap<String, [u64; 2]> = BTreeMap::new();
     for i in 0..calls {
         let open = |p: &Path| tantivy::directory::MmapDirectory::open(p).map_err(std::io::Error::other);
         let spans = Bucket { inner: open(dir)?, sub: "", seen: Arc::default() };
         let traces = Bucket { inner: open(&dir.join("traces"))?, sub: "traces/", seen: spans.seen.clone() };
         let seen = spans.seen.clone();
         let st = Store::open_on(spans, traces)?;
-        let before = (seen.lock().unwrap().1, seen.lock().unwrap().2);
+        seen.lock().unwrap().1.clear();
         f(&st, i)?;
-        let after = seen.lock().unwrap();
-        (sum[0], sum[1]) = (sum[0] + after.1 - before.0, sum[1] + after.2 - before.1);
+        for (kind, n) in std::mem::take(&mut seen.lock().unwrap().1) {
+            let of = sum.entry(kind).or_default();
+            (of[0], of[1]) = (of[0] + n[0], of[1] + n[1]);
+        }
     }
-    println!("{}", json!({"cold": name, "calls": calls, "requests": sum[0] as f64 / calls as f64, "bytes": sum[1] / calls as u64}));
+    let mean = |n: u64| n as f64 / calls as f64;
+    let kinds: BTreeMap<&String, Value> = sum.iter().map(|(kind, n)| (kind, json!([mean(n[0]), mean(n[1]).round()]))).collect();
+    let all = sum.values().fold([0, 0], |a, n| [a[0] + n[0], a[1] + n[1]]);
+    println!("{}", json!({"cold": name, "calls": calls, "requests": mean(all[0]), "bytes": mean(all[1]).round(), "kinds": kinds}));
     Ok(())
 }
 

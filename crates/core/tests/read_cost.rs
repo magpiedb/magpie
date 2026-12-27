@@ -83,13 +83,13 @@ fn reads_of_stored_text_have_a_bounded_cost() -> Result<()> {
         testing::OWNER_PLACES.set(0);
         let (last, blocks, _) = cost(|| st.get_span("chat", "c039"))?;
         let done: Vec<u64> = testing::owner_counts(&st).iter().zip(before).map(|(a, b)| a - b).collect();
-        assert_eq!(last.as_ref(), Some(&chat(39)), "{what}");
+        assert!(last.as_ref() == Some(&chat(39)), "{what}: another span");
         assert_eq!(blocks, 1, "{what}: the owners are in the block of the span");
         assert_eq!((done[2], done[2] > 30), (done[3], pieces), "{what}: each owner asked for is read once");
         assert_eq!(testing::OWNER_PLACES.get(), done[1], "{what}: a place for each piece of another span ({}), not for each owner again", done[1]);
         assert_eq!(done[1] > done[2], pieces, "{what}: an owner has more than one piece");
         let again = cost(|| st.get_span("chat", "c039"))?;
-        assert_eq!((again.0, again.1), (last, 0), "{what}: the store has its block still");
+        assert_eq!((again.0 == last, again.1), (true, 0), "{what}: the store has its block still");
 
         // A trace: the texts of the answer, and little more. (Before F198: 3 to 4 times the texts, once the blocks are there.)
         cost(|| st.get_trace("chat"))?;
