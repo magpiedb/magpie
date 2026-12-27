@@ -40,7 +40,9 @@ mod writer;
 pub use self::compressors::{Compressor, ZstdCompressor};
 pub use self::decompressors::Decompressor;
 pub use self::plugin::{StorePlugin, StorePluginWriter};
-pub use self::reader::{CacheStats, StoreReader};
+#[doc(hidden)]
+pub use self::reader::UNPACKED;
+pub use self::reader::{CacheStats, SharedBlocks, StoreReader};
 pub(crate) use self::reader::{DocStoreVersion, DOCSTORE_CACHE_CAPACITY};
 pub use self::writer::StoreWriter;
 mod store_compressor;
