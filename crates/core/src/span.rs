@@ -1100,6 +1100,13 @@ impl Fields {
         (bytes, values)
     }
 
+    /// The document without its input (`which` 0) or its output: the writer thread cuts the text after all (`put_texts`).
+    pub(crate) fn without_text(&self, d: &TantivyDocument, which: usize) -> TantivyDocument {
+        let mut out = TantivyDocument::with_room(d.data_room(), d.len() + 1);
+        d.field_values().filter(|(field, _)| *field != [self.input, self.output][which]).for_each(|(field, value)| out.add_field_value(field, value));
+        out
+    }
+
     /// The document of `to_doc` with the texts that it left out (`CutText`), on the writer thread: each in the place
     /// where `to_doc` puts a text (right after `has_input` / `has_output`), whole (one value, as a store with no
     /// pieces writes it) or as its plan has it (the own pieces with their gaps, the end bytes), and the fields of

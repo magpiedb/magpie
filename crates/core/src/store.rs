@@ -2662,6 +2662,56 @@ fn same_span(a: &Span, b: &Span) -> bool {
     a == b && costs(a) == costs(b) && json(a) == json(b)
 }
 
+/// What the last commit has of a span that is sent again (`Writer::stored`).
+enum Stored {
+    /// The same span, every field.
+    Same,
+    /// Other fields, and the same text wherever a span points to a piece of it.
+    SameTexts,
+    Other,
+}
+
+/// Cuts a text where the stored one with these pieces is cut. (An earlier text can end inside it: `cut::Cutter::cut_after`.
+/// So its content alone does not give the same cut.) The identities are made from the bytes that came: a text that is
+/// not the stored one after all has another hash, and is planned as any other.
+fn cut_as(text: &str, numbers: &[std::ops::Range<u64>], hour: i64, tables: &Tables, hasher: &crate::cut::PieceHasher) -> Option<crate::seen::Marks> {
+    let (table, mut end, mut ends) = (tables.table(hour)?, 0, Vec::new());
+    for n in numbers.iter().cloned().flatten() {
+        end += table.id(n)?.len as usize;
+        ends.push(end);
+    }
+    if ends.is_empty() || end > text.len() {
+        return None; // no piece, or more bytes than this text has
+    }
+    // In a text that differs, a piece can end behind the next stored end: only an end that is still to come counts.
+    let next = |pieces: &[(usize, u32)]| ends.get(pieces.len()).copied().filter(|to| *to > pieces.last().map_or(0, |p| p.0));
+    let cut = crate::cut::Cutter::new(crate::cut::TARGET).cut_after(text, None, |pieces, _| next(pieces)).0;
+    Some(crate::seen::Marks::of(text, cut, hour, hasher))
+}
+
+/// The runs of the pieces of a stored span, for its input and its output: its own (`first` 0), its recipes (4).
+fn runs(seg: &tantivy::SegmentReader, doc: DocId, first: usize) -> Result<[Vec<std::ops::Range<u64>>; 2]> {
+    let mut runs = [Vec::new(), Vec::new()];
+    for (runs, name) in runs.iter_mut().zip(&f::PIECE_COLUMNS[first..]) {
+        runs.extend(seg.fast_fields().u64(name)?.values_for_doc(doc).map(crate::cut::run_of));
+    }
+    Ok(runs)
+}
+
+/// The numbers of the pieces of the input (`w` 0) or the output of a span in the last commit, when it has one copy whose own
+/// pieces of that text start at `first`.
+fn stored_numbers(s: &Searcher, fields: &Fields, trace_id: &str, span_id: &str, w: usize, first: u64) -> Result<Option<Vec<std::ops::Range<u64>>>> {
+    let found = s.search(&OneSpan::new([fields.trace_id, fields.span_id], trace_id, span_id), &DocSetCollector)?;
+    let (1, Some(&a)) = (found.len(), found.iter().next()) else { return Ok(None) };
+    let of = |first: usize| runs(s.segment_reader(a.segment_ord), a.doc_id, first).map(|mut r| std::mem::take(&mut r[w]));
+    let own = of(0)?;
+    if own.first().is_none_or(|r| r.start != first) {
+        return Ok(None);
+    }
+    let recipe = of(4)?;
+    Ok(Some(if recipe.is_empty() { own } else { recipe })) // no recipe: every piece is its own
+}
+
 impl Writer {
     /// Tantivy limits merges by document count. Spans go from 1 KB to many MB, so we turn our byte limit into a
     /// document count from the average span size seen so far.
@@ -2761,7 +2811,7 @@ impl Writer {
                 }
                 let (mut batch_text, mut batch_held) = (0, 0);
                 for (k, item) in items.into_iter().enumerate() {
-                    let Item { trace_id, mut fact, text, texts, doc, held, mut cuts, kept, at_least } = item;
+                    let Item { trace_id, mut fact, text, texts, mut doc, held, mut cuts, kept, at_least } = item;
                     // What the group gets: less text and other bytes when the writer plans a text of the span (below).
                     let (mut group_text, mut group_held) = (text as usize, held);
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
@@ -2799,6 +2849,26 @@ impl Writer {
                     // index), or it was deleted in this commit, or its facts in the cache have its tables.
                     let cut_text: u64 = cuts.iter().flatten().map(|c| c.text.len() as u64).sum();
                     self.purse.add(text);
+                    // A span that is sent again with no text cut (a client that retries after a restart, or after the
+                    // table of the trace went): the texts would be written whole, the pieces of the stored version would
+                    // go, and the spans that point to them would make the hour dirty (row 2). The same span: no write.
+                    // One with the same texts: the trace is loaded, and they keep their part (3.6: `cut_as`).
+                    let mut again = false;
+                    let p = &self.pending[&trace_id];
+                    let alone = !p.new && !p.reset && !p.stale && p.writes < p.stored && !p.replaced.contains_key(&fact.span_id) && !p.facts.has(&fact.span_id);
+                    if replace && cut_text == 0 && !forced && alone && self.next_piece > 0 {
+                        // (An error of these reads is no error of the write: then it is written as any other.)
+                        match self.stored(&trace_id, &fact, &doc).unwrap_or(Stored::Other) {
+                            Stored::Same => {
+                                self.count_piece(31, 1);
+                                continue;
+                            }
+                            Stored::SameTexts => again = true,
+                            Stored::Other => {}
+                        }
+                    }
+                    // What its texts pay for a load, as if they had come cut.
+                    let cut_text = if again { text } else { cut_text };
                     let load = {
                         let p = self.pending.get_mut(&trace_id).expect("numbered above");
                         if !std::mem::replace(&mut p.decided, true) && self.pieces {
@@ -2809,17 +2879,17 @@ impl Writer {
                         // nothing to load: the new ones share from an empty table. That table knows no piece of the
                         // last commit, and it says so: the cached facts forget theirs, and the commit proves what
                         // goes (`prove`). A guess that is wrong costs sharing with the spans that stay, never an answer.
-                        let mut again = replace && on && cut_text > 0 && p.tables.is_none() && !p.new && !p.reset && !p.stale && p.writes >= p.stored;
-                        if again {
-                            again = match self.cache.traces.get(&trace_id) {
+                        let mut whole = replace && on && !again && cut_text > 0 && p.tables.is_none() && !p.new && !p.reset && !p.stale && p.writes >= p.stored;
+                        if whole {
+                            whole = match self.cache.traces.get(&trace_id) {
                                 Some(c) => c.facts.has(&fact.span_id),
                                 None => !self.view.searcher().search(&OneSpan::new([self.fields.trace_id, self.fields.span_id], &trace_id, &fact.span_id), &DocSetCollector)?.is_empty(),
                             };
-                            if !again {
+                            if !whole {
                                 p.stored = u64::MAX; // a trace that grows: asked once in a commit
                             }
                         }
-                        if again {
+                        if whole {
                             p.tables = Some(Tables::new(self.table_limit, self.batch_words.budget().w()));
                             if let Some(c) = self.cache.traces.get_mut(&trace_id) {
                                 c.facts.slots.iter_mut().flatten().for_each(|x| x.pieces = None);
@@ -2829,21 +2899,12 @@ impl Writer {
                         // marked by `repair`, loads from the last commit: then it shares. Not in a replay. Only for a
                         // text that repeats (a cut one), once in a commit, and when the purse can pay for it (D678).
                         // Also in a store with no piece yet: a trace of which no text was cut has an empty table,
-                        // and without it the store would never get its first piece.
-                        p.tables.is_none() && cut_text > 0 && !p.tried && !p.new && !p.reset && !p.stale && on && !self.replaying && self.purse.pays(cut_text)
+                        // and without it the store would never get its first piece. (`again`: the purse is not asked.
+                        // The hour would be read and written whole, which costs more than the load.)
+                        p.tables.is_none() && cut_text > 0 && !p.tried && !p.new && !p.reset && !p.stale && on && !self.replaying && (again || self.purse.pays(cut_text))
                     };
                     if load {
                         self.load(&trace_id, cut_text, place);
-                    }
-                    // A span that is sent again with no text cut (a client that retries after a restart, or after the
-                    // table of the trace went): the texts would be written whole, the pieces of the stored version would
-                    // go, and the spans that point to them would make the hour dirty (row 2). The same span: no write.
-                    let p = &self.pending[&trace_id];
-                    let alone = !p.new && !p.reset && !p.stale && p.writes < p.stored && !p.replaced.contains_key(&fact.span_id) && !p.facts.has(&fact.span_id);
-                    // (An error of these reads is no error of the write: then it is written as any other.)
-                    if replace && cut_text == 0 && !forced && alone && self.next_piece > 0 && self.is_stored(&trace_id, &fact, &doc).unwrap_or(false) {
-                        self.count_piece(31, 1);
-                        continue;
                     }
                     // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
                     // version that may keep its part (3.6: `old`, a candidate) is not lost here: its trial comes
@@ -2895,7 +2956,7 @@ impl Writer {
                         }
                         // 3.6, point 1: ONE old version, in this hour, with its piece part known, of a trace that
                         // shares, the option on (the guard of the numbers ran before: 3.5, step 1). Each of its texts
-                        // with own pieces whose new text is cut is a candidate. A text with the hash of the text of
+                        // with own pieces is a candidate, also when the new text did not come cut. A text with the hash of the text of
                         // one of two or more copies is counted. (A text in another hour has another hash: the hour is
                         // in the identity of a piece, 3.3.)
                         if let (Some(tables), true) = (&p.tables, on) {
@@ -2909,7 +2970,7 @@ impl Writer {
                             }
                             if let ([(old_hour, parts)], 1, false) = (lost.as_mut_slice(), copies, row2) {
                                 for w in 0..2 {
-                                    if *old_hour == hour && parts[w].1 > 0 && cuts[w].is_some() {
+                                    if *old_hour == hour && parts[w].1 > 0 {
                                         old[w] = Some((*old_hour, std::mem::take(&mut parts[w])));
                                     }
                                 }
@@ -2969,8 +3030,9 @@ impl Writer {
                         let tables = p.tables.as_mut().expect("a candidate of 3.6 is of a trace that shares");
                         let mut failed = Vec::new();
                         for w in 0..2 {
-                            if let (Some((old_hour, o)), Some(c)) = (old[w], cuts[w].as_deref()) {
-                                trials[w] = trial(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, o, &mut self.batch_words);
+                            if let Some((old_hour, o)) = old[w] {
+                                let here = Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts };
+                                trials[w] = cuts[w].as_deref().and_then(|c| trial(tables, old_hour, c, &here, o, &mut self.batch_words));
                                 failed.extend(trials[w].is_none().then_some(w));
                             }
                         }
@@ -2984,6 +3046,25 @@ impl Writer {
                                 testing::PIECES_DONE[22].fetch_add(1, Relaxed);
                             }
                             if !tables.lose(old_hour, first, count) {
+                                // A span points to it. The text can be the same, and not cut or cut in another way: a new
+                                // process does not know the texts that others have too, nor where the ones before it ended.
+                                // Cut as the stored one, it keeps its part. (An error of these reads: a text that differs.)
+                                let stored = stored_numbers(&self.view.searcher(), &self.fields, &trace_id, &fact.span_id, w, first).ok().flatten();
+                                let came = match &cuts[w] {
+                                    Some(c) => std::borrow::Cow::Borrowed(c.text.as_str()),
+                                    None => self.fields.text(&doc, w),
+                                };
+                                let marks = stored.zip(self.hasher.as_deref()).and_then(|(n, hasher)| cut_as(&came, &n, hour, tables, hasher));
+                                let marks = marks.filter(|m| Some(m.hash) == tables.text(hour, first) && self.next_piece + m.ids.len() as u64 <= MAX_PIECE);
+                                if let Some(m) = marks.filter(|m| cuts[w].as_deref().is_none_or(|c| c.hash != m.hash)) {
+                                    let text = came.into_owned();
+                                    if cuts[w].is_none() {
+                                        doc = self.fields.without_text(&doc, w);
+                                    }
+                                    cuts[w] = Some(Box::new(CutText { text, pieces: m.pieces, end: m.end, ids: m.ids, hash: m.hash }));
+                                    old[w] = Some((old_hour, (first, count)));
+                                    continue;
+                                }
                                 self.planned[16].fetch_add(1, Relaxed);
                                 testing::PIECES_DONE[16].fetch_add(1, Relaxed);
                                 p.dirty.entry(old_hour).or_insert(place);
@@ -2994,7 +3075,6 @@ impl Writer {
                     // A write to a dirty hour is not given to the index: the rebuild of the hour adds it, whole
                     // (3.2). Its fact, its reference and its delete (for an `upsert`) are made as for any write.
                     let dirty = p.dirty.contains_key(&hour);
-                    let mut doc = doc;
                     if dirty {
                         fact.pieces = None; // not known: the rebuild writes the span whole
                         let n = cuts.iter().flatten().count();
@@ -3414,7 +3494,7 @@ impl Writer {
             let q = OneSpan::new([self.fields.trace_id, self.fields.span_id], trace_id, span_id);
             for a in s.search(&q, &DocSetCollector)? {
                 let seg = s.segment_reader(a.segment_ord);
-                let own = self.own_runs(seg, a.doc_id)?;
+                let own = runs(seg, a.doc_id, 0)?.concat();
                 if own.is_empty() {
                     continue;
                 }
@@ -3428,34 +3508,35 @@ impl Writer {
         Ok(hard)
     }
 
-    /// Does the last commit have this span, every field the same (`doc`: with its texts), as its one copy, and does a
-    /// span that stays point to a piece of it? The columns say no first: the stored span is read only when both the
-    /// times and a pointer say it may be so.
-    fn is_stored(&self, trace_id: &str, fact: &SpanFact, doc: &TantivyDocument) -> Result<bool> {
+    /// What the last commit has of this span (`doc`: with its texts), when it has one copy, of the same hour, and a span
+    /// that stays points to a piece of it. The columns say no first: the stored span is read only when both say that it
+    /// may be so.
+    fn stored(&self, trace_id: &str, fact: &SpanFact, doc: &TantivyDocument) -> Result<Stored> {
         let s = self.view.searcher();
         let found = s.search(&OneSpan::new([self.fields.trace_id, self.fields.span_id], trace_id, &fact.span_id), &DocSetCollector)?;
-        let (1, Some(&a)) = (found.len(), found.iter().next()) else { return Ok(false) };
+        let (1, Some(&a)) = (found.len(), found.iter().next()) else { return Ok(Stored::Other) };
         let seg = s.segment_reader(a.segment_ord);
-        let ff = seg.fast_fields();
-        if ff.i64(f::STARTED_AT)?.first(a.doc_id) != Some(fact.started_at) || ff.i64(f::ENDED_AT)?.first(a.doc_id) != fact.ended_at {
-            return Ok(false);
+        if seg.fast_fields().i64(f::STARTED_AT)?.first(a.doc_id).map(|t| t.div_euclid(HOUR_MS)) != Some(fact.started_at.div_euclid(HOUR_MS)) {
+            return Ok(Stored::Other);
         }
-        let own = self.own_runs(seg, a.doc_id)?;
-        if own.is_empty() || !self.pointed(&s, &own, &self.pending[trace_id].replaced, &mut HashMap::new())? {
-            return Ok(false);
+        let (own, mut stays) = (runs(seg, a.doc_id, 0)?, HashMap::new());
+        let replaced = &self.pending[trace_id].replaced;
+        if own.concat().is_empty() || !self.pointed(&s, &own.concat(), replaced, &mut stays)? {
+            return Ok(Stored::Other);
         }
         let mut texts = crate::owners::Texts::new(self.fields, std::borrow::Cow::Borrowed(s.segment_readers()), crate::owners::CALL_CACHE, self.view.owner_counts.clone());
-        let old = texts.whole(seg, a.doc_id, s.doc(a)?)?;
-        Ok(same_span(&self.fields.from_doc(&old)?, &self.fields.from_doc(doc)?))
-    }
-
-    /// The runs of the own pieces of a stored span, of both texts.
-    fn own_runs(&self, seg: &tantivy::SegmentReader, doc: DocId) -> Result<Vec<std::ops::Range<u64>>> {
-        let mut own = Vec::new();
-        for name in &f::PIECE_COLUMNS[..2] {
-            own.extend(seg.fast_fields().u64(name)?.values_for_doc(doc).map(crate::cut::run_of));
+        let old = self.fields.from_doc(&texts.whole(seg, a.doc_id, s.doc(a)?)?)?;
+        let new = self.fields.from_doc(doc)?;
+        if same_span(&old, &new) {
+            return Ok(Stored::Same);
         }
-        Ok(own)
+        // A text that differs and that a span points to: its pieces go, so the hour is written again.
+        for (w, same) in [old.input == new.input, old.output == new.output].into_iter().enumerate() {
+            if !same && self.pointed(&s, &own[w], replaced, &mut stays)? {
+                return Ok(Stored::Other);
+            }
+        }
+        Ok(Stored::SameTexts)
     }
 
     /// Does a live document of a span that is not in `replaced` point to a piece of these runs?
@@ -7006,6 +7087,35 @@ mod tests {
 
     fn span(trace: &str, id: &str, at: i64) -> Span {
         Span::new(trace, id, "tool_call", at)
+    }
+
+    /// A text is cut where the stored one is, also where an earlier text ended inside it. Another text is cut too, and is not
+    /// taken for the stored one (it stopped the writer: a stored end that was behind the piece before it).
+    #[test]
+    fn a_text_is_cut_as_the_stored_one() {
+        use crate::cut::{tests::{mixed_text, Rng}, Cutter, PieceHasher, TARGET};
+        let (hasher, mut r) = (PieceHasher::default(), Rng(7));
+        let mut inside = 0;
+        for case in 0..300 {
+            let n = 50 + r.below(600);
+            let earlier = mixed_text(&mut r, n);
+            let text = format!("{earlier}{}", mixed_text(&mut r, n));
+            let ends = Cutter::new(TARGET).cut(&earlier).pieces;
+            let cut = Cutter::new(TARGET).cut_after(&text, None, |p, _| ends.get(p.len()).map(|e| e.0)).0;
+            inside += usize::from(cut.pieces != Cutter::new(TARGET).cut(&text).pieces);
+            let stored = crate::seen::Marks::of(&text, cut, 5, &hasher);
+            let mut tables = Tables::new(TABLE_LIMIT, crate::piece_memory::unmetered());
+            tables.make(5, crate::piece_memory::Why::Plan).unwrap();
+            tables.table_mut(5).unwrap().room(stored.ids.len(), stored.ids.len(), false).unwrap();
+            (100..).zip(&stored.ids).for_each(|(number, id)| tables.add(5, id, number, true));
+            let numbers = [100..100 + stored.ids.len() as u64];
+            let again = cut_as(&text, &numbers, 5, &tables, &hasher).unwrap();
+            assert_eq!((&again.pieces, again.end, again.hash), (&stored.pieces, stored.end, stored.hash), "case {case}");
+            let longer = 3 * n;
+            let other = cut_as(&mixed_text(&mut r, longer), &numbers, 5, &tables, &hasher);
+            assert!(other.is_none_or(|m| m.hash != stored.hash), "case {case}");
+        }
+        assert!(inside > 50, "{inside} texts have an end that their content alone does not give");
     }
 
     /// The queue counts what a cut text holds next to its text (D646): its pieces and their identities, as many as

@@ -1247,8 +1247,8 @@ fn a_second_import_rebuilds_no_hour() -> Result<()> {
 
 /// A client sends a span again after a restart (one of a long trace, the same in every field), and later spans point to
 /// its pieces. The new process has not seen its text, so it is not cut: before, the commit wrote every span of the hour
-/// again, whole. Now nothing is written. A span that differs in one field is written as before, also right after the
-/// same one, and so is a span with two copies.
+/// again, whole. Now nothing is written. A span that differs in one field, with the same texts, is written and keeps its
+/// pieces, also right after the same one.
 #[test]
 fn a_span_that_is_sent_again_after_a_reopen_is_not_written() -> Result<()> {
     let (stores, dirs) = two("sent-again", &manual())?;
@@ -1275,10 +1275,11 @@ fn a_span_that_is_sent_again_after_a_reopen_is_not_written() -> Result<()> {
     }
     assert_eq!(state(&stores[0]), (2, 0, 0, 0), "two times in a commit");
     check(&stores, "sent again two times", &finds())?;
-    // One field differs: the hour is written again, as before. In one commit after the same span, and before it.
+    // One field differs: the trace is loaded, the texts are cut as the stored ones are, and keep their part. In one commit
+    // after the same span. (The stored span has the field now, so the same two the other way round are that again.)
     let mut other = spans[4].clone();
     other.user_id = Some("somebody".into());
-    for (when, sent, want) in [("the same, then another", [spans[4].clone(), other.clone()], (1, 1, 1, 0)), ("another, then the same", [other.clone(), spans[4].clone()], (0, 0, 0, 0))] {
+    for (when, sent) in [("the same, then another", [spans[4].clone(), other.clone()]), ("another, then the first", [other.clone(), spans[4].clone()])] {
         stores = reopen(stores, &dirs, &manual())?;
         for st in &stores {
             for s in &sent {
@@ -1286,8 +1287,69 @@ fn a_span_that_is_sent_again_after_a_reopen_is_not_written() -> Result<()> {
             }
             st.commit()?;
         }
-        assert_eq!(state(&stores[0]), want, "{when}");
+        assert_eq!(state(&stores[0]), (1, 0, 0, 1), "{when}: one is not written, the other needs a load and no rebuild");
+        assert_eq!((testing::piece_counts(&stores[0])[16], testing::piece_counts(&stores[0])[20]), (0, 1), "{when}: the question is kept");
+        // No span points to the short answer of span 4, so that one is written whole. Every other text is as it was.
+        let mut now = pieces(&stores[0])?;
+        assert!(now[4].texts[1].own.is_empty(), "{when}: {:?}", now[4]);
+        now[4].texts[1] = before[4].texts[1].clone();
+        assert_eq!(now, before, "{when}: every span keeps its part");
         check(&stores, when, &finds())?;
+    }
+    close(stores, dirs)
+}
+
+/// The usual case: a client ends or tags its spans after the server started again. The texts were cut in a running store
+/// (not by `CUT_ALL`), so an earlier text of the chat ended inside them and a piece ends there: their content alone does not
+/// give that cut. Every span keeps its pieces. One whose text differs is written as before when a span points to that text.
+#[test]
+fn a_span_with_the_same_texts_keeps_its_pieces_after_a_reopen() -> Result<()> {
+    let (stores, dirs) = two("same-texts", &manual())?;
+    testing::CUT_ALL.set(false);
+    let mut stores = reopen(stores, &dirs, &manual())?;
+    let mut spans = chat("t0", 3 * HOUR, 12, 170);
+    for s in &spans {
+        both(&stores, std::slice::from_ref(s), false)?;
+    }
+    let pieces = |st: &Store| (0..12).map(|i| piece_row(st, "t0", &format!("c{i:02}"))).collect::<Result<Vec<_>>>();
+    let before = pieces(&stores[0])?;
+    let owners = before.iter().filter(|p| !whole(p)).count();
+    assert!(owners >= 10, "{owners} spans have pieces");
+    let mut kept = 0;
+    for i in 0..12 {
+        stores = reopen(stores, &dirs, &manual())?;
+        spans[i].tags = vec!["seen".into()];
+        spans[i].ended_at = Some(spans[i].started_at + 7);
+        both(&stores, &spans[i..i + 1], true)?;
+        assert_eq!((testing::rebuild_counts(&stores[0])[1], testing::piece_counts(&stores[0])[16]), (0, 0), "span {i}");
+        kept += testing::piece_counts(&stores[0])[20];
+        check(&stores, "one more field", &finds())?;
+    }
+    assert!(kept >= 10, "{kept} texts were kept");
+    // Two or three in one write: their texts repeat in it, so they come cut, but only by their content (the ends of the
+    // texts before them are not known). They are cut again as the stored ones are.
+    for n in [2, 3] {
+        for i in (0..12 - n).step_by(n) {
+            stores = reopen(stores, &dirs, &manual())?;
+            spans[i..i + n].iter_mut().for_each(|s| s.tags = vec![format!("seen {n}")]);
+            both(&stores, &spans[i..i + n], true)?;
+            assert_eq!((testing::rebuild_counts(&stores[0])[1], testing::piece_counts(&stores[0])[16]), (0, 0), "{n} spans from {i}");
+            check(&stores, "two or three in one write", &finds())?;
+        }
+    }
+    // A text that no span points to can be whole now (so both of the last span). Every other one is as it was.
+    let now = pieces(&stores[0])?;
+    for (i, (now, before)) in now.iter().zip(&before).take(11).enumerate() {
+        assert_eq!(now.texts[0], before.texts[0], "the question of span {i}");
+        assert!(now.texts[1] == before.texts[1] || now.texts[1].own.is_empty() && !now.texts[1].has_recipe, "the answer of span {i}: {now:?}");
+    }
+    // The question of a span differs. Later ones point to that of span 4, so the hour is written again.
+    for (i, rebuilt) in [(11, 0), (4, 1)] {
+        stores = reopen(stores, &dirs, &manual())?;
+        spans[i].input = format!("another start {}", spans[i].input);
+        both(&stores, &spans[i..i + 1], true)?;
+        assert_eq!(testing::rebuild_counts(&stores[0])[1], rebuilt, "span {i}");
+        check(&stores, "another question", &finds())?;
     }
     close(stores, dirs)
 }
