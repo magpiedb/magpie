@@ -1340,6 +1340,9 @@ pub mod testing {
         /// A store with pieces that this thread opens cuts every text of 256 bytes or more, by its content alone, and not
         /// only those that repeat (`seen.rs`): for a test of what comes after the cut.
         pub static CUT_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// `write` and `upsert` of this thread take a trace id or a span id over `span::MAX_ID` bytes, as the builds before
+        /// the rule did: for a test of a store that has such ids.
+        pub static OLD_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A store that this thread opens pushes the tables of its cached traces out after every so many batches, as one
         /// with no room does (`Writer::evict_for_room`, D677). 0: never. `PUSHED_OUT` counts the tables.
         pub static PUSH_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -2648,10 +2651,13 @@ struct Writer {
     planned: Arc<[std::sync::atomic::AtomicU64; 32]>,
 }
 
-/// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
+/// The same span in every byte that a reader gets. `==` alone is not that: `0.0 == -0.0`, and the keys of an object can be
+/// in another order. The attributes and the events are the only fields with free numbers and keys; every other field but
+/// the costs is a text, a whole number or a switch, where equal is the same.
 fn same_span(a: &Span, b: &Span) -> bool {
     let costs = |s: &Span| [s.cost, s.input_cost, s.output_cost].map(|c| c.map(f64::to_bits));
-    a == b && costs(a) == costs(b)
+    let json = |s: &Span| [&s.attributes, &s.events].map(|v| v.as_ref().map(serde_json::Value::to_string));
+    a == b && costs(a) == costs(b) && json(a) == json(b)
 }
 
 impl Writer {
@@ -6604,6 +6610,9 @@ impl Store {
         }
         if self.front.is_none() {
             return Err(Error::ReadOnly);
+        }
+        if !testing::OLD_IDS.get() {
+            spans.iter().try_for_each(Span::check_ids)?;
         }
         spans.iter_mut().for_each(Span::normalize);
         // Before the log record is made: the log and the index hold the cost as it was computed now.

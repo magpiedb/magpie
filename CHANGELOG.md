@@ -4,6 +4,7 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 ## Unreleased
 
+- **A trace id or a span id over 65,530 bytes is refused.** The index cannot hold it. Before, a second version of such a span was stored next to the first, and `get_trace` did not find such a trace. A store that has one still opens.
 - **Small commits flush the disk 29% less.** The answer to a write is not faster: [F199](docs/FINDINGS.md).
 - **The viewer shows where a search matched sooner.** The rows of a list share their searches: 3 to 14 for 50 rows, not 50. Behind an HTTP/2 proxy only a `*piece*` search shares. There, the last rows of long loops with few different words come later: [F200](docs/FINDINGS.md).
 - **The summary strip is faster for searches with a condition on spans or scores.** A `*word*` search over 1.2 million spans with many ids took 24 s and now takes 4 s: [F201](docs/FINDINGS.md).

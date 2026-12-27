@@ -1292,6 +1292,39 @@ fn a_span_that_is_sent_again_after_a_reopen_is_not_written() -> Result<()> {
     close(stores, dirs)
 }
 
+/// The same span is the same in every BYTE that a reader gets, not only equal: `0.0 == -0.0` is true for a number. Each
+/// change is sent after a reopen, when the span is not cut (the test above), and both stores must have it.
+#[test]
+fn a_span_that_is_only_equal_is_written() -> Result<()> {
+    let set = |s: &mut Span, v: &str| {
+        s.attributes = Some(serde_json::from_str(&format!("{{\"n\": {v}, \"list\": [{{\"m\": {v}}}]}}")).unwrap());
+        s.events = Some(serde_json::from_str(&format!("[{{\"n\": {v}}}]")).unwrap());
+    };
+    let (stores, dirs) = two("only-equal", &manual())?;
+    let mut spans = chat("t0", 3 * HOUR, 12, 50);
+    set(&mut spans[4], "0.0");
+    both(&stores, &spans, true)?;
+    testing::CUT_ALL.set(false);
+    let mut stores = stores;
+    // The last one of each line is the one before it again: that one is not written.
+    for v in ["-0.0", "0", "0.0", "1", "1.0", "1.0000000000000002", "null", "false", "\"\"", "\"0\"", "[]", "{}", "18446744073709551615", "1.8446744073709552e19", "5e-324", "0.0"] {
+        stores = reopen(stores, &dirs, &manual())?;
+        let mut s = spans[4].clone();
+        set(&mut s, v);
+        both(&stores, std::slice::from_ref(&s), true)?;
+        assert_eq!(testing::piece_counts(&stores[0])[31], 0, "{v}: it was not written");
+        for st in &stores {
+            let got = st.get_span("t0", "c04")?.expect("the span");
+            assert_eq!(serde_json::to_string(&got).unwrap(), serde_json::to_string(&s).unwrap(), "{v}");
+        }
+        check(&stores, v, &finds())?;
+        stores = reopen(stores, &dirs, &manual())?;
+        both(&stores, &[s], true)?;
+        assert_eq!(testing::piece_counts(&stores[0])[24], 0, "{v}: no load");
+    }
+    close(stores, dirs)
+}
+
 /// The re-check of 3c, item 1: a mixed hour. O owns pieces and P points to them (pieces on); then, with pieces OFF, a
 /// long text W is written whole in the same trace and hour; then pieces on again. The load must never make the hour
 /// PLAIN (`Tables::lose` proves a PLAIN hour with no look): an unchanged O keeps its text; a changed O is a hard case
