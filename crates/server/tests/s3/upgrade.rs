@@ -331,6 +331,46 @@ pub fn of_an_empty_folder(env: &Env) -> Res<Value> {
     Ok(json!({"writes": ops.len()}))
 }
 
+/// A store of the older format with `--s3-ack bucket`: its log in the bucket holds answered writes that no manifest has.
+/// The upgrade takes them along, on the folder of the writer and on an empty one. A stop after the download and before
+/// the upgrade: the folder alone is refused, because it lacks them.
+pub fn of_a_store_with_a_log_in_the_bucket(env: &Env) -> Res<Value> {
+    let help = Command::new(old_bin().ok_or("no old build")?).arg("--help").output().map_err(s)?;
+    if !String::from_utf8_lossy(&[help.stdout, help.stderr].concat()).contains("--s3-ack") {
+        return Ok(json!({"notTested": "the older build has no --s3-ack: no store of it has a log in the bucket"}));
+    }
+    let ack = ["--s3-take-over", "--s3-ack", "bucket", "--s3-upload-interval", "1h", "--s3-lease", "4h"];
+    let mut writes = 0;
+    for own in [true, false] {
+        let p = if own { "up-log-own" } else { "up-log-empty" };
+        let (b, dir, other) = (env.bucket(p)?, env.dir(p), env.dir(&format!("{p}-other")));
+        let mut made = Writes::new(61, 200);
+        let old = old_writer(env, &format!("{p}-old"), p, &dir, &ack)?;
+        let mut ops = Vec::new();
+        ack::in_the_log_alone(&old, &b, &mut made, &mut ops, 5)?;
+        old.kill();
+        let d = if own { &dir } else { &other };
+        if !own {
+            let hold = Hold::at(env, 3)?;
+            let mut n = new_auto(env, env.endpoint.as_deref(), &format!("{p}-held"), p, d, &ack, &[hold.env()])?;
+            desk(&mut n)?;
+            n.kill();
+            hold.go()?;
+            let (code, why) = ack::refused(env, Path::new(env!("CARGO_BIN_EXE_magpie-server")), &["--dir", &text(d), "--upgrade", "auto"])?;
+            ensure!(code != 0 && why.contains("can hold answered writes that this folder lacks"), "the download with no bucket: {code} {why}");
+        }
+        let n = new_auto(env, env.endpoint.as_deref(), &format!("{p}-new"), p, d, &ack, &[])?.served(p)?;
+        check(&n, &state(&ops), 10, "after the upgrade")?;
+        ensure!(newest(&b)?.1 == NEW, "the newest manifest is not of the new format");
+        ops.push(n.write(made.new_trace())?);
+        n.kill();
+        let n = Srv::writer(env, &format!("{p}-last"), p, &env.dir(&format!("{p}-last")), &[&WRITER[..], &ack].concat())?;
+        check(&n, &state(&ops), 10, "a new folder after the upgrade")?;
+        writes += ops.len();
+    }
+    Ok(json!({"writes": writes}))
+}
+
 /// `magpie-server upgrade` of this build with these arguments: (exit code 0, stderr).
 fn command(args: &[&str]) -> Res<(bool, String)> {
     let out = Command::new(env!("CARGO_BIN_EXE_magpie-server")).arg("upgrade").args(args).output().map_err(s)?;

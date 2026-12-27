@@ -321,14 +321,14 @@ async fn export(srv: Server, signal: Signal, req: axum::extract::Request) -> Res
         Err(f) => return otlp_error(json, f),
     };
     // The place first, then the body (D263), as on /v1/traces.
-    let place = match srv.admission.enter().await {
+    let mut place = match srv.admission.enter().await {
         Ok(p) => p,
         Err(f) => {
             srv.drop_refused_body(&headers, body);
             return otlp_error(json, f);
         }
     };
-    let body = match srv.body(&headers, body).await {
+    let body = match srv.body_of_a_write(&headers, body, &mut place).await {
         Ok(b) => b,
         // As on /v1/traces: a body that did not arrive is not a bad batch; 503, and the connection closes.
         Err((StatusCode::REQUEST_TIMEOUT | StatusCode::BAD_REQUEST, m)) => {
@@ -352,8 +352,7 @@ async fn export(srv: Server, signal: Signal, req: axum::extract::Request) -> Res
     let max = srv.max_body;
     // The place goes with the work: dropped with the handler's future, it would be free while the count still runs.
     let counted = tokio::task::spawn_blocking(move || -> Result<u64, Failure> {
-        let _place = place;
-        let body = if gzip { Bytes::from(gunzip(&body, max)?) } else { body };
+        let body = if gzip { Bytes::from(gunzip(&body, max, &mut place)?) } else { body };
         count_body(&body, signal, json)
     });
     let n = match counted.await.expect("count") {
@@ -388,18 +387,18 @@ fn too_many_records(n: u64, max: u64) -> String {
 /// it (D269), the decode, the GenAI events made into records and scores, and their write to the tenant's store,
 /// which is opened only then. Returns the rejected count and the message of the partial success. `body`: the
 /// request (gzip when `gzip`); `place` stays with the work until its write ends (D263).
-async fn store_logs(srv: &Server, tenant: Option<String>, body: Bytes, gzip: bool, json: bool, place: Place, door: &str) -> Result<(u64, String), Failure> {
+async fn store_logs(srv: &Server, tenant: Option<String>, body: Bytes, gzip: bool, json: bool, mut place: Place, door: &str) -> Result<(u64, String), Failure> {
     let (max, caps) = (srv.max_body, srv.caps);
-    let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost), Failure> {
-        let body = if gzip { Bytes::from(gunzip(&body, max)?) } else { body };
+    let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost, Place), Failure> {
+        let body = if gzip { Bytes::from(gunzip(&body, max, &mut place)?) } else { body };
         let cost = if json {
             budget::otlp_json_logs(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {m}")))?
         } else {
             budget::protobuf_logs(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))?
         };
-        Ok((body, cost))
+        Ok((body, cost, place))
     });
-    let (body, cost) = counted.await.expect("count")?;
+    let (body, cost, place) = counted.await.expect("count")?;
     if cost.spans > caps.spans {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, too_many_records(cost.spans, caps.spans)));
     }
@@ -536,14 +535,15 @@ where
 /// The checks and the body of a gRPC export (`Server::grpc_body`, with the tenant checked and no store opened), its
 /// items counted from the bytes; then an empty message for tonic, with the count.
 async fn door(srv: &Server, req: GrpcRequest, signal: Signal) -> Result<GrpcRequest, GrpcResponse> {
-    let (mut parts, raw, gzip, place) = srv.grpc_body(req, false).await?;
+    let (mut parts, raw, gzip, mut place) = srv.grpc_body(req, false).await?;
     let max = srv.max_body;
     if signal == Signal::Logs {
         // ANU-97: decoded here, never by tonic; the GenAI events are stored, and the service gives the answer.
         let refuse = |f: Failure| crate::grpc_status(f).into_http();
         let h = &parts.headers;
         let tenant = srv.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true, false).map_err(refuse)?;
-        let msg = tokio::task::spawn_blocking(move || crate::unframe(&raw, gzip, max)).await.expect("unframe").map_err(refuse)?;
+        let unframed = tokio::task::spawn_blocking(move || crate::unframe(&raw, gzip, max, &mut place).map(|msg| (msg, place)));
+        let (msg, place) = unframed.await.expect("unframe").map_err(refuse)?;
         let (rejected, message) = store_logs(srv, tenant, Bytes::from(msg), false, false, place, "OTLP/gRPC").await.map_err(refuse)?;
         parts.headers.remove("grpc-encoding");
         let mut req = GrpcRequest::from_parts(parts, tonic::body::Body::new(axum::body::Body::from(vec![0u8; 5])));
@@ -551,8 +551,7 @@ async fn door(srv: &Server, req: GrpcRequest, signal: Signal) -> Result<GrpcRequ
         return Ok(req);
     }
     let counted = tokio::task::spawn_blocking(move || -> Result<u64, Failure> {
-        let _place = place;
-        let msg = crate::unframe(&raw, gzip, max)?;
+        let msg = crate::unframe(&raw, gzip, max, &mut place)?;
         count(&msg, signal).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))
     });
     let n = counted.await.expect("count").map_err(|f| crate::grpc_status(f).into_http())?;

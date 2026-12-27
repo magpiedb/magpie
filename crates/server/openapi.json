@@ -2972,7 +2972,7 @@
         }
       },
       "ServiceUnavailable": {
-        "description": "The store cannot take the request now (too many open stores or threads, a full disk, a writer that restarts), or the program that runs the server closed its write door (`WRITES_CLOSED`): send it again later (`Retry-After`).",
+        "description": "The store cannot take the request now (too many open stores or threads, a full disk, a writer that restarts), the program that runs the server closed its write door (`WRITES_CLOSED`), or the bucket did not take the write in time (`BUCKET_SLOW`, with `--s3-ack bucket`; it can still get there): send it again later (`Retry-After`).",
         "headers": {
           "Retry-After": {
             "schema": {
@@ -8618,6 +8618,96 @@
           "diskBytes": {
             "type": "integer",
             "minimum": 0
+          },
+          "ack": {
+            "type": "string",
+            "enum": [
+              "disk",
+              "bucket"
+            ],
+            "description": "Only on the writer of a bucket: when a write is answered (`--s3-ack`). `disk`: when it is on the local disk. `bucket`: when it is in the bucket."
+          },
+          "log": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Only on the writer of a bucket: the write log in the bucket. `null`: `ack` is `disk`.",
+            "required": [
+              "state",
+              "waitingMs",
+              "lastError",
+              "objects",
+              "records",
+              "bytes",
+              "lastObject",
+              "lastRecord",
+              "sentAgain",
+              "readBack"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "starting",
+                  "ok",
+                  "retrying",
+                  "failed"
+                ],
+                "description": "`retrying`: the bucket does not take the writes, and they wait. `failed`: the server ends."
+              },
+              "waitingMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "How long the object on its way has waited for its answer. `null`: none is on its way."
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why the state is `retrying` or `failed`. `null`: neither."
+              },
+              "objects": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Objects made since the start."
+              },
+              "records": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Records in them."
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes in them."
+              },
+              "lastObject": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The number of the last object. `0`: none since the start."
+              },
+              "lastRecord": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The last record of the write log that is in the bucket."
+              },
+              "sentAgain": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Objects sent again after no clear answer."
+              },
+              "readBack": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Objects whose answer was lost, and that were found in the bucket."
+              }
+            },
+            "additionalProperties": false
           },
           "writeDoor": {
             "type": "object",
