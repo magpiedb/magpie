@@ -1,8 +1,10 @@
 //! A Magpie store on S3 (docs/S3.md, Linear ANU-67): the library that `magpie-server --s3` uses.
 //!
 //! - `writer`: a writer keeps its store on local disk and copies each commit to the bucket (`prepare`, then
-//!   `Prepared::attach`). It starts from the bucket when its folder is empty, holds the store with a lease, stops
+//!   `Prepared::open`). It starts from the bucket when its folder is empty, holds the store with a lease, stops
 //!   when another writer takes the store ("fenced"), and deletes old objects.
+//! - `row`, `sink`, `start`, `wal`, `lifecycle`: with `Ack::Bucket` a write returns only when it is in the bucket: the log
+//!   in the bucket, how a write gets into it, and how a start reads it.
 //! - `reader`: a read-only store that reads the bucket by range through a block cache on local disk (`Reader`).
 //! - `sync`: makes a folder that holds an older state of the store equal to a manifest, and downloads only what is
 //!   missing (`sync()`). The start of a writer uses it, and `copy`.
@@ -16,21 +18,29 @@
 //!                                   its own id, so no writer can overwrite an object of another one.
 //! manifest/<20 digits>.json         one commit point (`Manifest`). Never changed. The highest number is current.
 //!                                   Made with `If-None-Match: *`: only one writer can make a number.
+//! cluster/wal/<20 digits>.log       only with `Ack::Bucket`: the log (`row.rs`). Numbered objects, made with
+//!                                   `If-None-Match: *`, never changed.
 //! probe/<writer id>                 for a moment at a writer's start: the check that a second create is refused.
 //! ```
 //!
-//! The write log is not in the bucket: a writer that loses its disk loses the writes after its last manifest.
+//! With `Ack::Disk` (the default) the write log is not in the bucket: a writer that loses its disk loses the writes after
+//! its last manifest.
 //!
 //! An error of the S3 service is cut down to its safe parts where it enters this crate (`redact`): no text of
 //! this crate holds a request URL, an answer body or a credential id. Every request is counted where it leaves
 //! the process (`wire`).
 
 mod copy;
+mod lifecycle;
 mod reader;
 pub mod redact;
+pub mod row;
+pub mod sink;
+mod start;
 pub mod sync;
 #[doc(hidden)] // for `magpie-server`, not an API
 pub mod trouble;
+pub mod wal;
 pub mod wire;
 mod writer;
 
@@ -42,7 +52,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::TryStreamExt;
 use magpiedb::CommitPoint;
-use object_store::aws::AmazonS3Builder;
+use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::path::Path as Key;
 use object_store::{ObjectStore, ObjectStoreExt, PutMode, PutOptions};
 use serde::{Deserialize, Serialize};
@@ -52,11 +62,16 @@ pub use reader::{Reader, ReaderOptions, CACHE_NOTE};
 pub use redact::S3Failure;
 pub use sync::{sync, LocalWrites, Progress, SyncError, SyncOptions, Synced};
 pub use wire::Wire;
-pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NeedsUpgrade, NotInBucket, Prepared, Status, Uploader, WriterOptions};
+pub use writer::{log_of_the_bucket, prepare, refuse_a_newer_epoch, restore, Ack, BeforeClaim, InBucket, NeedsUpgrade, NotInBucket, Prepared, Status, Uploader, WriterOptions};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub const MANIFEST_FORMAT: &str = "magpie-s3-1";
+
+/// The format of a manifest while the bucket's log is in use (`Ack::Bucket`): the same fields, and one more thing to know:
+/// answered writes after this manifest can be in the log (`row.rs`). A build before the log refuses this format, as a
+/// writer and as a reader, before it changes anything: a writer that does not know the log would go on without them.
+pub const LOG_FORMAT: &str = "magpie-s3-2";
 
 /// The longest prefix, in bytes. A key of S3 holds at most 1,024 bytes (AWS, "Naming Amazon S3 objects"), and the
 /// part that Magpie adds to the prefix is at most 102 bytes: `/seg/<32>/traces/<32>.<20 digits>.del`. The rest is
@@ -136,7 +151,7 @@ pub mod testing {
 
     /// A bucket in memory that refuses what a test names: the unit tests of the writer, with no service.
     #[cfg(test)]
-    pub(crate) use faulty::Faulty;
+    pub(crate) use faulty::{Fault, Faulty};
 
     #[cfg(test)]
     mod faulty {
@@ -152,8 +167,27 @@ pub mod testing {
 
         type Refuse = Box<dyn Fn(&str) -> bool + Send>;
 
+        /// What one create of a log object gets instead of its answer.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub enum Fault {
+            /// The service made the object, and answers with an error.
+            DoneThenError,
+            /// The service made the object, and no answer comes.
+            DoneThenLost,
+            /// The service made the object, and says "taken" (the client sent the create a second time by itself).
+            DoneThenTaken,
+            /// Nothing was made, and the answer is an error.
+            NotDone,
+            /// Nothing was made, and the service says "conflict".
+            Conflict,
+        }
+
         pub struct Faulty {
-            inner: InMemory,
+            pub inner: InMemory,
+            /// One entry for each create of a log object that comes; None: no fault.
+            pub creates: Mutex<std::collections::VecDeque<Option<Fault>>>,
+            /// The answer of the next list: one that is older than the bucket.
+            pub old_list: Mutex<Option<Vec<ObjectMeta>>>,
             refuse: Mutex<Refuse>,
             /// Every PUT: the key, and did the service take it.
             puts: Mutex<Vec<(String, bool)>>,
@@ -181,9 +215,9 @@ pub mod testing {
 
         impl Faulty {
             pub fn bucket() -> (Arc<Faulty>, Arc<crate::Bucket>) {
-                let s3 = Arc::new(Faulty { inner: InMemory::new(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
+                let s3 = Arc::new(Faulty { inner: InMemory::new(), creates: Mutex::default(), old_list: Mutex::default(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
                 let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-                let bucket = crate::Bucket { s3: s3.clone(), root: Path::default(), prefix_len: 0, url: "s3://in-memory".into(), rt: Some(rt), wire: Arc::default(), asks_the_machine: false };
+                let bucket = crate::Bucket { s3: s3.clone(), aws: None, root: Path::default(), prefix_len: 0, url: "s3://in-memory".into(), rt: Some(rt), wire: Arc::default(), asks_the_machine: false };
                 (s3, Arc::new(bucket))
             }
 
@@ -217,7 +251,19 @@ pub mod testing {
                 while no && slow.is_some() && !self.slow_begun.load(Relaxed) {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
-                let res = if no { Err(refused(503)) } else { self.inner.put_opts(key, body, opts).await };
+                let fault = if key.as_ref().starts_with(crate::row::FOLDER) { self.creates.lock().unwrap().pop_front().flatten() } else { None };
+                let taken = |why: &str| Error::AlreadyExists { path: key.to_string(), source: why.into() };
+                let res = match fault {
+                    _ if no => Err(refused(503)),
+                    None => self.inner.put_opts(key, body, opts).await,
+                    Some(Fault::NotDone) => Err(refused(500)),
+                    Some(Fault::Conflict) => Err(taken("status code: 409")),
+                    Some(done) => self.inner.put_opts(key, body, opts).await.and(Err(match done {
+                        Fault::DoneThenTaken => taken("status code: 412"),
+                        Fault::DoneThenLost => Error::Generic { store: "S3", source: Box::new(client::HttpError::new(client::HttpErrorKind::Timeout, std::io::Error::from(std::io::ErrorKind::TimedOut))) },
+                        _ => refused(500),
+                    })),
+                };
                 self.puts.lock().unwrap().push((key.to_string(), res.is_ok()));
                 res
             }
@@ -236,6 +282,9 @@ pub mod testing {
 
             fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, Result<ObjectMeta>> {
                 self.lists.fetch_add(1, Relaxed);
+                if let Some(old) = self.old_list.lock().unwrap().take() {
+                    return futures::stream::iter(old.into_iter().map(Ok)).boxed();
+                }
                 if (self.refuse.lock().unwrap())(&format!("list {}", prefix.map_or("", |p| p.as_ref()))) {
                     return futures::stream::once(async { Err(refused(403)) }).boxed();
                 }
@@ -306,6 +355,11 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// The bucket has a log that can hold answered writes after this manifest (`LOG_FORMAT`).
+    pub fn log_in_use(&self) -> bool {
+        self.format == LOG_FORMAT
+    }
+
     pub fn point(&self) -> CommitPoint {
         CommitPoint { wal_seq: self.wal_seq, spans_meta: self.spans_meta.clone().into_bytes(), traces_meta: self.traces_meta.clone().into_bytes() }
     }
@@ -342,9 +396,11 @@ impl Manifest {
     /// (the caller asks for one number), and not `made_at_ms`: a manifest that is sent a second time has a new
     /// time and is still the same publication. A writer that finds its number taken by its OWN id must ask this
     /// before it takes the upload for done (S01): the id alone only says who made the manifest, not what is in it.
+    ///
+    /// Nor the format: it says only if the log is in use, and a manifest whose format is not the one that the writer wants
+    /// gets the next one at once (`Up::run`). (Compared, a renewal with the new format would not be known as a renewal.)
     pub fn same_publication(&self, other: &Manifest) -> bool {
-        self.format == other.format
-            && self.writer_epoch == other.writer_epoch
+        self.writer_epoch == other.writer_epoch
             && self.writer_id == other.writer_id
             && self.lease_ms == other.lease_ms
             && self.gc_grace_ms == other.gc_grace_ms
@@ -392,6 +448,8 @@ impl Listed {
 /// `spawn_blocking`). It has its own small runtime for the requests.
 pub struct Bucket {
     s3: Arc<dyn ObjectStore>,
+    /// The same client, for what `ObjectStore` does not have (`lifecycle.rs`). None: a bucket in memory.
+    aws: Option<Arc<AmazonS3>>,
     /// The prefix as an object key: exactly the text of the URL. Empty: the store is at the top of the bucket.
     root: Key,
     /// The length of the prefix as it is in the URL (for a planted bug only).
@@ -519,7 +577,8 @@ impl Bucket {
         // An error of the builder can hold a value of a variable: only a fixed text of this crate is shown.
         let s3 = b.build().map_err(|e| format!("the S3 client could not be made from the AWS variables of the environment: {}", config_fault(&e.to_string())))?;
         let asks_the_machine = !credentials_in(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
-        Ok(Arc::new(Bucket { s3: Arc::new(s3), root, prefix_len: prefix.len(), url, rt: Some(rt), wire, asks_the_machine }))
+        let s3 = Arc::new(s3);
+        Ok(Arc::new(Bucket { s3: s3.clone(), aws: Some(s3), root, prefix_len: prefix.len(), url, rt: Some(rt), wire, asks_the_machine }))
     }
 
     /// A list is the first request of every start. With no credentials in the environment, `object_store` first
@@ -545,11 +604,11 @@ impl Bucket {
     /// Runs a small request that `object_store` does NOT send again after a lost answer (a PUT with a condition, a
     /// delete): sent again here while the answer is not clear (`S3Failure::unclear`), at most once for each wait of
     /// `wire::WAITS`. Only for a request that may be done twice, and of which a first try may still land after a later
-    /// one.
-    fn until_clear<T, F: Future<Output = object_store::Result<T>>>(&self, what: &'static str, send: impl Fn() -> F) -> Result<T, S3Failure> {
+    /// one. `bytes`: of its body (`wire::again`).
+    fn until_clear<T, F: Future<Output = object_store::Result<T>>>(&self, what: &'static str, bytes: u64, send: impl Fn() -> F) -> Result<T, S3Failure> {
         let mut tries = 0;
         loop {
-            match self.block(wire::small(tries, send())).map_err(|e| redact::s3(what, &e)) {
+            match self.block(wire::again(tries, bytes, send())).map_err(|e| redact::s3(what, &e)) {
                 Err(f) if f.unclear && tries + 1 < wire::WAITS.len() => tries += 1,
                 res => return res,
             }
@@ -561,7 +620,8 @@ impl Bucket {
     /// `false` the object is read. A try that lands later still never replaces an object.
     fn create(&self, what: &'static str, key: &Key, body: object_store::PutPayload) -> Result<bool, S3Failure> {
         let mode = || if plant("no-if-none-match") && what == "PUT manifest" { PutMode::Overwrite } else { PutMode::Create };
-        let made = self.until_clear(what, || async {
+        let bytes = if what == "PUT log" { body.content_length() as u64 } else { 0 }; // a manifest is a small request
+        let made = self.until_clear(what, bytes, || async {
             match self.s3.put_opts(key, body.clone(), PutOptions { mode: mode(), ..Default::default() }).await {
                 Ok(_) => Ok(true),
                 Err(e) if matches!(e, object_store::Error::AlreadyExists { .. }) && !redact::s3(what, &e).unclear => Ok(false),
@@ -606,6 +666,7 @@ impl Bucket {
             "manifest" => "LIST manifest",
             "seg" => "LIST seg",
             "probe" => "LIST probe",
+            row::FOLDER => "LIST log",
             _ => "LIST",
         };
         let folder = self.key(dir);
@@ -649,8 +710,8 @@ impl Bucket {
     pub fn manifest(&self, n: u64) -> Res<Manifest> {
         let body = self.small(async { self.s3.get(&self.manifest_key(n)).await?.bytes().await }).map_err(redact::on("GET manifest"))?;
         let m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("{}: manifest {n} cannot be read: {e}", self.url))?;
-        if m.format != MANIFEST_FORMAT {
-            return Err(format!("{}: manifest {n} has format {:?}, this build reads {MANIFEST_FORMAT:?}", self.url, m.format).into());
+        if m.format != MANIFEST_FORMAT && m.format != LOG_FORMAT {
+            return Err(format!("{}: manifest {n} has format {:?}, this build reads {MANIFEST_FORMAT:?} and {LOG_FORMAT:?}", self.url, m.format).into());
         }
         // The one door for names: each of them becomes a path in a folder of this machine (a download, a copy).
         if let Some(name) = m.files.keys().find(|name| !file_of_a_store(name)) {
@@ -742,7 +803,7 @@ impl Bucket {
     }
 
     pub(crate) fn delete(&self, keys: &[String]) -> Res<()> {
-        self.until_clear("DELETE", || {
+        self.until_clear("DELETE", 0, || {
             let locations: Vec<_> = keys.iter().map(|k| Ok(self.key(k))).collect();
             self.s3.delete_stream(Box::pin(futures::stream::iter(locations))).try_collect::<Vec<Key>>()
         })?;
@@ -902,6 +963,8 @@ mod tests {
         // Sent again a second later (also under another number: the caller asks for one number).
         assert!(a.same_publication(&Manifest { made_at_ms: 2000, ..a.clone() }));
         assert!(a.same_publication(&Manifest { n: 6, ..a.clone() }));
+        // The format says only if the log is in use: a renewal that changes it is still a renewal of this commit.
+        assert!(a.same_publication(&Manifest { format: LOG_FORMAT.into(), ..a.clone() }));
         // Everything else is another publication.
         for other in [
             Manifest { wal_seq: 32, ..a.clone() },
@@ -915,7 +978,6 @@ mod tests {
             Manifest { lease_ms: 1, ..a.clone() },
             Manifest { gc_grace_ms: 1, ..a.clone() },
             Manifest { store_id: None, ..a.clone() },
-            Manifest { format: "magpie-s3-2".into(), ..a.clone() },
         ] {
             assert!(!a.same_publication(&other), "{other:?}");
         }
