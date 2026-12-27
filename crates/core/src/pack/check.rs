@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use tantivy::tokenizer::TokenStream;
@@ -100,9 +100,9 @@ fn run(path: &Path, tmp: &Path, expect: Option<(u64, u32)>, source: Option<&mut 
     let dir = tmp.join(format!("pack-check-{}-{}-{nanos:x}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(tmp)?;
     std::fs::create_dir(&dir)?;
-    let out = Check::open(path, expect).and_then(|mut c| {
+    let out = Check::open(path, expect).and_then(|(mut c, opened)| {
         c.form_only = form_only;
-        c.all(&dir, source)
+        c.all(&dir, source, opened)
     });
     let _ = std::fs::remove_dir_all(&dir);
     out
@@ -139,66 +139,6 @@ fn key_hash(kind: u64, list: usize, a: u32, b: u32) -> u128 {
 fn with_row(k: u128, row: u32) -> u128 {
     let r = row as u64 + 1;
     (mix((k >> 64) as u64 ^ r.wrapping_mul(0x9E37_79B9_7F4A_7C15)) as u128) << 64 | mix((k as u64).wrapping_add(r.wrapping_mul(0xD6E8_FEB8_6659_FD93))) as u128
-}
-
-// ---- the directory ----
-
-struct Frame {
-    packed: usize,
-    plain: usize,
-    runs: usize,
-    lo: i64,
-    hi: i64,
-    crc: u32,
-}
-struct Run {
-    first: u32,
-    rows: u32,
-    main: u32,
-}
-
-/// One page of a list, as its table names it.
-struct Page {
-    /// Its first key: of list 1 the word, of a longer list the two numbers.
-    word: Vec<u8>,
-    pair: (u32, u32),
-    before: u64,
-    names: (usize, usize),
-    rows: (usize, usize),
-    cuts: (usize, usize),
-    crcs: (u32, u32),
-}
-/// The table of the pages of one list, read from the front of `t`.
-fn table(t: &mut &[u8], words: bool) -> Res<Vec<Page>> {
-    let n = upto(t, t.len() / 17, "pages of a list")?;
-    let mut pages = Vec::with_capacity(n);
-    for _ in 0..n {
-        let (mut word, mut pair) = (vec![], (0, 0));
-        if words {
-            if vget(t)? != 0 {
-                return bad("the first word of a page of a pack does not start at its first byte");
-            }
-            let len = upto(t, MAX_WORD, "bytes in a word")?;
-            word = cut(t, len)?.to_vec();
-        } else {
-            pair = (upto(t, u32::MAX as usize, "common keys")? as u32, upto(t, u32::MAX as usize, "common keys")? as u32);
-        }
-        let before = vget(t)?;
-        let mut size = |what: &str| -> Res<(usize, usize)> {
-            let (z, p) = (vget(t)?, upto(t, MAX_PAGE, what)?);
-            if z > packed_bound(p) as u64 {
-                return bad("a packed page of a pack has more bytes than zstd makes");
-            }
-            Ok((z as usize, p))
-        };
-        let (names, rows) = (size("bytes in a page of names")?, size("bytes in a page of rows")?);
-        let cuts = (upto(t, rows.1, "bytes in the first stream of a page")?, upto(t, rows.1, "bytes in the second stream of a page")?);
-        if cuts.0 + cuts.1 > rows.1 {
-            return bad("the streams of a page of a pack are longer than the page");
-        }
-        pages.push(Page { word, pair, before, names, rows, cuts, crcs: (get32(t)?, get32(t)?) });
-    }
-    Ok(pages)
 }
 
 // ---- the entries of the common keys, by run ----
@@ -295,8 +235,11 @@ struct Check {
     form_only: bool,
     file: File,
     foot: Footer,
+    /// The directory, as the one reading of `format.rs` gives it: the frames, the first row of each run and one more,
+    /// the main tree of each run.
     frames: Vec<Frame>,
-    runs: Vec<Run>,
+    first_row: Vec<u32>,
+    main: Vec<u32>,
     /// The common words of list 1 with their numbers, and the common keys of each longer list.
     common: HashMap<Box<[u8]>, u32>,
     levels: Vec<Level>,
@@ -314,298 +257,133 @@ impl Check {
         f.read_exact(&mut b)?;
         Ok(b)
     }
-    fn part(&self, kind: u16) -> Res<&Piece> {
-        match self.foot.part(kind) {
-            Some(p) => Ok(p),
-            None => bad(format!("a pack has no part of kind {kind}")),
-        }
+    fn runs(&self) -> usize {
+        self.main.len()
     }
-    /// A part that is one packed block.
-    fn block(&self, kind: u16, most: usize, what: &str) -> Res<Vec<u8>> {
-        let p = self.part(kind)?;
-        if p.plain > most as u64 {
-            return bad(format!("a pack has {} {what}, over the limit of {most}", p.plain));
-        }
-        if p.len > packed_bound(p.plain as usize) as u64 {
-            return bad("a packed block of a pack has more bytes than zstd makes");
-        }
-        unpack(&self.bytes(p.at, p.len as usize)?, p.crc, p.plain as usize, &[])
+    /// Of a run: its first row, its rows, the row in it where its main tree starts.
+    fn run(&self, run: usize) -> (u32, usize, usize) {
+        (self.first_row[run], (self.first_row[run + 1] - self.first_row[run]) as usize, self.main[run] as usize)
     }
 
-    /// The footer, and step 1 for the parts: every byte of the file against a checksum.
-    fn open(path: &Path, expect: Option<(u64, u32)>) -> Res<Check> {
+    /// The footer, step 1 for the parts (every byte of the file against a checksum), and what an open reads. All of it
+    /// is the reading of `format.rs`, the same that the reader has.
+    fn open(path: &Path, expect: Option<(u64, u32)>) -> Res<(Check, Opened)> {
         let file = File::open(path)?;
         let size = file.metadata()?.len();
-        let foot = Footer::read(size, |at, n| {
-            let mut b = vec![0; n];
+        let read = |at: u64, to: &mut [u8]| -> Res<()> {
             let mut f = &file;
             f.seek(SeekFrom::Start(at))?;
-            f.read_exact(&mut b)?;
+            Ok(f.read_exact(to)?)
+        };
+        let bytes = |at: u64, n: usize| -> Res<Vec<u8>> {
+            let mut b = vec![0; n];
+            read(at, &mut b)?;
             Ok(b)
-        })?;
-        if !SCHEMAS.contains(&foot.schema) {
-            return bad(format!("a pack of the store schema {}, and this build reads {SCHEMAS:?}", foot.schema));
-        }
-        if let Some((id, generation)) = expect {
-            if (foot.id, foot.generation) != (id, generation) {
-                return bad(format!("this file is pack {} of generation {}, not pack {id} of generation {generation}", foot.id, foot.generation));
-            }
-        }
-        for kind in FRAMES..=WORD_ROWS {
-            if foot.part(kind).is_none() {
-                return bad(format!("a pack has no part of kind {kind}"));
-            }
-        }
-        // 3.2: the plain bytes of a part that is not one packed block are 0.
-        if let Some(p) = [FRAMES, WORD_NAMES, WORD_ROWS, KEY_NAMES, KEY_ROWS].iter().filter_map(|k| foot.part(*k)).find(|p| p.plain != 0) {
-            return bad(format!("part {} of a pack is not one packed block, and says plain bytes", p.kind));
-        }
-        let longer = [KEY_PAGES, KEY_NAMES, KEY_ROWS].map(|k| foot.part(k).is_some());
-        if longer != [longer[0]; 3] {
-            return bad("a pack has some parts of its longer lists and not all three");
-        }
-        let c = Check { form_only: false, file, foot, frames: vec![], runs: vec![], common: HashMap::new(), levels: vec![], sum_words: vec![], sum_runs: vec![], out: Checked::default() };
-        let mut b = vec![0u8; 1 << 20];
-        for p in &c.foot.parts {
-            let (mut crc, mut left, mut f) = (crc32fast::Hasher::new(), p.len, &c.file);
-            f.seek(SeekFrom::Start(p.at))?;
-            while left > 0 {
-                let n = left.min(b.len() as u64) as usize;
-                f.read_exact(&mut b[..n])?;
-                crc.update(&b[..n]);
-                left -= n as u64;
-            }
-            if crc.finalize() != p.crc {
-                return bad(format!("the part of kind {} of a pack is damaged: its checksum is another", p.kind));
-            }
-        }
-        Ok(c)
+        };
+        let foot = Footer::read(size, bytes)?;
+        whole(&foot, read)?;
+        let opened = opened(&foot, expect, &bytes)?;
+        Ok((Check { form_only: false, file, foot, frames: vec![], first_row: vec![], main: vec![], common: HashMap::new(), levels: vec![], sum_words: vec![], sum_runs: vec![], out: Checked::default() }, opened))
     }
 
-    fn all(&mut self, dir: &Path, source: Option<&mut dyn Source>) -> Res<Checked> {
-        let start = self.block(START, MAX_START, "bytes in the start text")?;
-        if start.starts_with(&TRAINED) {
-            return bad("the start text of a pack begins as a dictionary that zstd made");
-        }
-        self.directory()?;
-        // The tables first: they say how many bytes the entries of the common keys can take.
-        let words = self.block(WORD_PAGES, MAX_TABLE, "bytes in a table of pages")?;
-        let mut t = words.as_slice();
-        let word_pages = table(&mut t, true)?;
-        if !t.is_empty() {
-            return bad("the table of the pages of list 1 has bytes too many");
-        }
-        let mut key_pages: Vec<Vec<Page>> = vec![];
-        if self.foot.part(KEY_PAGES).is_some() {
-            let keys = self.block(KEY_PAGES, MAX_TABLE, "bytes in a table of pages")?;
-            let mut t = keys.as_slice();
-            let lists = vget(&mut t)?;
-            if vget(&mut t)? != KEY_KIND {
-                // A kind of list that this build does not read: a reader leaves parts 7 to 9 out (section 3.6), and
-                // tests nothing of them, also not how many lists they say: the limit of 15 is of the kind 1.
-                self.out.lists_not_read = true;
-            } else {
-                if lists > MAX_LISTS as u64 {
-                    return bad(format!("a pack has {lists} lists of longer keys, over the limit of {MAX_LISTS}"));
-                }
-                for _ in 0..lists {
-                    key_pages.push(table(&mut t, false)?);
-                }
-                if !t.is_empty() {
-                    return bad("the tables of the pages of the longer lists have bytes too many");
-                }
-            }
-        }
-        let rows_bytes: usize = word_pages.iter().chain(key_pages.iter().flatten()).map(|p| p.rows.1).sum();
+    fn all(&mut self, dir: &Path, source: Option<&mut dyn Source>, opened: Opened) -> Res<Checked> {
+        let Opened { start, frames, first_row, main, words, levels, left_out, blocks } = opened;
+        (self.frames, self.first_row, self.main) = (frames, first_row, main);
+        (self.out.rows, self.out.runs, self.out.frames) = (self.foot.rows, self.foot.runs, self.foot.frames);
+        // Lists of a kind that this build does not read: a reader leaves parts 7 to 9 out (section 3.6), and so does
+        // the check.
+        self.out.lists_not_read = left_out;
+        // The tables say how many bytes the entries of the common keys can take.
+        let rows_bytes: usize = words.pages.iter().chain(levels.iter().flat_map(|l| &l.pages)).map(|p| p.rows.plain as usize).sum();
         // About 4 MiB of entries in a file (an entry takes about three times its bytes in a page of rows, and in memory
         // four times that), and at most 512 files.
         let files = (rows_bytes * 3 / (4 << 20) + 1).min(512).min(self.frames.len().max(1));
         let text: u64 = self.frames.iter().map(|f| f.plain as u64).sum();
-        let (mut starts, mut run, mut sum) = (vec![0u32], 0u32, 0u64);
+        let (mut starts, mut sum) = (vec![0u32], 0u64);
         for f in &self.frames {
-            if sum * files as u64 >= text * starts.len() as u64 && run > 0 && starts.len() < files {
-                starts.push(run);
+            if sum * files as u64 >= text * starts.len() as u64 && f.first_run > 0 && starts.len() < files {
+                starts.push(f.first_run);
             }
-            (run, sum) = (run + f.runs as u32, sum + f.plain as u64);
+            sum += f.plain as u64;
         }
         let mut buckets = Buckets { files: vec![], starts };
         for i in 0..buckets.starts.len() {
             let p = dir.join(format!("runs-{i}"));
             buckets.files.push((p.clone(), BufWriter::with_capacity(8 << 10, File::create(&p)?)));
         }
-        (self.sum_words, self.sum_runs) = (vec![0; self.runs.len()], vec![0; self.runs.len()]);
-        self.list_1(&word_pages, &mut buckets)?;
-        if !self.out.lists_not_read && self.foot.part(KEY_PAGES).is_some() {
-            let (mut at, parts) = ([0u64; 2], [self.part(KEY_NAMES)?.clone(), self.part(KEY_ROWS)?.clone()]);
-            for (i, pages) in key_pages.iter().enumerate() {
-                self.list_n(i + 2, pages, &parts, &mut at, &mut buckets)?;
-            }
-            if at != [parts[0].len, parts[1].len] {
-                return bad("the pages of the longer lists do not fill their parts");
-            }
+        (self.sum_words, self.sum_runs) = (vec![0; self.runs()], vec![0; self.runs()]);
+        self.list_1(&words, &mut buckets)?;
+        for (i, list) in levels.iter().enumerate() {
+            self.list_n(i + 2, list, &mut buckets)?;
         }
-        let blocks = self.blocks()?;
+        drop((words, levels));
+        let blocks = self.blocks(blocks.as_deref())?;
         self.texts(&start, source, &mut buckets, &blocks)?;
         Ok(self.out.clone())
     }
 
-    fn directory(&mut self) -> Res<()> {
-        let d = self.block(DIRECTORY, MAX_TABLE, "bytes in the directory")?;
-        let (mut d, mut time, mut packed, mut runs) = (d.as_slice(), 0i64, 0u64, 0u64);
-        for _ in 0..self.foot.frames {
-            let (z, p, q) = (vget(&mut d)?, upto(&mut d, MAX_FRAME, "plain bytes in a frame")?, upto(&mut d, MAX_FRAME_RUNS, "runs in a frame")?);
-            if q == 0 {
-                return bad("a frame of a pack has no run");
-            }
-            if z > packed_bound(p) as u64 {
-                return bad("a packed frame of a pack has more bytes than zstd makes");
-            }
-            time = time.wrapping_add(zag(vget(&mut d)?));
-            let hi = time.wrapping_add(vget(&mut d)? as i64);
-            // 3.4: the sum of the earliest starts wraps. The latest start does not: it is never before the earliest.
-            if hi < time {
-                return bad("a frame of a pack ends before it starts");
-            }
-            self.frames.push(Frame { packed: z as usize, plain: p, runs: q, lo: time, hi, crc: get32(&mut d)? });
-            (packed, runs) = (packed + z, runs + q as u64);
-        }
-        if packed != self.part(FRAMES)?.len || runs != self.foot.runs as u64 {
-            return bad("the frames of the directory of a pack are not those of its file");
-        }
-        let mut first = 0u64;
-        for _ in 0..self.foot.runs {
-            let (rows, main) = (upto(&mut d, MAX_RUN_ROWS, "rows in a run")?, vget(&mut d)?);
-            if rows == 0 || main >= rows as u64 {
-                return bad("a run of a pack has no row, or its main tree is not in it");
-            }
-            self.runs.push(Run { first: first as u32, rows: rows as u32, main: main as u32 });
-            first += rows as u64;
-        }
-        if first != self.foot.rows as u64 || !d.is_empty() {
-            return bad("the runs of the directory of a pack are not those of its footer");
-        }
-        (self.out.rows, self.out.runs, self.out.frames) = (self.foot.rows, self.foot.runs, self.foot.frames);
-        Ok(())
-    }
-
     /// The two blocks of a page, unpacked: its names, and its three streams of rows.
-    fn page(&self, p: &Page, parts: &[Piece; 2], at: &mut [u64; 2]) -> Res<(Vec<u8>, Vec<u8>)> {
-        let mut one = |i: usize, (z, plain): (usize, usize), crc: u32| -> Res<Vec<u8>> {
-            if at[i] + z as u64 > parts[i].len {
-                return bad("a page of a pack ends after its part");
-            }
-            let b = self.bytes(parts[i].at + at[i], z)?;
-            at[i] += z as u64;
-            unpack(&b, crc, plain, &[])
-        };
-        Ok((one(0, p.names, p.crcs.0)?, one(1, p.rows, p.crcs.1)?))
+    fn page(&self, p: &Page) -> Res<(Vec<u8>, Vec<u8>)> {
+        let one = |b: &Block| unpack(&self.bytes(b.at, b.len as usize)?, b.crc, b.plain as usize, &[]);
+        Ok((one(&p.names)?, one(&p.rows)?))
     }
 
     /// List 1: its form, the sum of every (word, row) for each run, and the entries of its common words.
-    fn list_1(&mut self, pages: &[Page], buckets: &mut Buckets) -> Res<()> {
-        let (mut at, parts) = ([0u64; 2], [self.part(WORD_NAMES)?.clone(), self.part(WORD_ROWS)?.clone()]);
-        let (mut last, mut any, mut set): (Vec<u8>, bool, Set) = (vec![], false, vec![]);
-        for p in pages {
-            if p.before != self.common.len() as u64 {
-                return bad("a page of list 1 of a pack has another number of common words before it than its table says");
-            }
-            let (names, rows) = self.page(p, &parts, &mut at)?;
-            let (mut names, mut s0, mut s1, mut s2) = (names.as_slice(), &rows[..p.cuts.0], &rows[p.cuts.0..p.cuts.0 + p.cuts.1], &rows[p.cuts.0 + p.cuts.1..]);
-            if names.is_empty() {
-                return bad("a page of a list of a pack has no key");
-            }
-            let (mut word, mut first): (Vec<u8>, bool) = (vec![], true);
-            while !names.is_empty() {
-                let same = upto(&mut names, word.len(), "bytes of the word before")?;
-                let more = upto(&mut names, MAX_WORD, "bytes in a word")?;
-                word.truncate(same);
-                word.extend_from_slice(cut(&mut names, more)?);
-                if word.is_empty() || word.len() > MAX_WORD {
-                    return bad("a word of a pack has no byte, or too many");
-                }
-                std::str::from_utf8(&word)?;
-                if any && word <= last {
-                    return bad("the words of list 1 of a pack do not rise");
-                }
-                if first && word != p.word {
-                    return bad("the first word of a page of a pack is not the one of its table");
-                }
-                (first, any) = (false, true);
-                last.clear();
-                last.extend_from_slice(&word);
-                let (in_runs, is) = key_runs(&mut names, self.runs.len())?;
-                let (h, num) = (word_hash(&word), self.common.len() as u32);
-                let mut next = 0u64;
+    fn list_1(&mut self, list: &List, buckets: &mut Buckets) -> Res<()> {
+        let mut set: Set = vec![];
+        for (i, p) in list.pages.iter().enumerate() {
+            let (names, rows) = self.page(p)?;
+            let (c0, c1) = (p.cuts[0] as usize, p.cuts[1] as usize);
+            let (mut s0, mut s1, mut s2) = (&rows[..c0], &rows[c0..c0 + c1], &rows[c0 + c1..]);
+            let mut keys = Names::new(list, i, true, &names);
+            while let Some((in_runs, number)) = keys.next(self.runs())? {
+                let (h, mut next) = (word_hash(keys.word()), 0u64);
                 for _ in 0..in_runs {
-                    let run = next_run(&mut s0, &mut next, self.runs.len())?;
-                    let r = &self.runs[run];
+                    let run = next_run(&mut s0, &mut next, self.runs())?;
+                    let (_, rows, main) = self.run(run);
                     let (e, before) = (vget(&mut s1)?, s2);
                     set.clear();
-                    decode(e, &mut s2, Some((r.rows as usize, r.main as usize)), |a, b| set.push((a as u32, b as u32)))?;
+                    decode(e, &mut s2, Some((rows, main)), |a, b| set.push((a as u32, b as u32)))?;
                     tidy(&mut set);
                     let sum = &mut self.sum_words[run];
                     for row in set.iter().flat_map(|x| x.0..x.1) {
                         *sum = sum.wrapping_add(with_row(h, row));
                         self.out.word_rows += 1;
                     }
-                    if set.is_empty() {
-                        return bad("a list of a pack names a run for a key and no row of it");
-                    }
-                    if is {
+                    if let Some(num) = number {
                         buckets.put(run as u32, 1, num, e, &before[..before.len() - s2.len()])?;
                     }
                 }
-                if is {
-                    self.common.insert(word.as_slice().into(), num);
+                if let Some(num) = number {
+                    self.common.insert(keys.word().into(), num);
                 }
                 self.out.words += 1;
             }
             if !(s0.is_empty() && s1.is_empty() && s2.is_empty()) {
-                return bad("the streams of a page of a pack are longer than its keys");
+                return bad("a page of a pack has bytes too many");
             }
-        }
-        if at != [parts[0].len, parts[1].len] {
-            return bad("the pages of list 1 do not fill their parts");
         }
         self.out.common_words = self.common.len() as u64;
         Ok(())
     }
 
     /// List `n` >= 2: its form, the sum of the keys that are not common for each run, the entries of its common keys.
-    fn list_n(&mut self, n: usize, pages: &[Page], parts: &[Piece; 2], at: &mut [u64; 2], buckets: &mut Buckets) -> Res<()> {
+    fn list_n(&mut self, n: usize, list: &List, buckets: &mut Buckets) -> Res<()> {
         let below = if n == 2 { self.common.len() } else { self.levels[n - 3].keys.len() };
-        let (mut level, mut last, mut sums) = (Level::default(), None, [0u64; 4]);
-        for p in pages {
-            if p.before != level.keys.len() as u64 {
-                return bad(format!("a page of list {n} of a pack has another number of common keys before it than its table says"));
-            }
-            let (names, rows) = self.page(p, parts, at)?;
-            let (mut names, mut s0, mut s1, mut s2) = (names.as_slice(), &rows[..p.cuts.0], &rows[p.cuts.0..p.cuts.0 + p.cuts.1], &rows[p.cuts.0 + p.cuts.1..]);
-            if names.is_empty() {
-                return bad("a page of a list of a pack has no key");
-            }
-            let (mut key, mut first) = ((0u32, 0u32), true);
-            while !names.is_empty() {
-                key = next_pair(&mut names, key, !first)?;
-                if key.0 as usize >= below || key.1 as usize >= below {
-                    return bad(format!("a key of list {n} of a pack names a common key that list {} does not have", n - 1));
-                }
-                if last.is_some_and(|l| key <= l) {
-                    return bad(format!("the keys of list {n} of a pack do not rise"));
-                }
-                if first && key != p.pair {
-                    return bad("the first key of a page of a pack is not the one of its table");
-                }
-                (first, last) = (false, Some(key));
-                // The two parts of n-1 words must have n-2 words in common, or no text can have the key.
-                if n > 2 && self.levels[n - 3].keys[key.0 as usize].1 != self.levels[n - 3].keys[key.1 as usize].0 {
-                    return bad(format!("a key of list {n} of a pack has two parts that do not follow each other"));
-                }
-                let (in_runs, is) = key_runs(&mut names, self.runs.len())?;
-                let (num, mut next) = (level.keys.len() as u32, 0u64);
+        let (mut level, mut sums) = (Level::default(), [0u64; 4]);
+        for (i, p) in list.pages.iter().enumerate() {
+            let (names, rows) = self.page(p)?;
+            let (c0, c1) = (p.cuts[0] as usize, p.cuts[1] as usize);
+            let (mut s0, mut s1, mut s2) = (&rows[..c0], &rows[c0..c0 + c1], &rows[c0 + c1..]);
+            let mut keys = Names::new(list, i, false, &names);
+            while let Some((in_runs, number)) = keys.next(self.runs())? {
+                let key = keys.pair();
+                // Its two parts are common keys of the list before, and they follow each other.
+                key_parts(n, key, below, if n > 2 { &self.levels[n - 3].keys } else { &[] })?;
+                let mut next = 0u64;
                 for _ in 0..in_runs {
-                    let run = next_run(&mut s0, &mut next, self.runs.len())?;
-                    if is {
+                    let run = next_run(&mut s0, &mut next, self.runs())?;
+                    if let Some(num) = number {
                         // Its rows are told from the rows of its parts: they are read run by run, later.
                         let (e, before) = (vget(&mut s1)?, s2);
                         decode(e, &mut s2, None, |_, _| {})?;
@@ -616,14 +394,14 @@ impl Check {
                         sums[3] += 1;
                     }
                 }
-                if is {
+                if let Some(num) = number {
                     level.nums.insert(key, num);
                     level.keys.push(key);
                 }
                 sums[0] += 1;
             }
             if !(s0.is_empty() && s1.is_empty() && s2.is_empty()) {
-                return bad("the streams of a page of a pack are longer than its keys");
+                return bad("a page of a pack has bytes too many");
             }
         }
         sums[1] = level.keys.len() as u64;
@@ -633,116 +411,51 @@ impl Check {
     }
 
     /// The popular blocks: each text with its rows.
-    fn blocks(&mut self) -> Res<Vec<(Vec<u8>, Vec<u64>)>> {
+    fn blocks(&mut self, part: Option<&[u8]>) -> Res<Vec<(Vec<u8>, Vec<u64>)>> {
         let mut out = vec![];
-        if self.foot.part(BLOCKS).is_none() {
-            return Ok(out);
-        }
-        let b = self.block(BLOCKS, MAX_TABLE, "bytes of popular blocks")?;
-        let mut b = b.as_slice();
-        for _ in 0..upto(&mut b, MAX_BLOCKS, "popular blocks")? {
-            let all = b.len();
-            let len = upto(&mut b, all, "bytes in a popular block")?;
-            let text = cut(&mut b, len)?;
-            std::str::from_utf8(text)?;
-            if !text.last().is_some_and(|c| plain(*c)) {
-                return bad("a popular block of a pack does not end with a plain sign");
-            }
-            let runs = vget(&mut b)?;
-            let l = [upto(&mut b, all, "bytes in a stream")?, upto(&mut b, all, "bytes in a stream")?, upto(&mut b, all, "bytes in a stream")?];
-            let (mut s0, mut s1, mut s2) = (cut(&mut b, l[0])?, cut(&mut b, l[1])?, cut(&mut b, l[2])?);
+        let Some(part) = part else { return Ok(out) };
+        let mut block_rows = 0u64;
+        popular(part, self.runs(), |_, text, in_runs, [mut s0, mut s1, mut s2]| {
             let (mut bits, mut next) = (vec![0u64; (self.foot.rows as usize).div_ceil(64)], 0u64);
-            for _ in 0..runs {
-                let r = &self.runs[next_run(&mut s0, &mut next, self.runs.len())?];
-                let (e, mut any) = (vget(&mut s1)?, false);
-                decode(e, &mut s2, Some((r.rows as usize, r.main as usize)), |a, b| {
-                    any |= a < b;
-                    (r.first as usize + a..r.first as usize + b).for_each(|i| bits[i >> 6] |= 1 << (i & 63))
-                })?;
-                if !any {
-                    return bad("a popular block of a pack names a run and no row of it");
-                }
+            for _ in 0..in_runs {
+                let (first, rows, main) = self.run(next_run(&mut s0, &mut next, self.runs())?);
+                decode(vget(&mut s1)?, &mut s2, Some((rows, main)), |a, b| (first as usize + a..first as usize + b).for_each(|i| bits[i >> 6] |= 1 << (i & 63)))?;
             }
             if !(s0.is_empty() && s1.is_empty() && s2.is_empty()) {
-                return bad("the streams of a popular block of a pack are longer than its runs");
+                return bad("a list of a pack has bytes too many");
             }
-            self.out.block_rows += bits.iter().map(|w| w.count_ones() as u64).sum::<u64>();
-            out.push((text.to_vec(), bits));
-        }
-        if !b.is_empty() {
-            return bad("the popular blocks of a pack have bytes too many");
-        }
-        self.out.blocks = out.len() as u32;
+            block_rows += bits.iter().map(|w| w.count_ones() as u64).sum::<u64>();
+            out.push((text.as_bytes().to_vec(), bits));
+            Ok(())
+        })?;
+        (self.out.blocks, self.out.block_rows) = (out.len() as u32, block_rows);
         Ok(out)
     }
 
     /// Steps 2 to 5, frame by frame and run by run: the rows against the source, the lists against the words of the
     /// whole texts, the blocks, the masks, the times.
     fn texts(&mut self, start: &[u8], mut source: Option<&mut dyn Source>, buckets: &mut Buckets, blocks: &[(Vec<u8>, Vec<u64>)]) -> Res<()> {
-        let at = self.part(FRAMES)?.at;
-        let mut file = BufReader::with_capacity(1 << 20, &self.file);
-        file.seek(SeekFrom::Start(at))?;
         let mut analyzer = crate::tokenizer::analyzer();
         let depth = self.levels.len() + 1;
         let (mut run, mut bucket, mut entries, mut next): (usize, usize, (Vec<Entry>, Vec<u8>), usize) = (0, usize::MAX, (vec![], vec![]), 0);
-        let (mut z, mut input): (Vec<u8>, Vec<u8>) = (vec![], vec![]);
+        let mut input: Vec<u8> = vec![];
         // Of one row: the hashes of its words; for each list the numbers of its common keys. Of one run: the keys
         // that are not common.
         let (mut row_words, mut row_keys, mut run_keys): (Vec<u128>, Vec<Vec<u32>>, HashSet<(u8, u32, u32)>) = (vec![], vec![vec![]; depth + 1], HashSet::new());
         let (mut cur, mut up): (Vec<(u32, u32)>, Vec<(u32, u32)>) = (vec![], vec![]);
         for f in 0..self.frames.len() {
-            let (packed, plain_len, runs, lo, hi, crc) = { let f = &self.frames[f]; (f.packed, f.plain, f.runs, f.lo, f.hi, f.crc) };
-            z.resize(packed, 0);
-            file.read_exact(&mut z)?;
-            let bytes = unpack(&z, crc, plain_len, start)?;
-            let mut b = bytes.as_slice();
-            let mask = cut(&mut b, 1)?[0];
-            if mask & !SPECIAL != 0 {
-                return bad("a frame of a pack names special characters that are not known");
-            }
-            let (h, t) = (upto(&mut b, bytes.len(), "bytes in a frame")?, upto(&mut b, bytes.len(), "bytes in a frame")?);
-            let (mut heads, rests, outs) = (cut(&mut b, h)?, cut(&mut b, t)?, b);
-            let (mut rest_at, mut out_at, mut need) = (0usize, 0usize, 0u8);
+            let (lo, hi, runs) = { let x = &self.frames[f]; (x.earliest, x.latest, x.runs) };
+            // The rows of the frame, by the one reading of `format.rs`, which `Pack::frame` has too: the mask, the heads,
+            // the cuts, UTF-8, the main trees.
+            let frame = {
+                let x = &self.frames[f];
+                let plain = unpack(&self.bytes(x.at, x.len as usize)?, x.crc, x.plain as usize, start)?;
+                let of = (x.first_run..x.first_run + x.runs).map(|r| (self.first_row[r as usize + 1] - self.first_row[r as usize], self.main[r as usize]));
+                parse(plain, x.first_row as usize, (self.first_row[(x.first_run + x.runs) as usize] - x.first_row) as usize, of)?
+            };
+            let (mask, mut need) = (frame.mask(), 0u8);
             for _ in 0..runs {
-                let (first, rows, main) = { let r = &self.runs[run]; (r.first, r.rows as usize, r.main as usize) };
-                // The heads of the run. Per row: the distance, the bytes it shares, the place and the length of its rest
-                // and of its output.
-                let mut head: Vec<(usize, usize, usize, usize, usize, usize)> = Vec::with_capacity(rows);
-                let mut root = None;
-                for i in 0..rows {
-                    let d = upto(&mut heads, i, "rows between a row and its earlier row")?;
-                    let keep = if d > 0 {
-                        let (up, less) = (&head[i - d], vget(&mut heads)?);
-                        match ((up.1 + up.3) as u64).checked_sub(less) {
-                            Some(k) => k as usize,
-                            None => return bad("a row of a pack shares more than its earlier row has"),
-                        }
-                    } else {
-                        root = Some(i);
-                        0
-                    };
-                    let x = upto(&mut heads, rests.len() - rest_at, "bytes in a row")?;
-                    let y = upto(&mut heads, outs.len() - out_at, "bytes in a row")?;
-                    if keep > 0 {
-                        // The rule that the whole search stands on: a shared part ends right after a plain sign, or is all
-                        // of two equal inputs. Its last byte is in the rest of an earlier row.
-                        let (mut j, up) = (i - d, &head[i - d]);
-                        while keep <= head[j].1 {
-                            j -= head[j].0;
-                        }
-                        let last = rests[head[j].2 + keep - 1 - head[j].1];
-                        if !plain(last) && !(keep == up.1 + up.3 && x == 0) {
-                            return bad("a row of a pack shares a part that ends inside a word");
-                        }
-                    }
-                    std::str::from_utf8(&rests[rest_at..rest_at + x])?;
-                    std::str::from_utf8(&outs[out_at..out_at + y])?;
-                    head.push((d, keep, rest_at, x, out_at, y));
-                    (rest_at, out_at) = (rest_at + x, out_at + y);
-                }
-                if root != Some(main) {
-                    return bad("the main tree of a run of a pack is not where its directory says");
-                }
+                let (first, rows, main) = self.run(run);
                 // The entries of the common keys of this run.
                 let b = buckets.starts.partition_point(|s| *s <= run as u32) - 1;
                 if b != bucket {
@@ -755,21 +468,10 @@ impl Check {
                 let mut word_sum = 0u128;
                 run_keys.clear();
                 for i in 0..rows {
-                    let (row, (d, keep, at, x, out, y)) = (first + i as u32, head[i]);
-                    // The input: its shared part from the rests of earlier rows, then its own rest.
+                    let row = first + i as u32;
                     input.clear();
-                    input.resize(keep + x, 0);
-                    input[keep..].copy_from_slice(&rests[at..at + x]);
-                    let (mut j, mut end) = (i.wrapping_sub(d), keep);
-                    while end > 0 {
-                        let (_, k, at, _, _, _) = head[j];
-                        if end > k {
-                            input[k..end].copy_from_slice(&rests[at..at + end - k]);
-                            end = k;
-                        }
-                        j = j.wrapping_sub(head[j].0);
-                    }
-                    let (text, output) = (std::str::from_utf8(&input)?, std::str::from_utf8(&outs[out..out + y])?);
+                    frame.input(row as usize, &mut input);
+                    let (text, output) = (std::str::from_utf8(&input)?, std::str::from_utf8(frame.output(row as usize).unwrap_or_default())?);
                     let mut live = true;
                     if let Some(source) = source.as_deref_mut() {
                         match source.row(row)? {
@@ -895,9 +597,6 @@ impl Check {
                     }
                 }
                 run += 1;
-            }
-            if !heads.is_empty() || rest_at != rests.len() || out_at != outs.len() {
-                return bad("a frame of a pack has bytes too many");
             }
             if need & !mask != 0 {
                 if !self.form_only {

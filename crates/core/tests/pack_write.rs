@@ -532,7 +532,7 @@ fn the_check_finds_every_planted_bug() {
         (14, "of two words at one position only the first is in list 1", small, &["list 1 is not what the texts"]),
         (15, "a popular block names a row that has not its text", small, &["and has not its text"]),
         (16, "the checksum of a part is of other bytes", small, &["its checksum is another"]),
-        (17, "the directory names another first row of the main tree", small, &["main tree of a run of a pack is not where", "names rows that its run does not have", "list 1 is not what the texts"]),
+        (17, "the directory names another first row of the main tree", small, &["main tree of a run is not where", "names rows that its run does not have", "list 1 is not what the texts"]),
         (18, "list 1 gives the words of an output to the next row", small, &["list 1 is not what the texts"]),
         (19, "a table of pages counts the common keys before a page wrong", small, &["another number of common"]),
         (20, "a common longer key has every row that can have it", small, &["a common key with a row too many or too few"]),
@@ -769,8 +769,8 @@ fn the_check_is_of_this_pack_and_of_this_source() {
         let e = r.unwrap_err().to_string();
         assert!(e.contains(words), "{e}");
     };
-    says(check::check(&dir.pack(), &dir.0, ID + 1, GENERATION, &mut |_: u32| panic!("no row is asked")), "not pack 8 of generation 1");
-    says(check::check(&dir.pack(), &dir.0, ID, GENERATION + 1, &mut |_: u32| panic!("no row is asked")), "not pack 7 of generation 2");
+    says(check::check(&dir.pack(), &dir.0, ID + 1, GENERATION, &mut |_: u32| panic!("no row is asked")), "not pack 8 generation 1");
+    says(check::check(&dir.pack(), &dir.0, ID, GENERATION + 1, &mut |_: u32| panic!("no row is asked")), "not pack 7 generation 2");
     let last = p.rows.len() as u32 - 1;
     says(source(&|n, t| { if n == last { t.input.push('!') } true }), &format!("row {last}: its input is not the one of its source"));
     says(source(&|n, t| { if n == 0 { t.output.push('!') } true }), "row 0: its output is not the one of its source");
