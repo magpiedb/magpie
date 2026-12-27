@@ -147,12 +147,13 @@ fn diff(fx: &Fixture, steps: usize) -> Work {
 
 #[test]
 fn the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps() {
-    // Two runs of 10,000 spans, 200 bytes of text each: about 3 to 5 blocks a run.
+    // Two runs of 10,000 spans, 200 bytes of text each, side by side: about 6 blocks.
     let fx = store([(0..10_000).flat_map(|i| [span("a", i, 200), span("b", i, 200)]).collect()]);
     for steps in [50, 500, 2_000] {
         let Work { diff: d, first: (blocks, peak), again, .. } = diff(&fx, steps);
         assert_eq!((d.counts.same, d.a.step_count, d.a.span_count), (steps, steps, 10_000));
-        assert!((2..=8).contains(&blocks), "{steps} steps: {blocks} blocks"); // one for each step before
+        // One for each step before. (The first 50 steps of both runs are in one block.)
+        assert!((1..=8).contains(&blocks), "{steps} steps: {blocks} blocks");
         assert!(peak < 24 * BLOCK, "{steps} steps: {peak} bytes at one time"); // with the table of the alignment
         assert_eq!(again.0, 0, "{steps} steps: the store has the blocks still");
     }
