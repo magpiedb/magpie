@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use super::AddBatchReceiver;
 use crate::schema::document::Document;
-use crate::TantivyDocument;
+use crate::{TantivyDocument, TantivyError};
 
 #[derive(Clone)]
 pub(crate) struct IndexWriterStatus<D: Document = TantivyDocument> {
@@ -27,6 +27,11 @@ impl<D: Document> IndexWriterStatus<D> {
         rlock.as_ref().cloned()
     }
 
+    /// The error of the first worker that failed. `None`: no worker failed, or one panicked.
+    pub fn error(&self) -> Option<TantivyError> {
+        self.inner.error.get().cloned()
+    }
+
     /// Create an index writer bomb.
     /// If dropped, the index writer status will be killed.
     pub(crate) fn create_bomb(&self) -> IndexWriterBomb<D> {
@@ -38,16 +43,18 @@ impl<D: Document> IndexWriterStatus<D> {
 
 struct Inner<D: Document> {
     is_alive: AtomicBool,
+    error: OnceLock<TantivyError>,
     receive_channel: RwLock<Option<AddBatchReceiver<D>>>,
 }
 
 impl<D: Document> Inner<D> {
     fn is_alive(&self) -> bool {
-        self.is_alive.load(Ordering::Relaxed)
+        self.is_alive.load(Ordering::Acquire)
     }
 
     fn kill(&self) {
-        self.is_alive.store(false, Ordering::Relaxed);
+        // `Release`: who sees that the writer is dead sees the error too.
+        self.is_alive.store(false, Ordering::Release);
         self.receive_channel
             .write()
             .expect("This lock should never be poisoned")
@@ -60,6 +67,7 @@ impl<D: Document> From<AddBatchReceiver<D>> for IndexWriterStatus<D> {
         IndexWriterStatus {
             inner: Arc::new(Inner {
                 is_alive: AtomicBool::new(true),
+                error: OnceLock::new(),
                 receive_channel: RwLock::new(Some(receiver)),
             }),
         }
@@ -79,6 +87,13 @@ impl<D: Document> IndexWriterBomb<D> {
     /// the index writer.
     pub fn defuse(mut self) {
         self.inner = None;
+    }
+
+    /// Kills the index writer, which keeps the first error for those who ask why.
+    pub fn explode(self, error: TantivyError) {
+        if let Some(inner) = &self.inner {
+            let _ = inner.error.set(error);
+        }
     }
 }
 

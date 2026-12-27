@@ -44,8 +44,8 @@
 use std::any::Any;
 use std::mem::size_of;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 
 use tantivy::columnar::Column;
 use tantivy::index::SegmentId;
@@ -109,11 +109,21 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "kept columns of trace ids found (no open, gate 4c, D302)",
     "times the work of D started again past what it keeps (D454)",
     "cursors of D started again from their kept copy (no open, D457)",
+    // In `FAST_DONE` only (a build has no store): `contains::automaton`.
+    "automatons built for a `contains` or `prefix` of one piece (once for a query, D711)",
+    "segments asked what they own, for B of a phrase (once for a call, D714)",
+    "lists of `r_piece` read by B of a phrase",
+    "bit sets of a whole segment made for the answer of a phrase (D715)",
 ];
 /// The number of counts.
-pub const FAST_COUNT: usize = 39;
+pub const FAST_COUNT: usize = 43;
+/// 39: see `FAST_NAMES`.
+pub(crate) const AUTOMATONS: usize = 39;
 const WORK_AGAIN: usize = 37;
 const REWOUND: usize = 38;
+const OWNERS_ASKED: usize = 40;
+const LISTS_BACK: usize = 41;
+const PHRASE_BITS: usize = 42;
 pub(crate) const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
 pub(crate) const SCAN_SEVERAL: usize = 6;
@@ -691,7 +701,7 @@ fn bits(state: &ReaderState, seg: &SegmentReader, fs: &Fields, (first, last): (u
 }
 
 /// The words that only the words field of a text field of a segment has (not its text field), one after the other.
-struct Words {
+pub(crate) struct Words {
     lease: Lease,
     bytes: Vec<u8>,
     ends: Vec<u32>,
@@ -710,7 +720,7 @@ impl Words {
     }
 
     /// The words from the first one that is not before `start` (the list is in the order of the bytes).
-    fn from(&self, start: &[u8]) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn from(&self, start: &[u8]) -> impl Iterator<Item = &[u8]> {
         let (mut lo, mut hi) = (0, self.ends.len());
         while lo < hi {
             let mid = (lo + hi) / 2;
@@ -753,6 +763,17 @@ pub(crate) fn info_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields) -> 
 
 pub(crate) fn bits_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields, pointed: (u64, u64)) -> tantivy::Result<Option<Arc<Bits>>> {
     state.part(seg.segment_id(), BITS, |st| bits(st, seg, fs, pointed))
+}
+
+/// The words that only W of text field `which` of the segment has: the kept list of `Within`, for the count of
+/// several pieces too (expand.rs, D712). None: no room.
+pub(crate) fn words_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields, which: usize) -> tantivy::Result<Option<Arc<Words>>> {
+    state.part(seg.segment_id(), WORDS + which as u8, |st| words_only(st, seg, fs, which))
+}
+
+/// `words_of` when the list is made already: a look that makes nothing (D717).
+pub(crate) fn words_made(state: &ReaderState, seg: &SegmentReader, which: usize) -> Option<Arc<Words>> {
+    state.peek(seg.segment_id(), WORDS + which as u8)
 }
 
 pub(crate) fn cols_whole(ask: &Ask, state: &ReaderState, seg: &SegmentReader) -> tantivy::Result<Option<Arc<Cols>>> {
@@ -815,6 +836,14 @@ pub(crate) struct Part {
     /// The cells of B: the matches in the segments Y, by segment and text field, for the searches of both text
     /// fields. Kept while the query lives; their bytes count in the search budget of the call (6.7 point 3, D191).
     cells: Cells,
+    /// The segments of the search that own pieces, for B: asked once for this part (`FastWeight::owners`), by one
+    /// worker (`asking`) while the others wait for its list.
+    owners: OnceLock<Arc<Owners>>,
+    asking: Mutex<()>,
+    /// `Within`: the automaton of the pattern of `contains.rs`, built ONCE for the query (D711): today's query of
+    /// each text field and the fast search of each use this one. None: the pattern cannot be built (the query is
+    /// refused where today's query is made).
+    pub(crate) pattern: Option<Arc<Regex>>,
     /// The call: its budgets, its fuel, and the columns of the pieces of each segment, opened once for the call (an
     /// open reads the headers of the blocks of a column: D opened the same columns once for each owner and the search
     /// was mostly that).
@@ -866,7 +895,11 @@ impl Part {
         let len = words.iter().map(|w| w.0).max().unwrap_or(0) + 1;
         let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: ask.search.clone() };
         let holes = (1..len as i64).any(|d| !words.iter().any(|w| (w.0 as i64) >= d - 8 && (w.0 as i64) < d + 8));
-        Some(Part { kind, words, uniq, of, len, holes, cells, ask })
+        let pattern = match kind {
+            Kind::Within(contains) => crate::contains::automaton(&crate::contains::pattern(&words[0].1, contains, true)).ok().map(Arc::new),
+            _ => None,
+        };
+        Some(Part { kind, words, uniq, of, len, holes, cells, owners: OnceLock::new(), asking: Mutex::new(()), pattern, ask })
     }
 
     fn kind_index(&self) -> usize {
@@ -877,6 +910,31 @@ impl Part {
         }
     }
 }
+
+/// A segment Y that owns pieces, for B of a phrase: its place in the searcher and the numbers `[first, end)` that its
+/// spans own. For each text field of Y, what its cell can give: `TO_ASK` (not looked at yet), `SOME` (a match lies in an
+/// own piece) or `NONE` (no span owns a piece in the field, or no match lies in one: B has nothing to ask it).
+struct Owner {
+    ord: u32,
+    own: (u64, u64),
+    ranges: [AtomicU8; 2],
+}
+
+/// The owners of a call, with the bytes that the list reserved in the search budget of the call.
+struct Owners {
+    list: Vec<Owner>,
+    lease: Lease,
+}
+
+impl Measure for Owners {
+    fn measure(&self) -> (&'static str, usize, usize) {
+        ("owners", self.lease.bytes, self.list.capacity() * size_of::<Owner>())
+    }
+}
+
+const TO_ASK: u8 = 0;
+const SOME: u8 = 1;
+const NONE: u8 = 2;
 
 /// The fast search of one part on one text field, for one search (one `Weight`).
 pub(crate) struct FastWeight {
@@ -890,7 +948,7 @@ pub(crate) struct FastWeight {
     /// `Phrase` of 9 positions or fewer: the phrase in the stitches (C).
     stitches: Option<Box<dyn Weight>>,
     /// `Within`: the pattern of `contains.rs`.
-    pattern: Option<Regex>,
+    pattern: Option<Arc<Regex>>,
     /// The time range of the filter level of the part (`from <= started_at < to`; scan.rs `Scan::range`): D tests
     /// only the candidates inside it. The other answers (A, B, C) are whole: they cost no test of a span.
     pub(crate) range: (Option<i64>, Option<i64>),
@@ -920,12 +978,146 @@ struct Cell {
     lease: Lease,
     ranges: Vec<(u64, u64)>,
     /// The live spans of the segment with the phrase in their own text of the field: the answer A of the segment.
-    docs: BitSet,
+    docs: Found,
 }
 
 impl Measure for Cell {
     fn measure(&self) -> (&'static str, usize, usize) {
-        ("cell", self.lease.bytes, self.ranges.capacity() * 16 + bitset_bytes(self.docs.max_value()))
+        ("cell", self.lease.bytes, self.ranges.capacity() * 16 + self.docs.bytes())
+    }
+}
+
+/// The spans of an answer in one segment. A sorted list while they are few, which the answer of most phrases is: a
+/// bit set of the whole segment was made, copied and read word by word for each segment and field, 39% of a count
+/// that finds 87 spans in 454,445 (F214). One bit for each document of the segment from the moment the list would
+/// take as many bytes, or when spans come in no order and the list is not short.
+enum Found {
+    Few(Vec<DocId>),
+    Bits(BitSet),
+}
+
+/// A list of this many spans takes one more at any place (the spans of B come in the order of the pieces).
+const FEW_ANYWHERE: usize = 64;
+
+impl Found {
+    fn contains(&self, d: DocId) -> bool {
+        match self {
+            Found::Few(v) => v.binary_search(&d).is_ok(),
+            Found::Bits(b) => b.contains(d),
+        }
+    }
+
+    /// The bytes of its container.
+    fn bytes(&self) -> usize {
+        match self {
+            Found::Few(v) => v.capacity() * size_of::<DocId>(),
+            Found::Bits(b) => bitset_bytes(b.max_value()),
+        }
+    }
+
+    /// The list is full, and with more room it takes as many bytes as the bits of the segment.
+    fn full(v: &Vec<DocId>, max_doc: u32) -> bool {
+        v.len() == v.capacity() && (v.capacity() * 2).max(16) * size_of::<DocId>() >= bitset_bytes(max_doc)
+    }
+
+    /// As bits, for a part that adds spans in no order (B, D).
+    fn bits(&mut self, max_doc: u32, state: &ReaderState) -> &mut BitSet {
+        if let Found::Few(v) = self {
+            state.count(PHRASE_BITS, 1);
+            let mut b = BitSet::with_max_value(max_doc);
+            v.iter().for_each(|d| {
+                b.insert(*d);
+            });
+            *self = Found::Bits(b);
+        }
+        match self {
+            Found::Bits(b) => b,
+            Found::Few(_) => unreachable!("made bits above"),
+        }
+    }
+
+    /// One more span, at any place.
+    fn insert(&mut self, d: DocId, max_doc: u32, state: &ReaderState) {
+        if let Found::Few(v) = self {
+            if let Err(at) = v.binary_search(&d) {
+                if !Found::full(v, max_doc) && (at == v.len() || v.len() < FEW_ANYWHERE) {
+                    v.insert(at, d);
+                    return;
+                }
+            } else {
+                return;
+            }
+        }
+        self.bits(max_doc, state).insert(d);
+    }
+
+    /// More spans, sorted, none of them in the answer yet.
+    fn merge(&mut self, more: &[DocId], max_doc: u32, state: &ReaderState) {
+        if more.is_empty() {
+            return;
+        }
+        match self {
+            Found::Few(v) if (v.len() + more.len()) * size_of::<DocId>() < bitset_bytes(max_doc) => {
+                // The room is the length that was tested: a list that doubles can take more bytes than the bits.
+                v.reserve_exact(more.len());
+                v.extend_from_slice(more);
+                v.sort_unstable();
+            }
+            _ => {
+                let b = self.bits(max_doc, state);
+                more.iter().for_each(|d| {
+                    b.insert(*d);
+                });
+            }
+        }
+    }
+
+    /// A copy of the answer A of a cell, to add the other parts to: the cell stays for B of the other segments.
+    fn copy(&self, state: &ReaderState) -> Found {
+        match self {
+            Found::Few(v) => Found::Few(v.clone()),
+            Found::Bits(b) => {
+                state.count(PHRASE_BITS, 1);
+                Found::Bits(b.clone())
+            }
+        }
+    }
+
+    fn scorer(self, boost: tantivy::Score) -> Box<dyn Scorer> {
+        match self {
+            // Also for no span, and never Tantivy's `EmptyScorer` (D718): Tantivy takes that one out of the OR of the
+            // two text fields, and the scorer of the other field then stands alone. Tantivy's own phrase scorer names
+            // a lower bound where a union names the next match, so an AND went on to a later condition and gave its
+            // refusal where pieces off answers (`an_empty_phrase_answer_reaches_no_later_condition`).
+            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),
+            Found::Bits(b) => docs(b, boost),
+        }
+    }
+}
+
+/// The spans of a sorted list, as a scorer walks them.
+struct FewDocs {
+    docs: Vec<DocId>,
+    at: usize,
+}
+
+impl DocSet for FewDocs {
+    fn advance(&mut self) -> DocId {
+        self.at = (self.at + 1).min(self.docs.len());
+        self.doc()
+    }
+
+    fn seek(&mut self, target: DocId) -> DocId {
+        self.at += self.docs[self.at..].partition_point(|d| *d < target);
+        self.doc()
+    }
+
+    fn doc(&self) -> DocId {
+        self.docs.get(self.at).copied().unwrap_or(TERMINATED)
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.docs.len() as u32
     }
 }
 
@@ -948,9 +1140,12 @@ impl FastWeight {
                 stitches = Some(PhraseQuery::new_with_offset(terms).weight(scoring)?);
             }
             Kind::Phrase => {}
+            // The automaton of the part; with none (not reached: the query was refused), the error of its build.
             Kind::Within(contains) => {
-                let p = crate::contains::pattern(&part.words[0].1, contains, true);
-                pattern = Some(Regex::new(&p).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("RegexQueryError: {e}")))?);
+                pattern = Some(match &part.pattern {
+                    Some(p) => p.clone(),
+                    None => Arc::new(crate::contains::automaton(&crate::contains::pattern(&part.words[0].1, contains, true))?),
+                })
             }
         }
         Ok(FastWeight { part, which, fs, searcher, state, word, stitches, pattern, range: (None, None) })
@@ -1026,7 +1221,7 @@ impl FastWeight {
         let out = match self.part.kind {
             Kind::Word => self.word_scorer(seg, boost),
             Kind::Within(_) => self.within(seg).map(|d| d.map(|d| docs(d, boost))),
-            Kind::Phrase => self.phrase(seg).map(|d| d.map(|d| docs(d, boost))),
+            Kind::Phrase => self.phrase(seg).map(|d| d.map(|d| d.scorer(boost))),
         };
         crate::store::testing::IN_FAST.with(|c| c.set(false));
         let out = out?;
@@ -1067,9 +1262,39 @@ impl FastWeight {
         hold(self.reader());
     }
 
+    /// The segments of the search that own pieces, with the numbers they own: asked ONCE for this phrase of the call
+    /// (the list is the part's: an OR of two phrases has two), for B of every segment and both text fields. Before, B
+    /// of each segment and field asked every segment of the search (a lock and a look-up in the reader state for
+    /// each): 4,900 times for one count over 70 segments (F214). None: no room (the next one asks again).
+    fn owners(&self) -> tantivy::Result<Option<&[Owner]>> {
+        if let Some(o) = self.part.owners.get() {
+            return Ok(Some(&o.list));
+        }
+        // One worker asks; the others wait here and take its list (a worker that found no room leaves none, and
+        // the next one asks again).
+        let _one = lock(&self.part.asking);
+        if let Some(o) = self.part.owners.get() {
+            return Ok(Some(&o.list));
+        }
+        let (mut list, mut lease) = (Vec::new(), self.search_lease());
+        for (ord, yseg) in (0..).zip(self.searcher.segment_readers()) {
+            let Some(yinfo) = self.info(yseg)? else { return Ok(None) };
+            self.reader().count(OWNERS_ASKED, 1);
+            let Some(own) = yinfo.own else { continue };
+            if !room_search(self, &mut lease, &mut list, 1) {
+                return Ok(None);
+            }
+            list.push(Owner { ord, own, ranges: [AtomicU8::new(TO_ASK), AtomicU8::new(TO_ASK)] });
+        }
+        // Under `asking`: this is the one list of the call.
+        let owners = self.part.owners.get_or_init(|| Arc::new(Owners { list, lease }));
+        self.reader().register(Arc::downgrade(owners) as Weak<dyn Measure>);
+        Ok(Some(&owners.list))
+    }
+
     fn within(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
         let Some(info) = self.info(seg)? else { return Ok(None) };
-        let regex = self.pattern.as_ref().expect("a pattern");
+        let regex: &Regex = self.pattern.as_deref().expect("a pattern");
         let (field, wfield) = ([self.fs.input, self.fs.output][self.which], self.fs.w[self.which]);
         let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(wfield)?);
         let has_w = info.has_w[self.which];
@@ -1108,24 +1333,33 @@ impl FastWeight {
         Ok(Some(out))
     }
 
-    fn phrase(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
+    fn phrase(&self, seg: &SegmentReader) -> tantivy::Result<Option<Found>> {
         let Some(info) = self.info(seg)? else { return Ok(None) };
         let alive = |d: DocId| !seg.is_deleted(d);
         // A: the matches in the own text of this field, from the cell of this segment and field: one match pass for
         // each segment and field in a search, for A here and for B of every segment.
         let Some(own) = self.cell(seg, self.which)? else { return Ok(None) };
-        let mut found = own.docs.clone();
+        let (max_doc, state) = (seg.max_doc(), self.reader());
+        let mut found = own.docs.copy(state);
         drop(own);
-        // C: the stitches (9 positions or fewer).
+        // C: the stitches (9 positions or fewer). Its spans come in their order: they go into the answer together.
         if let Some(w) = self.stitches.as_ref().filter(|_| info.has_x[self.which]) {
             let mut c = w.scorer(seg, 1.0)?;
+            let mut more = Vec::new();
             while c.doc() != TERMINATED {
                 if alive(c.doc()) && !found.contains(c.doc()) {
-                    found.insert(c.doc());
+                    // A list of them never takes more bytes than the bits of the segment.
+                    if more.len() == more.capacity() && Found::full(&more, max_doc) {
+                        found.merge(&more, max_doc, state);
+                        more.clear();
+                        found.bits(max_doc, state);
+                    }
+                    more.push(c.doc());
                     self.reader().count(BY_STITCH, 1);
                 }
                 c.advance();
             }
+            found.merge(&more, max_doc, state);
         }
         let Some(cols) = self.cols(seg)? else { return Ok(None) };
         let (r, p) = (&cols.r[self.which], &cols.p[self.which]);
@@ -1137,33 +1371,56 @@ impl FastWeight {
             // The recipe of a span as its packed runs (never one number for each piece: a value holds up to 256),
             // reserved in the budget of the search before it is read.
             let (mut recipe, mut lease) = (Vec::new(), self.search_lease());
-            for yseg in self.searcher.segment_readers() {
-                let Some(yinfo) = self.info(yseg)? else { return Ok(None) };
-                if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {
+            // One reader of blocks for every list of `r_piece` of this segment (as `put`): a list was opened whole
+            // for each range.
+            let mut block: Option<BlockSegmentPostings> = None;
+            let Some(owners) = self.owners()? else { return Ok(None) };
+            for owner in owners {
+                if owner.own.0 > pointed.1 || owner.own.1 <= pointed.0 {
                     continue;
                 }
+                let yseg = self.searcher.segment_reader(owner.ord);
                 for ywhich in 0..2 {
-                    // A field of Y in which no span owns a piece has no match for B.
-                    let Some(ycols) = self.cols(yseg)? else { return Ok(None) };
-                    if ycols.p[ywhich].values.num_vals() == 0 {
-                        continue;
+                    match owner.ranges[ywhich].load(Relaxed) {
+                        NONE => continue,
+                        SOME => {}
+                        _ => {
+                            // A field of Y in which no span owns a piece has no match for B.
+                            let Some(ycols) = self.cols(yseg)? else { return Ok(None) };
+                            if ycols.p[ywhich].values.num_vals() == 0 {
+                                owner.ranges[ywhich].store(NONE, Relaxed);
+                                continue;
+                            }
+                        }
                     }
                     let Some(cell) = self.cell(yseg, ywhich)? else { return Ok(None) };
+                    // The ranges of a cell are the same each time it is made: a cell with none is not asked again
+                    // (a look-up with a lock for each segment X, for nothing).
+                    owner.ranges[ywhich].store(if cell.ranges.is_empty() { NONE } else { SOME }, Relaxed);
                     for &(lo, hi) in &cell.ranges {
                         if lo < pointed.0 || lo > pointed.1 || !bits.has(lo) {
                             continue;
                         }
-                        let Some(mut list) = pieces.read_postings(&Term::from_field_u64(self.fs.r_piece, lo), IndexRecordOption::Basic)? else { continue };
-                        while list.doc() != TERMINATED {
-                            let d = list.doc();
-                            if alive(d) && !found.contains(d) {
-                                recipe.clear();
-                                if !room_search(self, &mut lease, &mut recipe, r.index.value_row_ids(d).len()) {
-                                    return Ok(None);
-                                }
-                                recipe.extend(r.values_for_doc(d));
-                                if names(&recipe, lo, hi) {
-                                    found.insert(d);
+                        let Some(list) = pieces.get_term_info(&Term::from_field_u64(self.fs.r_piece, lo))? else { continue };
+                        self.reader().count(LISTS_BACK, 1);
+                        let list = match &mut block {
+                            Some(b) => {
+                                pieces.reset_block_postings_from_terminfo(&list, b)?;
+                                b
+                            }
+                            None => block.insert(pieces.read_block_postings_from_terminfo(&list, IndexRecordOption::Basic)?),
+                        };
+                        while !list.docs().is_empty() {
+                            for &d in list.docs() {
+                                if alive(d) && !found.contains(d) {
+                                    recipe.clear();
+                                    if !room_search(self, &mut lease, &mut recipe, r.index.value_row_ids(d).len()) {
+                                        return Ok(None);
+                                    }
+                                    recipe.extend(r.values_for_doc(d));
+                                    if names(&recipe, lo, hi) {
+                                        found.insert(d, max_doc, state);
+                                    }
                                 }
                             }
                             list.advance();
@@ -1175,7 +1432,7 @@ impl FastWeight {
         // D: 10 positions or more.
         let mut work = None;
         if self.part.len > STITCH_PHRASE {
-            let Some(w) = self.long(seg, &info, &r, &p, &mut found)? else { return Ok(None) };
+            let Some(w) = self.long(seg, &info, &r, &p, found.bits(max_doc, state))? else { return Ok(None) };
             work = Some(w);
         }
         self.hold();
@@ -1264,11 +1521,9 @@ impl FastWeight {
     /// The matches of the phrase in the own text of field `which` of the live spans of `yseg`: the spans (A of that
     /// segment) and, for the spans that own pieces of the field, the own pieces each match lies in (for B).
     fn make_cell(&self, yseg: &SegmentReader, which: usize) -> tantivy::Result<Option<Cell>> {
-        let mut lease = self.search_lease();
-        if !self.search_grow(&mut lease, bitset_bytes(yseg.max_doc())) {
-            return Ok(None);
-        }
-        let mut cell = Cell { lease, ranges: Vec::new(), docs: BitSet::with_max_value(yseg.max_doc()) };
+        // The spans of A as a list that grows (each step reserved before), as bits when the list is as large.
+        let max_doc = yseg.max_doc();
+        let mut cell = Cell { lease: self.search_lease(), ranges: Vec::new(), docs: Found::Few(Vec::new()) };
         let Some(cols) = self.cols(yseg)? else { return Ok(None) };
         let last = self.part.len - 1;
         let (p, o) = (&cols.p[which], &cols.o[which]);
@@ -1286,7 +1541,26 @@ impl FastWeight {
         }
         let room = &mut |v: &mut Vec<u32>, more: usize| room_search(self, &mut tmp, v, more);
         let all = matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, |d| !yseg.is_deleted(d), room, |d, starts| {
-            cell.docs.insert(d);
+            // The spans come in their order.
+            match &mut cell.docs {
+                Found::Few(v) if Found::full(v, max_doc) => {
+                    if !self.search_grow(&mut cell.lease, bitset_bytes(max_doc)) {
+                        fits = false;
+                        return false;
+                    }
+                    cell.docs.bits(max_doc, self.reader()).insert(d);
+                }
+                Found::Few(v) => {
+                    if !room_search(self, &mut cell.lease, v, 1) {
+                        fits = false;
+                        return false;
+                    }
+                    v.push(d);
+                }
+                Found::Bits(b) => {
+                    b.insert(d);
+                }
+            }
             if !pieces || !p.index.has_value(d) {
                 return true;
             }
@@ -2615,7 +2889,7 @@ fn put(inv: &InvertedIndexReader, info: &TermInfo, block: &mut Option<BlockSegme
 }
 
 /// The pattern takes the whole word.
-fn accepts(a: &Regex, word: &[u8]) -> bool {
+pub(crate) fn accepts(a: &Regex, word: &[u8]) -> bool {
     let mut s = a.start();
     for b in word {
         if !a.can_match(&s) {
@@ -2744,24 +3018,28 @@ fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocI
             continue;
         }
         if keep(target) {
-            for (l, out) in lists.iter_mut().zip(places.iter_mut()) {
-                out.clear();
-                if !room(out, l.term_freq() as usize) {
-                    return Ok(false);
-                }
-                l.positions(out);
-            }
-            let first = (0..part.words.len()).min_by_key(|i| places[part.of[*i]].len()).expect("a phrase has words");
-            let o0 = part.words[first].0;
-            starts.clear();
-            if !room(&mut starts, places[part.of[first]].len()) {
+            // The word with the fewest places in this span leads. The places of another word are read when it is
+            // asked, and not at all once no start is left: as Tantivy's phrase does. Reading the places of every
+            // word of every span that has all the words was 39% of a count (F214).
+            places.iter_mut().for_each(Vec::clear);
+            let first = (0..part.words.len()).min_by_key(|i| lists[part.of[*i]].term_freq()).expect("a phrase has words");
+            let (o0, u0) = (part.words[first].0, part.of[first]);
+            if !read_places(&mut lists[u0], &mut places[u0], room) {
                 return Ok(false);
             }
-            for q in &places[part.of[first]] {
-                let Some(s) = q.checked_sub(o0) else { continue };
-                if part.words.iter().zip(&part.of).all(|((o, _), u)| places[*u].binary_search(&(s + o)).is_ok()) {
-                    starts.push(s);
+            starts.clear();
+            if !room(&mut starts, places[u0].len()) {
+                return Ok(false);
+            }
+            starts.extend(places[u0].iter().filter_map(|q| q.checked_sub(o0)));
+            for ((o, _), u) in part.words.iter().zip(&part.of) {
+                if starts.is_empty() {
+                    break;
                 }
+                if !read_places(&mut lists[*u], &mut places[*u], room) {
+                    return Ok(false);
+                }
+                starts.retain(|s| places[*u].binary_search(&(s + o)).is_ok());
             }
             if !starts.is_empty() && !found(target, &starts) {
                 return Ok(true);
@@ -2772,9 +3050,32 @@ fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocI
     Ok(true)
 }
 
+/// The places of a word in the span its list is at, read once for the span (a word in a span has a place: an empty
+/// list of places is one not read yet). `room` reserves before the list grows. False: no room.
+fn read_places(list: &mut SegmentPostings, places: &mut Vec<u32>, room: &mut dyn FnMut(&mut Vec<u32>, usize) -> bool) -> bool {
+    if places.is_empty() {
+        if !room(places, list.term_freq() as usize) {
+            return false;
+        }
+        list.positions(places);
+    }
+    true
+}
+
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+
+    /// A review of bae66db7: C merged one span into a list of 60 of a segment of 3,000 spans, and the list doubled
+    /// to 480 bytes, where the bits of the segment are 376 (D715: a list takes fewer bytes than the bits).
+    #[test]
+    fn a_merged_list_takes_fewer_bytes_than_the_bits() {
+        let state = ReaderState::default();
+        let mut found = Found::Few((0..60).collect()).copy(&state);
+        found.merge(&[123], 3_000, &state);
+        assert!((0..60).chain([123]).all(|d| found.contains(d)));
+        assert!(found.bytes() <= bitset_bytes(3_000), "{} bytes, the bits {}", found.bytes(), bitset_bytes(3_000));
+    }
 
     /// B2 of the review of 2026-12-03: two workers of one call read a request count at the same moment; the count
     /// must never pass its limit (each of them alone fits, both together do not). The same function admits to the

@@ -560,6 +560,9 @@ fn a_lease_over_a_commit_that_replaces_the_searcher() -> Result<()> {
     let _guard = LetGo(vec![hold.clone()]);
     testing::fast_hold(&stores[0], hold.clone());
     std::thread::scope(|s| -> Result<()> {
+        // A check that fails in here lets the held search go: the scope waits for it, and `_guard` is dropped after
+        // the scope (the test waited for ever when the count of the budget was wrong, 2026-12-27).
+        let _go = LetGo(vec![hold.clone()]);
         let held = s.spawn(|| stores[0].count(&f).unwrap());
         wait_for(&|| hold.waiting.load(Relaxed));
         let held_bytes = testing::state_used(&stores[0]);

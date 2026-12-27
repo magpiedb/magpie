@@ -1404,7 +1404,7 @@ fn a_mixed_hour_after_a_reopen() -> Result<()> {
         let [x, y] = stores;
         x.close()?;
         y.close()?;
-        // pieces OFF, also in a build with the feature `pieces-default` (where `manual()` has them on)
+        // pieces OFF (`manual()` has them on)
         let off = [Store::open(&dirs[0], Options { pieces: false, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
         both(&off, &[sp("t", "W", 1_200, &words("w", 900), "")], false)?;
         let stores = reopen(off, &dirs, &manual())?;
@@ -1648,5 +1648,86 @@ fn a_loaded_gap_is_no_glued_pair() -> Result<()> {
     assert!(row.texts[0].own.is_empty() && row.texts[0].recipe.windows(2).any(|w| w[1] == w[0] + 1), "N: two pointers whose numbers follow each other");
     let seen = check(&stores, "a loaded gap", &[Text::phrase(&format!("{} {}", q[2].split_whitespace().last().unwrap(), q[6].split_whitespace().next().unwrap()))])?;
     assert!(seen[4] >= 1, "N has the stitch of its seam: {seen:?}");
+    close(stores, dirs)
+}
+
+/// A span that is stored the same is NOT skipped when the commit already changed it: another version by `upsert` first
+/// (two calls, one call), or a second copy by `write` first. The last write wins, so the stored version is written.
+/// (The look at what the commit did: `alone` in `Writer::apply`. Without it the other version stays: a lost write.)
+#[test]
+fn a_span_that_is_stored_the_same_is_written_after_another_version_in_the_commit() -> Result<()> {
+    for case in 0..3 {
+        let (stores, dirs) = two(&format!("same-after-{case}"), &manual())?;
+        let spans = chat("t0", 3 * HOUR, 8, 50);
+        both(&stores, &spans, false)?;
+        testing::CUT_ALL.set(false);
+        let stores = reopen(stores, &dirs, &manual())?;
+        let mut other = spans[4].clone();
+        other.name = "another version".into();
+        for st in &stores {
+            match case {
+                0 => {
+                    st.upsert(vec![other.clone()])?;
+                    st.upsert(vec![spans[4].clone()])?;
+                }
+                1 => drop(st.upsert(vec![other.clone(), spans[4].clone()])?),
+                _ => {
+                    st.write(vec![other.clone()])?;
+                    st.upsert(vec![spans[4].clone()])?;
+                }
+            }
+            st.commit()?;
+        }
+        assert_eq!(testing::piece_counts(&stores[0])[31], 0, "case {case}: the stored version is written");
+        assert_eq!(stores[0].get_span("t0", "c04")?.map(|s| s.name), Some(spans[4].name.clone()), "case {case}");
+        assert_eq!((stores[0].span_count(), stores[1].span_count()), (8, 8), "case {case}");
+        check(&stores, "the stored span after another version", &finds())?;
+        close(stores, dirs)?;
+    }
+    Ok(())
+}
+
+/// A span id with two copies (two `write`s) is never skipped: an `upsert` replaces every copy, so one is left.
+/// (`Writer::stored` asks for ONE copy. Which copy a search gives first is not fixed: eight traces.)
+#[test]
+fn a_span_with_two_copies_is_written_when_a_copy_is_stored_the_same() -> Result<()> {
+    let (stores, dirs) = two("same-two-copies", &manual())?;
+    let text = |t: usize| words(&format!("k{t}"), 300);
+    for t in 0..8 {
+        let trace = format!("t{t}");
+        both(&stores, &[sp(&trace, "O", 3 * HOUR, &text(t), ""), sp(&trace, "P", 3 * HOUR + 100, &text(t), "")], false)?;
+        both(&stores, &[sp(&trace, "O", 3 * HOUR, &text(t), "")], false)?;
+    }
+    assert_eq!((stores[0].span_count(), stores[1].span_count()), (24, 24), "two copies of O and one P in each trace");
+    testing::CUT_ALL.set(false);
+    let stores = reopen(stores, &dirs, &manual())?;
+    for st in &stores {
+        for t in 0..8 {
+            st.upsert(vec![sp(&format!("t{t}"), "O", 3 * HOUR, &text(t), "")])?;
+        }
+        st.commit()?;
+    }
+    assert_eq!(testing::piece_counts(&stores[0])[31], 0, "a span with two copies is written");
+    assert_eq!((stores[0].span_count(), stores[1].span_count()), (16, 16), "one O and one P in each trace");
+    check(&stores, "two copies, one stored the same", &[Text::phrase("k0w2 k0w3"), Text::prefix("k7w29")])?;
+    close(stores, dirs)
+}
+
+/// A span that is stored the same is written when its trace was deleted earlier in the commit: the stored one goes.
+#[test]
+fn a_span_that_is_stored_the_same_is_written_after_a_delete_of_its_trace_in_the_commit() -> Result<()> {
+    let (stores, dirs) = two("same-after-delete", &manual())?;
+    let spans: Vec<Span> = chat("t0", 3 * HOUR, 8, 50).into_iter().chain(chat("t1", 4 * HOUR, 8, 50)).collect();
+    both(&stores, &spans, false)?;
+    testing::CUT_ALL.set(false);
+    let stores = reopen(stores, &dirs, &manual())?;
+    for st in &stores {
+        st.delete_trace("t0")?;
+        st.upsert(spans[4..5].to_vec())?;
+        st.commit()?;
+    }
+    assert_eq!(testing::piece_counts(&stores[0])[31], 0, "the span is written");
+    assert_eq!((stores[0].span_count(), stores[1].span_count()), (9, 9), "span 4 of t0 and the eight of t1");
+    check(&stores, "the same span after a delete of its trace", &finds())?;
     close(stores, dirs)
 }

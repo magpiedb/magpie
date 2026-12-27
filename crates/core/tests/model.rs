@@ -4588,8 +4588,8 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     // blocks are small, so that records have many blocks and spans lie over their edges: in the file, in the
     // references, in a crash copy (`cargo test -p magpiedb --features test-record-blocks`, docs/agents/commands.md).
     testing::RECORD_BLOCK.set(record_block(seed));
-    // (With `cut` off the option is the default: off, or on in a build with the test feature `pieces-default`.
-    // Then every case of this file makes pieces.)
+    // (With `cut` off the option is the default: on, so every case of this file makes pieces, or off in a build with
+    // the test feature `pieces-off-default`.)
     // Check 5 (`Cfg::rebuild`): every store that this thread opens from here on marks hours dirty by itself, the
     // crash copies and the store that an export is loaded into too. Such a case says for itself if it cuts: half
     // of the seeds of `model_rebuild` do, whatever the switch of the whole run is.
@@ -4600,7 +4600,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     };
     testing::BULK.set(groups(seed, cfg, &opts));
     // A case of `model_cut` and `model_rebuild` cuts every long text, also one that nothing repeats. `model_seen`, and
-    // every other test of this file in a build with `pieces-default`, cuts as the product does (`src/seen.rs`).
+    // every other test of this file with the option on by default, cuts as the product does (`src/seen.rs`).
     testing::CUT_ALL.set(cfg.cut && !MODEL_SEEN.contains(&seed));
     // Half of these stores have no room for the tables of their traces (D677): they go after each batch, or after every
     // third one, and the facts stay. The next text that repeats loads them again, in the middle of a commit or not.
@@ -5009,7 +5009,7 @@ static JSON_MADE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static REBUILT_DOCS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 thread_local! {
-    /// The case of this thread can hold pointers (`Cfg::cut`, or the option on by the feature `pieces-default`):
+    /// The case of this thread can hold pointers (`Cfg::cut`, or the option on by default):
     /// `check_state` checks the invariants of pieces (`invariants::check`) in every store it is given.
     static PIECES_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
