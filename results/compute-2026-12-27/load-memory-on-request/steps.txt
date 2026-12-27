@@ -1,4 +1,4 @@
-# The steps of ci.yml on GitHub: run https://github.com/magpiedb/magpie/actions/runs/52082412650, the code of this branch.
+# The steps of ci.yml on GitHub: run https://github.com/magpiedb/magpie/actions/runs/52082412650. There `.github/core-tests.py` gave the flag `--include-ignored`; now ci.yml gives it.
 
 ## linux, job 161042052661
 ##[group]Run echo CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"} >> $GITHUB_ENV
