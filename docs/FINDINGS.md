@@ -12266,6 +12266,7 @@ As the bench loads it (`-x`: after the extra load):
 - `tests/automaton.rs`: one build for a query, with pieces and without, for `contains`, `prefix` and `errorText` (`contains::automaton` counts each build).
 - `tests/limit.rs` and `tests/walks.rs` count no walk of W (count 18 of `testing::walks`); `tests/pfast.rs` counts look-ups and no walk of the stitches (counts 19 and 13).
 - `tests/limit.rs`, `a_prefix_makes_no_kept_list_of_w`: a `prefix` as the first search walks W twice and makes no list. Before D717 it made the list (the test failed: 0 walks, 2 counts with the list).
+- Planted bugs (`results/pieces-on-search/planted.json`): N1 to N11, one wrong line each in the code of D711 to D713 and D717, are each caught (code 2cc4eff2). Eight older bugs of the cells (C1 to C4, C6, C7, C9, M1) are caught on e8af58cd. Four changes that must pass do pass.
 - The answers: the tests of the word limit and of the cells compare each answer with a store with no pieces and with the scan, as before.
 
 **Limits.**
@@ -12369,6 +12370,7 @@ As the bench loads it (`-x`: after the extra load):
 - `tests/phrases.rs`, `the_list_stays_in_order_when_c_and_b_add_earlier_spans`: C and B add spans before the span of A, and a key next to the phrase makes the scorer seek.
 - `tests/limit.rs`, `an_empty_phrase_answer_reaches_no_later_condition`: an AND of a key, a phrase and a `contains` over the word limit answers as pieces off (D718).
 - `tests/fast.rs`: the list of the owners is in the count of the budget (`Owners`). Without that, two of its tests fail.
+- Planted bugs (`results/pieces-on-search/planted.json`): P1 to P12, one wrong line each in the code of D714 to D718. P4 and P5 (a list out of order) passed every test on b8d770ea: the order test above came from that. All twelve are caught now (P4, P5, P11, P12 on 217d338e, the others on b8d770ea). Three changes that must pass do pass.
 
 **Limits.**
 
@@ -12376,6 +12378,7 @@ As the bench loads it (`-x`: after the extra load):
 - A phrase of 10 positions or more still makes the bits of the segment (D works on bits), also for no span.
 - The numbers are of e8af58cd. From bae66db7 to D718 an empty answer was Tantivy's `EmptyScorer`: Q3 on `real-wildchat` was 1.80 as loaded and 1.51 in one segment, and a store with pieces refused a query that pieces off answers. No release had it.
 - A list of 64 spans or more becomes bits when B adds a span that is not its last.
+- Not planted again on this code: the older bugs M2 to L2 of step 3 and the lists G and E of gate 4. Four of gate 4 (G10, E20, E22, E24) no longer match their code; that was so before this work.
 - Each phrase of a query lists the owners for itself: an OR of two phrases asks each segment twice. With no room for the list, each segment asks again, as before.
 - The profile shares are samples of one run each: they say where the work was, not how much time.
 
