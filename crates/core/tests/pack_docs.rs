@@ -851,10 +851,13 @@ fn a_trace_over_a_limit_stays_live() {
 #[test]
 fn a_text_condition_reads_no_packed_span_yet() {
     let (p, _) = fixed("scan", true);
-    let word = Filter { text: Some(Text::Words("sysw1".into())), ..Default::default() };
+    // A word that the texts of the store have: the control finds it.
+    let text = &p.model.spans[&("t2".to_string(), "t2-s00".to_string())][0].input;
+    let known = text.split(' ').find(|w| w.starts_with("sysw")).expect("a made-up word of the prompt");
+    let word = Filter { text: Some(Text::Words(known.into())), ..Default::default() };
     let before = testing::pack_counts(p.packed());
-    let (packed, control) = (p.packed().count(&word), p.control().count(&word));
-    assert!(packed.is_ok() && control.is_ok());
+    let (packed, control) = (p.packed().count(&word).unwrap(), p.control().count(&word).unwrap());
+    assert!(control > 0, "the control finds {known:?}");
     assert_eq!(testing::pack_counts(p.packed()), before, "a text condition must not read a pack through the scan");
-    assert_eq!(packed.unwrap(), 0, "gate 6 builds the search over packs: change this test with it");
+    assert_eq!(packed, 0, "gate 6 builds the search over packs: change this test with it");
 }
