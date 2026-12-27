@@ -31,6 +31,10 @@ What it takes:
 - **The viewer shows where a search matched sooner.** The rows of a list share their searches: 3 to 14 for 50 rows, not 50. Behind an HTTP/2 proxy only a `*piece*` search shares. There, the last rows of long loops with few different words come later: [F200](docs/FINDINGS.md).
 - **The summary strip is faster for searches with a condition on spans or scores.** A `*word*` search over 1.2 million spans with many ids took 24 s and now takes 4 s: [F201](docs/FINDINGS.md).
 
+### Fixed
+
+- **A full disk is always named.** An upgrade on a disk that filled up could stop with "An index writer was killed". Now the message says that the disk is full. The store was not changed, before and now.
+
 ## 0.3.0 (2026-12-26)
 
 Faster commits and searches, a lighter viewer, and a safer S3 writer. The store format is the same, so there is no upgrade step.
