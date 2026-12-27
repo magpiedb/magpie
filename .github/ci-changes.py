@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which jobs of ci.yml can a pull request affect? Lines `engine=true|false`, `server=...`, `bindings=...` for $GITHUB_OUTPUT.
+"""Which jobs of ci.yml can a change affect? Lines `engine=true|false`, `server=...`, `bindings=...` for $GITHUB_OUTPUT.
 
     .github/ci-changes.py <base commit> <head commit>
     .github/ci-changes.py --self-test
@@ -7,7 +7,8 @@
 `engine`: the tests of magpiedb and of our Tantivy, the release check. `server`: magpie-server, magpie-s3, the viewer,
 the end-to-end runs. `bindings`: the Node and Python packages, the benchmark checks. A job is left out only when EVERY
 changed file is under a path below that says so; a path that is not here (`Cargo.lock`, `testdata/`, `scripts/`, a
-workflow, a new folder) runs everything. A push to main runs everything too (ci.yml does not ask this script there).
+workflow, a new folder) runs everything. ci.yml asks for a pull request and for a push to main; once a week it runs
+everything.
 """
 
 import subprocess

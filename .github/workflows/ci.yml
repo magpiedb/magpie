@@ -10,21 +10,23 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 3 * * 0" # each Sunday, every job: a wrong path list of ci-changes.py is seen within a week
   workflow_dispatch:
 # A new push to a pull request stops the run of the push before. Every push to main runs to its end.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # A pull request runs only the jobs that it can affect (.github/ci-changes.py). A push to main runs all of them, and
-  # so does a pull request when this job fails or has no answer.
+  # A pull request and a push to main run only the jobs that they can affect (.github/ci-changes.py). The run of each week
+  # and a run by hand run all of them, and so does every run when this job fails or has no answer.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      engine: ${{ steps.changes.outputs.engine }}
-      server: ${{ steps.changes.outputs.server }}
-      bindings: ${{ steps.changes.outputs.bindings }}
+      engine: ${{ steps.changes.outputs.engine || steps.pushed.outputs.engine }}
+      server: ${{ steps.changes.outputs.server || steps.pushed.outputs.server }}
+      bindings: ${{ steps.changes.outputs.bindings || steps.pushed.outputs.bindings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +35,12 @@ jobs:
       - id: changes
         if: github.event_name == 'pull_request'
         run: .github/ci-changes.py HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+      # A push can have several commits: against the commit that main had before it.
+      - id: pushed
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: git fetch --no-tags --depth=1 origin "$BEFORE" && .github/ci-changes.py "$BEFORE" HEAD >> "$GITHUB_OUTPUT"
   # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
