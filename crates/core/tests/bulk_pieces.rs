@@ -242,7 +242,7 @@ fn a_store_with_groups_and_pieces_gives_the_answers_of_a_store_with_neither() {
         without.close().unwrap();
         (counts, seen)
     });
-    let (mut groups, mut plans, mut rebuilt, mut seen) = ([0u64; 6], [0u64; 31], 0, [0usize; 10]);
+    let (mut groups, mut plans, mut rebuilt, mut seen) = ([0u64; 6], [0u64; 32], 0, [0usize; 10]);
     for ((g, p, r), s) in all {
         groups.iter_mut().zip(g).for_each(|(s, c)| *s += c);
         plans.iter_mut().zip(p).for_each(|(s, c)| *s += c);

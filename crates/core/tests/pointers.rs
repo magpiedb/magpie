@@ -630,7 +630,10 @@ fn a_trace_that_is_sent_again_is_written_once() -> Result<()> {
         if parts == 1 {
             assert_eq!((c[16], c[17], c[18], c[24], c[27], r[1]), (0, 0, 0, 0, 0, 0), "{tag}: hard cases, old versions looked at, loads, documents read, rebuilds: {c:?}");
         }
-        assert!(c[3] > 50, "{tag}: the new versions share: {c:?}");
+        // The line between two batches cuts one trace: at its first batch the spans of the second still point to the old
+        // versions, so its hour is written again, whole. The other two traces share.
+        assert_eq!(r[1], parts as u64 - 1, "{tag}: rebuilds");
+        assert!(c[3] > if parts == 1 { 50 } else { 30 }, "{tag}: the new versions share: {c:?}");
         check(&stores, tag, &finds())?;
         // The next writes of the traces: a new span, and an update of one.
         let more = |t: i64| chat(&format!("t{t}"), t * 1000, 10, size).split_off(7);
@@ -1239,6 +1242,53 @@ fn a_second_import_rebuilds_no_hour() -> Result<()> {
     assert_eq!((c[24], c[16], c[17], c[10], testing::rebuild_counts(&stores[0])[1]), (3, 0, 0, 0, 0), "three loads, no hard case, no whole text, no rebuild: {c:?}");
     assert!(c[20] >= 20, "texts kept: {c:?}");
     check(&stores, "a second import", &finds())?;
+    close(stores, dirs)
+}
+
+/// A client sends a span again after a restart (one of a long trace, the same in every field), and later spans point to
+/// its pieces. The new process has not seen its text, so it is not cut: before, the commit wrote every span of the hour
+/// again, whole. Now nothing is written. A span that differs in one field is written as before, also right after the
+/// same one, and so is a span with two copies.
+#[test]
+fn a_span_that_is_sent_again_after_a_reopen_is_not_written() -> Result<()> {
+    let (stores, dirs) = two("sent-again", &manual())?;
+    let spans = chat("t0", 3 * HOUR, 12, 50);
+    both(&stores, &spans, true)?;
+    both(&stores, &[sp("u", "x", 5, "a short one", "")], true)?;
+    let pieces = |st: &Store| (0..12).map(|i| piece_row(st, "t0", &format!("c{i:02}"))).collect::<Result<Vec<_>>>();
+    let before = pieces(&stores[0])?;
+    testing::CUT_ALL.set(false);
+    let mut stores = reopen(stores, &dirs, &manual())?;
+    let state = |st: &Store| (testing::piece_counts(st)[31], testing::piece_counts(st)[17], testing::rebuild_counts(st)[1], testing::piece_counts(st)[24]);
+    // One of the middle: it points to spans before it, and spans after it point to it.
+    both(&stores, &spans[4..5], true)?;
+    assert_eq!(state(&stores[0]), (1, 0, 0, 0), "not written, no hard case, no rebuild, no load");
+    assert_eq!(pieces(&stores[0])?, before, "every span keeps its part");
+    check(&stores, "sent again", &finds())?;
+    // Two times in one commit, and then a span that points to nobody and nobody to it.
+    stores = reopen(stores, &dirs, &manual())?;
+    for st in &stores {
+        st.upsert(spans[4..5].to_vec())?;
+        st.upsert(spans[4..5].to_vec())?;
+        st.upsert(vec![sp("u", "x", 5, "a short one", "")])?;
+        st.commit()?;
+    }
+    assert_eq!(state(&stores[0]), (2, 0, 0, 0), "two times in a commit");
+    check(&stores, "sent again two times", &finds())?;
+    // One field differs: the hour is written again, as before. In one commit after the same span, and before it.
+    let mut other = spans[4].clone();
+    other.user_id = Some("somebody".into());
+    for (when, sent, want) in [("the same, then another", [spans[4].clone(), other.clone()], (1, 1, 1, 0)), ("another, then the same", [other.clone(), spans[4].clone()], (0, 0, 0, 0))] {
+        stores = reopen(stores, &dirs, &manual())?;
+        for st in &stores {
+            for s in &sent {
+                st.upsert(vec![s.clone()])?;
+            }
+            st.commit()?;
+        }
+        assert_eq!(state(&stores[0]), want, "{when}");
+        check(&stores, when, &finds())?;
+    }
     close(stores, dirs)
 }
 
