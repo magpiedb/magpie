@@ -46,5 +46,6 @@ crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs,
 - A test that reads every file of an open store must skip a file that is gone at the read: Tantivy removes temporary files (`.managed.json.*.tmp`) at any time.
 - `store.rs` has `tantivy::schema::Value` in scope, and with it `as_str()` on a `&&String` gives an `Option<&str>` (the error then names `Option<&str>` where a `&str` is wanted). Write `String::as_str(k)`.
 - Escapes typed in a tool command (`\u2028`, `\u0040`, emoji, `\uFFFD`) can arrive as raw characters: `docs/agent-storage.md`, "Escapes in test code".
+- As root, two tests of `tests/upgrade.rs` fail (`a_cleanup_that_fails_does_not_hide_the_cause`, `check_only_reads_and_every_command_removes_a_leftover`): they make a folder read-only. The same binary passes under `setpriv --reuid=65534` (2026-12-27).
 - See `bindings/AGENTS.md`: the order of the shared query examples.
 - See `crates/server/AGENTS.md`: `data/` folders are never committed.
