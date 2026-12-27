@@ -169,6 +169,7 @@ fn peak_of(f: impl FnOnce()) -> usize {
 /// With pieces too (`Options::pieces`, D644): there the limit holds the writer's account W, the cut texts, and the
 /// documents that the writer thread makes of them, which are copies.
 #[test]
+#[ignore = "minutes of 4 CPUs, over 1.2 GB of memory and several GB of stores; CI runs it. After a change of a load: cargo test --release -p magpiedb --test load_memory -- --include-ignored --nocapture"]
 fn a_load_stays_in_its_memory() {
     // `copy` leaves the lock files out, and the decoy of the generation layout has some: the layout without a decoy.
     if testing::GEN_LAYOUT.get() == 1 {

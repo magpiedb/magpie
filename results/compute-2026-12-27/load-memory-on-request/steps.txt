@@ -1,0 +1,41 @@
+# The steps of ci.yml on GitHub: run https://github.com/magpiedb/magpie/actions/runs/52082412650, the code of this branch.
+
+## linux, job 161042052661
+##[group]Run echo CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"} >> $GITHUB_ENV
+##[group]Run cargo test --release --locked -p magpiedb --test load_memory
+running 1 test
+test a_load_stays_in_its_memory ... ignored, minutes of 4 CPUs, over 1.2 GB of memory and several GB of stores; CI runs it. After a change of a load: cargo test --release -p magpiedb --test load_memory -- --include-ignored --nocapture
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+##[group]Run echo "CPUs: $(nproc)"
+CPUs: 4
+running 1 test
+test a_load_stays_in_its_memory has been running for over 60 seconds
+test a_load_stays_in_its_memory ... ok
+long texts: peak 818 MB of 1536 MB, 21 MB of them can be of the callers; [33, 33, 0, 0, 1, 4] in 57.2 s
+every word is new: peak 654 MB of 1536 MB, 11 MB of them can be of the callers; [2, 11, 0, 0, 1, 2] in 14.0 s
+chats of one word: peak 194 MB of 1536 MB, 34 MB of them can be of the callers; [31, 31, 0, 0, 1, 2] in 13.1 s
+long texts, and a worker that stands still: peak 671 MB of 1536 MB, 21 MB of them can be of the callers; [27, 27, 0, 0, 1, 4] in 39.8 s
+small spans with many attributes: peak 1029 MB of 1536 MB, 15 MB of them can be of the callers; [32, 32, 0, 0, 1, 4] in 22.5 s
+one write larger than a group: peak 758 MB of 1536 MB, 147 MB of them can be of the callers; [12, 12, 0, 0, 1, 4] in 13.8 s
+every span replaces a stored one: peak 858 MB of 1536 MB, 6 MB of them can be of the callers; [18, 18, 0, 0, 1, 1] in 115.7 s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 323.24s
+##[group]Run sed -i 's/ --include-ignored//' .github/core-tests.py
+CPUs: 4
+running 1 test
+test a_load_stays_in_its_memory ... ignored, minutes of 4 CPUs, over 1.2 GB of memory and several GB of stores; CI runs it. After a change of a load: cargo test --release -p magpiedb --test load_memory -- --include-ignored --nocapture
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+the test of load_memory did not run
+it failed, as it must
+
+## macos, job 161042052470
+##[group]Run echo CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"} >> $GITHUB_ENV
+##[group]Run for shard in load_memory; do .github/core-tests.py "$shard"; done > "$RUNNER_TEMP/processes"
+running 1 test
+test a_load_stays_in_its_memory ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+##[group]Run sed -i '' 's/ --include-ignored//' .github/core-tests.py
+running 1 test
+test a_load_stays_in_its_memory ... ignored, minutes of 4 CPUs, over 1.2 GB of memory and several GB of stores; CI runs it. After a change of a load: cargo test --release -p magpiedb --test load_memory -- --include-ignored --nocapture
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+the test of load_memory did not run
+it failed, as it must
