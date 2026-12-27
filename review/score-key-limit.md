@@ -5,7 +5,7 @@ MERGE AFTER THESE FIXES (one fix: finding 1, the changelog line. No data loss, n
 - Branch: `origin/claude/score-key-limit` at `c377f9bf`, 4 commits over its merge base `92711a01`.
 - Main: `origin/main` at `970796d5`, 57 commits after the merge base.
 - Reviewed: the merge of the two, a local branch that is not pushed. Linux container, 4 cores, user root.
-- STATUS: parts marked PENDING are still running. This file is pushed after each part.
+- Product code: not changed. Each planted bug was reverted (`git diff` empty after each).
 
 ## The merge
 
@@ -114,8 +114,45 @@ Limit: I did not run the rest of the core files or the whole server suite with P
 
 ## Test counts
 
-PENDING.
+All on the merged branch (`origin/main` `970796d5` + `c377f9bf`), release build, Linux, 4 cores, root.
+
+| Command | Passed | Failed | Ignored | Time |
+|---|---|---|---|---|
+| `cargo test --release -p magpiedb -- --test-threads=4` | 1,034 | 2 | 49 | 39 min |
+| the same with `--features pieces-off-default` | 1,034 | 2 | 49 | 40 min |
+| `cargo test --release -p magpie-server` | 517, and 23 of the 24 of `oauth.rs` | 0, and 1 test that never ends | 88 | 20 min |
+| `cargo check --workspace --all-targets` | ok, exit 0 | - | - | 1 min |
+
+- The first core run also had my 5 extra tests: all 5 passed (1,039 in all).
+- The 2 core failures, in both runs: `tests/upgrade.rs` `a_cleanup_that_fails_does_not_hide_the_cause` and `check_only_reads_and_every_command_removes_a_leftover`.
+- The server test that never ends: `tests/oauth.rs` `the_flags_of_the_login_are_checked`. It waits for a server that must refuse a folder it cannot write. I stopped that test binary after about 18 minutes. Its 23 other tests had passed.
+- `cargo check` prints 2 "unused variable" warnings in `crates/server/tests/s3/sync.rs`. Plain main prints the same 2.
+- The 86 `SKIPPED` lines of the server run are the upgrade tests that need `test-next-format`. That is not a pass.
+
+### The three failures are not findings: they fail on plain main too
+
+On `origin/main` `970796d5`, same container:
+
+```
+$ cargo test --release -p magpiedb --test upgrade -- a_cleanup_that_fails_does_not_hide_the_cause check_only_reads_and_every_command_removes_a_leftover
+test a_cleanup_that_fails_does_not_hide_the_cause ... FAILED
+test check_only_reads_and_every_command_removes_a_leftover ... FAILED
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.27s
+$ timeout 240 cargo test --release -p magpie-server --test oauth the_flags_of_the_login_are_checked
+test the_flags_of_the_login_are_checked has been running for over 60 seconds
+(exit 124: stopped by the timeout)
+```
+
+My reading of the cause, not proven: the container runs as root, and root can write a folder that the test made read-only. I ran the two core tests on main without `pieces-off-default` only.
 
 ## What I could not check
 
-PENDING.
+- The Node and Python packages: not built, not run. I read their one call (`bindings/node/src/lib.rs:175`, `bindings/python/src/lib.rs:178`): both go through `Store::write_scores`.
+- `testdata/query-examples.json` in Node and Python: not run. The branch does not change a query type.
+- `bench/magpie/run.sh dev zstd9-b1048576` and `... live`: not run (no data set here, and no timed run in a shared container).
+- The S3 tests (need MinIO) and the macOS tests (`disk_full.rs`): not run.
+- A debug build of `tests/depth.rs`: not run. `agent-storage.md` asks for it for the depth tests; the new test has no deep value.
+- The undo of a commit with an old long key (finding 3): read, not run.
+- P3, P8 and P9 against the whole suites: only the wider core set.
+- The cost of the check on a score load (finding 7): not measured.
+- The author field of my commits on this branch is the one this container is set to. The messages name no AI.
