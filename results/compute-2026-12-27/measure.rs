@@ -5,7 +5,7 @@
 //!     measure load <spans>                one load of spans with about 700 bytes of text, and one commit
 //!     measure empty <stores> <0|1>        open stores with no write (1: with pieces)
 //!     measure segments <segments> <commits>  commits of one span in a store with that many finished segments
-//!     measure quiet <spans>               one store: live bytes after a load, after 15 quiet "minutes", and the next commit
+//!     measure quiet <spans> <0|1>         one store (1: with pieces): live bytes after a load, after 15 quiet "minutes", and the next commit
 //!
 //! No write log (`Durability::None`): the disk is not in the numbers. The texts are made here from a fixed seed.
 
@@ -158,7 +158,7 @@ fn main() {
         "quiet" => {
             let mut r = Rng(1);
             let start = LIVE.load(Relaxed);
-            let st = Store::open(&dir, opts()).unwrap();
+            let st = Store::open(&dir, Options { pieces: n(2) == 1, ..opts() }).unwrap();
             for b in 0..n(1) / 500 {
                 st.write((0..500).map(|i| { let k = b * 500 + i; span(format!("t{}", k / 100), format!("s{k}"), 1_760_000_000_000 + k as i64, text(&mut r, 10)) })).unwrap();
             }
@@ -193,7 +193,7 @@ fn main() {
             settle();
             let quiet = [mb(LIVE.load(Relaxed) - start), rss_anon()];
             testing::REST_MINUTE_MS.store(60_000, Relaxed);
-            serde_json::json!({"spans": n(1), "live_mb": busy[0], "live_mb_quiet": quiet[0], "resident_mb": busy[1], "resident_mb_quiet": quiet[1], "commit_on_old_trace": first, "commit_after_the_quiet_time": next(3), "commit_after_that": next(4)})
+            serde_json::json!({"spans": n(1), "pieces": n(2) == 1, "live_mb": busy[0], "live_mb_quiet": quiet[0], "resident_mb": busy[1], "resident_mb_quiet": quiet[1], "commit_on_old_trace": first, "commit_after_the_quiet_time": next(3), "commit_after_that": next(4)})
         }
         other => panic!("no mode {other}"),
     };
