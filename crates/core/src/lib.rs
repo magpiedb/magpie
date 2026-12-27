@@ -136,7 +136,7 @@ pub use load::probe as load_probe;
 pub mod internals {
     /// The reader of one pack file (ANU-157, `src/pack/`). No store uses it yet.
     pub mod pack {
-        pub use crate::pack::{format, util};
+        pub use crate::pack::{format, read, util};
     }
     /// The cut of a long text into pieces: the one copy of the rules (cut.rs).
     pub use crate::cut::{run_of, words_end, Cutter, Tok, CUT_FROM, MIN_POSITIONS, SLOT_POSITIONS, TARGET};

@@ -1,0 +1,278 @@
+[
+{
+"file": "00-base.pack",
+"name": "base",
+"opens": true,
+"as_base": false
+},
+{
+"file": "01-footer-by-kind.pack",
+"name": "footer-by-kind",
+"opens": false,
+"as_base": false
+},
+{
+"file": "02-long-varint.pack",
+"name": "long-varint",
+"opens": false,
+"as_base": false
+},
+{
+"file": "03-long-varint-frame.pack",
+"name": "long-varint-frame",
+"opens": false,
+"as_base": false
+},
+{
+"file": "04-varint-10-high.pack",
+"name": "varint-10-high",
+"opens": false,
+"as_base": false
+},
+{
+"file": "05-flag-bit-1.pack",
+"name": "flag-bit-1",
+"opens": false,
+"as_base": false
+},
+{
+"file": "06-flag-skip-on-frames.pack",
+"name": "flag-skip-on-frames",
+"opens": true,
+"as_base": true
+},
+{
+"file": "07-mask-bit-7.pack",
+"name": "mask-bit-7",
+"opens": false,
+"as_base": false
+},
+{
+"file": "08-cut-in-word.pack",
+"name": "cut-in-word",
+"opens": false,
+"as_base": false
+},
+{
+"file": "09-cut-whole-not-equal.pack",
+"name": "cut-whole-not-equal",
+"opens": false,
+"as_base": false
+},
+{
+"file": "10-words-not-in-order.pack",
+"name": "words-not-in-order",
+"opens": false,
+"as_base": false
+},
+{
+"file": "11-first-key-wrong.pack",
+"name": "first-key-wrong",
+"opens": false,
+"as_base": false
+},
+{
+"file": "12-all-common.pack",
+"name": "all-common",
+"opens": true,
+"as_base": false
+},
+{
+"file": "13-start-magic.pack",
+"name": "start-magic",
+"opens": false,
+"as_base": false
+},
+{
+"file": "14-start-empty.pack",
+"name": "start-empty",
+"opens": true,
+"as_base": true
+},
+{
+"file": "15-start-not-packed.pack",
+"name": "start-not-packed",
+"opens": false,
+"as_base": false
+},
+{
+"file": "16-unknown-skip-part.pack",
+"name": "unknown-skip-part",
+"opens": true,
+"as_base": true
+},
+{
+"file": "17-unknown-part.pack",
+"name": "unknown-part",
+"opens": false,
+"as_base": false
+},
+{
+"file": "18-key-pages-variant-2.pack",
+"name": "key-pages-variant-2",
+"opens": true,
+"as_base": true
+},
+{
+"file": "19-schema-15.pack",
+"name": "schema-15",
+"opens": true,
+"as_base": true
+},
+{
+"file": "20-frame-tail.pack",
+"name": "frame-tail",
+"opens": false,
+"as_base": false
+},
+{
+"file": "21-two-zstd-frames-in-frame.pack",
+"name": "two-zstd-frames-in-frame",
+"opens": false,
+"as_base": false
+},
+{
+"file": "22-two-zstd-frames-in-start.pack",
+"name": "two-zstd-frames-in-start",
+"opens": false,
+"as_base": false
+},
+{
+"file": "23-empty-run.pack",
+"name": "empty-run",
+"opens": false,
+"as_base": false
+},
+{
+"file": "24-directory-tail.pack",
+"name": "directory-tail",
+"opens": false,
+"as_base": false
+},
+{
+"file": "25-names-tail.pack",
+"name": "names-tail",
+"opens": false,
+"as_base": false
+},
+{
+"file": "26-table-tail.pack",
+"name": "table-tail",
+"opens": false,
+"as_base": false
+},
+{
+"file": "27-start-trained.pack",
+"name": "start-trained",
+"opens": false,
+"as_base": false
+},
+{
+"file": "28-the-example-of-the-page.pack",
+"name": "the example of the page",
+"opens": true,
+"as_base": false
+},
+{
+"file": "29-c.pack",
+"name": "c",
+"opens": true,
+"as_base": false
+},
+{
+"file": "30-c-other-frames-pages-and-an-order-of-the-parts.pack",
+"name": "c: other frames, pages and an order of the parts",
+"opens": true,
+"as_base": false
+},
+{
+"file": "31-c-one-key-on-each-page.pack",
+"name": "c: one key on each page",
+"opens": true,
+"as_base": false
+},
+{
+"file": "32-c-no-list-of-longer-keys.pack",
+"name": "c: no list of longer keys",
+"opens": true,
+"as_base": false
+},
+{
+"file": "33-c-lists-of-kind-2-are-left-out.pack",
+"name": "c: lists of kind 2 are left out",
+"opens": true,
+"as_base": false
+},
+{
+"file": "34-c-a-block-that-ends-in-a-word.pack",
+"name": "c: a block that ends in a word",
+"opens": false,
+"as_base": false
+},
+{
+"file": "35-c-another-generation.pack",
+"name": "c: another generation",
+"opens": false,
+"as_base": false
+},
+{
+"file": "36-c-list-1-has-a-key-twice.pack",
+"name": "c: list 1 has a key twice",
+"opens": false,
+"as_base": false
+},
+{
+"file": "37-c-list-1-goes-back.pack",
+"name": "c: list 1 goes back",
+"opens": false,
+"as_base": false
+},
+{
+"file": "38-c-a-page-of-list-1-goes-on-after-the-first-key-of-the-next-one.pack",
+"name": "c: a page of list 1 goes on after the first key of the next one",
+"opens": false,
+"as_base": false
+},
+{
+"file": "39-c-a-page-of-list-1-has-no-key.pack",
+"name": "c: a page of list 1 has no key",
+"opens": false,
+"as_base": false
+},
+{
+"file": "40-c-the-table-names-another-first-key-of-list-1.pack",
+"name": "c: the table names another first key of list 1",
+"opens": false,
+"as_base": false
+},
+{
+"file": "41-c-list-2-has-a-key-twice.pack",
+"name": "c: list 2 has a key twice",
+"opens": false,
+"as_base": false
+},
+{
+"file": "42-c-a-page-of-list-2-goes-on-after-the-first-key-of-the-next-one.pack",
+"name": "c: a page of list 2 goes on after the first key of the next one",
+"opens": false,
+"as_base": false
+},
+{
+"file": "43-c-a-page-of-list-2-has-no-key.pack",
+"name": "c: a page of list 2 has no key",
+"opens": false,
+"as_base": false
+},
+{
+"file": "44-c-the-table-names-another-first-key-of-list-2.pack",
+"name": "c: the table names another first key of list 2",
+"opens": false,
+"as_base": false
+},
+{
+"file": "45-c-a-word-that-is-not-utf-8.pack",
+"name": "c: a word that is not UTF-8",
+"opens": false,
+"as_base": false
+}
+]

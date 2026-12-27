@@ -1,0 +1,38 @@
+[
+{
+"file": "example.pack",
+"reads": "example.json"
+},
+{
+"file": "c.pack",
+"reads": "c.json"
+},
+{
+"file": "c-other-frames-pages-order.pack",
+"reads": "c-other-frames-pages-order.json"
+},
+{
+"file": "c-one-key-on-each-page.pack",
+"reads": "c.json"
+},
+{
+"file": "c-no-longer-lists.pack",
+"reads": "c-no-longer-lists.json"
+},
+{
+"file": "c-lists-of-kind-2.pack",
+"reads": "c-lists-of-kind-2.json"
+},
+{
+"file": "c-no-start-no-blocks.pack",
+"reads": "c-no-start-no-blocks.json"
+},
+{
+"file": "larger.pack",
+"reads": "larger.json"
+},
+{
+"file": "utf8.pack",
+"reads": "utf8.json"
+}
+]
