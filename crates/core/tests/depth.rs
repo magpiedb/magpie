@@ -283,6 +283,77 @@ fn an_id_too_long_for_the_index_is_refused_and_an_old_record_opens() -> Result<(
     Ok(())
 }
 
+/// The same rule for a score: its key (the target, the name, the source, the author and the eval id, with a byte between
+/// two parts) has at most 65,530 bytes. A longer one has no term in the index, so the same score written again was stored
+/// next to the first. It is refused before the log record; a record of an older build that has one is applied.
+#[test]
+fn a_score_key_too_long_for_the_index_is_refused_and_an_old_record_opens() -> Result<()> {
+    // The scores whose key has `n` bytes: each part of the key is the long one once, in both forms of the key.
+    let of = |n: usize, value: f64| -> Vec<Score> {
+        let x = |rest: usize| "x".repeat(n - rest);
+        let t = || Score::new("t", "q", value, 5);
+        vec![
+            Score::new(x(4), "q", value, 5),
+            Score::new("t", x(4), value, 5),
+            Score { span_id: Some(x(5)), ..t() },
+            Score { source: Some(x(5)), ..t() },
+            Score { author_id: Some(x(8)), ..t() },
+            Score { eval_id: Some(x(8)), ..t() },
+            Score::on_session(x(7), "q", value, 5),
+        ]
+    };
+    // Every stored score, by the export: it reads the documents and asks no key.
+    let stored = |st: &Store| -> Result<Vec<f64>> {
+        let text = st.export_scores(&ScoreExportQuery::default())?.collect::<Result<String>>()?;
+        Ok(text.lines().map(|l| serde_json::from_str::<Score>(l).unwrap().value).collect())
+    };
+    for pieces in [false, true] {
+        let _together = together();
+        let d = dir(&format!("long-score-{pieces}"));
+        let o = Options { pieces, ..opts() };
+        let st = Store::open(&d, o.clone())?;
+        let log = || std::fs::read_dir(d.join("wal")).unwrap().flatten().map(|f| f.metadata().unwrap().len()).sum::<u64>();
+        testing::OLD_IDS.set(false);
+        let empty = log();
+        for s in of(65_531, 1.0) {
+            let e = st.write_scores([Score::new("t", "ok", 1.0, 5), s]).unwrap_err().to_string();
+            assert!(e.contains("invalid span: score") && e.ends_with("are longer than 65530 bytes together") && e.len() < 300, "{e}");
+        }
+        st.commit()?;
+        assert_eq!((log(), stored(&st)?), (empty, vec![]), "pieces {pieces}: a refused batch left something");
+        // The longest that are allowed: one version each, the last one, also after a reopen.
+        st.write_scores(of(65_530, 1.0))?;
+        st.commit()?;
+        st.write_scores(of(65_530, 2.0))?;
+        st.commit()?;
+        assert_eq!(stored(&st)?, [2.0; 7]);
+        st.close()?;
+        let st = Store::open(&d, o.clone())?;
+        st.write_scores(of(65_530, 3.0))?;
+        st.commit()?;
+        assert_eq!(stored(&st)?, [3.0; 7]);
+        // A log of an older build, of a store that stopped before its commit: every record is applied. The rebuild of an
+        // upgrade takes them too.
+        testing::OLD_IDS.set(true);
+        st.write_scores(of(65_531, 4.0))?;
+        testing::OLD_IDS.set(false);
+        let stopped = d.with_extension("stopped");
+        let _ = std::fs::remove_dir_all(&stopped);
+        copy_dir(&d, &stopped);
+        st.close()?;
+        let old = |st: &Store| stored(st).map(|v| (v.len(), v.iter().filter(|v| **v == 4.0).count()));
+        let again = Store::open(&stopped, o.clone())?;
+        assert_eq!(old(&again)?, (14, 7), "pieces {pieces}: the records of the older build");
+        again.close()?;
+        upgrade::rebuild_same(&stopped, &o)?;
+        let again = Store::open(&stopped, o)?;
+        assert_eq!(old(&again)?, (14, 7), "pieces {pieces}: after the rebuild of an upgrade");
+        again.close()?;
+        [d, stopped].iter().for_each(|d| std::fs::remove_dir_all(d).unwrap());
+    }
+    Ok(())
+}
+
 /// A delete by a filter of 20,000 `not` in each other: `InvalidQuery`, and nothing in the log.
 #[test]
 fn a_delete_by_a_very_deep_filter_is_an_error() -> Result<()> {
