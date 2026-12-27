@@ -32,3 +32,23 @@ Checked with a script that reads all 264 lines of the four files (66 lines each)
 - The result files hold no text of a data set. The only words are the made-up ones of the questions (`common`, `words`, `here`, `eedle1`, `needl`, `zzzq`, `comm`).
 
 Findings of this part are F-A, F-B and F-C below.
+
+## Part 2. The hunt (first results; more below as it goes)
+
+**Wrong answers: none found.** The test `review/tests/term_open_diff.rs` builds 16 made-up stores and writes every answer as a line. I ran it on plain `origin/main` (970796d5) and on the merged tree and compared the files.
+
+- Stores: 8 shapes, each with `pieces` off and on. Several segments (5). No output at all. No input at all. Input only in one segment. A large dictionary (about 880,000 different words in one segment). 3 segments with a third of the traces deleted. A large list of `attributes`. 3 segments where the middle one has no text.
+- Questions: 20 texts (words, phrase, contains, prefix; with a match, with none, of several pieces), each alone, with a trace id, with a kind, inside `not`, inside `or`. Plus a trace id alone and no filter.
+- Each question three ways: a count on the writer store, a count on a new read-only open (the lists are opened by this question alone), rows on another new open, and all questions backwards on one open.
+
+```
+$ TERM_DIFF_OUT=diff-main.txt   cargo test --release -p magpiedb --test term_open_diff   (in a tree of origin/main)
+test result: ok. 1 passed
+$ TERM_DIFF_OUT=diff-merged.txt cargo test --release -p magpiedb --test term_open_diff   (in the merged tree)
+test result: ok. 1 passed
+$ wc -l diff-main.txt ; diff diff-main.txt diff-merged.txt ; echo $?
+6204
+0
+```
+
+6,204 lines, no line differs, no line is an error. Limit: the folder is a local one (mapped files). The same code joins the lists there, but the bucket reader was compared only by the tests of `crates/s3`.
