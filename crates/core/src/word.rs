@@ -239,7 +239,14 @@ impl Words {
             *p = crate::fast::has_recipe(&self.state.reader, seg, which, &mut crate::prim::Tank::free())? != Some(false);
         }
         let mut readers = [const { Weak::new() }; 4];
-        for (slot, field) in [self.fields.input, self.fields.w[0], self.fields.output, self.fields.w[1]].into_iter().enumerate() {
+        let fields = [self.fields.input, self.fields.w[0], self.fields.output, self.fields.w[1]];
+        // All of them with one read where they are neighbours: one request of a reader of a bucket.
+        let mut read = [self.fields.input; 4];
+        for (slot, field) in fields.into_iter().enumerate().filter(|(slot, _)| slot % 2 == 0 || pointed[slot / 2]) {
+            read[slot] = field;
+        }
+        seg.open_inverted_indexes(&read)?;
+        for (slot, field) in fields.into_iter().enumerate() {
             if slot % 2 == 0 || pointed[slot / 2] {
                 let inv = seg.inverted_index(field)?;
                 readers[slot] = Arc::downgrade(&inv);
