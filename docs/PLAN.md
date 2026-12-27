@@ -1185,3 +1185,25 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D735 | BUILT, with and without pieces. For the last eighth of a group its segment may hold an eighth more (`build`). A segment that got full there left a very small one behind it. |
 | D736 | BUILT. In a load the words of a text with a pointer are made after the table has changed, for the texts of a batch side by side (`plan::finish_all`). The writer thread keeps every decision that has an order. The room comes first (`plan::Room`), so nothing is refused later; a text with no room to wait gets its words at once. |
 | D737 | BUILT. At most 4 threads make words, and never more than the load has workers. With 8 the workers of the groups had too few CPUs, and the load was not faster (F210). |
+
+## The tight pack, gate 3: reading documents (ANU-157, 2026-12-28)
+
+The design: `crates/core/docs/pack-design.md`, sections 4, 6, 7 and 13. The facts of the code and the report: `crates/core/docs/agent-pack-docs.md`. The numbers `D-pack-3-..` are of the work branch.
+
+| id | decision |
+|---|---|
+| D-pack-3-1 | BUILT. The test format of packs is the test feature `test-next-format` (format 15), not a switch at run time. A switch would make a store with the number 14 and another schema. |
+| D-pack-3-2 | BUILT. `pk_pack` and `pk_row` are `u64` columns with no terms, right after `x_next`. The fields of pieces stay the last 15. |
+| D-pack-3-3 | BUILT. The payload of the span index has `packs` and `next_pack`. Both are left out when there is no pack, so such a payload keeps its bytes. The traces index never has them. |
+| D-pack-3-4 | BUILT. The payload holds the name of a pack inside `packs/`. A name of another form than `<id>-<generation>-<16 hex>.pack` is refused. |
+| D-pack-3-5 | BUILT. A snapshot is the two searchers and the packs of the commit, changed under one lock (`store::Snapshot`, `Store::spans`). The writer takes the list that it writes, a read-only store the pinned `meta.json`. |
+| D-pack-3-6 | BUILT. "Opened as a file" is the file handle and its length. `Pack::open` runs at the first read, and compares the footer with the commit first (D-pack-3-7). |
+| D-pack-3-8 | BUILT. A lost pack file stops the open, or the reload, of the snapshot. `Error::Io`, `NotFound`, with the name of the file. |
+| D-pack-3-9 | BUILT. A damaged pack file is an error of the read that needs the damaged part. `Error::Io`, `InvalidData`. No new case of the public `Error` (D-pack-3-10). |
+| D-pack-3-11 | BUILT. `owners::Texts` gets the packs of its snapshot as an argument with no default. A packed span with no pack is an error. |
+| D-pack-3-12 | BUILT. A reader keeps the last frame that it unpacked. More is gate 4. |
+| D-pack-3-13 | BUILT, for tests only. `testing::publish_packs` adds documents one by one in one commit of the span index. The job, the ready segment and the swap are gate 5. |
+| D-pack-3-15 | BUILT. The rebuild of an hour leaves packed spans (6.2, step 8), and the test publish forgets the cache of its traces (step 5). Reader 6 of 7.2 needs a write after a publish. |
+| D-pack-3-16 | OPEN, for gate 6. A text condition does not find a packed span. No public option makes a pack. |
+| D-pack-3-17 | BUILT. Rule I4 is `testing::pack_rule` (`packs::rule`). |
+

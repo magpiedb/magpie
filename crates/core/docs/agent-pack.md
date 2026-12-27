@@ -6,7 +6,8 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `pack-d
 
 - Gate 1 is built: the reader of ONE pack file. No store uses it, and no byte of a store changed.
 - Gate 2 (the writer and its check) is built and joined: `agent-pack-write.md`. What the two had in two ways: `pack-join.md`.
-- Gates 3 to 10 are not built.
+- Gate 3 (reading documents of a store with packs, in the test format) is built: `agent-pack-docs.md`.
+- Gates 4 to 10 are not built.
 
 ## Files
 

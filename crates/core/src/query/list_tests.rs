@@ -167,7 +167,7 @@ fn check_others(st: &Store, r: &mut Rng, ctx: &str) {
         let mut after: Option<String> = None;
         for page in 0..4 {
             let at = || after.as_deref().map(|c| Pos::decode(c, list, sort).unwrap());
-            let (n, rows, next) = st.count_and_page(s, q, time, id, list, sort, limit, at()).unwrap();
+            let (n, rows, next) = st.count_and_page(s, q, time, id, list, sort, limit, at(), &st.spans().1).unwrap();
             let (old_n, old_rows, old_next) = st.old_count_and_page(s, q, time, id, list, sort, limit, at()).unwrap();
             let (rows, old_rows): (Vec<_>, Vec<_>) = (rows.into_iter().map(row).collect(), old_rows.into_iter().map(row).collect());
             assert!((n, &rows, &next) == (old_n, &old_rows, &old_next), "{ctx}: {list} page {page}\n new {rows:?}\n old {old_rows:?}");
@@ -490,7 +490,7 @@ fn a_term_of_a_field_with_no_terms_is_no_short_list() {
     let at = st.find_traces(&TraceQuery { limit: 1, ..Default::default() }).unwrap().traces[0].started_at;
     testing::TERM_FILES.set(Some(|_| true));
     let q = TermQuery::new(Term::from_field_i64(st.fields.tr_started_at, at), IndexRecordOption::Basic);
-    let (n, rows, _) = st.count_and_page(&ts, &q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Newest, 50, None).unwrap();
+    let (n, rows, _) = st.count_and_page(&ts, &q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Newest, 50, None, &crate::packs::Set::none()).unwrap();
     let (old_n, old_rows, _) = st.old_count_and_page(&ts, &q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Newest, 50, None).unwrap();
     assert!(n > 0 && n == old_n, "{n} {old_n}");
     assert!(rows.iter().map(|h| (&h.id, h.addr)).eq(old_rows.iter().map(|h| (&h.id, h.addr))));

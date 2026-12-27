@@ -395,6 +395,7 @@ fn seeds() -> std::ops::Range<u64> {
 #[test]
 fn every_reader_gives_the_bytes_of_the_control() {
     let mut totals = [0u64; 8];
+    let mut totals_merged = 0;
     for seed in seeds() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ (seed + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
         let (pieces, cut_all) = (seed % 3 != 0, seed % 2 == 0);
@@ -441,6 +442,14 @@ fn every_reader_gives_the_bytes_of_the_control() {
         assert_eq!(rule.packed, rule.documents, "seed {seed}: every live span is packed now");
         assert_eq!(rule.packs, u64::from(first.pack.is_some()) + u64::from(second.pack.is_some()), "seed {seed}");
         p.reopen();
+        // Every third seed: the segments with a deleted document are written again (a merge). The two numbers of a
+        // packed span go with it, and nothing else of it comes back.
+        if seed % 3 == 1 {
+            for st in p.stores.as_ref().unwrap() {
+                st.purge_deleted().unwrap();
+            }
+            totals_merged += 1;
+        }
         let rule = p.same(&format!("seed {seed}, both packs after a reopen"));
         totals[2] += rule.packed;
         totals[3] += rule.rows;
@@ -458,6 +467,7 @@ fn every_reader_gives_the_bytes_of_the_control() {
         testing::CUT_ALL.set(false);
     }
     println!("pack_docs: packed documents after the late writes {}, dead rows then {}; at the end: packed documents {}, rows {}, dead rows {}, packs {}, frames unpacked {}, rows read {}", totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6], totals[7]);
+    assert!(totals_merged > 0 || seeds() != (0..24));
     if seeds() == (0..24) {
         // The cases must be there: a test with no dead row, or with one frame for each pack, tests less than it says.
         assert!(totals[2] >= 500 && totals[4] >= 20 && totals[5] >= 40 && totals[6] >= 5 * totals[5], "the property test lost its cases: {totals:?}");

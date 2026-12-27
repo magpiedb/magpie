@@ -68,7 +68,7 @@ impl Named {
 }
 
 /// A new file name for a pack: never used twice (memory maps are kept by name).
-#[cfg(any(test, feature = "test-next-format"))]
+#[cfg(feature = "test-next-format")]
 pub(crate) fn file_name(id: u64, generation: u32) -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -213,6 +213,7 @@ impl Set {
     pub(crate) fn get(&self, id: u64) -> Result<&Open> {
         match self.packs.binary_search_by_key(&id, |p| p.named.id) {
             Ok(i) => Ok(&self.packs[i]),
+            Err(_) if self.packs.is_empty() => Err(wrong(format!("a document names pack {id}, and this reader has no pack: it reads the index with no store (the upgrade in place does not carry packs yet), or the commit names none"))),
             Err(_) => Err(wrong(format!("a document names pack {id}, and the commit of this snapshot names no such pack ({} packs)", self.packs.len()))),
         }
     }
