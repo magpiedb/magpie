@@ -1095,3 +1095,19 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 | id | decision |
 |---|---|
 | D703 | BUILT. Amends D35. A merge of the rule that would give less than 1.5 times the documents of its OLDEST segment passes over that segment and looks at the next 8 neighbours. Never over a segment with a deleted span (`Seg::take`): its text leaves the disk as soon as before. `purge_plan` follows the same rule, the merges after a load (D606) do not. The rule holds in the span index only: `GROW_TRACES` in `merge.rs` is `false`, because each commit replaces summaries there, so a deleted summary (it holds previews) cannot be told from an old version, and more segments made paging 33% to 36% slower. Why: all segments under 10,000 documents are one level, so each 7 tiny commits wrote a growing segment of up to 47,000 documents again. Tried and dropped: a lower `MIN_LEVEL_DOCS` (more segments and more text searches over them, in scratch runs), and passing over the biggest segment (2,479 segments after 20,000 commits in bursts, where the oldest leaves 25). The price: some more segments, so a phrase, a `contains` and a word can take longer; and a load that writes each span twice keeps little or none of the gain. No format or API change. Numbers: `results/cost-2026-12-26/merge-grow/`. |
+
+## The tight pack: the writer of a pack file and its check (ANU-157, gate 2, 2026-12-27)
+
+The design: `crates/core/docs/pack-design.md`. The facts of the code: `crates/core/docs/agent-pack-write.md`. No store uses the module.
+
+| id | decision |
+|---|---|
+| D-pack-2-1 | BUILT. `pack::write::Writer` takes texts trace by trace and row by row. It holds the last 8 inputs and the open run. Each finished run goes to a temporary file, and `finish` makes the pack in passes over that file. |
+| D-pack-2-2 | BUILT. A list is made from sorted files on the disk, not in memory. One pass holds one run, one page and 32 MiB of entries (`Shape::chunk`). The design asked for this in 5.2. |
+| D-pack-2-3 | BUILT. What the format leaves free is chosen as the trial chose it. For the same input the file has the trial's bytes (`the_bytes_of_the_trial`, three stores). The three differences are in the agent page. |
+| D-pack-2-4 | BUILT. The writer tests the limits of a trace (5.1), not the job. The new text of a trace is known only after the rows are shared. `Writer::row` reports the trace (`Over`) and drops its rows. |
+| D-pack-2-5 | BUILT. The check (5.3, steps 1 to 5) has its own reading of the file. It also refuses every fault of form, so a file that passes is one that no reader refuses. Step 6 needs a store: gate 5. |
+| D-pack-2-6 | BUILT. Step 3 of the check compares, for each run, sums of 128-bit hashes from the lists and from the whole texts. The entries of the common keys are sorted by run on the disk, because the rows of a longer key are told from the rows of its parts. |
+| D-pack-2-7 | BUILT. An error of a pack is `pack::format::Fault`: `Io`, `Wrong` (form), `Differs` (the check), `Limit` (the writer). The public `Error` of the crate has no new case yet: gate 3 decides how a call shows a damaged pack. |
+| D-pack-2-8 | BUILT. The wrong writer of the tests (`write::testing::plant`) is only in a build with the test feature `test-pieces-by-hand`. The tool `pack-check` is an example, out of the package. |
+| D-pack-2-9 | MEASURED, one run, made-up text, a cloud machine. A pack of 64.1 MiB of new text: the writer thread held 78.1 MiB of Rust, the check thread 55.1 MiB, the process 179.4 MiB at most. The bound of 512 MiB holds. Source: `the_memory_of_a_full_pack_is_under_512_mib`. Not measured: a real data set. |
