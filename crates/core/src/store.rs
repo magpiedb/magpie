@@ -245,9 +245,10 @@ pub struct Options {
     /// What it costs and where it stops:
     ///
     /// - Memory for the pieces of the open traces: at most 128 MiB for a store.
-    /// - Memory of the texts that were seen: at most 64 MiB for all stores of the process together, plus 64 KB for each
-    ///   open store (100 stores: 70.4 MiB).
+    /// - Memory of the texts that were seen: at most 64 MiB for all stores of the process together, plus 64 KiB for
+    ///   each open store (100 stores: 70.25 MiB).
     /// - Both are empty at each open and after 15 minutes with no write. Then the first copy of a text is whole again.
+    /// - Memory for text searches: at most 64 MiB for a store, taken when a search needs it, until the store closes.
     /// - When a text that others point to is replaced by another text, the texts of its trace and hour can be written
     ///   whole again. New texts of that hour then stay whole.
     // ANU-72, docs/DESIGN-PIECES.md, F68; which texts are cut: `seen.rs`, F168. An hour that is written whole again is

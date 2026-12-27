@@ -68,7 +68,7 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--prices` | the built-in table | A price table file (JSON); since 0.2.0: over the table in the box. The cost of a model call that comes with tokens and no cost is computed from it. Read again when it changes. See "Cost". |
 | `--no-builtin-prices` | (off) |  No price table in the box: only `--prices`, or no cost is computed. |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
-| `--pieces` | `on` | Keep a repeated piece of a long text once (a pointer), in every store. `--pieces off` writes every text whole. A store opens with either value. |
+| `--pieces` | `on` | Keep a repeated piece of a long text once (a pointer), in every store. `--pieces off` writes every new text whole. A store opens with either value. Up to 0.3.0 the default was off. |
 | `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. Measured: `docs/FINDINGS.md` F189. |
 | `--max-body-bytes` | `67108864` | The largest request body, before and after gzip decoding: 64 MiB, the default that the OTLP spec recommends. An SDK's full batch (512 spans) of model calls of 50 KB each is about 26 MB. Larger: `413` (gRPC: `RESOURCE_EXHAUSTED`, also for a message on the wire; OTLP clients do not send it again). See "Limits". |
 | `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and IP addresses; with no keys this flag turns that check on for any address. With keys there is no check. See "Host names". |
@@ -471,7 +471,7 @@ Into the store of one tenant: `--tenants-dir tenants --tenant acme` in the place
 | `--prices` | the built-in table | The price table of the server (`--prices` there); since 0.2.0: over the table in the box. A span that comes with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
 | `--no-builtin-prices` | (off) |  As the server's flag: only the `--prices` file. |
 | `--mask` | (none) | The mask policy of the server (`--mask` there). Old traces are then masked as live ingest masks them, before they are stored. See "Masking". |
-| `--pieces` | `on` | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). `off`: every text whole. A store opens with either value. |
+| `--pieces` | `on` | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). `off`: every new text whole. A store opens with either value. Up to 0.3.0 the default was off. A file named `on` or `off` right after `--pieces`: write `--pieces=on ./off`. |
 | `--store-block-kb` | `1024` | As the server's flag: the size of the blocks of the stored spans. |
 
 **The server must not run on the same store.** A store has one writer, and the import is a writer: with a server on the store, the import ends with an error and writes nothing. Stop the server, import, start it again. Or import into a new store, and point the server at it after.
@@ -630,7 +630,7 @@ For every tenant, one after another: `--tenants-dir tenants` in the place of `--
 | `--dir` | the default store | The store. |
 | `--tenants-dir` | | Every tenant of the folder, one after another. `--tenant <id>`: that one. |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that the store keeps. Give the value of the server. |
-| `--pieces` | `on` | Taken as the server's flag, and changes nothing here: the new files keep each text as the store has it. |
+| `--pieces` | `on` | Taken as the server's flag, and changes nothing here. A store that ever had pieces is written with pieces again, also with `off`, and may share other texts than before. A store that never had them gets none. |
 | `--durability` | `disk` | `disk` or `os`: how the upgrade flushes what it applies from the write log. |
 
 - Output: the first line on stderr says what happened and what to do now, in plain words (with `--tenants-dir`: one line for the folder, then one per tenant). Stdout has one JSON object. `--check`: `from`, `to`, `needed`, `kind`, `generation`, `sourceBytes`, `tailBytes`, `tailRecords`, `deletesByFilter`, `queriesChange`, `needBytes`, `freeBytes`, `enoughRoom`, `oldCopyBytes`, `oldCopySinceMs`, `leftovers`. The upgrade: `from`, `to`, `kind` (`rebuild`, or `none` for a store that has the format already), `generation`, `spans`, `scores`, `traces`, `sourceBytes`, `tailBytes`, `tailRecords`, `deletesByFilter`, `deletesNotRun`, `walSeq`, `oldCopyBytes`. `--finalize`: `format`, `generation`, `freedBytes`. `--undo`: `from`, `to`, `generation`, `writesLost`, `removedBytes`. Each with `action`, `dir`, `seconds`. With `--tenants-dir`: `tenants` (one object per tenant), `failed` (`tenant`, `error`), `noStore`; `--check` adds `needUpgrade`, `oldCopiesBytes`, `needBytesWithOldCopies`. Exit code 0: done; 1: a store failed and is as it was (no JSON for one store); 2: wrong flags.
