@@ -35,7 +35,9 @@ macro_rules! engine {
             use $tantivy::tokenizer::{
                 LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer, TokenizerManager,
             };
-            use $tantivy::{Index, IndexSettings, IndexSortByField, IndexWriter, Order, TantivyDocument};
+            use $tantivy::{
+                Index, IndexSettings, IndexSortByField, IndexWriter, Order, SegmentReader, TantivyDocument,
+            };
 
             /// A field of every kind that a merge tells apart, all with the words of one text.
             fn schema() -> Schema {
@@ -131,10 +133,30 @@ macro_rules! engine {
                 index
             }
 
+            /// A load with `memory` bytes and no commit until its end: each segment that the writer ended, with its
+            /// number of documents, in the order of the documents. (Only two of the three engines run it.)
+            #[allow(dead_code)]
+            pub fn load(texts: &[String], memory: usize) -> Vec<(u32, super::Files)> {
+                let index = index(false);
+                let mut writer: IndexWriter = index.writer_with_num_threads(1, memory).unwrap();
+                writer.set_merge_policy(Box::new(NoMergePolicy));
+                for (n, text) in texts.iter().enumerate() {
+                    writer.add_document(document(&index.schema(), n, text)).unwrap();
+                }
+                writer.commit().unwrap();
+                let searcher = index.reader().unwrap().searcher();
+                let mut segments: Vec<&SegmentReader> = searcher.segment_readers().iter().collect();
+                segments.sort_by_key(|s| s.fast_fields().u64("order").unwrap().first(0));
+                segments.into_iter().map(|s| (s.max_doc(), segment_files(s))).collect()
+            }
+
             pub fn files(index: &Index) -> super::Files {
                 let searcher = index.reader().unwrap().searcher();
                 assert_eq!(searcher.segment_readers().len(), 1);
-                let segment = searcher.segment_reader(0);
+                segment_files(searcher.segment_reader(0))
+            }
+
+            fn segment_files(segment: &SegmentReader) -> super::Files {
                 [
                     ("words", SegmentComponent::Terms),
                     ("documents", SegmentComponent::Postings),
@@ -368,6 +390,30 @@ fn a_sorted_segment_has_no_links() {
     let before = COUNTS.linked_docs.load(Ordering::Relaxed);
     assert_same_files(&ours::build(&[&texts], true), &published::build(&[&texts], true), "sorted");
     assert_eq!(COUNTS.linked_docs.load(Ordering::Relaxed), before);
+}
+
+/// The table of the terms starts small, and says the size that Tantivy gives it from the start (change 10): the segments
+/// of a load end at the same documents, with the same bytes.
+#[test]
+fn a_load_ends_its_segments_where_tantivy_ends_them() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut random = Random(3);
+    // Most words are new ones, so the table grows over its first slots many times.
+    let mut new = 0;
+    let texts: Vec<String> = (0..12_000)
+        .map(|_| {
+            let words = (0..random.next(40)).map(|i| {
+                new += usize::from(i % 4 != 0);
+                format!("w{}", if i % 4 == 0 { random.next(300) } else { 1_000 + new })
+            });
+            words.collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    let (got, want) = (in_full::load(&texts, 15_000_000), published::load(&texts, 15_000_000));
+    let sizes = |s: &[(u32, Files)]| s.iter().map(|(docs, _)| *docs).collect::<Vec<_>>();
+    assert_eq!(sizes(&got), sizes(&want));
+    assert!(want.len() >= 3, "{:?}", sizes(&want));
+    assert!(got == want, "the segments of the load do not have the same bytes");
 }
 
 // ---------------------------------------------------------------- the list of managed files (change 9)
