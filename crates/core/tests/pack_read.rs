@@ -991,6 +991,47 @@ fn each_rule_of_the_format_has_a_file_that_breaks_it() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The join of gate 1 and gate 2: the check before a publish has a reading of its own (`check.rs`). On every made
+/// file it must say what the reader says: both take the form, or both refuse it. A file that the check calls
+/// `Differs` is right in form (3.11: a reader never finds that fault).
+fn check_takes(b: &[u8]) -> Result<bool, String> {
+    use magpiedb::internals::pack::check;
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!("magpie-pack-read-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("0.pack"), b).unwrap();
+    let out = catch_unwind(AssertUnwindSafe(|| check::check_named(&dir.join("0.pack"), &dir, 0, 1)));
+    let _ = std::fs::remove_dir_all(&dir);
+    if std::env::var_os("PACK_READ_SAYS").is_some() {
+        eprintln!("    the check: {:?}", out.as_ref().map(|r| r.as_ref().map(|_| "passes")));
+    }
+    match out {
+        Ok(Ok(_)) => Ok(true),
+        Ok(Err(Fault::Wrong(_))) => Ok(false),
+        Ok(Err(e)) => Err(format!("the check: {e}")),
+        Err(_) => Err("the check: a panic".into()),
+    }
+}
+#[test]
+fn the_check_and_the_reader_agree_on_every_made_file() {
+    let raw = Raw::read(&file("normal/c.pack"));
+    let (mut wrong, mut n) = (vec![], [0; 2]);
+    for (name, want, make) in &made_files() {
+        let b = make(raw.clone());
+        let reader = matches!(want, Opens);
+        if std::env::var_os("PACK_READ_SAYS").is_some() {
+            eprintln!("{name}: the reader takes it: {reader}");
+        }
+        match check_takes(&b) {
+            Ok(check) if check == reader => n[check as usize] += 1,
+            Ok(check) => wrong.push(format!("{name}: the reader takes it: {reader}, the check takes it: {check}")),
+            Err(e) => wrong.push(format!("{name}: {e}")),
+        }
+    }
+    eprintln!("made files: both take {}, both refuse {}", n[1], n[0]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What the made frames give, not only that they open.
 #[test]
 fn the_texts_of_made_frames() {

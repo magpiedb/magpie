@@ -77,21 +77,33 @@ fn differs<T>(m: impl std::fmt::Display) -> Res<T> {
 /// The file `path` must be the pack `id` of this generation, made from `source`. `tmp`: a folder for temporary
 /// files; the check makes a folder of its own in it and removes that one.
 pub fn check(path: &Path, tmp: &Path, id: u64, generation: u32, source: &mut dyn Source) -> Res<Checked> {
-    run(path, tmp, Some((id, generation)), Some(source))
+    run(path, tmp, Some((id, generation)), Some(source), false)
 }
 /// The same with no source: the form of the file, and its lists, blocks and masks against its own texts. Not
 /// tested: that a row is the text of its span, the times of the frames, and which rows have no document.
 pub fn check_alone(path: &Path, tmp: &Path) -> Res<Checked> {
-    run(path, tmp, None, None)
+    run(path, tmp, None, None, false)
 }
 
-fn run(path: &Path, tmp: &Path, expect: Option<(u64, u32)>, source: Option<&mut dyn Source>) -> Res<Checked> {
+/// The FORM alone, of the file that a commit names: every rule of section 3 that a reader can test, and that the file
+/// is the pack `id` of this generation (3.11). A list, a block or a mask that is wrong in fact is passed over: the
+/// other two calls stop at the first fault of either kind, so a `Fault::Differs` of them does not say that the form
+/// is right. This call gives `Fault::Wrong` exactly for a file that a reader refuses (the tests `pack_join` and
+/// `the_check_and_the_reader_agree_on_every_made_file`). Never a check before a publish: use `check`.
+pub fn check_named(path: &Path, tmp: &Path, id: u64, generation: u32) -> Res<Checked> {
+    run(path, tmp, Some((id, generation)), None, true)
+}
+
+fn run(path: &Path, tmp: &Path, expect: Option<(u64, u32)>, source: Option<&mut dyn Source>, form_only: bool) -> Res<Checked> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let dir = tmp.join(format!("pack-check-{}-{}-{nanos:x}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(tmp)?;
     std::fs::create_dir(&dir)?;
-    let out = Check::open(path, expect).and_then(|mut c| c.all(&dir, source));
+    let out = Check::open(path, expect).and_then(|mut c| {
+        c.form_only = form_only;
+        c.all(&dir, source)
+    });
     let _ = std::fs::remove_dir_all(&dir);
     out
 }
@@ -306,6 +318,9 @@ struct Level {
 }
 
 struct Check {
+    /// Only the form is asked (`check_named`): a difference of fact is passed over, so that a fault of form after it
+    /// is still found.
+    form_only: bool,
     file: File,
     foot: Footer,
     frames: Vec<Frame>,
@@ -369,11 +384,15 @@ impl Check {
                 return bad(format!("a pack has no part of kind {kind}"));
             }
         }
+        // 3.2: the plain bytes of a part that is not one packed block are 0.
+        if let Some(p) = [FRAMES, WORD_NAMES, WORD_ROWS, KEY_NAMES, KEY_ROWS].iter().filter_map(|k| foot.part(*k)).find(|p| p.plain != 0) {
+            return bad(format!("part {} of a pack is not one packed block, and says plain bytes", p.kind));
+        }
         let longer = [KEY_PAGES, KEY_NAMES, KEY_ROWS].map(|k| foot.part(k).is_some());
         if longer != [longer[0]; 3] {
             return bad("a pack has some parts of its longer lists and not all three");
         }
-        let c = Check { file, foot, frames: vec![], runs: vec![], common: HashMap::new(), levels: vec![], sum_words: vec![], sum_runs: vec![], out: Checked::default() };
+        let c = Check { form_only: false, file, foot, frames: vec![], runs: vec![], common: HashMap::new(), levels: vec![], sum_words: vec![], sum_runs: vec![], out: Checked::default() };
         let mut b = vec![0u8; 1 << 20];
         for p in &c.foot.parts {
             let (mut crc, mut left, mut f) = (crc32fast::Hasher::new(), p.len, &c.file);
@@ -408,11 +427,15 @@ impl Check {
         if self.foot.part(KEY_PAGES).is_some() {
             let keys = self.block(KEY_PAGES, MAX_TABLE, "bytes in a table of pages")?;
             let mut t = keys.as_slice();
-            let lists = upto(&mut t, MAX_LISTS, "lists of longer keys")?;
+            let lists = vget(&mut t)?;
             if vget(&mut t)? != KEY_KIND {
-                // A kind of list that this build does not read: a reader leaves parts 7 to 9 out (section 3.6).
+                // A kind of list that this build does not read: a reader leaves parts 7 to 9 out (section 3.6), and
+                // tests nothing of them, also not how many lists they say: the limit of 15 is of the kind 1.
                 self.out.lists_not_read = true;
             } else {
+                if lists > MAX_LISTS as u64 {
+                    return bad(format!("a pack has {lists} lists of longer keys, over the limit of {MAX_LISTS}"));
+                }
                 for _ in 0..lists {
                     key_pages.push(table(&mut t, false)?);
                 }
@@ -467,6 +490,10 @@ impl Check {
             }
             time = time.wrapping_add(zag(vget(&mut d)?));
             let hi = time.wrapping_add(vget(&mut d)? as i64);
+            // 3.4: the sum of the earliest starts wraps. The latest start does not: it is never before the earliest.
+            if hi < time {
+                return bad("a frame of a pack ends before it starts");
+            }
             self.frames.push(Frame { packed: z as usize, plain: p, runs: q, lo: time, hi, crc: get32(&mut d)? });
             (packed, runs) = (packed + z, runs + q as u64);
         }
@@ -801,18 +828,26 @@ impl Check {
                         match source.row(row)? {
                             Some(s) => {
                                 if s.input != text {
-                                    return differs(format!("row {row}: its input is not the one of its source"));
+                                    if !self.form_only {
+                                        return differs(format!("row {row}: its input is not the one of its source"));
+                                    }
                                 }
                                 if s.output != output {
-                                    return differs(format!("row {row}: its output is not the one of its source"));
+                                    if !self.form_only {
+                                        return differs(format!("row {row}: its output is not the one of its source"));
+                                    }
                                 }
                                 if s.started_at < lo || s.started_at > hi {
-                                    return differs(format!("row {row}: its start is not between the two times of frame {f}"));
+                                    if !self.form_only {
+                                        return differs(format!("row {row}: its start is not between the two times of frame {f}"));
+                                    }
                                 }
                             }
                             None => {
                                 if !(text.is_empty() && output.is_empty()) {
-                                    return differs(format!("row {row} has no document and has a text"));
+                                    if !self.form_only {
+                                        return differs(format!("row {row} has no document and has a text"));
+                                    }
                                 }
                                 live = false;
                                 self.out.empty_rows += 1;
@@ -825,7 +860,9 @@ impl Check {
                     self.out.whole_text += (text.len() + output.len()) as u64;
                     for (b, (block, bits)) in blocks.iter().enumerate() {
                         if bits[row as usize >> 6] >> (row & 63) & 1 == 1 && !has_block(text, block) {
-                            return differs(format!("row {row} is a row of the popular block {b} and has not its text"));
+                            if !self.form_only {
+                                return differs(format!("row {row} is a row of the popular block {b} and has not its text"));
+                            }
                         }
                     }
                     // The words of the whole texts, by the plain analyzer of the engine.
@@ -892,17 +929,23 @@ impl Check {
                     }
                 }
                 if word_sum != self.sum_words[run] {
-                    return differs(format!("list 1 is not what the texts of run {run} give: a word with a row too many or too few"));
+                    if !self.form_only {
+                        return differs(format!("list 1 is not what the texts of run {run} give: a word with a row too many or too few"));
+                    }
                 }
                 // List 1 is right for this run, so the rows of its common words are those that list 2 counts from.
-                common_rows(&self.levels, &mut self.out.lists, &entries.0[of], &entries.1, rows, main, &mut sums)?;
+                common_rows(&self.levels, &mut self.out.lists, &entries.0[of], &entries.1, rows, main, &mut sums, self.form_only)?;
                 for n in 2..=depth {
                     if sums[n][0] != sums[n][1] {
-                        return differs(format!("list {n} is not what the texts of run {run} give: a common key with a row too many or too few"));
+                        if !self.form_only {
+                            return differs(format!("list {n} is not what the texts of run {run} give: a common key with a row too many or too few"));
+                        }
                     }
                 }
                 if run_sum != self.sum_runs[run] {
-                    return differs(format!("a list of longer keys is not what the texts of run {run} give: a key that is not common too many or too few"));
+                    if !self.form_only {
+                        return differs(format!("a list of longer keys is not what the texts of run {run} give: a key that is not common too many or too few"));
+                    }
                 }
                 run += 1;
             }
@@ -910,7 +953,9 @@ impl Check {
                 return bad("a frame of a pack has bytes too many");
             }
             if need & !mask != 0 {
-                return differs(format!("the mask of frame {f} is {mask}, and its texts need {need}"));
+                if !self.form_only {
+                    return differs(format!("the mask of frame {f} is {mask}, and its texts need {need}"));
+                }
             }
         }
         Ok(())
@@ -919,7 +964,8 @@ impl Check {
 
 /// The rows of the common keys of one run, list by list, from their entries: for each list the sum of every (key,
 /// row) goes to `sums[list][0]`. The rows of a key of list n are told from the rows that have both of its parts.
-fn common_rows(levels: &[Level], lists: &mut [[u64; 4]], entries: &[Entry], buf: &[u8], rows: usize, main: usize, sums: &mut [[u128; 2]]) -> Res<()> {
+fn common_rows(levels: &[Level], lists: &mut [[u64; 4]], entries: &[Entry], buf: &[u8], rows: usize, main: usize, sums: &mut [[u128; 2]], form_only: bool) -> Res<()> {
+    let none: Set = vec![];
     let (mut below, mut here): (HashMap<u32, Set>, HashMap<u32, Set>) = Default::default();
     let (mut list, mut ranks): (u8, Set) = (1, vec![]);
     for e in entries {
@@ -936,8 +982,11 @@ fn common_rows(levels: &[Level], lists: &mut [[u64; 4]], entries: &[Entry], buf:
             tidy(&mut set);
         } else {
             let (x, y) = levels[n - 2].keys[e.num as usize];
-            let (Some(a), Some(b)) = (below.get(&x), below.get(&y)) else {
-                return differs(format!("list {n} names a run for a common key, and list {} has not both of its parts in that run", n - 1));
+            // With only the form asked, a part with no row in the run is an empty set, as a reader has it.
+            let (a, b) = match (below.get(&x), below.get(&y)) {
+                (Some(a), Some(b)) => (a, b),
+                _ if form_only => (&none, &none),
+                _ => return differs(format!("list {n} names a run for a common key, and list {} has not both of its parts in that run", n - 1)),
             };
             // The rows that can have the key, and how many of them are before the main tree.
             let can = both(a, b);
