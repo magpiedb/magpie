@@ -459,7 +459,7 @@ pub fn run(a: Args) -> Res<bool> {
     let url = format!("s3://{BUCKET}/{PREFIX}");
     let env = [("AWS_ACCESS_KEY_ID", user.clone()), ("AWS_SECRET_ACCESS_KEY", pass.clone()), ("AWS_REGION", "us-east-1".to_string()), ("AWS_ALLOW_HTTP", "true".to_string())];
     let store = work.join("store");
-    let mut wargs = vec!["--dir".to_string(), store.display().to_string(), "--s3".into(), url.clone(), "--s3-endpoint".into(), endpoint.clone()];
+    let mut wargs = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into(), "--s3".into(), url.clone(), "--s3-endpoint".into(), endpoint.clone()];
     wargs.extend(writer_args.iter().cloned());
     let cache = work.join("cache");
     let cache_cold = work.join("cache-cold");

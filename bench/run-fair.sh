@@ -44,7 +44,8 @@ case "$LANE" in
   *) echo "LANE must be pinned or latest" >&2; exit 2 ;;
 esac
 export LANE
-# FAIR_PIECES=1 (2026-12-05): Magpie's stores with pieces on (Options::pieces), NOT the default: the Magpie steps get it
+# FAIR_PIECES=1 (2026-12-05): Magpie's stores with pieces on (Options::pieces): the default of the product since
+# D710, and not the default of this script, so that a race says its mode (0: pieces off). The Magpie steps get it
 # (bench/magpie/run.sh), no other step does; the manifest records it and expects Magpie's -pieces result files
 # (PIECES_MISMATCH otherwise). PIECES of the calling shell still never reaches a step.
 FAIR_PIECES=${FAIR_PIECES:-0}

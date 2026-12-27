@@ -55,7 +55,10 @@ impl Rng {
 /// have no span.
 fn trace_id(n: u64) -> String {
     match n % 6 {
-        _ if n == 77 || n == 17 => "L".repeat(65_531 + n as usize % 2),
+        _ if n == 77 || n == 17 => {
+            testing::OLD_IDS.set(true); // a store of an older build can have it
+            "L".repeat(65_531 + n as usize % 2)
+        }
         0 => "a".repeat(1 + n as usize / 6),
         1 => format!("{:016x}", Rng(n).next()),
         2 => format!("t{n}"),

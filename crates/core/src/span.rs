@@ -251,10 +251,25 @@ impl Span {
     /// The checks `write` makes on a span: ids and kind set, end not before start, sums that fit, a valid cost,
     /// attributes an object, events an array. A batch with one bad span is refused whole; call this to find it first.
     ///
-    /// Also: `attributes` and `events` nested at most `MAX_JSON_DEPTH` (64) levels deep.
+    /// Also: `attributes` and `events` nested at most `MAX_JSON_DEPTH` (64) levels deep, and a trace id and a span id of at
+    /// most 65,530 bytes.
     pub fn validate(&self) -> Result<()> {
         self.rules()?;
+        self.check_ids()?;
         self.check_depth()
+    }
+
+    /// The rule of the two ids of a span that comes in: at most `MAX_ID` bytes. `Store::add` asks it before the log record
+    /// is made. NOT asked when a record of the write log is applied again, as `check_depth`: an older build took such ids,
+    /// and its store must open.
+    pub(crate) fn check_ids(&self) -> Result<()> {
+        let start = |id: &str| id.chars().take(64).collect::<String>();
+        for (name, id) in [("trace_id", &self.trace_id), ("span_id", &self.span_id)] {
+            if id.len() > MAX_ID {
+                return Err(Error::InvalidSpan(format!("{name} is longer than {MAX_ID} bytes (trace {:?}, span {:?})", start(&self.trace_id), start(&self.span_id))));
+            }
+        }
+        Ok(())
     }
 
     /// The depth rule of a span that comes in (`json::MAX_JSON_DEPTH`). `Store::add` asks it before the log
@@ -314,6 +329,10 @@ impl Span {
     }
 }
 
+/// The most bytes of a trace id or a span id. A longer one has no term in the index (Tantivy leaves the term out and says
+/// nothing): an `upsert` or a delete would not find the stored span, and with pieces a text could lose its owner.
+pub(crate) const MAX_ID: usize = tantivy::tokenizer::MAX_TOKEN_LEN;
+
 /// JSON -> Tantivy value. Not Tantivy's own conversion: that one turns strings that look like dates into dates,
 /// which changes the stored text and breaks exact match on it.
 fn json_to_owned(v: serde_json::Value) -> OwnedValue {
@@ -332,8 +351,12 @@ fn json_to_owned(v: serde_json::Value) -> OwnedValue {
     }
 }
 
-/// The length of a text or the bytes of a number, and the entry of the value (a little more than them).
+/// A value inside the attributes: the length of a text or the bytes of a number, and its address (a little more than them).
 const VALUE: usize = 16;
+/// The length of a text in a document, at the most (its entry in the list of the values is counted apart).
+const LEN: usize = 5;
+/// The numbers of a document of a span, at the most, with the number of its trace.
+const NUMBERS: usize = 16;
 
 /// The bytes that the document of a span needs (a little more than them): it is made with this capacity. A document that
 /// grows while its values come in is copied two or three times, and then holds up to two times its size: with the
@@ -349,8 +372,9 @@ fn doc_bytes(s: &Span, texts: usize, events: Option<&str>) -> usize {
         }
     }
     let words = [&s.parent_span_id, &s.model, &s.user_id, &s.session_id, &s.service, &s.environment, &s.error];
-    let words: usize = words.into_iter().flatten().chain(&s.tags).chain([&s.trace_id, &s.span_id, &s.name, &s.kind]).map(|t| VALUE + t.len()).sum();
-    256 + words + texts + s.attributes.as_ref().map_or(0, json) + events.map_or(0, str::len)
+    let words: usize = words.into_iter().flatten().chain(&s.tags).chain([&s.trace_id, &s.span_id, &s.name, &s.kind]).map(|t| LEN + t.len()).sum();
+    // "error", the input, the output and the events are texts too.
+    NUMBERS * size_of::<u64>() + 4 * LEN + "error".len() + words + texts + s.attributes.as_ref().map_or(0, json) + events.map_or(0, str::len)
 }
 
 pub(crate) const DOC_SPAN: u64 = 0;
@@ -1051,28 +1075,36 @@ impl Fields {
     /// adds: its bytes and its values. Asked BEFORE the document is made (`Bulk::room`), so it is an upper bound: the
     /// document is made with this room and never grows (`the_room_of_a_planned_document_is_enough`).
     pub(crate) fn texts_room(&self, d: &TantivyDocument, texts: &[Option<(&str, Option<&Planned>)>; 2]) -> (usize, usize) {
-        let (mut bytes, mut values) = (d.held_bytes(), d.len() + 1);
-        bytes += VALUE;
+        // The room that `doc_bytes` gave to the data of `d` (the number of the trace is in it). Not what `d` holds: its list
+        // of values is counted in `values`, and counted twice it made the groups of a load end early.
+        let (mut bytes, mut values) = (d.data_room(), d.len() + 1);
         let mut put = |n: usize, b: usize| (values, bytes) = (values + n, bytes + b);
         for (text, plan) in texts.iter().flatten() {
             let Some(p) = plan else {
-                put(1, VALUE + text.len());
+                put(1, LEN + text.len());
                 continue;
             };
             // The own pieces and their gaps, the end bytes.
-            put(p.values.len() + 1, (p.values.len() + 1) * VALUE + p.values.iter().flatten().map(|(a, b)| b - a).sum::<usize>() + (text.len() - p.end));
+            put(p.values.len() + 1, (p.values.len() + 1) * LEN + p.values.iter().flatten().map(|(a, b)| b - a).sum::<usize>() + (text.len() - p.end));
             // The numbers: the own run, the ends, the recipe, the pointer pieces. A run of the recipe is one value.
             let runs = p.recipe.as_ref().map_or(0, |r| 1 + r.len() / 256 + r.windows(2).filter(|w| w[1] != w[0] + 1).count());
             let numbers = p.own.1 as usize / 256 + 1 + p.o.len() + runs + p.pointers.len();
             put(numbers, numbers * size_of::<u64>());
             for t in [&p.words, &p.preview].into_iter().flatten() {
-                put(1, VALUE + t.len());
+                put(1, LEN + t.len());
             }
             if let Some(x) = &p.stitches {
-                put(1, VALUE + x.packed_bytes());
+                put(1, x.packed_bytes());
             }
         }
         (bytes, values)
+    }
+
+    /// The document without its input (`which` 0) or its output: the writer thread cuts the text after all (`put_texts`).
+    pub(crate) fn without_text(&self, d: &TantivyDocument, which: usize) -> TantivyDocument {
+        let mut out = TantivyDocument::with_room(d.data_room(), d.len() + 1);
+        d.field_values().filter(|(field, _)| *field != [self.input, self.output][which]).for_each(|(field, value)| out.add_field_value(field, value));
+        out
     }
 
     /// The document of `to_doc` with the texts that it left out (`CutText`), on the writer thread: each in the place
@@ -1367,7 +1399,23 @@ mod tests {
         for case in 0..2000 {
             let mut span = Span::new("trace", "span", "tool_call", 5);
             span.attributes = (r(2) == 0).then(|| serde_json::json!({"a": [1, {"b": "c"}], "n": 1.5}));
+            let many = r(4) == 0;
+            if many {
+                // Many values inside the attributes: the address of each is longer with a long text before them.
+                span.attributes = Some((0..r(300)).map(|i| (i.to_string(), serde_json::json!([[], true, {"": null}, i, ""]))).collect());
+            }
+            if r(4) == 0 {
+                // Every field that a span can have.
+                let some = || Some("x".repeat(3));
+                (span.parent_span_id, span.model, span.user_id, span.session_id, span.service, span.environment, span.error) = (some(), some(), some(), some(), some(), some(), some());
+                (span.name, span.tags, span.ended_at, span.status) = ("n".into(), vec!["t".into(); r(5) as usize], Some(9), Status::Error);
+                (span.cost, span.input_cost, span.output_cost, span.time_to_first_token_ms) = (Some(1.0), Some(0.5), Some(0.5), Some(1));
+                (span.input_tokens, span.output_tokens, span.cache_read_tokens, span.cache_write_tokens, span.reasoning_tokens) = (9, 9, 1, 1, 1);
+                (span.input, span.output, span.cost_computed) = ("i".repeat(r(300) as usize), "o".into(), true);
+            }
+            let room = doc_bytes(&span, span.input.len() + span.output.len(), None);
             let (d, _) = fields.to_doc(span, [None, None]).unwrap();
+            assert_eq!(d.data_room(), room, "case {case}: the document of the span grew");
             let text: String = (0..1 + r(3000)).map(|i| ["wörd ", "a", " ", "\n"][(i * 7 % 4) as usize]).collect();
             let plan = |r: &mut dyn FnMut(u64) -> u64| {
                 let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).filter(|_| r(40) == 0).chain([text.len()]).collect();
@@ -1409,7 +1457,7 @@ mod tests {
             assert_eq!(doc.held_bytes(), held, "case {case}: the number of the trace did not fit");
             // What the document needs, with no room left over.
             doc.shrink_to_fit();
-            if doc.held_bytes() > 20_000 {
+            if doc.held_bytes() > 20_000 && !many {
                 most = most.max(held as f64 / doc.held_bytes() as f64);
             }
         }

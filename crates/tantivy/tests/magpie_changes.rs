@@ -7,12 +7,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
     Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
 };
-use tantivy::indexer::{NoMergePolicy, SingleSegmentIndexWriter};
+use tantivy::indexer::{NoMergePolicy, SingleSegmentIndexWriter, UserOperation};
 use tantivy::postings::{Postings, COUNTS};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocSet, Index, IndexWriter, Term, TERMINATED};
@@ -392,7 +393,7 @@ fn a_sorted_segment_has_no_links() {
     assert_eq!(COUNTS.linked_docs.load(Ordering::Relaxed), before);
 }
 
-/// The table of the terms starts small, and says the size that Tantivy gives it from the start (change 10): the segments
+/// The table of the terms starts small, and says the size that Tantivy gives it from the start (change 13): the segments
 /// of a load end at the same documents, with the same bytes.
 #[test]
 fn a_load_ends_its_segments_where_tantivy_ends_them() {
@@ -716,5 +717,37 @@ fn a_new_segment_that_cannot_be_written_leaves_nothing() {
         assert!(folder.seen.lock().unwrap().failing != once, "{what}");
         drop(writer);
         goes_on(dir.path(), 1..=1, &what);
+    }
+}
+
+/// A worker that meets a full disk ends, and the caller gets the error of the disk, whoever sees it first: an add after
+/// the worker has ended, the commit, or the end of the writer. (Before, only the commit said why. The others said that a
+/// worker thread had an error, and Magpie did not see that the disk was full.)
+#[test]
+fn a_worker_that_fails_says_why_in_every_order() {
+    for first in ["add", "run", "commit", "end"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, index) = watched_index(dir.path(), false);
+        let mut writer = one_writer(&index);
+        folder.seen.lock().unwrap().fail_from = Some(PARTS[0].to_string());
+        writer.add_document(numbered(&index, 0)).unwrap();
+        // The adds go into a queue until the worker has ended.
+        let refused = |add: &dyn Fn() -> tantivy::Result<u64>| {
+            let until = Instant::now() + Duration::from_secs(60);
+            loop {
+                if let Err(e) = add() {
+                    return e;
+                }
+                assert!(Instant::now() < until, "{first}: the worker did not end");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let error = match first {
+            "add" => refused(&|| writer.add_document(numbered(&index, 1))),
+            "run" => refused(&|| writer.run([UserOperation::Add(numbered(&index, 1))])),
+            "commit" => writer.commit().unwrap_err(),
+            _ => writer.wait_merging_threads().unwrap_err(),
+        };
+        assert!(error.to_string().contains("no room (test)"), "{first}: {error}");
     }
 }
