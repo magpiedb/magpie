@@ -1,0 +1,48 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52088574613 job 161061672961.
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.101.0 (4fe83d837 2026-12-22), cargo 1.101.0 (6b5fa4792 2026-12-16), commit fc19716a
+server, shared folder, run 1: test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.73s SKIPPED: 0
+failures:
+---- the_files_of_an_upgrade_belong_to_the_owner_of_the_store stdout ----
+thread 'the_files_of_an_upgrade_belong_to_the_owner_of_the_store' (13891) panicked at crates/server/tests/upgrade.rs:1221:9:
+after the finalize: these belong to another user or group than (1001, 4): [("gen-0000000002/.managed.json", (1001, 1001)), ("gen-0000000002/eb577889c57e43298a1f7bfd12faf15a.fast", (1001, 1001)), ("gen-0000000002/eb577889c57e43298a1f7bfd12faf15a.fieldnorm", (1001, 1001)), ("gen-0000000002/eb577889c57e43298a1f7bfd12faf15a.idx", (1001, 1001)), ("gen-0000000002/eb577889c57e43298a1f7bfd12faf15a.pos", (1001, 1001)), ("gen-
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+    the_files_of_an_upgrade_belong_to_the_owner_of_the_store
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.73s
+error: test failed, to rerun pass `-p magpie-server --test upgrade`
+server, shared folder, run 2: test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.88s SKIPPED: 0
+failures:
+---- the_files_of_an_upgrade_belong_to_the_owner_of_the_store stdout ----
+thread 'the_files_of_an_upgrade_belong_to_the_owner_of_the_store' (20409) panicked at crates/server/tests/upgrade.rs:1221:9:
+after the finalize: these belong to another user or group than (1001, 4): [("gen-0000000002/.managed.json", (1001, 1001)), ("gen-0000000002/cc4c466f821a462a9010c7f199a3f5e9.fast", (1001, 1001)), ("gen-0000000002/cc4c466f821a462a9010c7f199a3f5e9.fieldnorm", (1001, 1001)), ("gen-0000000002/cc4c466f821a462a9010c7f199a3f5e9.idx", (1001, 1001)), ("gen-0000000002/cc4c466f821a462a9010c7f199a3f5e9.pos", (1001, 1001)), ("gen-
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+    the_files_of_an_upgrade_belong_to_the_owner_of_the_store
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.88s
+error: test failed, to rerun pass `-p magpie-server --test upgrade`
+     Running tests/fixtures.rs (target/release/build/magpiedb/0eecd7ad7ed800e7/out/fixtures-0eecd7ad7ed800e7)
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.84s
+     Running tests/fixtures_more.rs (target/release/build/magpiedb/671cbf3fe430fdbc/out/fixtures_more-671cbf3fe430fdbc)
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.17s
+     Running tests/upgrade.rs (target/release/build/magpiedb/e946fa2d62f965ce/out/upgrade-e946fa2d62f965ce)
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.86s
+server, own folder, run 1: test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.43s SKIPPED: 0
+failures:
+---- the_files_of_an_upgrade_belong_to_the_owner_of_the_store stdout ----
+thread 'the_files_of_an_upgrade_belong_to_the_owner_of_the_store' (47221) panicked at crates/server/tests/upgrade.rs:1221:9:
+after the finalize: these belong to another user or group than (1001, 4): [("gen-0000000002/.managed.json", (1001, 1001)), ("gen-0000000002/b7ad72436b1c467da3b6b6929a8e0582.fast", (1001, 1001)), ("gen-0000000002/b7ad72436b1c467da3b6b6929a8e0582.fieldnorm", (1001, 1001)), ("gen-0000000002/b7ad72436b1c467da3b6b6929a8e0582.idx", (1001, 1001)), ("gen-0000000002/b7ad72436b1c467da3b6b6929a8e0582.pos", (1001, 1001)), ("gen-
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+    the_files_of_an_upgrade_belong_to_the_owner_of_the_store
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.43s
+error: test failed, to rerun pass `-p magpie-server --test upgrade`
+server, own folder, run 2: test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.64s SKIPPED: 0
+failures:
+---- the_files_of_an_upgrade_belong_to_the_owner_of_the_store stdout ----
+thread 'the_files_of_an_upgrade_belong_to_the_owner_of_the_store' (53854) panicked at crates/server/tests/upgrade.rs:1221:9:
+after the finalize: these belong to another user or group than (1001, 4): [("gen-0000000002/.managed.json", (1001, 1001)), ("gen-0000000002/0c7335c3714f423fa59cb76c3ec2e0f3.fast", (1001, 1001)), ("gen-0000000002/0c7335c3714f423fa59cb76c3ec2e0f3.fieldnorm", (1001, 1001)), ("gen-0000000002/0c7335c3714f423fa59cb76c3ec2e0f3.idx", (1001, 1001)), ("gen-0000000002/0c7335c3714f423fa59cb76c3ec2e0f3.pos", (1001, 1001)), ("gen-
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+    the_files_of_an_upgrade_belong_to_the_owner_of_the_store
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.64s
+error: test failed, to rerun pass `-p magpie-server --test upgrade`

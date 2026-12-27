@@ -1,0 +1,24 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52083753594 job 161046313528.
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.99.1 (58cf8f9c3 2026-10-13), cargo 1.99.1 (5f94df478 2026-08-27), commit dbd4b9bb
+    Finished `release` profile [optimized] target(s) in 2m 11s
+target/release/libmagpie_node.so: test format: 0 lines
+    Finished `release` profile [optimized] target(s) in 53.03s
+target/release/libmagpie_node.so: test format: 0 lines
+target/release/deps/libmagpie_node.so: test format: 1 lines
+the normal build again:
+    Finished `release` profile [optimized] target(s) in 5.56s
+target/release/libmagpie_node.so: test format: 0 lines
+release-check: target/release/libmagpie_node.so: no test feature
+
+# run https://github.com/magpiedb/magpie/actions/runs/52083753594 job 161046313876
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.101.0 (4fe83d837 2026-12-22), cargo 1.101.0 (6b5fa4792 2026-12-16), commit dbd4b9bb
+    Finished `release` profile [optimized] target(s) in 2m 41s
+target/release/libmagpie_node.so: test format: 0 lines
+    Finished `release` profile [optimized] target(s) in 1m 03s
+target/release/libmagpie_node.so: test format: 0 lines
+target/release/build/magpie-node/a0fb2fc57ed1e26a/out/libmagpie_node.so: test format: 0 lines
+target/release/build/magpie-node/2fc0137253e217df/out/libmagpie_node.so: test format: 1 lines
+the normal build again:
+    Finished `release` profile [optimized] target(s) in 0.10s
+target/release/libmagpie_node.so: test format: 0 lines
+release-check: target/release/libmagpie_node.so: no test feature

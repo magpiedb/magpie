@@ -7,7 +7,7 @@
 # <new magpie-server>: a build of this repository WITH the test format (the normal build reads the format of
 # 0.1.0 and has nothing to upgrade):
 #
-#   cargo build --release -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format
+#   CARGO_BUILD_BUILD_DIR=target cargo build --release -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format
 #   scripts/upgrade-from-release.sh target/test-feature-test-next-format/release/magpie-server
 #
 # It downloads magpie-server 0.1.0 for this machine from the GitHub release (`gh`), checks its SHA-256 against the
