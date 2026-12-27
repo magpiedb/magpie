@@ -2,7 +2,9 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
-## Unreleased
+## 0.4.0 (2026-12-27)
+
+Repeated text is stored once, by default, so a store of agent traces is much smaller. The store format is the same, so there is no upgrade step.
 
 ### Repeated text is stored once, by default
 
