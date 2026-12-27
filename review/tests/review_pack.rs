@@ -560,3 +560,93 @@ fn e_memory_of_escaped_lines() {
     let traces = vec![t];
     assert!(memory(&format!("{kb} KiB of escaped lines"), &mut traces.into_iter(), 512 << 20));
 }
+
+/// Every value of the header byte of zstd, with 0 to 4 bytes put in after it or not, two frames in one block, a skippable
+/// frame, no content size: the two sides must say the same.
+#[test]
+fn f_zstd_headers() {
+    let (d, _, f) = good();
+    let base = f.bytes(None);
+    let foot = Footer::read(base.len() as u64, |a, n| Ok(base[a as usize..a as usize + n].to_vec())).unwrap();
+    let (mut n, mut differ) = ([0; 2], vec![]);
+    let mut say = |name: String, b: Vec<u8>| { let v = verdicts(&d, &b); if v[0].is_ok() != v[1].is_ok() { differ.push(format!("{name}: reader {:?}, check {:?}", v[0], v[1])) } else { n[v[0].is_ok() as usize] += 1 } };
+    for kind in [START, WORD_PAGES, DIRECTORY, BLOCKS] {
+        let i = foot.parts.iter().position(|p| p.kind == kind).unwrap();
+        let with = |z: Vec<u8>| { // the file with other bytes for this part
+            let mut g = foot.clone(); let mut o = vec![]; let mut at = 0;
+            for (k, p) in g.parts.iter_mut().enumerate() { let b = if k == i { z.clone() } else { base[p.at as usize..(p.at + p.len) as usize].to_vec() }; (p.at, p.len, p.crc) = (at, b.len() as u64, crc32fast::hash(&b)); at += p.len; o.extend(b) }
+            o.extend(g.bytes()); o
+        };
+        let p = &foot.parts[i];
+        let z = base[p.at as usize..(p.at + p.len) as usize].to_vec();
+        for byte in 0..=255u8 { for put in 0..5 { for at in [5, 6] {
+            let mut z = z.clone(); z[4] = byte; for _ in 0..put { z.insert(at, 0) }
+            say(format!("part {kind}, header {byte:#x}, {put} zero bytes at {at}"), with(z));
+        } } }
+        say(format!("part {kind}: two frames"), with([z.clone(), z.clone()].concat()));
+        say(format!("part {kind}: an empty frame after it"), with([z.clone(), self::z(b"")].concat()));
+        say(format!("part {kind}: a skippable frame before it"), with([vec![0x50, 0x2A, 0x4D, 0x18, 1, 0, 0, 0, 9], z.clone()].concat()));
+        let mut c = zstd::bulk::Compressor::new(1).unwrap(); c.include_contentsize(false).unwrap(); c.include_checksum(true).unwrap();
+        say(format!("part {kind}: no size, a checksum"), with(c.compress(&unz(&z, p.plain)).unwrap()));
+    }
+    println!("zstd headers: both refuse {}, both take {}, differ {}: {:#?}", n[0], n[1], differ.len(), &differ[..differ.len().min(6)]);
+    assert!(differ.is_empty());
+}
+
+/// Parts of 8 MiB that ask for as much as they can: what an open holds at its peak before it refuses.
+#[test]
+fn g_an_open_with_large_numbers() {
+    let (_, _, f) = good();
+    let mut big = vec![]; vput(&mut big, u64::MAX); big.resize(MAX_TABLE, 0);
+    let base = f.bytes(None);
+    let foot = Footer::read(base.len() as u64, |a, n| Ok(base[a as usize..a as usize + n].to_vec())).unwrap();
+    for (kind, plain) in [(WORD_PAGES, big.clone()), (KEY_PAGES, [&[15, 1][..], &big[..MAX_TABLE - 2]].concat()), (BLOCKS, [&[128, 2][..], &vec![0; MAX_TABLE - 2]].concat()), (DIRECTORY, vec![1; MAX_TABLE])] {
+        let (mut g, mut o, mut at) = (foot.clone(), vec![], 0);
+        for p in g.parts.iter_mut() { let b = if p.kind == kind { p.plain = plain.len() as u64; z(&plain) } else { base[p.at as usize..(p.at + p.len) as usize].to_vec() }; (p.at, p.len, p.crc) = (at, b.len() as u64, crc32fast::hash(&b)); at += p.len; o.extend(b) }
+        if kind == DIRECTORY { (g.rows, g.runs, g.frames) = (1 << 19, 1 << 19, 1 << 19) }
+        o.extend(g.bytes());
+        let (x, k) = peak(|| Pack::open(Box::new(o.clone()), 9, 2).err().map(|e| e.to_string()));
+        println!("open, part {kind} of 8 MiB: {} bytes at the peak: {x:?}", k - o.len());
+        assert!(x.is_some() && k < 64 << 20);
+    }
+}
+
+/// `finish` on a path that has a file already, and a check whose source has more rows than the pack.
+#[test]
+fn h_a_file_that_is_there_and_rows_that_are_missing() {
+    let d = Dir::new();
+    let row = |s: &str| Row { i: s.into(), o: String::new(), at: 0 };
+    write(&d, &[vec![row("the old pack")]], SHAPE).unwrap();
+    let again = write(&d, &[vec![row("another pack")]], SHAPE).is_ok();
+    let src = [row("another pack"), row("a row that the pack does not have")];
+    let c = full_check(&d, &src);
+    println!("finish over a file that is there: {}; check with a source of 2 rows on a pack of 1: {:?}", if again { "the old file is gone" } else { "refused" }, c.map(|c| c.rows));
+}
+
+/// A common key of list 3 or more with a row too many, and nothing else wrong: the check must say `Differs`. No test of the
+/// builders has such a file (planted bug "a list 2 or more with a wrong common key passes").
+#[test]
+fn i_only_a_longer_list_is_wrong() {
+    let mut files = 0;
+    for seed in 0..700 {
+        let (t, shape) = store(seed);
+        let d = Dir::new();
+        let Ok((src, _)) = write(&d, &t, Shape { level: 1, every: 9, ..shape }) else { continue };
+        if src.is_empty() { continue }
+        let f = File::open(&std::fs::read(d.f()).unwrap());
+        // The last list from 3 on with an ENDS that is an even number (no OTHERS): 0 says "every row that can have it".
+        for l in (2..f.lists.len()).rev() {
+            let mut g = f.clone();
+            let Some(p) = g.lists[l].iter_mut().find(|p| p.s[1].iter().any(|x| *x < 128 && *x > 0 && x % 2 == 0) && p.s[1].iter().all(|x| *x < 128)) else { continue };
+            let k = p.s[1].iter().position(|x| *x > 0 && x % 2 == 0).unwrap();
+            p.s[1][k] = 0;
+            let b = g.bytes(None);
+            std::fs::write(d.f(), &b).unwrap();
+            assert!(read(&b, 9, 2).is_ok());
+            match full_check(&d, &src) { Err(Fault::Differs(_)) => files += 1, x => panic!("seed {seed}, list {}: {x:?}", l + 1) }
+            break;
+        }
+    }
+    println!("files with only a longer list wrong, each refused by the check: {files}");
+    assert!(files > 20);
+}
