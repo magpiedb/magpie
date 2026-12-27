@@ -1,0 +1,21 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52092420498 job 161074082434.
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.99.1 (58cf8f9c3 2026-10-13), commit 20a2a332
+plant: self-test passed
+caught: check-at-the-call-skipped: a_filter_refused_at_the_call_puts_nothing_in_the_log (build 60.8 s, test 0.2 s)
+caught: rule-for-a-filter-only: a_delete_refused_at_its_turn_is_never_applied_by_a_later_open (build 61.3 s, test 0.2 s)
+caught: merge-base-counts-deleted: a_merge_with_some_deletes_has_the_documents_that_are_left (build 44.7 s, test 0.2 s)
+caught: merge-wrong-average: a_merge_of_whole_segments_writes_the_bytes_of_one_segment (build 44.3 s, test 3.2 s)
+caught: cut-in-a-word: the_index_has_the_bytes_of_one_that_read_every_text_in_full (build 92.0 s, test 0.2 s)
+caught: words-are-not-counted: the_index_has_the_bytes_of_one_that_read_every_text_in_full (build 90.6 s, test 0.2 s)
+plant: 6 of 6 bugs caught
+T plain 697.60 2174.10 67.52 1484296
+target/plain: 733 MB, of them kept work: 1 MB
+caught: check-at-the-call-skipped: a_filter_refused_at_the_call_puts_nothing_in_the_log (build 14.8 s, test 0.2 s)
+caught: rule-for-a-filter-only: a_delete_refused_at_its_turn_is_never_applied_by_a_later_open (build 14.9 s, test 0.2 s)
+caught: merge-base-counts-deleted: a_merge_with_some_deletes_has_the_documents_that_are_left (build 3.5 s, test 0.2 s)
+caught: merge-wrong-average: a_merge_of_whole_segments_writes_the_bytes_of_one_segment (build 12.1 s, test 3.2 s)
+caught: cut-in-a-word: the_index_has_the_bytes_of_one_that_read_every_text_in_full (build 17.5 s, test 0.2 s)
+caught: words-are-not-counted: the_index_has_the_bytes_of_one_that_read_every_text_in_full (build 8.3 s, test 0.2 s)
+plant: 6 of 6 bugs caught
+T plant 376.63 1152.12 57.36 1376292
+target/plant: 2098 MB, of them kept work: 1404 MB
