@@ -4,8 +4,9 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 ## Unreleased
 
-### Added
-
+- **Small commits flush the disk 29% less.** The answer to a write is not faster: [F199](docs/FINDINGS.md).
+- **The viewer shows where a search matched sooner.** The rows of a list share their searches: 3 to 14 for 50 rows, not 50. Behind an HTTP/2 proxy only a `*piece*` search shares. There, the last rows of long loops with few different words come later: [F200](docs/FINDINGS.md).
+- **The summary strip is faster for searches with a condition on spans or scores.** A `*word*` search over 1.2 million spans with many ids took 24 s and now takes 4 s: [F201](docs/FINDINGS.md).
 - **A lost disk takes no answered write with it: `--s3-ack bucket`.** `magpie-server --s3` can now answer a write when it is in the bucket. Start a new server with an empty `--dir` on the same bucket, and it has every write that was answered. Off by default: [Store on S3](docs-site/operations/s3.mdx), [F212](docs/FINDINGS.md).
 - **`GET /v1/storage` says when a write is answered** (`ack`), and how the write log in the bucket does (`log`).
 - In Rust, `magpie_s3` has `WriterOptions::ack` and `Prepared::open`.
@@ -54,6 +55,12 @@ Every store:
 - **`magpie-server` on Linux gives memory back.** After big answers or big bodies it returns the free memory to the system, at the first second with no traffic. After 16 people opened a 100 MB trace at once it kept 1.8 GB; now 0.14 GB: [F193](docs/FINDINGS.md).
 - **The web viewer survives a dropped connection.** An answer cut in the middle is asked again. If it stays cut, the page says so, and a live list comes back by itself. Before, the page showed "Something went wrong!" until a reload.
 - **Long traces are lighter.** Over 500 loaded spans, the page holds only the rows near the visible part: 40 rows, not 2,000, for a trace of 2,000 spans. A new selection draws two rows again, not all: [F191](docs/FINDINGS.md). Ctrl+F of the browser then finds only those rows.
+- **Long traces open faster.** The engine reads the tree of 2,000 spans in 5 ms, before 37 ms: [F198](docs/FINDINGS.md).
+- **A big trace no longer makes other requests wait.** Its JSON is written on a thread of its own: [F198](docs/FINDINGS.md).
+- **The model column loads with a few requests.** A session of 500 traces sent 500, and now sends 7: [F198](docs/FINDINGS.md).
+- **An agent reads a trace over MCP faster.** `get_trace` with 25 spans takes 4 ms, before 24 ms: [F198](docs/FINDINGS.md).
+- **A bucket that cannot be used gives one log line**, and a reminder every 10 minutes, not a line for each try.
+- **A read-only server on S3 downloads shorter lists.** An idle one gets 97% fewer bytes of list answers. The number of requests is the same: [F198](docs/FINDINGS.md).
 
 ### Repeated text stored once: `--pieces`
 
