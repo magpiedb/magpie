@@ -2,7 +2,8 @@ name: ci
 # Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: GitHub gives us
 # few macOS machines at once. Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
 #
-# The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py), our Tantivy,
+# The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py; all but the load
+# memory with `Options::pieces` on and off), our Tantivy,
 # the server, every S3 test against MinIO, the viewer, the end-to-end runs, and the bindings with the benchmark
 # checks. Each Rust job keeps its dependencies in a cache (Swatinem/rust-cache, never the crates of this workspace);
 # only a push to main saves one, so pull requests do not push out the caches of main.
@@ -32,7 +33,7 @@ jobs:
       - id: changes
         if: github.event_name == 'pull_request'
         run: .github/ci-changes.py HEAD^1 HEAD >> "$GITHUB_OUTPUT"
-  # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default`,
+  # The release workflows refuse a library built with a test feature of magpiedb, `pieces-off-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
   # published by hand (docs/RELEASE.md): its package refuses the test features itself (D340), and
@@ -114,6 +115,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: [model_1, model_2, scan, slow, rest]
+        # The whole suite in both modes: a store of a test opens with the default of `Options::pieces`, and the test
+        # feature turns that default off.
+        pieces: ['on', 'off']
+    env:
+      MODE: ${{ matrix.pieces == 'off' && '--features pieces-off-default' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
@@ -121,18 +127,18 @@ jobs:
         with:
           shared-key: core
           cache-bin: false
-          save-if: ${{ matrix.shard == 'rest' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+          save-if: ${{ matrix.shard == 'rest' && matrix.pieces == 'on' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: |
           .github/core-tests.py ${{ matrix.shard }} > "$RUNNER_TEMP/processes"
           targets=$(head -1 "$RUNNER_TEMP/processes" | sed 's/ -- .*//')
-          # shellcheck disable=SC2086 # $targets is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
+          # shellcheck disable=SC2086 # $MODE and $targets (the list of --test flags) are split on purpose
+          cargo test --release --locked -p magpiedb $MODE ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
           # One process for each line, at the same time. The stores of the tests are in memory (/dev/shm): a sync to the
           # disk of the runner costs more than the test.
           pids=()
           while read -r args; do
             # shellcheck disable=SC2086
-            ( set -o pipefail; TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $args < /dev/null 2>&1 | sed -u "s/^/[$((${#pids[@]} + 1))] /" ) &
+            ( set -o pipefail; TMPDIR=/dev/shm cargo test --release --locked -p magpiedb $MODE $args < /dev/null 2>&1 | sed -u "s/^/[$((${#pids[@]} + 1))] /" ) &
             pids+=($!)
           done < "$RUNNER_TEMP/processes"
           failed=0
@@ -145,8 +151,8 @@ jobs:
       # The unit tests stay on the disk: one asks the system to drop the pages of a file (termfile.rs), and a file in
       # /dev/shm never leaves the memory, so it would say SKIPPED there.
       - if: matrix.shard == 'rest'
-        run: cargo test --release --locked -p magpiedb --lib -- --test-threads=4
-      - if: matrix.shard == 'rest'
+        run: cargo test --release --locked -p magpiedb $MODE --lib -- --test-threads=4
+      - if: matrix.shard == 'rest' && matrix.pieces == 'on'
         run: cargo test --release --locked -p magpiedb --doc
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
   tantivy:

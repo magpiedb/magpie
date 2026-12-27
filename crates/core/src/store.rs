@@ -185,7 +185,7 @@ pub struct Options {
     ///
     /// - a value of 0
     /// - fewer than 4 CPUs
-    /// - less than about 1.2 GB, with the other options as they are (about 1.4 GB with `pieces`)
+    /// - less than about 1.4 GB, with the other options as they are (about 1.2 GB with `pieces: false`)
     ///
     /// While a load runs, the timer of `commit_interval` waits for a pause, at most 10 seconds (longer only when
     /// `commit_interval` is longer). The store also commits after about 700 MB of text (with 2 GiB; 1 GiB at most). The
@@ -232,7 +232,7 @@ pub struct Options {
     ///
     /// A policy with a wrong rule fails `open`, never a write. A new policy changes new writes only.
     pub mask: Option<MaskPolicy>,
-    /// Store a repeated piece of a long text once (a pointer). Default false.
+    /// Store a repeated piece of a long text once (a pointer). Default true; `false` writes every text whole.
     ///
     /// A text that has at least 1 KB, and at least a sixteenth of its bytes, in common with other texts of the same
     /// trace and hour is cut into pieces of about 1 KB. A piece that an earlier span of them holds is stored once.
@@ -254,7 +254,8 @@ pub struct Options {
     // PLAIN (3.7). A trace whose tables the writer does not remember is loaded from the last commit at its next text that
     // repeats, when the store can pay for it (load.rs, D678); else its new texts are whole. The memory: D676 to D680.
     //
-    // True by default only in a build with the test feature `pieces-default`, which no release has.
+    // On by default since 2026-12-27 (D710). False by default only in a build with the test feature
+    // `pieces-off-default`, which no release has.
     pub pieces: bool,
     /// The free space that writes leave on the volume of the store, in bytes.
     ///
@@ -1419,19 +1420,19 @@ pub mod testing {
         }
         Ok(n)
     }
-    /// The test feature `pieces-default` of this crate is on: `Options::default().pieces` is true. For runs of whole
-    /// test suites only. A release must never have it:
+    /// The test feature `pieces-off-default` of this crate is on: `Options::default().pieces` is false. For runs of
+    /// whole test suites only. A release must never have it:
     /// `.github/release-check.sh` looks for `TEST_FEATURE_MARK` in the built library.
-    pub const PIECES_DEFAULT: bool = cfg!(feature = "pieces-default");
+    pub const PIECES_OFF_DEFAULT: bool = cfg!(feature = "pieces-off-default");
     /// The words that only a build with the test feature has in its file.
-    #[cfg(feature = "pieces-default")]
-    pub static TEST_FEATURE_MARK: &str = "magpiedb-built-with-test-feature:pieces-default";
-    /// `PIECES_DEFAULT`, read where every store passes (`Options::default`): that keeps the mark in the built library.
+    #[cfg(feature = "pieces-off-default")]
+    pub static TEST_FEATURE_MARK: &str = "magpiedb-built-with-test-feature:pieces-off-default";
+    /// `Options::default().pieces`. The mark is read here, where every store passes: that keeps it in the built library.
     pub(crate) fn pieces_default() -> bool {
-        #[cfg(feature = "pieces-default")]
-        return !std::hint::black_box(TEST_FEATURE_MARK).is_empty();
-        #[cfg(not(feature = "pieces-default"))]
-        false
+        #[cfg(feature = "pieces-off-default")]
+        return std::hint::black_box(TEST_FEATURE_MARK).is_empty();
+        #[cfg(not(feature = "pieces-off-default"))]
+        true
     }
     pub use crate::scan::{documents, limit_cost, pieces_of, IndexedSpan, SpanPieces, TextPieces};
     pub use crate::expand::{letters, walk_cap, walk_room, walks, WALK_COUNT, WALK_NAMES};

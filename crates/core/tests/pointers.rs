@@ -1164,7 +1164,7 @@ fn a_mixed_hour_after_a_reopen() -> Result<()> {
         let [x, y] = stores;
         x.close()?;
         y.close()?;
-        // pieces OFF, also in a build with the feature `pieces-default` (where `manual()` has them on)
+        // pieces OFF (`manual()` has them on)
         let off = [Store::open(&dirs[0], Options { pieces: false, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
         both(&off, &[sp("t", "W", 1_200, &words("w", 900), "")], false)?;
         let stores = reopen(off, &dirs, &manual())?;
