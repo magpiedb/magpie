@@ -88,7 +88,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpiedb --test <file>   # whole suite: 24+ min
+cargo test --release -p magpiedb --test <file>   # all: 24+ min
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 bench/magpie/run.sh dev zstd9-b1048576   # exit 1 on a wrong answer
 bench/magpie/run.sh dev zstd9-b1048576 live
@@ -120,7 +120,7 @@ docs/               plans, findings; agents/: commands, lessons
 
 1. Pick or create the Linear ticket. First call `whoami` on the Linear tool and check the workspace is "Anurag Ojha". Never write to another workspace.
 2. Make the change. Add or extend a test that fails without it.
-3. Run the tests of your change and `bench/magpie/run.sh dev zstd9-b1048576` (`... live` too if writes changed). The whole suite runs on GitHub: the PR; for `crates/core` also `gh workflow run ci.yml -f only=macos`.
+3. Run the tests of your change and `bench/magpie/run.sh dev zstd9-b1048576` (`... live` too if writes changed). GitHub runs the whole suite: the PR; for `crates/core` also `gh workflow run ci --ref <branch> -f only=macos`.
 4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions.
 5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
 6. Update the Linear ticket. When a part of the product changes status (built, published, planned), also change its box in `docs/img/architecture.py`, run it, and put the new pictures and status in the Linear project description (PNG copies: the command is in the script). Anurag reads the project page to know where the product is, so keep its words simple.
