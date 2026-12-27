@@ -441,8 +441,10 @@ impl Check {
         let mut input: Vec<u8> = vec![];
         // Of one row: the hashes of its words; for each list the numbers of its common keys. Of one run: the keys
         // that are not common.
-        let (mut row_words, mut row_keys, mut run_keys): (Vec<u128>, Vec<Vec<u32>>, HashSet<(u8, u32, u32)>) = (vec![], vec![vec![]; depth + 1], HashSet::new());
-        let (mut cur, mut up): (Vec<(u32, u32)>, Vec<(u32, u32)>) = (vec![], vec![]);
+        // Each with its repeats taken out as it grows (`Once`): a key can stand at every position of a text.
+        let (mut row_words, mut row_keys, mut run_keys): (Once<u128>, Vec<Once<u32>>, HashSet<(u8, u32, u32)>) = (Once::default(), (0..=depth).map(|_| Once::default()).collect(), HashSet::new());
+        // For each list (0: the words) the common keys that end at the position before, and at this one.
+        let (mut prev, mut cur): (Vec<Vec<u32>>, Vec<Vec<u32>>) = (vec![vec![]; depth], vec![vec![]; depth]);
         for f in 0..self.frames.len() {
             let (lo, hi, runs) = { let x = &self.frames[f]; (x.earliest, x.latest, x.runs) };
             // The rows of the frame, by the one reading of `format.rs`, which `Pack::frame` has too: the mask, the heads,
@@ -516,63 +518,66 @@ impl Check {
                     }
                     // The words of the whole texts, by the plain analyzer of the engine.
                     row_words.clear();
-                    row_keys.iter_mut().for_each(Vec::clear);
+                    row_keys.iter_mut().for_each(Once::clear);
                     for t in [text, output] {
                         need |= special(t);
-                        cur.clear();
-                        let mut words = analyzer.token_stream(t);
-                        while words.advance() {
-                            let w = words.token();
-                            row_words.push(word_hash(w.text.as_bytes()));
-                            if let Some(c) = self.common.get(w.text.as_bytes()) {
-                                cur.push((w.position as u32, *c));
-                            }
-                        }
-                        // List by list: the keys that start at each position.
-                        for n in 2..=depth {
-                            let level = &self.levels[n - 2];
-                            up.clear();
-                            let (mut a, mut b) = (0, 0);
-                            while a < cur.len() {
-                                let p = cur[a].0;
-                                let e = a + cur[a..].iter().take_while(|x| x.0 == p).count();
-                                while b < cur.len() && cur[b].0 <= p {
-                                    b += 1;
-                                }
-                                let e2 = b + cur[b..].iter().take_while(|x| x.0 == p + 1).count();
-                                for &(_, c) in &cur[a..e] {
-                                    for &(_, d) in &cur[b..e2] {
-                                        if n > 2 && self.levels[n - 3].keys[c as usize].1 != self.levels[n - 3].keys[d as usize].0 {
-                                            continue;
-                                        }
-                                        match level.nums.get(&(c, d)) {
-                                            Some(num) => {
-                                                row_keys[n].push(*num);
-                                                up.push((p, *num));
-                                            }
-                                            None => {
-                                                if run_keys.insert((n as u8, c, d)) {
-                                                    run_sum = run_sum.wrapping_add(key_hash(2, n, c, d));
+                        // Position by position: what ends at the position before, and what ends at this one. So the
+                        // check holds the keys of two positions, and not one entry for each position of the text.
+                        (prev.iter_mut().for_each(Vec::clear), cur.iter_mut().for_each(Vec::clear));
+                        let (mut at, mut words) = (None, analyzer.token_stream(t));
+                        loop {
+                            let more = words.advance();
+                            let p = more.then(|| words.token().position);
+                            if p != at {
+                                if let Some(a) = at {
+                                    // All words of position `a` are known: the keys that end there, list by list.
+                                    for l in 0..depth - 1 {
+                                        let (n, level, (here, longer)) = (l + 2, &self.levels[l], cur.split_at_mut(l + 1));
+                                        for &x in &prev[l] {
+                                            for &y in &here[l] {
+                                                // Two parts of n-1 words have n-2 words in common: with two words at one
+                                                // position they can be other ones.
+                                                if l > 0 && self.levels[l - 1].keys[x as usize].1 != self.levels[l - 1].keys[y as usize].0 {
+                                                    continue;
+                                                }
+                                                match level.nums.get(&(x, y)) {
+                                                    Some(num) => {
+                                                        row_keys[n].push(*num);
+                                                        longer[0].push(*num);
+                                                    }
+                                                    None => {
+                                                        if run_keys.insert((n as u8, x, y)) {
+                                                            run_sum = run_sum.wrapping_add(key_hash(2, n, x, y));
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    std::mem::swap(&mut prev, &mut cur);
+                                    cur.iter_mut().for_each(Vec::clear);
+                                    // Words follow each other when their positions are p, p+1 (3.7).
+                                    if p != Some(a + 1) {
+                                        prev.iter_mut().for_each(Vec::clear);
+                                    }
                                 }
-                                a = e;
+                                at = p;
                             }
-                            std::mem::swap(&mut cur, &mut up);
+                            if !more {
+                                break;
+                            }
+                            let w = words.token();
+                            row_words.push(word_hash(w.text.as_bytes()));
+                            if let Some(c) = self.common.get(w.text.as_bytes()) {
+                                cur[0].push(*c);
+                            }
                         }
                     }
-                    row_words.sort_unstable();
-                    row_words.dedup();
-                    for h in &row_words {
+                    for h in row_words.sorted().unwrap_or_default() {
                         word_sum = word_sum.wrapping_add(with_row(*h, i as u32));
                     }
                     for n in 2..=depth {
-                        let l = &mut row_keys[n];
-                        l.sort_unstable();
-                        l.dedup();
-                        for num in l.iter() {
+                        for num in row_keys[n].sorted().unwrap_or_default() {
                             sums[n][1] = sums[n][1].wrapping_add(with_row(key_hash(1, n, *num, 0), i as u32));
                         }
                     }

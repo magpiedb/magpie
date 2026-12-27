@@ -603,7 +603,9 @@ fn d_changed_files() {
 }
 
 // ---- memory ----
-fn memory(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>, limit: usize) -> bool {
+/// Makes a pack of the traces and checks it. Gives the most bytes of Rust that the writer thread and the check thread
+/// held, and what was made. zstd holds its own memory in C: it is not in these numbers.
+fn memory(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>) -> (usize, usize, Made) {
     let d = Dir::new();
     let (mut w, mut src) = (Writer::new(&d.0, SHAPE).unwrap(), BTreeMap::new());
     let (mut hold, mut kept) = (0, 0);
@@ -622,8 +624,10 @@ fn memory(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>, limit: usize) 
     let (c, b) = peak(|| check::check(&d.f(), &d.0, 9, 2, &mut |n: u32| { ON.with(|o| o.set(false)); let r = &src[&n]; let t = Text { input: r.i.clone(), output: r.o.clone(), started_at: r.at }; ON.with(|o| o.set(true)); Ok(Some(t)) }));
     c.unwrap();
     println!("{name}: traces {kept}, rows {}, frames {}, new text {}, file {}, words {}, common {}, lists {:?}, left out {}\n    writer: {} MiB (rows: {} MiB), {wt:?}; check: {} MiB, {:?}", made.rows, made.frames, made.new_text, made.bytes, made.words, made.common_words, made.lists, made.lists_left_out, a >> 20, hold >> 20, b >> 20, t0.elapsed());
-    a.max(b) <= limit
+    (a, b, made)
 }
+/// The stop rule of the design (section 13, gate 2): 512 MiB.
+const STOP: usize = 512 << 20;
 /// Five large outputs, each word once in the pack: numbers, ids. The stop rule of the page is 512 MiB.
 #[test]
 #[ignore]
@@ -631,19 +635,56 @@ fn e_memory_of_large_outputs() {
     let mut r = Rng::new(1);
     let mut one = |n: usize| { let mut s = String::with_capacity(n); while s.len() + 8 < n { s += &format!("{:x} ", r.next() & 0xFF_FFFF) } s };
     let traces: Vec<Vec<Row>> = (0..5).map(|t| vec![Row { i: format!("read file {t}"), o: one(MAX_ROW - 100), at: t }]).collect();
-    assert!(memory("5 outputs of 4 MiB of ids", &mut traces.into_iter(), 512 << 20));
+    let (w, c, _) = memory("5 outputs of 4 MiB of ids", &mut traces.into_iter());
+    assert!(w.max(c) <= STOP, "writer {w}, check {c}");
 }
 /// One output of lines that hold one word each, in a JSON string (`\nab\ncd`): two words at each position.
 #[test]
 #[ignore]
 fn e_memory_of_escaped_lines() {
     let kb: usize = std::env::var("REVIEW_KB").map_or(1024, |s| s.parse().unwrap());
-    let long: String = "\\nsrc".repeat((kb << 10) / 5);
-    // Many short outputs of two words, so that list 2 has more keys than the later ones.
+    let (w, c, made) = memory(&format!("{kb} KiB of escaped lines"), &mut escaped_lines(kb << 10).into_iter());
+    assert!(w.max(c) <= STOP && made.lists.len() == 7, "writer {w}, check {c}");
+}
+/// One output of `bytes` of the text `\nsrc\nsrc..` as it stands in a JSON string, and 600 outputs of two words, so that
+/// list 2 has more keys than the later lists and no list is left out.
+fn escaped_lines(bytes: usize) -> Vec<Vec<Row>> {
+    let long: String = "\\nsrc".repeat(bytes / 5);
     let mut t = vec![Row { i: "list".into(), o: long, at: 0 }];
     t.extend((0..600).map(|n| Row { i: String::new(), o: format!("u{} v{}", n % 25, n / 25), at: 1 + n }));
-    let traces = vec![t];
-    assert!(memory(&format!("{kb} KiB of escaped lines"), &mut traces.into_iter(), 512 << 20));
+    vec![t]
+}
+/// Finding 4 of the review, in every run of the tests: 256 KiB of escaped lines took 259 MiB in the writer and 322 MiB in
+/// the check, and more with more text. A key stood in a list once for each position that has it. Now the memory does not
+/// grow with the text: the lists hold each different key once.
+#[test]
+fn e4_escaped_lines_do_not_take_memory_by_their_length() {
+    let (w, c, made) = memory("256 KiB of escaped lines", &mut escaped_lines(256 << 10).into_iter());
+    assert!(made.lists.len() == 7 && !made.lists_left_out, "{made:?}");
+    assert!(w <= 16 << 20 && c <= 16 << 20, "writer {w}, check {c}");
+}
+/// The same with the largest row that a pack takes (4 MiB less 36 bytes).
+#[test]
+#[ignore]
+fn e_memory_of_the_longest_row_of_escaped_lines() {
+    let (w, c, made) = memory("the longest row of escaped lines", &mut escaped_lines(MAX_ROW - 8).into_iter());
+    assert!(made.lists.len() == 7 && !made.lists_left_out, "{made:?}");
+    assert!(w <= 64 << 20 && c <= 64 << 20, "writer {w}, check {c}");
+}
+/// The worst case of that kind: the escaped lines all differ, so each position has four new keys of list 2 and more of
+/// each later list. One run then has more different entries than the writer may hold (`RUN_ENTRIES`): the lists end
+/// there, the pack is made with fewer lists, and the check passes it.
+#[test]
+#[ignore]
+fn e_memory_of_escaped_lines_that_all_differ() {
+    let mut r = Rng::new(4);
+    let mut o = String::with_capacity(MAX_ROW);
+    while o.len() + 16 < MAX_ROW { o += &format!("\\n{}", (0..3).map(|_| (b'a' + r.to(26) as u8) as char).collect::<String>()) }
+    // In five frames, so that a word of one frame of five is common, as in the trial.
+    let traces: Vec<Vec<Row>> = (0..5).map(|t| vec![Row { i: format!("list {t}"), o: o.clone(), at: t }]).collect();
+    let (w, c, made) = memory("escaped lines that all differ", &mut traces.into_iter());
+    assert!(made.lists_over_room && made.lists_left_out, "{made:?}");
+    assert!(w.max(c) <= STOP, "writer {w}, check {c}");
 }
 
 /// Every value of the header byte of zstd, with 0 to 4 bytes put in after it or not, two frames in one block, a skippable

@@ -17,6 +17,7 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 | 1 | the check passes runs in the wrong order | `c1_runs_that_go_back_by_a_step_near_2_64`, `d_changed_files` | `1d187eb` | the same two tests pass, in a release and in a debug build |
 | 2 | the check passes a zstd header with a dictionary id field that says 0 | `c2_a_dictionary_id_field_that_says_0`, `f_zstd_headers` | `ec17a95` | the same two tests pass |
 | 3 | the reader opens a file with a key that is in no run | `c3_a_key_that_is_in_no_run` | `6017354` | the same test passes; two made files in `pack_read.rs` |
+| 4 | memory: one row of short escaped lines | `e_memory_of_escaped_lines` (ignored: it is slow), `e4_escaped_lines_do_not_take_memory_by_their_length` | the commit "finding 4" | the allocator: 7 MiB and 1 MiB where 1,031 and 1,285 were |
 
 ### 1. Runs in the wrong order
 
@@ -42,3 +43,30 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 - **Proved.** The 4 files are refused by both. `pack_read.rs` has two new made files: "3.7 a word that is in no run", "3.7 a longer key that is in no run".
 - **One old made file changed.** "3.7 a longer key whose part is no common key" had its key in 0 runs, so the new rule refused it first. Its key is now in one run.
 - **A popular block in 0 runs** is taken by both sides, as before (`c4_`). 3.9 does not say. See "Unclear points of the design page".
+
+### 4. Memory: one row of short escaped lines
+
+**Seen to fail** on `b269798`, the reviewer's input (1 MiB of `\nsrc` in one output, 600 outputs of two words): writer 1,031 MiB, check 1,285 MiB. The same numbers as in the review.
+
+**The root.** A key stood in a list once for each POSITION that has it. The repeats were taken out at the end of a run (writer) or of a row (check). After the letters `\n` two words stand at one position, so list 8 has 256 keys at each position.
+
+**The fix.**
+
+- `util::Once`: a list that takes its repeats out each time it is full. It holds at most twice its different things.
+- The writer: `keys` and `below` of a run are such lists.
+- The check: it goes position by position and holds the keys of two positions. Before, it held one entry for each position of a text, for each list.
+- The check's words and common keys of a row are such lists too.
+
+**A real bound, not only a smaller number.** One run may have at most 2,097,152 different entries in a longer list (`write::RUN_ENTRIES` / 2). A run with more ends the lists: this list and all later ones are left out. The format allows that (3.7: the number of lists is free). `Made::lists_over_room` says so.
+
+**Proved**, with the allocator that counts the thread (zstd's own memory in C is not in it):
+
+| input | writer | check | lists |
+|---|---|---|---|
+| 256 KiB of escaped lines (in every test run) | 3 MiB | under 1 MiB | 7 |
+| 1 MiB of escaped lines (the reviewer's) | 7 MiB | 1 MiB | 7 |
+| one row of 4 MiB less 36 bytes of escaped lines | 22 MiB | 4 MiB | 7 |
+| 5 outputs of 4 MiB of escaped lines that all differ | 74 MiB | 16 MiB | 0: list 2 was over the bound |
+
+- The files of the first three have the same lists as before the fix. `the_bytes_of_the_trial` still passes: the writer makes the same bytes.
+- One cloud machine, made-up text. The times are not results.

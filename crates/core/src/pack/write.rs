@@ -69,6 +69,12 @@ const LINES: usize = 256 << 10;
 const FIRST: usize = 2 * LINES + AROUND;
 /// Bytes of the sets of rows of the popular blocks that are tried, at most.
 const BLOCK_SETS: usize = 32 << 20;
+/// Entries that the pass of a longer list holds of ONE run, at most: a key with the piece of text that has it (12
+/// bytes), and the same for the common keys of the list before (8 bytes). So at most half of this many different
+/// ones. A run with more ends the lists: this list and all later ones are left out (the number of lists is free,
+/// 3.7), and the answers stay right. A run of 4 MiB has at most 2 million positions, so only a text with two words at
+/// most positions (the letters of an escape) can come here.
+pub const RUN_ENTRIES: usize = 4 << 20;
 
 /// Why a trace is not in the pack. The writer has dropped every row of it; the pack goes on with the next trace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +112,9 @@ pub struct Made {
     pub lists: Vec<[u64; 3]>,
     /// A list had more keys than list 2: it and all later lists are left out.
     pub lists_left_out: bool,
+    /// A list had more entries in one run than the writer may hold (`RUN_ENTRIES`): it and all later lists are left
+    /// out. `lists_left_out` is true then too.
+    pub lists_over_room: bool,
     pub blocks: u32,
     /// Bytes of each part in the file, by kind (index 1 to 10).
     pub parts: [u64; 11],
@@ -768,6 +777,13 @@ impl<K: Key> Sorter<K> {
         (self.ids, self.keys, self.key_bytes, self.list, self.buf) = (HashMap::new(), vec![], 0, vec![], vec![]);
         Ok(())
     }
+    /// The list is not made: its files go.
+    fn discard(self) -> Res<()> {
+        for p in &self.files {
+            std::fs::remove_file(p)?;
+        }
+        Ok(())
+    }
     /// Every key in order: `key(k)`, then `entry(run, ends, others)` for each of its runs in order, then `end()`.
     fn merge(mut self, mut key: impl FnMut(&K) -> Res<()>, mut entry: impl FnMut(u32, &[u8], &[u8]) -> Res<()>, mut end: impl FnMut() -> Res<()>) -> Res<()> {
         self.flush()?;
@@ -1174,9 +1190,14 @@ impl Writer {
         // rows, told from the rows that have both of its parts; of every other key the runs.
         let (mut key_names, mut key_rows) = (Spill::new(&self.dir.join("key-names"))?, Spill::new(&self.dir.join("key-rows"))?);
         let (mut levels, mut key_table, mut most): (Vec<Level>, Vec<u8>, u64) = (vec![], vec![], u64::MAX);
+        (work.below, work.keys) = (Once::new(RUN_ENTRIES), Once::new(RUN_ENTRIES));
         for nth in 2..=shape.depth {
             let mut sorter: Sorter<(u32, u32)> = Sorter::new(&self.dir, shape.chunk);
+            let mut over = false;
             self.each_run(|r| {
+                if over {
+                    return Ok(());
+                }
                 let n = r.tree.nodes.len() as u32;
                 let (mut below, mut keys) = (std::mem::take(&mut work.below), std::mem::take(&mut work.keys));
                 // For each node, what ends at its last position.
@@ -1196,10 +1217,10 @@ impl Writer {
                     });
                 }
                 drop(ends);
-                below.sort_unstable();
-                below.dedup();
-                keys.sort_unstable();
-                keys.dedup();
+                // A key stands in `keys` once for each position that has it, until the list is full: then its repeats
+                // go (`Once`). A run with more different entries than the list may hold ends the lists.
+                match (below.sorted(), keys.sorted()) {
+                    (Some(below), Some(keys)) => {
                 let (rows, w) = (r.tree.rows.len(), r.tree.w);
                 // The rows that have a common key of the list before.
                 let part = |k: u32, set: &mut Vec<u64>| {
@@ -1231,10 +1252,21 @@ impl Writer {
                     let id = sorter.id(&key, || key);
                     sorter.add(id, r.run, &work.ends, &work.others);
                 }
+                    }
+                    _ => over = true,
+                }
                 (below.clear(), keys.clear());
                 (work.below, work.keys) = (below, keys);
+                if over {
+                    return Ok(());
+                }
                 sorter.run_done()
             })?;
+            if over {
+                sorter.discard()?;
+                (made.lists_left_out, made.lists_over_room) = (true, true);
+                break;
+            }
             let (names_before, rows_before) = (key_names.len(), key_rows.len());
             let mut pages = Pages { shape, names_to: &mut key_names, rows_to: &mut key_rows, zip: &mut zip, table: vec![], pages: 0, first: vec![], names: vec![], s: Default::default(), before: 0 };
             let name = |last: Option<&(u32, u32)>, k: &(u32, u32), out: &mut Vec<u8>| {
@@ -1338,8 +1370,8 @@ impl Writer {
 struct Work {
     room: [String; 2],
     words: Vec<(u32, u32)>,
-    below: Vec<(u32, u32)>,
-    keys: Vec<((u32, u32), u32)>,
+    below: Once<(u32, u32)>,
+    keys: Once<((u32, u32), u32)>,
     set: Vec<u64>,
     first: Vec<u64>,
     second: Vec<u64>,
