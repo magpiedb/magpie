@@ -56,6 +56,9 @@ mod narrow;
 mod one_span;
 mod ordered;
 mod owners;
+/// Not an API. The tight pack for old runs (ANU-157, crates/core/docs/pack-design.md): no store uses it yet.
+#[doc(hidden)]
+pub mod pack;
 mod packed;
 mod plan;
 mod percentile;
