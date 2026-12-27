@@ -474,7 +474,13 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         }
         let (flag, value) = match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), v.to_owned()),
-            None if arg == "--pieces" => (arg, magpie_server::pieces_word(&mut it)),
+            None if arg == "--pieces" => {
+                // Before the switch had a value, the word after it was a file. One is never left out with no error.
+                if let Some(w) = it.peek().filter(|w| ["on", "off"].contains(&w.as_str()) && std::fs::metadata(w).is_ok_and(|m| !m.is_dir())) {
+                    return Err(format!("import: --pieces {w}: this folder has a file named {w:?}. Write --pieces={w} for the value, or --pieces=on ./{w} for the file"));
+                }
+                (arg, magpie_server::pieces_word(&mut it))
+            }
             None => {
                 let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 (arg, v)

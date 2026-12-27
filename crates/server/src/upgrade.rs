@@ -49,8 +49,9 @@ other tenants are done; \"failed\" names the ones that are not); 2: wrong flags.
                               server; default: 5% of the volume, at least 16 MiB, at most 1 GiB). The upgrade
                               asks for room before it writes the first byte: 2 times the files of the store, 3
                               times its write log, and this reserve
-  [--pieces on|off]           taken as the server's flag, and changes nothing here: the new files keep each text as
-                              the store has it
+  [--pieces on|off]           taken as the server's flag, and changes nothing here. A store that ever had pieces is
+                              written with pieces again, also with off, and may share other texts than before. A
+                              store that never had them gets none
   [--durability disk|os]      how the upgrade flushes what it applies from the write log (default disk, as the server)";
 
 /// What to do.
@@ -74,7 +75,7 @@ pub struct Args {
     pub action: Action,
     pub target: Target,
     /// The options of the store: `min_free_bytes`, `pieces`, `durability`. (`pieces` is for the command line of a server
-    /// that a person copies: an upgrade makes pieces when the store has them.)
+    /// that a person copies: an upgrade makes pieces when the store ever had them, whatever this says.)
     pub opts: Options,
 }
 

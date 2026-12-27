@@ -124,3 +124,50 @@ fn an_import_keeps_a_repeated_piece_once_unless_it_is_told_not_to() {
     assert!(out.status.code() == Some(2) && !store.exists(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("--pieces \"none\": must be on or off"), "{out:?}");
 }
+
+/// A command from before the switch had a value: the word after a bare `--pieces` was a file. One named `on` or `off` is
+/// never left out with no error: the import takes it, or stops before it makes a store.
+#[test]
+fn an_import_never_leaves_out_a_file_named_as_a_value_of_the_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = |trace: &str| json!({"traceId": trace, "spanId": "s", "kind": "k", "startedAt": 1_796_860_800_000i64}).to_string();
+    for name in ["on", "off", "more.ndjson"] {
+        std::fs::write(dir.path().join(name), line(name)).unwrap();
+    }
+    let import = |store: &str, words: &[&str]| {
+        let out = server().current_dir(dir.path()).args(["import", "--dir", store, "--format", "magpie"]).args(words).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let traces = |store: &str, want: &[&str]| {
+        let st = Store::open(dir.path().join(store), Options { read_only: true, ..Options::default() }).unwrap();
+        assert_eq!(st.span_count(), want.len() as u64, "{store}");
+        assert!(want.iter().all(|t| st.get_trace(t).unwrap().len() == 1), "{store}");
+    };
+    for name in ["on", "off"] {
+        for words in [&["--pieces", name, "more.ndjson"][..], &["--pieces", name], &["more.ndjson", "--pieces", name]] {
+            let (code, err) = import("refused", words);
+            assert_eq!(code, Some(2), "{words:?}: {err}");
+            assert!(err.contains(&format!("--pieces={name}")) && err.contains(&format!("./{name}")), "{words:?}: {err}");
+            assert!(!dir.path().join("refused").exists(), "{words:?}");
+        }
+        // The two clear ways, as the message says them.
+        let (value, file) = (format!("--pieces={name}"), format!("./{name}"));
+        for (i, words) in [&[value.as_str(), "more.ndjson"][..], &[&value, &file, "more.ndjson"], &["--pieces", &file, "more.ndjson"]].into_iter().enumerate() {
+            let store = format!("{name}-{i}");
+            let (code, err) = import(&store, words);
+            assert_eq!(code, Some(0), "{words:?}: {err}");
+            traces(&store, &[name, "more.ndjson"][usize::from(i == 0)..]);
+        }
+        // A folder of that name is no file of an import, and no file at all is the everyday case.
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+        for i in 3..5 {
+            let store = format!("{name}-{i}");
+            let (code, err) = import(&store, &["--pieces", name, "more.ndjson"]);
+            assert_eq!(code, Some(0), "{err}");
+            traces(&store, &["more.ndjson"]);
+            if i == 3 {
+                std::fs::create_dir(dir.path().join(name)).unwrap();
+            }
+        }
+    }
+}
