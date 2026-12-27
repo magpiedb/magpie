@@ -398,6 +398,14 @@ fn bad_lines_are_skipped_counted_and_named() {
     assert_eq!((report.files, report.spans, report.skipped_lines, report.first_problems.len()), (2, 2, 25, 10));
     assert_eq!((report.first_problems[0].file.as_str(), report.first_problems[0].line), ("two", 2));
 
+    // A score whose key is too long for the index is skipped alone, and named.
+    let score = |name: String| json!({"traceId": "long-key", "name": name, "value": 1.0, "at": T0}).to_string();
+    let report = run(&store, &work, Format::Magpie, [score("n".repeat(65_531)), score("fits".into())].join("\n")).unwrap();
+    assert_eq!((report.scores, report.refused, report.first_problems.len()), (1, 1, 1), "{report:?}");
+    let p = &report.first_problems[0];
+    assert!(p.line == 1 && p.reason.contains("longer than 65530 bytes together") && !p.reason.contains("nnnn"), "{p:?}");
+    assert_eq!(store.get_scores("long-key").unwrap().len(), 1);
+
     // An empty file, and a file with only scores.
     let before = store.span_count();
     let report = run(&store, &work, Format::Magpie, "").unwrap();
