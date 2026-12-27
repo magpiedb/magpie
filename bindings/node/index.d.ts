@@ -1149,8 +1149,10 @@ export interface Options {
    * Keep a repeated piece of a long text once (a pointer). Default true; `false` writes every text whole.
    *
    * A text that has at least 1 KB, and one sixteenth of its length, in common with other texts of the same trace and
-   * hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is stored once. Every other
-   * text is written whole.
+   * hour is cut into pieces of about 1 KB, and a piece that an earlier span of them holds is stored once.
+   *
+   * The writer may also cut a new text of a kind that often repeats. The other texts are written whole. Every read gives
+   * the whole text back.
    *
    * Not a part of the file format: a store opens with either value.
    */
