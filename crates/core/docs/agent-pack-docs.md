@@ -1,7 +1,7 @@
 # The tight pack, gate 3: reading documents (ANU-157)
 
 Read `pack-design.md` first: sections 4, 6, 7 and 13. Then `agent-pack.md`, `agent-pack-write.md`, `pack-join.md`.
-This page has the plan of gate 3, its decisions, and at its end the report.
+This page has the plan of gate 3, its decisions, the facts of its code, and at its end the report.
 
 Branch `claude/pack-gate3`, from `claude/pack-join` with `main` (0.4.0, pieces on by default) merged in.
 
@@ -10,11 +10,11 @@ Branch `claude/pack-gate3`, from `claude/pack-join` with `main` (0.4.0, pieces o
 | part | what | where |
 |---|---|---|
 | the two columns | `pk_pack`, `pk_row`: number columns of a span, in the test format only | `span.rs` |
-| the payload | `packs` and `next_pack` in the commit payload of the span index | `store.rs`, `packs.rs` |
-| a snapshot | the searcher and the packs of its commit, changed in one step | `store.rs`, `packs.rs` |
+| the payload | `packs` and `next_pack` in the commit payload of the span index | `store.rs` (`CommitInfo`), `packs.rs` (`Named`) |
+| a snapshot | the searcher and the packs of its commit, changed in one step | `store.rs` (`Snapshot`, `Store::spans`), `packs.rs` (`Set`) |
 | `Texts` with packs | a document with `pk_row` gives its two texts from its pack | `owners.rs` |
-| the test-only publish | packs chosen traces of a store with no traffic, in one commit | `packs.rs`, `store.rs` |
-| rule I4 | the check of a store with packs | `packs.rs` |
+| the test-only publish | packs chosen traces of a store with no traffic, in one commit | `store/publish.rs` |
+| rule I4 | the check of a store with packs | `packs.rs` (`rule`) |
 
 **Not built here, on purpose:** the job on a thread, candidates, the touched rule, a ready segment, the clean-up of
 `packs/` at the open, the status (gate 5). Search over packs (section 8). Purge and packs made again (gate 8).
@@ -46,8 +46,9 @@ Lines are of this branch before the first change of gate 3 (`9be55b2`).
 **The upgrade** (`store/upgrade.rs:560`, `Export::spans_of`) reads a store with no `Store`. It gets no packs. A packed
 span there is an error, never an empty text. Gate 9 carries packs over.
 
-**The server** has no reader of its own: every handler calls one of the public calls above. Checked with a search of
-`crates/server/src` for stored documents, at the end of the build (the report says what was found).
+**The server** has no reader of its own. A search of `crates/server/src` found no stored document and no searcher
+there. It calls the public calls above, `internals::map_spans` (reader 7) and `internals::TraceReader`, which reads
+numbers only.
 
 ### What each reader must do
 
@@ -84,7 +85,8 @@ The numbers are of the work branch. Each row says where the design allows two re
 
 ## How the test-only publish works
 
-It is `testing::publish_packs(&store, &trace_ids)`. It exists only in a build with `test-next-format`.
+It is `testing::publish_packs(&store, &trace_ids, shape)`, in `store/publish.rs`. It exists only in a build with
+`test-next-format`. `shape`: the choices of the pack writer; the tests take small frames, so a trace lies in several.
 
 1. The writer commits what waits.
 2. It reads every live document of each trace that has no `pk_row`, with its whole texts through `Texts`.
@@ -98,4 +100,27 @@ A trace over a limit of the writer stays live. A failure before step 5 removes t
 
 ## Changes in the files of gates 1 and 2
 
-None is planned. If one is needed, it is listed in the report.
+- `src/pack/`: no change. `read.rs`, `write.rs`, `format.rs`, `check.rs` and `util.rs` are those of the join.
+- `tests/pack_join.rs`, `tests/pack_write.rs`: one expectation each now knows the test format. A pack file holds
+  the schema number of its build, and that is 15 there. Both tests failed in that build before, on the code of the join.
+
+## Facts of the code, for whoever changes it
+
+- **A snapshot** is `(span searcher, traces searcher, packs)` under one lock (`store::Snapshot`). Take the span
+  searcher and the packs together with `Store::spans()`, or all three with `Store::all()`. Never take the packs apart.
+- **A new reader of a stored text** makes a `Texts` with the packs of its snapshot. `Set::none()` is only for a reader
+  with no store. A packed span read with no packs is an error.
+- **`Texts::apart(seg, doc)`** says "a text of this document is not all in it": a pointer, or a pack. Ask it, not
+  `pointed`, before a read that skips `whole`. `pointed` stays the question of the scan: a packed span is no candidate.
+- **A packed document** is read by `whole`, `start` and `text`. Each asks `packed` first. A segment with no packed
+  document is asked once; a schema with no packs is never asked (`Fields::pk` is None).
+- **The writer** has `packs`, `next_pack` and `pack_set`. `span_payload` writes the list, `payload` (the traces
+  index) never does. `Writer::show` is the one place that shows a new snapshot.
+- **A delete of the span index** that must leave packed documents is wrapped in `packs::Unpacked`: the rebuild of an
+  hour and the test publish. Never wrap in a build with no packs: the column is not there.
+- **`testing::publish_wrong(n)`** makes the test publish write documents against I4. It is for the whole process:
+  only `tests/pack_rule.rs` sets it.
+- **Errors.** A lost file: `Error::Io`, `NotFound`, "pack file packs/<name> is not there". Damage: `Error::Io`,
+  `InvalidData`, "the store is damaged: pack file packs/<name>: ..". A folder that fails keeps its own kind.
+- **Counts.** `testing::pack_counts`: packs opened, frames unpacked, rows read, bytes given. Gate 4 can count with them.
+
