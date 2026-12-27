@@ -24,8 +24,9 @@ exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md", "tests/", "/build.rs"]
 # on gets a compile error, never test behaviour.
 #
 # For runs of whole test suites only, never in a release (`.github/release-check.sh` refuses a library built with
-# it): `Options::default().pieces` is true and every store cuts its long texts (`testing::PIECES_DEFAULT`).
-pieces-default = []
+# it): `Options::default().pieces` is false, so a store that does not say it keeps every text whole
+# (`testing::PIECES_OFF_DEFAULT`). The option is on in every other build.
+pieces-off-default = []
 # For test runs only, never in a release (`.github/release-check.sh` refuses a library built with it): the size of
 # the blocks of a log record can be set (`testing::RECORD_BLOCK`, MAGPIE_TESTING_RECORD_BLOCK=<bytes>). Without it
 # every record is in blocks of 1 MiB (`wal::BLOCK`), whatever the variable says.

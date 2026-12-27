@@ -420,6 +420,8 @@ pub fn run(a: Args) -> Res<bool> {
     }
     let tdir = work.join("tenants");
     let mut args: Vec<String> = vec![
+        "--pieces".into(),
+        "on".into(), // the default, said
         "--tenants-dir".into(),
         tdir.display().to_string(),
         "--auth".into(),
