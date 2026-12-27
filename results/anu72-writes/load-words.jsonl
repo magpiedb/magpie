@@ -1,0 +1,12 @@
+{"set": "small", "pieces": "off", "build": "735c7865", "step": "load", "groups": 16, "segments": 17, "disk_bytes": 465774385, "spans": 809982, "instructions": 302751025707, "peak_rss_bytes": 1766735872}
+{"set": "small", "pieces": "on", "build": "735c7865", "step": "load", "groups": 16, "segments": 17, "disk_bytes": 475530995, "spans": 809982, "instructions": 375942529283, "peak_rss_bytes": 1801748480}
+{"set": "small", "pieces": "off", "build": "words side by side", "step": "load", "groups": 16, "segments": 17, "disk_bytes": 465775674, "spans": 809982, "instructions": 303770724171, "peak_rss_bytes": 2160705536}
+{"set": "small", "pieces": "on", "build": "words side by side", "step": "load", "groups": 16, "segments": 17, "disk_bytes": 475527082, "spans": 809982, "instructions": 379863974596, "peak_rss_bytes": 1769586688}
+{"set": "heavy", "pieces": "off", "build": "735c7865", "step": "load", "groups": 64, "segments": 64, "disk_bytes": 1592851840, "spans": 126502, "instructions": 761418441765, "peak_rss_bytes": 1572601856}
+{"set": "heavy", "pieces": "on", "build": "735c7865", "step": "load", "groups": 64, "segments": 64, "disk_bytes": 1080507625, "spans": 126502, "instructions": 888356930376, "peak_rss_bytes": 1191231488}
+{"set": "heavy", "pieces": "off", "build": "words side by side", "step": "load", "groups": 64, "segments": 64, "disk_bytes": 1592852096, "spans": 126502, "instructions": 763336871484, "peak_rss_bytes": 1746010112}
+{"set": "heavy", "pieces": "on", "build": "words side by side", "step": "load", "groups": 64, "segments": 64, "disk_bytes": 1080507328, "spans": 126502, "instructions": 908670809324, "peak_rss_bytes": 1602961408}
+{"set": "real-lmcache", "pieces": "off", "build": "735c7865", "step": "load", "groups": 44, "segments": 44, "disk_bytes": 393360810, "spans": 48034, "instructions": 150443893214, "peak_rss_bytes": 700235776}
+{"set": "real-lmcache", "pieces": "on", "build": "735c7865", "step": "load", "groups": 9, "segments": 9, "disk_bytes": 84812078, "spans": 48034, "instructions": 161955439804, "peak_rss_bytes": 720814080}
+{"set": "real-lmcache", "pieces": "off", "build": "words side by side", "step": "load", "groups": 44, "segments": 44, "disk_bytes": 393360869, "spans": 48034, "instructions": 149689299985, "peak_rss_bytes": 678002688}
+{"set": "real-lmcache", "pieces": "on", "build": "words side by side", "step": "load", "groups": 9, "segments": 9, "disk_bytes": 84811606, "spans": 48034, "instructions": 164109024973, "peak_rss_bytes": 723943424}

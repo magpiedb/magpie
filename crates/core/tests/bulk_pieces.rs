@@ -506,6 +506,42 @@ fn a_load_commits_by_itself_with_pointers_over_the_commit() {
     assert!(check("after the load", &st)[2] > 200 && testing::bulk_counts(&st)[0] > 10 && testing::rebuild_counts(&st)[1] > 0);
 }
 
+/// The words of the pieces are most of the work of a plan. In a load the writer thread only decides (which piece is new,
+/// which one a pointer), and the words of the texts of a batch are made side by side. The plans, the groups and the
+/// answers are those of a load that makes them one after the other (one worker), and of a store with no groups.
+#[test]
+fn the_words_of_a_load_are_made_side_by_side() {
+    let chats: Vec<Vec<Span>> = (0..40).map(|t| steps(t, 12)).collect();
+    // As agents send them: a step of each trace, then the next step.
+    let writes: Vec<Vec<Span>> = (0..12).flat_map(|k| chats.iter().map(move |c| c[k].clone())).collect::<Vec<_>>().chunks(120).map(<[Span]>::to_vec).collect();
+    let load = |limits: Option<BulkLimits>, replace: bool| {
+        let dir = Dir::new("words");
+        let st = open(&dir.0, opts(true), limits);
+        for batch in &writes {
+            if replace { st.upsert(batch.clone()) } else { st.write(batch.clone()) }.unwrap();
+        }
+        st.commit().unwrap();
+        check("the load", &st);
+        let made = (testing::words_made(&st), testing::piece_counts(&st), testing::bulk_counts(&st)[0]);
+        (made, st, dir)
+    };
+    let limits = groups_of(200 << 10);
+    let ((side, pieces, groups), st, _dir) = load(Some(limits), false);
+    let pointed = pieces[1]; // the texts with a pointer
+    assert!(pointed > 400 && groups > 1, "{pointed} texts with a pointer, {groups} groups");
+    assert_eq!((side[0], side[1] + side[2], side[3]), (0, pointed, 0), "no text on the writer thread before its turn: {side:?}");
+    assert!(side[2] > 0, "a helper has made words: {side:?}");
+    for (what, limits, replace) in [("one worker", Some(BulkLimits { workers: 1, ..limits }), false), ("no groups", None, false), ("a load of updates", Some(limits), true)] {
+        let ((made, same_pieces, same_groups), other, _dir) = load(limits, replace);
+        assert_eq!((&same_pieces[..15], &made[3]), (&pieces[..15], &0), "{what}");
+        assert_eq!(made.iter().sum::<u64>(), pointed, "{what}: {made:?}");
+        assert!(limits.is_none() || same_groups == groups, "{what}: {same_groups} groups, not {groups}");
+        same(what, &other, &st);
+        other.close().unwrap();
+    }
+    st.close().unwrap();
+}
+
 /// The groups start and end a load of a store with pieces at the same writes as in a store with none: the text that the
 /// caller sends decides, not the text that is left after the plan.
 #[test]

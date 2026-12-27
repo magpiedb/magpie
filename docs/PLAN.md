@@ -1134,6 +1134,8 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D733 | BUILT. Changes D601. A load commits for its facts and for its time at the END of a group, when the next group could not end before the limit. A commit in the middle of a group leaves one segment more. |
 | D734 | BUILT. A group of a load with pieces has up to a sixteenth more room, off the quarter of the facts (`limits`). Its documents hold 4 to 5% more than the same without pieces, and the load must end with as many groups. |
 | D735 | BUILT, with and without pieces. For the last eighth of a group its segment may hold an eighth more (`build`). A segment that got full there left a very small one behind it. |
+| D736 | BUILT. In a load the words of a text with a pointer are made after the table has changed, for the texts of a batch side by side (`plan::finish_all`). The writer thread keeps every decision that has an order. The room comes first (`plan::Room`), so nothing is refused later; a text with no room to wait gets its words at once. |
+| D737 | BUILT. At most 4 threads make words, and never more than the load has workers. With 8 the workers of the groups had too few CPUs, and the load was not faster (F210). |
 
 ## A write answered from the bucket (2026-12-27, F212)
 
