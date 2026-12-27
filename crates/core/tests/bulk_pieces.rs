@@ -514,9 +514,9 @@ fn the_words_of_a_load_are_made_side_by_side() {
     let chats: Vec<Vec<Span>> = (0..40).map(|t| steps(t, 12)).collect();
     // As agents send them: a step of each trace, then the next step.
     let writes: Vec<Vec<Span>> = (0..12).flat_map(|k| chats.iter().map(move |c| c[k].clone())).collect::<Vec<_>>().chunks(120).map(<[Span]>::to_vec).collect();
-    let load = |limits: Option<BulkLimits>, replace: bool| {
+    let load = |limits: Option<BulkLimits>, replace: bool, pieces: bool| {
         let dir = Dir::new("words");
-        let st = open(&dir.0, opts(true), limits);
+        let st = open(&dir.0, opts(pieces), limits);
         for batch in &writes {
             if replace { st.upsert(batch.clone()) } else { st.write(batch.clone()) }.unwrap();
         }
@@ -526,19 +526,23 @@ fn the_words_of_a_load_are_made_side_by_side() {
         (made, st, dir)
     };
     let limits = groups_of(200 << 10);
-    let ((side, pieces, groups), st, _dir) = load(Some(limits), false);
+    let ((side, pieces, groups), st, _dir) = load(Some(limits), false, true);
     let pointed = pieces[1]; // the texts with a pointer
     assert!(pointed > 400 && groups > 1, "{pointed} texts with a pointer, {groups} groups");
     assert_eq!((side[0], side[1] + side[2], side[3]), (0, pointed, 0), "no text on the writer thread before its turn: {side:?}");
     assert!(side[2] > 0, "a helper has made words: {side:?}");
     for (what, limits, replace) in [("one worker", Some(BulkLimits { workers: 1, ..limits }), false), ("no groups", None, false), ("a load of updates", Some(limits), true)] {
-        let ((made, same_pieces, same_groups), other, _dir) = load(limits, replace);
+        let ((made, same_pieces, same_groups), other, _dir) = load(limits, replace, true);
         assert_eq!((&same_pieces[..15], &made[3]), (&pieces[..15], &0), "{what}");
-        assert_eq!(made.iter().sum::<u64>(), pointed, "{what}: {made:?}");
+        assert_eq!((made[..4].iter().sum::<u64>(), made[4] > 1), (pointed, limits.is_some()), "{what}: {made:?}");
         assert!(limits.is_none() || same_groups == groups, "{what}: {same_groups} groups, not {groups}");
         same(what, &other, &st);
         other.close().unwrap();
     }
+    // With pieces off no document waits for the end of its batch: a worker can begin with it.
+    let ((made, _, off), other, _dir) = load(Some(limits), false, false);
+    assert!(made == [0, 0, 0, 0, 1] && off > 1, "{made:?}, {off} groups");
+    other.close().unwrap();
     st.close().unwrap();
 }
 
