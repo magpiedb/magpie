@@ -12569,3 +12569,29 @@ As the bench loads it (`-x`: after the extra load):
 **Limits.** Instructions of one warm call on one machine, not times. `errorText` is never cut: its numbers are the segments only.
 
 **Run it.** `WIDE=1 CASES="q1 rare word;common word;q8 common word, kind, from;errorText word" python3 results/pieces-on-search/table.py phrase small@-one-x small heavy`.
+
+## F216. The first load, 0.4.0 against the build with the words side by side: 13% less time on `heavy` with pieces, and nothing slower with pieces off
+
+**Status: MEASURED.** Date: 2026-12-27, 23:02 to 23:15. One laptop, on AC power, one session, 4 rounds, the two builds in turns. A = main at 970796d5 (0.4.0), B = 1f5854d3 (A with D736 and D737). Files: `results/pieces-first-load-ab/`.
+
+Seconds of a first load, median of 4, and B divided by A:
+
+| Set | Off: A | Off: B | Off: B/A | On: A | On: B | On: B/A |
+|---|---|---|---|---|---|---|
+| `heavy` | 11.14 | 11.02 | 0.99 | 16.25 | 14.11 | 0.87 |
+| `small` | 4.45 | 4.55 | 1.02 | 6.62 | 6.62 | 1.00 |
+| `real-wildchat` | 5.10 | 4.95 | 0.97 | 7.09 | 7.14 | 1.01 |
+| `real-swe-smith` | 3.77 | 3.77 | 1.00 | 5.59 | 5.50 | 0.98 |
+| `real-lmcache` | 2.46 | 2.40 | 0.97 | 3.96 | 3.86 | 0.97 |
+
+**What is still over the line.** The goal is a load with pieces that takes at most 1.2 times the time of one without. With B it takes 1.28 (`heavy`), 1.46 (`small`), 1.44 (`real-wildchat`), 1.46 (`real-swe-smith`) and 1.61 (`real-lmcache`) times.
+
+**The same in A and B.** The segments are equal in every cell, and the bytes on disk differ by less than 0.01%. Every answer was checked.
+
+**The memory.** The peak of `heavy` with pieces went from 1,125 to 1,401 MB. Without pieces it is 1,529 MB. The limit of a load is the same.
+
+**Where the memory goes, as far as counted.** More groups are in work at the same time: 5.1 to 5.6 on average in three traces, 2.8 and 4.5 in two traces of the build before (5.8 without pieces, one trace). The account of the pieces took 53 MiB more. Not measured: who holds each byte. File: `results/anu72-writes/groups-at-once.txt`.
+
+**Limits.** One laptop and one session. The three real sets are private, so a reader can run `heavy` and `small` only.
+
+**Run it.** `WTA=<checkout A> WTB=<checkout B> results/pieces-first-load-ab/ab-two.sh <out> 4 heavy small`, then `python3 results/pieces-first-load-ab/sum-two.py <out>/on`.
