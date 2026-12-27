@@ -1663,6 +1663,7 @@ version = "0.4.0"
 dependencies = [
  "async-trait",
  "futures",
+ "magpie-same-features",
  "magpiedb",
  "magpiedb-tantivy",
  "object_store",
@@ -1676,6 +1677,24 @@ name = "magpie-s3-fault"
 version = "0.4.0"
 dependencies = [
  "socket2",
+]
+
+[[package]]
+name = "magpie-same-features"
+version = "0.0.0"
+dependencies = [
+ "errno",
+ "futures-channel",
+ "futures-core",
+ "futures-sink",
+ "futures-util",
+ "getrandom 0.4.3",
+ "libc",
+ "serde_core",
+ "serde_json",
+ "slab",
+ "smallvec",
+ "zerofrom-derive",
 ]
 
 [[package]]
@@ -1723,6 +1742,7 @@ name = "magpie-stress"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "magpie-same-features",
  "magpiedb",
  "serde",
  "serde_json",
@@ -1745,6 +1765,7 @@ dependencies = [
  "crc32fast",
  "hashbrown",
  "libc",
+ "magpie-same-features",
  "magpiedb",
  "magpiedb-tantivy",
  "regex",

@@ -24,5 +24,7 @@ futures = "0.3"
 async-trait = "0.1"
 
 [dev-dependencies]
+# One build of Tantivy and magpiedb for these tests and magpie-server.
+magpie-same-features = { path = "../same-features" }
 # The waits of a small request (src/wire.rs) are tested on a clock that does not wait.
 tokio = { version = "1", features = ["test-util"] }
