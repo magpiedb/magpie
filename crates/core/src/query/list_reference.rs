@@ -99,9 +99,11 @@ impl Store {
         if let Some(n) = q.preview_chars {
             // Up to 200 characters: one stored document for each row, as before (a text with a pointer inside them
             // has its stored preview, 5.3). More: the owners of the pieces that hold them (owners.rs).
-            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone());
+            let mut texts = Texts::new(self.fields, Owners::Commit(&s), CALL_CACHE, self.owner_counts.clone());
             for (addr, i) in by_addr {
+                // (Not the old line: `start` takes the parts of the document. The document is read as before.)
                 let d: TantivyDocument = s.doc(addr)?;
+                let d = Parts::of(&self.fields, &d)?;
                 testing::preview_read(0, 1);
                 testing::doc_read(addr.segment_ord, addr.doc_id);
                 let seg = s.segment_reader(addr.segment_ord);
@@ -498,13 +500,17 @@ impl TopByTime {
             for run in hits.chunk_by_mut(|a, b| (a.time, &a.id, &a.id2) == (b.time, &b.id, &b.id2)).filter(|r| r.len() > 1) {
                 if self.time_field == f::STARTED_AT {
                     // The copy order sees the whole texts of the copies (owners.rs).
-                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone());
-                    let docs = run
+                    let mut texts = Texts::new(*fs, Owners::Commit(s), CALL_CACHE, counts.clone());
+                    // (Not the old line: `order_copies` takes spans. The documents are read and put together as before.)
+                    let exact = run
                         .iter()
-                        .map(|h| texts.whole(s.segment_reader(h.addr.segment_ord), h.addr.doc_id, s.doc::<TantivyDocument>(h.addr)?))
+                        .map(|h| {
+                            let d = texts.whole(s.segment_reader(h.addr.segment_ord), h.addr.doc_id, s.doc::<TantivyDocument>(h.addr)?)?;
+                            Parts::of(fs, &d)?.exact_span([None, None])
+                        })
                         .collect::<Result<Vec<_>>>()?;
                     let was: Vec<Hit> = run.to_vec();
-                    for (slot, i) in run.iter_mut().zip(order_copies(fs, &docs)?) {
+                    for (slot, i) in run.iter_mut().zip(order_copies(&exact)?) {
                         *slot = was[i].clone();
                     }
                 } else {

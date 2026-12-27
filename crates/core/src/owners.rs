@@ -5,15 +5,15 @@
 //! span's own (`p_in`, `p_out`: as runs, in the order of the values that are not empty) is a value of its own
 //! document; any other number is a piece of another live span of the same trace that starts in the same hour (1.4).
 //! A text with no recipe, or whose recipe is its own run (a cut text with no pointer: the cut of build step 2
-//! writes the recipe for every cut text), is read as before (`Fields::text`, `Fields::text_start`): nothing here is
+//! writes the recipe for every cut text), is read as before (`Parts::text`, `Parts::text_start`): nothing here is
 //! made for it, and a store with no pieces reads what it read.
 //!
-//! One piece of code for every read (5.1): `get_span`, `get_trace` (in two steps, from the documents it read),
-//! the export (with its own list of segments), the previews, the writer's `stored_texts`, the rebuild and the scan
-//! search. For one trace and hour the map of its own runs is made once (columns only: `p_in`, `p_out` of each live
-//! document of the trace that starts in the hour); the requests of one text are grouped by owner document: an
-//! owner is read once for a text, also when the cache is smaller than one piece. A piece with no live owner is an
-//! ERROR, never a shorter text (the store is damaged).
+//! Two ways (5.1). `get_trace` (`read_trace`) has every owner in its answer: it copies a piece out of the finished text
+//! that has it, and reads no document twice. Every other read (`Texts`: `get_span`, the export, the previews, the
+//! writer's `stored_texts`, the rebuild, the scan search) looks for the owners. For one trace and hour the map of its own
+//! runs is made once (columns only: `p_in`, `p_out` of each live document of the trace that starts in the hour); the
+//! requests of a document are grouped by owner: an owner is read once for it, also when the cache is smaller than one
+//! piece. A piece with no live owner is an ERROR in both, never a shorter text (the store is damaged).
 
 use std::borrow::Cow;
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
@@ -21,17 +21,17 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
 use tantivy::columnar::Column;
-use tantivy::schema::document::{DeserializeError, DocumentDeserialize, DocumentDeserializer};
-use tantivy::schema::{Field, IndexRecordOption, OwnedValue, Value as _};
-use tantivy::store::StoreReader;
+use tantivy::schema::IndexRecordOption;
+use tantivy::store::{SharedBlocks, StoreReader};
 use tantivy::index::SegmentId;
-use tantivy::{DocId, DocSet, SegmentReader, TantivyDocument, TERMINATED};
+use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentReader, TantivyDocument, TERMINATED};
 
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields};
 use crate::store::testing;
+use crate::stored::{first, text, Parts, Stored};
 use crate::trace::KEPT_PREVIEW_CHARS;
-use crate::{cut, Error, Result};
+use crate::{cut, Error, Result, Span};
 
 /// The byte limit of the cache of pieces (5.1): `get_span`, a long preview, the writer's `stored_texts`, one batch
 /// of the scan search.
@@ -90,10 +90,6 @@ impl Recipes {
         self.has_recipe(doc, which) && !self.r[which].values_for_doc(doc).eq(self.p[which].values_for_doc(doc))
     }
 
-    fn own(&self, doc: DocId) -> [Vec<u64>; 2] {
-        std::array::from_fn(|w| self.p[w].values_for_doc(doc).flat_map(cut::run_of).collect())
-    }
-
     fn recipe(&self, doc: DocId, which: usize) -> Vec<u64> {
         self.r[which].values_for_doc(doc).flat_map(cut::run_of).collect()
     }
@@ -121,34 +117,76 @@ struct Plan {
     slots: Vec<Option<Arc<str>>>,
 }
 
-/// The values of the two texts of a stored span that are not empty, and nothing else of it: a reader of chosen
-/// values, as `export::ParentOf`. The texts come before the attributes and the events (`Fields::to_doc`, and the
-/// documents of a rebuild and of the writer by hand keep that order): the read stops there.
-struct OwnTexts([Vec<String>; 2]);
+/// A place that asks for a piece of an owner document: the owner, the text in `Plan`s, the place in its recipe.
+type Ask = ((u32, DocId), usize, usize);
 
-thread_local! {
-    /// input, output, attributes, events: the fields `OwnTexts` looks for, set from the store right before each read.
-    /// Not one value for the process: an upgrade reads a store of an older format, where a field can have another
-    /// number, and the text of an output then came back as the input (ANU-118).
-    static TEXT_FIELDS: std::cell::Cell<Option<[Field; 4]>> = const { std::cell::Cell::new(None) };
-}
+/// The own runs of a stored span: the numbers of each run, the text that has the pieces, the place of the first of them
+/// among the values of that text. By number.
+struct Mine(Vec<(std::ops::Range<u64>, usize, usize)>);
 
-impl DocumentDeserialize for OwnTexts {
-    fn deserialize<'de, D: DocumentDeserializer<'de>>(mut d: D) -> std::result::Result<OwnTexts, DeserializeError> {
-        let fields = TEXT_FIELDS.get();
-        let mut out = [Vec::new(), Vec::new()];
-        while let Some((field, value)) = d.next_field::<OwnedValue>()? {
-            let Some(fs) = fields else { break };
-            if field == fs[2] || field == fs[3] {
-                break;
+impl Mine {
+    /// An error: a text that has not one value for each of its own pieces.
+    fn of(r: &Recipes, doc: DocId, d: &Parts<'_>) -> Result<Mine> {
+        let mut runs = Vec::new();
+        for (w, column) in r.p.iter().enumerate() {
+            let mut base = 0;
+            for v in column.values_for_doc(doc) {
+                let run = cut::run_of(v);
+                let n = (run.end - run.start) as usize;
+                runs.push((run, w, base));
+                base += n;
             }
-            if let (Some(w), OwnedValue::Str(s)) = ((0..2).find(|&w| field == fs[w]), value) {
-                if !s.is_empty() {
-                    out[w].push(s);
-                }
+            // A text with no own piece is plain (one value, written whole: it has no piece number, the review of 3b-1)
+            // or of pointers only (no value).
+            if base > 0 && base != d.vals[w].len() {
+                return Err(damaged(format!("span {:?} of trace {:?} owns {base} pieces of its {} and has {} values", d.span_id(), d.trace_id(), TEXT[w], d.vals[w].len())));
             }
         }
-        Ok(OwnTexts(out))
+        runs.sort_unstable_by_key(|run| run.0.start);
+        Ok(Mine(runs))
+    }
+
+    /// How many pieces of its own text `which` has.
+    fn count(&self, which: usize) -> usize {
+        self.0.iter().filter(|run| run.1 == which).map(|run| (run.0.end - run.0.start) as usize).sum()
+    }
+
+    fn has(&self, which: usize) -> bool {
+        self.0.iter().any(|run| run.1 == which)
+    }
+
+    /// The text that has piece `n`, and its place among the values there.
+    fn find(&self, n: u64) -> Option<(usize, usize)> {
+        let (run, which, base) = &self.0[self.0.partition_point(|run| run.0.start <= n).checked_sub(1)?];
+        run.contains(&n).then(|| (*which, base + (n - run.start) as usize))
+    }
+}
+
+const TEXT: [&str; 2] = ["input", "output"];
+
+/// A text that is put together and has a value but no own piece is damaged: the value would be lost from it.
+fn no_number(d: &Parts<'_>, which: usize) -> Error {
+    damaged(format!("span {:?} of trace {:?}: its {} has a recipe and no own piece, and {} values", d.span_id(), d.trace_id(), TEXT[which], d.vals[which].len()))
+}
+
+fn lost(n: u64, which: usize, span: &str, trace: &str) -> Error {
+    damaged(format!("piece {n} of the {} of span {span:?} of trace {trace:?} has no live owner in its trace and hour", TEXT[which]))
+}
+
+/// Where the owners of a read are looked for.
+pub(crate) enum Owners<'a> {
+    /// The commit that the read reads, with the unpacked blocks that the readers of its stored documents keep.
+    Commit(&'a Searcher),
+    /// The export: a list of its own, and its own blocks.
+    Segments(Vec<SegmentReader>, Arc<SharedBlocks>),
+}
+
+impl Owners<'_> {
+    fn segs(&self) -> &[SegmentReader] {
+        match self {
+            Owners::Commit(s) => s.segment_readers(),
+            Owners::Segments(segs, _) => segs,
+        }
     }
 }
 
@@ -156,11 +194,11 @@ impl DocumentDeserialize for OwnTexts {
 /// owners are, the maps of the trace hours it met, a cache of pieces with a byte limit, and its counts.
 pub(crate) struct Texts<'a> {
     fs: Fields,
-    /// Where owners are looked for: the segments of the commit that the read reads (the export: its own list).
-    segs: Cow<'a, [SegmentReader]>,
+    owners: Owners<'a>,
     limit: usize,
     counts: Counts,
     recipes: HashMap<SegmentId, Option<Arc<Recipes>>>,
+    /// Of `Owners::Segments`: the readers that are open.
     stores: HashMap<SegmentId, StoreReader>,
     maps: HashMap<(String, i64), Arc<Vec<Run>>>,
     map_bytes: usize,
@@ -169,39 +207,21 @@ pub(crate) struct Texts<'a> {
     used: BTreeMap<u64, u64>,
     cache_bytes: usize,
     tick: u64,
-    /// `get_trace`: the numbers of the pieces that a document of the trace needs and does not own (`need`), and how many
-    /// places of the texts not put together yet ask for each.
-    needed: HashMap<u64, usize>,
-    /// `get_trace`: those pieces, from the documents it read, by (hour, number), each until the last text that needs it
-    /// is put together. The owners are looked up here, never in the doc store.
-    known: Option<HashMap<(i64, u64), Arc<str>>>,
 }
 
 impl<'a> Texts<'a> {
-    pub(crate) fn new(fs: Fields, segs: Cow<'a, [SegmentReader]>, limit: usize, counts: Counts) -> Texts<'a> {
+    pub(crate) fn new(fs: Fields, owners: Owners<'a>, limit: usize, counts: Counts) -> Texts<'a> {
         let limit = testing::OWNER_CACHE.get().unwrap_or(limit);
-        Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, needed: HashMap::new(), known: None }
-    }
-
-    /// For `get_trace`: owners only among the documents given to `keep_own`, after `need` saw every document.
-    pub(crate) fn of_trace(fs: Fields, counts: Counts) -> Texts<'static> {
-        let mut t = Texts::new(fs, Cow::Owned(Vec::new()), 0, counts);
-        t.known = Some(HashMap::new());
-        t
+        Texts { fs, owners, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0 }
     }
 
     /// The export has passed every hour of this segment: it is no owner any more.
     pub(crate) fn forget_segment(&mut self, id: SegmentId) {
-        self.segs.to_mut().retain(|s| s.segment_id() != id);
-        self.stores.remove(&id);
-        (self.maps, self.map_bytes) = (HashMap::new(), 0); // the maps name segments by their place in `segs`
-    }
-
-    /// Between two spans of a page: the unpacked blocks of owners (one for each segment that a span asked) stay a few.
-    pub(crate) fn keep_few_stores(&mut self) {
-        if self.stores.len() > 4 {
-            self.stores.clear();
+        if let Owners::Segments(segs, _) = &mut self.owners {
+            segs.retain(|s| s.segment_id() != id);
         }
+        self.stores.remove(&id);
+        (self.maps, self.map_bytes) = (HashMap::new(), 0); // the maps name segments by their place in the list
     }
 
     pub(crate) fn recipes(&mut self, seg: &SegmentReader) -> Result<Option<Arc<Recipes>>> {
@@ -221,64 +241,38 @@ impl<'a> Texts<'a> {
         })
     }
 
-    /// `get_trace`, for each document of the trace before it reads the first one: notes the pieces that its texts with
-    /// a pointer need and that it does not own itself, in either text (D611; `build` finds the others in the document).
-    /// True: a text of it has a pointer.
-    pub(crate) fn need(&mut self, seg: &SegmentReader, doc: DocId) -> Result<bool> {
-        let pointed = self.pointed(seg, doc)?;
-        if pointed == [false; 2] {
-            return Ok(false);
-        }
-        let r = self.recipes(seg)?.expect("a text with a pointer has a recipe");
-        let own: Vec<std::ops::Range<u64>> = r.p.iter().flat_map(|p| p.values_for_doc(doc)).map(cut::run_of).collect();
-        for w in (0..2).filter(|w| pointed[*w]) {
-            let numbers = r.r[w].values_for_doc(doc).flat_map(cut::run_of);
-            numbers.filter(|n| !own.iter().any(|run| run.contains(n))).for_each(|n| *self.needed.entry(n).or_default() += 1);
-        }
-        Ok(true)
-    }
-
-    /// `get_trace`: keeps the own pieces of a document that it read that other documents need.
-    pub(crate) fn keep_own(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument) -> Result<()> {
-        let Some(r) = self.recipes(seg)? else { return Ok(()) };
-        let own = r.own(doc);
-        if own.iter().all(Vec::is_empty) {
-            return Ok(());
-        }
-        let hour = start_of(&self.fs, d).div_euclid(HOUR_MS);
-        let vals = own_values(&self.fs, d);
-        let known = self.known.as_mut().expect("a resolver of get_trace");
-        for w in 0..2 {
-            // A text with no own piece is plain (one value, written whole) or of pointers only: no piece to keep.
-            if own[w].is_empty() {
-                continue;
-            }
-            if own[w].len() != vals[w].len() {
-                return Err(damaged(format!("span {:?} of trace {:?} owns {} pieces of its {} and has {} values", id_of(d, self.fs.span_id), id_of(d, self.fs.trace_id), own[w].len(), ["input", "output"][w], vals[w].len())));
-            }
-            for (n, v) in own[w].iter().zip(&vals[w]).filter(|(n, _)| self.needed.contains_key(n)) {
-                known.insert((hour, *n), Arc::from(*v));
-                testing::TRACE_KEPT.set(testing::TRACE_KEPT.get() + 1);
-            }
-        }
-        Ok(())
-    }
-
     /// `d`, the stored document `doc` of `seg`, with its two texts whole: as it is when no text of it has a
     /// pointer; else a document with every stored value of `d` in its order but for the fields of pieces, and each
     /// text as one value in the place of its first value (`with_texts`). An owner is read once for the document.
     pub(crate) fn whole(&mut self, seg: &SegmentReader, doc: DocId, d: TantivyDocument) -> Result<TantivyDocument> {
-        let pointed = self.pointed(seg, doc)?;
-        if pointed == [false; 2] {
+        if self.pointed(seg, doc)? == [false; 2] {
             return Ok(d);
         }
+        let parts = Parts::of(&self.fs, &d)?;
+        let texts = self.texts_of(seg, doc, &parts)?;
+        let whole = |w: usize| texts[w].as_deref().map_or_else(|| self.fs.text(&d, w), Cow::Borrowed);
+        Ok(with_texts(&self.fs, &d, [&whole(0), &whole(1)]))
+    }
+
+    /// The input and the output of the stored document `doc` of `seg`, whole, each for a text with a pointer; None: the
+    /// document alone gives the text (`Parts::text`).
+    pub(crate) fn texts_of(&mut self, seg: &SegmentReader, doc: DocId, d: &Parts<'_>) -> Result<[Option<String>; 2]> {
+        let pointed = self.pointed(seg, doc)?;
         let which: Vec<usize> = (0..2).filter(|w| pointed[*w]).collect();
-        let mut built = self.build(seg, doc, &d, &which, None)?.into_iter();
-        let texts: [String; 2] = std::array::from_fn(|w| match pointed[w] {
-            true => built.next().expect("one text for each"),
-            false => self.fs.text(&d, w).into_owned(),
-        });
-        Ok(with_texts(&self.fs, &d, texts.each_ref().map(String::as_str)))
+        if which.is_empty() {
+            return Ok([None, None]);
+        }
+        let mut built = self.build(seg, doc, d, &which, None)?.into_iter();
+        Ok(pointed.map(|p| p.then(|| built.next().expect("one text for each"))))
+    }
+
+    /// The stored span at a place of `s` as the copy order compares it (`Parts::exact_span`).
+    pub(crate) fn exact(&mut self, s: &Searcher, a: DocAddress) -> Result<Span> {
+        let store = s.store_reader(a.segment_ord);
+        let stored = Stored::read(store, a.doc_id)?;
+        let d = Parts::of(&self.fs, &stored)?;
+        let texts = self.texts_of(s.segment_reader(a.segment_ord), a.doc_id, &d)?;
+        d.exact_span(texts)
     }
 
     /// The whole text `which` of the stored document `doc` of `seg`, as one `String`: for the reference scan of the
@@ -287,21 +281,21 @@ impl<'a> Texts<'a> {
     pub(crate) fn text<'d>(&mut self, seg: &SegmentReader, doc: DocId, d: &'d TantivyDocument, which: usize) -> Result<Cow<'d, str>> {
         match self.pointed(seg, doc)?[which] {
             false => Ok(self.fs.text(d, which)),
-            true => Ok(self.build(seg, doc, d, &[which], None)?.remove(0).into()),
+            true => Ok(self.build(seg, doc, &Parts::of(&self.fs, d)?, &[which], None)?.remove(0).into()),
         }
     }
 
     /// The first `n` characters of text `which` (5.3). Up to `KEPT_PREVIEW_CHARS` characters: from the stored
     /// preview when there is one (a pointer starts inside the first 200 characters), else from the values of the
     /// document (no pointer starts inside them), with no owner read. More: the owners of the pieces that hold them.
-    pub(crate) fn start(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument, which: usize, n: usize) -> Result<String> {
+    pub(crate) fn start(&mut self, seg: &SegmentReader, doc: DocId, d: &Parts<'_>, which: usize, n: usize) -> Result<String> {
         if n <= KEPT_PREVIEW_CHARS {
-            if let Some(pv) = d.get_first(self.fs.pv[which]).and_then(|v| v.as_str()) {
-                return Ok(pv.chars().take(n).collect());
+            if let Some(pv) = d.previews[which] {
+                return Ok(first(pv, n)?.to_owned());
             }
         }
         match self.pointed(seg, doc)?[which] {
-            false => Ok(self.fs.text_start(d, which, n)),
+            false => d.text_start(which, n),
             // (Up to 200 characters with no stored preview: no pointer starts inside them, and the walk stops
             // before it reaches one; else the owners give them, and the counts of the reads say so.)
             true => Ok(self.build(seg, doc, d, &[which], Some(n))?.remove(0)),
@@ -313,163 +307,139 @@ impl<'a> Texts<'a> {
     /// For whole texts, every owner that the cache does not give is read first, once for the document, in the
     /// order of the doc store; for the first characters, an owner is read when the walk reaches a piece of it, and
     /// gives every piece of it that the text asks for.
-    fn build(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument, which: &[usize], chars: Option<usize>) -> Result<Vec<String>> {
-        let fs = self.fs;
+    fn build(&mut self, seg: &SegmentReader, doc: DocId, d: &Parts<'_>, which: &[usize], chars: Option<usize>) -> Result<Vec<String>> {
         let r = self.recipes(seg)?.expect("a text with a pointer has a recipe");
-        let own = r.own(doc);
-        let vals = own_values(&fs, d);
-        let (trace, span) = (id_of(d, fs.trace_id), id_of(d, fs.span_id));
-        let hour = start_of(&fs, d).div_euclid(HOUR_MS);
-        let mut mine: HashMap<u64, &str> = HashMap::new();
-        for w in 0..2 {
-            // A text with no own piece: a plain text of the document (one value, written whole: it has no piece
-            // number, the review of 3b-1), or a text of pointers only (no value). A text that is put together here
-            // and has a value but no own piece is damaged: the value would be lost from it.
-            if own[w].is_empty() {
-                if which.contains(&w) && !vals[w].is_empty() {
-                    return Err(damaged(format!("span {span:?} of trace {trace:?}: its {} has a recipe and no own piece, and {} values", ["input", "output"][w], vals[w].len())));
-                }
-                continue;
-            }
-            if own[w].len() != vals[w].len() {
-                return Err(damaged(format!("span {span:?} of trace {trace:?} owns {} pieces of its {} and has {} values", own[w].len(), ["input", "output"][w], vals[w].len())));
-            }
-            mine.extend(own[w].iter().copied().zip(vals[w].iter().copied()));
+        let mine = Mine::of(&r, doc, d)?;
+        if let Some(w) = which.iter().find(|w| !mine.has(**w) && !d.vals[**w].is_empty()) {
+            return Err(no_number(d, *w));
         }
+        let own = |n: u64| mine.find(n).map(|(w, i)| d.vals[w][i]);
+        let (trace, hour) = (d.trace_id(), d.started_at().div_euclid(HOUR_MS));
         // For each text: its recipe, the places of the pieces of other spans, the owner of each, the pieces got.
         let mut plans: Vec<Plan> = which
             .iter()
             .map(|&w| {
                 let recipe = r.recipe(doc, w);
-                let pointers: Vec<usize> = (0..recipe.len()).filter(|i| !mine.contains_key(&recipe[*i])).collect();
+                let pointers: Vec<usize> = (0..recipe.len()).filter(|i| own(recipe[*i]).is_none()).collect();
                 Plan { which: w, slots: vec![None; recipe.len()], owner_of: vec![None; recipe.len()], recipe, pointers }
             })
             .collect();
-        let lost = |n: u64, w: usize| damaged(format!("piece {n} of the {} of span {span:?} of trace {trace:?} has no live owner in its trace and hour", ["input", "output"][w]));
-        if let Some(known) = &self.known {
-            // `get_trace`: the owners are documents it read.
-            for p in &mut plans {
-                for &i in &p.pointers {
-                    p.slots[i] = Some(known.get(&(hour, p.recipe[i])).cloned().ok_or_else(|| lost(p.recipe[i], p.which))?);
-                }
-            }
-        } else if plans.iter().any(|p| !p.pointers.is_empty()) {
+        if plans.iter().any(|p| !p.pointers.is_empty()) {
             let map = self.map(&trace, hour)?;
             for p in &mut plans {
                 for &i in &p.pointers {
                     let n = p.recipe[i];
                     let at = map.partition_point(|run| run.first <= n);
-                    p.owner_of[i] = Some(at.checked_sub(1).map(|a| map[a]).filter(|run| n < run.first + run.count).ok_or_else(|| lost(n, p.which))?);
+                    p.owner_of[i] = Some(at.checked_sub(1).map(|a| map[a]).filter(|run| n < run.first + run.count).ok_or_else(|| lost(n, p.which, &d.span_id(), &trace))?);
                 }
             }
         }
         count(&self.counts, 1, plans.iter().map(|p| p.pointers.len()).sum());
+        // The places that ask for a piece, by owner: an owner is read once, and only its places are looked at.
+        let mut asks: Vec<Ask> = Vec::new();
+        for (k, p) in plans.iter().enumerate() {
+            asks.extend(p.pointers.iter().filter_map(|&i| p.owner_of[i].map(|run| ((run.seg, run.doc), k, i))));
+        }
+        asks.sort_unstable();
         // Owners asked for, by text: the different owner documents of the pointer pieces that the read needs.
-        let mut asked: Vec<BTreeSet<(u32, DocId)>> = vec![BTreeSet::new(); plans.len()];
+        let mut asked: Vec<usize> = vec![0; plans.len()];
         if chars.is_none() {
-            let mut misses: BTreeSet<(u32, DocId)> = BTreeSet::new();
-            for (k, p) in plans.iter_mut().enumerate() {
-                for &i in &p.pointers {
-                    let Some(run) = p.owner_of[i] else { continue };
-                    asked[k].insert((run.seg, run.doc));
-                    if p.slots[i].is_none() {
-                        match self.cached(p.recipe[i]) {
-                            Some(bytes) => p.slots[i] = Some(bytes),
-                            None => drop(misses.insert((run.seg, run.doc))),
-                        }
-                    }
+            for of_owner in asks.chunk_by(|a, b| a.0 == b.0) {
+                let mut missing = false;
+                for (j, &(_, k, i)) in of_owner.iter().enumerate() {
+                    asked[k] += usize::from(j == 0 || of_owner[j - 1].1 != k);
+                    let p = &mut plans[k];
+                    p.slots[i] = self.cached(p.recipe[i]);
+                    missing |= p.slots[i].is_none();
                 }
-            }
-            for owner in misses {
-                self.read_owner(owner, &mut plans)?;
+                if missing {
+                    self.read_owner(of_owner, &mut plans)?;
+                }
             }
         }
         let mut out = Vec::with_capacity(plans.len());
         for k in 0..plans.len() {
-            let end = d.get_first(fs.r_end[plans[k].which]).and_then(|v| v.as_str());
+            let end = text(d.ends[plans[k].which])?;
             // A whole text has every piece now: its string gets exactly its bytes (D611).
             let room = match chars {
-                None => plans[k].recipe.iter().zip(&plans[k].slots).map(|(n, slot)| mine.get(n).copied().or(slot.as_deref()).map_or(0, str::len)).sum::<usize>() + end.map_or(0, str::len),
+                None => plans[k].recipe.iter().zip(&plans[k].slots).map(|(n, slot)| own(*n).map_or_else(|| slot.as_deref().map_or(0, str::len), <[u8]>::len)).sum::<usize>() + end.len(),
                 Some(_) => 0,
             };
-            let (mut text, mut have) = (String::with_capacity(room), 0usize); // characters, when they are counted
+            let (mut out_text, mut have) = (String::with_capacity(room), 0usize); // characters, when they are counted
+            let mut read: BTreeSet<(u32, DocId)> = BTreeSet::new();
             for i in 0..plans[k].recipe.len() {
                 if chars.is_some_and(|c| have >= c) {
                     break;
                 }
                 let n = plans[k].recipe[i];
-                let piece: &str = match mine.get(&n) {
-                    Some(v) => v,
+                let piece: &str = match own(n) {
+                    Some(v) => text(v)?,
                     None => {
-                        if plans[k].slots[i].is_none() {
+                        if chars.is_some() {
                             let run = plans[k].owner_of[i].expect("looked up above");
-                            asked[k].insert((run.seg, run.doc));
-                            plans[k].slots[i] = self.cached(n);
+                            read.insert((run.seg, run.doc));
                             if plans[k].slots[i].is_none() {
-                                self.read_owner((run.seg, run.doc), &mut plans[k..k + 1])?;
+                                plans[k].slots[i] = self.cached(n);
+                            }
+                            if plans[k].slots[i].is_none() {
+                                let from = asks.partition_point(|ask| ask.0 < (run.seg, run.doc));
+                                let of_owner = asks[from..].chunk_by(|a, b| a.0 == b.0).next().expect("the place that asks");
+                                self.read_owner(of_owner, &mut plans)?;
                             }
                         }
                         plans[k].slots[i].as_deref().expect("read above")
                     }
                 };
-                text.push_str(piece);
+                out_text.push_str(piece);
                 if chars.is_some() {
                     have += piece.chars().count();
                 }
             }
             if chars.is_none_or(|c| have < c) {
-                text.push_str(end.unwrap_or_default());
+                out_text.push_str(end);
             }
-            if let Some((cut, _)) = chars.and_then(|c| text.char_indices().nth(c)) {
-                text.truncate(cut);
+            if let Some((cut, _)) = chars.and_then(|c| out_text.char_indices().nth(c)) {
+                out_text.truncate(cut);
             }
-            count(&self.counts, 2, asked[k].len());
-            count(&self.counts, 4, text.len());
+            count(&self.counts, 2, asked[k] + read.len());
+            count(&self.counts, 4, out_text.len());
             count(&self.counts, 5, 1);
-            out.push(text);
-        }
-        if let Some(known) = &mut self.known {
-            // Every place that asked for a piece has it now. The last one lets it go: so the pieces that are kept and
-            // the texts of the answer are together never more than the whole answer (D611).
-            for n in plans.iter().flat_map(|p| p.pointers.iter().map(|i| p.recipe[*i])) {
-                if let Entry::Occupied(mut left) = self.needed.entry(n) {
-                    *left.get_mut() -= 1;
-                    if *left.get() == 0 {
-                        left.remove();
-                        known.remove(&(hour, n));
-                    }
-                }
-            }
+            out.push(out_text);
         }
         Ok(out)
     }
 
-    /// Reads one owner document and puts each piece of it that the plans ask for into its slots (every slot of that
-    /// owner, in one read), and into the cache.
-    fn read_owner(&mut self, (seg, doc): (u32, DocId), plans: &mut [Plan]) -> Result<()> {
-        let reader = &self.segs[seg as usize];
-        let id = reader.segment_id();
-        if !self.stores.contains_key(&id) {
-            self.stores.insert(id, reader.get_store_reader(1)?);
-        }
-        TEXT_FIELDS.set(Some([self.fs.input, self.fs.output, self.fs.attributes, self.fs.events]));
-        let OwnTexts(vals) = self.stores[&id].get::<OwnTexts>(doc)?;
+    /// Reads one owner document and puts each piece of it that `asks` (all of this owner) asks for into its place, and
+    /// into the cache.
+    fn read_owner(&mut self, asks: &[Ask], plans: &mut [Plan]) -> Result<()> {
+        let (seg, doc) = asks[0].0;
+        let store = match &self.owners {
+            Owners::Commit(s) => s.store_reader(seg),
+            Owners::Segments(segs, blocks) => match self.stores.entry(segs[seg as usize].segment_id()) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(segs[seg as usize].get_store_reader_shared(blocks)?),
+            },
+        };
+        let stored = Stored::read(store, doc)?;
+        let vals = Parts::of(&self.fs, &stored)?.vals;
         count(&self.counts, 3, 1);
         testing::doc_read(seg, doc);
-        for p in plans.iter_mut() {
-            for i in 0..p.recipe.len() {
-                let Some(run) = p.owner_of[i].filter(|r| (r.seg, r.doc) == (seg, doc)) else { continue };
-                if p.slots[i].is_some() {
-                    continue;
-                }
-                let place = run.base as u64 + (p.recipe[i] - run.first);
-                let Some(v) = vals[run.which as usize].get(place as usize) else {
-                    return Err(damaged(format!("piece {} is the own piece {place} of the {} of an owner that has {} pieces there", p.recipe[i], ["input", "output"][run.which as usize], vals[run.which as usize].len())));
-                };
-                let v: Arc<str> = Arc::from(v.as_str());
-                self.keep(p.recipe[i], v.clone());
-                p.slots[i] = Some(v);
+        testing::OWNER_PLACES.set(testing::OWNER_PLACES.get() + asks.len() as u64);
+        for &(_, k, i) in asks {
+            let p = &mut plans[k];
+            if p.slots[i].is_some() {
+                continue;
             }
+            let run = p.owner_of[i].expect("a place that asks has an owner");
+            let (n, which) = (p.recipe[i], run.which as usize);
+            let place = run.base as u64 + (n - run.first);
+            let Some(v) = vals[which].get(place as usize) else {
+                return Err(damaged(format!("piece {n} is the own piece {place} of the {} of an owner that has {} pieces there", TEXT[which], vals[which].len())));
+            };
+            // (A text that repeats a piece of this owner: the cache gives it, or it is copied again.)
+            let v: Arc<str> = Arc::from(text(v)?);
+            self.keep(n, v.clone());
+            p.slots[i] = Some(v);
         }
         Ok(())
     }
@@ -508,7 +478,7 @@ impl<'a> Texts<'a> {
         }
         let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
         let (mut runs, mut visits) = (Vec::new(), 0);
-        for (i, seg) in self.segs.iter().enumerate() {
+        for (i, seg) in self.owners.segs().iter().enumerate() {
             let ff = seg.fast_fields();
             let time = ff.i64(f::STARTED_AT)?;
             if time.values.num_vals() == 0 || from.is_some_and(|from| time.max_value() < from) || to.is_some_and(|to| time.min_value() >= to) {
@@ -549,18 +519,208 @@ impl<'a> Texts<'a> {
     }
 }
 
-fn id_of(d: &TantivyDocument, field: Field) -> String {
-    d.get_first(field).and_then(|v| v.as_str()).unwrap_or_default().to_string()
+/// Where the pieces of one own run are in the answer of `read_trace`.
+#[derive(Clone, Copy)]
+struct Placed {
+    count: u64,
+    /// The span in the answer, and its text.
+    span: usize,
+    which: usize,
+    /// The place of the first piece in `Answer::at`.
+    base: usize,
 }
 
-fn start_of(fs: &Fields, d: &TantivyDocument) -> i64 {
-    d.get_first(fs.started_at).and_then(|v| v.as_i64()).unwrap_or_default()
+/// The spans of a trace while `get_trace` makes them. The pieces that a pointer needs are taken out of the texts that are
+/// here already: no piece is kept apart, and no block of the doc store longer than its turn (D611, F159).
+struct Answer<'a> {
+    counts: &'a Counts,
+    spans: Vec<Span>,
+    /// The own runs of the spans that are here, by (hour, first number): a piece belongs to its trace AND hour.
+    runs: BTreeMap<(i64, u64), Placed>,
+    /// The start and the length of each of their pieces in its text.
+    at: Vec<(usize, usize)>,
 }
 
-/// The values of the two texts of a stored document that are not empty: its own pieces, in order (an empty value
-/// is a gap).
-fn own_values<'d>(fs: &Fields, d: &'d TantivyDocument) -> [Vec<&'d str>; 2] {
-    std::array::from_fn(|w| d.get_all([fs.input, fs.output][w]).filter_map(|v| v.as_str()).filter(|v| !v.is_empty()).collect())
+/// An own piece that its text does not name: no writer makes one, and no text can have it.
+const NOWHERE: (usize, usize) = (usize::MAX, 0);
+
+/// A text that `Answer::put_together` made.
+struct Made {
+    text: String,
+    /// The own pieces of the text: (place among its values, start, length).
+    own: Vec<(usize, usize, usize)>,
+    /// Pieces of other spans in it.
+    pointers: usize,
+}
+
+/// A span of the answer that waits for an owner, with the damages of its document that are told in its turn: one before a
+/// missing owner, one after it. (Which damage a trace answers with does not depend on what waits.)
+struct Waiting {
+    span: usize,
+    mine: Mine,
+    base: [usize; 2],
+    no_number: Option<Error>,
+    events: Option<Error>,
+}
+
+impl Answer<'_> {
+    /// The texts of a span that are `pointed`, whole. `vals`: value `i` of its text `w`. Err: (the text, the number of a
+    /// piece that no span here has).
+    fn texts<'t>(&'t self, (r, doc): (&Recipes, DocId), pointed: [bool; 2], hour: i64, mine: &Mine, vals: impl Fn(usize, usize) -> &'t str, ends: [&'t str; 2]) -> std::result::Result<[Option<Made>; 2], (usize, u64)> {
+        let make = |w: usize| pointed[w].then(|| self.put_together(r.r[w].values_for_doc(doc), w, hour, mine, &vals, ends[w]).map_err(|n| (w, n))).transpose();
+        let made = [make(0)?, make(1)?];
+        for m in made.iter().flatten() {
+            [(1, m.pointers), (4, m.text.len()), (5, 1)].into_iter().for_each(|(i, n)| count(self.counts, i, n));
+        }
+        Ok(made)
+    }
+
+    /// The text `which` of a span with this recipe: its own pieces from `vals`, the others from the spans that are here,
+    /// then `end`. Err: the number of a piece that no span here has.
+    fn put_together<'t>(&'t self, recipe: impl Iterator<Item = u64>, which: usize, hour: i64, mine: &Mine, vals: impl Fn(usize, usize) -> &'t str, end: &'t str) -> std::result::Result<Made, u64> {
+        let (mut parts, mut len, mut own, mut pointers) = (Vec::<&str>::new(), 0, Vec::new(), 0);
+        for numbers in recipe.map(cut::run_of) {
+            let mut n = numbers.start;
+            while n < numbers.end {
+                if let Some((w, i)) = mine.find(n) {
+                    let v = vals(w, i);
+                    if w == which {
+                        own.push((i, len, v.len()));
+                    }
+                    len += v.len();
+                    parts.push(v);
+                    n += 1;
+                    continue;
+                }
+                let ((h, first), run) = self.runs.range(..=(hour, n)).next_back().ok_or(n)?;
+                if *h != hour || n >= first + run.count {
+                    return Err(n);
+                }
+                // As many pieces of the run as follow each other in both texts: one part, where they lie side by side.
+                let take = (first + run.count).min(numbers.end) - n;
+                let from = run.base + (n - first) as usize;
+                let pieces = &self.at[from..from + take as usize];
+                if pieces.contains(&NOWHERE) {
+                    return Err(n);
+                }
+                let text = [&self.spans[run.span].input, &self.spans[run.span].output][run.which].as_str();
+                for side_by_side in pieces.chunk_by(|a, b| a.0 + a.1 == b.0) {
+                    let (start, last) = (side_by_side[0].0, side_by_side[side_by_side.len() - 1]);
+                    parts.push(&text[start..last.0 + last.1]);
+                    len += last.0 + last.1 - start;
+                }
+                pointers += take as usize;
+                n += take;
+            }
+        }
+        // Exactly its bytes: a string that grew keeps up to as much room again in the answer (D611).
+        let mut text = String::with_capacity(len + end.len());
+        text.extend(parts);
+        text.push_str(end);
+        Ok(Made { text, own, pointers })
+    }
+
+    /// Notes where the own pieces of the last span are: in the texts that were `made`, else one after the other. Gives the
+    /// place of the first piece of each text in `at`.
+    fn place(&mut self, hour: i64, mine: &Mine, d: &Parts<'_>, made: &[Option<Made>; 2]) -> [usize; 2] {
+        let base = [0, 1].map(|w| {
+            let base = self.at.len();
+            let mut start = 0;
+            self.at.extend(d.vals[w].iter().filter(|_| mine.has(w)).map(|v| {
+                start += v.len();
+                (start - v.len(), v.len())
+            }));
+            made[w].iter().for_each(|m| self.move_pieces(base, mine.count(w), m));
+            base
+        });
+        for (run, which, i) in &mine.0 {
+            self.runs.insert((hour, run.start), Placed { count: run.end - run.start, span: self.spans.len() - 1, which: *which, base: base[*which] + i });
+        }
+        base
+    }
+
+    /// The `count` own pieces of a text are where `made` put them.
+    fn move_pieces(&mut self, base: usize, count: usize, made: &Made) {
+        self.at[base..base + count].fill(NOWHERE);
+        made.own.iter().for_each(|(i, start, len)| self.at[base + i] = (*start, *len));
+    }
+}
+
+/// The spans of a trace, whole, in the order of `addrs` (that of the doc store): `get_trace`. Every owner is a document of
+/// the trace (1.4), so no other document is read, and each is read once.
+///
+/// A span whose owners all came before it is made at once. One that waits for an owner has only its own pieces in the
+/// answer until every document was read.
+pub(crate) fn read_trace(s: &Searcher, fs: &Fields, counts: &Counts, addrs: &[DocAddress]) -> Result<Vec<Span>> {
+    let read = |a: &DocAddress| Stored::read(s.store_reader(a.segment_ord), a.doc_id);
+    let mut segs: Vec<(u32, Option<Recipes>)> = Vec::new();
+    for a in addrs {
+        if segs.last().is_none_or(|seg| seg.0 != a.segment_ord) {
+            segs.push((a.segment_ord, Recipes::open(s.segment_reader(a.segment_ord))?));
+        }
+    }
+    let recipes = |a: &DocAddress| segs[segs.partition_point(|seg| seg.0 < a.segment_ord)].1.as_ref();
+    let pointed = |a: &DocAddress| recipes(a).map_or([false; 2], |r| [r.pointed(a.doc_id, 0), r.pointed(a.doc_id, 1)]);
+    if !addrs.iter().any(|a| pointed(a) != [false; 2]) {
+        return addrs.iter().map(|a| Parts::of(fs, &read(a)?)?.span([None, None])).collect();
+    }
+    let mut answer = Answer { counts, spans: Vec::with_capacity(addrs.len()), runs: BTreeMap::new(), at: Vec::new() };
+    let mut waiting: Vec<Waiting> = Vec::new();
+    for a in addrs {
+        let stored = read(a)?;
+        let d = Parts::of(fs, &stored)?;
+        let Some(r) = recipes(a) else {
+            answer.spans.push(d.span([None, None])?);
+            continue;
+        };
+        let (mine, pointed, hour) = (Mine::of(r, a.doc_id, &d)?, pointed(a), d.started_at().div_euclid(HOUR_MS));
+        let no_number = (0..2).find(|w| pointed[*w] && !mine.has(*w) && !d.vals[*w].is_empty()).map(|w| no_number(&d, w));
+        let vals = [d.texts(0)?, d.texts(1)?];
+        let made = match &no_number {
+            None => answer.texts((r, a.doc_id), pointed, hour, &mine, |w, i| vals[w][i], [text(d.ends[0])?, text(d.ends[1])?]).ok(),
+            Some(_) => None,
+        };
+        let waits = made.is_none();
+        let mut made = made.unwrap_or_default();
+        let texts = made.each_mut().map(|m| m.as_mut().map(|m| std::mem::take(&mut m.text)));
+        let (span, events) = match d.span(texts) {
+            Err(e) if pointed != [false; 2] => {
+                // Its own pieces are there for the others.
+                let mut own = Span::new(d.trace_id(), d.span_id(), "", d.started_at());
+                (own.input, own.output, made) = (d.text(0)?, d.text(1)?, [None, None]);
+                (own, Some(e))
+            }
+            span => (span?, None),
+        };
+        answer.spans.push(span);
+        let base = answer.place(hour, &mine, &d, &made);
+        if waits || events.is_some() {
+            waiting.push(Waiting { span: answer.spans.len() - 1, mine, base, no_number, events });
+        }
+    }
+    testing::TRACE_WAITED.set(testing::TRACE_WAITED.get() + waiting.len() as u64);
+    for w in waiting {
+        w.no_number.map_or(Ok(()), Err)?;
+        let (a, span) = (&addrs[w.span], &answer.spans[w.span]);
+        let old = [span.input.as_str(), span.output.as_str()];
+        let val = |which: usize, i: usize| {
+            let (start, len) = answer.at[w.base[which] + i];
+            &old[which][start..start + len]
+        };
+        // Its own pieces lie one after the other in the text that waited, the end bytes after them.
+        let ends = [0, 1].map(|which| &old[which][(0..w.mine.count(which)).map(|i| val(which, i).len()).sum()..]);
+        let r = recipes(a).expect("a text with a pointer has a recipe");
+        let hour = span.started_at.div_euclid(HOUR_MS);
+        let made = answer.texts((r, a.doc_id), pointed(a), hour, &w.mine, val, ends).map_err(|(which, n)| lost(n, which, &span.span_id, &span.trace_id))?;
+        w.events.map_or(Ok(()), Err)?;
+        for (which, m) in made.into_iter().enumerate() {
+            let Some(m) = m else { continue };
+            answer.move_pieces(w.base[which], w.mine.count(which), &m);
+            let span = &mut answer.spans[w.span];
+            *[&mut span.input, &mut span.output][which] = m.text;
+        }
+    }
+    Ok(answer.spans)
 }
 
 /// `d` with these two texts: every stored value in its order, but for the fields of pieces that are stored (the
