@@ -669,6 +669,32 @@ fn a_reader_that_follows_the_writer_gets_the_packs_of_its_commit() {
     assert_eq!(rule.packed, rule.documents);
 }
 
+/// Section 7.1, in the writer's own store: a read that began before a publish ends with the texts of its snapshot. An
+/// export that was opened before the first pack reads the old documents; one that was opened after it holds that
+/// pack, also when the next pack is published and the segments are written again while it runs.
+#[test]
+fn an_export_that_is_open_over_a_publish_gives_its_snapshot() {
+    let mut p = Pair::new("open", true, true);
+    let mut rng = Rng(31);
+    for t in 0..6 {
+        p.write(run(&mut rng, &format!("t{t}"), 7, t as i64 * HOUR), false);
+        p.commit();
+    }
+    let want = lines(p.control().export(&ExportQuery::default()).unwrap());
+    let before = p.packed().export(&ExportQuery::default()).unwrap();
+    p.publish(&p.model.traces()[..3]);
+    let between = p.packed().export(&ExportQuery::default()).unwrap();
+    p.publish(&p.model.traces());
+    p.delete("t5");
+    p.commit();
+    p.packed().purge_deleted().unwrap();
+    assert_eq!(testing::packs(p.packed()).len(), 2);
+    let after = p.packed().export(&ExportQuery::default()).unwrap();
+    assert!(lines(before) == want, "an export from before the first pack");
+    assert!(lines(between) == want, "an export from between the two packs");
+    assert!(lines(after) == lines(p.control().export(&ExportQuery::default()).unwrap()), "an export of the store as it is now");
+}
+
 fn io_error(e: &Error) -> (std::io::ErrorKind, String) {
     match e {
         Error::Io(e) => (e.kind(), e.to_string()),
