@@ -8,6 +8,8 @@ name: ci
 # checks. Each Rust job keeps its dependencies in a cache (Swatinem/rust-cache, never the crates of this workspace);
 # only a push to main saves one, so pull requests do not push out the caches of main.
 on:
+  schedule:
+    - cron: "0 3 * * 0" # each Sunday, every job: a wrong path list of ci-changes.py is seen within a week
   push:
     branches: [main]
   pull_request:
@@ -17,19 +19,25 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # A pull request runs only the jobs that it can affect (.github/ci-changes.py). A push to main runs all of them, and
-  # so does a pull request when this job fails or has no answer.
+  # A pull request and a push to main run only the jobs that they can affect (.github/ci-changes.py). The run of each week
+  # and a run by hand run all of them, and so does every run when this job fails or has no answer.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      engine: ${{ steps.changes.outputs.engine }}
-      server: ${{ steps.changes.outputs.server }}
-      bindings: ${{ steps.changes.outputs.bindings }}
+      engine: ${{ steps.changes.outputs.engine || steps.pushed.outputs.engine }}
+      server: ${{ steps.changes.outputs.server || steps.pushed.outputs.server }}
+      bindings: ${{ steps.changes.outputs.bindings || steps.pushed.outputs.bindings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2 # the merge commit of the pull request, and its first parent: the base
+      # A push can have several commits: against the commit that main had before it.
+      - id: pushed
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: .github/ci-changes.py --self-test && git fetch --no-tags --depth=1 origin "$BEFORE" && .github/ci-changes.py "$BEFORE" HEAD >> "$GITHUB_OUTPUT"
       - run: .github/ci-changes.py --self-test
       - id: changes
         if: github.event_name == 'pull_request'
