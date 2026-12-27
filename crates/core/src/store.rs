@@ -2569,6 +2569,8 @@ struct Writer {
     uncommitted_text: usize,
     /// What the documents of these spans held in memory (`Item::held`).
     uncommitted_held: usize,
+    /// The groups of loads (`Bulk::groups`) that are in the last commit.
+    groups_committed: u64,
     /// When the first write came that no commit holds, and the last one (for the timer of a load).
     since: Option<Instant>,
     last_op: Instant,
@@ -4110,6 +4112,7 @@ impl Writer {
         self.committed_seq = seq;
         self.dirty = false;
         (self.uncommitted_bytes, self.uncommitted_text, self.uncommitted_held, self.since) = (0, 0, 0, None);
+        self.groups_committed = self.bulk.groups();
         self.wal.lock().unwrap().committed(seq)?; // the log up to here is no longer needed
         if self.check && now.iter().any(|(_, facts, _)| facts.iter().any(|x| x.at.is_some())) {
             return Err(refuse("READ-BACK: a reference stayed on a fact that goes into the cache (the commit takes every reference away)".into()));
@@ -4196,9 +4199,15 @@ impl Writer {
         let (text, facts) = (self.uncommitted_text, self.uncommitted_bytes - self.uncommitted_text);
         // A load: where no group is cut short, if such a place comes soon.
         let reached = |bytes: usize, limit: usize| bytes >= limit && (self.bulk.between_groups() || bytes >= limit.saturating_add(l.text_bytes));
+        // The facts and the time do not wait for the end of a group. So a commit comes at the end of one when the next
+        // could not end before it: a commit in the middle of a group leaves one segment more.
+        let groups = self.bulk.groups() - self.groups_committed;
+        let last = self.bulk.between_groups() && groups > 0;
         reached(text, l.commit_text)
             || (self.opts.durability != Durability::None && reached(self.uncommitted_bytes, l.commit_log))
             || facts >= l.commit_facts
+            || (last && facts + facts / groups as usize > l.commit_facts)
+            || (last && self.opts.commit_interval.zip(self.since).is_some_and(|(every, since)| since.elapsed() >= every.max(Duration::from_millis(l.max_wait_ms)) / 5 * 4))
             // As many bytes as with no load when the volume gets full: the room that a write must leave for the
             // commits (space.rs) is for what waits, and a load lets more wait.
             || (self.uncommitted_bytes >= self.opts.max_queued_bytes && self.space.low(2 * pending(&self.shared)).is_some())
@@ -6059,6 +6068,7 @@ impl Store {
                 uncommitted_bytes: 0,
                 uncommitted_text: 0,
                 uncommitted_held: 0,
+                groups_committed: 0,
                 since: None,
                 last_op: Instant::now(),
                 holding: false,

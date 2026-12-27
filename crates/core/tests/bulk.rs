@@ -501,6 +501,40 @@ fn a_load_commits_after_a_limit_of_text() {
     st.close().unwrap();
 }
 
+/// The commits that a load makes for its facts, and for its time, come at the end of a group: a commit in the middle of one
+/// leaves a segment more. The groups are those of the same load with one commit.
+#[test]
+fn a_commit_of_a_load_cuts_no_group_short() {
+    // 4 MB in groups of 200 KB: 4 or 5 batches each. The groups of the load, and the spans in a commit before its end.
+    let load = |opts: Options, limits: BulkLimits, pause: u64| {
+        let dir = Dir::new("whole-groups");
+        let st = open(&dir.0, opts, limits);
+        for batch in spans(0, 1000).chunks(10) {
+            st.write(batch.to_vec()).unwrap();
+            std::thread::sleep(Duration::from_millis(pause));
+        }
+        let _ = testing::read_back(&st); // asks the writer thread, so it has every batch now
+        let early = st.span_count();
+        st.commit().unwrap();
+        let groups = testing::bulk_counts(&st)[0];
+        st.close().unwrap();
+        (groups, early)
+    };
+    let (one, early) = load(manual(), groups_of(200 << 10), 0);
+    assert!(early == 0 && one >= 10, "one commit, at the end: {early}, {one} groups");
+    let (facts, early) = load(manual(), BulkLimits { commit_facts: 100 << 10, ..groups_of(200 << 10) }, 0);
+    assert!(early > 700, "{early} spans were in a commit before the end");
+    assert_eq!(facts, one, "commits for the facts");
+    // The time: a commit at the end of a group in the last fifth of the time. A round where the machine stood still for that
+    // long says nothing.
+    let timer = Options { commit_interval: Some(Duration::from_millis(1000)), ..manual() };
+    let whole = (0..10).any(|_| {
+        let (groups, early) = load(timer.clone(), BulkLimits { max_wait_ms: 1000, ..groups_of(200 << 10) }, 20);
+        groups == one && early > 300
+    });
+    assert!(whole, "commits for the time cut groups short in ten rounds");
+}
+
 fn wait_for(what: &str, f: impl Fn() -> bool) {
     let start = Instant::now();
     while !f() {
