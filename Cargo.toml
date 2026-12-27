@@ -20,3 +20,9 @@ serde_json = { version = "1", features = ["float_roundtrip"] } # exact f64 round
 
 [profile.release]
 debug = false
+
+# `release` that compiles only what changed, into target/edit: the loop of edit and test (ANU-158). Never for a timed run
+# or a package: the compiler cuts the crate into more parts, so the code can be slower.
+[profile.edit]
+inherits = "release"
+incremental = true

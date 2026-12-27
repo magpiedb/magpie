@@ -1,0 +1,12 @@
+first release exit=0 real 163.50 user 299.55 sys 23.94 load=20.48
+first edit-profile exit=0 real 313.21 user 363.21 sys 23.32 load=31.81
+edit 1 release exit=0 real 70.91 user 143.80 sys 3.42 load=28.94
+edit 1 edit-profile exit=0 real 24.94 user 24.88 sys 2.10 load=26.94
+edit 2 release exit=0 real 41.88 user 117.76 sys 2.67 load=20.10
+edit 2 edit-profile exit=0 real 34.20 user 26.07 sys 2.57 load=50.65
+edit 3 release exit=0 real 51.97 user 135.60 sys 3.33 load=40.14
+edit 3 edit-profile exit=0 real 21.36 user 22.24 sys 2.25 load=30.72
+run 1 model_seen release exit=0 real 376.84 user 206.32 sys 52.35 load=28.20
+run 1 model_seen edit exit=0 real 345.75 user 195.10 sys 60.43 load=20.44
+run 2 model_seen release exit=0 real 349.12 user 161.96 sys 64.82 load=15.68
+run 2 model_seen edit exit=0 real 237.68 user 162.15 sys 45.24 load=13.55

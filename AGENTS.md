@@ -90,10 +90,10 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
+cargo test --profile edit -p magpiedb --test smoke   # after an edit: compiles only the change. Not for timed runs
 bench/magpie/run.sh dev zstd9-b1048576   # exit 1 on a wrong answer
 bench/magpie/run.sh dev zstd9-b1048576 live
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package
-(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package
 cargo check --workspace --all-targets
 ```
 
