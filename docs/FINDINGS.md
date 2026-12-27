@@ -12259,4 +12259,6 @@ The small rise is words that are read again: a thread knows only the pieces of i
 
 **The memory.** The waiting texts take their room from the 128 MiB of the writer before the table changes. `tests/load_memory.rs` holds the limit of a load.
 
+**The answers and the bytes.** Three whole loads under the byte counter of gate 6 (`real_load`, `real_compare`, file `load-real.jsonl`): `small`, `heavy`, `real-lmcache`, with a commit for each 64 MiB. The export and 24 of 24 searches are those of pieces off. No byte was used without its reservation, and no reservation was refused.
+
 **Tests.** `the_words_of_a_load_are_made_side_by_side` counts who made the words, and `the_plan_is_the_reference` has the plans of a load.
