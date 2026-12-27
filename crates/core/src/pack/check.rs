@@ -570,15 +570,15 @@ impl Check {
                     return bad("a key of a pack is in no run");
                 }
                 let (h, num) = (word_hash(&word), self.common.len() as u32);
-                let mut run = 0u64;
+                let mut next = 0u64;
                 for _ in 0..c >> 1 {
-                    run += vget(&mut s0)?;
-                    let Some(r) = self.runs.get(run as usize) else { return bad("a list of a pack names a run that the pack does not have") };
+                    let run = next_run(&mut s0, &mut next, self.runs.len())?;
+                    let r = &self.runs[run];
                     let (e, before) = (vget(&mut s1)?, s2);
                     set.clear();
                     decode(e, &mut s2, Some((r.rows as usize, r.main as usize)), |a, b| set.push((a as u32, b as u32)))?;
                     tidy(&mut set);
-                    let sum = &mut self.sum_words[run as usize];
+                    let sum = &mut self.sum_words[run];
                     for row in set.iter().flat_map(|x| x.0..x.1) {
                         *sum = sum.wrapping_add(with_row(h, row));
                         self.out.word_rows += 1;
@@ -589,7 +589,6 @@ impl Check {
                     if c & 1 == 1 {
                         buckets.put(run as u32, 1, num, e, &before[..before.len() - s2.len()])?;
                     }
-                    run += 1;
                 }
                 if c & 1 == 1 {
                     self.common.insert(word.as_slice().into(), num);
@@ -623,13 +622,10 @@ impl Check {
             }
             let (mut key, mut first) = ((0u32, 0u32), true);
             while !names.is_empty() {
-                let (dx, dy) = (vget(&mut names)?, vget(&mut names)?);
-                let x = key.0 as u64 + dx;
-                let y = if dx == 0 { key.1 as u64 + dy } else { dy };
-                if x >= below as u64 || y >= below as u64 {
+                key = next_pair(&mut names, key, !first)?;
+                if key.0 as usize >= below || key.1 as usize >= below {
                     return bad(format!("a key of list {n} of a pack names a common key that list {} does not have", n - 1));
                 }
-                key = (x as u32, y as u32);
                 if last.is_some_and(|l| key <= l) {
                     return bad(format!("the keys of list {n} of a pack do not rise"));
                 }
@@ -645,23 +641,19 @@ impl Check {
                 if c >> 1 == 0 {
                     return bad("a key of a pack is in no run");
                 }
-                let (num, mut run) = (level.keys.len() as u32, 0u64);
+                let (num, mut next) = (level.keys.len() as u32, 0u64);
                 for _ in 0..c >> 1 {
-                    run += vget(&mut s0)?;
-                    if run >= self.runs.len() as u64 {
-                        return bad("a list of a pack names a run that the pack does not have");
-                    }
+                    let run = next_run(&mut s0, &mut next, self.runs.len())?;
                     if c & 1 == 1 {
                         // Its rows are told from the rows of its parts: they are read run by run, later.
                         let (e, before) = (vget(&mut s1)?, s2);
                         decode(e, &mut s2, None, |_, _| {})?;
                         buckets.put(run as u32, n, num, e, &before[..before.len() - s2.len()])?;
                     } else {
-                        let sum = &mut self.sum_runs[run as usize];
+                        let sum = &mut self.sum_runs[run];
                         *sum = sum.wrapping_add(key_hash(2, n, key.0, key.1));
                         sums[3] += 1;
                     }
-                    run += 1;
                 }
                 if c & 1 == 1 {
                     level.nums.insert(key, num);
@@ -698,10 +690,9 @@ impl Check {
             let runs = vget(&mut b)?;
             let l = [upto(&mut b, all, "bytes in a stream")?, upto(&mut b, all, "bytes in a stream")?, upto(&mut b, all, "bytes in a stream")?];
             let (mut s0, mut s1, mut s2) = (cut(&mut b, l[0])?, cut(&mut b, l[1])?, cut(&mut b, l[2])?);
-            let (mut bits, mut run) = (vec![0u64; (self.foot.rows as usize).div_ceil(64)], 0u64);
+            let (mut bits, mut next) = (vec![0u64; (self.foot.rows as usize).div_ceil(64)], 0u64);
             for _ in 0..runs {
-                run += vget(&mut s0)?;
-                let Some(r) = self.runs.get(run as usize) else { return bad("a popular block of a pack names a run that the pack does not have") };
+                let r = &self.runs[next_run(&mut s0, &mut next, self.runs.len())?];
                 let (e, mut any) = (vget(&mut s1)?, false);
                 decode(e, &mut s2, Some((r.rows as usize, r.main as usize)), |a, b| {
                     any |= a < b;
@@ -710,7 +701,6 @@ impl Check {
                 if !any {
                     return bad("a popular block of a pack names a run and no row of it");
                 }
-                run += 1;
             }
             if !(s0.is_empty() && s1.is_empty() && s2.is_empty()) {
                 return bad("the streams of a popular block of a pack are longer than its runs");

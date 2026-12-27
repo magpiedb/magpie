@@ -307,6 +307,41 @@ pub fn decode(e: u64, others: &mut &[u8], nm: Option<(usize, usize)>, mut put: i
     Ok(())
 }
 
+// ---- one reading of the numbers of a list (3.7, 3.8) ----
+//
+// The reader and the check before a publish both call these, and neither adds or tests such a number by itself. Before,
+// each side had its own sum: the check's wrapped at 64 bits and passed runs in the wrong order, which the reader refused
+// (`docs/pack-join-fixes.md`, finding 1). A sum of numbers of a file never wraps here: it stops at the largest number,
+// and that one is over every limit.
+
+/// A number of a common key in a longer key: at most 32 bits.
+pub fn small(n: u64) -> Res<u32> {
+    u32::try_from(n).or_else(|_| bad("a key of a pack has a number that is too large"))
+}
+/// The next run of a key, from the stream RUNS (3.8): the number there is the runs left out since the last one.
+/// `next`: one more than the last run of the key (0 before its first run). `of`: the runs of the pack. The runs of a
+/// key rise strictly; a step that would leave the pack, or go over 64 bits, is refused.
+#[inline]
+pub fn next_run(runs: &mut &[u8], next: &mut u64, of: usize) -> Res<usize> {
+    let run = next.saturating_add(vget(runs)?);
+    if run >= of as u64 {
+        return bad("a list of a pack names a run that is not there");
+    }
+    *next = run + 1;
+    Ok(run as usize)
+}
+/// The next key of a page of a longer list (3.7): `v` x less the x before it, `v` y, less the y before it when x is the
+/// same. `last`: the key before it on the page, (0, 0) at the start of a page. `any`: the page had a key before this
+/// one; then the key must be after it.
+#[inline]
+pub fn next_pair(names: &mut &[u8], last: (u32, u32), any: bool) -> Res<(u32, u32)> {
+    let (d, e) = (small(vget(names)?)?, small(vget(names)?)?);
+    if any && (d, e) == (0, 0) {
+        return bad("the keys of a pack are not in order");
+    }
+    Ok((last.0.checked_add(d).ok_or(Short)?, if d == 0 { last.1.checked_add(e).ok_or(Short)? } else { e }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

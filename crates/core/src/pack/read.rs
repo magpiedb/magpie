@@ -589,11 +589,7 @@ impl Pack {
                 return bad("a word of a pack is not UTF-8");
             }
         } else {
-            let (d, e) = (small(vget(&mut w.names)?)?, small(vget(&mut w.names)?)?);
-            if w.any && (d, e) == (0, 0) {
-                return bad("the keys of a pack are not in order");
-            }
-            w.pair = (w.pair.0.checked_add(d).ok_or(Short)?, if d == 0 { w.pair.1.checked_add(e).ok_or(Short)? } else { e });
+            w.pair = next_pair(&mut w.names, w.pair, w.any)?;
         }
         w.any = true;
         let x = vget(&mut w.names)?;
@@ -684,9 +680,6 @@ impl Pack {
     }
 }
 
-fn small(n: u64) -> Res<u32> {
-    u32::try_from(n).or_else(|_| bad("a key of a pack has a number that is too large"))
-}
 fn known(foot: &Footer, kind: u16) -> Res<&Piece> {
     match foot.part(kind) {
         Some(p) => Ok(p),
@@ -846,14 +839,10 @@ fn table(b: &mut &[u8], parts: [&Piece; 2], at: &mut [u64; 2], words: bool) -> R
 /// `only_runs`: the answer is every such row of each run of the key.
 #[allow(clippy::too_many_arguments)]
 fn list(first_row: &[u32], main: &[u32], n: u64, [a, b, c]: &mut [&[u8]; 3], streams: Streams, within: Option<[&Bits; 2]>, only_runs: bool, mut sink: Sink) -> Res<()> {
-    let (mut run, mut can) = (0usize, vec![]);
+    let (mut next, mut can) = (0u64, vec![]);
     for _ in 0..n {
-        run = run.saturating_add(usize::try_from(vget(a)?).unwrap_or(usize::MAX));
-        if run >= main.len() {
-            return bad("a list of a pack names a run that is not there");
-        }
+        let run = next_run(a, &mut next, main.len())?;
         let (r, m) = (first_row[run] as usize..first_row[run + 1] as usize, main[run] as usize);
-        run += 1;
         let e = if streams == Streams::All { vget(b)? } else { 0 };
         if only_runs {
             // The numbers of the rows are passed over, when the key has them.
