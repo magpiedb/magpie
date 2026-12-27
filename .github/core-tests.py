@@ -63,8 +63,11 @@ def main():
     elif name == "scan":
         print("\n".join(halves("gate6_scan")))
     else:
-        # (The job `core_load_memory` has its own flags for the test.)
-        print(" ".join(f"--test {n}" for n in NAMED.get(name, rest)) + ("" if name == "load_memory" else " -- --test-threads=4"))
+        # cargo runs one test file after the other, and most files leave a part of the 4 CPUs idle: two processes share them.
+        # (The job `core_load_memory` has its own flags for its one test.)
+        files = NAMED.get(name, rest)
+        for half in [files] if name == "load_memory" else [files[0::2], files[1::2]]:
+            print(" ".join(f"--test {n}" for n in half) + ("" if name == "load_memory" else " -- --test-threads=4"))
 
 
 if __name__ == "__main__":

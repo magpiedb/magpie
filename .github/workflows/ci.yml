@@ -124,7 +124,7 @@ jobs:
           save-if: ${{ matrix.shard == 'rest' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: |
           .github/core-tests.py ${{ matrix.shard }} > "$RUNNER_TEMP/processes"
-          targets=$(head -1 "$RUNNER_TEMP/processes" | sed 's/ -- .*//')
+          targets=$(sed 's/ -- .*//' "$RUNNER_TEMP/processes" | sort -u | tr '\n' ' ')
           # shellcheck disable=SC2086 # $targets is the list of --test flags, split on purpose
           cargo test --release --locked -p magpiedb ${{ matrix.shard == 'rest' && '--lib' || '' }} $targets --no-run
           # One process for each line, at the same time. The stores of the tests are in memory (/dev/shm): a sync to the
