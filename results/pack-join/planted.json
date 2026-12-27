@@ -1,0 +1,141 @@
+[
+ {
+  "bug": "the limit of a word is 1,024 bytes",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "a frame may have 4,097 runs",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "the kind of the longer lists is 2",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "the footer has the runs before the rows",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader"
+  ]
+ },
+ {
+  "bug": "ENDS is written one row late",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader"
+  ]
+ },
+ {
+  "bug": "ENDS is read one row late",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "a time is read with the wrong sign",
+  "file": "util.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader"
+  ]
+ },
+ {
+  "bug": "the reader gives an output one byte short",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader"
+  ]
+ },
+ {
+  "bug": "the reader takes a common key in a run where no row can have it",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_wrong_writers_of_gate_2_with_the_reader"
+  ]
+ },
+ {
+  "bug": "the reader takes a key whose two parts do not follow each other",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_wrong_writers_of_gate_2_with_the_reader"
+  ]
+ },
+ {
+  "bug": "the reader takes another pack id or generation",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "the check takes plain bytes of a part that is no block",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "bug": "the check takes a frame that ends before it starts",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "bug": "the check tests the limit of the lists for an unknown kind",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "bug": "the check takes another pack id or generation",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "the writer says kind 0 for its longer lists",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader"
+  ]
+ },
+ {
+  "bug": "the writer gives the latest time of a frame a ms too early",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader"
+  ]
+ }
+]
