@@ -23,7 +23,7 @@ These limits are of release 0.2.0 ([how to get it](quick-start.md)). An F number
   - The server does not see a pids limit of a Kubernetes pod (`podPidsLimit`). Set `--max-open-tenants` by hand there.
   - How to count the threads: [Memory and threads](operations.md#memory-and-threads).
 - **New data is searchable after the next commit.** The store commits 0.5 s after the first write that waits, and the commit takes time too. On a busy Mac, the median wait from an OTLP reply to finding the span was 1,207 ms over 40 sends. The test ran on 2026-12-04 with other builds running. (`results/user-review/searchable-delay.json`, F90; `crates/server/tests/searchable.rs`.)
-- **Some repeated texts are stored whole.** A store keeps a repeated piece of a long text once (`--pieces`, on by default). For these texts it does not; the answers stay the same, only the store is larger. (`docs/FINDINGS.md` F168, F173.)
+- **Some repeated texts are stored whole.** A store keeps a repeated piece of a long text once (`--pieces`, on by default). For these texts it does not. What you read stays the same, only the store is larger. (`docs/FINDINGS.md` F168, F173.)
   - a text of about 20 MB or more;
   - the first copy of a text after a start (also after 15 minutes with no write);
   - more than 65,536 pieces in one hour of one trace;
@@ -141,6 +141,7 @@ All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against
 
 - One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
 - One race against 13 other engines has been run: the same data, the same 8 queries, one AWS machine, every answer checked ([benchmarks](https://docs.magpiedb.com/benchmarks), F105). Magpie wins some rows and loses others there.
-  - Its bulk load is 3.5 to 4.6x slower than the fastest there (release 0.1.0). Release 0.2.0 loads 3 to 7 times as fast on that machine type (F155).
+  - Its bulk load is 3.5 to 4.6x slower than the fastest there (a development build of 0.1.0). Release 0.2.0 loads 3 to 7 times as fast on that machine type (F155).
   - This guide makes no other claim that Magpie is faster or smaller than another product.
-- Known weak spots of the engine are listed in F21 and, at 1 billion spans, in F106 (the load slows as the store grows; the top users by cost take 19 s). The race ran release 0.1.0 with `pieces` off, its default. With pieces on, the default now, Q8 and Q4 were slower there (F105); every other result stays.
+- Known weak spots of the engine are listed in F21 and, at 1 billion spans, in F106 (the load slows as the store grows; the top users by cost take 19 s).
+- The race ran a development build of 0.1.0 with `pieces` off, the default then. With pieces on, the default now, Q8 and Q4 were slower there (F105); every other win and loss stays.
