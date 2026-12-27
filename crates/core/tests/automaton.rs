@@ -1,4 +1,4 @@
-//! A `contains` or `prefix` of one piece builds the automaton of its pattern ONCE for a query (D711, F198;
+//! A `contains` or `prefix` of one piece builds the automaton of its pattern ONCE for a query (D711, F202;
 //! `contains::automaton`, `fast::Part::pattern`). Before, today's query built it for each text field and the fast
 //! search of pieces built it again for each: four builds with pieces and two without, and a build was most of a
 //! `prefix` of one piece.

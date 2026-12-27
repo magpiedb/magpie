@@ -307,7 +307,7 @@ pub(crate) enum Walk {
 /// The words of the stitches of one segment and text field that each pattern takes, for C, found by the count
 /// (D713). Every word of a stitch is a word of the texts of the field: in its own word list or in W. So the words
 /// that the count meets are looked up in the stitches' list, and that list is not walked (it was one more walk of
-/// a whole list for a piece that is open on its left: a quarter of a `contains` of several pieces, F198).
+/// a whole list for a piece that is open on its left: a quarter of a `contains` of several pieces, F202).
 pub(crate) struct Seams<'a> {
     inv: &'a InvertedIndexReader,
     budget: Budget<'a>,
