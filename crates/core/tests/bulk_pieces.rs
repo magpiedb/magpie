@@ -588,6 +588,32 @@ fn the_words_of_a_load_are_made_side_by_side() {
     st.close().unwrap();
 }
 
+/// In a load a thread next to the caller cuts the texts of a large write, and the caller makes the log record. The spool of
+/// a store with no log and the log of one that has it hold the same spans, and the answers are those of a store with no
+/// pieces.
+#[test]
+fn the_texts_of_a_load_are_cut_next_to_the_record() {
+    let writes: Vec<Vec<Span>> = (0..4).map(|w| (0..12).flat_map(|t| steps(w * 12 + t, 10)).collect()).collect();
+    let plain_dir = Dir::new("aside-control");
+    let plain = control(&plain_dir.0, &opts(false));
+    writes.iter().for_each(|w| drop(plain.write(w.clone()).unwrap()));
+    plain.commit().unwrap();
+    for (what, limits, durability, aside) in [("a load", Some(groups_of(200 << 10)), Durability::None, 3), ("a load with a log", Some(groups_of(200 << 10)), Durability::Os, 3), ("no load", None, Durability::Os, 0)] {
+        let dir = Dir::new("aside");
+        let opts = Options { durability, ..opts(true) };
+        let st = open(&dir.0, opts.clone(), limits);
+        for w in &writes {
+            st.write(w.clone()).unwrap();
+            let _ = testing::read_back(&st); // asks the writer thread: the load goes on after the first write
+        }
+        assert_eq!(testing::cuts_aside(&st), aside, "{what}");
+        st.commit().unwrap();
+        check(what, &st);
+        same(what, &st, &plain);
+        st.close().unwrap();
+    }
+}
+
 /// The groups start and end a load of a store with pieces at the same writes as in a store with none, and each group ends
 /// where one without pieces ends: the text that the caller sends decides, not the text that is left after the plan. (A
 /// commit counts the text as it was sent too. With large groups of little text it had three of them, and waited for the last.)

@@ -12753,3 +12753,23 @@ The other three sets commit for their text, and their commits are the same as be
 **Limits.** The laptop had started 16 minutes before, and a scan of the system used about half a CPU for a part of the run.
 
 **Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
+
+## F219. In a load with pieces the caller did work that the writer thread waited for
+
+**Status: COUNTED (shares of samples), no share is a time.** Date: 2026-12-28. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-phases-ahead.txt`. Decision D750.
+
+**The cause.** For each write the caller made the record for the spool, the cuts of the texts and the documents, one after the other. Then it read its next input. A load without pieces has no spool and no cuts.
+
+Shares in percent, with D739 and pieces on:
+
+| Set | Writer thread: no work | Caller: record and spool | Caller: cuts | Caller: documents |
+|---|---|---|---|---|
+| `heavy` | 8 | 16 | 13 | under 1 |
+| `small` | 23 | 18 | 7 | 5 |
+| `real-wildchat` | 36 | 11 | 20 | 4 |
+| `real-swe-smith` | 36 | 20 | 16 | 4 |
+| `real-lmcache` | 16 | 21 | 4 | under 1 |
+
+**The change.** The record and the cuts are made side by side, for a write of a load with 512 KiB of text or more. Each of the two reads every byte of the texts. A smaller write does as before.
+
+**What stays.** The caller still waits for the longer of the two, and still makes the documents and writes the spool. On `real-wildchat` it then waited 32% of its samples for the cuts. So this change alone is not enough: F221.

@@ -40,7 +40,7 @@ use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Of, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::mask::{Mask, MaskCounts, MaskPolicy};
-use crate::seen::{Seen, SEEN_BYTES};
+use crate::seen::{Marks, Seen, SEEN_BYTES};
 use crate::session::{self, Part};
 use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
@@ -1907,6 +1907,10 @@ pub mod testing {
     pub fn words_made(store: &super::Store) -> [u64; 5] {
         store.accounts.as_ref().map_or([0; 5], |b| std::array::from_fn(|i| b.w().notes()[crate::plan::budget::WORDS_NOW + i]))
     }
+    /// The writes of a load whose texts were cut next to their log record (`Store::record_and_marks`).
+    pub fn cuts_aside(store: &super::Store) -> u32 {
+        store.seen.as_ref().map_or(0, |s| s.aside.load(std::sync::atomic::Ordering::Relaxed))
+    }
     /// Gate 6 (the ledger of the window, rule G6-BUDGET; the design of gate 6, 2.6 (a) and (c)): the three byte
     /// budgets of one store as JSON, read when it is called. W and its two sublimits (`words`, `reload`; null for a
     /// read-only store, which has no writer): limit, reserved now, high water, admissions, refusals by reason,
@@ -2443,6 +2447,8 @@ struct WaitingDoc {
 const WORD_THREADS: usize = 4;
 /// With less text than this a thread costs more than it brings.
 const WORD_THREADS_FROM: usize = 256 << 10;
+/// In a load the texts of a write of this many bytes are cut by a thread next to the caller (`Store::record_and_marks`).
+const CUT_ASIDE: usize = 512 << 10;
 
 /// A write, ready for the index: validated, documents built.
 enum Prepared {
@@ -6373,7 +6379,10 @@ impl Store {
                     continue; // the record of a drop or a delete that `repair` finished
                 }
                 let op = match op {
-                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, seen.as_deref(), places, check)?.1,
+                    Op::Spans { replace, spans } => {
+                        let marks = seen.as_ref().map(|s| s.cut(&spans)).unwrap_or_default();
+                        prepare_spans(&fields, spans, replace, marks, places, check)?.1
+                    }
                     Op::Scores(scores) => {
                         let bytes = scores.iter().map(score_bytes).sum();
                         Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?, bytes)
@@ -6645,6 +6654,28 @@ impl Store {
         Ok(Some(Wal::encode(op, self.refs)?))
     }
 
+    /// The log record of a write, and how its texts are cut (none in a store that makes no pieces). Each of the two reads every
+    /// byte of the texts. In a load a thread next to the caller cuts: the caller is then the slow side of the load (F219).
+    fn record_and_marks(&self, replace: bool, spans: &[Span]) -> Result<(Option<Record>, Cuts)> {
+        let op = OpRef::Spans { replace, spans };
+        let Some(seen) = &self.seen else { return Ok((self.record(&op)?, Cuts::new())) };
+        if !self.loading() || spans.iter().map(|s| s.input.len() + s.output.len()).sum::<usize>() < CUT_ASIDE {
+            return Ok((self.record(&op)?, seen.cut(spans)));
+        }
+        std::thread::scope(|scope| {
+            let aside = std::thread::Builder::new().name("magpie-cuts".into()).spawn_scoped(scope, || seen.cut(spans));
+            let record = self.record(&op);
+            let marks = match aside {
+                Ok(t) => {
+                    seen.aside.fetch_add(1, Relaxed);
+                    t.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                }
+                Err(_) => seen.cut(spans), // no thread left in the system
+            };
+            Ok((record?, marks))
+        })
+    }
+
     fn submit(&self, bytes: usize, record: Option<Record>, op: Prepared) -> Result<()> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         if let Some(m) = f.shared.failed.lock().unwrap().clone() {
@@ -6831,9 +6862,9 @@ impl Store {
             return Ok(None);
         }
         // The log record is made from the spans before they are turned into documents (which uses them up).
-        let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;
+        let (mut record, marks) = self.record_and_marks(replace, &spans)?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
-        let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.seen.as_deref(), places, self.keep)?;
+        let (bytes, op) = prepare_spans(&self.fields, spans, replace, marks, places, self.keep)?;
         Ok(Some(Batch { spans: n, bytes, record, op, masked }))
     }
 
@@ -6877,9 +6908,9 @@ impl Store {
         if n == 0 {
             return Ok(None);
         }
-        let mut record = self.record(&OpRef::Spans { replace: false, spans: &spans })?;
+        let (mut record, marks) = self.record_and_marks(false, &spans)?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
-        let (bytes, op) = prepare_spans_how(&self.fields, spans, false, self.seen.as_deref(), places, self.keep, false)?;
+        let (bytes, op) = prepare_spans_how(&self.fields, spans, false, marks, places, self.keep, false)?;
         Ok(Some(Batch { spans: n, bytes, record, op, masked: None }))
     }
 
@@ -7153,18 +7184,21 @@ impl Drop for Store {
     }
 }
 
-/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `seen` (a store
-/// with `Options::pieces`): the long texts that repeat are cut into pieces here, on the caller's thread, with the
-/// identity of each piece; the writer thread plans them. `places`: of the spans in their log record. `keep`:
+/// How the input and the output of each span of a write are cut (`Seen::cut`). Empty: a store that makes no pieces.
+type Cuts = Vec<[Option<Marks>; 2]>;
+
+/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `marks` (a store
+/// with `Options::pieces`): how the long texts that repeat are cut into pieces (`Seen::cut`), with the identity of each
+/// piece; the writer thread plans them. `places`: of the spans in their log record. `keep`:
 /// `testing::READ_BACK`.
-fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, seen: Option<&Seen>, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
-    prepare_spans_how(fields, spans, replace, seen, places, keep, true)
+fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, marks: Cuts, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
+    prepare_spans_how(fields, spans, replace, marks, places, keep, true)
 }
 
 /// `rules` false: no question to `Span::rules` (`Store::replay` only: a span out of a store is carried as it is).
-fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, seen: Option<&Seen>, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
+fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, marks: Cuts, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
     let mut bytes = 0;
-    let mut marks = seen.map(|s| s.cut(&spans)).unwrap_or_default().into_iter();
+    let mut marks = marks.into_iter();
     let items = spans
         .into_iter()
         .map(|s| {
@@ -7239,8 +7273,9 @@ mod tests {
         a.input = (0..60_000).map(|k| format!("w{k} ")).collect();
         let mut b = span("t", "b", 2);
         (b.input, b.output) = (format!("{}and more", a.input), "short".into());
-        let (off, _) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, None, vec![], false).unwrap();
-        let (on, prepared) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, Some(&seen), vec![], false).unwrap();
+        let (off, _) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, vec![], vec![], false).unwrap();
+        let marks = seen.cut(&[a.clone(), b.clone()]);
+        let (on, prepared) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, marks, vec![], false).unwrap();
         let Prepared::Spans { items, .. } = prepared else { panic!("spans") };
         let sides: Vec<usize> = items.iter().flat_map(|i| i.cuts.iter().flatten()).map(|c| c.side_bytes()).collect();
         assert!(sides.len() == 2 && sides.iter().all(|s| *s > 5_000), "{sides:?}");
