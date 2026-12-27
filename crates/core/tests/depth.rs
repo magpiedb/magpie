@@ -233,6 +233,56 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// The other rule of what comes in: a trace id or a span id of more than 65,530 bytes has no term in the index, so an
+/// `upsert` would not find the stored span (three documents where two should be), `get_trace` would not find the trace, and
+/// with pieces a text could lose its owner. It is refused before the log record. A record of an older build that has one
+/// is applied, and the store opens.
+#[test]
+fn an_id_too_long_for_the_index_is_refused_and_an_old_record_opens() -> Result<()> {
+    for pieces in [false, true] {
+        let _together = together();
+        let d = dir(&format!("long-id-{pieces}"));
+        let o = Options { pieces, ..opts() };
+        let st = Store::open(&d, o.clone())?;
+        let log = || std::fs::read_dir(d.join("wal")).unwrap().flatten().map(|f| f.metadata().unwrap().len()).sum::<u64>();
+        let text = "the same words again and again ".repeat(20);
+        let of = |trace: String, id: String| {
+            let mut s = Span::new(trace, id, "k", 5);
+            (s.input, s.output) = (text.clone(), text.clone());
+            s
+        };
+        let two = |n: usize| [of("t".repeat(n), "s".into()), of("t".into(), "s".repeat(n))];
+        testing::OLD_IDS.set(false);
+        let empty = log();
+        for s in two(65_531) {
+            for e in [st.write([of("t".into(), "ok".into()), s.clone()]).unwrap_err(), st.upsert([s.clone()]).unwrap_err(), s.validate().unwrap_err()] {
+                let e = e.to_string();
+                assert!(e.contains("invalid span") && e.contains("_id is longer than 65530 bytes (trace") && e.len() < 250, "{e}");
+            }
+        }
+        assert_eq!((log(), st.commit().map(|_| st.span_count())?), (empty, 0), "pieces {pieces}: a refused batch left something");
+        // The longest that are allowed: one document each, also after a second version.
+        for _ in 0..2 {
+            st.upsert(two(65_530))?;
+            st.commit()?;
+        }
+        assert_eq!(st.span_count(), 2);
+        assert_eq!((st.get_trace(&"t".repeat(65_530))?.len(), st.get_trace("t")?.len()), (1, 1));
+        testing::OLD_IDS.set(true);
+        st.write(two(65_531))?;
+        testing::OLD_IDS.set(false);
+        let stopped = d.with_extension("stopped");
+        let _ = std::fs::remove_dir_all(&stopped);
+        copy_dir(&d, &stopped);
+        st.close()?;
+        let again = Store::open(&stopped, o)?;
+        assert_eq!(again.span_count(), 4, "pieces {pieces}: the records of the older build");
+        again.close()?;
+        [d, stopped].iter().for_each(|d| std::fs::remove_dir_all(d).unwrap());
+    }
+    Ok(())
+}
+
 /// A delete by a filter of 20,000 `not` in each other: `InvalidQuery`, and nothing in the log.
 #[test]
 fn a_delete_by_a_very_deep_filter_is_an_error() -> Result<()> {

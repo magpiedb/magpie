@@ -1836,10 +1836,16 @@ pub(crate) fn text_part(
     every: bool,
     limit: u32,
 ) -> Result<(Box<dyn Query>, Option<Arc<crate::fast::Part>>)> {
-    // Today's query of this part on one field.
+    // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
+    let fast = crate::fast::Part::new(words, inside, ask.clone()).map(Arc::new);
+    // Today's query of this part on one field. One piece of a `contains` or `prefix`: with the automaton of the part
+    // (D711), the one that `contains::query` would build again for each field.
     let today = |fld: Field| -> Result<Box<dyn Query>> {
         Ok(match (words, inside) {
-            (_, Some(inside)) => crate::contains::query(fld, words, inside, limit)?,
+            (_, Some(inside)) => match fast.as_ref().and_then(|p| p.pattern.clone()) {
+                Some(automaton) => Box::new(tantivy::query::RegexQuery::from_regex(automaton, fld)),
+                None => crate::contains::query(fld, words, inside, limit)?,
+            },
             ([(_, w)], None) => term(fld, w),
             ([(first, _), ..], None) => Box::new(PhraseQuery::new_with_offset(words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect())),
             ([], None) => Box::new(EmptyQuery), // not reached: a part with no word is left out before
@@ -1848,8 +1854,6 @@ pub(crate) fn text_part(
     // The input and the output: the same query, and a span with a pointer in the field (with the test switch of the
     // scan: with a recipe) is answered by a scan of its whole text (scan.rs). A segment with no such span: today's
     // query alone. `error` is never cut.
-    // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
-    let fast = crate::fast::Part::new(words, inside, ask.clone()).map(Arc::new);
     // The same part for the streaming scan (scan_stream.rs, gate 6): what answers a text with a pointer when the fast
     // search does not.
     let needs = Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(words, inside)));

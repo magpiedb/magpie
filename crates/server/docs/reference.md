@@ -68,7 +68,7 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--prices` | the built-in table | A price table file (JSON); since 0.2.0: over the table in the box. The cost of a model call that comes with tokens and no cost is computed from it. Read again when it changes. See "Cost". |
 | `--no-builtin-prices` | (off) |  No price table in the box: only `--prices`, or no cost is computed. |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
-| `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
+| `--pieces` | `on` | Keep a repeated piece of a long text once (a pointer), in every store. `--pieces off` writes every new text whole. A store opens with either value. Up to 0.3.0 the default was off. |
 | `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. Measured: `docs/FINDINGS.md` F189. |
 | `--max-body-bytes` | `67108864` | The largest request body, before and after gzip decoding: 64 MiB, the default that the OTLP spec recommends. An SDK's full batch (512 spans) of model calls of 50 KB each is about 26 MB. Larger: `413` (gRPC: `RESOURCE_EXHAUSTED`, also for a message on the wire; OTLP clients do not send it again). See "Limits". |
 | `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and IP addresses; with no keys this flag turns that check on for any address. With keys there is no check. See "Host names". |
@@ -103,7 +103,7 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--cache-block-kb` | `256` | Read-only: the bucket is read in blocks of this size. |
 | `--s3-refresh` | `5s` | Read-only: how often the server looks for a newer manifest. At most half of the writer's `--s3-gc-grace`. |
 
-`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.3.0 (store format 14, GenAI mapping v4)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
+`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.4.0 (store format 14, GenAI mapping v4)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
 
 New spans are searchable after the next commit. The store commits 0.5 s after the first write that waits for a commit (`Options::commit_interval` in magpiedb), and the commit itself takes time (with `--durability disk`, a full flush of the disk) before a query sees it. A later write can join the same commit and wait less than 0.5 s. A busy machine can take longer (`tests/searchable.rs`, F90).
 SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit). A slow client cannot hold that wait for long: its request ends at `--header-timeout` or `--body-timeout` (an export to a slow reader still has no limit, see "Limits").
@@ -386,10 +386,10 @@ magpie-server doctor --url https://magpie-host:4318 --ca ca.pem --json
 ```
 
 ```text
-magpie-server doctor 0.3.0: http://127.0.0.1:4318
+magpie-server doctor 0.4.0: http://127.0.0.1:4318
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server takes requests with no API key
-PASS  version  0.3.0, the same as this doctor (store format 14, GenAI mapping v4)
+PASS  version  0.4.0, the same as this doctor (store format 14, GenAI mapping v4)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
@@ -471,7 +471,7 @@ Into the store of one tenant: `--tenants-dir tenants --tenant acme` in the place
 | `--prices` | the built-in table | The price table of the server (`--prices` there); since 0.2.0: over the table in the box. A span that comes with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
 | `--no-builtin-prices` | (off) |  As the server's flag: only the `--prices` file. |
 | `--mask` | (none) | The mask policy of the server (`--mask` there). Old traces are then masked as live ingest masks them, before they are stored. See "Masking". |
-| `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
+| `--pieces` | `on` | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). `off`: every new text whole. A store opens with either value. Up to 0.3.0 the default was off. A file named `on` or `off` right after `--pieces`: write `--pieces=on ./off`. |
 | `--store-block-kb` | `1024` | As the server's flag: the size of the blocks of the stored spans. |
 
 **The server must not run on the same store.** A store has one writer, and the import is a writer: with a server on the store, the import ends with an error and writes nothing. Stop the server, import, start it again. Or import into a new store, and point the server at it after.
@@ -630,7 +630,7 @@ For every tenant, one after another: `--tenants-dir tenants` in the place of `--
 | `--dir` | the default store | The store. |
 | `--tenants-dir` | | Every tenant of the folder, one after another. `--tenant <id>`: that one. |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that the store keeps. Give the value of the server. |
-| `--pieces` | off | Give it when the server has it. |
+| `--pieces` | `on` | Taken as the server's flag, and changes nothing here. A store that ever had pieces is written with pieces again, also with `off`, and may share other texts than before. A store that never had them gets none. |
 | `--durability` | `disk` | `disk` or `os`: how the upgrade flushes what it applies from the write log. |
 
 - Output: the first line on stderr says what happened and what to do now, in plain words (with `--tenants-dir`: one line for the folder, then one per tenant). Stdout has one JSON object. `--check`: `from`, `to`, `needed`, `kind`, `generation`, `sourceBytes`, `tailBytes`, `tailRecords`, `deletesByFilter`, `queriesChange`, `needBytes`, `freeBytes`, `enoughRoom`, `oldCopyBytes`, `oldCopySinceMs`, `leftovers`. The upgrade: `from`, `to`, `kind` (`rebuild`, or `none` for a store that has the format already), `generation`, `spans`, `scores`, `traces`, `sourceBytes`, `tailBytes`, `tailRecords`, `deletesByFilter`, `deletesNotRun`, `walSeq`, `oldCopyBytes`. `--finalize`: `format`, `generation`, `freedBytes`. `--undo`: `from`, `to`, `generation`, `writesLost`, `removedBytes`. Each with `action`, `dir`, `seconds`. With `--tenants-dir`: `tenants` (one object per tenant), `failed` (`tenant`, `error`), `noStore`; `--check` adds `needUpgrade`, `oldCopiesBytes`, `needBytesWithOldCopies`. Exit code 0: done; 1: a store failed and is as it was (no JSON for one store); 2: wrong flags.
@@ -644,7 +644,7 @@ For every tenant, one after another: `--tenants-dir tenants` in the place of `--
 - A delete of the write log that the upgrade did not run (only when the new format changes what a query means) is a `WARNING` line in the log, and `deletesNotRun` in the JSON of the command.
 - **With `--s3`.** The folder of a writer: `--upgrade auto`, or the command on its `--dir` and then a start. No lease is held while the upgrade runs, and nothing of the bucket changes before it is done: the old read-only servers go on. Then the writer claims the bucket with the OLD store once more (a manifest with the old content), and the first manifest of the new files is the one step to the new format; it names only files that are there. The whole store goes up once more, and the lease is kept meanwhile. An older reader keeps the manifest that it shows (`refused` in `GET /v1/storage`) until the cleanup deletes its files (`--s3-gc-grace`, 30 min after the new files are there): then its queries fail, they are never wrong. A newer reader on the older store does not start: `Upgrade the writer first`. An empty `--dir` and an older store in the bucket: refused before the first byte, or with `--upgrade auto` downloaded, upgraded and then claimed. If another writer took the bucket during the upgrade, the start is refused and nothing is uploaded. The way back: `docs/S3.md`, "Go back after an upgrade".
 - Rights: as `backup`, the command works on the folder, on the machine of the store, as a user who can write it. It needs no API key, and there is no route for it. As root, the files that it makes get the owner of the store (of `store.json`), so the server of that user opens them.
-- Threads: with 4 CPUs or more, the command and a server with one store read, prepare and index the store on several threads; with fewer CPUs, with `--pieces` and for tenants on one. Times, memory and disk: `docs/FINDINGS.md` F161.
+- Threads: with 4 CPUs or more, the command and a server with one store read, prepare and index the store on several threads; with fewer CPUs, for a store that has pieces and for tenants on one. Times, memory and disk: `docs/FINDINGS.md` F161.
 - Limits: the store takes no writes and no reads during the upgrade. Tested with a test format only: no release changed the format yet. With a bucket: on MinIO, not on Amazon S3.
 
 ## Query API
@@ -687,7 +687,7 @@ Since 0.2.0: `GET /v1/openapi.json` serves an OpenAPI 3.1 document of every rout
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
 | `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
-| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.3.0", "storeFormat": 14, "genaiMapping": 4}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
+| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.4.0", "storeFormat": 14, "genaiMapping": 4}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
 | `GET /v1/openapi.json` | | The OpenAPI 3.1 document of the HTTP API (see above). With keys it needs the `read` right. Since 0.2.0 |
 | `GET /healthz` | | `200` `ok` while the server takes writes. `503` with one line of text while it refuses them: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` (section "A full disk"). Queries can still answer then. While a server with `--upgrade auto` upgrades its store: `503` and how far it is (section "Upgrade a store in place"). A server that is read-only by its flags says `ok`. |
 
@@ -1029,7 +1029,7 @@ docker run --rm \
   -p 127.0.0.1:4318:4318 \
   -p 127.0.0.1:4317:4317 \
   -v magpie-data:/data \
-  ghcr.io/magpiedb/magpie-server:0.3.0
+  ghcr.io/magpiedb/magpie-server:0.4.0
 ```
 
 The `Dockerfile` in the repo root builds the same image from the sources (some minutes): `docker build -t magpie-server .`, then use `magpie-server` as the image name.
@@ -1042,7 +1042,7 @@ Make a key. It prints the key, only this once:
 
 ```sh
 mkdir magpie-config
-docker run --rm ghcr.io/magpiedb/magpie-server:0.3.0 \
+docker run --rm ghcr.io/magpiedb/magpie-server:0.4.0 \
   keygen --rights read,write >> magpie-config/keys.jsonl
 ```
 
@@ -1054,7 +1054,7 @@ docker run --rm \
   -p 4317:4317 \
   -v magpie-data:/data \
   -v "$PWD/magpie-config:/config:ro" \
-  ghcr.io/magpiedb/magpie-server:0.3.0 \
+  ghcr.io/magpiedb/magpie-server:0.4.0 \
   --auth keys --keys-file /config/keys.jsonl \
   --tls-cert /config/cert.pem --tls-key /config/key.pem
 ```
@@ -1074,7 +1074,7 @@ Compose, with no keys (an app in the same file sends to the service name `magpie
 ```yaml
 services:
   magpie:
-    image: ghcr.io/magpiedb/magpie-server:0.3.0   # or: build: . (from this repo)
+    image: ghcr.io/magpiedb/magpie-server:0.4.0   # or: build: . (from this repo)
     command: ["--allowed-host", "magpie"]   # added to the image's own flags
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
@@ -1115,7 +1115,7 @@ spec:
       securityContext: {runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: magpie
-          image: ghcr.io/magpiedb/magpie-server:0.3.0
+          image: ghcr.io/magpiedb/magpie-server:0.4.0
           args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
                  "--allowed-host", "magpie.observability.svc.cluster.local"]
           ports: [{containerPort: 4318}, {containerPort: 4317}]

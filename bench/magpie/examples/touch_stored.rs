@@ -42,7 +42,7 @@ fn main() {
     assert!(matches!(case, "append" | "live" | "again"), "usage: touch_stored append|live|again [scratch folder]");
     let root = args.get(1).map_or_else(std::env::temp_dir, Into::into);
     let dir = root.join(format!("magpie-touch-stored-{}", std::process::id()));
-    let open = || Store::open(&dir, Options { durability: Durability::None, commit_interval: None, ..Default::default() }).unwrap();
+    let open = || Store::open(&dir, Options { durability: Durability::None, commit_interval: None, pieces: false, ..Default::default() }).unwrap();
     let mut st = open();
     for from in (0..TRACES).step_by(500) {
         st.write(traces(from, 500)).unwrap();
