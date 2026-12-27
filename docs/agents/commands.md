@@ -7,6 +7,7 @@ Every command exactly as it was in the root `AGENTS.md`, grouped by area. S3 tes
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
+scripts/test-core.py   # the same tests but `load_memory`, two test files at a time, on a RAM disk (ANU-158, results/anu158-tool-calls/suite-ram.txt). It prints one line for each file, and where the logs are; exit 1 when one fails. After a change of the memory of a load, run `--test load_memory` too
 scripts/ram.sh cargo test --release -p magpiedb --test smoke   # any test command with its stores on a RAM disk: no wait for the drive (ANU-158, results/anu158-tool-calls). Not for `load_memory` (GB of stores) and never for a timed run
 cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with stores that make pointers (Options::pieces, ANU-72 change 3b-2): prints the long texts and shapes it made, the counts of the pointer writer and what the invariant checks saw; fails under a floor
 cargo test --release -p magpiedb --test trace_memory   # the bytes that get_trace allocates with pieces on against off, on seven traces (D611); TRACE_SPANS=100000 and `-- --nocapture` print the table of F159

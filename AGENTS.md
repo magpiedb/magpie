@@ -88,7 +88,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpiedb -- --test-threads=4   # engine tests
+scripts/test-core.py   # engine tests, but `load_memory`
 scripts/ram.sh cargo test --release -p magpiedb --test smoke   # RAM disk
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 bench/magpie/run.sh dev zstd9-b1048576   # exit 1 on a wrong answer
