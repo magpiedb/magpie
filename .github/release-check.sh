@@ -1,6 +1,6 @@
 #!/bin/sh
-# A release must never be built with a test feature of magpiedb (crates/core/Cargo.toml): `pieces-default` (with it
-# `Options::default().pieces` is true and every store cuts its long texts), `test-record-blocks` (with it
+# A release must never be built with a test feature of magpiedb (crates/core/Cargo.toml): `pieces-off-default` (with
+# it `Options::default().pieces` is false and a store keeps every repeat of a text whole), `test-record-blocks` (with it
 # MAGPIE_TESTING_RECORD_BLOCK sets the size of the blocks of a log record), `test-pieces-by-hand` (with it a test
 # can write span documents with pointers by hand, `testing::BY_HAND`), `test-gen-layout` (with it
 # MAGPIE_TESTING_GEN_LAYOUT=1 makes every new store in the generation layout, with an old store beside it) or
@@ -27,7 +27,7 @@ cd_root() { cd "$(dirname "$0")/.."; }
 manifests() {
   (cd_root && cargo metadata --no-deps --format-version 1) | python3 -c '
 import json, sys
-TEST = ["pieces-default", "test-record-blocks", "test-pieces-by-hand", "test-gen-layout", "test-next-format"]  # the test features of magpiedb
+TEST = ["pieces-off-default", "test-record-blocks", "test-pieces-by-hand", "test-gen-layout", "test-next-format"]  # the test features of magpiedb
 bad = []
 for p in json.load(sys.stdin)["packages"]:
     if p["name"] == "magpiedb":
@@ -73,7 +73,7 @@ case "${1:-}" in
     me="$(cd "$(dirname "$0")" && pwd)/release-check.sh"
     cd_root
     lib() { ls "$1"/release/libmagpie_node.so "$1"/release/libmagpie_node.dylib "$1"/release/magpie_node.dll 2>/dev/null | head -1; }
-    features="pieces-default test-record-blocks test-pieces-by-hand test-gen-layout test-next-format"
+    features="pieces-off-default test-record-blocks test-pieces-by-hand test-gen-layout test-next-format"
     # One folder for every build, so that the dependencies compile once. Never `target`: no test library may lie where a
     # release is built.
     dir=target/test-feature-self-test

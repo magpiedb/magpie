@@ -595,6 +595,29 @@ mod real_disk {
         Ok(())
     }
 
+    /// A full disk that a thread of the index meets first (here the store has no write log). The next write comes after
+    /// that thread has ended, and its error still says that the disk is full, not only that a thread ended.
+    #[test]
+    fn a_full_disk_that_ends_a_thread_of_the_index_is_named() -> Result<()> {
+        let disk = Disk::new("index-thread", 40);
+        let o = Options { min_free_bytes: Some(0), durability: Durability::None, commit_interval: None, load_memory_bytes: Some(0), pieces: false, ..Default::default() };
+        let st = Store::open(disk.mnt.join("store"), o)?;
+        let mut filler = std::fs::File::create(disk.mnt.join("filler"))?;
+        while filler.write_all(&[0x5a; 1 << 16]).is_ok() {}
+        let mut n = 0;
+        let e = loop {
+            n += 1;
+            assert!(n < 400, "400 spans of 256 KB were accepted on a full disk");
+            if let Err(e) = st.write(vec![big(n, 256 << 10)]) {
+                break e;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50)); // the thread of the index can end here
+        };
+        assert!(e.disk_full(), "write {n}: {e}");
+        assert!(matches!(st.health(), Health::Failed(_)), "{:?}", st.health());
+        Ok(())
+    }
+
     /// Every live process (not a zombie) as (pid, parent, process group).
     fn processes() -> Vec<(u32, u32, u32)> {
         let out = Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,stat="]).output().expect("ps");

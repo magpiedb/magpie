@@ -452,7 +452,8 @@ fn finish(out: &Path, mut v: Value) -> R<()> {
     let bad: Vec<String> = rs.iter().filter(|r| r["ok"] != true).map(|r| r["key"].as_str().unwrap_or("?").to_string()).collect();
     v["status"] = if bad.is_empty() && !rs.is_empty() { "ok".into() } else { "fail".into() };
     v["failed"] = json!(bad);
-    v["pieces_default_build"] = magpiedb::testing::PIECES_DEFAULT.into();
+    // true: a test feature of the engine changed the default of the option, and gate 6 refuses the build
+    v["pieces_default_build"] = magpiedb::testing::PIECES_OFF_DEFAULT.into();
     fs::write(out, serde_json::to_string_pretty(&v).unwrap())?;
     println!("{}", json!({"out": out, "status": v["status"], "results": rs.len(), "failed": bad.len()}));
     if v["status"] != "ok" {

@@ -383,7 +383,7 @@ def report(folder, stage=False):
         title = (f"# SpurDB {v} and Magpie {plan['commit'][:12]}\n\n"
                  f"All rows share session {plan['run']}, started {plan['created']}. "
                  "Question times are median / p95 milliseconds. A difference under 10% is a tie. "
-                 "Each row compares default Magpie to the better SpurDB format. "
+                 "Each row compares default Magpie (pieces on) to the better SpurDB format. "
                  "SpurDB acknowledges S3 writes after upload. Magpie acknowledges on local disk.\n")
         (report_dir / f"SpurDB-{v}.md").write_text(title + tables)
     if stage:

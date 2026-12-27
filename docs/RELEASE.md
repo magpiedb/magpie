@@ -103,7 +103,7 @@ By the workflow: `gh workflow run crate-release.yml --ref v0.1.0 -f publish=true
 
 If the second upload fails, the copy alone on crates.io does no harm: fix the cause and run `cargo publish -p magpiedb`.
 
-The lines "ignoring test ... is not included in the published package" (one for each file of `crates/core/tests/`: 40 on 2026-12-05) are expected: the tests are not in the package (they need `testdata/` of the repo). So is the line "ignoring `package.build` entry `build.rs`": out of the package on purpose, the published crate refuses its test features `pieces-default`, `test-record-blocks` and `test-pieces-by-hand` (D340). Before the publish, `.github/package-check.sh` must end with `package-check: passed` (it builds against the package as a user of crates.io would; CI job `packages_pack` runs it too).
+The lines "ignoring test ... is not included in the published package" (one for each file of `crates/core/tests/`: 40 on 2026-12-05) are expected: the tests are not in the package (they need `testdata/` of the repo). So is the line "ignoring `package.build` entry `build.rs`": out of the package on purpose, the published crate refuses its test features `pieces-off-default`, `test-record-blocks` and `test-pieces-by-hand` (D340). Before the publish, `.github/package-check.sh` must end with `package-check: passed` (it builds against the package as a user of crates.io would; CI job `packages_pack` runs it too).
 
 Check:
 - <https://crates.io/crates/magpiedb> shows 0.1.0; <https://docs.rs/magpiedb/0.1.0> builds (some minutes).

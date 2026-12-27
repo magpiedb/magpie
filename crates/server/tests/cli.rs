@@ -51,6 +51,8 @@ fn a_wrong_flag_gives_the_reason_and_a_hint() {
         (&["keygen", "--rights", "read", "--expires", "tomorrow"], "give a date (2027-01-31)"),
         (&["import", "--dir", d, "--format", "csv", "file"], "--format \"csv\""),
         (&["import", "--dir", d, "file"], "--format is required"),
+        (&["--dir", d, "--pieces=no"], "--pieces \"no\": must be on or off"),
+        (&["--dir", d, "--pieces", "no"], "\"no\" is no command and no flag"),
         (&["--dir", d, "--store-block-kb", "3"], "from 4 to 16384"),
         (&["--dir", d, "--store-block-kb", "262144"], "from 4 to 16384"),
         (&["--s3", "s3://b/p", "--read-only", "--cache-dir", d, "--store-block-kb", "256"], "--store-block-kb is for the writer"),

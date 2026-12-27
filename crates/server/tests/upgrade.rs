@@ -251,6 +251,8 @@ fn the_flags_of_upgrade() {
     }
     let help = upgrade(&work, "help", &["--help"]);
     assert!(help.ok() && help.stdout.contains("--finalize") && help.stdout.contains("--undo") && help.stdout.contains("--check"), "{help:?}");
+    // What it does with a store that ever had pieces (crates/core/tests/upgrade.rs, `a_store_with_pieces_is_rebuilt_whole`).
+    assert!(help.stdout.contains("written with pieces again, also with off"), "{help:?}");
     // A folder that is no store: a failure that says so, and nothing is made.
     let none = work.join("none");
     for flags in [&["--check"][..], &[], &["--finalize"], &["--undo"]] {

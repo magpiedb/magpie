@@ -54,6 +54,8 @@ for (const p of ['small', 'real-wildchat', 'heavy']) {
     if (r) rows[p].push(r);
   }
 }
+// `me` is Magpie with pieces OFF, as in the tables of the pages (F105; off was the default then). `pieces` is with pieces
+// on, the default since D710: the release tables call that one the default.
 const me = p => rows[p].find(r => r.eng === 'magpie');
 const find = re => { const hit = [], walk = d => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const x = path.join(d, f.name); if (f.isDirectory()) walk(x); else if (re.test(x)) hit.push(x); } };
   walk(`results/fair/${M}`); walk(`results/fair-latest/${M}`); return hit.sort((a, b) => a.length - b.length)[0]; };
@@ -69,7 +71,7 @@ const is = (what, ok) => { checked++; if (release) audit.push([ok ? 'still true'
 const DATA = ['small', 'real-wildchat', 'heavy'];
 { // README.md has one short table and one sentence; every other number is in the docs.
   const file = 'README.md', t = fs.readFileSync(file, 'utf8'), section = t.slice(t.indexOf('## Performance'), t.indexOf('## Learn more'));
-  if (release && digest(section) !== '3ab4fa2090bbf324e7778e7228e23c747e485b27b86548c5b6991a4382ca0f19')
+  if (release && digest(section) !== '661909aa2b350cfb3c93a5767cea034f4e86c339d1286dd438ae6a1b37ee237d')
     throw new Error(file + ' benchmark wording changed, review the audit patterns first');
   const q = (id, p) => me(p).q[id][0], rival = (id, p) => bestRival(rows[p], r => r.q[id]?.[0])[1];
   const size = p => bestRival(rows[p], r => r.L, r => r.Lx)[1];
@@ -80,18 +82,18 @@ const DATA = ['small', 'real-wildchat', 'heavy'];
   line(/\| Disk \| \*\*([\d.]+)% and ([\d.]+)% smaller\*\* on two, ([\d.]+)% larger on one/,
     ...['small', 'heavy'].map(p => (1 - me(p).L / size(p)) * 100), (me('real-wildchat').L / size('real-wildchat') - 1) * 100);
   line(/\| Read one whole run \| \*\*Slower\*\*: ([\d.]+) to ([\d.]+) ms, the best engine ([\d.]+) to ([\d.]+) ms/, ...all(p => q('Q4', p)), ...all(p => rival('Q4', p)));
-  line(/\| Load \| \*\*Slower\*\*: ([\d.]+)x to ([\d.]+)x with 0\.1\.0/, ...all(p => me(p).load / bestRival(rows[p], r => r.load)[1]));
+  line(/\| Load \| \*\*Slower\*\*: ([\d.]+)x to ([\d.]+)x with the build before 0\.1\.0/, ...all(p => me(p).load / bestRival(rows[p], r => r.load)[1]));
   const wins = id => DATA.filter(p => q(id, p) <= rival(id, p)).length;
   is(`${file}: the fastest in 3 queries on every data set`, Q.filter(id => wins(id) === 3).length === 3);
   is(`${file}: and in 1 more on two data sets`, Q.filter(id => wins(id) === 2).length === 1 && Q.filter(id => wins(id) === 1).length === 0);
-  if (release) is(`${file}: "measured with release 0.1.0", "0.2.0 loads 3 to 7 times as fast"`, false);
+  if (release) is(`${file}: "measured with a development build of 0.1.0", "0.2.0 loads 3 to 7 times as fast"`, false);
 }
 {
   const file = 'docs-site/benchmarks.mdx';
   const t = fs.readFileSync(file, 'utf8'), lines = t.split('\n');
   if (release) {
     // Stop if new wording might have fallen outside the audited set of claims.
-    if (digest(t.slice(0, t.indexOf('## One billion'))) !== '0168d843d56ce377d652f5779eb5ced435a7965ec34db6980989cc7d37ba8d42') throw new Error(file + ' benchmark wording changed, review the audit patterns first');
+    if (digest(t.slice(0, t.indexOf('## One billion'))) !== 'ac68058aa76a599b6269d7fa62aa7ee21ab2c2992fee76076ddd78259b631976') throw new Error(file + ' benchmark wording changed, review the audit patterns first');
     prose({rows, me, pieces, file, eq, is, other});
     if (digest(t.slice(t.indexOf('## One billion'), t.indexOf('## Run it yourself'))) !==
         'f7a2f2f158b9f906477e7cfc839fdba10dd224a4256995c4844d5020fe3256fc')
@@ -148,7 +150,7 @@ const DATA = ['small', 'real-wildchat', 'heavy'];
   for (const p of ['small', 'real-wildchat', 'heavy']) for (const id of Q) {
     const best = bestRival(rows[p], r => r.q[id]?.[0])[1], was = me(p).q[id][0] <= best, now = pieces(p).q[id][0] <= best;
     if (!release || id !== 'Q8' || p === 'real-wildchat')
-      is(`${file}: "every other result stays" with pieces on, ${id} ${p}`, was === now || (id === 'Q8' && p !== 'real-wildchat'));
+      is(`${file}: "every other win and loss stays" with pieces on, ${id} ${p}`, was === now || (id === 'Q8' && p !== 'real-wildchat'));
   }
   const gap = ['Q1', 'Q3'].flatMap(id => ['small', 'real-wildchat', 'heavy'].map(p => me(p).q[id][0] - bestRival(rows[p], r => r.q[id]?.[0])[1])).sort((x, y) => x - y);
   b(/The Q1 and Q3 losses are ([\d.]+) to ([\d.]+) ms/, gap[0], gap[5]);
@@ -165,7 +167,7 @@ if (preflight) {
 }
 if (release) {
   fs.mkdirSync(report, { recursive: true });
-  fs.writeFileSync(path.join(report, 'ROWS.md'), releaseTables({rows, me, pieces, plan: session.plan, headings}));
+  fs.writeFileSync(path.join(report, 'ROWS.md'), releaseTables({rows, off: me, on: pieces, plan: session.plan, headings}));
   fs.writeFileSync(path.join(report, 'claims.tsv'), [['status', 'benchmark claim', 'old', 'new'], ...audit].map(x => x.join('\t')).join('\n') + '\n');
   console.log(checked + ' checks, ' + wrong.length + ' claims need editing. Read claims.tsv and ROWS.md in ' + report);
   process.exit(0);
