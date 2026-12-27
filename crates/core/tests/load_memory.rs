@@ -109,15 +109,21 @@ struct Kind {
 }
 
 fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
+    // The text of the last step of a chat: made once for its trace.
+    let (mut chat, mut chat_of) = (String::new(), usize::MAX);
     (from..from + k.batch)
         .map(|i| {
             let mut s = Span::new(format!("trace-{:08}", i / 10), format!("span-{i:09}"), "tool_call", 1_760_000_000_000 + i as i64 * 10);
             s.input = match k.chat {
                 false => text(k.input, next, k.vocabulary),
                 true => {
-                    let mut all = text(k.input, &mut (i as u64 / 10 + 1), k.vocabulary);
-                    all.truncate(k.input * (i % 10 + 1) / 10);
-                    all
+                    if chat_of != i / 10 {
+                        (chat, chat_of) = (text(k.input, &mut (i as u64 / 10 + 1), k.vocabulary), i / 10);
+                    }
+                    // With room for the whole text, as every step had when each made it: the callers hold the same bytes.
+                    let mut step = String::with_capacity(chat.capacity());
+                    step.push_str(&chat[..k.input * (i % 10 + 1) / 10]);
+                    step
                 }
             };
             (s.name, s.ended_at) = (format!("step {}", i % 10), Some(s.started_at + 5));

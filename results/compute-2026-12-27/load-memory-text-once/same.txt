@@ -1,0 +1,17 @@
+# run https://github.com/magpiedb/magpie/actions/runs/52082314653 job 161041739684. The same code as this branch.
+Linux 7.0.0-1024-azure x86_64, 4 CPUs, rustc 1.101.0 (4fe83d837 2026-12-22), commit 803da785, base 83d9ad6f
+the parts of load_memory.rs that make the spans: old 2131 bytes, new 2555
+    Finished `release` profile [optimized] target(s) in 2m 32s
+     Running tests/same_spans.rs (target/release/build/magpiedb/3633dea91e57fadd/out/same_spans-3633dea91e57fadd)
+running 1 test
+long texts: 48000 spans, 2746 MB of text, old b82fc8a32615a43d, new b82fc8a32615a43d
+long texts, and a worker that stands still: 24000 spans, 1373 MB of text, old 7562297ea700690b, new 7562297ea700690b
+texts larger than a group: 16 spans, 1831 MB of text, old 073c43f3a8977109, new 073c43f3a8977109
+every word is new: 60000 spans, 114 MB of text, old 6f04c6721f529252, new 6f04c6721f529252
+test same has been running for over 60 seconds
+small spans with many attributes: 900000 spans, 56 MB of text, old 97077973461c0352, new 97077973461c0352
+every step of a chat holds the one before: 48000 spans, 2517 MB of text, old 1b682566950106ae, new 1b682566950106ae
+chats of one word: 48000 spans, 2517 MB of text, old 433266b35f713168, new 433266b35f713168
+one write larger than a group: 20000 spans, 572 MB of text, old 5bc7217b3291c842, new 5bc7217b3291c842
+test same ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 116.65s
