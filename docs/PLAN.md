@@ -1136,3 +1136,9 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D735 | BUILT, with and without pieces. For the last eighth of a group its segment may hold an eighth more (`build`). A segment that got full there left a very small one behind it. |
 | D736 | BUILT. In a load the words of a text with a pointer are made after the table has changed, for the texts of a batch side by side (`plan::finish_all`). The writer thread keeps every decision that has an order. The room comes first (`plan::Room`), so nothing is refused later; a text with no room to wait gets its words at once. |
 | D737 | BUILT. At most 4 threads make words, and never more than the load has workers. With 8 the workers of the groups had too few CPUs, and the load was not faster (F210). |
+
+## The word lists of a cold S3 reader (2026-12-27)
+
+| id | decision |
+|---|---|
+| D755 | BUILT. A text search opens the word lists it needs in a segment with one read, joined while the bytes between them are at most 5% of the lists. No format or API change. Not chosen: the whole `.term` file at its first read (a question by trace id would fetch every word), and a larger block (every small read pays). Numbers: F220. |

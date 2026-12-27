@@ -4,6 +4,10 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 ## Unreleased
 
+### Faster
+
+- **The first text search of a server that reads from S3 makes fewer requests.** A count with an empty cache made 3 to 6 requests in a small test store, before 9 to 17: [F220](docs/FINDINGS.md).
+
 ### Fixed
 
 - **A score with a key over 65,530 bytes is refused.** The key is its ids, name, source, author and eval id, with 3 or 6 bytes between them. Before, the same score written again was stored next to the first. A store that has one still opens.
