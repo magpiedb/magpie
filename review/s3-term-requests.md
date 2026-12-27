@@ -59,3 +59,15 @@ $ wc -l diff-main.txt ; diff diff-main.txt diff-merged.txt ; echo $?
 - `cargo test --release -p magpie-s3 -p magpie-s3-fault` (no network): 42 + 8 passed, 0 failed.
 - `cargo check --workspace --all-targets`: finished, exit 0.
 - `cargo test --release -p magpiedb --features pieces-off-default -- --test-threads=4`: 2 tests of `tests/upgrade.rs` fail: `a_cleanup_that_fails_does_not_hide_the_cause` (upgrade.rs:1581) and `check_only_reads_and_every_command_removes_a_leftover` (upgrade.rs:1551). **Not a finding:** the same two fail at the same lines on plain `origin/main` in this container (`cargo test --release -p magpiedb --features pieces-off-default --test upgrade` in a tree of 970796d5: 36 passed, 2 failed). The container runs as root (`id -u` is 0); I did not look further for the cause.
+
+## Part 4. Planted bugs (in progress)
+
+Each bug alone, in a tree of the merge. Run for each: the Tantivy test file, the unit tests of `magpie-s3`, and my answer comparison.
+
+- P1, each joined field gets the dictionary of the first one: caught (`neighbour_dictionaries_are_read_with_one_read`, the S3 count test, my comparison: all panic).
+- P2, the 5% rule never stops a join: caught by `neighbour_dictionaries_are_read_with_one_read` only.
+- P3, a list that is open is opened again: caught by the Tantivy test and the S3 count test.
+- P4, `open_lists` never names the two text fields: caught by the S3 count test.
+- P5, `every_text` always true in `Store::count`: NOT caught by these three. A wider run follows.
+- P6, the one read of `TermDictionary::open` taken out: caught by the Tantivy test and the S3 count test.
+- P7 to P9: running.
