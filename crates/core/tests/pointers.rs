@@ -1337,12 +1337,15 @@ fn a_span_with_the_same_texts_keeps_its_pieces_after_a_reopen() -> Result<()> {
             check(&stores, "two or three in one write", &finds())?;
         }
     }
-    // A text that no span points to can be whole now (so both of the last span). Every other one is as it was.
+    // A question with own pieces is as it was: later spans point to it. (No span points to an answer, nor to the last
+    // question: those are planned as any new text.)
     let now = pieces(&stores[0])?;
-    for (i, (now, before)) in now.iter().zip(&before).take(11).enumerate() {
+    let mut same = 0;
+    for (i, (now, before)) in now.iter().zip(&before).take(11).enumerate().filter(|(_, (_, b))| !b.texts[0].own.is_empty()) {
         assert_eq!(now.texts[0], before.texts[0], "the question of span {i}");
-        assert!(now.texts[1] == before.texts[1] || now.texts[1].own.is_empty() && !now.texts[1].has_recipe, "the answer of span {i}: {now:?}");
+        same += 1;
     }
+    assert!(same >= 8, "{same} questions have own pieces");
     // The question of a span differs. Later ones point to that of span 4, so the hour is written again.
     for (i, rebuilt) in [(11, 0), (4, 1)] {
         stores = reopen(stores, &dirs, &manual())?;
