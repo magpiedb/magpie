@@ -12155,3 +12155,70 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 - One request at a time, no real bucket. Queries with steps keep the small windows. `*word*` over 30 days still costs more than its list.
 - OPEN: with an empty query, the window loop does not end when two traces start near both ends of a 64-bit number of milliseconds. OTLP cannot send such times; a file made by hand can.
+
+## F208. A load with pieces left more segments than one without; now it leaves as many or fewer
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, busy with other work. One run for each number. Files: `results/anu72-writes/segments.jsonl`. Decisions D730, D733 to D735.
+
+**Why it matters.** Each query looks at each segment. A load with pieces left up to twice as many, so searches after a load cost more.
+
+**The causes**, found with a print line for each group of a load:
+
+- The memory of the pieces (141 MiB) came off the groups, so each group was smaller.
+- The room of a document was counted with its list of values two times, so a group ended early.
+- The documents of a load with pieces hold 4 to 5% more, so a set could need one group more.
+- A commit for the facts or for the time cut a group in two.
+- A segment that got full near the end of a group left a very small one behind it.
+
+| Segments, bytes of the store | Off, before | Off, now | On, before | On, now |
+|---|---|---|---|---|
+| `small`, load | 19, 468,295,448 | 17, 465,775,190 | 24, 490,016,520 | **17**, 475,528,444 |
+| `small`, extra load | 22, 524,339,128 | 20, 521,837,151 | 28, 557,701,100 | **20**, 533,202,461 |
+| `heavy`, load | 64, 1,592,851,759 | 64, 1,592,852,187 | 70, 1,089,281,384 | **64**, 1,080,507,327 |
+| `heavy`, extra load | 10, 1,777,050,103 | 10, 1,777,050,203 | 17, 1,082,909,167 | **10**, 1,078,416,507 |
+| `real-wildchat`, load | 14, 537,474,002 | 13, 536,321,432 | 28, 538,438,950 | **12**, 530,866,683 |
+
+Before is commit 542920d8, now is c86c12c5.
+
+**What stays.** Right after a load `small` is 2.1% larger with pieces, and 2.2% after the extra load: its texts repeat little, and each segment has its own word lists.
+
+**An import with little memory** (`magpie-server import`, one run each, `results/anu72-writes/import.jsonl`, code c86c12c5). Segments, and the peak memory of the process in MiB:
+
+| `--memory-mb` | `small`, off | `small`, on | `real-lmcache`, off | `real-lmcache`, on |
+|---|---|---|---|---|
+| 960 | 5, 514 | 5, 638 | 6, 541 | 6, 529 |
+| 971 | 28, 780 | 27, 660 | 51, 621 | 15, 584 |
+| 1,024 | 24, 851 | 24, 695 | 44, 578 | 14, 677 |
+| 1,434 | 24, 1,301 | 24, 1,167 | 45, 771 | 12, 740 |
+| 2,048 | 21, 1,697 | 21, 1,557 | 38, 1,105 | 11, 1,188 |
+
+An import works on several threads from 971 MiB, with pieces and without. Before, it did so with pieces at 1,434 but not at 1,024 (commit 542920d8, `small`). Under 971 there are no groups: one thread, few segments. No peak was over its limit.
+
+**A slow machine.** The first rule for the time let a load commit only in the last fifth of it. On the macOS machine of GitHub a group of the test took longer than that fifth, so a commit still cut one. Now the rule asks if the NEXT group would end too late (735c7865).
+
+**Tests.** `a_commit_of_a_load_cuts_no_group_short`, `a_commit_of_a_load_for_its_time_cuts_no_group_short`, `the_end_of_a_group_is_no_segment_of_its_own`, `import_with_pieces`, `the_room_of_a_planned_document_is_enough`.
+
+## F209. A span that is sent again after a restart costs no more with pieces; one with a changed text does
+
+**Status: COUNTED, no time is a result.** Date: 2026-12-27. Instructions of the process for one `upsert` and its commit, one run each. Files: `results/anu72-writes/probes.jsonl`. Decisions D731, D732.
+
+**The store.** One trace of 128 steps, each with the whole chat before it, so most of a text is in earlier steps. The table has the instructions with pieces, divided by those without.
+
+| What is sent | Before (542920d8) | Now (735c7865) |
+|---|---|---|
+| An early step again, same span, after a restart | 5.75 | **0.66** |
+| The same, no restart, after a quiet time | 6.04 | **0.56** |
+| The same, no restart | 1.04 | 1.04 |
+| The last step again, after a restart | 1.01 | 1.03 |
+| The first step again, after a restart | 1.04 | 1.07 |
+| Two new steps, after a restart | 1.53 | 1.49 |
+| All 128 steps again, after a restart | 2.03 | 1.98 |
+| An early step with a CHANGED text, after a restart | 6.44 | 6.34 |
+
+**The cause of the 5.75.** After a restart nothing in memory knew the text, so it was written whole. Its pieces went, later steps pointed to them, and the whole hour was read and written again. Now the stored span is read first (D732).
+
+**What stays over 1.30.** The changed text: later steps point to its old pieces, so the hour is written again (`hours_rebuilt` 1). Two new steps, and a trace that is sent again whole: OPEN, the work is not split further here.
+
+**The answers.** The export and two answers are equal in the four stores of each row (before and now, with pieces and without).
+
+**Tests.** `a_span_with_the_same_texts_keeps_its_pieces_after_a_reopen` and `a_span_that_is_sent_again_after_a_reopen_is_not_written`.
