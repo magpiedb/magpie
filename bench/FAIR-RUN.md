@@ -159,7 +159,7 @@ What changes on Linux (`bench/fair-host.mjs`, fail closed; tests LX in `bench/fa
 - The server lane is the harness default, `SERVER_MEM=6g SERVER_CPUS=8` per container, on a machine of 16 vCPU and 64 GiB: no VM sits between Docker and the machine. The in-process engines run with no cap, as on the laptop. Embedded and server engines stay two groups.
 - Results: `results/fair/<machine>-<date>/` (pinned lane), `results/fair-latest/<machine>-<date>/`, `results/fair-doris/<machine>-<date>/`. A run on one machine type compares only with runs on the same type, back to back (F21).
 - For the release rerun, use [the release commands and recovery steps](../docs/RELEASE-BAR.md#measure-the-release-on-one-ec2-machine). `bench/ec2/release-numbers.sh` measures Magpie with both settings, then compares it with SpurDB. Keep the 2026-12-05 rivals in place and label both sessions on every mixed row (F21).
-- For Magpie alone, `FAIR_PIECES=1 ONLY=magpie RESULTS=<absolute new folder> bench/run-fair.sh <profile> nodocker` runs pieces behind the gate with a manifest. Use a separate folder for the default run. The runner ignores `PIECES` from the calling shell.
+- For Magpie alone, `FAIR_PIECES=1 ONLY=magpie RESULTS=<absolute new folder> bench/run-fair.sh <profile> nodocker` runs the default store (pieces on, D710) with the quiet check and a manifest. Without `FAIR_PIECES=1` pieces are off: use a separate folder for that run. The runner ignores `PIECES` from the calling shell.
 
 ## How a run is kept clean (`bench/run-fair.sh`)
 

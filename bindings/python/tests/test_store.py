@@ -588,6 +588,18 @@ class StoreTest(unittest.TestCase):
             z.commit()
             self.assertEqual(z.count({"text": {"words": "refund"}}), 5)
 
+    def test_options_a_repeated_text_is_kept_once_by_default(self):
+        text = " ".join(f"word{i * 7919 % 5000}" for i in range(1200))
+        for options, kept in [({}, True), ({"pieces": True}, True), ({"pieces": False}, False)]:
+            path = new_dir()
+            with Store.open(path, **QUIET, **options) as s:
+                s.write([{"traceId": "t", "spanId": f"s{i}", "kind": "k", "startedAt": i, "input": text} for i in (1, 2, 3)])
+                s.commit()
+                self.assertEqual([x["input"] for x in s.get_trace("t")], [text] * 3)
+            # The commit of a store holds the number of its next piece: 0 when every text is whole.
+            with open(os.path.join(path, "meta.json")) as f:
+                self.assertEqual(json.loads(json.load(f)["payload"])["next_piece"] > 0, kept, options)
+
     def test_errors_invalid_input_raises_with_the_engine_text_and_the_store_still_works(self):
         with filled() as s:
             bad = [

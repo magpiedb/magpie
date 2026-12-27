@@ -10,7 +10,8 @@ const mb = n => (n / 1e6).toFixed(1);
 const relative = (a, b, low, high) => a === b ? 'equal' : (Math.abs(1 - a / b) * 100).toFixed(2) + '% ' + (a < b ? low : high);
 const outcome = (a, b) => a === b ? 'tie' : a < b ? 'win' : 'loss';
 
-export function tables({ rows, me, pieces, plan, headings }) {
+// `off` and `on`: the stores of this session with pieces off and on. On is the default of the product (D710).
+export function tables({ rows, off, on, plan, headings }) {
   const session = plan.created.slice(0, 10) + ' ' + plan.commit.slice(0, 12) + ' ' + plan.run.slice(-8);
   const dates = session + ' / 2026-12-05';
   const result = [
@@ -23,16 +24,16 @@ export function tables({ rows, me, pieces, plan, headings }) {
   for (const p of profiles) {
     const [name, bytes] = bestRival(rows[p], r => r.L, r => r.Lx);
     const [fastest, secs] = bestRival(rows[p], r => r.load);
-    sizes.push('| ' + [p, dates, mb(me(p).L), mb(pieces(p).L), name + ' ' + mb(bytes),
-      relative(me(p).L, bytes, 'smaller', 'larger'), relative(pieces(p).L, bytes, 'smaller', 'larger')].join(' | ') + ' |');
-    loads.push('| ' + [p, dates, me(p).load.toFixed(2), pieces(p).load.toFixed(2), fastest + ' ' + secs.toFixed(2),
-      relative(me(p).load, secs, 'less time', 'more time'), relative(pieces(p).load, secs, 'less time', 'more time')].join(' | ') + ' |');
+    sizes.push('| ' + [p, dates, mb(on(p).L), mb(off(p).L), name + ' ' + mb(bytes),
+      relative(on(p).L, bytes, 'smaller', 'larger'), relative(off(p).L, bytes, 'smaller', 'larger')].join(' | ') + ' |');
+    loads.push('| ' + [p, dates, on(p).load.toFixed(2), off(p).load.toFixed(2), fastest + ' ' + secs.toFixed(2),
+      relative(on(p).load, secs, 'less time', 'more time'), relative(off(p).load, secs, 'less time', 'more time')].join(' | ') + ' |');
   }
   for (const [label, data, rival] of [['Published MB at rest', sizes, 'Smallest exact rival'], ['Load seconds', loads, 'Fastest rival']]) {
-    result.push('', '### ' + label, '', '| Data | Sessions (Magpie / rivals) | Default | Pieces | ' + rival + ' | Default vs rival | Pieces vs rival |',
+    result.push('', '### ' + label, '', '| Data | Sessions (Magpie / rivals) | Default (pieces on) | Pieces off | ' + rival + ' | Default vs rival | Pieces off vs rival |',
       '|---|---|---:|---:|---|---|---|', ...data);
   }
-  for (const [title, get] of [['Default', me], ['Pieces', pieces]]) for (const [i, rank] of ['median', 'p99'].entries()) {
+  for (const [title, get] of [['Default (pieces on)', on], ['Pieces off', off]]) for (const [i, rank] of ['median', 'p99'].entries()) {
     result.push('', '### ' + title + ', ' + rank + ' ms of seven warm runs', '',
       '| Query | Sessions (Magpie / rivals) | small | real-wildchat | heavy |', '|---|---|---|---|---|');
     for (const q of qids) {
@@ -46,6 +47,7 @@ export function tables({ rows, me, pieces, plan, headings }) {
   return result.join('\n') + '\n';
 }
 
+// `me` is the store with pieces off: the text of the pages has the numbers of F105, which ran with pieces off.
 export function prose({ rows, me, pieces, file, eq, is, other }) {
   const findings = fs.readFileSync('docs/FINDINGS.md', 'utf8');
   const race = findings.slice(findings.indexOf('## F105 '), findings.indexOf('## F106.'));

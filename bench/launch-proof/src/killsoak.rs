@@ -154,7 +154,7 @@ pub fn run(a: Args) -> Res<bool> {
         return usage(format!("less than {min_free} GB free at {}: nothing started", work.display()));
     }
     let store = work.join("store");
-    let mut args = vec!["--dir".to_string(), store.display().to_string()];
+    let mut args = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into()]; // the default, said
     args.extend(server_args.iter().cloned());
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let g = Gen::new(seed, span_bytes, spt, 1_700_000_000_000, Shape::Plain);
