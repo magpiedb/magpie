@@ -73,11 +73,19 @@ pub struct Checked {
 fn differs<T>(m: impl std::fmt::Display) -> Res<T> {
     Err(Fault::Differs(m.to_string()))
 }
+/// The file is over the room of this check (`format.rs`: `COMMON_WORDS`, `COMMON_KEYS`, `RUN_KEYS`). It can be a right
+/// file, and a reader takes it; the writer of this build never makes one. No publish follows.
+fn no_room<T>(m: impl std::fmt::Display) -> Res<T> {
+    Err(Fault::Limit(format!("the check cannot hold this pack in its memory: {m}")))
+}
 
 /// The file `path` must be the pack `id` of this generation, made from `source`. `tmp`: a folder for temporary
 /// files; the check makes a folder of its own in it and removes that one.
-pub fn check(path: &Path, tmp: &Path, id: u64, generation: u32, source: &mut dyn Source) -> Res<Checked> {
-    run(path, tmp, Some((id, generation)), Some(source), false)
+///
+/// `rows`: how many rows the source has. The pack must have exactly these: the check asks the source for the rows of
+/// the FILE, so without this number it did not see rows of the source that the pack does not have.
+pub fn check(path: &Path, tmp: &Path, id: u64, generation: u32, rows: u32, source: &mut dyn Source) -> Res<Checked> {
+    run(path, tmp, Some((id, generation)), Some((rows, source)), false)
 }
 /// The same with no source: the form of the file, and its lists, blocks and masks against its own texts. Not
 /// tested: that a row is the text of its span, the times of the frames, and which rows have no document.
@@ -94,7 +102,7 @@ pub fn check_named(path: &Path, tmp: &Path, id: u64, generation: u32) -> Res<Che
     run(path, tmp, Some((id, generation)), None, true)
 }
 
-fn run(path: &Path, tmp: &Path, expect: Option<(u64, u32)>, source: Option<&mut dyn Source>, form_only: bool) -> Res<Checked> {
+fn run(path: &Path, tmp: &Path, expect: Option<(u64, u32)>, source: Option<(u32, &mut dyn Source)>, form_only: bool) -> Res<Checked> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let dir = tmp.join(format!("pack-check-{}-{}-{nanos:x}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
@@ -156,9 +164,32 @@ struct Entry {
 /// the same run. So every entry of a common key goes to the file of the runs it belongs to, and is read again run by
 /// run. Each file has the runs of some frames that follow each other.
 struct Buckets {
+    dir: PathBuf,
     files: Vec<(PathBuf, BufWriter<File>)>,
     /// The first run of each file.
     starts: Vec<u32>,
+    /// Files that were made.
+    made: usize,
+}
+/// Bytes of a file of entries that is read into memory, at most, unless it has the entries of one run only. A larger
+/// file is first split by run (`Buckets::load`): a pack with few frames and large lists had all its entries in a few
+/// files (`docs/pack-join-fixes.md`, finding 5).
+const BUCKET: u64 = 4 << 20;
+fn read_v(r: &mut impl Read) -> Res<Option<u64>> {
+    let (mut n, mut s, mut c) = (0u64, 0, [0u8]);
+    loop {
+        if r.read(&mut c)? == 0 {
+            return if s == 0 { Ok(None) } else { bad("a file of the check ends inside a number") };
+        }
+        n |= ((c[0] & 127) as u64) << s;
+        if c[0] < 128 {
+            return Ok(Some(n));
+        }
+        s += 7;
+        if s > 63 {
+            return bad("a file of the check has a number that is too long");
+        }
+    }
 }
 impl Buckets {
     fn put(&mut self, run: u32, list: usize, num: u32, e: u64, others: &[u8]) -> Res<()> {
@@ -173,21 +204,65 @@ impl Buckets {
         f.write_all(&head)?;
         Ok(f.write_all(others)?)
     }
-    /// The entries of file `b`, sorted by run, list and number.
-    fn load(&mut self, b: usize) -> Res<(Vec<Entry>, Vec<u8>)> {
-        self.files[b].1.flush()?;
-        let all = std::fs::read(&self.files[b].0)?;
-        std::fs::remove_file(&self.files[b].0)?;
-        let (mut list, mut buf, mut r) = (vec![], Vec::with_capacity(all.len() / 2), all.as_slice());
-        while !r.is_empty() {
-            let run = vget(&mut r)? as u32;
-            let l = cut(&mut r, 1)?[0];
-            let (num, e, len) = (vget(&mut r)? as u32, vget(&mut r)?, vget(&mut r)? as usize);
-            list.push(Entry { run, list: l, num, e, at: buf.len() as u32, len: len as u32 });
-            buf.extend_from_slice(cut(&mut r, len)?);
+    fn file(&mut self) -> Res<(PathBuf, BufWriter<File>)> {
+        let p = self.dir.join(format!("runs-{}", self.made));
+        self.made += 1;
+        Ok((p.clone(), BufWriter::with_capacity(8 << 10, File::create(&p)?)))
+    }
+    /// The entries of the file that has run `run`, sorted by run, list and number, and the runs of that file. `runs`:
+    /// the runs of the pack. A file over `BUCKET` bytes with more than one run is first split into files of fewer
+    /// runs, entry by entry, so what is read into memory is at most `BUCKET` bytes or the entries of one run.
+    fn load(&mut self, run: u32, runs: u32) -> Res<(std::ops::Range<u32>, (Vec<Entry>, Vec<u8>))> {
+        loop {
+            let b = self.starts.partition_point(|s| *s <= run) - 1;
+            let (from, to) = (self.starts[b], self.starts.get(b + 1).copied().unwrap_or(runs));
+            self.files[b].1.flush()?;
+            let size = std::fs::metadata(&self.files[b].0)?.len();
+            if size <= BUCKET || to - from <= 1 {
+                let all = std::fs::read(&self.files[b].0)?;
+                std::fs::remove_file(&self.files[b].0)?;
+                // An entry takes 5 bytes or more of its file.
+                let (mut list, mut buf, mut r) = (Vec::with_capacity(all.len() / 5), Vec::with_capacity(all.len()), all.as_slice());
+                while !r.is_empty() {
+                    let run = vget(&mut r)? as u32;
+                    let l = cut(&mut r, 1)?[0];
+                    let (num, e, len) = (vget(&mut r)? as u32, vget(&mut r)?, vget(&mut r)? as usize);
+                    list.push(Entry { run, list: l, num, e, at: buf.len() as u32, len: len as u32 });
+                    buf.extend_from_slice(cut(&mut r, len)?);
+                }
+                drop(all);
+                list.sort_unstable_by_key(|e| (e.run, e.list, e.num));
+                return Ok((from..to, (list, buf)));
+            }
+            // Split: up to 64 files of the same number of runs each.
+            let k = (size / BUCKET + 1).min(64).min((to - from) as u64);
+            let starts: Vec<u32> = (0..k).map(|i| from + ((to - from) as u64 * i / k) as u32).collect();
+            let mut files = Vec::with_capacity(starts.len());
+            for _ in &starts {
+                files.push(self.file()?);
+            }
+            let (mut r, mut one) = (std::io::BufReader::with_capacity(64 << 10, File::open(&self.files[b].0)?), vec![]);
+            while let Some(run) = read_v(&mut r)? {
+                let mut l = [0u8];
+                r.read_exact(&mut l)?;
+                let mut num = || read_v(&mut r)?.ok_or_else(|| Fault::Wrong("a file of the check ends inside an entry".into()));
+                let (num, e, len) = (num()?, num()?, num()? as usize);
+                one.clear();
+                vput(&mut one, run);
+                one.push(l[0]);
+                vput(&mut one, num);
+                vput(&mut one, e);
+                vput(&mut one, len as u64);
+                let head = one.len();
+                one.resize(head + len, 0);
+                r.read_exact(&mut one[head..])?;
+                files[starts.partition_point(|s| *s as u64 <= run) - 1].1.write_all(&one)?;
+            }
+            drop(r);
+            std::fs::remove_file(&self.files[b].0)?;
+            self.starts.splice(b..b + 1, starts);
+            self.files.splice(b..b + 1, files);
         }
-        list.sort_unstable_by_key(|e| (e.run, e.list, e.num));
-        Ok((list, buf))
     }
 }
 
@@ -286,7 +361,12 @@ impl Check {
         Ok((Check { form_only: false, file, foot, frames: vec![], first_row: vec![], main: vec![], common: HashMap::new(), levels: vec![], sum_words: vec![], sum_runs: vec![], out: Checked::default() }, opened))
     }
 
-    fn all(&mut self, dir: &Path, source: Option<&mut dyn Source>, opened: Opened) -> Res<Checked> {
+    fn all(&mut self, dir: &Path, source: Option<(u32, &mut dyn Source)>, opened: Opened) -> Res<Checked> {
+        let source = match source {
+            Some((rows, _)) if rows != self.foot.rows => return differs(format!("the pack has {} rows, and its source has {rows}", self.foot.rows)),
+            Some((_, source)) => Some(source),
+            None => None,
+        };
         let Opened { start, frames, first_row, main, words, levels, left_out, blocks } = opened;
         (self.frames, self.first_row, self.main) = (frames, first_row, main);
         (self.out.rows, self.out.runs, self.out.frames) = (self.foot.rows, self.foot.runs, self.foot.frames);
@@ -306,10 +386,10 @@ impl Check {
             }
             sum += f.plain as u64;
         }
-        let mut buckets = Buckets { files: vec![], starts };
-        for i in 0..buckets.starts.len() {
-            let p = dir.join(format!("runs-{i}"));
-            buckets.files.push((p.clone(), BufWriter::with_capacity(8 << 10, File::create(&p)?)));
+        let mut buckets = Buckets { dir: dir.to_path_buf(), files: vec![], starts, made: 0 };
+        for _ in 0..buckets.starts.len() {
+            let f = buckets.file()?;
+            buckets.files.push(f);
         }
         (self.sum_words, self.sum_runs) = (vec![0; self.runs()], vec![0; self.runs()]);
         self.list_1(&words, &mut buckets)?;
@@ -330,7 +410,7 @@ impl Check {
 
     /// List 1: its form, the sum of every (word, row) for each run, and the entries of its common words.
     fn list_1(&mut self, list: &List, buckets: &mut Buckets) -> Res<()> {
-        let mut set: Set = vec![];
+        let (mut set, mut word_bytes): (Set, usize) = (vec![], 0);
         for (i, p) in list.pages.iter().enumerate() {
             let (names, rows) = self.page(p)?;
             let (c0, c1) = (p.cuts[0] as usize, p.cuts[1] as usize);
@@ -355,6 +435,10 @@ impl Check {
                     }
                 }
                 if let Some(num) = number {
+                    word_bytes += keys.word().len() + COMMON_WORD;
+                    if word_bytes > COMMON_WORDS {
+                        return no_room(format!("its common words take more than {COMMON_WORDS} bytes"));
+                    }
                     self.common.insert(keys.word().into(), num);
                 }
                 self.out.words += 1;
@@ -395,6 +479,9 @@ impl Check {
                     }
                 }
                 if let Some(num) = number {
+                    if self.levels.iter().map(|l| l.keys.len()).sum::<usize>() + level.keys.len() == COMMON_KEYS {
+                        return no_room(format!("its longer lists have more than {COMMON_KEYS} common keys"));
+                    }
                     level.nums.insert(key, num);
                     level.keys.push(key);
                 }
@@ -437,7 +524,7 @@ impl Check {
     fn texts(&mut self, start: &[u8], mut source: Option<&mut dyn Source>, buckets: &mut Buckets, blocks: &[(Vec<u8>, Vec<u64>)]) -> Res<()> {
         let mut analyzer = crate::tokenizer::analyzer();
         let depth = self.levels.len() + 1;
-        let (mut run, mut bucket, mut entries, mut next): (usize, usize, (Vec<Entry>, Vec<u8>), usize) = (0, usize::MAX, (vec![], vec![]), 0);
+        let (mut run, mut loaded, mut entries, mut next): (usize, std::ops::Range<u32>, (Vec<Entry>, Vec<u8>), usize) = (0, 0..0, (vec![], vec![]), 0);
         let mut input: Vec<u8> = vec![];
         // Of one row: the hashes of its words; for each list the numbers of its common keys. Of one run: the keys
         // that are not common.
@@ -459,9 +546,11 @@ impl Check {
             for _ in 0..runs {
                 let (first, rows, main) = self.run(run);
                 // The entries of the common keys of this run.
-                let b = buckets.starts.partition_point(|s| *s <= run as u32) - 1;
-                if b != bucket {
-                    (bucket, entries, next) = (b, buckets.load(b)?, 0);
+                if !loaded.contains(&(run as u32)) {
+                    // The entries before are freed first: two files are never in memory at once.
+                    entries = (vec![], vec![]);
+                    (loaded, entries) = buckets.load(run as u32, self.runs() as u32)?;
+                    next = 0;
                 }
                 let of = next..next + entries.0[next..].iter().take_while(|e| e.run == run as u32).count();
                 next = of.end;
@@ -548,6 +637,9 @@ impl Check {
                                                     None => {
                                                         if run_keys.insert((n as u8, x, y)) {
                                                             run_sum = run_sum.wrapping_add(key_hash(2, n, x, y));
+                                                            if run_keys.len() > RUN_KEYS {
+                                                                return no_room(format!("run {run} has more than {RUN_KEYS} different keys that are not common"));
+                                                            }
                                                         }
                                                     }
                                                 }

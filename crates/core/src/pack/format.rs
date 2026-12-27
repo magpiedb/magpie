@@ -53,6 +53,24 @@ pub const MAX_WORD: usize = 1023;
 /// Bytes of the footer, without the tail.
 pub const MAX_FOOTER: usize = 4096;
 
+// The room of THIS writer and of THIS check. Not limits of the format (3.10): a reader tests none of them, and a file
+// over one is a right file. They bound the memory of making a pack and of checking it (design 5.2, gate 2: 512 MiB;
+// `docs/pack-join-fixes.md`, findings 4 and 5). Which keys are common is free, and so is the number of lists (3.7): the
+// writer marks no more common keys than these, and ends its lists at a run that is over the other two. The check
+// holds the same things, so it refuses a file over one of them with `Fault::Limit`: no publish, the traces stay live.
+/// The common words of a pack, at most, as bytes: a word counts its bytes and `COMMON_WORD` more.
+pub const COMMON_WORDS: usize = 32 << 20;
+pub const COMMON_WORD: usize = 64;
+/// The common keys of all longer lists of a pack together, at most.
+pub const COMMON_KEYS: usize = 1 << 19;
+/// Entries that the pass of a longer list holds of ONE run, at most: a key with the piece of text that has it (12
+/// bytes), and the same for the common keys of the list before (8 bytes). So at most half of this many different
+/// ones. A run of 4 MiB has at most 2 million positions, so only a text with two words at most positions (the
+/// letters of an escape) can come here.
+pub const RUN_ENTRIES: usize = 4 << 20;
+/// The different keys of all longer lists together that ONE run has, at most.
+pub const RUN_KEYS: usize = RUN_ENTRIES / 2;
+
 // What a part holds (3.2).
 pub const FRAMES: u16 = 1;
 pub const START: u16 = 2;

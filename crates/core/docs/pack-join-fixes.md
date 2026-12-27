@@ -17,7 +17,8 @@ cargo test --release -p magpiedb --test pack_review -- --nocapture --test-thread
 | 1 | the check passes runs in the wrong order | `c1_runs_that_go_back_by_a_step_near_2_64`, `d_changed_files` | `1d187eb` | the same two tests pass, in a release and in a debug build |
 | 2 | the check passes a zstd header with a dictionary id field that says 0 | `c2_a_dictionary_id_field_that_says_0`, `f_zstd_headers` | `ec17a95` | the same two tests pass |
 | 3 | the reader opens a file with a key that is in no run | `c3_a_key_that_is_in_no_run` | `6017354` | the same test passes; two made files in `pack_read.rs` |
-| 4 | memory: one row of short escaped lines | `e_memory_of_escaped_lines` (ignored: it is slow), `e4_escaped_lines_do_not_take_memory_by_their_length` | the commit "finding 4" | the allocator: 7 MiB and 1 MiB where 1,031 and 1,285 were |
+| 4 | memory: one row of short escaped lines | `e_memory_of_escaped_lines` (ignored: it is slow), `e4_escaped_lines_do_not_take_memory_by_their_length` | `7695089` | the allocator: 7 MiB and 1 MiB where 1,031 and 1,285 were |
+| 5 | memory: a few large outputs of ids | `e_memory_of_large_outputs` (ignored: it is slow), `e5_the_writer_marks_no_more_common_keys_than_its_room` | the commit "finding 5" | the allocator: 90 MiB and 65 MiB where 751 and 1,655 were |
 
 ### 1. Runs in the wrong order
 

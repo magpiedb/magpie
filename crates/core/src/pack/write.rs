@@ -43,9 +43,25 @@ pub struct Shape {
     pub level: i32,
     /// Bytes of entries of a list that are held in memory before they go to a sorted file.
     pub chunk: usize,
+    /// How many common keys the writer marks at most, and how much of one run it holds.
+    pub room: Room,
 }
+/// The room of the writer for what grows with the keys of a pack and not with its text. `ROOM` is what the check
+/// before a publish holds too (`format.rs`): the check refuses a pack that was made with more room and used it.
+#[derive(Clone, Copy, Debug)]
+pub struct Room {
+    /// `COMMON_WORDS`: the common words, as bytes.
+    pub common_words: usize,
+    /// `COMMON_KEYS`: the common keys of all longer lists together.
+    pub common_keys: usize,
+    /// `RUN_ENTRIES`: the entries that the pass of a longer list holds of one run.
+    pub run_entries: usize,
+    /// `RUN_KEYS`: the different keys of all longer lists together that one run has.
+    pub run_keys: usize,
+}
+pub const ROOM: Room = Room { common_words: COMMON_WORDS, common_keys: COMMON_KEYS, run_entries: RUN_ENTRIES, run_keys: RUN_KEYS };
 /// The choices of the trial (64 KiB frames, lists 2 to 8, a key in 1 of 5 frames is common, zstd 19).
-pub const SHAPE: Shape = Shape { frame: 64 << 10, start_text: MAX_START, page: 32 << 10, every: 5, depth: 8, blocks: MAX_TABLE, cut: CUT, level: LEVEL, chunk: 32 << 20 };
+pub const SHAPE: Shape = Shape { frame: 64 << 10, start_text: MAX_START, page: 32 << 10, every: 5, depth: 8, blocks: MAX_TABLE, cut: CUT, level: LEVEL, chunk: 32 << 20, room: ROOM };
 pub const LEVEL: i32 = 19;
 /// A run is cut at this many plain bytes, or later when one row alone is large.
 pub const CUT: usize = 1 << 20;
@@ -69,12 +85,6 @@ const LINES: usize = 256 << 10;
 const FIRST: usize = 2 * LINES + AROUND;
 /// Bytes of the sets of rows of the popular blocks that are tried, at most.
 const BLOCK_SETS: usize = 32 << 20;
-/// Entries that the pass of a longer list holds of ONE run, at most: a key with the piece of text that has it (12
-/// bytes), and the same for the common keys of the list before (8 bytes). So at most half of this many different
-/// ones. A run with more ends the lists: this list and all later ones are left out (the number of lists is free,
-/// 3.7), and the answers stay right. A run of 4 MiB has at most 2 million positions, so only a text with two words at
-/// most positions (the letters of an escape) can come here.
-pub const RUN_ENTRIES: usize = 4 << 20;
 
 /// Why a trace is not in the pack. The writer has dropped every row of it; the pack goes on with the next trace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,9 +122,12 @@ pub struct Made {
     pub lists: Vec<[u64; 3]>,
     /// A list had more keys than list 2: it and all later lists are left out.
     pub lists_left_out: bool,
-    /// A list had more entries in one run than the writer may hold (`RUN_ENTRIES`): it and all later lists are left
-    /// out. `lists_left_out` is true then too.
+    /// A list had more entries in one run than the writer may hold (`RUN_ENTRIES`, `RUN_KEYS`): it and all later
+    /// lists are left out. `lists_left_out` is true then too.
     pub lists_over_room: bool,
+    /// Keys that the rule of the frames makes common and that are not marked so, because the pack has as many common
+    /// keys as the writer and the check may hold (`COMMON_WORDS`, `COMMON_KEYS`): words, keys of longer lists.
+    pub common_left_out: [u64; 2],
     pub blocks: u32,
     /// Bytes of each part in the file, by kind (index 1 to 10).
     pub parts: [u64; 11],
@@ -748,6 +761,16 @@ impl<K: Key> Sorter<K> {
         }
         Ok(())
     }
+    /// Called between two keys of one run, where each key of the run is added right after it got its number: a full
+    /// part goes to its file here too, so the sorter holds no more than its room also when one run has many keys. Only
+    /// a part of a megabyte or more: the merge has all files open at once, and with a small room each entry would be
+    /// a file (the tests have a room of one byte; before, 160 made-up packs ended with "too many open files").
+    fn key_done(&mut self) -> Res<()> {
+        if self.buf.len() + self.list.len() * std::mem::size_of::<Entry>() + self.key_bytes >= self.room.max(1 << 20) {
+            self.flush()?;
+        }
+        Ok(())
+    }
     fn flush(&mut self) -> Res<()> {
         if self.list.is_empty() {
             return Ok(());
@@ -1021,19 +1044,23 @@ impl Writer {
     }
 
     /// Writes the pack `id`, generation `generation`, to `path`: written, flushed to the drive, closed. On an
-    /// error no file is left.
+    /// error no file is left. A file that is there already is an error, and that file stays as it is.
     pub fn finish(mut self, path: &Path, id: u64, generation: u32) -> Res<Made> {
         if !self.trace.ended && self.trace.given > 0 {
             self.drop_trace()?;
         }
-        let made = self.write(path, id, generation);
+        // A new file, never one that is there: a name of a pack is never used twice (design 4), and a file that is
+        // there can be a published pack. `File::create` cut it to no bytes, and an error then removed it.
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+        let made = self.write(file, id, generation);
         if made.is_err() {
+            // Only the file that this call made.
             let _ = std::fs::remove_file(path);
         }
         made
     }
 
-    fn write(&mut self, path: &Path, id: u64, generation: u32) -> Res<Made> {
+    fn write(&mut self, file: File, id: u64, generation: u32) -> Res<Made> {
         let shape = self.shape;
         let mut made = Made { rows: self.rows, runs: self.runs.len() as u32, new_text: self.new_text, ..Made::default() };
         within(self.rows as usize, MAX_PACK_ROWS, "rows")?;
@@ -1078,7 +1105,7 @@ impl Writer {
         within(start.len(), MAX_START, "bytes in the start text")?;
         made.start_text = start.len();
         // 3. The frames, packed, straight into the file; and the directory.
-        let mut out = Out { file: BufWriter::with_capacity(1 << 20, File::create(path)?), at: 0, foot: Footer { format: FORMAT, schema: crate::span::SCHEMA_VERSION, tokenizer: TOKENIZER, start_in: START_HERE, id, generation, rows: self.rows, runs: self.runs.len() as u32, frames: n as u32, parts: vec![] } };
+        let mut out = Out { file: BufWriter::with_capacity(1 << 20, file), at: 0, foot: Footer { format: FORMAT, schema: crate::span::SCHEMA_VERSION, tokenizer: TOKENIZER, start_in: START_HERE, id, generation, rows: self.rows, runs: self.runs.len() as u32, frames: n as u32, parts: vec![] } };
         let mut directory = vec![];
         {
             let dictionary = (!start.is_empty()).then(|| zstd::dict::EncoderDictionary::copy(&start, shape.level));
@@ -1167,7 +1194,17 @@ impl Writer {
             vput(out, (w.len() - same) as u64);
             out.extend_from_slice(&w[same..]);
         };
-        let (keys, entries) = list(sorter, &mut pages, &frame_starts, true, name, |w, num| {
+        let (mut word_bytes, mut full) = (0usize, false);
+        let room = |w: &Box<[u8]>| {
+            full |= word_bytes + w.len() + COMMON_WORD > shape.room.common_words;
+            if full {
+                made.common_left_out[0] += 1;
+            } else {
+                word_bytes += w.len() + COMMON_WORD;
+            }
+            !full
+        };
+        let (keys, entries) = list(sorter, &mut pages, &frame_starts, true, name, room, |w, num| {
             within(w.len(), MAX_WORD, "bytes in a word")?;
             if let Some(n) = num {
                 common.insert(w.clone(), n);
@@ -1190,7 +1227,9 @@ impl Writer {
         // rows, told from the rows that have both of its parts; of every other key the runs.
         let (mut key_names, mut key_rows) = (Spill::new(&self.dir.join("key-names"))?, Spill::new(&self.dir.join("key-rows"))?);
         let (mut levels, mut key_table, mut most): (Vec<Level>, Vec<u8>, u64) = (vec![], vec![], u64::MAX);
-        (work.below, work.keys) = (Once::new(RUN_ENTRIES), Once::new(RUN_ENTRIES));
+        (work.below, work.keys) = (Once::new(shape.room.run_entries), Once::new(shape.room.run_entries));
+        // The common keys of all longer lists so far, and for each run its different keys of all longer lists so far.
+        let (mut common_keys, mut run_keys) = (0usize, vec![0u32; self.runs.len()]);
         for nth in 2..=shape.depth {
             let mut sorter: Sorter<(u32, u32)> = Sorter::new(&self.dir, shape.chunk);
             let mut over = false;
@@ -1251,7 +1290,12 @@ impl Writer {
                     work.code(m);
                     let id = sorter.id(&key, || key);
                     sorter.add(id, r.run, &work.ends, &work.others);
+                    // A full part goes to its file in the middle of a run too: a key comes once in a run.
+                    sorter.key_done()?;
+                    run_keys[r.run as usize] += 1;
                 }
+                // The check holds the keys of a run that are not common, of all lists at once.
+                over |= run_keys[r.run as usize] as usize > shape.room.run_keys;
                     }
                     _ => over = true,
                 }
@@ -1275,7 +1319,15 @@ impl Writer {
                 vput(out, if k.0 == l.0 { k.1 - l.1 } else { k.1 } as u64);
             };
             let mut level = Level::default();
-            let (keys, entries) = list(sorter, &mut pages, &frame_starts, false, name, |k, num| {
+            let room = |_: &(u32, u32)| {
+                if common_keys >= shape.room.common_keys {
+                    made.common_left_out[1] += 1;
+                    return false;
+                }
+                common_keys += 1;
+                true
+            };
+            let (keys, entries) = list(sorter, &mut pages, &frame_starts, false, name, room, |k, num| {
                 if let Some(n) = num {
                     level.nums.insert(*k, n);
                     level.keys.push(*k);
@@ -1394,7 +1446,10 @@ impl Work {
 /// A page of names: for each key its name (`name`: told from the key before it on the page), then (how many runs have
 /// it) * 2 + (it is common). A page of rows: three streams, each with all keys of the page: the distance to the next
 /// run with the key, ENDS, OTHERS; of a longer key that is not common only the first.
-fn list<K: Key>(sorter: Sorter<K>, pages: &mut Pages, frame_starts: &[u32], words: bool, name: impl Fn(Option<&K>, &K, &mut Vec<u8>), mut found: impl FnMut(&K, Option<u32>) -> Res<()>) -> Res<(u64, u64)> {
+///
+/// `room(key)`: may one more key be common? Which keys are common is free (3.7), so the writer marks no more than it
+/// and the check can hold: from the first key in the order of the list that has no room, no key is common.
+fn list<K: Key>(sorter: Sorter<K>, pages: &mut Pages, frame_starts: &[u32], words: bool, name: impl Fn(Option<&K>, &K, &mut Vec<u8>), mut room: impl FnMut(&K) -> bool, mut found: impl FnMut(&K, Option<u32>) -> Res<()>) -> Res<(u64, u64)> {
     // The state of the key that is read now; `pages` and `st` are shared by the three steps of the merge.
     struct State<K> {
         last: Option<K>,
@@ -1433,7 +1488,7 @@ fn list<K: Key>(sorter: Sorter<K>, pages: &mut Pages, frame_starts: &[u32], word
             let st = &mut *st.borrow_mut();
             let pages = &mut **pages.borrow_mut();
             let key = st.key.take().expect("a key was read");
-            let is = st.frames * pages.shape.every >= frame_starts.len();
+            let is = st.frames * pages.shape.every >= frame_starts.len() && room(&key);
             // A wrong writer: a key that is not common and in one run only is left out of its list.
             if planted(8) && !words && !is && st.runs == 1 && st.keys % 3 == 1 {
                 st.keys += 1;

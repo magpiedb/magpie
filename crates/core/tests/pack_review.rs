@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use magpiedb::internals::pack::check::{self, Checked, Text};
 use magpiedb::internals::pack::format::*;
 use magpiedb::internals::pack::read::Pack;
-use magpiedb::internals::pack::write::{Made, Over, Shape, Writer, MAX_ROW, SHAPE};
+use magpiedb::internals::pack::write::{Made, Over, Room, Shape, Writer, MAX_ROW, ROOM, SHAPE};
 use tantivy::tokenizer::TokenStream;
 
 // ---- an allocator that counts the bytes of this thread ----
@@ -77,7 +77,7 @@ fn write(dir: &Dir, traces: &[Vec<Row>], shape: Shape) -> Res<(Vec<Row>, Made)> 
     Ok((rows.into_values().collect(), made))
 }
 fn full_check(dir: &Dir, src: &[Row]) -> Res<Checked> {
-    check::check(&dir.f(), &dir.0, 9, 2, &mut |n: u32| Ok(src.get(n as usize).map(|r| Text { input: r.i.clone(), output: r.o.clone(), started_at: r.at })))
+    check::check(&dir.f(), &dir.0, 9, 2, src.len() as u32, &mut |n: u32| Ok(src.get(n as usize).map(|r| Text { input: r.i.clone(), output: r.o.clone(), started_at: r.at })))
 }
 
 type Lists = (Vec<(Vec<u8>, Option<u32>, Vec<usize>)>, Vec<(usize, (u32, u32), Option<u32>, Vec<usize>)>);
@@ -197,6 +197,7 @@ fn store(seed: u64) -> (Vec<Vec<Row>>, Shape) {
     let r = &mut Rng::new(seed);
     let few = 2 + r.to(PIECES.len() - 2);
     let shape = Shape {
+        room: ROOM,
         frame: [1, 50, 700, 5000, 64 << 10][r.to(5)], start_text: [0, 1, 7, 8, 200, 4 << 20][r.to(6)], page: [1, 40, 900, 32 << 10][r.to(4)], every: 1 + r.to(10), depth: 1 + r.to(16),
         blocks: [0, 100, 3000, MAX_TABLE][r.to(4)], cut: [1, 100, 3000, 1 << 20][r.to(4)], level: [1, 3, 19][if r.yes(20) { 2 } else { r.to(2) }], chunk: [1, 3000, 32 << 20][r.to(3)],
     };
@@ -604,10 +605,11 @@ fn d_changed_files() {
 
 // ---- memory ----
 /// Makes a pack of the traces and checks it. Gives the most bytes of Rust that the writer thread and the check thread
-/// held, and what was made. zstd holds its own memory in C: it is not in these numbers.
-fn memory(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>) -> (usize, usize, Made) {
+/// held, what was made, and what the check said. zstd holds its own memory in C: it is not in the two numbers. The line
+/// that is printed also has the most resident memory of the whole test process so far (`VmHWM`, Linux), which has it.
+fn memory_with(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>, shape: Shape) -> (usize, usize, Made, Res<Checked>) {
     let d = Dir::new();
-    let (mut w, mut src) = (Writer::new(&d.0, SHAPE).unwrap(), BTreeMap::new());
+    let (mut w, mut src) = (Writer::new(&d.0, shape).unwrap(), BTreeMap::new());
     let (mut hold, mut kept) = (0, 0);
     let t0 = std::time::Instant::now();
     // The rows come one trace at a time and are not counted; the source of the check is kept outside of the count.
@@ -621,10 +623,15 @@ fn memory(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>) -> (usize, usi
     let (made, a) = peak(|| w.finish(&d.f(), 9, 2));
     let (made, wt) = (made.unwrap(), t0.elapsed());
     let t0 = std::time::Instant::now();
-    let (c, b) = peak(|| check::check(&d.f(), &d.0, 9, 2, &mut |n: u32| { ON.with(|o| o.set(false)); let r = &src[&n]; let t = Text { input: r.i.clone(), output: r.o.clone(), started_at: r.at }; ON.with(|o| o.set(true)); Ok(Some(t)) }));
-    c.unwrap();
-    println!("{name}: traces {kept}, rows {}, frames {}, new text {}, file {}, words {}, common {}, lists {:?}, left out {}\n    writer: {} MiB (rows: {} MiB), {wt:?}; check: {} MiB, {:?}", made.rows, made.frames, made.new_text, made.bytes, made.words, made.common_words, made.lists, made.lists_left_out, a >> 20, hold >> 20, b >> 20, t0.elapsed());
-    (a, b, made)
+    let (c, b) = peak(|| check::check(&d.f(), &d.0, 9, 2, src.len() as u32, &mut |n: u32| { ON.with(|o| o.set(false)); let r = &src[&n]; let t = Text { input: r.i.clone(), output: r.o.clone(), started_at: r.at }; ON.with(|o| o.set(true)); Ok(Some(t)) }));
+    let hwm = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmHWM")).map(|l| l.split_whitespace().nth(1).unwrap_or("?").to_string())).unwrap_or_else(|| "?".into());
+    println!("{name}: traces {kept}, rows {}, runs {}, frames {}, new text {}, file {}, words {}, common {}, lists {:?}, left out {}, over room {}, common left out {:?}\n    writer: {} MiB (rows: {} MiB), {wt:?}; check: {} MiB, {:?}: {}; VmHWM of the process so far: {hwm} kB", made.rows, made.runs, made.frames, made.new_text, made.bytes, made.words, made.common_words, made.lists, made.lists_left_out, made.lists_over_room, made.common_left_out, a >> 20, hold >> 20, b >> 20, t0.elapsed(), match &c { Ok(_) => "passed".to_string(), Err(e) => format!("{e}") });
+    (a.max(hold), b, made, c)
+}
+fn memory(name: &str, traces: &mut dyn Iterator<Item = Vec<Row>>) -> (usize, usize, Made) {
+    let (w, c, made, said) = memory_with(name, traces, SHAPE);
+    said.unwrap_or_else(|e| panic!("{name}: the check: {e}"));
+    (w, c, made)
 }
 /// The stop rule of the design (section 13, gate 2): 512 MiB.
 const STOP: usize = 512 << 20;
@@ -633,11 +640,162 @@ const STOP: usize = 512 << 20;
 #[ignore]
 fn e_memory_of_large_outputs() {
     let mut r = Rng::new(1);
-    let mut one = |n: usize| { let mut s = String::with_capacity(n); while s.len() + 8 < n { s += &format!("{:x} ", r.next() & 0xFF_FFFF) } s };
-    let traces: Vec<Vec<Row>> = (0..5).map(|t| vec![Row { i: format!("read file {t}"), o: one(MAX_ROW - 100), at: t }]).collect();
+    let traces: Vec<Vec<Row>> = (0..5).map(|t| vec![Row { i: format!("read file {t}"), o: ids(&mut r, MAX_ROW - 100), at: t }]).collect();
     let (w, c, _) = memory("5 outputs of 4 MiB of ids", &mut traces.into_iter());
     assert!(w.max(c) <= STOP, "writer {w}, check {c}");
 }
+/// Hex ids of 6 digits, each most likely once: `bytes` of them.
+fn ids(r: &mut Rng, bytes: usize) -> String { let mut s = String::with_capacity(bytes); while s.len() + 8 < bytes { s += &format!("{:x} ", r.next() & 0xFF_FFFF) } s }
+/// Words of `letters` letters, of `kinds` different letters.
+fn short_words(r: &mut Rng, bytes: usize, letters: usize, kinds: usize) -> String { let mut s = String::with_capacity(bytes); while s.len() + letters + 1 < bytes { for _ in 0..letters { s.push((b'a' + r.to(kinds) as u8) as char) } s.push(' ') } s }
+
+/// Finding 5 of the review, in every run of the tests, with a small room: the writer marks no more common keys than its
+/// room has, says how many it left out, and the pack is right (the check, and every list against the texts). Before
+/// the fix the writer had no room: every key of the rule was common, and it and the check held them all.
+#[test]
+fn e5_the_writer_marks_no_more_common_keys_than_its_room() {
+    let r = &mut Rng::new(8);
+    let traces: Vec<Vec<Row>> = (0..6).map(|t| (0..3).map(|k| Row { i: format!("shop rule {} of the red fox {}", k % 2, short_words(r, 60, 1, 3)), o: format!("ok fox {}", t % 2), at: t * 10 + k }).collect()).collect();
+    let small = Shape { frame: 100, page: 80, every: 2, depth: 5, level: 1, ..SHAPE };
+    let (d, e) = (Dir::new(), Dir::new());
+    let (src, all) = write(&d, &traces, small).unwrap();
+    assert!(all.common_words > 6 && all.lists.iter().map(|l| l[1]).sum::<u64>() > 8 && all.common_left_out == [0, 0], "{all:?}");
+    // Room for the first 6 common words (each counts its bytes and 64), and for 8 common keys of the longer lists.
+    let room = Room { common_words: 6 * (COMMON_WORD + 4), common_keys: 8, ..ROOM };
+    let (src2, few) = write(&e, &traces, Shape { room, ..small }).unwrap();
+    assert!(few.common_words <= 6 && few.common_words >= 4 && few.lists.iter().map(|l| l[1]).sum::<u64>() == 8, "{few:?}");
+    assert!(few.common_left_out[0] == all.common_words - few.common_words && few.common_left_out[1] > 0, "{few:?} / {all:?}");
+    for (dir, src) in [(&d, &src), (&e, &src2)] {
+        let c = full_check(dir, src).unwrap();
+        assert!(c.common_words <= all.common_words);
+        compare("room", src, &std::fs::read(dir.f()).unwrap(), &mut Rng::new(1));
+    }
+    assert_eq!(full_check(&e, &src2).unwrap().common_words, few.common_words);
+}
+/// A run with more keys than the room of the writer ends the lists: by the entries of one list (`run_entries`), and by
+/// the keys of all lists together (`run_keys`). The pack has fewer lists and is right.
+#[test]
+fn e5_a_run_over_the_room_ends_the_lists() {
+    // One sentence in every trace, and one word of its own: each longer list has fewer keys than the one before.
+    let traces: Vec<Vec<Row>> = (0..6).map(|t| vec![Row { i: format!("the red fox runs to an old barn and sleeps in its hay for one night t{t}"), o: "ok".into(), at: t }]).collect();
+    let small = Shape { frame: 100, page: 80, every: 2, depth: 6, level: 1, ..SHAPE };
+    let d = Dir::new();
+    let (src, all) = write(&d, &traces, small).unwrap();
+    assert!(all.lists.len() == 5 && !all.lists_left_out && !all.lists_over_room, "{all:?}");
+    compare("all lists", &src, &std::fs::read(d.f()).unwrap(), &mut Rng::new(1));
+    // The different keys of the longest run, list by list (the writer counts them so).
+    let most = |n: usize| -> u64 { all.lists[..n].iter().map(|l| l[2]).sum::<u64>() / 6 };
+    for (name, room, lists) in [
+        ("entries of one list", Room { run_entries: 2 * most(1) as usize - 2, ..ROOM }, 0..=3),
+        ("keys of all lists", Room { run_keys: most(2) as usize, ..ROOM }, 1..=3),
+        ("room for all", Room { run_entries: 1 << 16, run_keys: 1 << 16, ..ROOM }, 5..=5),
+    ] {
+        let e = Dir::new();
+        let (src, made) = write(&e, &traces, Shape { room, ..small }).unwrap();
+        assert!(lists.contains(&made.lists.len()) && made.lists_over_room == (made.lists.len() < 5) && made.lists_left_out == made.lists_over_room, "{name}: {made:?}");
+        full_check(&e, &src).unwrap_or_else(|x| panic!("{name}: {x}"));
+        compare(name, &src, &std::fs::read(e.f()).unwrap(), &mut Rng::new(1));
+        assert_eq!(std::fs::read_dir(&e.0).unwrap().count(), 1, "{name}: temporary files are left");
+    }
+}
+/// The check has the same room as the writer, and no more. A pack that a writer with more room made, and that used it,
+/// is refused with `Fault::Limit` (no publish), and the check holds little when it says so. A reader takes such a file:
+/// it is right in form. Each of the three numbers of the room has its pack here.
+#[test]
+fn e5_the_check_refuses_a_pack_over_its_room() {
+    let r = &mut Rng::new(12);
+    let wide = Room { common_words: usize::MAX, common_keys: usize::MAX, run_entries: usize::MAX, run_keys: usize::MAX };
+    // 1. One output of 4 MiB of ids, one frame: every word is common, about 600,000 of them.
+    let t = vec![vec![Row { i: "ids".into(), o: ids(r, MAX_ROW - 100), at: 0 }]];
+    let (_, c, made, said) = memory_with("the check: common words over the room", &mut t.into_iter(), Shape { depth: 1, level: 1, room: wide, ..SHAPE });
+    assert!(made.common_words as usize * (COMMON_WORD + 6) > COMMON_WORDS && matches!(&said, Err(Fault::Limit(m)) if m.contains("common words")), "{made:?}: {said:?}");
+    assert!(c <= 128 << 20, "the check held {c} bytes");
+    // 2. 3 MiB of ids: the words fit, and lists 2 and 3 have more common keys together than the room.
+    let t = vec![vec![Row { i: "ids".into(), o: ids(r, 3 << 20), at: 0 }]];
+    let (_, c, made, said) = memory_with("the check: common keys over the room", &mut t.into_iter(), Shape { depth: 3, level: 1, room: wide, ..SHAPE });
+    assert!(made.lists.iter().map(|l| l[1]).sum::<u64>() > COMMON_KEYS as u64 && matches!(&said, Err(Fault::Limit(m)) if m.contains("common keys")), "{made:?}: {said:?}");
+    assert!(c <= 192 << 20, "the check held {c} bytes");
+    // 3. One run with more different keys that are not common than the room: escaped lines that all differ, and each
+    // of their words once more in two other frames of ten, so the words are common and the keys of two words are not.
+    let (mut o, mut words) = (String::with_capacity(MAX_ROW), std::collections::BTreeSet::new());
+    while o.len() + 16 < MAX_ROW { let w: String = (0..3).map(|_| (b'a' + r.to(26) as u8) as char).collect(); o += &format!("\\n{w}"); words.insert(w); }
+    let all: String = words.iter().map(|w| format!("{w}. n{w}. ")).collect();
+    let mut t = vec![vec![Row { i: "lines".into(), o, at: 0 }]];
+    t.extend((1..10).map(|k| vec![Row { i: format!("words {k}"), o: if k < 3 { all.clone() } else { "u v w x y z. ".repeat(6000) }, at: k }]));
+    let (_, c, made, said) = memory_with("the check: keys of one run over the room", &mut t.into_iter(), Shape { depth: 2, level: 1, room: wide, ..SHAPE });
+    assert!(made.lists.len() == 1 && made.lists[0][0] > RUN_KEYS as u64 && matches!(&said, Err(Fault::Limit(m)) if m.contains("different keys that are not common")), "{made:?}: {said:?}");
+    assert!(c <= 256 << 20, "the check held {c} bytes");
+}
+
+/// A list goes to the disk when its room is full (`Shape::chunk`), also in the middle of a run of a longer list. The
+/// review planted "a list keeps 2 GiB in memory" and no test of the builders saw it: only an ignored test of 64 MiB
+/// could. 40 outputs of 50 KiB of ids, and room for 64 KiB of entries.
+#[test]
+fn e5_a_list_goes_to_the_disk_when_its_room_is_full() {
+    let mut r = Rng::new(13);
+    let traces: Vec<Vec<Row>> = (0..40).map(|t| vec![Row { i: format!("read file {t}"), o: ids(&mut r, 50 << 10), at: t }]).collect();
+    let (w, c, made, said) = memory_with("40 outputs of 50 KiB of ids, a small room for the entries", &mut traces.into_iter(), Shape { level: 1, chunk: 64 << 10, depth: 3, ..SHAPE });
+    said.unwrap();
+    assert!(made.words > 200_000 && w <= 12 << 20 && c <= 24 << 20, "writer {w}, check {c}: {made:?}");
+    // In the middle of a run: one output of 3 MiB of ids, so list 2 has 400,000 keys in one run. The part of the sorter
+    // that is in memory goes to its file at a megabyte; with no such step it grows by about 90 bytes for each key.
+    let traces = vec![vec![Row { i: "read a file".into(), o: ids(&mut r, 3 << 20), at: 0 }]];
+    let (w, _, made, said) = memory_with("one output of 3 MiB of ids, a small room for the entries", &mut traces.into_iter(), Shape { level: 1, chunk: 64 << 10, depth: 2, ..SHAPE });
+    said.unwrap();
+    assert!(made.lists[0][0] > 400_000 && w <= 64 << 20, "writer {w}: {made:?}");
+}
+
+// Worst cases of the memory of the writer and of the check, with the room and the choices of the product (`SHAPE`,
+// zstd 19). Slow, so ignored: run each alone to read its own `VmHWM`:
+// `cargo test --release -p magpiedb --test pack_review -- --ignored --nocapture --test-threads=1 <name>`.
+/// Five EQUAL outputs of 4 MiB of ids: every word and every key is in every frame, so the pack has as many common keys
+/// as the room takes, and every run has them all. The most entries of one run that the check reads.
+#[test]
+#[ignore]
+fn e_memory_of_five_equal_outputs_of_ids() {
+    let o = ids(&mut Rng::new(2), MAX_ROW - 100);
+    let traces: Vec<Vec<Row>> = (0..5).map(|t| vec![Row { i: format!("read file {t}"), o: o.clone(), at: t }]).collect();
+    let (w, c, made) = memory("5 equal outputs of 4 MiB of ids", &mut traces.into_iter());
+    assert!(made.common_left_out[0] > 0 && w.max(c) <= STOP, "writer {w}, check {c}");
+}
+/// A pack of 71 MiB of new text, all of it ids: 17 outputs of 4 MiB.
+#[test]
+#[ignore]
+fn e_memory_of_a_full_pack_of_ids() {
+    let mut r = Rng::new(3);
+    let traces: Vec<Vec<Row>> = (0..17).map(|t| vec![Row { i: format!("read file {t}"), o: ids(&mut r, MAX_ROW - 100), at: t }]).collect();
+    let (w, c, made) = memory("17 outputs of 4 MiB of ids", &mut traces.into_iter());
+    assert!(made.new_text > 64 << 20 && w.max(c) <= STOP, "writer {w}, check {c}");
+}
+/// Six outputs of 4 MiB of words of two letters: few words, and nearly every pair of them is a key of list 2 in
+/// several frames. The longer lists have more keys of the rule than the room: the most keys of one run that are not
+/// common.
+#[test]
+#[ignore]
+fn e_memory_of_outputs_of_words_of_two_letters() {
+    let mut r = Rng::new(5);
+    let traces: Vec<Vec<Row>> = (0..6).map(|t| vec![Row { i: format!("read file {t}"), o: short_words(&mut r, MAX_ROW - 100, 2, 26), at: t }]).collect();
+    let (w, c, made) = memory("6 outputs of 4 MiB of words of two letters", &mut traces.into_iter());
+    assert!(made.common_left_out[1] > 0 && w.max(c) <= STOP, "writer {w}, check {c}");
+}
+/// Five outputs of 4 MiB of words of four letters that differ: the most different words that one run can have.
+#[test]
+#[ignore]
+fn e_memory_of_outputs_of_words_of_four_letters() {
+    let mut r = Rng::new(6);
+    let traces: Vec<Vec<Row>> = (0..5).map(|t| vec![Row { i: format!("read file {t}"), o: short_words(&mut r, MAX_ROW - 100, 4, 26), at: t }]).collect();
+    let (w, c, _) = memory("5 outputs of 4 MiB of words of four letters", &mut traces.into_iter());
+    assert!(w.max(c) <= STOP, "writer {w}, check {c}");
+}
+/// A pack of the most rows (524,288), each a trace and a run of its own.
+#[test]
+#[ignore]
+fn e_memory_of_a_pack_of_the_most_rows() {
+    let mut traces = (0..MAX_PACK_ROWS as i64).map(|n| vec![Row { i: format!("r{n} of the list"), o: if n % 3 == 0 { format!("ok {}", n % 1000) } else { String::new() }, at: n }]);
+    let (w, c, made) = memory("524,288 traces of one row", &mut traces);
+    assert!(made.rows as usize == MAX_PACK_ROWS && made.runs == made.rows && w.max(c) <= STOP, "writer {w}, check {c}");
+}
+
 /// One output of lines that hold one word each, in a JSON string (`\nab\ncd`): two words at each position.
 #[test]
 #[ignore]
@@ -737,16 +895,23 @@ fn g_an_open_with_large_numbers() {
     }
 }
 
-/// `finish` on a path that has a file already, and a check whose source has more rows than the pack.
+/// Two of the "later" list of the review. `finish` on a path that has a file: an error, and the file that was there
+/// stays as it is (before: it was cut to no bytes, and gone after an error). And a check whose source has a row that
+/// the pack does not have: `Differs` (before: `Ok`, for the check asked the source for the rows of the file only).
 #[test]
 fn h_a_file_that_is_there_and_rows_that_are_missing() {
     let d = Dir::new();
     let row = |s: &str| Row { i: s.into(), o: String::new(), at: 0 };
-    write(&d, &[vec![row("the old pack")]], SHAPE).unwrap();
-    let again = write(&d, &[vec![row("another pack")]], SHAPE).is_ok();
-    let src = [row("another pack"), row("a row that the pack does not have")];
-    let c = full_check(&d, &src);
-    println!("finish over a file that is there: {}; check with a source of 2 rows on a pack of 1: {:?}", if again { "the old file is gone" } else { "refused" }, c.map(|c| c.rows));
+    let (src, _) = write(&d, &[vec![row("the old pack")]], SHAPE).unwrap();
+    let old = std::fs::read(d.f()).unwrap();
+    let again = write(&d, &[vec![row("another pack")]], SHAPE);
+    assert!(matches!(&again, Err(Fault::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists), "{:?}", again.map(|x| x.1));
+    assert!(std::fs::read(d.f()).unwrap() == old, "the file that was there is not as it was");
+    full_check(&d, &src).unwrap();
+    assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1, "temporary files are left");
+    for (name, source) in [("a row more", vec![row("the old pack"), row("a row that the pack does not have")]), ("no row", vec![])] {
+        assert!(matches!(full_check(&d, &source), Err(Fault::Differs(m)) if m.contains("the pack has 1 rows, and its source has")), "{name}");
+    }
 }
 
 /// A common key of list 3 or more with a row too many, and nothing else wrong: the check must say `Differs`. No test of the
