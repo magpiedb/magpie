@@ -6,11 +6,7 @@ Every command exactly as it was in the root `AGENTS.md`, grouped by area. S3 tes
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpiedb --test <file> [<name>]   # the tests of your change: do this here
-gh workflow run ci.yml --ref <pushed branch> -f only=linux   # the whole suite on GitHub's machines (about 11 min, the laptop stays free); a pull request starts the same jobs by itself
-gh workflow run ci.yml --ref <pushed branch> -f only=core -f core_features=pieces-default   # the tests of magpiedb in a build with a test feature, on Linux
-gh workflow run ci.yml --ref <pushed branch> -f only=macos   # the macOS jobs alone: before the merge of every change of `crates/core` or `crates/tantivy`, on the commit that you merge
-cargo test --release -p magpiedb -- --test-threads=4   # the whole suite of magpiedb here: 24 min in the middle of 92 kept logs of December 2026, up to 92 min next to other jobs (results/compute-2026-12-27/laptop-suites/)
+cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with stores that make pointers (Options::pieces, ANU-72 change 3b-2): prints the long texts and shapes it made, the counts of the pointer writer and what the invariant checks saw; fails under a floor
 cargo test --release -p magpiedb --test trace_memory   # the bytes that get_trace allocates with pieces on against off, on seven traces (D611); TRACE_SPANS=100000 and `-- --nocapture` print the table of F159
 cargo test --release -p magpiedb --test write_memory -- --include-ignored --test-threads=1 --nocapture   # the memory of the write path (ANU-77, F178): error text counts for the commit, the open after a hard stop does not grow with the log (its child lets no merge start and asserts that none did, F180); the ignored test (64 MiB as input and as error, about a minute) compares the memory of the two
@@ -30,6 +26,16 @@ crates/tantivy/upstream.sh test   # the tests of Tantivy on our copy (debug: two
 crates/tantivy/upstream.sh diff   # every line of ours against tantivy 0.27.0 of crates.io
 cargo test --release -p magpiedb --test repeats   # texts that start with an earlier text: the same index bytes as without, with the tokenizer of the store (ANU-140)
 python3 results/anu140-less-work/plant/plant.py <a COPY of the repository>   # the planted bugs of ANU-140: each must say "found": true
+```
+
+## The whole suite, on GitHub
+
+The laptop runs the tests of your change. The whole suite of `magpiedb` takes 24 min there in the middle of 92 kept logs of December 2026, and up to 92 min next to other jobs (`results/compute-2026-12-27/laptop-suites/`).
+
+```sh
+gh workflow run ci.yml --ref <pushed branch> -f only=linux   # every Linux job (about 11 min); a pull request starts the same jobs by itself
+gh workflow run ci.yml --ref <pushed branch> -f only=core -f core_features=pieces-default   # the tests of magpiedb in a build with a test feature, on Linux
+gh workflow run ci.yml --ref <pushed branch> -f only=macos   # the macOS jobs alone: before the merge of every change of `crates/core` or `crates/tantivy`, on the commit that you merge
 ```
 
 ## Server

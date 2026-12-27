@@ -88,7 +88,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpiedb --test <file>   # all: 24+ min
+cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 bench/magpie/run.sh dev zstd9-b1048576   # exit 1 on a wrong answer
 bench/magpie/run.sh dev zstd9-b1048576 live
@@ -130,6 +130,5 @@ After a change of an instruction file: `python3 docs/agents/check-split.py`.
 ## Keep the machine safe
 
 - Check free disk before a big run. The scale harness refuses to start without room and stops itself; keep those guards.
-- Stop only your own PIDs: no `pkill`.
 - Delete test stores when done (`bench/*/index`, `bench/scale/work`, `stress/work`, `bench/*/.data`).
 - Docker Desktop holds about 8 GB of RAM. It is only needed for the other-engine harnesses. Quit it when not in use.
