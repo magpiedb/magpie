@@ -2,6 +2,7 @@
 """Bytes written and CPU of a server under a steady small load, old against new. The same spans go to every side at the
 same time; a server commits every 0.5 s (its default).
 usage: live.py <work folder> <spans/s> <seconds> <name=magpie-server> <name=magpie-server> ...
+TWICE=<seconds>: each span is written at its start and again so many seconds later (lib.py).
 STORE=<store> starts from a copy of that store (links) and not from one of 20,000 spans.
 About a minute: live.py /tmp/w 20 60 old=<binary> new=<binary>"""
 import sys
@@ -32,10 +33,10 @@ while time.time() - t0 < secs:
 time.sleep(2)
 for n, d, c, p in P:
     a, g = [x - y for x, y in zip(used(p.pid), start[n])], seen[n]
-    row = {'side': n, 'store_at_start': 'large' if os.environ.get('STORE') else '20,000 spans', 'spans_per_s': rate, 'seconds': round(time.time() - t0), 'spans': sent, 'request_mb': round(raw / 1e6, 1), 'written_mb': round(a[0]), 'to_disk_mb': round(a[1]), 'cpu_s': round(a[2], 1)}
+    row = {'side': n, 'store_at_start': 'large' if os.environ.get('STORE') else '20,000 spans', 'spans_per_s': rate, 'each_span_twice_after_s': load.twice or None, 'seconds': round(time.time() - t0), 'spans': sent, 'request_mb': round(raw / 1e6, 1), 'written_mb': round(a[0]), 'to_disk_mb': round(a[1]), 'cpu_s': round(a[2], 1)}
     for i, x in enumerate(('spans', 'traces')):
         row[x + '_segments'] = {'avg': round(mean(s[i][0] for s in g), 1), 'max': max(s[i][0] for s in g)}
-    row['old_summaries_max'] = max(s[1][2] for s in g)
+    row['old_spans_max'], row['old_summaries_max'] = max(s[0][2] for s in g), max(s[1][2] for s in g)
     row['store_mb'] = round(sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(d) for f in fs) / 1e6, 1)
     row['machine'] = f'before {first}, after {machine_load()}'
     print(json.dumps(row), flush=True)

@@ -31,11 +31,12 @@ def body(spans):
 
 
 class Load:
-    """Spans for a steady load: traces of 12 spans, 30 s of traces open at once, each span goes to a random open one."""
+    """Spans for a steady load: traces of 12 spans, 30 s of traces open at once, each span goes to a random open one.
+    TWICE=<seconds>: each span comes at its start, with no end and no output, and again so many seconds later."""
     def __init__(self, rate, words=70):
         if not os.environ.get('OLD_TRACE'):  # with it, the first trace of the load goes on with a trace of the first store
             rnd.seed(rate + 1000)
-        self.rate, self.words, self.open, self.n = rate, words, [], 0
+        self.rate, self.words, self.open, self.n, self.twice, self.begun = rate, words, [], 0, float(os.environ.get('TWICE') or 0), []
 
     def take(self, k):
         out = []
@@ -48,7 +49,13 @@ class Load:
             self.n += 1
             if o[2] >= 12:
                 self.open.remove(o)
-        return out
+        if not self.twice:
+            return out
+        now = time.time()
+        self.begun += [(now, s) for s in out]
+        ended = [s for t, s in self.begun if now - t >= self.twice]
+        self.begun = [(t, s) for t, s in self.begun if now - t < self.twice]
+        return [{**{k: v for k, v in s.items() if k != 'endTimeUnixNano'}, 'attributes': s['attributes'][:-1]} for s in out] + ended
 
 
 class Client:

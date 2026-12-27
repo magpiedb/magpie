@@ -22,13 +22,26 @@ fn main() -> Result<()> {
         let words: Vec<String> = (0..60).map(|_| format!("w{}", next(1000) * next(30) / 30)).collect();
         serde_json::from_value(serde_json::json!({"traceId": format!("t{trace}"), "spanId": format!("s{i}"), "name": "chat", "kind": "model_generation", "startedAt": i * 50, "endedAt": i * 50 + 9, "input": words.join(" ")})).unwrap()
     };
-    // The merges of a commit have ended: nothing changed for 3 ms.
+    // The merges of a commit have ended: each that started has taken a segment away, and nothing changed for 3 ms.
+    // (From `meta.json`: an open store shows a merge at its next commit.)
+    let ids = || {
+        let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{dir}/meta.json")).unwrap()).unwrap();
+        meta["segments"].as_array().unwrap().iter().map(|s| s["segment_id"].as_str().unwrap().replace('-', "")).collect::<std::collections::HashSet<String>>()
+    };
+    let known = std::cell::RefCell::new((0, std::collections::HashSet::<String>::new())); // merges that ended, segments now
     let settle = || {
-        let (mut last, mut same) = (0, Instant::now());
+        let mut known = known.borrow_mut();
+        let mut same = Instant::now();
         while same.elapsed() < Duration::from_millis(3) {
-            let now = testing::MERGES_STARTED.load(std::sync::atomic::Ordering::Relaxed) * 1000 + st.segment_count();
-            if now != last {
-                (last, same) = (now, Instant::now());
+            let started = testing::MERGES_STARTED.load(std::sync::atomic::Ordering::Relaxed);
+            let (now, from) = (ids(), Instant::now());
+            if started > known.0 {
+                while ids().is_superset(&now) && known.1.is_subset(&now) && from.elapsed() < Duration::from_secs(5) {
+                    std::thread::sleep(Duration::from_micros(300));
+                }
+            }
+            if started > known.0 || now != known.1 {
+                (*known, same) = ((started, ids()), Instant::now());
             }
             std::thread::sleep(Duration::from_micros(300));
         }
@@ -60,16 +73,16 @@ fn main() -> Result<()> {
             }
         }
         settle();
-        let segs = st.segments()?;
+        let now = ids();
         most = most.max(segs.iter().filter(|s| s.index == "spans").map(|s| s.deleted_docs).sum::<u32>());
         wait.retain(|(from, id)| {
-            let there = segs.iter().any(|s| s.id == *id);
+            let there = now.contains(id);
             if !there {
                 waited.push(c - from);
             }
             there
         });
-        if large.is_none() && !segs.iter().any(|s| first.contains(&s.id)) {
+        if large.is_none() && !first.iter().any(|id| now.contains(id)) {
             large = Some(c + 1);
         }
     }

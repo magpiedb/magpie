@@ -66,9 +66,7 @@ curl localhost:4318/v1/traces/delete \
 
 ## Purge deleted data
 
-The bytes of deleted spans stay in the files of the store until the server writes those files again. With few new spans that can take hours: there is no fixed limit.
-
-`POST /v1/purge` writes them again now, and answers when it is done. On a large store that takes minutes: give the client a long timeout. It takes no body.
+The bytes of deleted spans stay in the files of the store until the server writes those files again. `POST /v1/purge` writes them again now, and answers when it is done. On a large store that takes minutes: give the client a long timeout. It takes no body.
 
 ```sh
 curl -X POST localhost:4318/v1/purge \
