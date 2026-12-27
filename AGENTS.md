@@ -120,7 +120,7 @@ docs/               plans, findings; agents/: commands, lessons
 
 1. Pick or create the Linear ticket. First call `whoami` on the Linear tool and check the workspace is "Anurag Ojha". Never write to another workspace.
 2. Make the change. Add or extend a test that fails without it.
-3. Run the tests of your change and `bench/magpie/run.sh dev zstd9-b1048576` (`... live` too if writes changed). The whole suite runs on GitHub: a pull request; for `crates/core` also `gh workflow run ci.yml -f only=macos`.
+3. Run the tests of your change and `bench/magpie/run.sh dev zstd9-b1048576` (`... live` too if writes changed). The whole suite runs on GitHub: the PR; for `crates/core` also `gh workflow run ci.yml -f only=macos`.
 4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions.
 5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
 6. Update the Linear ticket. When a part of the product changes status (built, published, planned), also change its box in `docs/img/architecture.py`, run it, and put the new pictures and status in the Linear project description (PNG copies: the command is in the script). Anurag reads the project page to know where the product is, so keep its words simple.
@@ -130,6 +130,6 @@ After a change of an instruction file: `python3 docs/agents/check-split.py`.
 ## Keep the machine safe
 
 - Check free disk before a big run. The scale harness refuses to start without room and stops itself; keep those guards.
-- Stop only your own PIDs: no `pkill -f`.
+- Stop only your own PIDs: no `pkill`.
 - Delete test stores when done (`bench/*/index`, `bench/scale/work`, `stress/work`, `bench/*/.data`).
 - Docker Desktop holds about 8 GB of RAM. It is only needed for the other-engine harnesses. Quit it when not in use.
