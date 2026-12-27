@@ -533,8 +533,8 @@ fn a_load_with_pieces_starts_where_a_load_without_them_starts() {
 #[test]
 fn a_load_with_pieces_and_the_limits_of_the_product() {
     let cpus = std::thread::available_parallelism().unwrap().get();
-    // 1,300 MB are enough for a store with no pieces (1,225), not for one with pieces (1,413): W and the memory of `seen.rs`.
-    for (pieces, memory, on) in [(true, 2 << 30, true), (true, 1430 << 20, true), (true, 1400 << 20, false), (true, 1300 << 20, false), (false, 1300 << 20, true), (true, 0, false)] {
+    // 1,225 MB are enough with pieces and without: W and the memory of `seen.rs` come off the part of the facts.
+    for (pieces, memory, on) in [(true, 2 << 30, true), (true, 1230 << 20, true), (true, 1200 << 20, false), (false, 1230 << 20, true), (true, 0, false)] {
         let dir = Dir::new("product");
         let st = Store::open(&dir.0, Options { load_memory_bytes: Some(memory), durability: Durability::None, ..opts(pieces) }).unwrap();
         for t in 0..110 {
