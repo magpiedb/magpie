@@ -1,0 +1,1 @@
+{"old": {"spans": {"segments": 80, "docs": 6000000, "depth_mean": 1.025, "depth_max": 8}, "traces": {"segments": 13, "docs": 654778, "depth_mean": 1.0, "depth_max": 1}}, "both": {"spans": {"segments": 80, "docs": 6000000, "depth_mean": 1.025, "depth_max": 8}, "traces": {"segments": 13, "docs": 654778, "depth_mean": 1.0, "depth_max": 1}}}

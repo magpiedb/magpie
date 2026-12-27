@@ -87,7 +87,7 @@ pub fn run(a: Args) -> Res<bool> {
         // planted: the server refuses every body over 64 KiB, while --must-accept asks for larger spans
         server_args.extend(["--max-body-bytes".into(), "65536".into()]);
     }
-    let mut args = vec!["--dir".to_string(), store.display().to_string()];
+    let mut args = vec!["--dir".to_string(), store.display().to_string(), "--pieces".into(), "on".into()]; // the default, said
     args.extend(server_args.iter().cloned());
     let mut checks = Checks::default();
     let mut head = Map::new();

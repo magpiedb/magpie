@@ -443,8 +443,8 @@ fn testing_pointers(d: &std::path::Path) -> Result<u64> {
 /// store opens with the other value.
 #[test]
 fn the_option_makes_pointers_and_changes_no_answer() -> Result<()> {
-    // (true only in a build with the test feature `pieces-default`: `a_release_refuses_the_test_feature`)
-    assert_eq!(Options::default().pieces, testing::PIECES_DEFAULT);
+    // On; off only in a build with the test feature `pieces-off-default` (`a_release_refuses_the_test_feature`).
+    assert_eq!(Options::default().pieces, !testing::PIECES_OFF_DEFAULT);
     let text_of = |i: i64| (0..400).map(|w| format!("word{} ", (w * 7 + i) % 90)).collect::<String>(); // 2.6 KB, the same pieces in every span
     let mut seen = Vec::new();
     for pieces in [false, true] {
