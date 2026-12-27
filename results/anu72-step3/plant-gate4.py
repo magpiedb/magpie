@@ -32,6 +32,7 @@ RUNS = {
     "pieces": BASE + ["--test", "pieces"],
     "phrases": BASE + ["--test", "phrases"],
     "limit-empty": BASE + ["--test", "limit", "--", "an_empty_phrase_answer"],
+    "lib-merge": BASE + ["--lib", "--", "a_merged_list_takes_fewer_bytes"],
 }
 env["CARGO_BUILD_JOBS"] = env.get("CARGO_BUILD_JOBS", "4")
 NEW = ["phrases", "fast"]
@@ -155,6 +156,8 @@ BUGS = [
         (FAST, "        self.reader().register(Arc::downgrade(owners) as Weak<dyn Measure>);\n", "")]),
     ("P11", "an empty answer of a phrase in a text field is Tantivy's EmptyScorer (the OR of the two fields drops it, and an AND reaches a later condition over the word limit: a refusal that pieces off does not give, D718)", ["limit-empty"], [
         (FAST, "            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),", "            Found::Few(v) if v.is_empty() => Box::new(tantivy::query::EmptyScorer),\n            Found::Few(docs) => Box::new(tantivy::query::ConstScorer::new(FewDocs { docs, at: 0 }, boost)),")]),
+    ("P12", "a merge of C lets the list double its room: more bytes than the bit set that its length was tested against (D715)", ["lib-merge"], [
+        (FAST, "                // The room is the length that was tested: a list that doubles can take more bytes than the bits.\n                v.reserve_exact(more.len());\n", "")]),
     ("V5", "MUST PASS: a list takes a span at any place up to 4,096 spans, not 64 (fewer bit sets, the same answers)", NEW, [
         (FAST, "const FEW_ANYWHERE: usize = 64;", "const FEW_ANYWHERE: usize = 4096;")]),
     ("V2", "MUST PASS: D tests its candidates with no filter by the stitches (slower, the same answers)", ALL, [

@@ -1,7 +1,7 @@
 //! A `contains` or `prefix` of one piece builds the automaton of its pattern ONCE for a query (D711, F213;
 //! `contains::automaton`, `fast::Part::pattern`). Before, today's query built it for each text field and the fast
-//! search of pieces built it again for each: four builds with pieces and two without, and a build was most of a
-//! `prefix` of one piece.
+//! search of pieces built it again for each field where it is active: two builds without pieces, three or four
+//! with (three in the store of this test), and a build was most of a `prefix` of one piece.
 //!
 //! The count is of the process (`testing::FAST_DONE`), so this file has ONE test: no other thread asks a text.
 

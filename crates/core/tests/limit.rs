@@ -955,6 +955,47 @@ fn an_empty_phrase_answer_reaches_no_later_condition() -> Result<()> {
     Ok(())
 }
 
+/// A KNOWN LIMIT, held here so that a change of it is seen (F215, ANU-81; the same on main before the phrase work).
+/// With no delete, an AND of a key, a phrase and a `contains` over the word limit: pieces off refuses, and the store
+/// with pieces answers 0, in two cases. (1) No input of the segment has a word of the phrase: with pieces off
+/// Tantivy gives no scorer for the input, the phrase scorer of the output stands alone and names a lower bound for
+/// the row of the key, so the AND goes on to the `contains`. (2) The phrase has a match in the input. The store with
+/// pieces answers each field with a list or bits, which name the next match.
+#[test]
+fn a_refusal_that_only_pieces_off_gives_with_no_delete() -> Result<()> {
+    // 8,193 words that start and end with `x`: `x x` counts each for both of its pieces, 16,386 words.
+    let body = family("x", 8_193, "x");
+    let cases = [
+        ("no word of the phrase in an input", [(body.clone(), "left right"), (body.clone(), "left away right")]),
+        ("a match of the phrase in an input", [(format!("left right {body}"), ""), (format!("left away right {body}"), "")]),
+    ];
+    let mut bad = Vec::new();
+    for (i, (name, texts)) in cases.into_iter().enumerate() {
+        let dirs = [dir(&format!("off-only-{i}-on")), dir(&format!("off-only-{i}-off"))];
+        let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
+        let spans: Vec<Span> = texts.iter().zip(["skip", "select"]).enumerate().map(|(k, ((input, output), user))| sp("t", user, 1_000 + k as i64, user, input, output)).collect();
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+        assert!(testing::pieces_of(&stores[0])?.iter().any(|r| r.texts[0].has_recipe), "{name}: the second input points to the first");
+        let f = Filter { user_id: Some("select".into()), text: Some(Text::contains("x x")), and: vec![text(Text::phrase("left right"))], ..Default::default() };
+        let [on, off]: [std::result::Result<u64, String>; 2] = std::array::from_fn(|i| stores[i].count(&f).map_err(|e| e.to_string()));
+        bad.extend(policy(name, &on, &off, 0));
+        if on != Ok(0) || off.is_ok() {
+            bad.push(format!("{name}: pieces on {on:?}, pieces off {off:?}; the known limit is Ok(0) and a refusal"));
+        }
+        for st in stores {
+            st.close()?;
+        }
+        for d in dirs {
+            std::fs::remove_dir_all(d)?;
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    Ok(())
+}
+
 /// The review of 7c048d4 (lead 1): D320's "never refuses where pieces off answers" does not hold through NOT. A
 /// deleted text with a pointer is in A with pieces off (Tantivy's lists keep it) and out of A with pieces on (the
 /// scan reads live texts only), so `NOT(A)` has it with pieces on only, and an AND after it reaches B there. Layout:
