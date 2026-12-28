@@ -1,0 +1,135 @@
+diff --git a/crates/core/tests/pack_gate5_review.rs b/crates/core/tests/pack_gate5_review.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/core/tests/pack_gate5_review.rs
+@@ -0,0 +1,130 @@
++//! Review of gate 5: probes. Not part of the product tests.
++#![cfg(feature = "test-next-format")]
++#![allow(dead_code)]
++
++use std::collections::{BTreeMap, BTreeSet};
++use std::path::PathBuf;
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::time::Duration;
++
++use magpiedb::internals::pack::write::{Shape, SHAPE};
++use magpiedb::testing::{self, PackOutcome, PackPlan};
++use magpiedb::*;
++
++include!("pack_job_support/common.rs");
++
++fn six(tag: &str) -> Pair {
++    let mut p = Pair::new(tag, false, true);
++    let mut rng = Rng(77);
++    for t in 0..6 {
++        let spans = run(&mut rng, &format!("t{t}"), 8, t as i64 * HOUR / 2);
++        p.write(spans, false);
++        p.commit();
++    }
++    p
++}
++
++/// Finding: the rule of D-pack-5-13 keeps only the COUNT of the candidates. A job that packs one quiet trace of six
++/// (five had a write lately) has too little text. Later all six are quiet and have enough text for a pack: the job
++/// still reads nothing, for ever, while the count is six.
++#[test]
++fn review_a_store_with_enough_quiet_text_is_never_packed() {
++    // The sizes: the new text of t0 alone, and of all six.
++    let sizes = six("stall-sizes");
++    let base = PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) };
++    let first = match testing::pack_now(sizes.packed(), &PackPlan { close_at: 1, ..base.clone() }, None).unwrap() {
++        PackOutcome::Done(m) => m,
++        o => panic!("{o:?}"),
++    };
++    assert_eq!(first.traces, vec!["t0".to_string()]);
++    let all = six("stall-all");
++    let whole = match testing::pack_now(all.packed(), &base, None).unwrap() {
++        PackOutcome::Done(m) => m,
++        o => panic!("{o:?}"),
++    };
++    let min_new = (first.new_text + whole.new_text) / 2;
++    assert!(first.new_text < min_new && min_new < whole.new_text, "{} {} {}", first.new_text, min_new, whole.new_text);
++    drop((sizes, all));
++
++    let mut p = six("stall");
++    std::thread::sleep(Duration::from_millis(1200));
++    // A late span for t1 to t5 (same old times): these five had a write lately, t0 not.
++    for t in 1..6 {
++        let key = (format!("t{t}"), format!("t{t}-s03"));
++        let mut s = p.model.spans[&key][0].clone();
++        s.span_id = format!("t{t}-late");
++        s.input = "late".into();
++        s.output = "late".into();
++        p.write(vec![s], false);
++    }
++    p.commit();
++    let plan = PackPlan { quiet: Duration::from_millis(1000), min_new, ..base.clone() };
++    let a = testing::pack_now(p.packed(), &plan, None).unwrap();
++    println!("job A (t0 quiet, five written lately): {a:?}");
++    assert!(matches!(&a, PackOutcome::Nothing(why, _) if why.contains("a pack has at least")), "{a:?}");
++    std::thread::sleep(Duration::from_millis(1300));
++    // Now all six are quiet, and together they have more than `min_new`.
++    for i in 0..3 {
++        let b = testing::pack_now(p.packed(), &plan, None).unwrap();
++        println!("job B{i} (all six quiet, {} bytes of new text wait, least {min_new}): {b:?}", whole.new_text);
++        assert!(matches!(b, PackOutcome::Done(_)), "all six candidates are quiet and have enough text, and the job made no pack: {b:?}");
++    }
++}
++
++fn tree(dir: &std::path::Path) -> (usize, u64, Vec<String>) {
++    let mut names = Vec::new();
++    let mut bytes = 0;
++    for e in std::fs::read_dir(dir).unwrap() {
++        let e = e.unwrap();
++        if let Ok(m) = e.metadata() {
++            if m.is_file() {
++                bytes += m.len();
++                names.push(e.file_name().to_string_lossy().to_string());
++            }
++        }
++    }
++    names.sort();
++    (names.len(), bytes, names)
++}
++
++/// Finding: the segment of a job that failed stays in the span index until the next commit of the store. A store
++/// with no write gets one more segment with each failed job.
++#[test]
++fn review_each_failed_job_leaves_its_segment_in_the_index_folder() {
++    let p = six("left");
++    let folder = magpiedb::internals::live_folder(&p.dirs[0]).unwrap();
++    let plan = PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) };
++    let before = tree(&folder);
++    println!("before: {} files, {} bytes", before.0, before.1);
++    let mut last = before.clone();
++    for i in 0..5 {
++        testing::publish_wrong(107);
++        let out = testing::pack_now(p.packed(), &plan, None).unwrap();
++        testing::publish_wrong(0);
++        assert!(matches!(out, PackOutcome::Failed(_)), "{out:?}");
++        let now = tree(&folder);
++        let new: Vec<&String> = now.2.iter().filter(|n| !last.2.contains(n)).collect();
++        println!("after failed job {i}: {} files, {} bytes; new: {new:?}", now.0, now.1);
++        last = now;
++    }
++    assert_eq!(last.0, before.0, "files of failed jobs are left in the folder of the span index (no commit came): {} files before, {} after 5 failed jobs", before.0, last.0);
++}
++
++/// The same for a job with too little text (the normal end of a job in a small store).
++#[test]
++fn review_a_job_with_too_little_text_leaves_files() {
++    let p = six("left-small");
++    let folder = magpiedb::internals::live_folder(&p.dirs[0]).unwrap();
++    let plan = PackPlan { quiet: Duration::ZERO, min_new: 1 << 30, traces: Some((0..6).map(|t| format!("t{t}")).collect()), shape: small_shape(), ..PackPlan::before(i64::MAX) };
++    let before = tree(&folder);
++    let mut last = before.clone();
++    for i in 0..3 {
++        let out = testing::pack_now(p.packed(), &plan, None).unwrap();
++        assert!(matches!(out, PackOutcome::Nothing(..)), "{out:?}");
++        let now = tree(&folder);
++        let new: Vec<&String> = now.2.iter().filter(|n| !last.2.contains(n)).collect();
++        println!("after job {i} with too little text: {} files, {} bytes; new: {new:?}; packs/: {:?}", now.0, now.1, std::fs::read_dir(folder.join("packs")).map(|d| d.count()).ok());
++        last = now;
++    }
++    assert_eq!(last.0, before.0, "{} files before, {} after", before.0, last.0);
++}

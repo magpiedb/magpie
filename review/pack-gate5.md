@@ -1,0 +1,113 @@
+VERDICT: IN WORK (the review is not at its end; this line is set at the end)
+
+# Review of pack gate 5: the job and the publish
+
+Branch `claude/pack-gate5` at `2aeb5440`, base `462126e2`. Linux, 4 CPUs, release build with `test-next-format`.
+No product file is changed. The probe tests are in `review/pack-gate5-probes.patch`.
+
+Run the probes:
+
+```sh
+git apply review/pack-gate5-probes.patch
+cargo test --release -p magpiedb --features test-next-format --test pack_gate5_review -- --nocapture --test-threads=1
+```
+
+## The tests of the gate, as they are
+
+All pass on `2aeb5440`: `pack_job` 28, `pack_job_check` 1, `pack_job_stops` 2, `pack_job_race` 1 (57 s).
+
+## Findings
+
+### F1. SHOULD: a store with enough quiet text is never packed
+
+`crates/core/src/store/pack_job.rs:553` and `:705`. The rule of D-pack-5-13 keeps only the COUNT of the candidates.
+
+Order of events:
+
+1. Six old traces. Five had a write in the quiet time, one not.
+2. Job A packs the one quiet trace: too little text. It keeps `(6, min_new)`.
+3. The quiet time ends. All six are quiet, and together they have more than `min_new`.
+4. Every later job: "the candidates are those of the last job". No pack, while the count is six.
+
+Proof, probe `review_a_store_with_enough_quiet_text_is_never_packed`:
+
+```
+job A (t0 quiet, five written lately): Nothing("the candidates have 17277 bytes of new text, and a pack has at least 72596", ..)
+job B0 (all six quiet, 127915 bytes of new text wait, least 72596): Nothing("the candidates are those of the last job, which had too little text for a pack", ..)
+```
+
+Who meets it: an import of old traces into a store, then no new trace that gets old. The count changes only when a
+trace comes or goes. Line 562 counts the refused candidates too (`count = cands.len()` before the filter).
+
+### F2. SHOULD: a job that does not publish leaves its segment in the index folder
+
+`crates/core/src/store/pack_job.rs:586` to `:587` (the segment), `:337` to `:344` (`Leftovers` removes the pack file
+and the spill only). The files go at the next commit of the store, or at the next open. A store with no write has
+no commit.
+
+Proof, probe `review_each_failed_job_leaves_its_segment_in_the_index_folder` (5 jobs that fail at step 6, no write):
+
+```
+before: 42 files, 150986 bytes
+after failed job 0: 48 files, 160103 bytes; new: ["acf2..b0e6.fast", ".fieldnorm", ".idx", ".pos", ".store", ".term"]
+after failed job 4: 72 files, 196571 bytes
+```
+
+The same for a job with too little text (probe `review_a_job_with_too_little_text_leaves_files`): 42 files before,
+60 after 3 jobs. The thread starts a job every 60 s. A job that fails each time (a disk error, a check that fails)
+adds one segment of facts each minute to a store with no traffic.
+
+The task asks: "files of a job that failed are removed". For the folder `packs/` yes. For the span index no.
+
+### F3. SHOULD: `Packer::recent` grows with every trace, for ever, when no job asks
+
+`crates/core/src/store/publish.rs:225` puts the number of EVERY written trace into `recent`. Only `pack_watch`
+empties it (`:274`).
+
+- `pack_after: None`: no job, so no `pack_watch`. One entry for each trace that the process ever wrote.
+- `pack_after: Some(30 days)` in a new store: `job` returns at "no trace is a candidate" (`pack_job.rs:550`) before
+  it asks. The same.
+
+Proof: the quoted lines. Not measured. An entry is a `u64` and an `Instant` in a `HashMap`.
+
+This is also the answer to point 7 (feature on, no job run): the write path is not "the code of before". Each span
+of each write pays one map insert (`store.rs:2960`).
+
+### F4. SHOULD: the list of candidates holds every old document of the store
+
+`crates/core/src/store/pack_job.rs:261` to `:275`. `found` gets one `(i64, DocAddress)` (16 bytes) for each live
+document that is not packed and is before the cutoff, of the WHOLE store. The limit of 65,536 traces comes after
+(`:306`).
+
+A store of 500 million spans that turns `pack_after` on: 8 GB and more in the first job, and each minute again.
+The stated bound (design 5.2: 512 MiB) has no part for it. Not measured: no machine here holds such a store.
+
+### F5. SHOULD: the job asks for free disk once, and then writes without a look
+
+`crates/core/src/store/pack_job.rs:538` (the one question), `:633` (the spill gets every WHOLE text). D-pack-5-19
+says so. The spill is the whole text, not the new text: with the ratio of the design (79 to 1) a pack of 64 MiB of
+new text has a spill of about 5 GiB. Not measured.
+
+Order of events: free disk is a little over the reserve; the job starts; its spill takes the volume under the
+reserve; the writes of users are refused (`space.rs:140`) until the job ends.
+
+### F6. LATER: `first` is wrong after a job that made `packs/` and did not publish
+
+`crates/core/src/store/pack_job.rs:570` and `:715`. Job 1 makes the folder and ends with "too little text" (the
+store folder is not flushed). Job 2 sees the folder: `first` is false, and the store folder is never flushed by the
+job.
+
+No lost data today: the swap commit flushes that folder (`crates/tantivy/src/indexer/segment_updater.rs:47`). It
+is a detail of Tantivy, as the trap of 5.4. No test can see it: the stops are `abort`, not a loss of power.
+
+## Checked, no fault found
+
+- A delete, a drop and a purge commit by themselves; a delete of one trace is in `pending`. So `pack_watch` sees
+  each change that no commit holds (`store.rs:3359`, `delete.rs:406`, `store.rs:3995`).
+- Each commit of the span index names the packs (`store.rs:4118`, `:4375`, `publish.rs:338`).
+- The door: the test format is schema 15, a normal build is 14 (`span.rs:842`). A normal build refuses the folder.
+- With the feature off: `Bulk::always` is false (`Fields::pk` is None), all other new code is behind the feature.
+
+## Planted bugs
+
+In work.
