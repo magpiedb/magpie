@@ -86,6 +86,10 @@ The second part with no bound: `SEGMENT_HEAP` (`:46`, `:587`). A bare `SegmentWr
 budget; only the worker of `IndexWriter` asks `mem_usage` (`crates/tantivy/src/indexer/index_writer.rs:194`). The
 job never asks. The facts of up to 524,288 rows stay in memory until `finalize`.
 
+One number, probe of F7 (Linux, `VmRSS` and `VmHWM` of the test process, one run; not an allocator count): a job
+that reads 524,000 spans of 10 bytes of text takes the resident memory from 401 MB to a peak of 573 MB. These
+spans have almost no facts. Spans with attributes: not measured.
+
 ### F5. SHOULD: the job asks for free disk once, and then writes without a look
 
 `crates/core/src/store/pack_job.rs:538` (the one question), `:633` (the spill gets every WHOLE text). D-pack-5-19
@@ -118,10 +122,12 @@ Proof, probe `review_spans_with_little_text_are_read_and_never_packed`:
 ```
 job 0: Nothing("the candidates have 5240000 bytes of new text, and a pack has at least 16777216", ..) (it took 3.69s)
 job 0: live documents that are not packed: 540000, packed: 0
+job 1: Nothing("the candidates are those of the last job, which had too little text for a pack", ..) (it took 16.2ms)
 ```
 
 Who meets it: plain OpenTelemetry spans have no input and no output. A store with many of them for each model
-call never gets a pack. Then F1 hides it: the next jobs say "the candidates are those of the last job".
+call never gets a pack. Job 1 shows the rule of D-pack-5-13 at work: it reads nothing while the count of
+candidates is the same. In a store with traffic the count changes each minute, and each job reads all again.
 
 ## Checked, no fault found
 
@@ -132,6 +138,9 @@ Read in the code:
 - Each commit of the span index names the packs (`store.rs:4118`, `:4375`, `publish.rs:338`).
 - The door: the test format is schema 15, a normal build is 14 (`span.rs:842`). A normal build refuses the folder.
 - With the feature off: `Bulk::always` is false (`Fields::pk` is None), all other new code is behind the feature.
+- A second job: `Ctx::one` lets one job run, and the writer answers `Busy` while a watch is not done.
+- A close in the middle: `Store::stop` cancels the watch, the writer ends first, then the thread of the jobs. The
+  race test and the probe of loads close stores while jobs run.
 
 Run, each against a control store with the same writes and no pack (probes of the patch file, all pass):
 

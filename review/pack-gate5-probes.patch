@@ -2,7 +2,7 @@ diff --git a/crates/core/tests/pack_gate5_review.rs b/crates/core/tests/pack_gat
 new file mode 100644
 --- /dev/null
 +++ b/crates/core/tests/pack_gate5_review.rs
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,481 @@
 +//! Review of gate 5: probes. Not part of the product tests.
 +#![cfg(feature = "test-next-format")]
 +#![allow(dead_code)]
@@ -467,13 +467,20 @@ new file mode 100644
 +    st.commit().unwrap();
 +    // The plan of the product (16 MiB least, 64 MiB to close), with no quiet time.
 +    let plan = PackPlan { quiet: Duration::ZERO, ..PackPlan::before(i64::MAX) };
++    // The memory of the process (Linux): the resident set before the job, and its peak in the job.
++    let kb = |key: &str| -> u64 { std::fs::read_to_string("/proc/self/status").map_or(0, |s| s.lines().find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)?.parse().ok()).unwrap_or(0)) };
++    let mut made = 0;
 +    for i in 0..2 {
++        let _ = std::fs::write("/proc/self/clear_refs", "5"); // the peak starts again
++        let before = kb("VmRSS:");
 +        let at = std::time::Instant::now();
 +        let out = testing::pack_now(&st, &plan, None).unwrap();
 +        let text = format!("{out:?}");
 +        println!("job {i}: {} (it took {:?})", &text[..text.len().min(200)], at.elapsed());
++        println!("job {i}: resident memory before the job {} MB, its peak in the job {} MB", before >> 10, kb("VmHWM:") >> 10);
 +        let left = testing::pack_text_left(&st).unwrap();
 +        println!("job {i}: live documents that are not packed: {}, packed: {}", left[2], left[4]);
-+        assert!(matches!(out, PackOutcome::Done(_)), "540,000 old spans, and the job made no pack: {}", &text[..text.len().min(200)]);
++        made += usize::from(matches!(out, PackOutcome::Done(_)));
 +    }
++    assert!(made > 0, "540,000 old spans, and two jobs made no pack");
 +}
