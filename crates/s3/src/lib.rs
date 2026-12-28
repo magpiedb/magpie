@@ -140,6 +140,16 @@ pub mod testing {
         b.delete(&[under_prefix.to_string()])
     }
 
+    /// The bytes of an object. None: it is not there.
+    pub fn read(b: &crate::Bucket, under_prefix: &str) -> crate::Res<Option<Vec<u8>>> {
+        use object_store::ObjectStoreExt;
+        match b.small(async { b.s3().get(&b.key(under_prefix)).await?.bytes().await }) {
+            Ok(bytes) => Ok(Some(bytes.to_vec())),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(crate::redact::s3("GET seg", &e).into()),
+        }
+    }
+
     /// Deletes every object under the prefix of `b`: the cleanup of a test run on a bucket that was there
     /// before. Returns how many objects it deleted. Refuses a `Bucket` with no prefix, before any request:
     /// "everything under the prefix" would be every object of the bucket (a test run with `S3_TEST_PREFIX=/`

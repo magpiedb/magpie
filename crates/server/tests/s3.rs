@@ -35,6 +35,8 @@
 //!     --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade
 //! ```
 //!
+//! **Packs** (`s3/packs.rs`, ANU-157) need the test format too, and no older server: `-- pack_` with the same feature.
+//!
 //! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
 //! `MAGPIE_OLD_BIN` may be the server of a release (0.2.1, from its GitHub release) or of the normal build: a delete
 //! takes one log record in 0.2.1 and two since D699. The run asks the older server once which it is (ANU-153), and
@@ -84,6 +86,10 @@ mod copy;
 /// A server that answers a write when it is in the bucket (`--s3-ack bucket`).
 #[path = "s3/ack.rs"]
 mod ack;
+/// The tight packs of a store in a bucket (ANU-157, gate 9b).
+#[path = "s3/packs.rs"]
+#[allow(dead_code)] // the look into every file is the one of the core's tests
+mod packs;
 /// A disk that really fills.
 #[cfg(target_os = "macos")]
 #[path = "../../core/tests/shared/disk_image.rs"]
@@ -3884,6 +3890,8 @@ enum Needs {
     OldBuild,
     /// `Proxy`, and the server of release 0.4.0 (`MAGPIE_RELEASE_BIN`).
     Release,
+    /// `Proxy`, and a build with the test format, which alone makes packs.
+    Packs,
 }
 
 const TESTS: &[(&str, Test, Needs)] = &[
@@ -3982,6 +3990,11 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("ack_an_older_server_is_refused", ack::an_older_server_is_refused, Needs::Release),
     ("ack_off_is_as_the_release_before", ack::off_is_as_the_release_before, Needs::Release),
     ("ack_requests_per_second", ack::requests_per_second, Needs::Bucket),
+    ("pack_a_lost_disk_loses_no_text", packs::a_lost_disk_loses_no_text, Needs::Packs),
+    ("pack_a_question_makes_the_same_requests", packs::a_question_makes_the_same_requests, Needs::Packs),
+    ("pack_a_purge_leaves_no_text_in_the_bucket", packs::a_purge_leaves_no_text_in_the_bucket, Needs::Packs),
+    ("pack_made_again_during_an_upload", packs::made_again_during_an_upload, Needs::Packs),
+    ("pack_a_catch_up_killed_at_each_step", packs::a_catch_up_killed_at_each_step, Needs::Packs),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
     ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
     ("upgrade_and_the_copy_of_a_reader", upgrade::and_the_copy_of_a_reader, Needs::OldBuild),
@@ -4116,7 +4129,14 @@ fn main() {
             results.push(json!({"test": name, "result": format!("not run: {why}")}));
             continue;
         }
-        if [Needs::Proxy, Needs::Release].contains(needs) && !can_proxy {
+        if *needs == Needs::Packs && !magpiedb::testing::NEXT_FORMAT {
+            let why = "this build makes no packs: --features magpiedb/test-next-format";
+            println!("test {name} ... NOT RUN ({why})");
+            not_run.push(*name);
+            results.push(json!({"test": name, "result": format!("not run: {why}")}));
+            continue;
+        }
+        if [Needs::Proxy, Needs::Release, Needs::Packs].contains(needs) && !can_proxy {
             println!("test {name} ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)");
             not_run.push(*name);
             results.push(json!({"test": name, "result": "not run: a fault test needs a plain http endpoint"}));

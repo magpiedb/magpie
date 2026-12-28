@@ -1670,6 +1670,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "zstd",
 ]
 
 [[package]]
@@ -1703,6 +1704,7 @@ dependencies = [
  "magpie-s3",
  "magpie-s3-fault",
  "magpiedb",
+ "magpiedb-tantivy",
  "matchit",
  "opentelemetry-proto",
  "prost",
@@ -1717,6 +1719,7 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "tower",
+ "zstd",
 ]
 
 [[package]]
