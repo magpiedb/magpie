@@ -1,0 +1,29 @@
+{
+ "what": "bench/tenants `many --tenants <stores> [--pieces]` on one Mac (10 CPUs, 24 GB), 2026-12-28, builds in turns; phys_footprint of the process in MB; every answer was checked; other work ran on the machine",
+ "runs": [
+  { "build": "v0.4.0", "pieces": false, "stores": 10, "round": 1, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 72.9, "after_first_commit_mb": 198.8, "after_writes_mb": 248.1, "peak_all_open_mb": 248.5 },
+  { "build": "v0.4.0", "pieces": false, "stores": 10, "round": 2, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 82.8, "after_first_commit_mb": 188.7, "after_writes_mb": 231.4, "peak_all_open_mb": 231.8 },
+  { "build": "v0.4.0", "pieces": false, "stores": 10, "round": 3, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 83.0, "after_first_commit_mb": 161.1, "after_writes_mb": 235.7, "peak_all_open_mb": 236.0 },
+  { "build": "0bd5615a", "pieces": false, "stores": 10, "round": 1, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 23.0, "after_first_commit_mb": 109.2, "after_writes_mb": 148.3, "peak_all_open_mb": 148.5 },
+  { "build": "0bd5615a", "pieces": false, "stores": 10, "round": 2, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 20.8, "after_first_commit_mb": 60.2, "after_writes_mb": 117.9, "peak_all_open_mb": 118.1 },
+  { "build": "0bd5615a", "pieces": false, "stores": 10, "round": 3, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 19.4, "after_first_commit_mb": 110.3, "after_writes_mb": 160.5, "peak_all_open_mb": 160.7 },
+  { "build": "v0.4.0", "pieces": true, "stores": 10, "round": 1, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 81.9, "after_first_commit_mb": 187.6, "after_writes_mb": 250.3, "peak_all_open_mb": 250.6 },
+  { "build": "v0.4.0", "pieces": true, "stores": 10, "round": 2, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 73.1, "after_first_commit_mb": 173.9, "after_writes_mb": 242.5, "peak_all_open_mb": 242.8 },
+  { "build": "v0.4.0", "pieces": true, "stores": 10, "round": 3, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 71.4, "after_first_commit_mb": 158.3, "after_writes_mb": 226.7, "peak_all_open_mb": 227.0 },
+  { "build": "0bd5615a", "pieces": true, "stores": 10, "round": 1, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 18.5, "after_first_commit_mb": 103.2, "after_writes_mb": 146.3, "peak_all_open_mb": 146.4 },
+  { "build": "0bd5615a", "pieces": true, "stores": 10, "round": 2, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 21.2, "after_first_commit_mb": 75.0, "after_writes_mb": 130.5, "peak_all_open_mb": 130.8 },
+  { "build": "0bd5615a", "pieces": true, "stores": 10, "round": 3, "threads": 119, "baseline_mb": 1.5, "after_open_mb": 21.0, "after_first_commit_mb": 102.7, "after_writes_mb": 155.2, "peak_all_open_mb": 155.4 },
+  { "build": "v0.4.0", "pieces": false, "stores": 100, "round": 1, "threads": 1109, "baseline_mb": 1.4, "after_open_mb": 583.9, "after_first_commit_mb": 1034.8, "after_writes_mb": 1146.9, "peak_all_open_mb": 1147.5 },
+  { "build": "v0.4.0", "pieces": false, "stores": 100, "round": 2, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 616.0, "after_first_commit_mb": 1050.0, "after_writes_mb": 718.6, "peak_all_open_mb": 719.3 },
+  { "build": "v0.4.0", "pieces": false, "stores": 100, "round": 3, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 710.8, "after_first_commit_mb": 1164.6, "after_writes_mb": 1273.6, "peak_all_open_mb": 1274.3 },
+  { "build": "0bd5615a", "pieces": false, "stores": 100, "round": 1, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 130.6, "after_first_commit_mb": 353.4, "after_writes_mb": 287.5, "peak_all_open_mb": 289.1 },
+  { "build": "0bd5615a", "pieces": false, "stores": 100, "round": 2, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 130.0, "after_first_commit_mb": 334.5, "after_writes_mb": 223.5, "peak_all_open_mb": 225.4 },
+  { "build": "0bd5615a", "pieces": false, "stores": 100, "round": 3, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 137.3, "after_first_commit_mb": 341.7, "after_writes_mb": 256.8, "peak_all_open_mb": 258.7 },
+  { "build": "v0.4.0", "pieces": true, "stores": 100, "round": 1, "threads": 1109, "baseline_mb": 1.4, "after_open_mb": 603.8, "after_first_commit_mb": 1053.9, "after_writes_mb": 1153.2, "peak_all_open_mb": 1153.7 },
+  { "build": "v0.4.0", "pieces": true, "stores": 100, "round": 2, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 595.0, "after_first_commit_mb": 1062.3, "after_writes_mb": 686.5, "peak_all_open_mb": 687.2 },
+  { "build": "v0.4.0", "pieces": true, "stores": 100, "round": 3, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 582.4, "after_first_commit_mb": 1046.6, "after_writes_mb": 832.4, "peak_all_open_mb": 832.9 },
+  { "build": "0bd5615a", "pieces": true, "stores": 100, "round": 1, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 131.2, "after_first_commit_mb": 358.5, "after_writes_mb": 299.6, "peak_all_open_mb": 301.2 },
+  { "build": "0bd5615a", "pieces": true, "stores": 100, "round": 2, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 129.7, "after_first_commit_mb": 376.5, "after_writes_mb": 226.6, "peak_all_open_mb": 228.2 },
+  { "build": "0bd5615a", "pieces": true, "stores": 100, "round": 3, "threads": 1109, "baseline_mb": 1.5, "after_open_mb": 133.4, "after_first_commit_mb": 358.0, "after_writes_mb": 246.1, "peak_all_open_mb": 247.7 }
+ ]
+}

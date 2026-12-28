@@ -12753,3 +12753,143 @@ The other three sets commit for their text, and their commits are the same as be
 **Limits.** The laptop had started 16 minutes before, and a scan of the system used about half a CPU for a part of the run.
 
 **Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
+
+## F220. The first text count of an S3 reader read each word list with up to three requests; now it makes one or two for a segment
+
+**Status: MEASURED (counts, not times).** Date: 2026-12-27. Decision D755. Files: `results/s3-term-requests-2026-12-27/`. A bucket in memory, 3 segments, made-up text, blocks of 256 KB, an empty cache.
+
+**Where the requests came from.** A `.term` file holds the word lists of all fields. Opening one list read its end, then its start, then the rest: three requests. A text count opens two lists for a segment, and with `pieces` up to seven, each by itself.
+
+**The change.**
+
+- A word list is opened with one read. All of its bytes were always read.
+- The lists that a text search needs in a segment are read together. Two lists are joined while the bytes between them are at most 5% of the lists.
+
+Requests, blocks and KB of the first count, the open of the store not counted:
+
+| Question | `pieces` | Before | Now |
+|---|---|---|---|
+| A word | off | 9, 18, 4,608 | 3, 18, 4,608 |
+| A word | on | 14, 23, 5,888 | 3, 23, 5,888 |
+| A phrase | off | 12, 21, 5,376 | 6, 21, 5,376 |
+| A phrase | on | 17, 23, 5,888 | 3, 23, 5,888 |
+| `contains` | off | 9, 18, 4,608 | 3, 18, 4,608 |
+| `contains` | on | 17, 23, 5,888 | 3, 23, 5,888 |
+| A word, 400 words in `attributes` | off | 12, 21, 5,376 | 3, 21, 5,376 |
+| A word, 400 words in `attributes` | on | 15, 27, 6,912 | 6, 27, 6,912 |
+
+**What stays the same.** Every answer. A second count makes no request. The cache folder keeps its limit. A question with only a trace id makes the requests it made before.
+
+**A cache smaller than one list** (64 KB, blocks of 8 KB): a word with `pieces` takes 15 requests, before 48. The joined bytes go to the lists directly, never back through the cache.
+
+**Together with F205**, which came to `main` later (counted at 7ae46882, files `after-f205*.txt`):
+
+- Every count of the table is the same.
+- With blocks of 8 KB there are fewer requests: a list that is opened no longer reads the start of its part of the `.idx` file. The word with the small cache takes 6 requests, not 15.
+- No question makes more requests or reads more bytes than before the change.
+
+**Limits.**
+
+- The bytes with `pieces` are still more than without: 28% here. Its extra word lists are read whole. Only another file format could change that.
+- Without F205, a `contains` of several pieces that finds no word reads up to 1.9% more bytes with `pieces` than before (blocks of 8 KB).
+- The list of `attributes` lies between the lists of the texts and those of the pointers. When it is large, a segment takes two requests.
+- One larger read holds its blocks and the joined bytes in memory together until the lists are open. How much on a large store: not measured.
+- Not run on a real bucket, nor on a large store.
+- The table is of the change on `main` at 07c4f4e. The state before the change was not counted again with F205.
+
+## F222. An open store with no write held 5.2 MB, most of it for two empty queues; now 0.9 MB
+
+**Status: MEASURED** (memory and counts; no times). Date: 2026-12-28. Main before and after the change (#97): ba21f343 and d077bf54.
+
+**The cause.** An open store has two index writers. Each has a queue of 10,000 places, and the whole queue is made when the store opens. A place had room for four documents, 248 bytes. The store sends one document at a time.
+
+**The change.** A place holds a pointer, 32 bytes (change 15 of our Tantivy). The queue still has 10,000 places, so a caller waits at the same document as before.
+
+100 open stores with no write, for each store, the middle of 3 runs (lowest to highest), on Linux:
+
+| | Before | Now |
+|---|---|---|
+| held by the program, with pieces and without | 5.25 MB | 0.93 MB |
+| memory of the system, with pieces | 5.96 MB (5.73 to 6.02) | 1.62 MB (1.57 to 1.89) |
+| memory of the system, without | 6.06 MB (5.85 to 6.23) | 1.62 MB (1.51 to 1.82) |
+
+**The work is the same.** A commit of one span takes 63.0 million instructions before and 63.1 now. A load takes 518,083 for each span before and 517,957 now.
+
+**The same on a Mac**, with the harness of F25: memory of the process for each open store, the middle of 3 runs, with pieces. "Main" is 0bd5615a, with the changes of F223 and F224 too.
+
+| | 0.4.0, 10 stores | Main, 10 stores | 0.4.0, 100 stores | Main, 100 stores |
+|---|---|---|---|---|
+| after the open, no write | 7.2 MB | 1.9 MB | 5.9 MB | 1.3 MB |
+| after the first write and commit of each | 17.2 MB | 10.1 MB | 10.5 MB | 3.6 MB |
+| after the second | 24.1 MB | 14.5 MB | 8.3 MB | 2.4 MB |
+
+The first of 10 stores gets 10,000 spans, the tenth 1,000; of 100 stores the last ones get 100. Without pieces the numbers are near these. Every run is in `results/compute-2026-12-27/writer-queue-memory/tenants-memory.json`. Command: `magpie-tenants many --tenants 100 --pieces`.
+
+**Test.** `an_open_store_with_no_write_holds_little` (`tests/tenant_memory.rs`).
+
+**Limits.** Made-up spans. No write log in the runs on Linux. Not measured: a server with real traffic.
+
+**Run it.** The head of `results/compute-2026-12-27/measure.rs`, then `run.py writer-queue-memory <before> <after>` next to it. Raw lines: `results/compute-2026-12-27/writer-queue-memory/measure-main.txt`.
+
+## F223. A commit of one span made the schema ten times and filled two tables of 4 MB; now it takes 26% fewer instructions
+
+**Status: MEASURED** (counts; no times). Date: 2026-12-28. Three states of main: d077bf54, e3052884 (with #98) and 98b3926d (with #99 too).
+
+**The first cause.** `meta.json` lists the segments of an index, and it holds the whole schema too. A commit made the schema from it 10 times, only to look at the segments. Now it reads the segments alone (change 16 of our Tantivy).
+
+**The second cause.** Each new segment has a table of its terms. It had 512K places from the start, 4 MB, and a commit makes one for each of the two indexes. Now it starts with 4,096 places, 32 KB, and grows (change 17).
+
+For each commit of one span in a small store, on Linux:
+
+| | Before | With #98 | With #99 too |
+|---|---|---|---|
+| instructions | 63.0 million | 53.9 million | 46.4 million |
+| bytes asked for | 60.1 MB | 58.7 MB | 50.4 MB |
+| calls of the merge rule | 8.6 | 4.3 | 4.3 |
+| whole reads of `meta.json` | 10 | 0 | 0 |
+
+With 8 finished segments, #98 alone takes a commit from 72.7 to 63.5 million instructions.
+
+**Against release 0.4.0:** 62.9 million instructions for a commit of one span, and 46.4 on main (0bd5615a). With 71 finished segments: 156.8 and 138.1. File: `results/compute-2026-12-27/against-0.4.0.txt`.
+
+**A large load is the same.** It has 518,260 instructions for each span before #99 and 518,699 with it, and ends in the same 2 segments. The table still counts as 4 MB when the writer asks if a segment is full, so each segment ends at the same document.
+
+**Tests.** `a_small_commit_never_makes_the_schema_again` (`tests/commit_metas.rs`), `a_commit_of_one_span_makes_no_large_table` (`tests/write_memory.rs`), `a_load_ends_its_segments_where_tantivy_ends_them` (our Tantivy).
+
+**Limits.** Made-up spans and no write log, so the flush of the disk is not in the counts. The time of a commit was not measured on a quiet machine.
+
+**Run it.** As F222, with the topics `meta-json-parsed-once` and `term-table-start-small`. Raw lines: `measure-main.txt` in the folder of each topic. The 10 reads are a count of the test on the code before #98 (`meta-json-parsed-once/README.md`).
+
+## F224. A store of 500,000 spans with no traffic kept 517 MB until it closed; now it holds 79 MB after 15 minutes with no write
+
+**Status: MEASURED** (memory and counts; no times). Date: 2026-12-28. Main before and after the change (#101, D756): 98b3926d and 0bd5615a.
+
+**The cause.** A store keeps facts of the spans of its traces, up to 500,000 spans, so that the next commit need not read them from the index. A store with no traffic kept them until it closed.
+
+**The change.** After 15 minutes with no write they go, when each write is in a commit. The store then gives the free memory back to the system.
+
+One store after a quiet time, the middle of 3 runs (lowest to highest), on Linux:
+
+| Memory of the system | Before | Now |
+|---|---|---|
+| 500,000 spans, with pieces | 516.9 MB (512.4 to 519.9) | 78.5 MB (78.1 to 78.6) |
+| 500,000 spans, without | 481.1 MB (480.0 to 483.9) | 83.0 MB (81.9 to 83.1) |
+| 100,000 spans, with pieces | 125.0 MB (123.4 to 125.2) | 33.5 MB (33.0 to 33.7) |
+
+The program itself holds 1.2 MB then, before 191.0 MB (500,000 spans). Under traffic nothing changes: 190.9 MB before and now.
+
+**Against release 0.4.0**, 500,000 spans with pieces, in another run on GitHub: 530 MB, and 74 MB on main (0bd5615a). File: `results/compute-2026-12-27/against-0.4.0.txt`.
+
+**The price.** The next commit of an old trace reads the facts of that trace from the index, once for each trace: 100 facts for a trace of 100 spans. The time of that commit was not measured on a quiet machine.
+
+**Tests.** The answers must be those of a store that never rested:
+
+- `model_rest`: the random model test with a rest before most commits, with pieces and without.
+- `a_big_trace_that_gets_a_span_after_a_rest_is_exact`: a trace of 300 spans.
+- `a_kill_right_after_a_rest_loses_no_accepted_write`: a kill of the process at four moments around a rest.
+
+Each one fails with a bug that was put in for it (`quiet-store-drops-facts/plants-main.txt`).
+
+**Limits.** Made-up spans, no write log, and a "minute" of 50 ms in the runs. Not measured: a server with real traffic.
+
+**Run it.** As F222, with the topic `quiet-store-drops-facts`. Raw lines: `measure-main.txt` in its folder.

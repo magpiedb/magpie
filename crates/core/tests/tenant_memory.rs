@@ -145,6 +145,12 @@ fn a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing()
     assert!(on[1] > 0 && on[2] > 0, "the stores share texts: {on:?}");
     assert!((on[1] + on[2]) / tenants < 250_000, "{on:?}");
     assert_eq!(quiet[1..], [0, 0], "a quiet store holds no memory of texts and no tables");
+    // One store with no pieces: the facts of its spans go too (about 450 bytes for each).
+    let spans = 20_000;
+    let (busy, quiet) = run(false, 1, spans, 10, 25);
+    let (busy, quiet) = (busy[0], quiet.unwrap()[0]);
+    eprintln!("one store with {spans} spans: {:.1} MB, quiet: {:.1} MB", mb(busy), mb(quiet));
+    assert!(quiet + 300 * spans < busy, "a quiet store holds no facts of its spans: {busy} bytes, then {quiet}");
 }
 
 /// A store that is open and got no write yet. (It held 5.2 MB: 4.3 MB more in the empty queues of its two index writers.)

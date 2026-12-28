@@ -1,0 +1,66 @@
+pieces=false b256K c1048576K {"words":"common"} | cold n=180 3 req 21 blocks 5376 KB | warm n=180 0 req 0 blocks 0 KB | list 3 req 5376 KB
+pieces=false b256K c1048576K {"words":"common here"} | cold n=180 3 req 21 blocks 5376 KB | warm n=180 0 req 0 blocks 0 KB | list 3 req 5376 KB
+pieces=false b256K c1048576K {"phrase":"common words"} | cold n=180 6 req 24 blocks 6144 KB | warm n=180 0 req 0 blocks 0 KB | list 6 req 6144 KB
+pieces=false b256K c1048576K {"contains":"eedle1"} | cold n=60 3 req 21 blocks 5376 KB | warm n=60 0 req 0 blocks 0 KB | list 3 req 5376 KB
+pieces=false b256K c1048576K {"contains":"eedle1 comm"} | cold n=60 4 req 22 blocks 5632 KB | warm n=60 0 req 0 blocks 0 KB | list 4 req 5632 KB
+pieces=false b256K c1048576K {"contains":"zzzq comm"} | cold n=0 3 req 21 blocks 5376 KB | warm n=0 0 req 0 blocks 0 KB | list 3 req 5376 KB
+pieces=false b256K c1048576K {"prefix":"needl"} | cold n=180 3 req 21 blocks 5376 KB | warm n=180 0 req 0 blocks 0 KB | list 3 req 5376 KB
+pieces=false b256K c1048576K {"phrase":"common words"}+trace | cold n=5 5 req 10 blocks 2560 KB | warm n=5 0 req 0 blocks 0 KB | list 5 req 2560 KB
+pieces=false b256K c1048576K {"contains":"eedle1"}+trace | cold n=5 4 req 9 blocks 2304 KB | warm n=5 0 req 0 blocks 0 KB | list 4 req 2304 KB
+pieces=false b256K c1048576K {"words":"common"}+trace | cold n=5 4 req 9 blocks 2304 KB | warm n=5 0 req 0 blocks 0 KB | list 4 req 2304 KB
+pieces=false b256K c1048576K null+trace | cold n=5 3 req 3 blocks 768 KB | warm n=5 0 req 0 blocks 0 KB | list 3 req 768 KB
+pieces=false b8K c1048576K {"words":"common"} | cold n=180 9 req 615 blocks 4920 KB | warm n=180 0 req 0 blocks 0 KB | list 9 req 4920 KB
+pieces=false b8K c1048576K {"words":"common here"} | cold n=180 9 req 615 blocks 4920 KB | warm n=180 0 req 0 blocks 0 KB | list 9 req 4920 KB
+pieces=false b8K c1048576K {"phrase":"common words"} | cold n=180 15 req 630 blocks 5040 KB | warm n=180 0 req 0 blocks 0 KB | list 15 req 5040 KB
+pieces=false b8K c1048576K {"contains":"eedle1"} | cold n=60 9 req 615 blocks 4920 KB | warm n=60 0 req 0 blocks 0 KB | list 9 req 4920 KB
+pieces=false b8K c1048576K {"contains":"eedle1 comm"} | cold n=60 10 req 617 blocks 4936 KB | warm n=60 0 req 0 blocks 0 KB | list 10 req 4936 KB
+pieces=false b8K c1048576K {"contains":"zzzq comm"} | cold n=0 9 req 615 blocks 4920 KB | warm n=0 0 req 0 blocks 0 KB | list 9 req 4920 KB
+pieces=false b8K c1048576K {"prefix":"needl"} | cold n=180 9 req 615 blocks 4920 KB | warm n=180 0 req 0 blocks 0 KB | list 9 req 4920 KB
+pieces=false b8K c1048576K {"phrase":"common words"}+trace | cold n=5 10 req 214 blocks 1712 KB | warm n=5 0 req 0 blocks 0 KB | list 10 req 1712 KB
+pieces=false b8K c1048576K {"contains":"eedle1"}+trace | cold n=5 8 req 209 blocks 1672 KB | warm n=5 0 req 0 blocks 0 KB | list 8 req 1672 KB
+pieces=false b8K c1048576K {"words":"common"}+trace | cold n=5 8 req 209 blocks 1672 KB | warm n=5 0 req 0 blocks 0 KB | list 8 req 1672 KB
+pieces=false b8K c1048576K null+trace | cold n=5 6 req 6 blocks 48 KB | warm n=5 0 req 0 blocks 0 KB | list 6 req 48 KB
+pieces=false b8K c64K {"words":"common"} | cold n=180 12 req 618 blocks 4931 KB | warm n=180 0 req 0 blocks 0 KB | list 13 req 4935 KB
+pieces=false b8K c64K {"words":"common here"} | cold n=180 12 req 618 blocks 4931 KB | warm n=180 0 req 0 blocks 0 KB | list 13 req 4935 KB
+pieces=false b8K c64K {"phrase":"common words"} | cold n=180 21 req 636 blocks 5062 KB | warm n=180 0 req 0 blocks 0 KB | list 22 req 5066 KB
+pieces=false b8K c64K {"contains":"eedle1"} | cold n=60 15 req 621 blocks 4942 KB | warm n=60 0 req 0 blocks 0 KB | list 16 req 4946 KB
+pieces=false b8K c64K {"contains":"eedle1 comm"} | cold n=60 16 req 623 blocks 4958 KB | warm n=60 0 req 0 blocks 0 KB | list 17 req 4962 KB
+pieces=false b8K c64K {"contains":"zzzq comm"} | cold n=0 15 req 621 blocks 4942 KB | warm n=0 0 req 0 blocks 0 KB | list 16 req 4946 KB
+pieces=false b8K c64K {"prefix":"needl"} | cold n=180 15 req 621 blocks 4942 KB | warm n=180 0 req 0 blocks 0 KB | list 16 req 4946 KB
+pieces=false b8K c64K {"phrase":"common words"}+trace | cold n=5 13 req 217 blocks 1723 KB | warm n=5 0 req 0 blocks 0 KB | list 12 req 1719 KB
+pieces=false b8K c64K {"contains":"eedle1"}+trace | cold n=5 10 req 211 blocks 1679 KB | warm n=5 0 req 0 blocks 0 KB | list 11 req 1683 KB
+pieces=false b8K c64K {"words":"common"}+trace | cold n=5 9 req 210 blocks 1675 KB | warm n=5 0 req 0 blocks 0 KB | list 10 req 1679 KB
+pieces=false b8K c64K null+trace | cold n=5 6 req 6 blocks 48 KB | warm n=5 0 req 0 blocks 0 KB | list 8 req 55 KB
+pieces=true b256K c1048576K {"words":"common"} | cold n=180 6 req 27 blocks 6912 KB | warm n=180 0 req 0 blocks 0 KB | list 6 req 6912 KB
+pieces=true b256K c1048576K {"words":"common here"} | cold n=180 6 req 27 blocks 6912 KB | warm n=180 0 req 0 blocks 0 KB | list 6 req 6912 KB
+pieces=true b256K c1048576K {"phrase":"common words"} | cold n=180 6 req 27 blocks 6912 KB | warm n=180 0 req 0 blocks 0 KB | list 6 req 6912 KB
+pieces=true b256K c1048576K {"contains":"eedle1"} | cold n=60 6 req 27 blocks 6912 KB | warm n=60 0 req 0 blocks 0 KB | list 6 req 6912 KB
+pieces=true b256K c1048576K {"contains":"eedle1 comm"} | cold n=60 6 req 27 blocks 6912 KB | warm n=60 0 req 0 blocks 0 KB | list 6 req 6912 KB
+pieces=true b256K c1048576K {"contains":"zzzq comm"} | cold n=0 6 req 27 blocks 6912 KB | warm n=0 0 req 0 blocks 0 KB | list 6 req 6912 KB
+pieces=true b256K c1048576K {"prefix":"needl"} | cold n=180 6 req 27 blocks 6912 KB | warm n=180 0 req 0 blocks 0 KB | list 6 req 6912 KB
+pieces=true b256K c1048576K {"phrase":"common words"}+trace | cold n=5 6 req 11 blocks 2816 KB | warm n=5 0 req 0 blocks 0 KB | list 6 req 2816 KB
+pieces=true b256K c1048576K {"contains":"eedle1"}+trace | cold n=5 5 req 11 blocks 2816 KB | warm n=5 0 req 0 blocks 0 KB | list 5 req 2816 KB
+pieces=true b256K c1048576K {"words":"common"}+trace | cold n=5 5 req 11 blocks 2816 KB | warm n=5 0 req 0 blocks 0 KB | list 5 req 2816 KB
+pieces=true b256K c1048576K null+trace | cold n=5 3 req 3 blocks 768 KB | warm n=5 0 req 0 blocks 0 KB | list 3 req 768 KB
+pieces=true b8K c1048576K {"words":"common"} | cold n=180 15 req 777 blocks 6216 KB | warm n=180 0 req 0 blocks 0 KB | list 15 req 6216 KB
+pieces=true b8K c1048576K {"words":"common here"} | cold n=180 15 req 777 blocks 6216 KB | warm n=180 0 req 0 blocks 0 KB | list 15 req 6216 KB
+pieces=true b8K c1048576K {"phrase":"common words"} | cold n=180 24 req 807 blocks 6456 KB | warm n=180 0 req 0 blocks 0 KB | list 24 req 6456 KB
+pieces=true b8K c1048576K {"contains":"eedle1"} | cold n=60 18 req 792 blocks 6336 KB | warm n=60 0 req 0 blocks 0 KB | list 18 req 6336 KB
+pieces=true b8K c1048576K {"contains":"eedle1 comm"} | cold n=60 19 req 794 blocks 6352 KB | warm n=60 0 req 0 blocks 0 KB | list 19 req 6352 KB
+pieces=true b8K c1048576K {"contains":"zzzq comm"} | cold n=0 18 req 792 blocks 6336 KB | warm n=0 0 req 0 blocks 0 KB | list 18 req 6336 KB
+pieces=true b8K c1048576K {"prefix":"needl"} | cold n=180 18 req 792 blocks 6336 KB | warm n=180 0 req 0 blocks 0 KB | list 18 req 6336 KB
+pieces=true b8K c1048576K {"phrase":"common words"}+trace | cold n=5 14 req 270 blocks 2160 KB | warm n=5 0 req 0 blocks 0 KB | list 14 req 2160 KB
+pieces=true b8K c1048576K {"contains":"eedle1"}+trace | cold n=5 11 req 269 blocks 2152 KB | warm n=5 0 req 0 blocks 0 KB | list 11 req 2152 KB
+pieces=true b8K c1048576K {"words":"common"}+trace | cold n=5 10 req 264 blocks 2112 KB | warm n=5 0 req 0 blocks 0 KB | list 10 req 2112 KB
+pieces=true b8K c1048576K null+trace | cold n=5 6 req 6 blocks 48 KB | warm n=5 0 req 0 blocks 0 KB | list 6 req 48 KB
+pieces=true b8K c64K {"words":"common"} | cold n=180 18 req 780 blocks 6235 KB | warm n=180 0 req 0 blocks 0 KB | list 19 req 6242 KB
+pieces=true b8K c64K {"words":"common here"} | cold n=180 18 req 780 blocks 6235 KB | warm n=180 0 req 0 blocks 0 KB | list 19 req 6242 KB
+pieces=true b8K c64K {"phrase":"common words"} | cold n=180 29 req 818 blocks 6520 KB | warm n=180 0 req 0 blocks 0 KB | list 32 req 6540 KB
+pieces=true b8K c64K {"contains":"eedle1"} | cold n=60 24 req 804 blocks 6407 KB | warm n=60 0 req 0 blocks 0 KB | list 25 req 6413 KB
+pieces=true b8K c64K {"contains":"eedle1 comm"} | cold n=60 24 req 805 blocks 6416 KB | warm n=60 0 req 0 blocks 0 KB | list 28 req 6442 KB
+pieces=true b8K c64K {"contains":"zzzq comm"} | cold n=0 24 req 804 blocks 6407 KB | warm n=0 0 req 0 blocks 0 KB | list 25 req 6413 KB
+pieces=true b8K c64K {"prefix":"needl"} | cold n=180 24 req 804 blocks 6407 KB | warm n=180 0 req 0 blocks 0 KB | list 25 req 6413 KB
+pieces=true b8K c64K {"phrase":"common words"}+trace | cold n=5 18 req 276 blocks 2197 KB | warm n=5 0 req 0 blocks 0 KB | list 19 req 2204 KB
+pieces=true b8K c64K {"contains":"eedle1"}+trace | cold n=5 13 req 273 blocks 2179 KB | warm n=5 0 req 0 blocks 0 KB | list 14 req 2185 KB
+pieces=true b8K c64K {"words":"common"}+trace | cold n=5 11 req 265 blocks 2118 KB | warm n=5 0 req 0 blocks 0 KB | list 12 req 2125 KB
+pieces=true b8K c64K null+trace | cold n=5 6 req 6 blocks 48 KB | warm n=5 0 req 0 blocks 0 KB | list 8 req 61 KB
