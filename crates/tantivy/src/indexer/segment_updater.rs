@@ -643,68 +643,98 @@ impl SegmentUpdater {
     }
 
     /// Queues a `end_merge` in the segment updater and blocks until it is successfully processed.
+    ///
+    /// A change of Magpie: a merge that is not taken (one of its segments is gone: another merge of it ended first;
+    /// or its deletes could not be brought up to date) still collects the garbage, in the same step, after its new
+    /// segment is dropped. Tantivy 0.27 returned before that: the files of the new segment, and those of an old
+    /// segment that this merge had kept alive, stayed in the folder until the next commit or merge. And this thread
+    /// holds no `SegmentMeta` while the step runs (the step makes the one it gives back), so the collection of that
+    /// step, or of the step after it, never finds the new segment of a merge that lost still alive.
     fn end_merge(
         &self,
         merge_operation: MergeOperation,
-        mut after_merge_segment_entry: Option<SegmentEntry>,
+        after_merge_segment_entry: Option<SegmentEntry>,
     ) -> crate::Result<Option<SegmentMeta>> {
         let segment_updater = self.clone();
-        let after_merge_segment_meta = after_merge_segment_entry
-            .as_ref()
-            .map(|after_merge_segment_entry| after_merge_segment_entry.meta().clone());
         self.schedule_task(move || {
             debug!(
                 "End merge {:?}",
                 after_merge_segment_entry.as_ref().map(|entry| entry.meta())
             );
-            {
-                if let Some(after_merge_segment_entry) = after_merge_segment_entry.as_mut() {
-                    // Deletes and commits could have happened as we were merging.
-                    // We need to make sure we are up to date with deletes before accepting the
-                    // segment.
-                    let mut delete_cursor = after_merge_segment_entry.delete_cursor().clone();
-                    if let Some(delete_operation) = delete_cursor.get() {
-                        let committed_opstamp = segment_updater.load_meta().opstamp;
-                        if delete_operation.opstamp < committed_opstamp {
-                            // We are not up to date! Let's create a new tombstone file for our
-                            // freshly create split.
-                            let index = &segment_updater.index;
-                            let segment = index.segment(after_merge_segment_entry.meta().clone());
-                            if let Err(advance_deletes_err) = advance_deletes(
-                                segment,
-                                after_merge_segment_entry,
-                                committed_opstamp,
-                            ) {
-                                error!(
-                                    "Merge of {:?} was cancelled (advancing deletes failed): {:?}",
-                                    merge_operation.segment_ids(),
-                                    advance_deletes_err
-                                );
-                                // `merge_operations` are tracked. As it is dropped, the
-                                // the segment_ids will be available again for merge.
-                                return Err(advance_deletes_err);
-                            }
-                        }
+            // Every `SegmentMeta` of the merge is dropped when this returns, also the new one of a merge that lost.
+            let res = segment_updater.accept_merge(&merge_operation, after_merge_segment_entry);
+            let _ = garbage_collect_files(segment_updater);
+            res
+        })
+        .wait()
+    }
+
+    /// The step of `end_merge` without its garbage collection: the new segment takes the place of the old ones.
+    fn accept_merge(
+        &self,
+        merge_operation: &MergeOperation,
+        mut after_merge_segment_entry: Option<SegmentEntry>,
+    ) -> crate::Result<Option<SegmentMeta>> {
+        let segment_updater = self;
+        let after_merge_segment_meta = after_merge_segment_entry
+            .as_ref()
+            .map(|after_merge_segment_entry| after_merge_segment_entry.meta().clone());
+        if let Some(after_merge_segment_entry) = after_merge_segment_entry.as_mut() {
+            // Deletes and commits could have happened as we were merging.
+            // We need to make sure we are up to date with deletes before accepting the
+            // segment.
+            let mut delete_cursor = after_merge_segment_entry.delete_cursor().clone();
+            if let Some(delete_operation) = delete_cursor.get() {
+                let committed_opstamp = segment_updater.load_meta().opstamp;
+                if delete_operation.opstamp < committed_opstamp {
+                    // We are not up to date! Let's create a new tombstone file for our
+                    // freshly create split.
+                    let index = &segment_updater.index;
+                    let segment = index.segment(after_merge_segment_entry.meta().clone());
+                    if let Err(advance_deletes_err) =
+                        advance_deletes(segment, after_merge_segment_entry, committed_opstamp)
+                    {
+                        error!(
+                            "Merge of {:?} was cancelled (advancing deletes failed): {:?}",
+                            merge_operation.segment_ids(),
+                            advance_deletes_err
+                        );
+                        // `merge_operations` are tracked. As it is dropped, the
+                        // the segment_ids will be available again for merge.
+                        return Err(advance_deletes_err);
                     }
                 }
-                let previous_metas = segment_updater.load_meta();
-                let segments_status = segment_updater
-                    .segment_manager
-                    .end_merge(merge_operation.segment_ids(), after_merge_segment_entry)?;
+            }
+        }
+        let previous_metas = segment_updater.load_meta();
+        let segments_status = segment_updater
+            .segment_manager
+            .end_merge(merge_operation.segment_ids(), after_merge_segment_entry)?;
 
-                if segments_status == SegmentsStatus::Committed {
-                    segment_updater
-                        .save_metas(previous_metas.opstamp, previous_metas.payload.clone())?;
-                }
+        if segments_status == SegmentsStatus::Committed {
+            segment_updater.save_metas(previous_metas.opstamp, previous_metas.payload.clone())?;
+        }
 
-                segment_updater.consider_merge_options();
-            } // we drop all possible handle to a now useless `SegmentMeta`.
-
-            let _ = garbage_collect_files(segment_updater);
-            Ok(())
-        })
-        .wait()?;
+        segment_updater.consider_merge_options();
         Ok(after_merge_segment_meta)
+    }
+
+    /// A change of Magpie: says if a merge runs that cannot be taken, because one of its segments is in no list any
+    /// more (another merge of that segment ended first). Such a merge keeps the files of its old segments alive and
+    /// writes a new segment that will be thrown away; when it ends, it collects the garbage (`end_merge`). Asked on
+    /// the updater thread, so between two of its steps.
+    pub(crate) fn schedule_lost_merges(&self) -> FutureResult<bool> {
+        let segment_updater = self.clone();
+        self.schedule_task(move || {
+            let listed: HashSet<SegmentId> = segment_updater
+                .segment_manager
+                .segment_entries()
+                .iter()
+                .map(|entry| entry.segment_id())
+                .collect();
+            let in_merge = segment_updater.merge_operations.segment_in_merge();
+            Ok(in_merge.iter().any(|id| !listed.contains(id)))
+        })
     }
 
     /// Wait for current merging threads.

@@ -323,7 +323,18 @@ impl Store {
                 break;
             }
         }
-        let left = self.ask(Msg::Purged)?;
+        // A merge of the merge rule that held a segment of a merge of this purge, and lost: it cannot be taken, and
+        // until it ends it keeps the files of that old segment in the folder and writes a new segment that no commit
+        // will name. Both can hold the deleted text. The end waits for each such merge (`Writer::purge_end`), on this
+        // thread: the writer thread goes on with the writes.
+        let mut wait = Duration::from_millis(1);
+        let left = loop {
+            match self.ask(Msg::Purged)? {
+                Some(left) => break left,
+                None => std::thread::sleep(wait),
+            }
+            wait = (wait * 2).min(Duration::from_millis(50));
+        };
         // A segment of the last round that is still there was not written again by anyone: a real failure.
         if let Some(id) = tried.iter().find(|id| left.contains(id)) {
             return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk ({why})", id.uuid_string())));
@@ -694,16 +705,30 @@ impl Writer {
         Ok(jobs)
     }
 
-    /// The end of a purge: this store's readers move to the segments as they are now, so the files of the old
-    /// segments are held by no one here and their bytes are free. (Between commits the readers stay on the
-    /// segments of the last commit; a merge alone does not move them.) Returns the segments with deleted documents.
-    pub(super) fn purge_end(&mut self) -> Result<Vec<SegmentId>> {
+    /// The end of a purge. None: a merge still runs that cannot be taken (`lost_merges`); the caller asks again.
+    ///
+    /// First no such merge runs: each has ended, and removed the files of its new segment and of the old segments
+    /// that it kept (`SegmentUpdater::end_merge` of our Tantivy). The purge started every merge that can make one
+    /// (a second merge of a segment that is in a merge), and has waited for its own, so none comes after this look.
+    /// Then one garbage collection more, and this store's readers move to the segments as they are now, so the
+    /// files of the old segments are held by no one here and their bytes are free. (Between commits the readers
+    /// stay on the segments of the last commit; a merge alone does not move them.) Returns the segments with
+    /// deleted documents.
+    pub(super) fn purge_end(&mut self) -> Result<Option<Vec<SegmentId>>> {
+        if self.lost_merges()? {
+            return Ok(None);
+        }
         self.settle()?;
         self.reader.reload()?;
         self.treader.reload()?;
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
         self.known.let_go();
-        self.dead_segments()
+        self.dead_segments().map(Some)
+    }
+
+    /// Says if a merge of either index runs that cannot be taken: another merge of one of its segments ended first.
+    fn lost_merges(&self) -> Result<bool> {
+        Ok(self.index.lost_merges().wait()? || self.traces.lost_merges().wait()?)
     }
 }
 

@@ -1,4 +1,4 @@
-FIX PARTLY (no repair yet: the test and the counts before)
+FIX PARTLY (the repair is in; the planted bugs, the whole suites and the docs are open)
 
 # A purge leaves files of an old segment
 

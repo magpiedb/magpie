@@ -1001,3 +1001,47 @@ fn many_small_gaps_do_not_add_up_in_one_read() {
     together.segment_reader(0).open_inverted_indexes(&[fields[0], fields[2], fields[4]]).unwrap();
     assert_eq!(take(), [at[0].start..at[2].end]);
 }
+
+/// Two merges of one segment: the second to end is not taken (Tantivy does not look if a segment is in a merge when
+/// `IndexWriter::merge` is called). When it has ended, the folder holds the files of the segment of the first one
+/// only: not the new segment of the merge that lost, and not the old segment, which that merge kept alive while the
+/// first one collected the garbage. Tantivy 0.27 left both until the next commit.
+#[test]
+fn a_merge_that_lost_leaves_no_file() {
+    let segment_files = |folder: &Path| -> BTreeSet<String> {
+        let names = names(folder).into_iter().filter(|n| n.split('.').next().is_some_and(|stem| stem.len() == 32));
+        names.map(|n| n[..32].to_string()).collect()
+    };
+    let mut both_ran = 0;
+    for round in 0..40 {
+        let root = tempfile::tempdir().unwrap();
+        let mut schema = tantivy::schema::Schema::builder();
+        let text = schema.add_text_field("text", tantivy::schema::TEXT | tantivy::schema::STORED);
+        let index = Index::create(MmapDirectory::open(root.path()).unwrap(), schema.build(), tantivy::IndexSettings::default()).unwrap();
+        let mut writer = one_writer(&index);
+        for n in 0..3_000 {
+            writer.add_document(tantivy::doc!(text => format!("made-up n{n} {}", "word ".repeat(100)))).unwrap();
+        }
+        writer.commit().unwrap();
+        writer.delete_term(Term::from_field_text(text, "n7"));
+        writer.commit().unwrap();
+        let old = index.searchable_segment_ids().unwrap();
+        assert_eq!(old.len(), 1);
+        let (first, second) = (writer.merge(&old), writer.merge(&old));
+        // While both run, or after the first has ended: asked between two steps, never a wrong "no".
+        let lost_seen = writer.lost_merges().wait().unwrap();
+        let results = [first.wait(), second.wait()];
+        let taken: Vec<_> = results.iter().flatten().flatten().map(|meta| meta.id().uuid_string()).collect();
+        assert_eq!(taken.len(), 1, "round {round}: one merge is taken: {results:?}");
+        let lost = results.iter().find_map(|r| r.as_ref().err()).unwrap().to_string();
+        assert!(!writer.lost_merges().wait().unwrap(), "round {round}: both merges have ended");
+        let listed: BTreeSet<String> = index.searchable_segment_ids().unwrap().iter().map(|id| id.uuid_string()).collect();
+        assert_eq!(listed, taken.iter().cloned().collect());
+        assert_eq!(segment_files(root.path()), listed, "round {round}: files of a segment that the list does not name ({lost})");
+        // The second merge started (its segment was still in the list): it ran next to the first, and lost.
+        both_ran += usize::from(lost.contains("could not be found in the SegmentManager"));
+        let _ = lost_seen;
+        drop(writer);
+    }
+    assert!(both_ran >= 10, "the two merges ran next to each other in {both_ran} of 40 rounds only");
+}
