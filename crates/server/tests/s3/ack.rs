@@ -885,13 +885,18 @@ pub fn review_a_read_back_that_fails(env: &Env) -> Res<Value> {
     let no_put = proxy.add(Rule::on("PUT", ROW, Fault::Cut).body_has("\"kind\":\"records\""));
     let no_read = proxy.add(Rule::on("GET", ROW, Fault::Cut));
     let (op, port) = (writes.new_trace(), srv.port);
-    let (sent, first) = (op.clone(), std::thread::spawn(move || send(port, &op)));
-    wait_for("a read back that fails", 60, || Ok(proxy.fired(no_read) >= 1))?;
-    pause(300);
-    ensure!(!first.is_finished() || matches!(send(srv.port, &sent), Err(_)), "a write was answered while nothing was known of its object");
+    let (sent, answer) = (op.clone(), Arc::new(Mutex::new(None)));
+    let told = answer.clone();
+    std::thread::spawn(move || *told.lock().unwrap() = Some(send(port, &op).is_ok()));
+    // `object_store` reads again by itself for a while. The faults stay until the read back has failed for good: the
+    // status then says that the object is sent again. (Or the write was answered as saved, which is the bug.)
+    let saved = || *answer.lock().unwrap() == Some(true);
+    wait_for("a read back that failed", 120, || Ok(saved() || srv.storage()?["log"]["state"] == "retrying"))?;
+    ensure!(proxy.fired(no_put) >= 1 && proxy.fired(no_read) >= 1, "the faults were not made: {} {}", proxy.fired(no_put), proxy.fired(no_read));
+    ensure!(!saved(), "a write was answered while its object was not in the bucket, and the read back had failed");
+    let said = srv.storage()?["log"]["lastError"].clone();
     proxy.remove(no_put);
     proxy.remove(no_read);
-    let _ = first.join().map_err(|_| "a panic")?; // a 503 when it waited too long: it goes again
     ops.push(srv.write(sent)?);
     ops.push(srv.write(writes.new_trace())?);
     let log = srv.storage()?["log"].clone();
@@ -900,7 +905,7 @@ pub fn review_a_read_back_that_fails(env: &Env) -> Res<Value> {
     proxy.clear();
     let next = Srv::writer(env, "ack-review-read-back-next", p, &env.dir("ack-review-read-back-next"), &QUICK)?;
     let store = check(&next, &state(&ops), 100, "after a read back that failed")?;
-    Ok(json!({"store": store, "log": log}))
+    Ok(json!({"store": store, "log": log, "theStatusSaid": said}))
 }
 
 /// Review. A server was replaced and ended with exit code 3. Its supervisor starts it again on the same folder, which

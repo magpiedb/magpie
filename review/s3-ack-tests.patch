@@ -75,10 +75,10 @@ index a2b4643d..ed176d16 100644
 +    }
  }
 diff --git a/crates/s3/src/start.rs b/crates/s3/src/start.rs
-index 48cf9cfd..6e520400 100644
+index 48cf9cfd..a0aa19c8 100644
 --- a/crates/s3/src/start.rs
 +++ b/crates/s3/src/start.rs
-@@ -529,4 +529,234 @@ mod tests {
+@@ -529,4 +529,312 @@ mod tests {
          assert!(matches!(up.wait_uploaded(Duration::from_secs(20)), Err(NotInBucket::Fenced(why)) if why.contains("Every write that it answered is in the bucket")));
          assert!(up.status().failed().is_some());
      }
@@ -312,6 +312,84 @@ index 48cf9cfd..6e520400 100644
 +            Ok(_) => panic!("the folder became a new store in another bucket, and the log of its own bucket was not asked for"),
 +        }
 +    }
++
++    /// Review, finding 3. What is true today, held here so that a change of it is seen: one object of the log is gone,
++    /// above the newest manifest. The folder of the writer holds every write in its own log. No start goes on: not this
++    /// folder with the option on, not with the option off, not an empty folder. (Release 0.4.0 refuses the format.) So
++    /// the store takes no write again until a person changes objects in the bucket by hand.
++    #[test]
++    fn review_a_hole_in_the_log_stops_every_start_also_of_the_folder_that_has_every_write() {
++        let (s3, bucket) = Faulty::bucket();
++        let (a, b) = (Dir::new("hole"), Dir::new("hole-empty"));
++        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
++        write(&store, 1, 5);
++        end(&s3, store, up);
++        let numbers = Row::new(&bucket).numbers().unwrap();
++        let gone = numbers[numbers.len() - 2];
++        futures::executor::block_on(s3.inner.delete(&Key::from(format!("{}/{gone:020}.log", crate::row::FOLDER)))).unwrap();
++        for (dir, ack) in [(&a, Ack::Bucket), (&a, Ack::Disk), (&b, Ack::Bucket), (&b, Ack::Disk)] {
++            let e = start(&bucket, dir, ack).err().expect("a start went on").to_string();
++            assert!(e.contains("gap or damage"), "{e}");
++        }
++    }
++
++    /// Review, planted bug 8 (D746, docs/S3.md: a records object goes "when every kept manifest holds them"). A copy made
++    /// from an older manifest that the cleanup still keeps has every write: the cleanup may not go by the newest one.
++    #[test]
++    fn review_the_cleanup_keeps_the_records_that_an_older_kept_manifest_lacks() {
++        let (_, bucket) = Faulty::bucket();
++        let (a, b) = (Dir::new("kept"), Dir::new("kept-copy"));
++        let o = WriterOptions { upload_interval: Duration::from_millis(1), gc_interval: Duration::ZERO, gc_grace: Duration::from_secs(3600), ..opts(Ack::Bucket) };
++        let (store, up) = prepare(&bucket, &a.0, o).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
++        let upload = |from: i64, to: i64| {
++            write(&store, from, to);
++            store.commit().unwrap();
++            up.wait_uploaded(Duration::from_secs(60)).unwrap()
++        };
++        let older = upload(1, 3);
++        upload(4, 6);
++        // Two more uploads, each with a cleanup after it: the second one starts after the first cleanup has ended.
++        for n in [7, 8] {
++            let runs = up.status().gc_runs.load(Relaxed);
++            upload(n, n);
++            let end = std::time::Instant::now() + Duration::from_secs(60);
++            while up.status().gc_runs.load(Relaxed) == runs {
++                assert!(std::time::Instant::now() < end, "no cleanup ran");
++                std::thread::sleep(Duration::from_millis(2));
++            }
++        }
++        let m = bucket.manifest(older.manifest).unwrap();
++        assert_eq!(m.wal_seq, 3);
++        crate::restore(&bucket, &b.0, &m).unwrap();
++        assert_eq!(traces(&Store::open(&b.0, Options::default()).unwrap()), 8);
++    }
++
++    /// Review, planted bug 7 (D748). A bucket that answers at once, and writers that never pause: one log object for each
++    /// linger and no more. (The server test of the rate did not see the rule taken away on a machine whose MinIO took
++    /// longer than the linger for one object.)
++    #[test]
++    fn review_one_log_object_for_each_linger_and_no_more() {
++        let (_, bucket) = Faulty::bucket();
++        let a = Dir::new("linger");
++        let o = WriterOptions { linger: Duration::from_millis(100), ..opts(Ack::Bucket) };
++        let (store, _up) = prepare(&bucket, &a.0, o).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
++        let (before, t) = (records_in(&bucket), std::time::Instant::now());
++        std::thread::scope(|scope| {
++            for k in 0..8 {
++                let store = &store;
++                scope.spawn(move || {
++                    let mut i = 0;
++                    while t.elapsed() < Duration::from_secs(1) {
++                        i += 1;
++                        store.write([magpiedb::Span::new(format!("k{k}-{i}"), "r", "agent_run", i)]).unwrap();
++                    }
++                });
++            }
++        });
++        let (took, objects) = (t.elapsed().as_secs_f64(), records_in(&bucket) - before);
++        assert!(objects >= 3, "{objects} log objects: the test tests nothing");
++        assert!(objects as f64 <= took / 0.1 + 2.0, "{objects} log objects in {took} s, with 100 ms between the starts of two");
++    }
  }
 diff --git a/crates/server/tests/s3.rs b/crates/server/tests/s3.rs
 index 40f310f6..91668906 100644
@@ -327,10 +405,10 @@ index 40f310f6..91668906 100644
      ("ack_off_is_as_the_release_before", ack::off_is_as_the_release_before, Needs::Release),
      ("ack_requests_per_second", ack::requests_per_second, Needs::Bucket),
 diff --git a/crates/server/tests/s3/ack.rs b/crates/server/tests/s3/ack.rs
-index 4a84e3a2..52030cba 100644
+index 4a84e3a2..6c9cc21d 100644
 --- a/crates/server/tests/s3/ack.rs
 +++ b/crates/server/tests/s3/ack.rs
-@@ -871,6 +871,70 @@ pub fn a_damaged_log_stops_the_start(env: &Env) -> Res<Value> {
+@@ -871,6 +871,75 @@ pub fn a_damaged_log_stops_the_start(env: &Env) -> Res<Value> {
      Ok(json!({"objects": row.len()}))
  }
  
@@ -348,13 +426,18 @@ index 4a84e3a2..52030cba 100644
 +    let no_put = proxy.add(Rule::on("PUT", ROW, Fault::Cut).body_has("\"kind\":\"records\""));
 +    let no_read = proxy.add(Rule::on("GET", ROW, Fault::Cut));
 +    let (op, port) = (writes.new_trace(), srv.port);
-+    let (sent, first) = (op.clone(), std::thread::spawn(move || send(port, &op)));
-+    wait_for("a read back that fails", 60, || Ok(proxy.fired(no_read) >= 1))?;
-+    pause(300);
-+    ensure!(!first.is_finished() || matches!(send(srv.port, &sent), Err(_)), "a write was answered while nothing was known of its object");
++    let (sent, answer) = (op.clone(), Arc::new(Mutex::new(None)));
++    let told = answer.clone();
++    std::thread::spawn(move || *told.lock().unwrap() = Some(send(port, &op).is_ok()));
++    // `object_store` reads again by itself for a while. The faults stay until the read back has failed for good: the
++    // status then says that the object is sent again. (Or the write was answered as saved, which is the bug.)
++    let saved = || *answer.lock().unwrap() == Some(true);
++    wait_for("a read back that failed", 120, || Ok(saved() || srv.storage()?["log"]["state"] == "retrying"))?;
++    ensure!(proxy.fired(no_put) >= 1 && proxy.fired(no_read) >= 1, "the faults were not made: {} {}", proxy.fired(no_put), proxy.fired(no_read));
++    ensure!(!saved(), "a write was answered while its object was not in the bucket, and the read back had failed");
++    let said = srv.storage()?["log"]["lastError"].clone();
 +    proxy.remove(no_put);
 +    proxy.remove(no_read);
-+    let _ = first.join().map_err(|_| "a panic")?; // a 503 when it waited too long: it goes again
 +    ops.push(srv.write(sent)?);
 +    ops.push(srv.write(writes.new_trace())?);
 +    let log = srv.storage()?["log"].clone();
@@ -363,7 +446,7 @@ index 4a84e3a2..52030cba 100644
 +    proxy.clear();
 +    let next = Srv::writer(env, "ack-review-read-back-next", p, &env.dir("ack-review-read-back-next"), &QUICK)?;
 +    let store = check(&next, &state(&ops), 100, "after a read back that failed")?;
-+    Ok(json!({"store": store, "log": log}))
++    Ok(json!({"store": store, "log": log, "theStatusSaid": said}))
 +}
 +
 +/// Review. A server was replaced and ended with exit code 3. Its supervisor starts it again on the same folder, which

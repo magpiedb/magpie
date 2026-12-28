@@ -759,4 +759,82 @@ mod tests {
             Ok(_) => panic!("the folder became a new store in another bucket, and the log of its own bucket was not asked for"),
         }
     }
+
+    /// Review, finding 3. What is true today, held here so that a change of it is seen: one object of the log is gone,
+    /// above the newest manifest. The folder of the writer holds every write in its own log. No start goes on: not this
+    /// folder with the option on, not with the option off, not an empty folder. (Release 0.4.0 refuses the format.) So
+    /// the store takes no write again until a person changes objects in the bucket by hand.
+    #[test]
+    fn review_a_hole_in_the_log_stops_every_start_also_of_the_folder_that_has_every_write() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, b) = (Dir::new("hole"), Dir::new("hole-empty"));
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 5);
+        end(&s3, store, up);
+        let numbers = Row::new(&bucket).numbers().unwrap();
+        let gone = numbers[numbers.len() - 2];
+        futures::executor::block_on(s3.inner.delete(&Key::from(format!("{}/{gone:020}.log", crate::row::FOLDER)))).unwrap();
+        for (dir, ack) in [(&a, Ack::Bucket), (&a, Ack::Disk), (&b, Ack::Bucket), (&b, Ack::Disk)] {
+            let e = start(&bucket, dir, ack).err().expect("a start went on").to_string();
+            assert!(e.contains("gap or damage"), "{e}");
+        }
+    }
+
+    /// Review, planted bug 8 (D746, docs/S3.md: a records object goes "when every kept manifest holds them"). A copy made
+    /// from an older manifest that the cleanup still keeps has every write: the cleanup may not go by the newest one.
+    #[test]
+    fn review_the_cleanup_keeps_the_records_that_an_older_kept_manifest_lacks() {
+        let (_, bucket) = Faulty::bucket();
+        let (a, b) = (Dir::new("kept"), Dir::new("kept-copy"));
+        let o = WriterOptions { upload_interval: Duration::from_millis(1), gc_interval: Duration::ZERO, gc_grace: Duration::from_secs(3600), ..opts(Ack::Bucket) };
+        let (store, up) = prepare(&bucket, &a.0, o).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
+        let upload = |from: i64, to: i64| {
+            write(&store, from, to);
+            store.commit().unwrap();
+            up.wait_uploaded(Duration::from_secs(60)).unwrap()
+        };
+        let older = upload(1, 3);
+        upload(4, 6);
+        // Two more uploads, each with a cleanup after it: the second one starts after the first cleanup has ended.
+        for n in [7, 8] {
+            let runs = up.status().gc_runs.load(Relaxed);
+            upload(n, n);
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            while up.status().gc_runs.load(Relaxed) == runs {
+                assert!(std::time::Instant::now() < end, "no cleanup ran");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let m = bucket.manifest(older.manifest).unwrap();
+        assert_eq!(m.wal_seq, 3);
+        crate::restore(&bucket, &b.0, &m).unwrap();
+        assert_eq!(traces(&Store::open(&b.0, Options::default()).unwrap()), 8);
+    }
+
+    /// Review, planted bug 7 (D748). A bucket that answers at once, and writers that never pause: one log object for each
+    /// linger and no more. (The server test of the rate did not see the rule taken away on a machine whose MinIO took
+    /// longer than the linger for one object.)
+    #[test]
+    fn review_one_log_object_for_each_linger_and_no_more() {
+        let (_, bucket) = Faulty::bucket();
+        let a = Dir::new("linger");
+        let o = WriterOptions { linger: Duration::from_millis(100), ..opts(Ack::Bucket) };
+        let (store, _up) = prepare(&bucket, &a.0, o).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
+        let (before, t) = (records_in(&bucket), std::time::Instant::now());
+        std::thread::scope(|scope| {
+            for k in 0..8 {
+                let store = &store;
+                scope.spawn(move || {
+                    let mut i = 0;
+                    while t.elapsed() < Duration::from_secs(1) {
+                        i += 1;
+                        store.write([magpiedb::Span::new(format!("k{k}-{i}"), "r", "agent_run", i)]).unwrap();
+                    }
+                });
+            }
+        });
+        let (took, objects) = (t.elapsed().as_secs_f64(), records_in(&bucket) - before);
+        assert!(objects >= 3, "{objects} log objects: the test tests nothing");
+        assert!(objects as f64 <= took / 0.1 + 2.0, "{objects} log objects in {took} s, with 100 ms between the starts of two");
+    }
 }
