@@ -248,6 +248,14 @@ fn a_panic_of_the_search_of_the_packs_is_an_error_of_the_call() {
     long_packs(&st, 3, 1, 4, 20);
     assert_eq!(st.count(&phrase(LONG)).unwrap(), 12);
     let held = testing::pack_memory().held;
+    // The switch goes back also when this test fails: the other tests of the file must not meet it.
+    struct Unplant;
+    impl Drop for Unplant {
+        fn drop(&mut self) {
+            testing::pack_ask_plant(0);
+        }
+    }
+    let unplant = Unplant;
     testing::pack_ask_plant(1);
     let tq: TraceQuery = serde_json::from_value(json!({"anySpan": [{"text": {"phrase": LONG}}, {"text": {"words": "padding"}}]})).unwrap();
     let got = [
@@ -255,7 +263,7 @@ fn a_panic_of_the_search_of_the_packs_is_an_error_of_the_call() {
         in_a_minute("a list of spans", { let st = st.clone(); move || st.search_query(&SearchQuery { filter: phrase(LONG), limit: 5, ..Default::default() }).map(drop).map_err(|e| e.to_string()) }),
         in_a_minute("a list of traces", { let st = st.clone(); move || st.find_traces(&tq).map(drop).map_err(|e| e.to_string()) }),
     ];
-    testing::pack_ask_plant(0);
+    drop(unplant);
     println!("fixes 78: a panic in the search of the packs: {got:?}");
     for g in &got {
         assert!(g.as_ref().is_err_and(|e| e.contains("the search of the packs stopped (a panic)")), "{g:?}");
