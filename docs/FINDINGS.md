@@ -12801,7 +12801,8 @@ Shares in percent, with D739 and pieces on:
 
 - The times before D752: 15:43 to 15:52, on battery power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-ahead/`.
 - The times with D752: 16:55 to 17:04, on AC power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-queue/`. `heavy` alone, 5 rounds: `heavy-alone/` there.
-- The peak memory: a later run, with other work. File: `memory.txt` there.
+- The times of the build that went to `main`: 17:53 to 18:02, on AC power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-queue/run13/`.
+- The peak memory before and after D752: a later run, with other work. File: `memory.txt` of `results/pieces-first-load-ahead/`.
 - The shares of samples: with other work, one run for each number. Files: `results/anu72-writes/load-phases-ahead.txt`, `load-groups.jsonl`.
 
 **The change.** In a load of a store with pieces the thread `magpie-ahead` makes the spool record, the cuts and the documents of the large writes. The caller checks its spans, takes the number of the write and goes on. The rules of the thread: `crates/core/docs/agent-ahead.md`.
@@ -12821,6 +12822,30 @@ Shares in percent, with pieces:
 **The spool.** It is the largest part of the new thread: 16 to 40% of its samples. Other jobs used the disk in these runs. In an earlier run on `real-wildchat` with a quiet disk it was 2% of the samples of the caller.
 
 **What stays the same.** The groups of each commit, the segments, and the bytes on disk (within 0.001%). The instructions are 0.2 to 0.7% more. A store with no pieces has no such thread.
+
+**The result.** Loads with pieces, median of 3 (range). Before is `main` at b33b601a, now is ffb1b1db, the build that went to `main` (D750, D751 and D752):
+
+| Set | Load, before | Load, now | Now / before |
+|---|---|---|---|
+| `heavy` | 12.43 s (12.12 to 12.69) | 12.47 s (12.30 to 12.66) | 1.00 |
+| `small` | 5.98 s (5.95 to 5.99) | 5.73 s (5.73 to 5.75) | 0.96 |
+| `real-wildchat` | 6.28 s (6.27 to 6.39) | 5.97 s (5.92 to 6.02) | 0.95 |
+| `real-swe-smith` | 5.33 s (5.31 to 5.35) | 4.56 s (4.52 to 4.58) | 0.86 |
+| `real-lmcache` | 3.37 s (3.36 to 3.38) | 3.10 s (3.09 to 3.10) | 0.92 |
+
+On four sets the ranges do not meet, and `heavy` is equal. Without pieces the loads took 0.99 to 1.01 times as long. The segments are the same.
+
+With pieces against without, in the same run. The peak is `ru_maxrss` of the build now:
+
+| Set | Time, before | Time, now | Peak, with pieces | Peak, without |
+|---|---|---|---|---|
+| `heavy` | 1.19 | 1.20 | 1,339 MB | 1,498 MB |
+| `small` | 1.32 | 1.26 | 1,742 MB | 1,715 MB |
+| `real-wildchat` | 1.46 | 1.37 | 1,787 MB | 2,017 MB |
+| `real-swe-smith` | 1.48 | 1.27 | 1,041 MB | 1,139 MB |
+| `real-lmcache` | 1.50 | 1.39 | 659 MB | 650 MB |
+
+**Still over the goal of 1.2** on four sets, and over 1.30 on two. One laptop and 3 rounds: a difference of 1 or 2% says nothing. The sections below are the steps on the way.
 
 **The times with pieces, before D752**, median of 3, on battery power. Before is 98b3926d, now is 373ff25e (D750 and D751 together):
 
