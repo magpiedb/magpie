@@ -1,25 +1,30 @@
 {
- "commit": "350190d7",
+ "commit": "fc8ffb80",
  "command": "python3 results/pack-gate6b/plant.py <scratch folder>",
  "seeds": "0..4",
  "tests": [
   "pack_store_search",
   "pack_store_search_l1"
  ],
- "caught": 27,
- "of": 29,
+ "caught": 33,
+ "of": 34,
  "bugs": [
   {
    "bug": 1,
    "name": "a filter with a text asks no pack",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_damaged_pack_is_an_error_and_a_delete_takes_nothing",
     "a_dead_row_is_never_counted",
     "a_delete_with_not_around_a_text",
     "a_pack_with_no_row_inside_is_not_read",
+    "a_replayed_delete_with_not_around_a_text",
     "every_caller_gives_the_answer_of_the_control",
+    "readers_count_the_same_while_spans_move_into_packs",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control",
     "why_says_what_it_could_not_count_on_every_run"
    ]
@@ -28,12 +33,14 @@
    "bug": 2,
    "name": "a text below `and`, `or` or `not` is not seen as a text",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_damaged_pack_is_an_error_and_a_delete_takes_nothing",
     "a_dead_row_is_never_counted",
     "a_delete_with_not_around_a_text",
     "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -41,9 +48,11 @@
    "bug": 3,
    "name": "the conditions on facts of the levels below the first are not built",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -51,12 +60,14 @@
    "bug": 4,
    "name": "the packs get the filter with no `not`",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_damaged_pack_is_an_error_and_a_delete_takes_nothing",
     "a_dead_row_is_never_counted",
     "a_delete_with_not_around_a_text",
     "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -64,43 +75,55 @@
    "bug": 5,
    "name": "the packs get the filter with no time range",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_pack_with_no_row_inside_is_not_read",
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans"
    ]
   },
   {
    "bug": 6,
    "name": "the live query answers for packed documents too",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_dead_row_is_never_counted",
     "a_delete_with_not_around_a_text",
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads"
    ]
   },
   {
    "bug": 7,
    "name": "a deleted document keeps its row alive",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads"
    ]
   },
   {
    "bug": 8,
-   "name": "no row of a pack is dead",
+   "name": "every row of a pack is dead",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_damaged_pack_is_an_error_and_a_delete_takes_nothing",
     "a_dead_row_is_never_counted",
     "a_delete_with_not_around_a_text",
     "a_pack_with_no_row_inside_is_not_read",
+    "a_replayed_delete_with_not_around_a_text",
     "every_caller_gives_the_answer_of_the_control",
+    "readers_count_the_same_while_spans_move_into_packs",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control",
     "why_says_what_it_could_not_count_on_every_run"
    ]
@@ -109,10 +132,13 @@
    "bug": 9,
    "name": "the last pack is not asked",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_pack_with_no_row_inside_is_not_read",
     "every_caller_gives_the_answer_of_the_control",
+    "readers_count_the_same_while_spans_move_into_packs",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -120,15 +146,18 @@
    "bug": 10,
    "name": "the answer of a pack is kept in the place of its turn, not of the pack",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads"
    ]
   },
   {
    "bug": 11,
    "name": "a pack that fails counts as a pack with no row",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_damaged_pack_is_an_error_and_a_delete_takes_nothing"
@@ -138,9 +167,11 @@
    "bug": 12,
    "name": "the rows of a condition on facts are those of the pack before",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -148,6 +179,7 @@
    "bug": 13,
    "name": "a condition on facts takes the rows of deleted documents too, and of every document",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": false,
    "tests_that_fail": []
   },
@@ -155,18 +187,24 @@
    "bug": 14,
    "name": "the start of a row is the start of the row before",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans"
    ]
   },
   {
    "bug": 15,
    "name": "the start of a row is 0",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -174,10 +212,12 @@
    "bug": 16,
    "name": "a document is found by its row in the first pack of the commit",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_pack_with_no_row_inside_is_not_read",
     "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -185,12 +225,17 @@
    "bug": 17,
    "name": "a document is found by the row after its own",
    "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_dead_row_is_never_counted",
     "a_delete_with_not_around_a_text",
     "a_pack_with_no_row_inside_is_not_read",
+    "a_replayed_delete_with_not_around_a_text",
     "every_caller_gives_the_answer_of_the_control",
+    "readers_count_the_same_while_spans_move_into_packs",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -198,12 +243,16 @@
    "bug": 18,
    "name": "count: the filter is built with no packs",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "a_damaged_pack_is_an_error_and_a_delete_takes_nothing",
     "a_dead_row_is_never_counted",
     "a_pack_with_no_row_inside_is_not_read",
     "every_caller_gives_the_answer_of_the_control",
+    "readers_count_the_same_while_spans_move_into_packs",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -211,9 +260,11 @@
    "bug": 19,
    "name": "search_query: the filter is built with no packs",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -221,9 +272,12 @@
    "bug": 20,
    "name": "find_traces: the filter is built with no packs",
    "file": "crates/core/src/query.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control",
+    "readers_count_the_same_while_spans_move_into_packs",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control"
    ]
   },
@@ -231,42 +285,51 @@
    "bug": 21,
    "name": "TraceReader: the filter is built with no packs",
    "file": "crates/core/src/query/trace_numbers.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans"
    ]
   },
   {
    "bug": 22,
    "name": "the sums: the filter is built with no packs",
    "file": "crates/core/src/group.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans"
    ]
   },
   {
    "bug": 23,
    "name": "the export: the filter is built with no packs",
    "file": "crates/core/src/export.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans"
    ]
   },
   {
    "bug": 24,
    "name": "scores by a filter: the filter is built with no packs",
    "file": "crates/core/src/score_agg.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "every_caller_gives_the_answer_of_the_control"
+    "every_caller_gives_the_answer_of_the_control",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans"
    ]
   },
   {
    "bug": 25,
    "name": "check_contract: the filters are built with no packs",
    "file": "crates/core/src/contracts.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control"
@@ -276,6 +339,7 @@
    "bug": 26,
    "name": "why: the groups are built with no packs",
    "file": "crates/core/src/why.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control",
@@ -286,27 +350,85 @@
    "bug": 27,
    "name": "why counts a word of a text with the index, also with packs",
    "file": "crates/core/src/why.rs",
-   "caught": false,
-   "tests_that_fail": []
+   "tests": "pack_store_search pack_store_search_l1",
+   "caught": true,
+   "tests_that_fail": [
+    "why_says_what_it_could_not_count_on_every_run"
+   ]
   },
   {
    "bug": 28,
-   "name": "the delete by a filter: the filter is built with no packs",
-   "file": "crates/core/src/store/delete.rs",
+   "name": "check_contracts: the filters are built with no packs",
+   "file": "crates/core/src/contracts.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
-    "a_delete_with_not_around_a_text",
     "every_caller_gives_the_answer_of_the_control"
    ]
   },
   {
    "bug": 29,
+   "name": "verify_contract: the filters of the run are built with no packs",
+   "file": "crates/core/src/contracts.rs",
+   "tests": "pack_store_search pack_store_search_l1",
+   "caught": true,
+   "tests_that_fail": [
+    "every_caller_gives_the_answer_of_the_control"
+   ]
+  },
+  {
+   "bug": 30,
+   "name": "verify_contract: the population is built with no packs",
+   "file": "crates/core/src/contracts.rs",
+   "tests": "pack_store_search pack_store_search_l1",
+   "caught": true,
+   "tests_that_fail": [
+    "every_caller_gives_the_answer_of_the_control"
+   ]
+  },
+  {
+   "bug": 31,
+   "name": "a query with a text runs on another snapshot with the rows of its own",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests": "--lib packs::",
+   "caught": true,
+   "tests_that_fail": [
+    "packs::ask::tests::a_query_with_a_text_is_refused_on_another_snapshot"
+   ]
+  },
+  {
+   "bug": 32,
+   "name": "the delete by a filter: the filter is built with no packs",
+   "file": "crates/core/src/store/delete.rs",
+   "tests": "pack_store_search pack_store_search_l1",
+   "caught": true,
+   "tests_that_fail": [
+    "a_delete_with_not_around_a_text",
+    "a_replayed_delete_with_not_around_a_text",
+    "every_caller_gives_the_answer_of_the_control"
+   ]
+  },
+  {
+   "bug": 33,
    "name": "the steps of a trace list: the rows of a step are built with no packs",
    "file": "crates/core/src/steps.rs",
+   "tests": "pack_store_search pack_store_search_l1",
    "caught": true,
    "tests_that_fail": [
     "every_caller_gives_the_answer_of_the_control",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
     "the_shared_query_examples_have_the_answers_of_the_control"
+   ]
+  },
+  {
+   "bug": 34,
+   "name": "no row of a pack is dead",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests": "pack_store_search pack_store_search_l1",
+   "caught": true,
+   "tests_that_fail": [
+    "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads"
    ]
   }
  ]
