@@ -1,0 +1,4 @@
+{"bug": "failure-is-silent", "what": "ack: a server that lost the store lives on", "tests": "ack_servers", "exit": 1, "failed": ["ack_servers_that_take_the_store_from_each_other"], "passed": 0}
+{"bug": "cleanup-by-the-newest-commit", "what": "writer: the cleanup of the log goes by the newest commit, not by the kept manifests", "tests": "unit", "exit": 101, "failed": ["start::tests::the_cleanup_leaves_the_records_that_no_manifest_holds"], "passed": 68}
+{"bug": "", "what": "control: the unit tests with no bug planted (must pass: exit 0)", "tests": "unit", "exit": 0, "failed": [], "passed": 69}
+{"bug": "", "what": "control: the same build with no bug planted (must pass: exit 0)", "tests": "ack_servers", "exit": 0, "failed": [], "passed": 1}

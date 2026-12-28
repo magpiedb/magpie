@@ -19,10 +19,9 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 ## The log in the bucket (`--s3-ack bucket`, F212)
 
-- Before you change `row.rs`, `sink.rs`, `start.rs`, `wal.rs`, read the top of `row.rs` and `crates/s3/docs/agent-log.md`.
+- Before you change `row.rs`, `sink.rs`, `start.rs` or `wal.rs`: `crates/s3/docs/agent-log.md`.
 - **Never delete a fence of the log.** After any answer but a plain success, read back.
-- Only `Prepared::open` opens a store that has a log.
-- An older build ignores an unknown FIELD of a manifest and refuses a new format.
+- An older build ignores an unknown FIELD of a manifest, not a new format.
 
 ## The door (gate D, D251, D254, F76)
 
@@ -74,4 +73,4 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 The tests of an upgrade (`crates/server/tests/s3/upgrade.rs`) need the test format and a server of format 14 (the normal build, or the release 0.2.1: run both before a release; `gh release download v0.2.1 -R magpiedb/magpie -p 'magpie-server-0.2.1-macos-arm64.tar.gz' -p SHA256SUMS`, check the SHA-256): `MAGPIE_OLD_BIN=$PWD/target/release/magpie-server MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade` (`S3_UPGRADE_KILLS=300` for a long kill run). In the normal build they print NOT RUN.
 
-S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3` (checked 2026-12-04; without `MINIO_BIN` each test prints SKIPPED, which is not a pass). The tests with an older server need `MAGPIE_RELEASE_BIN=<magpie-server of 0.4.0>`, else they print NOT RUN. The unit tests of this crate and of the proxy need no MinIO: `cargo test --release -p magpie-s3 -p magpie-s3-fault`. `crates/server/tests/s3-planted.sh <out>` plants 41 bugs (feature `planted-bugs`; never in a normal build; `ONLY="<bug> <bug>"` for some of them). Against a bucket that is there already (AWS too): `S3_TEST_BUCKET=<bucket>` with the AWS variables of the caller, or the whole run with limits and cleanup: `scripts/s3-real-run.sh` (`--minio <binary>` is its dry run; it needs the AWS CLI and jq). The prototype commands: `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
+S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3` (checked 2026-12-04; without `MINIO_BIN` each test prints SKIPPED, which is not a pass). Tests with an older server: `MAGPIE_RELEASE_BIN=<magpie-server of 0.4.0>`, else NOT RUN. The unit tests of this crate and of the proxy need no MinIO: `cargo test --release -p magpie-s3 -p magpie-s3-fault`. `crates/server/tests/s3-planted.sh <out>` plants 41 bugs (feature `planted-bugs`; never in a normal build; `ONLY="<bug> <bug>"` for some of them). Against a bucket that is there already (AWS too): `S3_TEST_BUCKET=<bucket>` with the AWS variables of the caller, or the whole run with limits and cleanup: `scripts/s3-real-run.sh` (`--minio <binary>` is its dry run; it needs the AWS CLI and jq). The prototype commands: `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
