@@ -159,8 +159,10 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
   carried. `Workers::of` gives one thread in that case.
 - **A step that changes which span gives a preview** must make `Source::summary_texts` return None, so that the
   rows are read. Else `verify` refuses every store with packs.
+- **The source of an upgrade reads rows with `packs::Set::apart`** (D-pack-int4-2): readers of its own, at most 4. It
+  takes nothing of the memory account of the searches and never its lane.
 - **The test doors:** `testing::UPGRADE_UNPACK` (packs that are not carried), `UPGRADE_NO_LINKS` (a copy),
-  `UPGRADE_PACKS` (six counts of the last upgrade), `UPGRADE_PART_ROWS` (small parts of the walk),
+  `UPGRADE_PACKS` (seven counts of the last upgrade), `UPGRADE_PART_ROWS` (small parts of the walk),
   `UPGRADE_CHANGE` 3 (a carried span with a wrong row), `BACKUP_READ` (a call between the read and the opens).
 - **`UPGRADE_UNPACK`, `UPGRADE_NO_LINKS` and `UPGRADE_PACKS` are for the whole process.** A test that sets or
   reads one takes the lock of its file (`alone`).

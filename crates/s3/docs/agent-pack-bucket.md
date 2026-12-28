@@ -67,14 +67,16 @@ and refuses a manifest that names a pack.
 | D-pack-9b-2 | Does a normal build take the name of a pack? | No | "As before". Gate 10 takes the condition out |
 | D-pack-9b-3 | How is an open one request? | The manifest has the length of the end (`FileAt::end`) | The end can be larger than a block. Without the number, a reader needs a first request to learn it |
 | D-pack-9b-4 | Is `end` written for other files? | No, it is left out | A manifest with no pack keeps its bytes |
-| D-pack-9b-5 | Who lists the packs of a commit? | `CommitPoint::pack_files`, next to `files` | `store.rs` belongs to gate 9a. `names` takes each name once, so `files` may name packs later |
+| D-pack-9b-5 | Who lists the packs of a commit? | `CommitPoint::files` of gate 9a, since the fourth integration (D-pack-int4-1) | One list for the backup and the uploader. `CommitPoint::pack_files` is gone |
 | D-pack-9b-6 | May `sync` delete in `packs/`? | Packs and files of a pack job, nothing else | The rule of `sync`: never a file that nobody here knows |
 | D-pack-9b-7 | How does a test make a server pack? | `MAGPIE_TEST_PACK_EVERY=<ms>`, only in the test format | The crates around the core cannot see its features. As `MAGPIE_UPGRADE_HOLD` |
 
 ## Facts for whoever changes it
 
-- **New functions in `crates/core/src/packs.rs`**, all hidden from the docs: `CommitPoint::pack_files`,
-  `Options::packs_for_a_test`, `Store::pack_for_a_test`. The last two do nothing, or give an error, in a normal build.
+- **New functions in `crates/core/src/packs.rs`**, hidden from the docs: `Options::packs_for_a_test` and
+  `Store::pack_for_a_test`. They do nothing, or give an error, in a normal build.
+- **`PACK_TESTS=require`** makes a pack test of this crate that cannot run fail. The CI step with the test format sets it.
+- **The joint tests** have one body, `tests/support/pack_int4.rs`: in memory here, on MinIO in `magpie-server`.
 - **A new part of a pack that an open reads** must be in the list of `packs::end_of`
   (`the_end_of_a_pack_is_what_its_open_reads`).
 - **The look for a planted text** is the one of gate 8 (`crates/core/tests/pack_purge_support/scan.rs`, included). It takes

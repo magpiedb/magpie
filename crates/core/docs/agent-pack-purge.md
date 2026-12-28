@@ -73,7 +73,8 @@ An error before step 4 is an answer, and nothing changed. An error from step 4 o
 `Store::purge_deleted`, on the thread of the caller (section 9):
 
 1. It takes the turn: a job that runs is cancelled, and the purge waits for its end. The files of the job are gone.
-2. The merges of before: no segment has a dead document. The copies that a swap left go here too.
+2. The merges of before: no segment has a dead document. The copies that a swap left go here too. Then the wait for a
+   merge that lost (D763, `Writer::purge_end`): until it ends, its files can hold a purged text. Only after it, step 3.
 3. Every pack with a dead row is made again. A pack with no live row leaves, with no new file.
 4. One commit names the new generations. The old files go.
 
@@ -314,7 +315,7 @@ four test files of the gate (the race test with 4 seeds). Result: `results/pack-
 - **A loss of power.** Every stop is `abort`: the page cache lives on. The flush of the folder has no test.
 - **The model test** asked no text condition in a case with packs. It does since the third integration
   (`review/pack-int3.md`).
-- **`Store::disk_bytes`** does not count `packs/` (gate 9). `PurgeReport` has the bytes of the packs apart.
+- **`Store::disk_bytes`** counts the named packs since gate 9a. `PurgeReport` has the bytes of the packs apart too.
 - **Not run here:** the server suite, the S3 tests, the Node and Python packages, `bench/magpie/run.sh`, the
   crash test, a debug build. The two packages do not build with the feature (known since gate 5).
 - **`docs/agents/check-split.py`** says FAIL on this branch and on its base alike. Not looked into.
