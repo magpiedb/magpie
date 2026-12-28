@@ -18,14 +18,15 @@ Read `pack-design.md` first, then the page of your part.
 | a filter with a text in a store with packs: `src/packs/ask.rs` (gate 6b) | `agent-pack-store-search.md` |
 | lists that stop early, the work limit, the memory account: `src/packs/account.rs` (gate 7) | `agent-pack-lists.md` |
 | packs made again, the purge, a drop of whole packs, an older tokenizer: `src/store/pack_again.rs` (gate 8) | `agent-pack-purge.md` |
+| the copies of a store: the files of a commit, the backup, `disk_bytes`, the upgrade in place (gate 9a) | `agent-pack-copies.md` |
+| a store with packs in a bucket: `crates/s3/src/packs.rs` (gate 9b) | `crates/s3/docs/agent-pack-bucket.md` |
 
 ## Status
 
 - Gate 1 is built: the reader of ONE pack file. No store uses it, and no byte of a store changed.
 - Gate 2 (the writer and its check) is built and joined: `agent-pack-write.md`. What the two had in two ways: `pack-join.md`.
 - Gate 3 (reading documents of a store with packs, in the test format) is built: `agent-pack-docs.md`.
-- Gates 4 to 8 are built, in the test format only: the table above. Gates 9 (copies) and 10 (the format step) are
-  not in this branch.
+- Gates 4 to 9 are built, in the test format only: the table above. Gate 10 (the format step) is not built.
 
 ## Files
 

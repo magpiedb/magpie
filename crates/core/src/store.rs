@@ -2409,6 +2409,11 @@ pub mod testing {
         pub static OPEN_WAIT_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::OPEN_WAIT_MS) };
         /// When Some, the backups that this thread makes write the name of each of their steps here, in order.
         pub static BACKUP_STEPS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        /// The next backup that this thread makes calls this once, after it read both `meta.json` of a whole commit
+        /// and before it opens the first file that they name (backup.rs `snapshot`): for a test that changes the
+        /// store in that moment (a purge that removes a pack file of the commit).
+        #[allow(clippy::type_complexity)]
+        pub static BACKUP_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         /// The next backup that this thread makes waits on the `Hold` after it copied this many files (once).
         pub static BACKUP_HOLD: std::cell::RefCell<Option<(usize, std::sync::Arc<Hold>)>> = const { std::cell::RefCell::new(None) };
     }
@@ -2424,6 +2429,16 @@ pub mod testing {
     /// The threads that read the source and the new generation in every upgrade of this process (store/upgrade.rs
     /// `Workers`). 0: what the machine and the options say.
     pub static UPGRADE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    /// The packs that the upgrades of this process do NOT carry, as if this build did not keep their format
+    /// (store/upgrade.rs `carried_packs`; docs/pack-design.md section 10): bit `i` is the pack with id `i` (ids
+    /// under 64), `u64::MAX` every pack. Their rows are read and written as live spans. 0: every pack is carried.
+    pub static UPGRADE_UNPACK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// With true: the upgrades of this process carry each pack as a copy, as on a volume with no hard links.
+    pub static UPGRADE_NO_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// What the last upgrade of this process did with packs: [packs carried by a hard link, packs carried by a copy,
+    /// packs whose rows became live spans, packed spans carried, previews of them read from a pack, frames of the
+    /// source that it unpacked].
+    pub static UPGRADE_PACKS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
     /// The rules of this build refuse a span that an older build took (`upgrade::Step::rules_change`): with this
     /// on, `Span::rules` refuses a span of the kind `RULES_CHANGE_KIND`. For the whole process (the rules are asked
     /// on the thread of the caller and on the writer thread).
@@ -2446,6 +2461,9 @@ pub mod testing {
         /// finds it: 1: the first span (one more character in its output). 2: every copy of the span `s1` of the
         /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 0: nothing.
         pub static UPGRADE_CHANGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        /// The walks of the upgrades of this thread give their rows in parts of at most this many (store/upgrade.rs
+        /// `Source::walk`), so that a small store is built in many batches and many commits. 0: as the product.
+        pub static UPGRADE_PART_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// The upgrades of this thread act as a step that changes what a query means (docs/DESIGN-UPGRADE.md B2,
         /// B7; `upgrade::Step::queries_change`): the tail is written again, and no delete of it is run.
         pub static QUERIES_CHANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2633,6 +2651,19 @@ pub mod testing {
     /// Spans in the cache, and the bytes they hold there: the structs, their strings and the tables, by capacity.
     /// Not counted: what the allocator adds to each block.
     pub static CACHE_HELD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+}
+
+/// A packed span that an upgrade in place carries (docs/pack-design.md section 10; `Store::prepare_carry`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Carried {
+    /// The id of its pack and its row there: the two numbers of its document.
+    pub pack: u64,
+    pub row: u64,
+    /// The span has an input, an output: what the columns of the source say. The texts are in the pack.
+    pub has: [bool; 2],
+    /// What a summary keeps of its input and of its output (`SpanFact::texts`), when the upgrade knows them. None:
+    /// only the pack has them (a summary that needs one reads the row, once the span is in a commit).
+    pub kept: Option<[Box<str>; 2]>,
 }
 
 /// One span of a write, ready for the writer thread.
@@ -2885,6 +2916,9 @@ struct Writer {
     packs: Vec<crate::packs::Named>,
     next_pack: u64,
     pack_set: Arc<crate::packs::Set>,
+    /// The build store of an upgrade that carries packs (`Store::open_carrying`): a pending span of it can be a
+    /// packed span, whose record has no text. It must never be made again from its record (`rebuild`).
+    carrying: bool,
     #[cfg_attr(not(feature = "test-next-format"), allow(dead_code))] // only a publish reads it, and only the test format has one
     pack_dir: (IndexDir, PathBuf),
     /// The watch on the candidates of a pack job, and the last write to each trace (store/publish.rs).
@@ -4015,6 +4049,11 @@ impl Writer {
     /// facts as in any commit. An error fails the commit before the traces commit, and so the store (D68).
     fn rebuild(&mut self) -> Result<()> {
         let mut todo: Vec<(String, i64)> = self.pending.iter().flat_map(|(id, p)| p.dirty.keys().map(move |hour| (id.clone(), *hour))).collect();
+        // A rebuild makes a pending span again from its record. The record of a carried packed span has no text and
+        // no row: the span would lose both. Only a replace makes an hour dirty, and an upgrade replaces nothing.
+        if self.carrying && !todo.is_empty() {
+            return Err(refuse(format!("the build store of an upgrade that carries packs must write an hour of trace {:?} again, and cannot: a packed span of it would lose its text", todo[0].0)));
+        }
         if todo.is_empty() {
             return Ok(());
         }
@@ -5425,7 +5464,7 @@ pub(crate) fn commit_seq_as(meta: &[u8], what: &str, number: u32) -> Result<Opti
 }
 
 /// The packs that a commit payload of the span index names, and the id of the next one (packs.rs).
-fn payload_packs(payload: &str, what: &str) -> Result<(Vec<crate::packs::Named>, u64)> {
+pub(crate) fn payload_packs(payload: &str, what: &str) -> Result<(Vec<crate::packs::Named>, u64)> {
     let info: CommitInfo = serde_json::from_str(payload).map_err(|_| refuse(format!("{what}: not a magpie store")))?;
     Ok((info.packs, info.next_pack))
 }
@@ -5559,6 +5598,10 @@ pub struct CommitPoint {
 impl CommitPoint {
     /// The segment files the two `meta.json` name, relative to the store folder (`traces/...` for the second
     /// index). A file never changes once a `meta.json` names it; a new state gets new file names.
+    ///
+    /// After them: each pack file that the payload of the span index names (`packs/<id>-<generation>-<hex>.pack`,
+    /// docs/pack-design.md sections 4 and 10). A pack file never changes either: a pack that is made again is a new
+    /// file with a new name. None in a build with no packs.
     pub fn files(&self) -> Result<Vec<PathBuf>> {
         let mut out = Vec::new();
         for (meta, sub) in [(&self.spans_meta, Path::new("")), (&self.traces_meta, Path::new(TRACES_DIR))] {
@@ -5566,7 +5609,18 @@ impl CommitPoint {
             ram.atomic_write(Path::new("meta.json"), meta)?;
             out.extend(live_files(&Index::open(ram)?.load_metas()?).into_iter().map(|f| sub.join(f)));
         }
+        out.extend(self.packs()?.into_iter().map(|(_, _, file)| Path::new(crate::packs::DIR).join(file)));
         Ok(out)
+    }
+
+    /// The packs that the commit names: (id, generation, the name of the file in `packs/`), by id. A name is checked
+    /// here (`<id>-<generation>-<16 hex digits>.pack`): it comes from a file of the store, and a copy joins it onto
+    /// a folder. Empty in a build with no packs.
+    pub fn packs(&self) -> Result<Vec<(u64, u32, String)>> {
+        // A payload that is not the payload of a store names no pack: the files are those of Tantivy, as before.
+        let Ok(named) = named_packs(&self.spans_meta, "the commit") else { return Ok(Vec::new()) };
+        named.iter().try_for_each(|n| n.check())?;
+        Ok(named.into_iter().map(|n| (n.id, n.generation, n.file)).collect())
     }
 }
 
@@ -6243,7 +6297,7 @@ impl Front {
     }
 }
 
-fn refuse(msg: String) -> Error {
+pub(crate) fn refuse(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
 }
 
@@ -6556,7 +6610,7 @@ impl Store {
         if testing::gen_layout() == 1 && path != root {
             lock.decoy = Some(testing::decoy(&root)?);
         }
-        Store::open_live(root, path, lock, mask, opts, apply_log, None)
+        Store::open_live(root, path, lock, mask, opts, apply_log, None, None)
     }
 
     /// The ONE other way to a writer store, for the upgrade in place (upgrade.rs, docs/DESIGN-UPGRADE.md B4): a
@@ -6576,12 +6630,28 @@ impl Store {
         crate::door::look_live(live)?;
         crate::wal::refuse_damaged(live)?;
         crate::wal::empty_spool(live)?;
-        Store::open_live(root.to_path_buf(), live.to_path_buf(), WriterLock::of_the_caller(), mask, opts, true, commit_as)
+        Store::open_live(root.to_path_buf(), live.to_path_buf(), WriterLock::of_the_caller(), mask, opts, true, commit_as, None)
+    }
+
+    /// `open_in` for the build store of an upgrade whose source has packs (store/upgrade.rs; docs/pack-design.md
+    /// section 10): a NEW store that names `carry` (the packs, the id of the next one) from its first commit on.
+    /// Their files are in `live/packs/` already (a hard link or a copy of each), and the open keeps them.
+    pub(crate) fn open_carrying(root: &Path, live: &Path, opts: Options, commit_as: Option<u64>, carry: (Vec<crate::packs::Named>, u64)) -> Result<Store> {
+        crate::json::check_build()?;
+        if opts.read_only {
+            return Err(refuse("open_carrying is for a writer".into()));
+        }
+        let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
+        crate::door::look_live(live)?;
+        crate::wal::refuse_damaged(live)?;
+        crate::wal::empty_spool(live)?;
+        Store::open_live(root.to_path_buf(), live.to_path_buf(), WriterLock::of_the_caller(), mask, opts, true, commit_as, Some(carry))
     }
 
     /// The open of a writer after the door: `root` is the store folder, `path` the folder of its live files, and
     /// `lock` the writer lock of `root` (or the word that the caller holds it).
-    fn open_live(root: PathBuf, path: PathBuf, mut lock: WriterLock, mask: Option<Mask>, opts: Options, apply_log: bool, commit_as: Option<u64>) -> Result<Store> {
+    #[allow(clippy::too_many_arguments)]
+    fn open_live(root: PathBuf, path: PathBuf, mut lock: WriterLock, mask: Option<Mask>, opts: Options, apply_log: bool, commit_as: Option<u64>, carry: Option<(Vec<crate::packs::Named>, u64)>) -> Result<Store> {
         let tpath = path.join(TRACES_DIR);
         let cut = opts.pieces;
         // The hasher of the pieces of this open (D92: its keys are in memory only) and what its texts have in common: for
@@ -6629,6 +6699,13 @@ impl Store {
         let (packs, next_pack) = match index.load_metas()?.payload {
             Some(p) => payload_packs(&p, &path.display().to_string())?,
             None => (Vec::new(), 0),
+        };
+        // The build store of an upgrade: the packs that it carries (`open_carrying`). Only a store that names none.
+        let carrying = carry.is_some();
+        let (packs, next_pack) = match carry {
+            Some(carry) if packs.is_empty() && next_pack == 0 && fields.pk.is_some() => carry,
+            Some(_) => return Err(refuse(format!("{}: packs can be carried only into a new store of a format with packs", path.display()))),
+            None => (packs, next_pack),
         };
         let pack_dir = IndexDir::open(&path).map_err(tantivy::TantivyError::from)?;
         let pack_set = crate::packs::Set::open(&pack_dir, &packs, &crate::packs::Set::none())?;
@@ -6757,6 +6834,7 @@ impl Store {
                 packs,
                 next_pack,
                 pack_set,
+                carrying,
                 pack_dir: (pack_dir, path.clone()),
                 #[cfg(feature = "test-next-format")]
                 packer: publish::Packer::new(write_times),
@@ -7513,6 +7591,38 @@ impl Store {
         Ok(Some(Batch { spans: n, bytes, record, op, masked: None }))
     }
 
+    /// `prepare_replay` for the spans of an upgrade whose source has packs (docs/pack-design.md section 10). A span
+    /// with `Carried` is a PACKED span: its two texts are empty here, and its document gets the facts, the two
+    /// numbers of its row, and what the source said of "has an input" and "has an output". No text of it is read,
+    /// cut or indexed. The file of its pack is in `packs/` of this store (`open_carrying`).
+    pub(crate) fn prepare_carry(&self, spans: Vec<(Span, Option<Carried>)>) -> Result<Option<Batch>> {
+        if spans.iter().all(|s| s.1.is_none()) {
+            return self.prepare_replay(spans.into_iter().map(|s| s.0).collect());
+        }
+        if self.front.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        let Some(pk) = self.fields.pk else {
+            return Err(refuse("the schema of this store has no columns for a packed span".into()));
+        };
+        let n = spans.len();
+        let (spans, carried): (Vec<Span>, Vec<Option<Carried>>) = spans.into_iter().unzip();
+        if let Some(s) = spans.iter().zip(&carried).find(|(s, c)| c.is_some() && !(s.input.is_empty() && s.output.is_empty())) {
+            return Err(refuse(format!("span {:?} of trace {:?} is carried as a packed span and has a text", s.0.span_id, s.0.trace_id)));
+        }
+        let (mut record, marks) = self.record_and_marks(false, &spans)?;
+        let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
+        let (bytes, mut op) = prepare_spans_how(&self.fields, spans, false, marks, places, self.keep, false)?;
+        let Prepared::Spans { items, .. } = &mut op else { unreachable!("prepare_spans_how makes spans") };
+        for (item, c) in items.iter_mut().zip(carried) {
+            let Some(c) = c else { continue };
+            (item.fact.has_input, item.fact.has_output) = (c.has[0], c.has[1]);
+            item.fact.texts = c.kept.map(Box::new);
+            item.doc = self.fields.carried_doc(&item.doc, c.has, pk, [c.pack, c.row]);
+        }
+        Ok(Some(Batch { spans: n, bytes, record, op, masked: None }))
+    }
+
     /// `replay` for scores: no `Score::normalized`, no mask.
     #[cfg(test)]
     pub(crate) fn replay_scores(&self, scores: Vec<Score>) -> Result<usize> {
@@ -7747,7 +7857,7 @@ impl Store {
         self.still_live()?;
         // The live files: not the old files that an upgrade keeps in the store folder until it is finalized.
         let Some((_, path)) = &self.path else {
-            return Ok(self.follow.as_ref().map_or(0, |f| f.bytes()));
+            return Ok(self.follow.as_ref().map_or(0, |f| f.bytes()) + self.pack_bytes());
         };
         let mut n = 0;
         for dir in [path.clone(), path.join(TRACES_DIR)] {
@@ -7760,10 +7870,19 @@ impl Store {
                 }
             }
         }
+        // The packs that the snapshot names (docs/pack-design.md section 10), by the length that the commit says.
+        // Not the other names of `packs/`: the files of a job in work, a new generation that no commit names yet,
+        // an old generation that waits for its removal. 0 in a build with no packs.
+        n += self.pack_bytes();
         if let Some(f) = &self.front {
             n += f.wal.lock().unwrap().bytes();
         }
         Ok(n)
+    }
+
+    /// Bytes of the pack files that the snapshot of the store names.
+    fn pack_bytes(&self) -> u64 {
+        self.spans().1.named().iter().map(|p| p.len).sum()
     }
 
     /// The first thing of every read call: a read-only store whose store folder moved to another generation (an

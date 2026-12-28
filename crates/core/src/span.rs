@@ -1083,6 +1083,24 @@ impl Fields {
         Ok((d, cuts))
     }
 
+    /// The document of a PACKED span that an upgrade carries (`Store::prepare_carry`), from the document that
+    /// `to_doc_as_it_is` made of the span with its two texts empty: every value as it is, but `has_input` and
+    /// `has_output` as the source had them, and the two numbers of its row (`pk`) at the end. It has no value of a
+    /// text field or of a field of pieces: the span came with no text (rule I4, docs/pack-design.md 6.2).
+    pub(crate) fn carried_doc(&self, d: &TantivyDocument, has: [bool; 2], pk: [Field; 2], at: [u64; 2]) -> TantivyDocument {
+        let mut out = TantivyDocument::with_room(d.data_room() + 4 * size_of::<u64>(), d.len() + 3);
+        for (field, value) in d.field_values() {
+            match (field == self.has_input, field == self.has_output) {
+                (true, _) => out.add_bool(field, has[0]),
+                (_, true) => out.add_bool(field, has[1]),
+                _ => out.add_field_value(field, value),
+            }
+        }
+        out.add_u64(pk[0], at[0]);
+        out.add_u64(pk[1], at[1]);
+        out
+    }
+
     /// The room of the document that `put_texts` makes of these, and of the number of the trace, which the writer thread
     /// adds: its bytes and its values. Asked BEFORE the document is made (`Bulk::room`), so it is an upper bound: the
     /// document is made with this room and never grows (`the_room_of_a_planned_document_is_enough`).
