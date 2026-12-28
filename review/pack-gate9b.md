@@ -1,4 +1,4 @@
-REVIEW IN WORK
+VERDICT: GO ON
 
 # Review of gate 9b of the tight pack (ANU-157): packs of a store in a bucket
 
@@ -82,11 +82,11 @@ The builder says so too. Removing `flush_packs` fails no test. A loss of power w
 
 | promise of the gate | how it was tried | result |
 |---|---|---|
-| a lost disk loses no text, `--s3-ack disk` | 16 kills of a real server on MinIO, 12 with a new disk; 191 kills in memory | held |
-| the same, `--s3-ack bucket` | 16 kills on MinIO, 14 with a new disk: no answered write lost | held |
+| a lost disk loses no text, `--s3-ack disk` | 56 kills of a real server on MinIO, 39 with a new disk; 191 kills in memory | held |
+| the same, `--s3-ack bucket` | 56 kills on MinIO, 40 with a new disk: no answered write lost | held |
 | no manifest names a missing pack | 3,673 newest manifests looked at in memory, with refused PUTs | held |
 | a name never leaves `packs/` | 400,000 random names, checked in a second way | held |
-| an old generation leaves after the wait, with its text | 176 purges in memory, 288 on MinIO; every object unpacked after the last purge of each run (68 and 2 looks) | held |
+| an old generation leaves after the wait, with its text | 176 purges in memory, 1,100 on MinIO; every object unpacked after the last purge of each run (68 and 4 looks) | held |
 | a reader with an old manifest reads | the builder's tests; a reader with a warm cache over two generations | held |
 | a normal build is as before | read: every new path asks `NEXT_FORMAT`. 95 tests pass. Bytes of a manifest: not compared (R8) | held, one gap |
 
@@ -155,7 +155,21 @@ writes, deletes and scores. Another purges every 300 ms. The kill comes at a ran
 | the store after each start | equal to the writes up to its manifest | equal to every answered write |
 | the planted text after the last purge and the wait | in no object, in no file of a restore | the same |
 
-The two tests sent 46,467 billed requests. A second run with 40 kills each: see "Test counts".
+The two tests sent 46,467 billed requests.
+
+A second run with 40 kills each sent 124,625:
+
+| | `--s3-ack disk` | `--s3-ack bucket` |
+|---|---|---|
+| kills, of them with a new folder | 40, 27 | 40, 26 |
+| writes at the end | 11,894 | 1,456 |
+| answered writes lost with a disk | 465 (in no manifest) | 0 |
+| purges answered | 19 | 793 |
+| packs made again, seen in the bucket | 101 | 320 |
+| every start, and the look after the last purge | as above | as above |
+
+**Seen on the side:** with `--s3-ack bucket` the store had 752 packs for 2,793 packed spans at the end. That is the
+test switch (a pack job every 60 ms), not this gate. Many small packs are in the builder's list "not done".
 
 ### The CI guard of the MinIO tests
 
@@ -190,7 +204,7 @@ Twelve of my own, each alone, in a scratch tree: `review/pack-gate9b-plant.py`. 
 | R12 a download does not compare the length of a pack | NOT CAUGHT | not caught |
 
 - **R1 is the one that matters most.** The check `parts.next().is_none()` is what keeps a path out. No name of the gate's list `BAD` has a fourth part.
-- **R7 does no harm.** The file of a skipped commit is gone only after a next commit, and that one is uploaded.
+- **R7 does no harm, by reading.** The file of a skipped commit is gone only after a next commit, and that one is uploaded.
 
 ## Part 4: test counts
 
@@ -204,7 +218,7 @@ Twelve of my own, each alone, in a scratch tree: `review/pack-gate9b-plant.py`. 
 | the six tests of the review, in memory | 6 | 0 |
 | the ignored test of finding 2 | 0 | 1, as the finding says |
 | `pack_review_kills_disk`, `pack_review_kills_bucket`, 16 kills each | 2 | 0 |
-| the same with 40 kills each | KILLS40 | |
+| the same with 40 kills each | 2 | 0 |
 
 The requests of a cold reader on MinIO are those of the builder's table: one run 3, a count of a word 19, the
 newest 20 spans 14.
