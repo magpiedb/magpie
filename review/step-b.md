@@ -5,9 +5,12 @@ VERDICT: GO ON
 The change: `git diff 2e87311e a51553d2`, three commits of `origin/t3/store-once-first-load-step-b`. Reviewed on
 Linux, 4 cores, 2026-12-28. No product code was changed. My tests: `review/step-b-tests.patch`.
 
-**In short.** No wrong answer, no lost write and no damaged store was found: not by reading, not in 164,000 texts
-and 210 random stores given to both builds, not in 480,000 more texts against the cutter from before. Of 12 planted
-bugs the tests of the change catch 11. Two things of F226 are losses with no plan yet (findings 1 and 2).
+**In short.**
+
+- No wrong answer, no lost write and no damaged store was found, by reading or by test.
+- Both builds got 164,000 texts and 210 random stores. The cutter from before judged 480,000 more texts.
+- Of 12 planted bugs the tests of the change catch 11.
+- Two things of F226 are losses with no plan yet (findings 1 and 2).
 
 ## Findings
 
@@ -224,7 +227,7 @@ One text of six has an end of 250 to 261 bytes with no word, one of six a start 
 Not in this run: a text after an earlier text (`Earlier` is not in `internals`). That case is in the stores below,
 and in the judge of the change, which I ran with 8 other seeds (see the test counts).
 
-### Stores: 210 random stores, three stores each
+### Stores: 210 random stores, each with a control
 
 `difftest store 3 150`, and `DIFF_BIG=1 difftest store 1000 60` (more writes of 512 KiB or more).
 
