@@ -78,6 +78,7 @@ mod space;
 mod span;
 mod steps;
 mod store;
+mod stored;
 mod switch;
 mod termfile;
 mod tokenizer;

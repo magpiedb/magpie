@@ -164,7 +164,7 @@ fn assert_same(got: &Index, want: &Index, what: &str) {
                 }
                 out.insert(String::from_utf8_lossy(terms.key()).into_owned(), docs);
             }
-            (inv.total_num_tokens(), out)
+            (inv.total_num_tokens().unwrap(), out)
         };
         let ((got_tokens, got), (want_tokens, want)) = (read(&got), read(&want));
         for (word, docs) in &want {

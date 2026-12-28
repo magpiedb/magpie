@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, EnableScoring, Query, TermQuery, TermSetQuery, Weight};
 use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::store::{Compressor, ZstdCompressor};
+use tantivy::store::{Compressor, SharedBlocks, ZstdCompressor};
 use tantivy::schema::Value;
 use tantivy::directory::{Directory, RamDirectory, WatchCallback, WatchHandle};
 use tantivy::index::{IndexMeta, SegmentComponent, SegmentId};
@@ -1834,8 +1834,12 @@ pub mod testing {
         /// The byte limit of the cache of pieces of every resolver of owners made on this thread (the reads of a test;
         /// not the writer's rebuild, which runs on the writer thread). None: the limits of the design (owners.rs).
         pub static OWNER_CACHE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-        /// The pieces that `get_trace` kept for other documents of the trace, in all its calls on this thread (D611).
-        pub static TRACE_KEPT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The spans that `get_trace` put together only after it read every document of the trace (an owner comes after
+        /// its user), in all its calls on this thread.
+        pub static TRACE_WAITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The places of texts that the resolver of owners looked at while it read owners (owners.rs `read_owner`): one for
+        /// each piece that a pointer names, not the whole text again for each owner.
+        pub static OWNER_PLACES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     pub(crate) fn doc_read(seg: u32, doc: u32) {
         DOC_READS.with_borrow_mut(|r| {
@@ -3623,9 +3627,8 @@ impl Writer {
         if own.concat().is_empty() || !self.pointed(&s, &own.concat(), replaced, &mut stays)? {
             return Ok(Stored::Other);
         }
-        let mut texts = crate::owners::Texts::new(self.fields, std::borrow::Cow::Borrowed(s.segment_readers()), crate::owners::CALL_CACHE, self.view.owner_counts.clone());
-        let old = self.fields.from_doc(&texts.whole(seg, a.doc_id, s.doc(a)?)?)?;
-        let new = self.fields.from_doc(doc)?;
+        let old = crate::owners::Texts::new(self.fields, crate::owners::Owners::Commit(&s), crate::owners::CALL_CACHE, self.view.owner_counts.clone()).exact(&s, a)?;
+        let new = crate::stored::Parts::of(&self.fields, doc)?.exact_span([None, None])?;
         if same_span(&old, &new) {
             return Ok(Stored::Same);
         }
@@ -3709,7 +3712,7 @@ impl Writer {
         // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
         // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
         let searcher = self.view.searcher();
-        let mut texts = crate::owners::Texts::new(fs, std::borrow::Cow::Borrowed(searcher.segment_readers()), match testing::REBUILD_CACHE.load(Relaxed) {
+        let mut texts = crate::owners::Texts::new(fs, crate::owners::Owners::Commit(&searcher), match testing::REBUILD_CACHE.load(Relaxed) {
             0 => crate::owners::REBUILD_CACHE,
             n => n,
         }, self.view.owner_counts.clone());
@@ -5002,17 +5005,20 @@ fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize, pack
     Ok((index, seq))
 }
 
-/// How many decompressed blocks of stored documents a reader keeps per segment: Tantivy's 100 for its 16 KB
-/// blocks, and fewer for bigger blocks, so that the blocks kept are about 4 MB at most. Without this limit a store
-/// with 1 MB blocks could keep 100 MB per segment.
-fn doc_cache_blocks(block_bytes: usize) -> usize {
-    ((4 << 20) / block_bytes.max(1)).clamp(1, 100)
-}
+/// The unpacked blocks of stored spans that a store keeps for its reads, in bytes, for all its segments together (F205).
+/// A page of the 50 newest results with previews needs up to about 20 blocks of 1 MiB, and the next page or another
+/// filter mostly the same ones. The block used longest ago goes first, but the last one stays, whatever its size; a
+/// commit takes away only the blocks of segments that are gone. (Before: 4 blocks for each segment, and none after a
+/// commit.)
+// ponytail: for each open store; one limit for the process when many open tenants need it
+pub(crate) const UNPACKED_BYTES: usize = 32 << 20;
+/// The same for the traces index, whose blocks are small (`TRACES_DOC_STORE`).
+const TRACES_UNPACKED_BYTES: usize = 8 << 20;
 
-/// The reader of one index. It reloads only when the store tells it to.
-fn reader(index: &Index) -> Result<IndexReader> {
-    let blocks = doc_cache_blocks(index.settings().docstore_blocksize);
-    Ok(index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(blocks).try_into()?)
+/// The readers of the two indexes. They reload only when the store tells them to.
+fn readers(spans: &Index, traces: &Index) -> Result<[IndexReader; 2]> {
+    let reader = |index: &Index, bytes: usize| index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_blocks(SharedBlocks::new(bytes)).try_into();
+    Ok([reader(spans, UNPACKED_BYTES)?, reader(traces, TRACES_UNPACKED_BYTES)?])
 }
 
 /// The doc store of the traces index: blocks of 16,384 bytes and zstd level 3, whatever
@@ -5352,10 +5358,7 @@ impl Follow {
                     if prefetch {
                         prefetch_tails(&Self::new_files(&dirs, &files, &[vec![], vec![]]));
                     }
-                    let opened = (|| -> Result<[IndexReader; 2]> {
-                        Ok([reader(&ix[0])?, reader(&ix[1])?])
-                    })();
-                    match opened {
+                    match readers(&ix[0], &ix[1]) {
                         Ok(_) if !Self::still(&home, &token)? => {
                             Self::forget(&dirs, &home)?;
                             (Self::switching(&what), look.started + Duration::from_millis(testing::OPEN_WAIT_MS.get()))
@@ -6133,7 +6136,7 @@ impl Store {
             tokenizer::register(i);
         }
         let fields = Fields::new(&index.schema())?;
-        let (reader, treader) = (reader(&index)?, reader(&tindex)?);
+        let [reader, treader] = readers(&index, &tindex)?;
         let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
         let executor = search_executor()?;
         testing::hold(1);
@@ -7351,11 +7354,6 @@ mod tests {
     /// capacity, and how much the memory of the process (`phys_footprint`, macOS) grows when it is built. Prints.
     /// `CACHE_LAYOUT=list` builds the plain list that the cache held before ANU-64, for the comparison. Run each in
     /// a process of its own:
-    #[test]
-    fn the_block_cache_is_bounded_in_bytes() {
-        // Tantivy's 100 blocks at the default size (no change), then about 4 MB, and never none.
-        assert_eq!([16_384, 65_536, 262_144, 1 << 20, 1 << 28, 0].map(doc_cache_blocks), [100, 64, 16, 4, 1, 100]);
-    }
 
     fn words(tag: &str, n: usize) -> String {
         (0..n).map(|i| format!("{tag}{}", (i * 7_919 + tag.len()) % 997)).collect::<Vec<_>>().join(" ")
