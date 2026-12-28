@@ -1,0 +1,57 @@
+| page of 50, Newest, 200 characters: 52 runs of 1,200 KB at the same time, 4 packs | 50 | 50 | 50 | 62507603 |
+| page of 50, Newest, 1000 characters: 52 runs of 1,200 KB at the same time, 4 packs | 50 | 50 | 50 | 62507603 |
+| page of 50, Oldest, 200 characters: 52 runs of 1,200 KB at the same time, 4 packs | 50 | 50 | 50 | 62507570 |
+| page of 50, Oldest, 1000 characters: 52 runs of 1,200 KB at the same time, 4 packs | 50 | 50 | 50 | 62507570 |
+| export: 52 runs of 1,200 KB at the same time, 4 packs | 428 | 52 | 439 | 535065115 |
+| page of 50, Newest, 200 characters: 60 runs of 150 KB at the same time, 20 packs | 50 | 50 | 50 | 7642189 |
+| page of 50, Newest, 1000 characters: 60 runs of 150 KB at the same time, 20 packs | 50 | 50 | 50 | 7642189 |
+| page of 50, Oldest, 200 characters: 60 runs of 150 KB at the same time, 20 packs | 50 | 50 | 50 | 7642010 |
+| page of 50, Oldest, 1000 characters: 60 runs of 150 KB at the same time, 20 packs | 50 | 50 | 50 | 7642010 |
+| export: 60 runs of 150 KB at the same time, 20 packs | 60 | 60 | 1308 | 9170360 |
+| page of 50, Newest, 200 characters: 400 runs of 30 KB at the same time, 1 packs | 18 | 18 | 50 | 1621445 |
+| page of 50, Newest, 1000 characters: 400 runs of 30 KB at the same time, 1 packs | 18 | 18 | 50 | 1621445 |
+| page of 50, Oldest, 200 characters: 400 runs of 30 KB at the same time, 1 packs | 17 | 17 | 50 | 1590161 |
+| page of 50, Oldest, 1000 characters: 400 runs of 30 KB at the same time, 1 packs | 17 | 17 | 50 | 1590161 |
+| export: 400 runs of 30 KB at the same time, 1 packs | 134 | 134 | 4185 | 12472194 |
+| page of 50, Newest, 200 characters: 400 runs of 30 KB at the same time, 20 packs | 30 | 30 | 50 | 2182600 |
+| page of 50, Newest, 1000 characters: 400 runs of 30 KB at the same time, 20 packs | 30 | 30 | 50 | 2182600 |
+| page of 50, Oldest, 200 characters: 400 runs of 30 KB at the same time, 20 packs | 20 | 20 | 50 | 1870892 |
+| page of 50, Oldest, 1000 characters: 400 runs of 30 KB at the same time, 20 packs | 20 | 20 | 50 | 1870892 |
+| export: 400 runs of 30 KB at the same time, 20 packs | 140 | 140 | 4225 | 12473012 |
+| page of 50, Newest, 200 characters: 60 runs of 200 KB at the same time, 20 packs | 50 | 50 | 50 | 10080998 |
+| page of 50, Newest, 1000 characters: 60 runs of 200 KB at the same time, 20 packs | 50 | 50 | 50 | 10080998 |
+| page of 50, Oldest, 200 characters: 60 runs of 200 KB at the same time, 20 packs | 50 | 50 | 50 | 10081026 |
+| page of 50, Oldest, 1000 characters: 60 runs of 200 KB at the same time, 20 packs | 50 | 50 | 50 | 10081026 |
+| export: 60 runs of 200 KB at the same time, 20 packs | 60 | 60 | 1345 | 12097336 |
+| page of 50, Newest, 200 characters: 400 runs of 30 KB one after the other, 1 packs | 3 | 3 | 50 | 218166 |
+| page of 50, Newest, 1000 characters: 400 runs of 30 KB one after the other, 1 packs | 3 | 3 | 50 | 218166 |
+| page of 50, Oldest, 200 characters: 400 runs of 30 KB one after the other, 1 packs | 2 | 2 | 50 | 187149 |
+| page of 50, Oldest, 1000 characters: 400 runs of 30 KB one after the other, 1 packs | 2 | 2 | 50 | 187149 |
+| export: 400 runs of 30 KB one after the other, 1 packs | 134 | 134 | 4000 | 12472726 |
+| page of 50, Newest, 200 characters: 400 runs of 30 KB one after the other, 20 packs | 5 | 5 | 50 | 311854 |
+| page of 50, Newest, 1000 characters: 400 runs of 30 KB one after the other, 20 packs | 5 | 5 | 50 | 311854 |
+| page of 50, Oldest, 200 characters: 400 runs of 30 KB one after the other, 20 packs | 5 | 5 | 50 | 467714 |
+| page of 50, Oldest, 1000 characters: 400 runs of 30 KB one after the other, 20 packs | 5 | 5 | 50 | 467714 |
+| export: 400 runs of 30 KB one after the other, 20 packs | 140 | 140 | 4000 | 12472599 |
+| read | frames unpacked | different frames | rows read | plain bytes |
+|---|---|---|---|---|
+| get_trace, 1 spans (t1) | 1 | 1 | 1 | 68788 |
+| get_trace, 10 spans (t10) | 1 | 1 | 10 | 68788 |
+| get_trace, 100 spans (t100) | 1 | 1 | 100 | 68788 |
+| get_trace, 1000 spans (t1000) | 1 | 1 | 1000 | 614176 |
+| get_trace, 360 spans (parts) | 7 | 7 | 360 | 7204274 |
+| export: 40 runs of 1 MB at the same time, 250 spans each, 41 chunks | 360 | 40 | 10000 | 361039887 |
+| page of 100, Newest, 200 characters: 40 runs of 1 MB at the same time | 40 | 40 | 100 | 40115267 |
+pages 6742, of stores with packed and live spans 6406, copies 120, frames unpacked 10386, packs between two pages 15
+| page of 50 with two copies of each span | 20 | 20 | 102 | 1401353 |
+limit 0: held 6316730 at most, 1157 frames unpacked, 56 different, largest 4469679
+limit 4194304: held 6317798 at most, 977 frames unpacked, 56 different, largest 4469679
+limit 16777216: held 19323881 at most, 355 frames unpacked, 56 different, largest 4469679
+limit 209715200: held 28607185 at most, 56 frames unpacked, 56 different, largest 4469679
+| read | frames unpacked | different frames | rows read | plain bytes |
+|---|---|---|---|---|
+| map_spans of 200 spans | 6 | 6 | 200 | 6002385 |
+| diff of two runs of 200 spans | 12 | 12 | 400 | 12004841 |
+| find_traces, 100 traces, 200 characters | 0 | 0 | 0 | 0 |
+| find_traces, 100 traces, 1000 characters | 60 | 60 | 200 | 6006267 |
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out

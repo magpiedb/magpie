@@ -178,9 +178,11 @@
   {
    "bug": "a page reads its packed rows in the order of the documents",
    "file": "crates/core/src/query.rs",
-   "result": "NOT CAUGHT",
-   "tests": [],
-   "commit": "bf5bade1"
+   "result": "CAUGHT",
+   "tests": [
+    "an_export_with_more_frames_than_it_keeps"
+   ],
+   "commit": "f0e313eb"
   },
   {
    "bug": "a page gives the input for the output",
@@ -247,9 +249,11 @@
   {
    "bug": "the long previews of traces are read in the order of the list",
    "file": "crates/core/src/query.rs",
-   "result": "NOT CAUGHT",
-   "tests": [],
-   "commit": "bf5bade1"
+   "result": "CAUGHT",
+   "tests": [
+    "the_other_lists_open_each_frame_once"
+   ],
+   "commit": "f0e313eb"
   },
   {
    "bug": "a chunk of an export is read in the order of the documents",

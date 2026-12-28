@@ -1,0 +1,58 @@
+diff --git a/crates/core/src/packs.rs b/crates/core/src/packs.rs
+index 21b26f33..a84dee52 100644
+--- a/crates/core/src/packs.rs
++++ b/crates/core/src/packs.rs
+@@ -103,9 +103,16 @@ impl Source for Handle {
+ }
+ 
+ /// What the readers of the packs of a store did: `testing::pack_counts`, `COUNT_NAMES`.
+-pub(crate) type Counts = Arc<[AtomicU64; 4]>;
++/// After those four: the plain bytes of the frames that were unpacked (`testing::pack_unpacked_bytes`).
++pub(crate) type Counts = Arc<[AtomicU64; 5]>;
+ pub const COUNT_NAMES: [&str; 4] = ["packs opened (start text, directory, tables)", "frames unpacked", "rows read", "bytes of texts given"];
+ 
++thread_local! {
++    /// `testing::FRAMES_OPENED`. When Some: each frame that a reader on this thread unpacks goes into it, as (pack,
++    /// frame, plain bytes). So a test sees a frame that was unpacked twice.
++    pub static FRAMES_OPENED: std::cell::RefCell<Option<Vec<(u64, usize, usize)>>> = const { std::cell::RefCell::new(None) };
++}
++
+ /// One pack of a snapshot: its file, open, and its reader, made at the first read (D-pack-3-6).
+ pub(crate) struct Open {
+     pub named: Named,
+@@ -229,6 +236,9 @@ impl Set {
+             *kept = None; // its bytes go before the next frame comes
+             *kept = Some(Kept { id, frame, texts: pack.frame(frame).map_err(|e| open.fault(e))? });
+             self.counts[1].fetch_add(1, Relaxed);
++            let plain = pack.frames()[frame].plain as usize;
++            self.counts[4].fetch_add(plain as u64, Relaxed);
++            FRAMES_OPENED.with_borrow_mut(|log| log.iter_mut().for_each(|log| log.push((id, frame, plain))));
+         }
+         let texts = &kept.as_ref().expect("set above").texts;
+         let mut input = Vec::new();
+diff --git a/crates/core/src/store.rs b/crates/core/src/store.rs
+index f1309033..267f1833 100644
+--- a/crates/core/src/store.rs
++++ b/crates/core/src/store.rs
+@@ -1448,7 +1448,11 @@ pub mod testing {
+         let (_, packs) = store.spans();
+         std::array::from_fn(|i| packs.counts[i].load(std::sync::atomic::Ordering::Relaxed))
+     }
+-    pub use crate::packs::{Rule as PackRule, COUNT_NAMES as PACK_COUNT_NAMES};
++    /// The plain bytes of the frames that the readers of this store unpacked so far.
++    pub fn pack_unpacked_bytes(store: &super::Store) -> u64 {
++        store.spans().1.counts[4].load(std::sync::atomic::Ordering::Relaxed)
++    }
++    pub use crate::packs::{Rule as PackRule, COUNT_NAMES as PACK_COUNT_NAMES, FRAMES_OPENED};
+     /// The packs that the snapshot of the store names: (id, generation, the file name in `packs/`, bytes).
+     pub fn packs(store: &super::Store) -> Vec<(u64, u32, String, u64)> {
+         store.spans().1.named().into_iter().map(|n| (n.id, n.generation, n.file, n.len)).collect()
+@@ -1464,6 +1468,8 @@ pub mod testing {
+     }
+     #[cfg(feature = "test-next-format")]
+     pub use super::publish::Published;
++    pub fn read_packed(_: &super::Store, _: &[(u64, u64)], _: usize) -> crate::Result<(u64, usize)> { Ok((0, 0)) }
++    pub const KEPT_FRAMES: [usize; 2] = [4 << 20, 32 << 20];
+     /// The next test publishes write documents against rule I4 (store/publish.rs `WRONG`: 1 to 6; 0: right ones), for
+     /// the tests of the rule and of the readers' refusals. For the whole process: such a test has a file of its own.
+     #[cfg(feature = "test-next-format")]
