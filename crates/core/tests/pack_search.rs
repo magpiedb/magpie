@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use magpiedb::internals::pack::format::*;
 use magpiedb::internals::pack::read::Pack;
-use magpiedb::internals::pack::search::{self, Limits, Question, Rows, Work};
+use magpiedb::internals::pack::search::{self, Limits, Question, Rows, Work, MAX_STATES};
 use magpiedb::internals::pack::write::{Shape, Writer, SHAPE};
 use magpiedb::{Filter, Text};
 use tantivy::tokenizer::TokenStream;
@@ -591,6 +591,7 @@ struct Seen {
     work: Work,
     rows: u64,
     no_room: u64,
+    read_again: u64,
 }
 
 /// One question on a world, every way: the control, each pack alone, the count on one thread, the count with the
@@ -645,11 +646,14 @@ fn ask(r: &mut Rng, w: &World, a: &mut tantivy::tokenizer::TextAnalyzer, seen: &
     let threads = 2 + r.below(7);
     let (n2, work2) = q.count(&packs, &View { w, order: &other }, &Limits { threads, ..Default::default() }).unwrap_or_else(|e| panic!("{f:?}: {e}"));
     assert_eq!((n2, work2), (n, work), "{f:?}: the packs in the order {other:?} on {threads} threads");
-    // No room for a set of rows: more frames, the same count.
+    // No room for a set of rows, or for a kept state of the matchers: more text is read, the same count.
     if r.one_in(3) {
-        let (n3, work3) = q.count(&w.all(), &view, &Limits { threads: 3, sets: if r.one_in(2) { 0 } else { 1 + r.below(64) } }).unwrap_or_else(|e| panic!("{f:?}: {e}"));
-        assert_eq!(n3, total, "{f:?}: the count with no room for a set");
+        let sets = [0, 1 + r.below(64), r.below(1200)][r.below(3)];
+        let states = [0, r.below(400), r.below(6000), MAX_STATES][r.below(4)];
+        let (n3, work3) = q.count(&w.all(), &view, &Limits { threads: 3, sets, states }).unwrap_or_else(|e| panic!("{f:?}: {e}"));
+        assert_eq!(n3, total, "{f:?}: the count with room for {sets} bytes of sets and {states} bytes of states");
         seen.no_room += work3.no_room;
+        seen.read_again += work3.read_again;
     }
     seen.rows += n;
     seen.empty += (n == 0) as u64;
@@ -664,6 +668,7 @@ fn ask(r: &mut Rng, w: &World, a: &mut tantivy::tokenizer::TextAnalyzer, seen: &
         plain: w0.plain + work.plain,
         looked: w0.looked + work.looked,
         text_bytes: w0.text_bytes + work.text_bytes,
+        read_again: w0.read_again + work.read_again,
     };
     let e = seen.shapes.entry(SHAPES[shape]).or_default();
     (e[0], e[1]) = (e[0] + 1, e[1] + (n > 0) as u64);
@@ -709,7 +714,7 @@ fn random_questions_have_the_count_of_the_control() {
     println!("kinds of text (questions, with a row): {:?}", seen.texts);
     println!("shapes (questions, with a row): {:?}", seen.shapes);
     println!("work of the counts on one thread: {:?}", seen.work);
-    println!("sets with no room in the runs with a small bound: {}, times of rows asked: {starts}", seen.no_room);
+    println!("in the runs with a small bound: sets with no room {}, rows that read their start again {}; times of rows asked: {starts}", seen.no_room, seen.read_again);
     if std::env::var("PACK_SEARCH_SEEDS").is_err() {
         assert!(seen.questions >= 2000, "2,000 questions or more");
         for k in KINDS_OF_TEXT {
@@ -722,7 +727,7 @@ fn random_questions_have_the_count_of_the_control() {
         }
         let w = &seen.work;
         assert!(seen.refused > 0 && seen.empty > 100 && dead > 0, "refusals, empty results and dead rows are tried");
-        assert!(w.left_out > 0 && w.sure > 0 && w.frames > 0 && w.block_bytes > 0 && seen.no_room > 0 && starts > 0, "every way of the search is taken: {w:?}");
+        assert!(w.left_out > 0 && w.sure > 0 && w.frames > 0 && w.block_bytes > 0 && seen.no_room > 0 && seen.read_again > 0 && starts > 0, "every way of the search is taken: {w:?}");
     }
 }
 
@@ -832,7 +837,7 @@ fn a_damaged_pack_is_an_error_also_under_not() {
         let text = Text::Phrase(piece(r, &w, k));
         let f = if i % 2 == 0 { Filter { text: Some(text), ..Default::default() } } else { Filter { not: Some(Box::new(Filter { text: Some(text), ..Default::default() })), ..Default::default() } };
         let Ok(q) = Question::new(&f) else { continue };
-        let limits = Limits { threads: 2, sets: 0 };
+        let limits = Limits { threads: 2, sets: 0, ..Default::default() };
         let (n, work) = q.count(&[&w.packs[0], good], &alone(&w), &limits).unwrap();
         let mut alone_work = Work::default();
         q.rows_of(good, 1, &alone(&w), &limits, &mut alone_work).unwrap();
@@ -978,7 +983,7 @@ fn the_packs_of_the_second_writer_have_the_count_of_their_texts() {
             };
             let (Ok(q), Ok(c)) = (Question::new(&f), ready(&mut a, &f)) else { continue };
             let want = w.control(&c)[0].len() as u64;
-            let (n, _) = q.count(&w.all(), &alone(&w), &Limits { threads: 1, sets: if i % 3 == 0 { 0 } else { MAX_SETS } }).unwrap_or_else(|e| panic!("{name}: {f:?}: {e}"));
+            let (n, _) = q.count(&w.all(), &alone(&w), &Limits { threads: 1, sets: if i % 3 == 0 { 0 } else { MAX_SETS }, states: if i % 2 == 0 { 0 } else { MAX_STATES } }).unwrap_or_else(|e| panic!("{name}: {f:?}: {e}"));
             assert_eq!(n, want, "{name}: {f:?}");
             asked += 1;
             with_rows += (n > 0) as u64;

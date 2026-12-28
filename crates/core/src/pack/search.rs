@@ -21,7 +21,7 @@
 //! ERRORS. A damaged or lost pack is an error of the whole call, also under `not` (design, section 0, rule 5).
 //! Nothing here panics on a wrong file: every read is a read of `read.rs`.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use tantivy::tokenizer::{TokenStream, Tokenizer};
@@ -55,18 +55,32 @@ pub trait Rows: Sync {
     fn fact(&self, pack: usize, facts: &Filter) -> Res<Bits>;
 }
 
+/// The most threads of one call, with the thread of the caller: `Limits::threads` over it counts as this.
+pub const MAX_THREADS: usize = 8;
+/// The start value of `Limits::states`.
+pub const MAX_STATES: usize = 8 << 20;
+
 /// The bounds of one call.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Packs that are asked at once (8.7, change a). At least 1.
+    /// Packs that are asked at once (8.7, change a), with the thread of the caller. At least 1, at most
+    /// `MAX_THREADS`. When the system gives no more threads, the call goes on with those that it has.
     pub threads: usize,
-    /// Bytes of the sets of rows that one part of a text may hold for one pack. A set with no room is not kept: its
-    /// key counts as "not common" (8.6). More frames open, the answer is the same.
+    /// Bytes of the sets of rows that one question may keep for one pack: the sets of the lists of the part in work
+    /// (`Chain`), and the sets of each part that `look` needs later (`Kept`). A set with no room is not kept: its
+    /// key counts as "not common" (8.6), a chain of words ends, or the text alone says if a row has a part. More
+    /// text is read, the answer is the same.
+    ///
+    /// Not under this bound: the working sets of the condition in work (under 20, and 3 for each level of the
+    /// filter), and one set for each condition on facts or on time under an `or` or a `not`.
     pub sets: usize,
+    /// Bytes of the states of the matchers that the look at one frame keeps (`Saved`). A state with no room is not
+    /// kept: the row that needs it reads its whole input again. The answer is the same.
+    pub states: usize,
 }
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { threads: 4, sets: MAX_SETS }
+        Limits { threads: 4, sets: MAX_SETS, states: MAX_STATES }
     }
 }
 
@@ -89,10 +103,12 @@ pub struct Work {
     /// Rows whose text was asked, and the bytes of text whose words were made for them.
     pub looked: u64,
     pub text_bytes: u64,
+    /// Rows that read the shared start of their input again: its kept state had no room (`Limits::states`).
+    pub read_again: u64,
 }
 impl Work {
     fn add(&mut self, o: &Work) {
-        let Work { left_out, pages, no_room, block_bytes, sure, frames, plain, looked, text_bytes } = o;
+        let Work { left_out, pages, no_room, block_bytes, sure, frames, plain, looked, text_bytes, read_again } = o;
         self.left_out += left_out;
         self.pages += pages;
         self.no_room += no_room;
@@ -102,6 +118,7 @@ impl Work {
         self.plain += plain;
         self.looked += looked;
         self.text_bytes += text_bytes;
+        self.read_again += read_again;
     }
 }
 
@@ -144,8 +161,7 @@ fn fits(n: &Need, w: &[u8]) -> bool {
 }
 
 /// The test of one text against one part: its words come in the order of their positions. A copy of
-/// `scan_stream::Matcher`, with `Clone`: the state at a place where texts stop sharing is kept and taken up again.
-#[derive(Clone)]
+/// `scan_stream::Matcher`. The state at a place where texts stop sharing is kept and taken up again (`Saved`).
 struct Match {
     /// For a first position P of the part, at P modulo the length: (P + 1, the requirements met so far).
     ring: Vec<(u64, u32)>,
@@ -227,7 +243,11 @@ fn parts(text: &Text) -> Result<Vec<Part>> {
             )));
         }
         if !words.is_empty() {
-            parts.push(Part::new(needs_of(&words, inside)));
+            // An equal part is asked once: `the the the` as words is one condition.
+            let needs = needs_of(&words, inside);
+            if !parts.iter().any(|p: &Part| p.needs == needs) {
+                parts.push(Part::new(needs));
+            }
         }
     }
     if parts.is_empty() {
@@ -274,14 +294,43 @@ impl Sets {
     }
 }
 
+/// What `look` knows of one leaf for the rows that are still open (the rows of `Asked::may`).
+enum Kept {
+    /// Nobody asked it, or it has no row: it holds for no row that is still open.
+    No,
+    /// It holds for every row that is still open: an exact leaf that every open row came through.
+    Every,
+    /// It holds for these rows and for no other.
+    Exact(Bits),
+    /// It holds for these rows. For every other open row the text says (a part that every open row came through).
+    Sure(Bits),
+    /// SURE and MAY: the text says for a row that is MAY and not SURE.
+    Both(Sets),
+    /// The text says, for every row: a part whose sets had no room, or have no sure row.
+    Text,
+}
+impl Kept {
+    /// Must the text of this open row be looked at for the leaf?
+    fn open(&self, r: usize) -> bool {
+        match self {
+            Kept::No | Kept::Every | Kept::Exact(_) => false,
+            Kept::Sure(b) => !b.has(r),
+            Kept::Both(s) => s.may.has(r) && !s.sure.has(r),
+            Kept::Text => true,
+        }
+    }
+}
+
 /// What the lists say of one pack for a question (step 2 of a count).
 pub struct Asked {
     /// The rows that meet the question for sure. No dead row.
     pub sure: Bits,
     /// The rows whose text must be looked at. None of them is in `sure`.
     pub may: Bits,
-    /// SURE and MAY of each leaf. None: nobody asked it, and it holds for no row that is still open.
-    leaves: Vec<Option<Sets>>,
+    /// What is known of each leaf. Its sets are under `Limits::sets`, but for the conditions on facts and on time.
+    leaves: Vec<Kept>,
+    /// `Limits::states` of the call.
+    states: usize,
 }
 impl Asked {
     /// The frames that must be opened, rising.
@@ -304,6 +353,11 @@ impl Question {
     /// Reads a filter. It refuses what `Store::build` refuses for the text of a span, with the same words. A
     /// condition on facts (also `errorText`) is not looked at here: the caller answers it (`Rows::fact`).
     pub fn new(f: &Filter) -> Result<Question> {
+        // The depth rule of the engine, first: `level` calls itself for each level.
+        f.check_depth().map_err(|e| match e {
+            crate::Error::InvalidQuery(s) => Error::Query(s),
+            other => Error::Query(other.to_string()),
+        })?;
         let mut leaves = vec![];
         let cond = level(f, &mut leaves)?;
         Ok(Question { cond, leaves })
@@ -321,9 +375,10 @@ impl Question {
             fit(d, pack)?;
             inside.minus(d);
         }
-        let mut leaves: Vec<Option<Sets>> = self.leaves.iter().map(|_| None).collect();
+        let mut leaves: Vec<Kept> = self.leaves.iter().map(|_| Kept::No).collect();
         let before = work.pages;
-        let s = self.eval(&self.cond, &inside, &mut Ctx { pack, i, rows, limits, work, leaves: &mut leaves })?;
+        let room = Room { left: limits.sets, set: pack.rows().div_ceil(64) * 8 };
+        let s = self.eval(&self.cond, &inside, true, &mut Ctx { pack, i, rows, room, work, leaves: &mut leaves })?;
         if s.may.empty() {
             if work.pages == before {
                 work.left_out += 1
@@ -333,10 +388,11 @@ impl Question {
         let Sets { sure, mut may } = s;
         may.minus(&sure);
         work.sure += sure.count();
-        Ok(Some(Asked { sure, may, leaves }))
+        Ok(Some(Asked { sure, may, leaves, states: limits.states }))
     }
 
-    fn eval(&self, c: &Cond, inside: &Bits, x: &mut Ctx) -> Result<Sets> {
+    /// `trunk`: only `and`s are above this condition, so every row that is open at the end came through it.
+    fn eval(&self, c: &Cond, inside: &Bits, trunk: bool, x: &mut Ctx) -> Result<Sets> {
         let n = x.pack.rows();
         if inside.empty() {
             return Ok(Sets::none(n));
@@ -349,7 +405,7 @@ impl Question {
                     if s.may.empty() {
                         break;
                     }
-                    let o = self.eval(c, &s.may, x)?;
+                    let o = self.eval(c, &s.may, trunk, x)?;
                     s.sure.and(&o.sure);
                     s.may.and(&o.may);
                 }
@@ -359,7 +415,7 @@ impl Question {
                 // A row that is sure by one branch is not asked of the next ones.
                 let (mut s, mut left) = (Sets::none(n), inside.clone());
                 for c in l {
-                    let o = self.eval(c, &left, x)?;
+                    let o = self.eval(c, &left, false, x)?;
                     s.sure.or(&o.sure);
                     s.may.or(&o.may);
                     left.minus(&o.sure);
@@ -367,24 +423,25 @@ impl Question {
                 s
             }
             Cond::Not(c) => {
-                let o = self.eval(c, inside, x)?;
+                let o = self.eval(c, inside, false, x)?;
                 let mut s = Sets::exact(inside.clone());
                 s.sure.minus(&o.may);
                 s.may.minus(&o.sure);
                 s
             }
             Cond::Leaf(k) => {
-                let s = match &self.leaves[*k] {
-                    Leaf::Part(p) => part_rows(p, inside, x)?,
-                    Leaf::Time(from, to) => Sets::exact(time_rows(*from, *to, inside, x)?),
+                let (s, part) = match &self.leaves[*k] {
+                    Leaf::Part(p) => (part_rows(p, inside, x)?, true),
+                    Leaf::Time(from, to) => (Sets::exact(time_rows(*from, *to, inside, x)?), false),
                     Leaf::Fact(f) => {
                         let mut b = x.rows.fact(x.i, f)?;
                         fit(&b, x.pack)?;
                         b.and(inside);
-                        Sets::exact(b)
+                        (Sets::exact(b), false)
                     }
                 };
-                x.leaves[*k] = Some(s.clone());
+                let kept = keep(&s, part, trunk, x);
+                x.leaves[*k] = kept;
                 s
             }
         })
@@ -399,36 +456,38 @@ impl Question {
         }
         // The parts that the lists left open for one of these rows, and for each the rows to ask.
         let n = at.len();
-        let mut active: Vec<(usize, &Part, Vec<bool>)> = vec![];
+        let mut active: Vec<Active> = vec![];
         for (k, l) in self.leaves.iter().enumerate() {
-            let (Leaf::Part(p), Some(s)) = (l, &asked.leaves[k]) else { continue };
-            let mut ask = vec![false; n];
-            let mut any = false;
+            let Leaf::Part(p) = l else { continue };
+            let mut ask = Bits::new(n);
             for r in &want {
-                if s.may.has(*r) && !s.sure.has(*r) {
-                    (ask[r - at.start], any) = (true, true)
+                if asked.leaves[k].open(*r) {
+                    ask.set(r - at.start)
                 }
             }
-            if any {
+            if !ask.empty() {
                 active.push((k, p, ask))
             }
         }
-        let mut hit: HashMap<usize, Vec<bool>> = HashMap::new();
+        let mut hit: HashMap<usize, Bits> = HashMap::new();
         if !active.is_empty() {
             let u = pack.frame(frame)?;
             work.frames += 1;
             work.plain += pack.frames()[frame].plain as u64;
-            let found = scan(&u, &active, work)?;
+            let found = scan(&u, &active, asked.states, work)?;
             for ((k, _, _), f) in active.iter().zip(found) {
                 hit.insert(*k, f);
             }
         }
         work.looked += want.len() as u64;
         let leaf = |k: usize, r: usize| match &asked.leaves[k] {
-            None => false,
-            Some(s) if s.sure.has(r) => true,
-            Some(s) if !s.may.has(r) => false,
-            Some(_) => hit.get(&k).is_some_and(|h| h[r - at.start]),
+            Kept::No => false,
+            Kept::Every => true,
+            Kept::Exact(b) => b.has(r),
+            Kept::Sure(b) if b.has(r) => true,
+            Kept::Both(s) if s.sure.has(r) => true,
+            Kept::Both(s) if !s.may.has(r) => false,
+            Kept::Sure(_) | Kept::Both(_) | Kept::Text => hit.get(&k).is_some_and(|h| h.has(r - at.start)),
         };
         Ok(want.into_iter().filter(|r| holds(&self.cond, *r, &leaf)).map(|r| r as u32).collect())
     }
@@ -447,38 +506,50 @@ impl Question {
 
     /// The exact number of rows of `packs` that are not dead and meet the question, and the work it took.
     ///
-    /// The packs are asked at once, on at most `limits.threads` threads that are made for this call (8.7, change
-    /// a). Each thread takes the next pack. The number and the work are sums: the same in every order. Of several
-    /// errors the one of the first pack is given.
+    /// The packs are asked at once, on at most `limits.threads` threads (8.7, change a): the thread of the caller,
+    /// and threads that are made for this call. Each takes the next pack. When the system gives no thread, the call
+    /// goes on with those that it has. The number and the work are sums: the same in every order.
+    ///
+    /// After the first pack that fails no pack is taken. Of several errors the one of the first pack is given.
     pub fn count(&self, packs: &[&Pack], rows: &dyn Rows, limits: &Limits) -> Result<(u64, Work)> {
         let one = |i: usize| -> Result<(u64, Work)> {
             let mut w = Work::default();
             let b = self.rows_of(packs[i], i, rows, limits, &mut w)?;
             Ok((b.count(), w))
         };
-        let threads = limits.threads.clamp(1, packs.len().max(1));
+        let threads = limits.threads.clamp(1, MAX_THREADS).min(packs.len().max(1));
         let mut each: Vec<Option<Result<(u64, Work)>>> = packs.iter().map(|_| None).collect();
-        if threads == 1 {
-            for (i, e) in each.iter_mut().enumerate() {
-                *e = Some(one(i));
-            }
-        } else {
-            let (next, got) = (AtomicUsize::new(0), Mutex::new(&mut each));
-            std::thread::scope(|s| {
-                for _ in 0..threads {
-                    s.spawn(|| loop {
-                        let i = next.fetch_add(1, Relaxed);
-                        if i >= packs.len() {
-                            break;
-                        }
-                        let r = one(i);
-                        got.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
-                    });
+        let (next, failed, got) = (AtomicUsize::new(0), AtomicBool::new(false), Mutex::new(&mut each));
+        // The packs are taken in their order. So when a pack fails, every pack before it was taken, and its answer
+        // comes: the first error in the order of the packs is the same in every run.
+        let job = || {
+            let stop = Stop(&failed);
+            while !failed.load(Relaxed) {
+                let i = next.fetch_add(1, Relaxed);
+                if i >= packs.len() {
+                    break;
                 }
-            });
-        }
+                let r = one(i);
+                if r.is_err() {
+                    failed.store(true, Relaxed)
+                }
+                got.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
+            }
+            std::mem::forget(stop);
+        };
+        std::thread::scope(|s| {
+            for _ in 1..threads {
+                // No thread to have (the limit of the system, F25): the threads that are there do the work.
+                if spawn(s, &job).is_err() {
+                    break;
+                }
+            }
+            // The caller takes packs too: there is always one thread.
+            job()
+        });
         let (mut n, mut work) = (0, Work::default());
         for e in each {
+            // A pack that was not asked stands after the first error.
             let (c, w) = e.unwrap_or_else(|| Err(Error::Pack(Fault::Wrong("a pack was not asked".into()))))?;
             n += c;
             work.add(&w);
@@ -487,9 +558,64 @@ impl Question {
     }
 }
 
-/// One level of a filter. The order is the order of the work: the facts and the time range, then the nested
-/// conditions, then the texts (8.2, step 1).
+/// Set when a thread of a count ends by a panic (of the caller's `Rows`): the other threads take no more packs.
+struct Stop<'a>(&'a AtomicBool);
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test: how many threads the system still gives to a count of this thread.
+    static THREADS_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+/// One more thread for a count. An error: the system gives none (`Scope::spawn` stops the process then).
+fn spawn<'s, 'e>(s: &'s std::thread::Scope<'s, 'e>, f: impl FnOnce() + Send + 's) -> std::io::Result<()> {
+    #[cfg(test)]
+    if THREADS_LEFT.with(|t| t.replace(t.get().saturating_sub(1))) == 0 {
+        return Err(std::io::ErrorKind::WouldBlock.into());
+    }
+    std::thread::Builder::new().name("magpie-pack-count".into()).spawn_scoped(s, f).map(drop)
+}
+
+/// What `look` must know of a leaf with the sets `s`, in the room that is left (`Limits::sets`). `part`: a part of
+/// a text, so the text can say what a set would say. A condition on facts or on time has only its set: off the
+/// trunk it is kept also with no room.
+fn keep(s: &Sets, part: bool, trunk: bool, x: &mut Ctx) -> Kept {
+    let exact = s.sure == s.may;
+    match (trunk, exact) {
+        // Every open row is MAY here, and MAY is SURE.
+        (true, true) => Kept::Every,
+        (true, false) if !s.sure.empty() && x.room.take(x.work) => Kept::Sure(s.sure.clone()),
+        (true, false) => Kept::Text,
+        (false, true) if s.may.empty() => Kept::No,
+        (false, true) if !part => {
+            x.room.left = x.room.left.saturating_sub(x.room.set);
+            Kept::Exact(s.may.clone())
+        }
+        (false, true) if x.room.take(x.work) => Kept::Exact(s.may.clone()),
+        (false, true) => Kept::Text,
+        (false, false) if x.room.left >= 2 * x.room.set => {
+            x.room.left -= 2 * x.room.set;
+            Kept::Both(s.clone())
+        }
+        (false, false) => {
+            x.work.no_room += 1;
+            Kept::Text
+        }
+    }
+}
+
+/// One level of a filter. The order of the conditions is the order of the work: the facts and the time range, then
+/// the nested conditions, then the texts (8.2, step 1).
 fn level(f: &Filter, leaves: &mut Vec<Leaf>) -> Result<Cond> {
+    // The text is READ first, as the engine does: of two texts that are refused, the words name the outer one.
+    let texts = match &f.text {
+        Some(t) => parts(t)?,
+        None => vec![],
+    };
     let mut all = vec![];
     let leaf = |l: Leaf, leaves: &mut Vec<Leaf>| {
         leaves.push(l);
@@ -511,10 +637,8 @@ fn level(f: &Filter, leaves: &mut Vec<Leaf>) -> Result<Cond> {
     if let Some(c) = &f.not {
         all.push(Cond::Not(Box::new(level(c, leaves)?)));
     }
-    if let Some(t) = &f.text {
-        for p in parts(t)? {
-            all.push(leaf(Leaf::Part(p), leaves));
-        }
+    for p in texts {
+        all.push(leaf(Leaf::Part(p), leaves));
     }
     Ok(Cond::And(all))
 }
@@ -543,9 +667,32 @@ struct Ctx<'a> {
     pack: &'a Pack,
     i: usize,
     rows: &'a dyn Rows,
-    limits: &'a Limits,
+    room: Room,
     work: &'a mut Work,
-    leaves: &'a mut Vec<Option<Sets>>,
+    leaves: &'a mut Vec<Kept>,
+}
+
+/// The room for sets of rows that one question has on one pack (`Limits::sets`).
+struct Room {
+    /// Bytes that are left.
+    left: usize,
+    /// Bytes of one set of this pack.
+    set: usize,
+}
+impl Room {
+    /// Takes room for one set. False: there is none.
+    fn take(&mut self, work: &mut Work) -> bool {
+        if self.left < self.set {
+            work.no_room += 1;
+            return false;
+        }
+        self.left -= self.set;
+        true
+    }
+    /// Sets that are not held any more.
+    fn give(&mut self, sets: usize) {
+        self.left += sets * self.set
+    }
 }
 
 /// The rows of `inside` whose start is in the range. A frame that is whole in the range or whole out of it is
@@ -574,14 +721,22 @@ struct Known {
     num: u32,
     rows: Bits,
 }
-/// Some requirements of a part that follow each other, `of` (their places in the part): the rows that may have
-/// their words one after the other (`all`), those of them of which a longer list can say nothing (`rare`), and the
-/// common keys, each with its exact rows.
+/// Some requirements of a part that follow each other, `of` (their places in the part): the rows of which a longer
+/// list can say nothing (`rare`; None: no row), and the common keys, each with its exact rows. Every set of a chain
+/// has its room (`Limits::sets`): a chain whose `rare` has none is not made, and the text says.
+///
+/// The rows that may have the words one after the other are the rows of `rare` and of the common keys. That set is
+/// not kept: `part_rows` cuts MAY by it when the chain is made, and from then on only the rows of MAY count.
 struct Chain {
     of: Vec<usize>,
-    all: Bits,
-    rare: Bits,
+    rare: Option<Bits>,
     commons: Vec<Known>,
+}
+impl Chain {
+    /// The sets that it holds.
+    fn sets(&self) -> usize {
+        self.commons.len() + self.rare.is_some() as usize
+    }
 }
 
 /// Are all rows of the set in two frames or fewer? Then their text is cheaper than a walk over every name.
@@ -591,22 +746,11 @@ fn few(pack: &Pack, may: &Bits) -> bool {
     next(0).is_none_or(|a| next(after(a)).is_none_or(|b| next(after(b)).is_none()))
 }
 
-/// Takes room for one set of rows. False: there is none.
-fn room(left: &mut usize, pack: &Pack, work: &mut Work) -> bool {
-    let need = pack.rows().div_ceil(64) * 8;
-    if *left < need {
-        work.no_room += 1;
-        return false;
-    }
-    *left -= need;
-    true
-}
-
-/// List 1 for one requirement: the rows of every word that meets it. `keep`: the common words are kept one by one,
-/// for the longer lists.
-fn need_rows(n: &Need, at: usize, keep: bool, left: &mut usize, x: &mut Ctx) -> Res<Chain> {
+/// List 1 for one requirement: the rows of every word that meets it, and the chain of it for the longer lists
+/// (`keep`: they will be asked), with the common words one by one. None: the chain has no room.
+fn need_rows(n: &Need, at: usize, keep: bool, x: &mut Ctx) -> Res<(Bits, Option<Chain>)> {
     let (pack, rows) = (x.pack, x.pack.rows());
-    let mut c = Chain { of: vec![at], all: Bits::new(rows), rare: Bits::new(rows), commons: vec![] };
+    let (mut all, mut rare, mut commons) = (Bits::new(rows), Bits::new(rows), vec![]);
     let word = n.word.as_bytes();
     // The words that start with a piece stand together in the list; with letters before it, every name is read.
     let (first, pages) = match (n.before, n.after) {
@@ -619,8 +763,7 @@ fn need_rows(n: &Need, at: usize, keep: bool, left: &mut usize, x: &mut Ctx) -> 
             break;
         }
         x.work.pages += 1;
-        let work = &mut *x.work;
-        let (all, rare, commons) = (&mut c.all, &mut c.rare, &mut c.commons);
+        let (work, room) = (&mut *x.work, &mut x.room);
         pack.page(
             1,
             page,
@@ -634,26 +777,40 @@ fn need_rows(n: &Need, at: usize, keep: bool, left: &mut usize, x: &mut Ctx) -> 
             },
             |w: &mut Walk| {
                 match w.common() {
-                    Some(num) if keep && room(left, pack, work) => {
+                    Some(num) if keep && room.take(work) => {
                         let mut r = Bits::new(rows);
                         w.take(None, &mut r)?;
                         all.or(&r);
                         commons.push(Known { num, rows: r });
                     }
-                    _ => w.take(None, rare)?,
+                    _ => w.take(None, &mut rare)?,
                 }
                 Ok(())
             },
         )?;
     }
-    c.all.or(&c.rare);
-    Ok(c)
+    all.or(&rare);
+    Ok((all, chain(keep, vec![at], rare, commons, x)))
+}
+
+/// A chain with these sets, when it is wanted and `rare` has room. With no chain the room of its common keys is free
+/// again.
+fn chain(keep: bool, of: Vec<usize>, rare: Bits, commons: Vec<Known>, x: &mut Ctx) -> Option<Chain> {
+    let rare = match rare.empty() {
+        true => None,
+        false if keep && x.room.take(x.work) => Some(rare),
+        false => {
+            x.room.give(commons.len());
+            return None;
+        }
+    };
+    keep.then_some(Chain { of, rare, commons })
 }
 
 /// List `list` for two chains that follow each other: the keys (x, y) with x a common key of the first and y one
 /// of the second. `sure`: the rows of the common keys, exact. `rare`: rows that may have a key (3.8: a key that is
 /// not common names its runs only), and the rows of a common key whose set had no room.
-fn keys_with(list: usize, xs: &[Known], ys: &[Known], left: &mut usize, x: &mut Ctx) -> Res<(Bits, Bits, Vec<Known>)> {
+fn keys_with(list: usize, xs: &[Known], ys: &[Known], x: &mut Ctx) -> Res<(Bits, Bits, Vec<Known>)> {
     let (pack, rows) = (x.pack, x.pack.rows());
     let (mut sure, mut rare, mut commons) = (Bits::new(rows), Bits::new(rows), vec![]);
     if xs.is_empty() || ys.is_empty() {
@@ -682,7 +839,7 @@ fn keys_with(list: usize, xs: &[Known], ys: &[Known], left: &mut usize, x: &mut 
     }
     for page in pages {
         x.work.pages += 1;
-        let work = &mut *x.work;
+        let (work, room) = (&mut *x.work, &mut x.room);
         pack.page(
             list,
             page,
@@ -698,7 +855,7 @@ fn keys_with(list: usize, xs: &[Known], ys: &[Known], left: &mut usize, x: &mut 
                         let mut r = Bits::new(rows);
                         w.take(within, &mut r)?;
                         sure.or(&r);
-                        if room(left, pack, work) { commons.push(Known { num, rows: r }) } else { rare.or(&r) }
+                        if room.take(work) { commons.push(Known { num, rows: r }) } else { rare.or(&r) }
                     }
                     None => w.take(within, &mut rare)?,
                 }
@@ -711,10 +868,16 @@ fn keys_with(list: usize, xs: &[Known], ys: &[Known], left: &mut usize, x: &mut 
 
 /// SURE and MAY of one part of a text on one pack, among the rows `inside` (8.2, steps 2 to 5).
 fn part_rows(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
+    // The sets of the chains are held in here only: their room is free again at the end.
+    let left = x.room.left;
+    let sets = part_sets(p, inside, x);
+    x.room.left = left;
+    sets
+}
+fn part_sets(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
     let (pack, rows, needs) = (x.pack, x.pack.rows(), &p.needs);
     let mut may = inside.clone();
     let chained = needs.len() > 1 && pack.lists() >= 2;
-    let mut left = x.limits.sets;
     // Whole words first, the long ones before the short ones: they are rare, and one page answers each.
     let mut turn: Vec<usize> = (0..needs.len()).collect();
     turn.sort_by_key(|i| (needs[*i].before || needs[*i].after, std::cmp::Reverse(needs[*i].word.len())));
@@ -725,22 +888,22 @@ fn part_rows(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
         if needs.len() > 1 && n.before && few(pack, &may) {
             continue;
         }
-        let c = if n.before || n.after {
-            need_rows(n, i, chained, &mut left, x)?
+        let (all, c) = if n.before || n.after {
+            need_rows(n, i, chained, x)?
         } else {
             let mut r = Bits::new(rows);
             x.work.pages += 1;
             match pack.word(n.word.as_bytes(), &mut r)? {
                 None => return Ok(Sets::none(rows)),
-                Some(Some(num)) if chained && room(&mut left, pack, x.work) => Chain { of: vec![i], all: r.clone(), rare: Bits::new(rows), commons: vec![Known { num, rows: r }] },
-                Some(_) => Chain { of: vec![i], all: r.clone(), rare: r, commons: vec![] },
+                Some(Some(num)) if chained && x.room.take(x.work) => (r.clone(), Some(Chain { of: vec![i], rare: None, commons: vec![Known { num, rows: r }] })),
+                Some(_) => (r.clone(), chain(chained, vec![i], r, vec![], x)),
             }
         };
-        may.and(&c.all);
+        may.and(&all);
         if may.empty() {
             return Ok(Sets::none(rows));
         }
-        chains.push(c);
+        chains.extend(c);
     }
     // One requirement: list 1 is exact (3.7).
     if needs.len() == 1 {
@@ -750,8 +913,14 @@ fn part_rows(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
     if chained {
         // Of two words at one position (a word after the letters of an escape) the rarer one goes on, or the chains
         // double with each list. Such a part is never sure from the lists: `of` never has all its requirements.
-        chains.sort_by_key(|c| (needs[c.of[0]].off, c.all.count()));
-        chains.dedup_by_key(|c| needs[c.of[0]].off);
+        let size = |c: &Chain| c.commons.iter().fold(c.rare.clone().unwrap_or_else(|| Bits::new(rows)), |mut b, k| {
+            b.or(&k.rows);
+            b
+        }).count();
+        let mut sized: Vec<(u64, Chain)> = chains.into_iter().map(|c| (size(&c), c)).collect();
+        sized.sort_by_key(|(n, c)| (needs[c.of[0]].off, *n));
+        sized.dedup_by_key(|(_, c)| needs[c.of[0]].off);
+        let mut chains: Vec<Chain> = sized.into_iter().map(|(_, c)| c).collect();
         for list in 2..=pack.lists() {
             let mut next = vec![];
             for a in &chains {
@@ -761,25 +930,24 @@ fn part_rows(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
                         continue;
                     }
                     let of: Vec<usize> = a.of.iter().chain(b.of.last()).copied().collect();
-                    let (s, r, commons) = keys_with(list, &a.commons, &b.commons, &mut left, x)?;
+                    let (s, mut rare, commons) = keys_with(list, &a.commons, &b.commons, x)?;
                     if of.len() == needs.len() {
                         sure = s.clone()
                     }
-                    // With a key on one side of which the list before said nothing, only the text can say.
-                    let (mut rare, mut other) = (a.rare.clone(), b.rare.clone());
-                    rare.and(&b.all);
-                    other.and(&a.all);
-                    rare.or(&other);
-                    rare.or(&r);
+                    // With a key on one side of which the list before said nothing, only the text can say. Both
+                    // sides were cut into MAY when they were made, so among the rows of MAY this is "rare on one
+                    // side, and there on the other".
+                    a.rare.iter().chain(&b.rare).for_each(|r| rare.or(r));
                     let mut all = s;
                     all.or(&rare);
                     may.and(&all);
                     if may.empty() {
                         return Ok(Sets::none(rows));
                     }
-                    next.push(Chain { of, all, rare, commons });
+                    next.extend(chain(true, of, rare, commons, x));
                 }
             }
+            x.room.give(chains.iter().map(Chain::sets).sum());
             chains = next;
             if chains.is_empty() {
                 break;
@@ -840,14 +1008,43 @@ impl Words {
     }
 }
 
+/// A part that the lists left open for rows of a frame: its leaf, the part, the rows of the frame to ask.
+type Active<'a> = (usize, &'a Part, Bits);
+
 /// Where the matchers of the parts stand after some bytes of an input, and how many positions these bytes took.
-#[derive(Clone)]
 struct State {
     pos: u64,
     m: Vec<Match>,
 }
+/// A state as it is kept at a place where a later row stops sharing: the parts that are found, and of the others
+/// only the first positions that later words can still add to. Most parts have none there, so a kept state is small
+/// also for a question of many parts. The same state comes back from it (`State::load`).
+struct Saved {
+    pos: u64,
+    found: Bits,
+    /// (part, first position + 1, requirements met).
+    live: Vec<(u32, u64, u32)>,
+}
+impl Saved {
+    /// Bytes that it holds, with its entry in the map.
+    fn bytes(&self) -> usize {
+        96 + self.found.0.len() * 8 + self.live.len() * std::mem::size_of::<(u32, u64, u32)>()
+    }
+}
 impl State {
-    fn feed(&mut self, bytes: &[u8], parts: &[(usize, &Part, Vec<bool>)], tok: &mut Words, work: &mut Work) -> Res<()> {
+    fn new(parts: &[Active]) -> State {
+        State { pos: 0, m: parts.iter().map(|a| Match::new(a.1)).collect() }
+    }
+    /// The state before the first byte of a text.
+    fn reset(&mut self) {
+        self.pos = 0;
+        for m in &mut self.m {
+            m.ring.fill((0, 0));
+            m.hits.drain(..).for_each(|i| m.marks[i as usize] = false);
+            (m.at, m.found) = (None, false);
+        }
+    }
+    fn feed(&mut self, bytes: &[u8], parts: &[Active], tok: &mut Words, work: &mut Work) -> Res<()> {
         // Every part is found: more words change nothing.
         if bytes.is_empty() || self.m.iter().all(|m| m.found) {
             return Ok(());
@@ -858,20 +1055,51 @@ impl State {
         self.pos += tok.feed(text, self.pos, |pos, w| m.iter_mut().zip(parts).for_each(|(m, p)| m.token(p.1, pos, w)));
         Ok(())
     }
+    /// What must be kept of the state at the end of a piece. The words of the last position are counted first: the
+    /// next word of the text is at a later position (`pos`), so the matcher would count them before it too.
+    fn save(&mut self, parts: &[Active]) -> Saved {
+        let mut s = Saved { pos: self.pos, found: Bits::new(self.m.len()), live: vec![] };
+        for (j, (m, a)) in self.m.iter_mut().zip(parts).enumerate() {
+            m.finish(a.1);
+            if m.found {
+                s.found.set(j);
+                continue;
+            }
+            // A word at `pos` or later adds to a first position of `pos` less the largest offset, or later.
+            let span = u64::from(a.1.span);
+            s.live.extend(m.ring.iter().filter(|e| e.1 > 0 && e.0 + span > self.pos).map(|e| (j as u32, e.0, e.1)));
+        }
+        s
+    }
+    fn load(&mut self, s: &Saved) {
+        self.reset();
+        self.pos = s.pos;
+        for (j, m) in self.m.iter_mut().enumerate() {
+            m.found = s.found.has(j)
+        }
+        for (j, first, met) in &s.live {
+            let ring = &mut self.m[*j as usize].ring;
+            let len = ring.len() as u64;
+            ring[((first - 1) % len) as usize] = (*first, *met);
+        }
+    }
 }
 
-/// The texts of one frame against the parts `active` (leaf, part, the rows of the frame to ask): for each part the
-/// rows of the frame that have it in the input or in the output.
+/// The texts of one frame against the parts `active`: for each part the rows of the frame (bit 0: its first row)
+/// that have it in the input or in the output.
 ///
 /// SHARED TEXT IS LOOKED AT ONCE. The input of a row is the first `keep` bytes of an earlier row and then its own
 /// rest (3.5). A shared part ends right after a plain sign (or is a whole input), so the tokenizer is in its start
 /// state there, and the words of an input are the words of its pieces, one after the other. So the words of each
 /// rest are made once. Where a later row stops sharing, the state of the matchers is kept, and that row goes on
 /// from it.
-fn scan(u: &Unpacked, active: &[(usize, &Part, Vec<bool>)], work: &mut Work) -> Res<Vec<Vec<bool>>> {
+///
+/// THE KEPT STATES HAVE A BOUND: `states` bytes (`Limits::states`). A state with no room is not kept, and the row
+/// that needs it reads the shared start of its input again. That costs text, never an answer.
+fn scan(u: &Unpacked, active: &[Active], states: usize, work: &mut Work) -> Res<Vec<Bits>> {
     let (base, n) = (u.rows().start, u.rows().len());
     let rows: Vec<super::read::Row> = (0..n).map(|i| *u.row(base + i).expect("a row of the frame")).collect();
-    let want: Vec<bool> = (0..n).map(|i| active.iter().any(|a| a.2[i])).collect();
+    let want: Vec<bool> = (0..n).map(|i| active.iter().any(|a| a.2.has(i))).collect();
     // The row whose own rest has byte `k - 1` of the input of row `a` (`k` is over 0).
     let owner = |mut a: usize, k: u32| {
         while k <= rows[a].keep {
@@ -892,24 +1120,40 @@ fn scan(u: &Unpacked, active: &[(usize, &Part, Vec<bool>)], work: &mut Work) -> 
             cuts[owner(rows[i].up as usize, rows[i].keep)].push(rows[i].keep);
         }
     }
-    let mut found: Vec<Vec<bool>> = active.iter().map(|_| vec![false; n]).collect();
-    // The state at (row, place), and how many rows still take it up.
-    let mut kept: HashMap<(usize, u32), (State, usize)> = HashMap::new();
+    let mut found: Vec<Bits> = active.iter().map(|_| Bits::new(n)).collect();
+    // The state at (row, place), and how many rows still take it up; the bytes of them all.
+    let mut kept: HashMap<(usize, u32), (Saved, usize)> = HashMap::new();
+    let mut held = 0usize;
     let mut tok = Words::default();
-    let new = || State { pos: 0, m: active.iter().map(|a| Match::new(a.1)).collect() };
+    let (mut st, mut out, mut again) = (State::new(active), State::new(active), vec![]);
     for i in 0..n {
         if !read[i] {
             continue;
         }
         let r = &rows[i];
-        let mut st = if r.keep == 0 {
-            new()
+        if r.keep == 0 {
+            st.reset()
         } else {
             let key = (owner(r.up as usize, r.keep), r.keep);
-            let Some(e) = kept.get_mut(&key) else { return bad("a row of a pack shares a text that was not read") };
-            e.1 -= 1;
-            if e.1 == 0 { kept.remove(&key).expect("it is there").0 } else { e.0.clone() }
-        };
+            match kept.get_mut(&key) {
+                Some(e) => {
+                    st.load(&e.0);
+                    e.1 -= 1;
+                    if e.1 == 0 {
+                        held -= kept.remove(&key).expect("it is there").0.bytes()
+                    }
+                }
+                // The state had no room: the shared start of the input, word by word again.
+                None => {
+                    again.clear();
+                    let _ = u.input(base + r.up as usize, &mut again);
+                    let Some(start) = again.get(..r.keep as usize) else { return bad("a row of a pack shares more than the earlier row has") };
+                    work.read_again += 1;
+                    st.reset();
+                    st.feed(start, active, &mut tok, work)?;
+                }
+            }
+        }
         let rest = u.rest(base + i).expect("a row of the frame");
         cuts[i].sort_unstable();
         let (mut at, mut c) = (r.keep, 0);
@@ -920,23 +1164,29 @@ fn scan(u: &Unpacked, active: &[(usize, &Part, Vec<bool>)], work: &mut Work) -> 
             let Some(piece) = rest.get((at - r.keep) as usize..(k - r.keep) as usize) else { return bad("a row of a pack shares more than the earlier row has") };
             st.feed(piece, active, &mut tok, work)?;
             at = k;
-            kept.insert((i, k), (st.clone(), uses));
+            let s = st.save(active);
+            if held + s.bytes() <= states {
+                held += s.bytes();
+                kept.insert((i, k), (s, uses));
+            }
         }
         if !want[i] {
             continue;
         }
         st.feed(&rest[(at - r.keep) as usize..], active, &mut tok, work)?;
         // The output is a text of its own: only for the parts that the input has not.
-        let mut out = new();
+        out.reset();
         let output = u.output(base + i).expect("a row of the frame");
         for (j, a) in active.iter().enumerate() {
             st.m[j].finish(a.1);
-            out.m[j].found = st.m[j].found || !a.2[i];
+            out.m[j].found = st.m[j].found || !a.2.has(i);
         }
         out.feed(output, active, &mut tok, work)?;
         for (j, a) in active.iter().enumerate() {
             out.m[j].finish(a.1);
-            found[j][i] = a.2[i] && out.m[j].found;
+            if a.2.has(i) && out.m[j].found {
+                found[j].set(i)
+            }
         }
     }
     Ok(found)
@@ -989,6 +1239,52 @@ mod tests {
             let n = w.feed(&t[..at], 0, |p, x| got.push((p, x.to_string())));
             w.feed(&t[at..], n, |p, x| got.push((p, x.to_string())));
             assert_eq!(got, words(&t), "cut at {at}");
+        }
+    }
+
+    /// Finding 1 of the review: the system gives no thread, or fewer than the call wants. The count goes on with the
+    /// threads that it has, and gives the same number and the same work.
+    #[test]
+    fn a_count_goes_on_when_no_thread_can_be_made() {
+        use super::super::write::{Writer, SHAPE};
+        struct All;
+        impl Rows for All {
+            fn dead(&self, _: usize) -> Option<&Bits> {
+                None
+            }
+            fn start(&self, _: usize, _: usize) -> Res<i64> {
+                Ok(0)
+            }
+            fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+                unreachable!()
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("magpie-pack-no-thread-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let made: Vec<Pack> = (0..24)
+            .map(|i| {
+                let mut w = Writer::new(&dir, SHAPE).unwrap();
+                for k in 0..=i % 5 {
+                    assert!(w.row(&format!("refund the order {k} of pack {i}"), "ok", k as i64).unwrap().is_none());
+                }
+                w.end_trace().unwrap();
+                let path = dir.join(format!("{i}.pack"));
+                w.finish(&path, i as u64, 1).unwrap();
+                Pack::open(Box::new(std::fs::read(&path).unwrap()), i as u64, 1).unwrap()
+            })
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        let packs: Vec<&Pack> = made.iter().collect();
+        let q = Question::new(&Filter { text: Some(Text::Phrase("the order 1".into())), ..Default::default() }).unwrap();
+        let want = q.count(&packs, &All, &Limits { threads: 1, ..Default::default() }).unwrap();
+        assert!(want.0 > 0);
+        for left in [0, 1, 2, usize::MAX] {
+            THREADS_LEFT.with(|t| t.set(left));
+            let got = q.count(&packs, &All, &Limits { threads: 6, ..Default::default() });
+            let after = THREADS_LEFT.with(|t| t.replace(usize::MAX));
+            assert_eq!(got.unwrap(), want, "the system gives {left} threads");
+            // The call asked for threads until one was refused, and for 5 at most.
+            assert_eq!(left - after, left.min(5), "the threads that the call asked for");
         }
     }
 
