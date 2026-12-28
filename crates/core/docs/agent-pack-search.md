@@ -65,7 +65,7 @@ trait `Rows`):
   that are left. With none left, no list is read.
 - **D-pack-6-6.** The threads are made for the call (`std::thread::scope`), at most `Limits::threads`. Each takes
   the next pack. The count is a sum, so the order does not change it. Of several errors the one of the first pack
-  is given.
+  is given. Changed by the fixes of the review: the section "After the review" below.
 - **D-pack-6-7.** The error type is `search::Error`: `Query` (a refusal, the text of the engine) or `Pack` (a
   `Fault`). Gate 6b maps it to the error of the store.
 - **D-pack-6-8.** The mask of a frame is not used. It is for a search of needles in bytes, which is not built.
@@ -88,7 +88,7 @@ All of it is behind `magpiedb::internals::pack::search`. It is not an API for us
 | `Question::rows_of(..)` | the rows of one pack that match: `lists`, then `look` for each frame |
 | `Question::count(packs, rows, limits)` | the count over all packs, on threads, and the `Work` |
 | `Rows` | what the caller gives: `dead`, `start`, `fact` |
-| `Limits` | `threads` (start value 4) and `sets` (start value `MAX_SETS`, 48 MiB) |
+| `Limits` | `threads` (start value 4, at most `MAX_THREADS`, 8), `sets` (start value `MAX_SETS`, 48 MiB), `states` (start value `MAX_STATES`, 8 MiB) |
 
 ## How SURE and MAY come from the lists
 
@@ -116,12 +116,15 @@ the part has more words. Their text says it for less. The trial had the same rul
 - The words of each rest of an input are made once. At each place where a later row stops sharing, the state of
   the matchers is kept (`State`), and that row goes on from it.
 - A kept state goes away when the last row that needs it took it.
+- A kept state is small (`Saved`): the parts that are found, and the first positions that later words can still add to.
+- The kept states of a frame have a bound (`Limits::states`). A row whose state had no room reads its shared start again.
 - When every open part is found, no more words are made for that text.
 - The output is a text of its own, and only for the parts that the input has not.
 
 ## Tests
 
 `cargo test --release -p magpiedb --test pack_search -- --nocapture` prints every count below. Made-up text only.
+The counts are of the code before the fixes of the review. The tests of the review: `tests/pack_search_review.rs`.
 
 | test | what it holds | counts of one run |
 |---|---|---|
@@ -152,6 +155,38 @@ the case file `65-limit-the-bytes-of-a-word.pack`.
 
 **More worlds:** `PACK_SEARCH_SEEDS=12..160` ran once: 148 worlds, 49,390 rows, 32,560 questions, all equal. It
 took 220 s on a cloud machine that was not quiet: not a result.
+
+## After the review (the fixes, `review/pack-search-fixes.md`)
+
+The review is `review/pack-search.md` on the branch `claude/review-pack-search`. Its tests are in
+`tests/pack_search_review.rs`. What changed in the code:
+
+| what | now |
+|---|---|
+| threads of a count | the caller takes packs too. A thread that the system refuses is not needed: the others go on |
+| most threads | `MAX_THREADS` (8), also when `Limits::threads` says more |
+| an error | no pack is taken after the first pack that failed. The error is the one of the first pack, in every run |
+| `Limits::sets` | one room for a question on one pack: the sets of the chains in work, and the sets that `look` needs |
+| a chain (`Chain`) | holds `rare` and its common keys, not `all`. With no room for `rare` the chain is not made |
+| a leaf after the lists (`Kept`) | no set for an exact leaf on the trunk, one set for a part there, `Text` with no room |
+| equal parts of a text | asked once |
+| a kept state (`Saved`) | the found parts and the live first positions only. Under `Limits::states` for a frame |
+| a row with no kept state | reads its shared start again (`Unpacked::input`). `Work::read_again` counts those rows |
+| the levels of a filter | `Question::new` asks `Filter::check_depth` first: 32 levels, the words of the engine |
+| two refused texts | the text of a level is read before its nested conditions, as the engine does |
+
+**The trunk** is the path from the top of the filter through `and`s only. Every row that is open at the end came
+through each leaf there. So an exact leaf on the trunk holds for every open row, and needs no set.
+
+**Why a chain needs no `all`.** `part_rows` cuts MAY by the rows of a chain when the chain is made. From then on
+only rows of MAY count, and for those "rare on one side and there on the other" is "rare on one side".
+
+**What is not under `Limits::sets`:** under 20 working sets of the condition in work, 3 for each level of the
+filter, and one set for each fact or time range under an `or` or a `not`.
+
+**The copies of the lines that the two plant scripts change** moved: `results/pack-search/plant.py` and the
+reviewer's `plant.py` do not find all their lines in the fixed code. `tests/pack_search_review_plant.py` plants in
+the fixed code.
 
 ## The planted bugs
 
@@ -229,8 +264,8 @@ reading of the code, not a proof:
 - **No search for a needle in the bytes.** The trial looked for the bytes of a rare word first and made words
   only near a hit. Here the words of every text that is looked at are made. The times of gate 0 are the
   trial's, not this code's.
-- **No work limit** (8.4), **no memory account** (8.6). `Limits::sets` bounds the sets of one part on one pack.
-  The kept states of a frame have no bound: a phrase of 4,000 positions holds 64 KB for each kept state.
+- **No work limit** (8.4), **no memory account** (8.6). Since the fixes of the review, `Limits::sets` bounds the
+  sets of one question on one pack, and `Limits::states` the kept states of one frame ("After the review").
 - **No list of newest spans, no list of traces, no count of traces.**
 - **No live rows.** Change (b) of revision 4 is not built.
 - **Not the search pool of the process.** The threads are made for the call.
@@ -267,7 +302,8 @@ reading of the code, not a proof:
   call `look` frame by frame. `Asked::sure` has the rows that need no frame.
 - **Groups of packs** (8.7, a) must come from the times of the packs, not from which thread ends first.
 - **`Work` is per pack and adds up.** It is the same in every order. A refusal must stand on it.
-- **Memory:** an `Asked` holds two sets for each leaf of the filter: 128 KB for one leaf on a full pack. `look` holds
-  one unpacked frame and the kept states.
+- **Memory:** an `Asked` holds SURE and MAY of the pack, and for each leaf what `look` needs (`Kept`): no set, one
+  or two. They are under `Limits::sets`, but for a fact or a time range under `or` or `not`. `look` holds one
+  unpacked frame and the kept states (`Limits::states`).
 - **Measure before a promise.** The look at texts makes every word. If a timed run is over the stop rule, the
   needle search of the trial (`pack-trial/src/scan.rs`, `Anchor`) is the known way to less work.
