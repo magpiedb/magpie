@@ -12782,12 +12782,17 @@ Requests, blocks and KB of the first count, the open of the store not counted:
 
 **A cache smaller than one list** (64 KB, blocks of 8 KB): a word with `pieces` takes 15 requests, before 48. The joined bytes go to the lists directly, never back through the cache.
 
+**Together with F205**, which came to `main` later (counted at 7ae46882, files `after-f205*.txt`):
+
+- Every count of the table is the same.
+- With blocks of 8 KB there are fewer requests: a list that is opened no longer reads the start of its part of the `.idx` file. The word with the small cache takes 6 requests, not 15.
+- No question makes more requests or reads more bytes than before the change.
+
 **Limits.**
 
 - The bytes with `pieces` are still more than without: 28% here. Its extra word lists are read whole. Only another file format could change that.
-- A `contains` of several pieces that finds no word reads up to 1.9% more bytes with `pieces` than before (blocks of 8 KB).
+- Without F205, a `contains` of several pieces that finds no word reads up to 1.9% more bytes with `pieces` than before (blocks of 8 KB).
 - The list of `attributes` lies between the lists of the texts and those of the pointers. When it is large, a segment takes two requests.
-- With blocks of 8 KB, as in a store with larger files, each list opened also reads the start of its part of the `.idx` file, as before.
 - One larger read holds its blocks and the joined bytes in memory together until the lists are open. How much on a large store: not measured.
 - Not run on a real bucket, nor on a large store.
-- The numbers are of the change on `main` at 07c4f4e.
+- The table is of the change on `main` at 07c4f4e. The state before the change was not counted again with F205.

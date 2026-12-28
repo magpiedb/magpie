@@ -3,6 +3,7 @@
 Counts, not times. Made-up text; 3 segments of 60 spans; the bucket is the one in memory of the tests of `crates/s3`. No network.
 
 - `before.txt`: `main` at 07c4f4e. `after.txt`: with the change (F220).
+- `after-f205.txt`: the change and F205 together (7ae46882). These lines do not have `blocks`.
 - `*-attributes.txt`: the same, and each span also has 400 words in `attributes`.
 
 One line is one question on an empty cache:
