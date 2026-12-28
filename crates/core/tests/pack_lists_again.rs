@@ -134,6 +134,18 @@ fn packs_made_again_next_to_lists_and_counts() {
     assert!(across > 0, "no question ran over a commit of packs made again");
 }
 
+/// Bytes of the account that somebody holds when no call runs. The thread that asked the packs lets go of the answer a
+/// moment after the call has it, so the least of half a second counts.
+fn held() -> usize {
+    let began = std::time::Instant::now();
+    let mut least = usize::MAX;
+    while began.elapsed() < std::time::Duration::from_millis(500) {
+        least = least.min(testing::pack_memory().held);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    least
+}
+
 /// THE READER OF AN OLD FILE LEAVES THE ACCOUNT WITH THE LAST SNAPSHOT THAT NAMES THE FILE. An export holds the
 /// snapshot of before. The pack is made again: its old reader is still paid for. The export ends: its bytes are
 /// given back, though nobody asked for room. The new file has a reader of its own from the first question on.
@@ -148,28 +160,28 @@ fn the_account_has_no_reader_of_an_old_file() {
     }
     p.commit();
     let was = testing::set_pack_memory(testing::PACK_MEMORY_LIMIT, testing::PACK_MEMORY_FLOOR);
-    assert_eq!(testing::pack_memory().held, 0);
+    assert_eq!(held(), 0);
     let whole = lines(p.control().export(&ExportQuery::default()));
     let old = p.packed().export(&ExportQuery::default()).unwrap();
     let (f, all) = (word("common"), p.control().count(&word("common")).unwrap());
     assert_eq!(p.packed().count(&f).unwrap(), all);
     let (open, reader, _) = testing::pack_loaded(p.packed()).unwrap();
     assert_eq!(open, 1);
-    let with_old = testing::pack_memory().held;
+    let with_old = held();
     assert!(with_old >= reader + MORE);
 
     assert_eq!(again(&p), (1, 0));
     assert_eq!(testing::pack_loaded(p.packed()).unwrap().0, 0, "the new file has a reader before anybody asked for it");
-    assert_eq!(testing::pack_memory().held, with_old, "the old snapshot lives: its reader is paid for");
+    assert_eq!(held(), with_old, "the old snapshot lives: its reader is paid for");
     assert_eq!(lines(Ok(old)), whole, "the export of the old snapshot");
     // (What is left is the list of the packs of a segment, kept for the next call: no document changed.)
-    assert_eq!(testing::pack_memory().held, with_old - reader - MORE, "the reader of the old file is still paid for");
+    assert_eq!(held(), with_old - reader - MORE, "the reader of the old file is still paid for");
 
     assert_eq!(p.packed().count(&f).unwrap(), all);
     let (open, new_reader, _) = testing::pack_loaded(p.packed()).unwrap();
-    assert_eq!((open, testing::pack_memory().held), (1, with_old - reader + new_reader));
+    assert_eq!((open, held()), (1, with_old - reader + new_reader));
     testing::set_pack_memory(was.0, was.1);
-    assert_eq!(testing::pack_memory().held, 0);
+    assert_eq!(held(), 0);
 }
 
 /// THE WORK LIMIT AND THE ACCOUNT WITH EMPTIED ROWS. Packs that were made again hold empty rows in their frames. A
