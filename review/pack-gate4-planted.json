@@ -1,0 +1,77 @@
+{
+ "R1 a use of a kept frame leaves its old place in the list of uses": {
+  "file": "crates/core/src/packs.rs",
+  "pack_pages": [
+   "an_export_with_more_frames_than_it_keeps",
+   "the_frame_used_longest_ago_goes_first"
+  ]
+ },
+ "R2 a call keeps 64 MiB of frames, not 4 MiB": {
+  "file": "crates/core/src/packs.rs",
+  "pack_pages": [
+   "the_kept_frames_never_hold_more_than_their_limit"
+  ]
+ },
+ "R3 a reader with no frames of its own (get_trace, map_spans, diff, trace previews, why) has no limit": {
+  "file": "crates/core/src/owners.rs",
+  "pack_pages": [],
+  "pack_docs, pack_rule, review_gate4": []
+ },
+ "R4 the start of an output is always taken for the whole output": {
+  "file": "crates/core/src/packs.rs",
+  "pack_pages": [
+   "a_page_and_an_export_of_large_runs_at_the_same_time",
+   "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+   "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+   "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+   "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+   "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+   "an_export_with_more_frames_than_it_keeps",
+   "pages_over_packed_and_live_spans_are_those_of_the_control",
+   "the_copies_of_a_page_and_its_previews_share_the_kept_frames",
+   "the_other_lists_open_each_frame_once"
+  ]
+ },
+ "R5 a backward chunk of an export turns the rows and not the packs": {
+  "file": "crates/core/src/export.rs",
+  "pack_pages": [],
+  "pack_docs, pack_rule, review_gate4": []
+ },
+ "R6 the diff orders its steps by the place of the last copy": {
+  "file": "crates/core/src/diff.rs",
+  "pack_pages": [],
+  "pack_docs, pack_rule, review_gate4": []
+ },
+ "R7 a preview of 0 characters of a packed span (trace lists, the writer) has 1 character": {
+  "file": "crates/core/src/owners.rs",
+  "pack_pages": [],
+  "pack_docs, pack_rule, review_gate4": []
+ },
+ "R8 get_trace orders its packed spans by row and not by pack": {
+  "file": "crates/core/src/query.rs",
+  "pack_pages": [],
+  "pack_docs, pack_rule, review_gate4": []
+ },
+ "R9 a preview of a packed span of a page has at most 1,000 characters": {
+  "file": "crates/core/src/query.rs",
+  "pack_pages": [],
+  "pack_docs, pack_rule, review_gate4": [
+   "hard_texts_are_those_of_the_control"
+  ]
+ },
+ "R10 the start of an input is always taken for the whole input": {
+  "file": "crates/core/src/packs.rs",
+  "pack_pages": [
+   "a_page_and_an_export_of_large_runs_at_the_same_time",
+   "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+   "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+   "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+   "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+   "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+   "an_export_with_more_frames_than_it_keeps",
+   "pages_over_packed_and_live_spans_are_those_of_the_control",
+   "the_copies_of_a_page_and_its_previews_share_the_kept_frames",
+   "the_other_lists_open_each_frame_once"
+  ]
+ }
+}

@@ -20,7 +20,7 @@ The tests of the review: `review/pack-gate4-tests.patch` (a new file `crates/cor
 | 3. Errors | done: none found |
 | 4. Feature off, no pack | read; a run is open |
 | 5. Readers next to a publish or a merge | done: none found |
-| 6. Planted bugs | open |
+| 6. Planted bugs | done: 5 of 10 are caught by no test of the gate (findings 6 to 9) |
 
 ## Part 1: wrong answers
 
@@ -114,6 +114,7 @@ limit 4194304: held 6317798 at most, 977 frames unpacked, 56 different, largest 
 
 **What the bound is not** (LATER, for gate 7): it is for each reader. An open `Export` keeps up to 32 MiB between
 two chunks for as long as its caller holds it; before this gate it kept one frame. Each thread of `why` keeps 4 MiB.
+
 Design 7.2 asks for "the memory of 8.6": no account yet (D-pack-4-2 says so).
 
 ### Finding 5. SHOULD: the stated miss is right, and the stop rule of the gate is not yet decided
@@ -132,7 +133,9 @@ The number is right. This run printed it again:
   slower than the live store.
 
 **What design says must happen:** section 7.3: "Gate 4 measures the page. If it is over the stop rule (gate 0),
-previews come as a new part with the SKIP flag." So the main session must time a page of 50 spans of 50 runs
+previews come as a new part with the SKIP flag."
+
+So the main session must time a page of 50 spans of 50 runs
 (`real-swe-smith`) on a quiet machine. Until then gate 4 has no result for its stop rule.
 
 The advice of the builder (time first, then decide) is what design says. A page of runs of 1,200 KB unpacks
@@ -166,3 +169,54 @@ REVIEW race: 450 rounds of 6 reads next to 40 publishes, all as the control; pac
 ```
 
 Limit: the publish is the test-only one of gate 3 (no job, no traffic). The real job is gate 5.
+
+## Part 6: planted bugs
+
+`review/pack-gate4-plant.py` plants one bug at a time in a scratch worktree, and runs `tests/pack_pages.rs`. When
+no test fails, it runs `pack_docs`, `pack_rule` and the tests of the review. Result: `review/pack-gate4-planted.json`.
+None is a copy of the 26 bugs of the builder. Before the first bug every test passed.
+
+| bug | where | tests of the gate |
+|---|---|---|
+| R1 a use of a kept frame leaves its old place in the list of uses | `packs.rs:191` | CAUGHT (2 tests) |
+| R2 a call keeps 64 MiB of frames, not 4 MiB | `packs.rs:158` | CAUGHT (1) |
+| R3 a `Texts` with no frames of its own has no limit | `owners.rs:196` | **NOT CAUGHT** |
+| R4 the start of an output is taken for the whole output | `packs.rs:326` | CAUGHT (10) |
+| R5 a backward chunk of an export turns the rows, not the packs | `export.rs:745` | **NOT CAUGHT** |
+| R6 the diff orders its steps by the place of the last copy | `diff.rs:437` | **NOT CAUGHT** |
+| R7 `Texts::start` gives 1 character when 0 are asked | `owners.rs:389` | not caught; no gap (below) |
+| R8 `get_trace` orders its packed spans by row, not by pack | `query.rs:993` | **NOT CAUGHT** |
+| R9 a preview of a packed span of a page has at most 1,000 characters | `query.rs:945` | **NOT CAUGHT** |
+| R10 the start of an input is taken for the whole input | `packs.rs:325` | CAUGHT (10) |
+
+R7 is no gap: no caller asks `Texts::start` for 0 characters of a packed span (a page uses `row_texts`, a trace
+list of up to 200 characters reads its summary).
+
+### Finding 6. SHOULD: no test has a preview of a packed span over 1,000 characters (R9: a wrong answer)
+
+`query.rs:945`. With `Some(n.min(1000))` a page gives 1,000 characters where 5,000 were asked. `pack_pages` (14
+tests), `pack_docs` (15) and `pack_rule` (1) pass. The largest `preview_chars` there is 1,000 (`pack_pages.rs:544`,
+`pack_docs.rs:218`).
+
+Only the test of the review fails: `hard_texts_are_those_of_the_control` (it asks `3 << 20` and `usize::MAX`).
+Add such sizes to the list of `pages_over_packed_and_live_spans_are_those_of_the_control`.
+
+### Finding 7. SHOULD: the bound "4 MiB a call" is tested for a page and an export only (R3)
+
+`owners.rs:196`. With `Frames::new(usize::MAX)` there, `get_trace`, `map_spans`, `get_span`, the diff, the trace
+previews and each thread of `why` keep every frame. No test fails.
+
+The allocator of `pack_pages.rs` measures `search_query` and `export` (`:268`, `:281`), which bring frames of
+their own, and `read_packed` with a limit of its own. Add `peak(..)` around `get_trace` of the trace of 7 frames
+(`:214`, 7.2 MB) and around `map_spans`.
+
+### Finding 8. LATER: a trace in two packs has no count (R8)
+
+`query.rs:993`. Every trace of `a_trace_opens_each_of_its_frames_once` is in one pack, so the pack number of the
+order is not tested. A trace is in two packs when it got spans after its first pack. That is the normal case of
+gate 5, so the test belongs there at the latest.
+
+### Finding 9. LATER: the backward order of two packs, and the order with copies, have no count (R5, R6)
+
+`export.rs:745`, `diff.rs:437`. `an_export_with_more_frames_than_it_keeps` has one pack; the diff test has no
+copies. Both bugs cost work only, never an answer. R6 is the untested side of finding 3.
