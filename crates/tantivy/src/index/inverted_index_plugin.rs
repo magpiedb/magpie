@@ -43,7 +43,8 @@ pub struct InvertedIndexPlugin;
 
 /// Computes the initial size of the term hash table.
 ///
-/// Returns the recommended initial table size as a power of 2.
+/// Returns the recommended initial table size as a power of 2. (A change of Magpie: the table starts smaller and grows to
+/// it, postings/term_table.rs. This is the size that `mem_usage` counts from the start.)
 ///
 /// Note this is a very dumb way to compute log2, but it is easier to proofread that way.
 fn compute_initial_table_size(per_thread_memory_budget: usize) -> crate::Result<usize> {
