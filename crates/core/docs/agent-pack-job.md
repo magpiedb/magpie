@@ -375,7 +375,8 @@ The table "Decisions" above, D-pack-5-1 to D-pack-5-20. No number of `docs/PLAN.
 Four places where the design page says something else, or could say more:
 
 - **6.2, step 1** names `of_trace` for the read of the job. Taken: the mode with a cache (D-pack-5-5), because
-  `of_trace` holds every document of a trace.
+  `of_trace` holds every document of a trace. (main has no `of_trace` any more: `get_trace` is `read_trace`. The
+  job reads with `Texts::new` and `Owners::Commit`, `review/pack-int2.md`.)
 - **5.2, step 1** says "it gives the writer the numbers". It does not say what happens when a commit comes between
   the snapshot and that message. Taken: the writer refuses a snapshot that is not its last (D-pack-5-2). A test
   showed the lost text without it (`a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again`).
