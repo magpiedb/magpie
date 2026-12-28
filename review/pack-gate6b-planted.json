@@ -1,5 +1,5 @@
 {
- "commit": "e8987153cac1a22ed3280d66252916182a0d745e",
+ "commit": "82c76fe687923b3f5dbecbe12aff2e9a7f3f7a38",
  "bugs": [
   {
    "bug": 1,
@@ -66,7 +66,9 @@
    "name": "a refusal inside a condition on facts comes back as a damaged pack",
    "file": "crates/core/src/packs/ask.rs",
    "builder": [],
-   "review": []
+   "review": [
+    "a_refusal_of_a_condition_on_facts_stays_a_refusal"
+   ]
   },
   {
    "bug": 7,
