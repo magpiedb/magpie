@@ -257,11 +257,16 @@ impl Store {
     /// `segments_with_deleted` 0, no file of the store holds a document that was deleted before the call: not its text,
     /// not its ids, not its words in the dictionaries.
     ///
-    /// Three limits:
+    /// The folder then holds no file of a segment that a commit no longer names, and this store holds none open. The
+    /// call waits for that, also for a merge of the store that still read an old segment.
+    ///
+    /// Four limits:
     ///
     /// - The files are unlinked, not overwritten: what the file system and the drive do with freed blocks is theirs.
     /// - A read-only store in another process, and a query that is running, hold the old files open until they move on
     ///   (about 0.5 s).
+    /// - An `Export` that began before the delete is not stopped. It still gives the deleted spans, and the bytes of
+    ///   its files stay on the disk until it is dropped. Drop every export before a purge that must be complete.
     /// - Copies outside the store folder (backups, files uploaded to S3) are not touched.
     ///
     /// The cost is the live documents of those segments (`docs_rewritten`), however few were deleted. A user with

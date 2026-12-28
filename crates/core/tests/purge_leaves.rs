@@ -93,3 +93,38 @@ fn a_purge_leaves_no_file_of_an_old_segment() {
     println!("PURGE LEAVES: {bad} of {all} purges left a file of a segment that no commit names, or held a removed file ({} of them with no commit before): {:?}", early.into_inner(), first.into_inner().unwrap());
     assert_eq!(bad, 0, "{bad} of {all} purges returned with a file of a segment that no commit names");
 }
+
+/// A reader that a USER holds is another case: an export that began before the delete. The purge does not wait for
+/// it and does not break it. The export gives every span of its commit, also the deleted ones, and until it is
+/// dropped this process holds the removed files of the old segments. The folder names none of them.
+#[test]
+fn an_export_in_use_keeps_its_files_until_it_is_dropped() {
+    let dir = std::env::temp_dir().join(format!("magpie-purge-leaves-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let st = Store::open(&dir, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    let spans: Vec<Span> = (0..40)
+        .map(|i| {
+            let mut s = Span::new(format!("t{}", i % 8), format!("s{i}"), "tool_call", i * 1000);
+            s.input = format!("a made-up input {i} {}", "word ".repeat(200));
+            s
+        })
+        .collect();
+    st.write(spans).unwrap();
+    st.commit().unwrap();
+    let export = st.export(&ExportQuery::default()).unwrap();
+    st.delete_trace("t0").unwrap();
+    let report = st.purge_deleted().unwrap();
+    assert_eq!(report.segments_with_deleted, 0);
+    let live = magpiedb::internals::live_folder(&dir).unwrap();
+    assert_eq!(segment_files(&live), Vec::<String>::new(), "the folder names a file of an old segment");
+    if cfg!(target_os = "linux") {
+        assert!(!held_after_removal(&dir).is_empty(), "the export holds the files of its segments");
+    }
+    assert_eq!(st.count(&Filter::default()).unwrap(), 35);
+    // The running read is not broken: it gives the store as it was at its start.
+    let lines: usize = export.map(|chunk| chunk.unwrap().lines().count()).sum();
+    assert_eq!(lines, 40);
+    assert_eq!(held_after_removal(&dir), Vec::<String>::new(), "the export is dropped: nothing holds a removed file");
+    drop(st);
+    let _ = std::fs::remove_dir_all(&dir);
+}
