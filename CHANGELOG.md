@@ -9,6 +9,7 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 - **An open store with no data takes about 2 MB of memory**, not 7. A server with many tenants gets the most of it: [F222](docs/FINDINGS.md).
 - **A store with no traffic gives its memory back.** After 15 minutes with no write, a store of 500,000 spans takes 74 MB, before 530 MB. The next write to an old trace first reads what it needs of that trace from the index, once: [F224](docs/FINDINGS.md).
 - **A small commit does a quarter less work.** A commit of one span needs 46 million instructions, before 63 million: [F223](docs/FINDINGS.md).
+- **A small commit to a large store opens only what is new.** With 753 finished parts of a store it opened 769 of them again after each commit, and now 3: [F225](docs/FINDINGS.md).
 - **The first text search of a server that reads from S3 makes fewer requests.** A count with an empty cache made 3 to 6 requests in a small test store, before 9 to 17: [F220](docs/FINDINGS.md).
 - **A lost disk takes no answered write with it: `--s3-ack bucket`.** `magpie-server --s3` can now answer a write when it is in the bucket. Start a new server with an empty `--dir` on the same bucket, and it has every write that was answered. Off by default: [Store on S3](docs-site/operations/s3.mdx), [F212](docs/FINDINGS.md).
 - **`GET /v1/storage` says when a write is answered** (`ack`), and how the write log in the bucket does (`log`).

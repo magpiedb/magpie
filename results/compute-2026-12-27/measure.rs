@@ -92,7 +92,9 @@ fn commits(st: &Store, n: usize) -> serde_json::Value {
         st.commit().unwrap();
     };
     one(1_000_000);
-    let (u, t, asked, parts) = (usage(), Instant::now(), ASKED.load(Relaxed), testing::commit_times());
+    // (Change 19 of our Tantivy brought this counter. For a commit before it: take this line and `segments_opened` out.)
+    let opened = || tantivy::postings::COUNTS.loaded_segments.load(Relaxed);
+    let (u, t, asked, parts, open) = (usage(), Instant::now(), ASKED.load(Relaxed), testing::commit_times(), opened());
     (0..n).for_each(one);
     let (v, now) = (usage(), testing::commit_times());
     let each = |x: f64| x / n as f64;
@@ -101,7 +103,7 @@ fn commits(st: &Store, n: usize) -> serde_json::Value {
     let part = |name: &str| count(name) / 1e6;
     serde_json::json!({
         "commits": n, "wall_ms": each(t.elapsed().as_secs_f64() * 1e3), "user_ms": each(v[0] - u[0]), "system_ms": each(v[1] - u[1]),
-        "page_faults": each(v[2] - u[2]), "asked_mb": each(mb(ASKED.load(Relaxed) - asked)),
+        "page_faults": each(v[2] - u[2]), "asked_mb": each(mb(ASKED.load(Relaxed) - asked)), "segments_opened": each((opened() - open) as f64),
         "reload_spans_ms": part("span index: reader reload"), "reload_traces_ms": part("traces index: reader reload"),
         "prepare_ms": part("span index: prepare_commit") + part("traces index: prepare_commit"), "index_commit_ms": part("span index: commit") + part("traces index: commit"),
         "rule_ms": part("span index merge rule: all") + part("traces index merge rule: all"), "rule_calls": count("span index merge rule: calls") + count("traces index merge rule: calls"),

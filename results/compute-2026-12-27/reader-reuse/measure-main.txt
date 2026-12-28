@@ -1,0 +1,93 @@
+https://github.com/magpiedb/magpie/actions/runs/52275766369
+BUILD /tmp/before: 641c8cb3 measure.rs counts the segments that the readers open  1 file changed, 3 insertions(+), 3 deletions(-)
+BUILD /tmp/after: 641c8cb3 measure.rs counts the segments that the readers open
+CPU(s):                                  4
+Model name:                              AMD EPYC 9V74 80-Core Processor
+RAW before (segments 8 200) {"asked_mb": 50.371356295, "commits": 200, "page_faults": 2042.7, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 20.235}
+RAW after (segments 8 200) {"asked_mb": 50.27991905, "commits": 200, "page_faults": 2477.925, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 3.28}
+RAW after (segments 8 200) {"asked_mb": 50.27820998, "commits": 200, "page_faults": 2550.39, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 3.28}
+RAW before (segments 8 200) {"asked_mb": 50.360548445000006, "commits": 200, "page_faults": 2767.865, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 19.64}
+RAW before (segments 8 200) {"asked_mb": 50.3625211, "commits": 200, "page_faults": 2565.47, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 19.745}
+RAW after (segments 8 200) {"asked_mb": 50.278155825000006, "commits": 200, "page_faults": 2404.64, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 3.28}
+RAW after (segments 8 200) {"asked_mb": 50.281014160000005, "commits": 200, "page_faults": 2419.505, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 3.28}
+RAW before (segments 8 200) {"asked_mb": 50.35947289, "commits": 200, "page_faults": 2616.645, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 19.5}
+RAW before (segments 8 200) {"asked_mb": 50.36435395, "commits": 200, "page_faults": 2584.195, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 19.815}
+RAW after (segments 8 200) {"asked_mb": 50.280794130000004, "commits": 200, "page_faults": 2503.59, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 3.28}
+RAW after (segments 8 200) {"asked_mb": 50.30913011, "commits": 200, "page_faults": 82.82, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 3.28}
+RAW before (segments 8 200) {"asked_mb": 50.366035005, "commits": 200, "page_faults": 2462.33, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 19.92}
+RAW before (segments 8 200) {"asked_mb": 50.363479909999995, "commits": 200, "page_faults": 2541.675, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 19.745}
+RAW after (segments 8 200) {"asked_mb": 50.28312776, "commits": 200, "page_faults": 2407.765, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8, "segments_opened": 3.28}
+TABLE segments 8 200: the middle of 7 runs (lowest to highest)
+TABLE   asked_mb                                   50.36 (50.36 to 50.37)               50.28 (50.28 to 50.31)
+TABLE   commits                                    200 (200 to 200)                     200 (200 to 200)
+TABLE   page_faults                                2565 (2043 to 2768)                  2420 (82.82 to 2550)
+TABLE   rule_calls                                 4.28 (4.28 to 4.28)                  4.28 (4.28 to 4.28)
+TABLE   segments.0                                 8 (8 to 8)                           8 (8 to 8)
+TABLE   segments.1                                 8 (8 to 8)                           8 (8 to 8)
+TABLE   segments_opened                            19.75 (19.5 to 20.23)                3.28 (3.28 to 3.28)
+RAW before (segments 71 100) {"asked_mb": 51.854821279999996, "commits": 100, "page_faults": 155.9, "rule_calls": 4.28, "segments.0": 71, "segments.1": 8, "segments_opened": 86.52}
+RAW after (segments 71 100) {"asked_mb": 51.4850911, "commits": 100, "page_faults": 80.56, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 3.23}
+RAW after (segments 71 100) {"asked_mb": 51.57670444, "commits": 100, "page_faults": 913.61, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 3.25}
+RAW before (segments 71 100) {"asked_mb": 52.48412476000001, "commits": 100, "page_faults": 2957.19, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 85.54}
+RAW before (segments 71 100) {"asked_mb": 51.84768632, "commits": 100, "page_faults": 80.38, "rule_calls": 4.28, "segments.0": 71, "segments.1": 8, "segments_opened": 86.24}
+RAW after (segments 71 100) {"asked_mb": 51.47678703, "commits": 100, "page_faults": 59.98, "rule_calls": 4.28, "segments.0": 71, "segments.1": 8, "segments_opened": 3.21}
+RAW after (segments 71 100) {"asked_mb": 51.71934563, "commits": 100, "page_faults": 987.98, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 3.23}
+RAW before (segments 71 100) {"asked_mb": 52.012642969999995, "commits": 100, "page_faults": 1748.25, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 86.1}
+RAW before (segments 71 100) {"asked_mb": 52.34211299, "commits": 100, "page_faults": 1912.0, "rule_calls": 4.28, "segments.0": 71, "segments.1": 8, "segments_opened": 85.89}
+RAW after (segments 71 100) {"asked_mb": 51.480527300000006, "commits": 100, "page_faults": 84.38, "rule_calls": 4.28, "segments.0": 71, "segments.1": 8, "segments_opened": 3.25}
+RAW after (segments 71 100) {"asked_mb": 51.48299348, "commits": 100, "page_faults": 63.35, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 3.23}
+RAW before (segments 71 100) {"asked_mb": 52.48400915, "commits": 100, "page_faults": 2408.83, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 85.89}
+RAW before (segments 71 100) {"asked_mb": 52.48583908, "commits": 100, "page_faults": 2505.05, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 85.61}
+RAW after (segments 71 100) {"asked_mb": 51.90046832, "commits": 100, "page_faults": 2138.58, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8, "segments_opened": 3.26}
+TABLE segments 71 100: the middle of 7 runs (lowest to highest)
+TABLE   asked_mb                                   52.34 (51.85 to 52.49)               51.49 (51.48 to 51.9)
+TABLE   commits                                    100 (100 to 100)                     100 (100 to 100)
+TABLE   page_faults                                1912 (80.38 to 2957)                 84.38 (59.98 to 2139)
+TABLE   rule_calls                                 4.27 (4.27 to 4.28)                  4.27 (4.27 to 4.28)
+TABLE   segments.0                                 71 (71 to 71)                        71 (71 to 71)
+TABLE   segments.1                                 8 (8 to 8)                           8 (8 to 8)
+TABLE   segments_opened                            85.89 (85.54 to 86.52)               3.23 (3.21 to 3.26)
+RAW before (segments 300 50) {"asked_mb": 54.5144704, "commits": 50, "page_faults": 91.48, "rule_calls": 4.28, "segments.0": 300, "segments.1": 6, "segments_opened": 313.08}
+RAW after (segments 300 50) {"asked_mb": 53.1368987, "commits": 50, "page_faults": 53.72, "rule_calls": 4.28, "segments.0": 300, "segments.1": 6, "segments_opened": 3.26}
+RAW after (segments 300 50) {"asked_mb": 53.12503084, "commits": 50, "page_faults": 55.48, "rule_calls": 4.26, "segments.0": 300, "segments.1": 6, "segments_opened": 3.26}
+RAW before (segments 300 50) {"asked_mb": 54.51790716000001, "commits": 50, "page_faults": 55.56, "rule_calls": 4.28, "segments.0": 300, "segments.1": 6, "segments_opened": 313.08}
+RAW before (segments 300 50) {"asked_mb": 54.52243792, "commits": 50, "page_faults": 54.36, "rule_calls": 4.28, "segments.0": 300, "segments.1": 6, "segments_opened": 313.36}
+RAW after (segments 300 50) {"asked_mb": 53.12541752, "commits": 50, "page_faults": 54.94, "rule_calls": 4.26, "segments.0": 300, "segments.1": 6, "segments_opened": 3.26}
+TABLE segments 300 50: the middle of 3 runs (lowest to highest)
+TABLE   asked_mb                                   54.52 (54.51 to 54.52)               53.13 (53.13 to 53.14)
+TABLE   commits                                    50 (50 to 50)                        50 (50 to 50)
+TABLE   page_faults                                55.56 (54.36 to 91.48)               54.94 (53.72 to 55.48)
+TABLE   rule_calls                                 4.28 (4.28 to 4.28)                  4.26 (4.26 to 4.28)
+TABLE   segments.0                                 300 (300 to 300)                     300 (300 to 300)
+TABLE   segments.1                                 6 (6 to 6)                           6 (6 to 6)
+TABLE   segments_opened                            313.1 (313.1 to 313.4)               3.26 (3.26 to 3.26)
+RAW before (segments 753 50) {"asked_mb": 60.97631832, "commits": 50, "page_faults": 53.84, "rule_calls": 4.28, "segments.0": 753, "segments.1": 11, "segments_opened": 768.0}
+RAW after (segments 753 50) {"asked_mb": 57.306792800000004, "commits": 50, "page_faults": 52.92, "rule_calls": 4.28, "segments.0": 753, "segments.1": 11, "segments_opened": 3.28}
+RAW after (segments 753 50) {"asked_mb": 57.31819444, "commits": 50, "page_faults": 54.0, "rule_calls": 4.28, "segments.0": 753, "segments.1": 11, "segments_opened": 3.28}
+RAW before (segments 753 50) {"asked_mb": 60.769434700000005, "commits": 50, "page_faults": 54.32, "rule_calls": 4.28, "segments.0": 753, "segments.1": 11, "segments_opened": 768.98}
+RAW before (segments 753 50) {"asked_mb": 60.853939200000006, "commits": 50, "page_faults": 54.44, "rule_calls": 4.28, "segments.0": 753, "segments.1": 11, "segments_opened": 768.7}
+RAW after (segments 753 50) {"asked_mb": 57.313492180000004, "commits": 50, "page_faults": 52.86, "rule_calls": 4.28, "segments.0": 753, "segments.1": 11, "segments_opened": 3.26}
+TABLE segments 753 50: the middle of 3 runs (lowest to highest)
+TABLE   asked_mb                                   60.85 (60.77 to 60.98)               57.31 (57.31 to 57.32)
+TABLE   commits                                    50 (50 to 50)                        50 (50 to 50)
+TABLE   page_faults                                54.32 (53.84 to 54.44)               52.92 (52.86 to 54)
+TABLE   rule_calls                                 4.28 (4.28 to 4.28)                  4.28 (4.28 to 4.28)
+TABLE   segments.0                                 753 (753 to 753)                     753 (753 to 753)
+TABLE   segments.1                                 11 (11 to 11)                        11 (11 to 11)
+TABLE   segments_opened                            768.7 (768 to 769)                   3.28 (3.26 to 3.28)
+INSTRUCTIONS before: (segments 8 60) 4474866542 - (segments 8 10) 1678828236 = 55,920,766 for each commit
+INSTRUCTIONS after: (segments 8 60) 4387771665 - (segments 8 10) 1659979144 = 54,555,850 for each commit
+INSTRUCTIONS before: (segments 71 60) 21230703689 - (segments 71 10) 14208652605 = 140,441,022 for each commit
+INSTRUCTIONS after: (segments 71 60) 20599792960 - (segments 71 10) 13974638205 = 132,503,095 for each commit
+BUILD /tmp/before: 641c8cb3 measure.rs counts the segments that the readers open  1 file changed, 3 insertions(+), 3 deletions(-)
+BUILD /tmp/after: 641c8cb3 measure.rs counts the segments that the readers open
+CPU(s):                                  4
+Model name:                              AMD EPYC 9V45 96-Core Processor
+INSTRUCTIONS before: (segments 300 110) 84425000065 - (segments 300 10) 73111708582 = 113,132,915 for each commit
+INSTRUCTIONS after: (segments 300 110) 77753808509 - (segments 300 10) 69066308023 = 86,875,005 for each commit
+BUILD /tmp/before: 641c8cb3 measure.rs counts the segments that the readers open  1 file changed, 3 insertions(+), 3 deletions(-)
+BUILD /tmp/after: 641c8cb3 measure.rs counts the segments that the readers open
+CPU(s):                                  4
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+INSTRUCTIONS before: (segments 753 110) 231790879789 - (segments 753 10) 209854644044 = 219,362,357 for each commit
+INSTRUCTIONS after: (segments 753 110) 200444603334 - (segments 753 10) 184990442541 = 154,541,608 for each commit
