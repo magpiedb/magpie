@@ -13585,11 +13585,14 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 
 **Tests.** `tests/purge_leaves.rs` (8 stores at once; it looks at once, in both indexes, and on Linux for removed files that the process holds) and `a_merge_that_lost_leaves_no_file` (our Tantivy). Eight planted bugs, each found.
 
+**The review** (another model) found no file left in any run. It added `two_purges_at_once` and `crates/tantivy/tests/lost_merge.rs`: three of its eight planted bugs passed the first tests. Longest wait of a purge for a lost merge: 130 ms with two callers, 1,041 ms with eight callers on one store (counts of one shared machine, not a benchmark).
+
 **Limits.**
 
 - Made-up spans, stores of 40 spans. Not run on Windows.
 - An `Export` that began before the delete keeps its files until it is dropped.
-- A purge can now wait for a long merge that lost. That time was not measured, and the wait has no time limit.
+- A purge can now wait for a long merge that lost, also for one of another purge. The wait has no time limit. A lost merge of minutes, in a large store, was not made.
+- A file that the system refuses to remove is only logged, and the purge says `Ok` (not new; ANU-81).
 - A merge that fails while it writes still leaves its part of a new segment until the next commit. Not seen to fail here.
 - A read-only store in another process was not tested.
 

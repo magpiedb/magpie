@@ -713,8 +713,11 @@ impl Writer {
     /// The end of a purge. None: a merge still runs that cannot be taken (`lost_merges`); the caller asks again.
     ///
     /// First no such merge runs: each has ended, and removed the files of its new segment and of the old segments
-    /// that it kept (`SegmentUpdater::end_merge` of our Tantivy). The purge started every merge that can make one
-    /// (a second merge of a segment that is in a merge), and has waited for its own, so none comes after this look.
+    /// that it kept (`SegmentUpdater::end_merge` of our Tantivy). A merge loses when another merge of one of its
+    /// segments ends first, or when a commit takes out one of its segments that has no live document left. This
+    /// call holds the writer, so no commit comes between this look and the collection below, and the purge has
+    /// waited for its own merges. A merge of another purge can end between the two: its files are of a segment
+    /// that the other purge writes again, and that purge waits for it.
     /// Then one garbage collection more, and this store's readers move to the segments as they are now, so the
     /// files of the old segments are held by no one here and their bytes are free. (Between commits the readers
     /// stay on the segments of the last commit; a merge alone does not move them.) Returns the segments with
@@ -731,7 +734,8 @@ impl Writer {
         self.dead_segments().map(Some)
     }
 
-    /// Says if a merge of either index runs that cannot be taken: another merge of one of its segments ended first.
+    /// Says if a merge of either index runs that cannot be taken: another merge of one of its segments ended first,
+    /// or a commit took one of its segments out. Both indexes: a file of `traces/` was left without the second half.
     fn lost_merges(&self) -> Result<bool> {
         Ok(self.index.lost_merges().wait()? || self.traces.lost_merges().wait()?)
     }

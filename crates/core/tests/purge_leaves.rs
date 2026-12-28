@@ -6,7 +6,8 @@
 //! The cause was a merge of the merge rule that held a segment of a merge of the purge, and lost: it kept the files of
 //! the old segment in the folder and left its own new segment there (`Writer::purge_end`, `end_merge` of our Tantivy).
 //!
-//! `PURGE_LEAVES=n`: rounds for each of 8 threads (default 100).
+//! `PURGE_LEAVES=n`: rounds for each of 8 threads (default 100). `PURGE_LEAVES_SECS=n`: how long the test with two
+//! purges at once runs (default 10).
 
 use magpiedb::*;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -127,4 +128,90 @@ fn an_export_in_use_keeps_its_files_until_it_is_dropped() {
     assert_eq!(held_after_removal(&dir), Vec::<String>::new(), "the export is dropped: nothing holds a removed file");
     drop(st);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (index, id) of the segments that hold a deleted document now.
+fn dead(st: &Store) -> Vec<(&'static str, String)> {
+    st.segments().unwrap().into_iter().filter(|s| s.deleted_docs > 0).map(|s| (s.index, s.id.replace('-', ""))).collect()
+}
+
+/// The files of these segments that are still in the folder though `meta.json` names their segment no more.
+fn still_there(root: &std::path::Path, of: &[(&'static str, String)]) -> Vec<String> {
+    let live = magpiedb::internals::live_folder(root).unwrap();
+    let mut out = Vec::new();
+    for (folder, index) in [(live.clone(), "spans"), (live.join("traces"), "traces")] {
+        let meta = std::fs::read_to_string(folder.join("meta.json")).unwrap().replace('-', "");
+        for e in std::fs::read_dir(&folder).unwrap().flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if of.iter().any(|(i, id)| *i == index && n.starts_with(id.as_str()) && !meta.contains(id.as_str())) {
+                out.push(format!("{index}/{n}"));
+            }
+        }
+    }
+    out
+}
+
+/// Two callers purge one store at the same time, in 4 stores, with a commit every 3 ms: each purge makes merges that
+/// make the merges of the other lose, in both indexes. After a purge, no file is left of a segment that held a deleted
+/// document before it. From the review of the repair: it found a look at the committed segments only, a look that
+/// wants every segment of a merge gone, and a look at the span index only (each by chance, in some hundred purges).
+#[test]
+fn two_purges_at_once() {
+    use std::time::{Duration, Instant};
+    let secs = Duration::from_secs(std::env::var("PURGE_LEAVES_SECS").map_or(10, |n| n.parse().unwrap()));
+    let (purges, left) = (AtomicU64::new(0), AtomicU64::new(0));
+    let first = std::sync::Mutex::new(None);
+    std::thread::scope(|sc| {
+        for n in 0..4 {
+            let (purges, left, first) = (&purges, &left, &first);
+            sc.spawn(move || {
+                let d = std::env::temp_dir().join(format!("magpie-purge-leaves-two-{}-{n}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&d);
+                let options = Options { commit_interval: Some(Duration::from_millis(3)), durability: Durability::None, ..Default::default() };
+                let st = Store::open(&d, options).unwrap();
+                let start = Instant::now();
+                std::thread::scope(|sc| {
+                    for p in 0..2 {
+                        let (st, d) = (&st, &d);
+                        sc.spawn(move || {
+                            let mut i = 0u64;
+                            while start.elapsed() < secs {
+                                for k in i..i + 12 {
+                                    let spans = (0..3u64).map(|s| {
+                                        let mut span = Span::new(format!("p{p}-{k}"), format!("s{s}"), "tool_call", (k * 1000 + s) as i64);
+                                        (span.input, span.output) = (format!("a made-up input {}", "word ".repeat(100)), format!("a made-up output {k} {s}"));
+                                        span
+                                    });
+                                    st.write(spans.collect::<Vec<Span>>()).unwrap();
+                                }
+                                st.commit().unwrap();
+                                for k in (i..i + 12).step_by(2) {
+                                    st.delete_trace(&format!("p{p}-{k}")).unwrap();
+                                }
+                                i += 12;
+                                let before = dead(st);
+                                st.purge_deleted().unwrap();
+                                let l = still_there(d, &before);
+                                purges.fetch_add(1, Relaxed);
+                                if !l.is_empty() {
+                                    left.fetch_add(1, Relaxed);
+                                    first.lock().unwrap().get_or_insert(l);
+                                }
+                                let f = Filter { trace_id: Some(format!("p{p}-{}", i - 1)), ..Default::default() };
+                                assert_eq!(st.count(&f).unwrap(), 3);
+                            }
+                        });
+                    }
+                });
+                st.commit().unwrap();
+                let (s, t) = (st.span_count(), st.trace_count());
+                assert_eq!(s, t * 3);
+                assert_eq!(t % 6, 0);
+                drop(st);
+                let _ = std::fs::remove_dir_all(&d);
+            });
+        }
+    });
+    println!("TWO PURGES AT ONCE: {purges:?} purges, {left:?} left a file: {:?}", first.lock().unwrap());
+    assert_eq!(left.into_inner(), 0);
 }
