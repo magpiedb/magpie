@@ -2017,6 +2017,34 @@ fn two_takeovers_at_once(env: &Env, p: &str, check: bool) -> Res<(Vec<Result<u64
     Ok((results, m, newest))
 }
 
+/// The claim of a server is on its way while the writer that is alive makes the next manifest. The server looks again,
+/// says so in its log, and has the store at the second try.
+fn a_start_that_loses_the_claim_says_so(env: &Env) -> Res<Value> {
+    let p = "claim-log";
+    let proxy = env.proxy()?;
+    let args = ["--s3-take-over", "--s3-upload-interval", "100ms"];
+    let old = Srv::writer(env, "claim-log-0", p, &env.dir("claim-log-0"), &args)?;
+    let mut writes = Writes::new(71, 200);
+    let mut ops = fill(&old, &mut writes, 2)?;
+    old.uploaded(records(&ops))?;
+    let held = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(Duration::from_secs(120))));
+    let new = std::thread::scope(|scope| -> Res<Srv> {
+        let new = scope.spawn(|| Srv::writer_at(env, Some(&proxy.endpoint()), "claim-log-1", p, &env.dir("claim-log-1"), &args));
+        let newer = wait_for("the claim at the proxy", 60, || Ok(proxy.fired(held) > 0)).and_then(|()| {
+            ops.extend(fill(&old, &mut writes, 1)?);
+            old.uploaded(records(&ops))
+        });
+        proxy.remove(held);
+        let new = new.join().map_err(|_| "a panic")?;
+        newer.and(new)
+    })?;
+    let line = "another writer made a manifest during this start, so it looks again (try 2 of 20)";
+    ensure!(new.output().contains(line), "the log of the start does not say that it tries again: {}", new.output());
+    check(&new, &state(&ops), usize::MAX, "the server after the second try")?;
+    new.stop()?;
+    Ok(json!({"writes": ops.len()}))
+}
+
 /// The race with no check: both starts claim, one after the other. The second takes the store from the first a
 /// moment after it started (a second takeover, for nothing).
 fn two_takeovers_at_once_with_no_check_before_the_claim(env: &Env) -> Res<Value> {
@@ -3868,6 +3896,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("the_check_before_the_claim_sees_the_whole_download", the_check_before_the_claim_sees_the_whole_download, Needs::Bucket),
     ("a_check_before_the_claim_that_says_ok_changes_nothing", a_check_before_the_claim_that_says_ok_changes_nothing, Needs::Bucket),
     ("a_writer_that_comes_back_during_a_download_keeps_the_store", a_writer_that_comes_back_during_a_download_keeps_the_store, Needs::Bucket),
+    ("a_start_that_loses_the_claim_says_so", a_start_that_loses_the_claim_says_so, Needs::Proxy),
     ("two_takeovers_at_once_with_no_check_before_the_claim", two_takeovers_at_once_with_no_check_before_the_claim, Needs::Proxy),
     ("two_takeovers_at_once_with_the_check_before_the_claim", two_takeovers_at_once_with_the_check_before_the_claim, Needs::Proxy),
     ("two_servers_take_over_at_once_with_the_check_before_the_claim", two_servers_take_over_at_once_with_the_check_before_the_claim, Needs::Proxy),
