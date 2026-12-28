@@ -119,7 +119,7 @@ fn before(a: u32, b: u32) -> bool {
     (b.wrapping_sub(a) as i32) > 0
 }
 
-/// How often the texts of one sort (the kind and the name of the span, input or output; 256 sorts) come again in a LATER
+/// How often the texts of one sort (the kind and the name of the span, input or output: `Seen::sort`) come again in a LATER
 /// write: the bytes of the pieces that were new, and of those the ones that came in a later write in a text that is cut.
 /// Where that is often, a new text is cut at once, or its first copy has nobody who can point to it.
 struct Sorts([[AtomicU32; 2]; 256]);
@@ -405,6 +405,13 @@ impl Seen {
         self.shard(key).get(key).is_some_and(|e| e.who == MANY)
     }
 
+    /// The sort of a text (`Sorts`): 128 for the inputs and 128 for the outputs. Two names can be one sort by chance, with new
+    /// keys for each store. The input and the output of one name never are: the inputs of a chat come again and its outputs
+    /// may not. (They were one sort in one store of 256, and that store cut other texts than the next one.)
+    fn sort(&self, kind: &str, name: &str, which: usize) -> u8 {
+        (self.keys.hash_one((kind, name)) as u8) << 1 | which as u8
+    }
+
     /// How the input and the output of each span are cut. None: the text is written whole. The time is that of the cut, a
     /// fast hash of each piece and one or two looks into the memory for it; what is hashed for an end that is not there
     /// is at most as long as the text. The identities are made only for a text that is cut.
@@ -431,7 +438,7 @@ impl Seen {
                 let was = self.was_cut(key);
                 let me = Me {
                     who: (key as u32).clamp(NOBODY + 1, MANY - 1),
-                    sort: self.keys.hash_one((s.kind.as_str(), s.name.as_str(), which)) as u8,
+                    sort: self.sort(&s.kind, &s.name, which),
                     write,
                     at: was.unwrap_or_else(|| self.next()),
                 };
@@ -855,8 +862,8 @@ mod tests {
                 s.cut(&[a, b].concat());
             }
             let new = new_text(&mut r, 4000);
-            // Two names are one sort once in 256 (a hash of 8 bits, with new keys for each `Seen`): a name of another one.
-            let sort = |name: &str| s.keys.hash_one((span("t", "x", "", "").kind.as_str(), name, 0usize)) as u8;
+            // Two names are one sort once in 128 (new keys for each `Seen`): a name of another one.
+            let sort = |name: &str| s.sort(&span("t", "x", "", "").kind, name, 0);
             let other = (0..).map(|i| format!("y{i}")).find(|n| sort(n) != sort("x")).unwrap();
             assert!(s.cut(&of(&other, "c", &[new]))[0][0].is_none(), "another sort");
             let new = new_text(&mut r, 4000);
@@ -869,6 +876,16 @@ mod tests {
             let new = new_text(&mut r, 4000);
             assert!(s.cut(&of("x", "f", &[new]))[0][0].is_none());
             assert_eq!(s.cut(&at_once)[0][0].is_some(), later);
+        }
+    }
+
+    /// The input and the output of one name are two sorts, whatever the keys of the store. (The test
+    /// `the_words_of_a_load_are_made_side_by_side` failed when one of its four stores had keys that made them one.)
+    #[test]
+    fn an_input_and_an_output_are_never_one_sort() {
+        for _ in 0..5000 {
+            let s = Seen::default();
+            assert_ne!(s.sort("llm", "chat", 0), s.sort("llm", "chat", 1));
         }
     }
 
