@@ -29,6 +29,7 @@ use tantivy::query::{BitSetDocSet, ConstScorer, Explanation, Scorer};
 use tantivy::{BitSet, FutureResult};
 
 use super::*;
+use crate::packs::At;
 use crate::query::{term, DistinctNum, Plan};
 use crate::TraceFilter;
 
@@ -211,8 +212,8 @@ impl Store {
                 // refused while it runs (the word limit of `contains` and `prefix`), and a filter that is refused
                 // now is refused here, with nothing in the log. This is the first door only: the delete finds its
                 // traces at its turn, in other segments, and can be refused there too (`Writer::delete_traces`).
-                let (spans, ts) = self.both();
-                self.joined(&spans, &ts, tf)?;
+                let (spans, ts, packs) = self.all();
+                self.joined(&At::new(&spans, &packs), &spans, &ts, tf)?;
             }
             _ => {}
         }
@@ -335,14 +336,15 @@ impl Store {
 
     /// The numbers of the traces that `what` names, at the commit this store shows.
     fn matching(&self, what: &DeleteTraces) -> Result<NumSet> {
-        let (spans, ts) = self.both();
+        // The packs of the same commit: a text condition of the filter asks them too (gate 6b, finding L1).
+        let (spans, ts, packs) = self.all();
         let fs = &self.fields;
         match what {
             // From the spans: the summary names only one user and one session of a trace.
             DeleteTraces::UserId(id) => self.run(&spans, &*term(fs.user_id, id), &DistinctNum, true),
             DeleteTraces::SessionId(id) => self.run(&spans, &*term(fs.session_id, id), &DistinctNum, true),
             DeleteTraces::TraceIds(ids) => self.run(&ts, &TermSetQuery::new(ids.iter().map(|t| Term::from_field_text(fs.tr_id, t))), &DistinctNum, true),
-            DeleteTraces::Filter(tf) => match self.joined(&spans, &ts, tf)? {
+            DeleteTraces::Filter(tf) => match self.joined(&At::new(&spans, &packs), &spans, &ts, tf)? {
                 Some(q) => self.run(&ts, &*q, &DistinctNum, true),
                 None => Ok(NumSet::default()),
             },
@@ -352,9 +354,9 @@ impl Store {
     /// The query on the traces index for the traces of a filter (None: no trace): every query of the filter built,
     /// and its joins run on these two searchers. A join can be refused while it runs (`Error::InvalidQuery`: the
     /// word limit, contains.rs); nothing here changes the store.
-    fn joined(&self, spans: &Searcher, ts: &Searcher, tf: &TraceFilter) -> Result<Option<Box<dyn Query>>> {
+    fn joined(&self, at: &At, spans: &Searcher, ts: &Searcher, tf: &TraceFilter) -> Result<Option<Box<dyn Query>>> {
         let mut all = Vec::new();
-        self.plan_filter(tf, &mut all)?;
+        self.plan_filter(at, tf, &mut all)?;
         self.resolve(spans, ts, Plan::All(all))
     }
 }

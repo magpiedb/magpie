@@ -85,7 +85,7 @@ impl Store {
         q.filter.check_depth()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
         let s = self.searcher();
-        let query = self.build(&q.filter)?;
+        let query = self.build_live(&q.filter)?; // the reference: a store with no pack
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after);
         let hits = c.finish(&s, &self.fields, &self.owner_counts, self.old_top_by_time(&s, &*query, &c, false)?.1)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
@@ -128,25 +128,26 @@ impl Store {
         let none = || TraceList { count: 0, traces: vec![], next_cursor: None };
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
         let (spans, s) = self.both();
+        let at = &crate::packs::At::alone(&spans); // the reference: a store with no pack
         // Build every query before running any: an invalid filter is an error even when another matches nothing.
         let mut all = Vec::new();
-        self.plan_filter(&tq.filter, &mut all)?;
+        self.plan_filter(at, &tq.filter, &mut all)?;
         if let Some(root) = &tq.root {
-            self.plan_root(root, &mut all)?;
+            self.plan_root(at, root, &mut all)?;
         }
-        self.plan_spans(&tq.any_span, &mut all)?;
+        self.plan_spans(at, &tq.any_span, &mut all)?;
         self.plan_scores(&tq.any_score, &mut all);
         if let Some(p) = &steps {
-            self.plan_steps(p, &mut all)?;
+            self.plan_steps(at, p, &mut all)?;
         }
         if let Some(ps) = &branches {
-            self.plan_branches(ps, &mut all)?;
+            self.plan_branches(at, ps, &mut all)?;
         }
         let Some(mut q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(none()) };
         // Steps: the traces that are left are checked one by one (steps.rs).
         let found = match (&steps, &branches) {
-            (Some(p), _) => Some(self.check_steps(&spans, &s, &*q, p)?),
-            (None, Some(ps)) => Some(self.check_branches(&spans, &s, &*q, ps)?),
+            (Some(p), _) => Some(self.check_steps(at, &spans, &s, &*q, p)?),
+            (None, Some(ps)) => Some(self.check_branches(at, &spans, &s, &*q, ps)?),
             (None, None) => None,
         };
         if let Some(found) = &found {

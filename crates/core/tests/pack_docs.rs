@@ -872,10 +872,11 @@ fn a_trace_over_a_limit_stays_live() {
 }
 
 /// Reader 13: a packed span is no candidate of the scan (it has no recipe), so the second resolver never gets one.
-/// A text condition does not find a packed span yet: section 8 is not built. This test holds the state of gate 3, so
-/// that the builder of gate 6 sees it change.
+/// Since gate 6b a text condition finds a packed span all the same: the search inside packs answers for it
+/// (docs/agent-pack-store-search.md). Before, this test was `a_text_condition_reads_no_packed_span_yet` and held a
+/// count of 0.
 #[test]
-fn a_text_condition_reads_no_packed_span_yet() {
+fn a_text_condition_finds_a_packed_span_through_its_pack() {
     let (p, _) = fixed("scan", true);
     // A word that the texts of the store have: the control finds it.
     let text = &p.model.spans[&("t2".to_string(), "t2-s00".to_string())][0].input;
@@ -884,6 +885,13 @@ fn a_text_condition_reads_no_packed_span_yet() {
     let before = testing::pack_counts(p.packed());
     let (packed, control) = (p.packed().count(&word).unwrap(), p.control().count(&word).unwrap());
     assert!(control > 0, "the control finds {known:?}");
-    assert_eq!(testing::pack_counts(p.packed()), before, "a text condition must not read a pack through the scan");
-    assert_eq!(packed, 0, "gate 6 builds the search over packs: change this test with it");
+    assert_eq!(packed, control, "a text condition finds the packed spans that the control finds");
+    // The answer came from the pack: it was opened. The scan of the live part read no row of it.
+    let after = testing::pack_counts(p.packed());
+    assert_eq!(after[0], before[0] + 1, "the search opened the pack");
+    assert_eq!(after[2], before[2], "the scan read no row of a pack");
+    // And `not` around the text: every span is packed, so the two answers add up to all of them.
+    let not = Filter { not: Some(Box::new(word.clone())), ..Default::default() };
+    assert_eq!(p.packed().count(&not).unwrap(), p.control().count(&not).unwrap());
+    assert_eq!(p.packed().count(&not).unwrap() + packed, 48);
 }

@@ -1,0 +1,24 @@
+6 | repository.workspace = true
+7 | homepage.workspace = true
+help: consider removing `package.homepage`
+10 | repository.workspace = true
+11 | homepage.workspace = true
+help: consider removing `package.homepage`
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `release` profile [optimized] target(s) in 2m 31s
+     Running tests/pack_store_search_l1.rs (base-target/release/build/magpiedb/82c7e6df20f4f8c2/out/pack_store_search_l1-82c7e6df20f4f8c2)
+running 1 test
+delete, trace-not: with packs (Ok(3), [false, false, true, false]), control (Ok(1), [true, true, true, false])
+thread 'a_delete_with_not_around_a_text' (19806) panicked at crates/core/tests/pack_store_search_l1.rs:58:9:
+assertion `left == right` failed: trace-not: the store with packs deletes what the control deletes
+  left: (Ok(3), [false, false, true, false])
+ right: (Ok(1), [true, true, true, false])
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_delete_with_not_around_a_text ... FAILED
+failures:
+failures:
+    a_delete_with_not_around_a_text
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+error: test failed, to rerun pass `-p magpiedb --test pack_store_search_l1`

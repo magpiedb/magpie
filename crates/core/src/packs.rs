@@ -34,6 +34,12 @@ use crate::pack::util::Fault;
 use crate::span::{f, Fields};
 use crate::{Error, Result};
 
+/// The search of a store with packs (gate 6b): the glue between a snapshot and `pack::search`.
+mod ask;
+pub(crate) use ask::{fact_key, joined, At, PackRows};
+pub use ask::SEARCH_NAMES;
+pub(crate) use ask::{ORDER as SEARCH_ORDER, SEARCHED, THREADS as SEARCH_THREADS};
+
 /// The folder of the pack files, in the folder of the span index.
 pub(crate) const DIR: &str = "packs";
 

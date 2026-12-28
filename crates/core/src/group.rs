@@ -113,19 +113,20 @@ pub(crate) fn aggregate(st: &Store, q: &AggregateQuery) -> Result<Vec<GroupRow>>
             return bad(format!("sort by {by}: the query has {} metrics and {} percentiles", metrics.len(), ps.len()));
         }
     }
-    let (s, ts) = st.both(); // one commit for the rows and the spans of the edges
+    let (s, ts, packs) = st.all(); // one commit for the rows, the spans of the edges and the packs
+    let at = crate::packs::At::new(&s, &packs);
     let n_vals = vals.len();
     let sum = GroupSum { time, by: by.clone(), metrics: metrics.to_vec(), vals, attributes: st.fields.attributes };
     // The saved rows hold sums only: a percentile needs every span.
     let plan = if q.percentiles.is_empty() { rollup_plan(filter, time, by) } else { None };
     let runs: Vec<Run> = match plan {
-        None => st.run(&s, &*st.build(filter)?, &sum, true)?,
+        None => st.run(&s, &*st.build(&at, filter)?, &sum, true)?,
         Some(plan) => {
             let rows = RollupSum { time, by: by.clone(), metrics: metrics.to_vec() };
             let mut runs = st.run(&ts, &*st.rollup_query(filter, plan.hours)?, &rows, true)?;
             for (from, to) in plan.edges {
                 let any_time = Filter { from: None, to: None, ..filter.clone() };
-                runs.extend(st.run(&s, &*crate::edge::within(st.build(&any_time)?, from, to), &sum, true)?);
+                runs.extend(st.run(&s, &*crate::edge::within(st.build(&at, &any_time)?, from, to), &sum, true)?);
             }
             runs
         }

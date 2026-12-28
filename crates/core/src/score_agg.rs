@@ -651,13 +651,14 @@ impl Store {
             }
         };
         let ps = q.percentiles.iter().map(|p| Percentile { p: *p, ..Default::default() }.p_e4()).collect::<Result<Vec<u32>>>()?;
-        let (spans, ts) = self.both(); // scores, summaries and spans of one commit
+        let (spans, ts, packs) = self.all(); // scores, summaries, spans and packs of one commit
+        let at = crate::packs::At::new(&spans, &packs);
         // Build every query before running any: an invalid trace filter is an error also when no score matches.
         let trace_plan = match &q.traces {
             None => None,
             Some(tf) => {
                 let mut all = Vec::new();
-                self.plan_filter(tf, &mut all)?;
+                self.plan_filter(&at, tf, &mut all)?;
                 Some(Plan::All(all))
             }
         };

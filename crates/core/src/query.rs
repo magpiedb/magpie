@@ -25,7 +25,7 @@ use crate::store::column_text;
 use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies, stored_fact};
 use crate::owners::{with_texts, Counts, Texts, CALL_CACHE};
-use crate::packs::Set;
+use crate::packs::{At, Set};
 use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
@@ -907,7 +907,7 @@ impl Store {
         q.filter.check_depth()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
         let (s, packs) = self.spans();
-        let query = self.build(&q.filter)?;
+        let query = self.build(&At::new(&s, &packs), &q.filter)?;
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, None);
         let hits = c.finish(&s, &packs, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
@@ -938,8 +938,8 @@ impl Store {
     pub fn count(&self, filter: &Filter) -> Result<u64> {
         self.still_live()?;
         filter.check_depth()?;
-        let s = self.searcher();
-        Ok(s.search(&*self.build(filter)?, &Count)? as u64)
+        let (s, packs) = self.spans();
+        Ok(s.search(&*self.build(&At::new(&s, &packs), filter)?, &Count)? as u64)
     }
 
     /// Every span of one trace with all fields, ordered by started_at, then span_id. Copies of one span id with one
@@ -1139,7 +1139,7 @@ impl Store {
         self.still_live()?;
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
         let (spans, s, packs) = self.all();
-        let Some((q, found, after)) = self.trace_match(tq, &spans, &s)? else { return Ok(None) };
+        let Some((q, found, after)) = self.trace_match(tq, &At::new(&spans, &packs), &spans, &s)? else { return Ok(None) };
         let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after, &Set::none())?;
         Ok(Some(TracePage { spans, packs, s, count, hits, next_cursor, found }))
     }
@@ -1148,7 +1148,7 @@ impl Store {
     /// spans of its steps and its cursor. None: no trace matches. For `trace_page` and `TraceReader` (trace_numbers.rs),
     /// which hold the `ask_scope`.
     #[allow(clippy::type_complexity)]
-    fn trace_match(&self, tq: &TraceQuery, spans: &Searcher, s: &Searcher) -> Result<Option<(Box<dyn Query>, Option<crate::steps::Found>, Option<Pos>)>> {
+    fn trace_match(&self, tq: &TraceQuery, at: &At, spans: &Searcher, s: &Searcher) -> Result<Option<(Box<dyn Query>, Option<crate::steps::Found>, Option<Pos>)>> {
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
         let branch_steps = tq.any_of.iter().flatten().flatten();
         let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps)).chain(branch_steps.map(|s| &s.span));
@@ -1161,23 +1161,23 @@ impl Store {
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         // Build every query before running any: an invalid filter is an error even when another matches nothing.
         let mut all = Vec::new();
-        self.plan_filter(&tq.filter, &mut all)?;
+        self.plan_filter(at, &tq.filter, &mut all)?;
         if let Some(root) = &tq.root {
-            self.plan_root(root, &mut all)?;
+            self.plan_root(at, root, &mut all)?;
         }
-        self.plan_spans(&tq.any_span, &mut all)?;
+        self.plan_spans(at, &tq.any_span, &mut all)?;
         self.plan_scores(&tq.any_score, &mut all);
         if let Some(p) = &steps {
-            self.plan_steps(p, &mut all)?;
+            self.plan_steps(at, p, &mut all)?;
         }
         if let Some(ps) = &branches {
-            self.plan_branches(ps, &mut all)?;
+            self.plan_branches(at, ps, &mut all)?;
         }
         let Some(mut q) = self.resolve(spans, s, Plan::All(all))? else { return Ok(None) };
         // Steps: the traces that are left are checked one by one (steps.rs).
         let found = match (&steps, &branches) {
-            (Some(p), _) => Some(self.check_steps(spans, s, &*q, p)?),
-            (None, Some(ps)) => Some(self.check_branches(spans, s, &*q, ps)?),
+            (Some(p), _) => Some(self.check_steps(at, spans, s, &*q, p)?),
+            (None, Some(ps)) => Some(self.check_branches(at, spans, s, &*q, ps)?),
             (None, None) => None,
         };
         if let Some(found) = &found {
@@ -1191,7 +1191,7 @@ impl Store {
 
     /// The conditions of one trace filter and of its `and` filters: all of them must hold. Builds every query and
     /// runs none.
-    pub(crate) fn plan_filter(&self, tf: &TraceFilter, out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_filter(&self, at: &At, tf: &TraceFilter, out: &mut Vec<Plan>) -> Result<()> {
         let fs = &self.fields;
         let fact_term = |v: String| Plan::Q(term(fs.tr_facts, &v));
         for (field, v) in [(fs.tr_id, &tf.trace_id), (fs.tr_user, &tf.user_id), (fs.tr_session, &tf.session_id), (fs.tr_name, &tf.name)] {
@@ -1216,16 +1216,16 @@ impl Store {
             out.extend(range.map(|r| Plan::Q(total_range(field, r))));
         }
         if let Some(root) = &tf.root {
-            self.plan_root(root, out)?;
+            self.plan_root(at, root, out)?;
         }
-        self.plan_spans(&tf.any_span, out)?;
+        self.plan_spans(at, &tf.any_span, out)?;
         self.plan_scores(&tf.any_score, out);
         for c in &tf.and {
-            self.plan_filter(c, out)?;
+            self.plan_filter(at, c, out)?;
         }
         let node = |c: &TraceFilter| -> Result<Plan> {
             let mut all = Vec::new();
-            self.plan_filter(c, &mut all)?;
+            self.plan_filter(at, c, &mut all)?;
             Ok(Plan::All(all))
         };
         if let Some(any) = &tf.or {
@@ -1242,11 +1242,11 @@ impl Store {
     }
 
     /// "The trace has a span that meets `cond`", for each condition: from the summary when it can say, else a join.
-    pub(crate) fn plan_spans(&self, conds: &[Filter], out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_spans(&self, at: &At, conds: &[Filter], out: &mut Vec<Plan>) -> Result<()> {
         for cond in conds {
             match summary_fact(cond) {
                 Some(p) => out.extend(self.fact_query(p).map(Plan::Q)),
-                None => out.push(Plan::Spans(self.build(cond)?)),
+                None => out.push(Plan::Spans(self.build(at, cond)?)),
             }
         }
         Ok(())
@@ -1269,12 +1269,12 @@ impl Store {
     }
 
     /// "The root span of the trace meets `root`". The summary has the root's name; anything else is a join.
-    pub(crate) fn plan_root(&self, root: &Filter, out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_root(&self, at: &At, root: &Filter, out: &mut Vec<Plan>) -> Result<()> {
         let rest = Filter { name: None, ..root.clone() };
         if matches!(summary_fact(&rest), Some(Planned::Always)) {
             out.extend(root.name.as_deref().map(|n| Plan::Q(term(self.fields.tr_name, n))));
         } else {
-            out.push(Plan::Root(self.build(root)?));
+            out.push(Plan::Root(self.build(at, root)?));
         }
         Ok(())
     }
@@ -1622,8 +1622,46 @@ impl Store {
         crate::group::aggregate(self, q) // group.rs (ANU-53)
     }
 
-    /// Filter -> index query.
-    pub(crate) fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
+    /// Filter -> index query, for the snapshot `at`: its span index, and the packs of the same commit.
+    ///
+    /// With no pack, or with no condition on `text` in the filter: today's query (`build_live`). A packed document has
+    /// every fact of its span, so a filter of facts alone finds it as before.
+    ///
+    /// With packs and a text (docs/pack-design.md 8.1, gate 6b): two answers that add up. Today's query answers for
+    /// the documents that are not packed. The search inside packs (`pack/search.rs`) answers for the packed ones,
+    /// for the WHOLE filter: its `and`, `or`, `not`, its time ranges and its facts. No document is in both.
+    pub(crate) fn build(&self, at: &At, fl: &Filter) -> Result<Box<dyn Query>> {
+        // One call: one search budget for all of its parts (`fast::ask_scope`).
+        let (_scope, _ask) = crate::fast::ask_scope(&self.scan.reader);
+        let live = self.build_live(fl)?;
+        if !at.has_packs() || !has_text(fl) {
+            return Ok(live);
+        }
+        let mut facts = HashMap::new();
+        self.pack_facts(fl, &mut facts)?;
+        Ok(crate::packs::joined(live, crate::packs::PackRows::new(at, self.fields, fl, facts)?))
+    }
+
+    /// The query of each condition on facts of a filter, for the search inside packs (`search::Rows::fact`). A
+    /// condition on facts is one level with no `text`, no time range and no `and`, `or`, `not`: the same cut as
+    /// `level` of `pack/search.rs`. Change them together.
+    fn pack_facts(&self, fl: &Filter, out: &mut HashMap<String, Box<dyn Query>>) -> Result<()> {
+        let facts = Filter { text: None, from: None, to: None, and: vec![], or: None, not: None, ..fl.clone() };
+        if facts != Filter::default() {
+            out.insert(crate::packs::fact_key(&facts)?, self.build_live(&facts)?);
+        }
+        for c in fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()) {
+            self.pack_facts(c, out)?;
+        }
+        Ok(())
+    }
+
+    /// Today's query of a filter: right for every document that is not packed. A packed document has no text and no
+    /// word in a list (rule I4), so a text condition here never finds one.
+    ///
+    /// Called alone only where no pack can be: the conditions of the saved sums, the reference lists of the tests,
+    /// and the test doors that walk the query (`testing::query`, `scan_stream::testing`).
+    pub(crate) fn build_live(&self, fl: &Filter) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
         let scan = self.scan.on.load(std::sync::atomic::Ordering::Relaxed);
         // The call that builds this query (gate 4b, D191): one search budget, direct budget and fuel for all of it.
@@ -1760,13 +1798,13 @@ impl Store {
             None => must.extend(terms_and_range(fs, &keys, range)),
         }
         for c in &fl.and {
-            must.push(self.build(c)?);
+            must.push(self.build_live(c)?);
         }
         if let Some(any) = &fl.or {
-            must.push(any_of(any.iter().map(|c| self.build(c)).collect::<Result<_>>()?));
+            must.push(any_of(any.iter().map(|c| self.build_live(c)).collect::<Result<_>>()?));
         }
         must.extend(texts);
-        let not = fl.not.as_deref().map(|n| self.build(n)).transpose()?;
+        let not = fl.not.as_deref().map(|n| self.build_live(n)).transpose()?;
         // The span index holds spans only: "not" takes from all of its documents.
         let whole = all_of(must, not.into_iter().collect(), Box::new(AllQuery));
         // Gate 4b (D188): a FLAT level with a text of one word or a phrase and a key is narrowed; every other shape,
@@ -1788,7 +1826,8 @@ impl Store {
         must.extend(fl.kind.as_deref().map(|k| term(fs.kind, k)));
         must.extend(fl.model.as_deref().map(|m| term(fs.model, m)));
         if !fl.and.is_empty() || fl.or.is_some() || fl.not.is_some() {
-            must.push(self.build(&Filter { and: fl.and.clone(), or: fl.or.clone(), not: fl.not.clone(), ..Default::default() })?);
+            // Conditions on `kind` and `model` only (`sums_answer`): no text, so no pack is asked.
+            must.push(self.build_live(&Filter { and: fl.and.clone(), or: fl.or.clone(), not: fl.not.clone(), ..Default::default() })?);
         }
         must.push(Box::new(RangeQuery::new(
             Bound::Included(Term::from_field_i64(fs.ru_hour, lo)),
@@ -1801,6 +1840,11 @@ impl Store {
         Box::new(TermQuery::new(Term::from_field_u64(self.fields.doc_type, doc_type), IndexRecordOption::Basic))
     }
 
+}
+
+/// Has the filter a condition on the text of a span (`text`; `errorText` is a fact of the document), at any level?
+pub(crate) fn has_text(fl: &Filter) -> bool {
+    fl.text.is_some() || fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()).any(has_text)
 }
 
 /// A text query may hold fewer positions than this in one phrase (each part between spaces of `Text::Words` is a

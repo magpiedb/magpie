@@ -427,8 +427,9 @@ impl Store {
     pub fn export(&self, q: &ExportQuery) -> Result<Export> {
         self.still_live()?;
         q.filter.check_depth()?;
-        let query = self.build(&q.filter)?;
+        // The snapshot first: the query is built for the packs of the commit that it runs on.
         let (s, packs) = self.spans();
+        let query = self.build(&crate::packs::At::new(&s, &packs), &q.filter)?;
         Export::new(&s, packs, &*query, self.fields, Kind::Spans, self.owner_counts.clone())
     }
 

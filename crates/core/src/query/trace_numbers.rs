@@ -36,6 +36,8 @@ impl Columns {
 pub struct TraceReader<'a> {
     store: &'a Store,
     spans: Searcher,
+    /// The span index with the packs of its commit: what a filter is built for.
+    at: crate::packs::At,
     s: Searcher,
     /// The time and the ids of each segment (`TopByTime::open`).
     lists: Arc<Vec<ListColumns>>,
@@ -45,9 +47,10 @@ pub struct TraceReader<'a> {
 impl<'a> TraceReader<'a> {
     pub fn new(store: &'a Store) -> Result<TraceReader<'a>> {
         store.still_live()?;
-        let (spans, s) = store.both();
+        let (spans, s, packs) = store.all();
+        let at = crate::packs::At::new(&spans, &packs);
         let lists = Arc::new(s.segment_readers().iter().map(|_| ListColumns::default()).collect());
-        Ok(TraceReader { store, spans, s, lists, columns: HashMap::new() })
+        Ok(TraceReader { store, spans, at, s, lists, columns: HashMap::new() })
     }
 
     /// The start of the oldest and of the newest trace of the store. None: the store has no trace.
@@ -106,7 +109,7 @@ impl<'a> TraceReader<'a> {
         let (_scope, _) = crate::fast::ask_scope(&self.store.scan.reader);
         self.store.still_live()?;
         let tq = TraceQuery { cursor: None, ..tq.clone() };
-        let Some((q, _, _)) = self.store.trace_match(&tq, &self.spans, &self.s)? else { return Ok(0) };
+        let Some((q, _, _)) = self.store.trace_match(&tq, &self.at, &self.spans, &self.s)? else { return Ok(0) };
         let (count, cands) = self.list(&*q, Sort::Newest, limit, true)?;
         let mut rows: Vec<(DocAddress, i64)> = self.cut(cands, limit)?.into_iter().map(|c| (c.3, c.0)).collect();
         // Segment by segment, in the order of the columns.

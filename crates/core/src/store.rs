@@ -1442,6 +1442,18 @@ pub mod testing {
         let (s, packs) = store.spans();
         crate::packs::rule(&store.fields, &s, &packs)
     }
+    /// What the searches of packs did in this process (gate 6b; `packs::SEARCH_NAMES`). Counts, not times.
+    pub fn pack_search_counts() -> [u64; 8] {
+        std::array::from_fn(|i| crate::packs::SEARCHED[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub use crate::packs::SEARCH_NAMES as PACK_SEARCH_NAMES;
+    /// The threads of a search of packs in this process (0: the start value), and the order in which it asks the
+    /// packs (0: the order of the commit; else the seed of a shuffle). For the test that every order and every
+    /// number of threads gives one answer. Returns what they were.
+    pub fn pack_search_order(threads: usize, order: u64) -> (usize, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (crate::packs::SEARCH_THREADS.swap(threads, Relaxed), crate::packs::SEARCH_ORDER.swap(order, Relaxed))
+    }
     /// What the readers of the packs of this store did so far (`PACK_COUNT_NAMES`): packs opened, frames unpacked,
     /// rows read, bytes of texts given. All 0 in a store with no pack.
     pub fn pack_counts(store: &super::Store) -> [u64; 4] {
@@ -1502,7 +1514,7 @@ pub mod testing {
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
     pub fn query(store: &super::Store, filter: &crate::Filter) -> crate::Result<Box<dyn tantivy::query::Query>> {
         filter.check_depth()?;
-        store.build(filter)
+        store.build_live(filter)
     }
     /// Turns the scan search on or off for one open store (`SCAN_SEARCH`), also for the queries that its writer
     /// thread runs (a delete by filter). Returns what it was.
@@ -1548,8 +1560,8 @@ pub mod testing {
     /// (Tantivy's executor), as a search on the search threads does: the scan of several segments at once.
     pub fn count_on_threads(store: &super::Store, filter: &crate::Filter, threads: usize) -> crate::Result<u64> {
         filter.check_depth()?;
-        let q = store.build(filter)?;
-        let s = store.searcher();
+        let (s, packs) = store.spans();
+        let q = store.build(&crate::packs::At::new(&s, &packs), filter)?;
         let pool = tantivy::Executor::multi_thread(threads, "magpie-test-search-")?;
         Ok(s.search_with_executor(&*q, &tantivy::collector::Count, &pool, tantivy::query::EnableScoring::disabled_from_searcher(&s))? as u64)
     }
