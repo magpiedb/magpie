@@ -138,14 +138,15 @@ Placeholder names. Each row says where the design allows two readings, or says n
 
 ## Report
 
-GATE 8 PARTLY 78ecdf65
+GATE 8 DONE 9ffe65eb
 
 Gate 8 is built on the branch `claude/pack-gate8`, in the test format only. Its stop rule is the planted text in
-any file: no test found it. It is PARTLY and not DONE for the reasons of "What is NOT done", first of all:
+any file: no test found it. The first line names the last commit of code and tests; this page came after it.
 
-- **The base did not move.** `origin/claude/pack-int2` was still `b9e128e4` at the end: the merge of `main` (its
-  stage 2) is not in it, so it is not in this branch.
-- **No time is measured**, by the rules of the task: not the time of a pack that is made again, not of a purge.
+- **DONE means:** each part of row 8 of section 13 is built and has its test, and the four whole modes ran.
+- **It does not mean** measured or reviewed. See "What is NOT done": no time, one planted bug with no test.
+- **The base:** `origin/claude/pack-int2` at `2c94bb2b` is merged in. It holds `main` as of `b33b601a`, since the start
+  of this branch; its two later commits change pages only. `main` has 48 commits more by now: not merged here.
 
 ### What is built
 
@@ -166,7 +167,7 @@ any file: no test found it. It is PARTLY and not DONE for the reasons of "What i
 | file | tests | what they hold |
 |---|---|---|
 | `tests/pack_again.rs` | 3 | one pack FILE made again with no store, 60 seeds and 3 generations each; the bytes of a dead row; the stand-in, byte for byte. It runs in every build |
-| `tests/pack_purge.rs` | 6 | the stop rule after a delete and a replace; a drop; the rule of a third; an older tokenizer; readers over a purge; a purge next to a job at 5 steps |
+| `tests/pack_purge.rs` | 8 | the stop rule after a delete and a replace; a drop; the rule of a third; an older tokenizer; readers over a purge; a purge next to a job at 5 steps; a wrong writer that the check refuses; a drop next to a deleted document |
 | `tests/pack_purge_stops.rs` | 2 | a child ends itself at each of 17 steps, with pieces and without; then an open and the purge again |
 | `tests/pack_purge_race.rs` | 2 | purges, deletes and drops next to the thread of the jobs, 12 stores; the retention timer next to the thread |
 | `tests/model.rs` | `model_packs` | a round of packs made again after its commits; no dead row and rule I4 after each purge |
@@ -201,7 +202,32 @@ store with packs, which made again or removed 6 packs.
 
 ### Test counts, in each mode
 
-IN WORK: the four whole modes run now. This part is filled in at the next push.
+One machine: a cloud container with 4 CPUs, as root, Linux. Counts, no times.
+
+`cargo test --release --no-fail-fast -p magpiedb [--features ..] -- --test-threads=4`. The two rows of the test
+format have `--target-dir target/test-feature-test-next-format`.
+
+| mode | passed | failed | ignored |
+|---|---|---|---|
+| normal build, pieces on | 1,143 | 2 | 63 |
+| normal build, `--features pieces-off-default` | 1,143 | 2 | 63 |
+| `--features test-next-format`, pieces on | 1,234 | 2 | 63 |
+| `--features test-next-format,pieces-off-default` | 1,235 | 2 | 63 |
+
+- **The 2 failures** are the same in every mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
+  `check_only_reads_and_every_command_removes_a_leftover` of `tests/upgrade.rs`. They fail for root (known).
+- **Against the base** (`review/pack-int2.md`: 1,140 and 1,222): 3 tests more in a normal build
+  (`tests/pack_again.rs`), and the tests of the gate in the test format.
+- **Which code.** No code of the product changed after `e55bcbf0`, where the runs began. Tests came later, so
+  the rows differ: the two rows of the test format ran while three tests were added.
+- **The normal modes** ran on `7ee9c6ae`, a second time: the first try was stopped by a time limit of this
+  machine while it compiled.
+- **On the last commit of tests** the four files of the gate ran again in the test format, pieces on: 3, 8, 2
+  and 2 tests, 0 failed. So that mode has 1,237 tests now. The four whole runs were NOT made again.
+- **Other things ran next to the runs:** the planted bugs and builds of this gate. A run is slower then, and
+  no count changes.
+- `cargo check --workspace --all-targets` passes. With `--features test-next-format` it passes without the two
+  packages (`--exclude magpie-node --exclude magpie-python`), which do not build there since gate 5.
 
 ### The planted bugs
 
@@ -268,7 +294,7 @@ four test files of the gate (the race test with 4 seeds). Result: `results/pack-
 
 ### What is NOT done
 
-- **The merge of `main`.** See the top. The four whole modes ran on the base `b9e128e4` with gate 8.
+- **One planted bug has no test** (bug 18): a drop between the snapshot of a round and its commit.
 - **Times and memory.** Not measured: a pack made again (zstd 19 in the product shape), its check, a purge with
   many packs. The memory of `remake` is not counted: one frame, the writer, the open old pack.
 - **One round makes every due pack before its one commit.** The disk needs room for all new files at once. A
