@@ -1048,3 +1048,82 @@ fn the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans() {
         testing::CUT_ALL.set(false);
     }
 }
+
+/// Readers count while the writer moves spans into packs, one run in each commit, with other writes between. A
+/// span with the mark is live in one snapshot and packed in the next: it is counted once in each, never twice and
+/// never not at all. And no reader gets a query of one snapshot on another (D-pack-6b-2).
+#[test]
+fn readers_count_the_same_while_spans_move_into_packs() {
+    let dir = Dir::new("moving");
+    let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
+    let st = Store::open(dir.0.join("store"), opts.clone()).unwrap();
+    let mut rng = Rng(0x30B);
+    const RUNS: usize = 24;
+    for t in 0..RUNS {
+        let mut spans = run(&mut rng, &format!("m{t:02}"), 3, t as i64 * 1000);
+        spans[1].input = format!("{} anchormark {}", words(&mut rng, 5, 5), words(&mut rng, 5, 5));
+        for (i, s) in spans.iter_mut().enumerate() {
+            if i != 1 {
+                (s.input, s.output) = (s.input.replace("anchormark", ""), s.output.replace("anchormark", ""));
+            }
+            s.status = Status::Unset;
+            s.error = None;
+        }
+        st.write(spans).unwrap();
+    }
+    st.commit().unwrap();
+    let reader = Store::open(dir.0.join("store"), Options { read_only: true, ..opts }).unwrap();
+    let mark = word("anchormark");
+    let not_mark = Filter { not: Some(Box::new(mark.clone())), kind: Some("agent_run".into()), ..Default::default() };
+    let traces: TraceQuery = serde_json::from_value(json!({"anySpan": [{"text": {"words": "anchormark"}}], "limit": 0})).unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let asked = AtomicU64::new(0);
+    std::thread::scope(|scope| {
+        for who in 0..3 {
+            let (st, reader, done, asked, mark, not_mark, traces) = (&st, &reader, &done, &asked, &mark, &not_mark, &traces);
+            scope.spawn(move || {
+                while !done.load(Relaxed) {
+                    // Two readers ask the store of the writer, one a read-only store that follows it.
+                    let on = if who == 2 { reader } else { st };
+                    if who == 2 {
+                        on.refresh().unwrap();
+                    }
+                    assert_eq!(on.count(mark).unwrap(), RUNS as u64, "the spans with the mark");
+                    assert_eq!(on.find_traces(traces).unwrap().count, RUNS as u64, "the runs with the mark");
+                    // The first span of each run is an `agent_run` with no mark: the runs of this test, and the others.
+                    assert!(on.count(not_mark).unwrap() >= RUNS as u64, "the first spans, which have no mark");
+                    asked.fetch_add(3, Relaxed);
+                }
+            });
+        }
+        for t in 0..RUNS {
+            testing::publish_packs(&st, &[format!("m{t:02}")], Some(small_shape())).unwrap();
+            // Other writes between: a new run with no mark, a replaced span of a packed run, a deleted run.
+            let other = run(&mut rng, &format!("x{t:02}"), 2, 500_000 + t as i64).into_iter().map(|mut s| {
+                (s.input, s.output) = (s.input.replace("anchormark", ""), s.output.replace("anchormark", ""));
+                s
+            });
+            st.write(other.collect::<Vec<_>>()).unwrap();
+            if t % 3 == 0 {
+                let mut again = st.get_span(&format!("m{t:02}"), &format!("m{t:02}-s02")).unwrap().unwrap();
+                again.output = words(&mut rng, 6, 1);
+                st.upsert(vec![again]).unwrap();
+            }
+            if t % 4 == 3 {
+                st.delete_trace(&format!("x{:02}", t - 1)).unwrap();
+            }
+            st.commit().unwrap();
+        }
+        // Each reader asks the last snapshot too.
+        let at = asked.load(Relaxed);
+        while asked.load(Relaxed) < at + 30 {
+            std::thread::yield_now();
+        }
+        done.store(true, Relaxed);
+    });
+    let rule = testing::pack_rule(&st).unwrap();
+    println!("pack_store_search: {} answers of 3 readers while {} packs were published; at the end {} packed documents, {} dead rows", asked.load(Relaxed), rule.packs, rule.packed, rule.dead_rows);
+    assert_eq!(rule.packs, RUNS as u64);
+    assert!(rule.dead_rows > 0);
+    assert_eq!(st.count(&mark).unwrap(), RUNS as u64);
+}

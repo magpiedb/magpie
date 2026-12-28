@@ -25,7 +25,7 @@ bugs=[
  # packs/ask.rs: the glue
  ("the live query answers for packed documents too", A, "vec![Box::new(Unpacked(live)), Box::new(rows)]", "vec![live, Box::new(rows)]"),
  ("a deleted document keeps its row alive", A, "                if seg.is_deleted(doc) {\n                    continue;\n                }\n                let i = set.place(ids.first(doc))?;\n                let open", "                let i = set.place(ids.first(doc))?;\n                let open"),
- ("no row of a pack is dead", A, "                    dead.minus(&live);", ""),
+ ("every row of a pack is dead", A, "                    dead.minus(&live);", ""),
  ("the last pack is not asked", A, "            let Some(&i) = order.get(next.fetch_add(1, Relaxed)) else { break };", "            let Some(&i) = order.get(next.fetch_add(1, Relaxed)).filter(|i| **i + 1 < set.packs.len() || set.packs.len() == 1) else { break };\n            let _ = &live;"),
  ("the answer of a pack is kept in the place of its turn, not of the pack", A, "            got.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);", "            let turn = order.iter().position(|o| *o == i).map_or(i, |t| { let mut sorted = order.clone(); sorted.sort_unstable(); sorted[t] });\n            got.lock().unwrap_or_else(|e| e.into_inner())[turn] = Some(r);"),
  ("a pack that fails counts as a pack with no row", A, "                (Some(Err(e)), _) => return Err(through(e)),", "                (Some(Err(_)), _) => None,"),
@@ -52,6 +52,7 @@ bugs=[
  ("a query with a text runs on another snapshot with the rows of its own", A, "        if !self.at.0.spans.segment_readers().iter().any(|s| s.segment_id() == seg.segment_id() && s.delete_opstamp() == seg.delete_opstamp()) {", "        if false {", ['--lib', 'packs::']),
  ("the delete by a filter: the filter is built with no packs", D, "DeleteTraces::Filter(tf) => match self.joined(&At::new(&spans, &packs), &spans, &ts, tf)? {", "DeleteTraces::Filter(tf) => match self.joined(&At::alone(&spans), &spans, &ts, tf)? {"),
  ("the steps of a trace list: the rows of a step are built with no packs", ST, "self.run(spans, &*self.build(at, &st.span)?, &c, true)?", "self.run(spans, &*self.build(&At::alone(spans), &st.span)?, &c, true)?"),
+ ("no row of a pack is dead", A, "                    dead.minus(&live);", "                    dead.clear();"),
 ]
 TESTS=os.environ.get('PLANT_TESTS','pack_store_search,pack_store_search_l1').split(',')
 def main():
