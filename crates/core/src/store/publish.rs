@@ -100,10 +100,11 @@ pub struct PackStatus {
 /// 1: the first document keeps a text of its own. 2: the second document names the row of the first. 3: the first
 /// document names a row after the last one of the pack. 4: the first document has `pk_row` and no `pk_pack`. 5: the
 /// first document has a word of a words field. 6: the first document has an own piece in a column. 7: the first
-/// document has a fact that its source has not (a second name).
+/// document has a fact that its source has not (a second name). 8: the first document names another pack.
+/// 9: the first document has a fact in a column that its source has not (a second count of tokens).
 ///
-/// 1 to 7: step 6 of the check (5.3) is left out, so the documents are published: for the tests of rule I4 and of
-/// the readers. 101 to 107: the same documents with the check on: the job must fail.
+/// 1 to 9: step 6 of the check (5.3) is left out, so the documents are published: for the tests of rule I4 and of
+/// the readers. 101 to 109: the same documents with the check on: the job must fail.
 pub(crate) static WRONG: AtomicU64 = AtomicU64::new(0);
 
 /// `testing::PACK_ABORT_AT`: the process ends itself (`abort`) when a job or a publish comes to this step. 0: never.

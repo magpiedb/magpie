@@ -1,0 +1,721 @@
+[
+ {
+  "bug": "a write to a candidate does not cancel the job",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_touch_of_a_candidate_cancels_the_job",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "a delete of a candidate trace does not cancel the job",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_touch_of_a_candidate_cancels_the_job",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "a delete of traces that takes a candidate does not cancel the job",
+  "file": "delete.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_touch_of_a_candidate_cancels_the_job"
+  ]
+ },
+ {
+  "bug": "a drop by time does not cancel the job",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_touch_of_a_candidate_cancels_the_job"
+  ]
+ },
+ {
+  "bug": "a purge does not cancel the job",
+  "file": "delete.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_touch_of_a_candidate_cancels_the_job",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments"
+  ]
+ },
+ {
+  "bug": "a rebuild of an hour does not cancel the job",
+  "file": "store.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "the watch takes a candidate with a write that waits for a commit",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate"
+  ]
+ },
+ {
+  "bug": "the watch takes a candidate with a write in the quiet time",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate"
+  ]
+ },
+ {
+  "bug": "the writer watches the candidates of a snapshot that is not the last",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the publish does not look if a candidate was touched",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_touch_of_a_candidate_cancels_the_job",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the publish does not commit first what waits",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap"
+  ]
+ },
+ {
+  "bug": "the delete of the swap takes the packed documents of the traces too",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_reader_gives_the_bytes_of_the_control",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the delete of the swap takes the traces that are not in the pack",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader",
+   "a_job_does_not_start_without_room_on_the_volume",
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_text_condition_reads_no_packed_span_yet",
+   "a_trace_over_a_limit_stays_live",
+   "a_trace_over_a_limit_stays_live_and_is_counted",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_01_a_store_with_pieces_and_one_without_make_the_same_pack",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live",
+   "step_03_every_document_of_a_trace_goes_in_one_commit",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_06_a_late_span_after_a_reopen_owns_its_pieces_and_the_next_one_points_to_it",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_08_a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "step_09_a_publish_rebuilds_no_hour",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "step_14_a_stop_after_the_swap_with_late_spans_in_the_log",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_old_delete_of_a_replaced_span_does_not_take_its_packed_copy",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the swap leaves out the ready segment",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader",
+   "a_job_does_not_start_without_room_on_the_volume",
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_trace_over_a_limit_stays_live",
+   "a_trace_over_a_limit_stays_live_and_is_counted",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_01_a_store_with_pieces_and_one_without_make_the_same_pack",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live",
+   "step_03_every_document_of_a_trace_goes_in_one_commit",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_06_a_late_span_after_a_reopen_owns_its_pieces_and_the_next_one_points_to_it",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_08_a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "step_09_a_publish_rebuilds_no_hour",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "step_14_a_stop_after_the_swap_with_late_spans_in_the_log",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_old_delete_of_a_replaced_span_does_not_take_its_packed_copy",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the swap leaves the tables of the packed traces in the cache",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_packed_span_that_is_replaced",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the commit of the swap does not name the pack",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_pack_file_of_another_length_stops_the_open",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_06_a_late_span_after_a_reopen_owns_its_pieces_and_the_next_one_points_to_it",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_08_a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "step_14_a_stop_after_the_swap_with_late_spans_in_the_log",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_old_delete_of_a_replaced_span_does_not_take_its_packed_copy",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the next pack takes the id of the pack before",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the snapshot after the swap has the packs of before",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader",
+   "a_job_does_not_start_without_room_on_the_volume",
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_trace_over_a_limit_stays_live",
+   "a_trace_over_a_limit_stays_live_and_is_counted",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_01_a_store_with_pieces_and_one_without_make_the_same_pack",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live",
+   "step_03_every_document_of_a_trace_goes_in_one_commit",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_08_a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "step_09_a_publish_rebuilds_no_hour",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_old_delete_of_a_replaced_span_does_not_take_its_packed_copy",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the open leaves the files of packs/ that no commit names",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name"
+  ]
+ },
+ {
+  "bug": "the open removes the pack that the commit names",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "every_reader_gives_the_bytes_of_the_control",
+   "step_06_a_late_span_after_a_reopen_owns_its_pieces_and_the_next_one_points_to_it",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the open does not clean packs/",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name"
+  ]
+ },
+ {
+  "bug": "a ready segment is no group of its own: an old delete reaches it",
+  "file": "bulk.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "bulk::tests::a_ready_segment_is_not_reached_by_a_delete_that_came_before_it"
+  ]
+ },
+ {
+  "bug": "a store with packs pushes plain deletes",
+  "file": "store.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "a trace with a span after the cutoff is a candidate",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "the_text_that_is_left_in_the_index_after_the_merges"
+  ]
+ },
+ {
+  "bug": "a packed document is read and packed again",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_trace_over_a_limit_stays_live_and_is_counted",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the candidates are not the oldest first",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_03_every_document_of_a_trace_goes_in_one_commit"
+  ]
+ },
+ {
+  "bug": "a trace over a limit is read again by every job",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_trace_over_a_limit_stays_live_and_is_counted",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live"
+  ]
+ },
+ {
+  "bug": "a pack is never closed",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_has_a_least_size_and_is_closed_at_its_size"
+  ]
+ },
+ {
+  "bug": "a pack under the least size is made",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_has_a_least_size_and_is_closed_at_its_size"
+  ]
+ },
+ {
+  "bug": "a job starts with no room on the volume",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_does_not_start_without_room_on_the_volume"
+  ]
+ },
+ {
+  "bug": "the job reads the own pieces of a text only",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_job_does_not_start_without_room_on_the_volume",
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_01_a_store_with_pieces_and_one_without_make_the_same_pack",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live",
+   "step_03_every_document_of_a_trace_goes_in_one_commit",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_06_a_late_span_after_a_reopen_owns_its_pieces_and_the_next_one_points_to_it",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_08_a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "step_09_a_publish_rebuilds_no_hour",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "step_14_a_stop_after_the_swap_with_late_spans_in_the_log",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_old_delete_of_a_replaced_span_does_not_take_its_packed_copy",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "a document that cannot be read is left out of its trace, and the trace is packed",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live"
+  ]
+ },
+ {
+  "bug": "the row of a text is the row of the output alone",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader",
+   "a_job_does_not_start_without_room_on_the_volume",
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_pack_file_of_another_length_stops_the_open",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_text_condition_reads_no_packed_span_yet",
+   "a_trace_over_a_limit_stays_live",
+   "a_trace_over_a_limit_stays_live_and_is_counted",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_01_a_store_with_pieces_and_one_without_make_the_same_pack",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live",
+   "step_03_every_document_of_a_trace_goes_in_one_commit",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_06_a_late_span_after_a_reopen_owns_its_pieces_and_the_next_one_points_to_it",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_08_a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "step_09_a_publish_rebuilds_no_hour",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "step_14_a_stop_after_the_swap_with_late_spans_in_the_log",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_old_delete_of_a_replaced_span_does_not_take_its_packed_copy",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "two documents of a trace get the row of each other",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again",
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader",
+   "a_job_does_not_start_without_room_on_the_volume",
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_pack_file_of_another_length_stops_the_open",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_text_condition_reads_no_packed_span_yet",
+   "a_trace_over_a_limit_stays_live",
+   "a_trace_over_a_limit_stays_live_and_is_counted",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_01_a_store_with_pieces_and_one_without_make_the_same_pack",
+   "step_02_a_trace_with_a_piece_that_has_no_live_owner_stays_live",
+   "step_03_every_document_of_a_trace_goes_in_one_commit",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "step_05_a_span_with_the_old_prompt_right_after_the_swap_owns_its_text",
+   "step_06_a_late_span_after_a_reopen_owns_its_pieces_and_the_next_one_points_to_it",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_08_a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "step_09_a_publish_rebuilds_no_hour",
+   "step_10_a_delete_and_a_drop_take_packed_and_live_documents",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments",
+   "step_13_a_late_span_that_changes_which_span_gives_the_preview",
+   "step_14_a_stop_after_the_swap_with_late_spans_in_the_log",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_old_delete_of_a_replaced_span_does_not_take_its_packed_copy",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the document of a packed span has the pack id of the pack before",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish",
+   "a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate",
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control",
+   "only_a_trace_whose_every_span_is_old_is_a_candidate",
+   "step_07_a_packed_span_that_is_replaced",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments",
+   "step_15_pieces_off_and_on_between_two_opens",
+   "the_status_counts_packs_rows_and_jobs",
+   "the_text_that_is_left_in_the_index_after_the_merges",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the check of the file is left out (5.3, steps 1 to 5)",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
+ },
+ {
+  "bug": "the check of the documents is left out (5.3, step 6)",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
+ },
+ {
+  "bug": "step 6 takes two documents that name one row",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
+ },
+ {
+  "bug": "step 6 does not compare the facts of a document with its source",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
+ },
+ {
+  "bug": "step 6 takes a document of another pack",
+  "file": "pack_job.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "step 6 does not look for words of a text in the new segment",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
+ },
+ {
+  "bug": "step 6 does not look for pieces in the new segment",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
+ },
+ {
+  "bug": "step 6 leaves the columns out of the facts",
+  "file": "pack_job.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "a job that does not publish leaves its files in packs/",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "an_open_removes_every_file_of_packs_that_the_commit_does_not_name",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "step_03_every_document_of_a_trace_goes_in_one_commit",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments",
+   "the_status_counts_packs_rows_and_jobs"
+  ]
+ },
+ {
+  "bug": "a job that has ended keeps the watch of the writer",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing",
+   "a_pack_has_a_least_size_and_is_closed_at_its_size",
+   "every_touch_of_a_candidate_cancels_the_job",
+   "step_04_a_write_after_the_snapshot_cancels_the_job",
+   "writes_replaces_and_deletes_race_with_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "the status counts a dead row as live",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "step_07_a_packed_span_that_is_replaced",
+   "the_status_counts_packs_rows_and_jobs"
+  ]
+ },
+ {
+  "bug": "the status does not count a job that was cancelled",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "step_04_a_write_after_the_snapshot_cancels_the_job"
+  ]
+ }
+]

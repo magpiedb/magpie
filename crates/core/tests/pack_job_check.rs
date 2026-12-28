@@ -21,7 +21,7 @@ use magpiedb::*;
 include!("pack_job_support/common.rs");
 
 /// Each wrong document of `testing::publish_wrong` with the check on, and what step 6 says of it.
-const WRONG_DOCUMENTS: [(u64, &str); 7] = [
+const WRONG_DOCUMENTS: [(u64, &str); 9] = [
     (101, "words in the list of the field \"input\""),
     (102, "two documents name the row 0"),
     (103, "names the row 4000000000"),
@@ -29,6 +29,8 @@ const WRONG_DOCUMENTS: [(u64, &str); 7] = [
     (105, "words in the list of the field \"w_in\""),
     (106, "values in the column p_in"),
     (107, "does not have the facts of its source document"),
+    (108, "has the pack numbers [7]"),
+    (109, "does not have the facts of its source document"),
 ];
 
 /// Wrong pack writers (`pack::write::testing::plant`), each with a word of what the check of the file says. The

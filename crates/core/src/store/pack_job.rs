@@ -682,10 +682,13 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
                 (5, 0) => document.add_text(fs.w[0], "stray"),
                 (6, 0) => document.add_u64(fs.p[0], 7),
                 (7, 0) => document.add_text(fs.name, "a name that the source does not have"),
+                (9, 0) => document.add_u64(fs.total_tokens, 123_456_789),
                 _ => {}
             }
-            if (wrong % 100, written) != (4, 0) {
-                document.add_u64(pk_pack, id);
+            match (wrong % 100, written) {
+                (4, 0) => {}
+                (8, 0) => document.add_u64(pk_pack, id + 7),
+                _ => document.add_u64(pk_pack, id),
             }
             document.add_u64(pk_row, names);
             docs_out.add_document(AddOperation { opstamp: 0, document })?;
@@ -733,7 +736,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         }
     };
     check::check(&path, &folder, id, 0, made.rows, &mut source).map_err(fault)?;
-    if !(1..=7).contains(&wrong) {
+    if !(1..=9).contains(&wrong) {
         check_segment(ctx, &segment, id, &rows, &mut facts)?;
     }
     let named = {

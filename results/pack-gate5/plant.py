@@ -53,9 +53,9 @@ bugs=[
  ("the row of a text is the row of the output alone", J, "            if let Some(over) = writer.row(&input, &output, *started_at).map_err(fault)? {", "            if let Some(over) = writer.row(\"\", &output, *started_at).map_err(fault)? {"),
  # store/pack_job.rs: the documents and the check (5.3)
  ("two documents of a trace get the row of each other", J, "        by_row.sort_unstable_by_key(|(row, ..)| *row);", "        by_row.sort_unstable_by_key(|(row, ..)| *row);\n        if by_row.len() > 1 {\n            let n = by_row.len();\n            let (a, b) = (by_row[0].0, by_row[n - 1].0);\n            (by_row[0].0, by_row[n - 1].0) = (b, a);\n        }"),
- ("the document of a packed span has the pack id of the pack before", J, "                document.add_u64(pk_pack, id);", "                document.add_u64(pk_pack, id.saturating_sub(1));"),
+ ("the document of a packed span has the pack id of the pack before", J, "                _ => document.add_u64(pk_pack, id),", "                _ => document.add_u64(pk_pack, id.saturating_sub(1)),"),
  ("the check of the file is left out (5.3, steps 1 to 5)", J, "    check::check(&path, &folder, id, 0, made.rows, &mut source).map_err(fault)?;", "    let _ = &mut source;"),
- ("the check of the documents is left out (5.3, step 6)", J, "    if !(1..=7).contains(&wrong) {\n        check_segment(", "    if false {\n        check_segment("),
+ ("the check of the documents is left out (5.3, step 6)", J, "    if !(1..=9).contains(&wrong) {\n        check_segment(", "    if false {\n        check_segment("),
  ("step 6 takes two documents that name one row", J, "        if std::mem::replace(&mut named[row as usize], true) {", "        if std::mem::replace(&mut named[row as usize], true) && false {"),
  ("step 6 does not compare the facts of a document with its source", J, "        if facts.of(&seg, doc, &d, true).map_err(|e| differs(e.to_string()))? != source.facts {", "        if facts.of(&seg, doc, &d, true).map_err(|e| differs(e.to_string()))? != source.facts && false {"),
  ("step 6 takes a document of another pack", J, "            ([pack], [row]) if *pack == id => *row,", "            ([_], [row]) => *row,"),
