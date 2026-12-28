@@ -216,7 +216,7 @@ What the seven say:
 - **B4:** no test touches a trace that the job let go because the pack was full. With the bug such a touch
   cancels a job that it must not cancel.
 - **B1:** no test can catch it. Every stop is `abort`, and the page cache of the system lives on. See F6.
-- **B7 and B8 change nothing today.** The commit of step 1 settles the groups (`store.rs:4399`), and the reader of
+- **B7 and B8 change nothing today.** The commit of step 1 settles the groups (`store.rs:4401`), and the reader of
   the writer is shown right after each reload. They are second guards. A second guard with no test goes in the
   next change.
 - **B11** is caught by the model test alone, by a random case. `lessons.md` says such a catch can be luck: a test
