@@ -80,6 +80,8 @@ pub const WORDS_NOW: usize = 13;
 pub const WORDS_LATER: usize = 14;
 pub const WORDS_OF_A_HELPER: usize = 15;
 pub const WORDS_WITH_NO_ROOM: usize = 16;
+/// Note of W: the most documents of a batch that waited at once (in a load, for the words of a text with a pointer).
+pub const MOST_WAITING: usize = 17;
 
 /// The accounts of one writer: W, and inside it the word cache and the reload sublimit (of the phase `Load`: its
 /// blocks are a load's own, `piece_memory::Account::sub_as`). The counts are on W (`COUNT_NAMES`).
