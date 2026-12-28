@@ -1,0 +1,13 @@
+https://github.com/magpiedb/magpie/actions/runs/52089081416
+CAUGHT: before: the writer store opens every segment again: the_merge_rule_reads_no_folder_and_looks_only_at_new_segments
+      the readers opened 18 segments after one commit, with 8 span segments before it
+CAUGHT: new deletes of an open segment are not seen: a_reload_opens_only_what_is_new
+      assertion `left == right` failed: the delete of 4
+        left: 0
+       right: 1
+CAUGHT: the readers of a merged segment are kept: a_reload_opens_only_what_is_new
+      assertion `left == right` failed
+        left: 11
+       right: 9
+PASSES with no plant: the_merge_rule_reads_no_folder_and_looks_only_at_new_segments
+PASSES with no plant: a_reload_opens_only_what_is_new

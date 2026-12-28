@@ -409,7 +409,11 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         }
         Ok(())
     };
-    for _ in 0..CLAIM_ROUNDS {
+    for try_no in 1..=CLAIM_ROUNDS {
+        if try_no > 1 {
+            // At most `CLAIM_ROUNDS` lines. Without them a start that loses this race looks as if it hangs.
+            eprintln!("magpie-server: {url}: another writer made a manifest during this start, so it looks again (try {try_no} of {CLAIM_ROUNDS})");
+        }
         let note = read_note(dir)?;
         let restoring = dir.join(RESTORING).exists();
         let has_store = !restoring && magpiedb::internals::live_folder_of_any(dir)?.join("meta.json").exists();
