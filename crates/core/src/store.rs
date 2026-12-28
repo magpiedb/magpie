@@ -53,6 +53,8 @@ use crate::{switch, tokenizer, Error, Result, Score, Span};
 mod delete;
 mod known;
 #[cfg(feature = "test-next-format")]
+pub(crate) mod pack_job;
+#[cfg(feature = "test-next-format")]
 pub(crate) mod publish;
 pub(crate) mod upgrade;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
@@ -316,6 +318,11 @@ pub struct Options {
     /// An upgrade is a decision. The store takes no writes while it runs, it needs room for a second copy, and from its
     /// publish on the build that wrote the store refuses it.
     pub upgrade: Upgrade,
+    /// The tight pack (ANU-157, docs/pack-design.md section 11), in the test format only: the texts of a trace go
+    /// into a pack when each of its spans started longer ago than this. None (the default): no pack is made; the
+    /// packs that the store has stay readable.
+    #[cfg(feature = "test-next-format")]
+    pub pack_after: Option<Duration>,
 }
 
 // (A panic of `on_retention_drop` is caught on the writer thread, after the drop is done.)
@@ -355,6 +362,8 @@ impl Default for Options {
             max_sink_bytes: 256 << 20,
             strict_log: false,
             upgrade: Upgrade::Never,
+            #[cfg(feature = "test-next-format")]
+            pack_after: None,
         }
     }
 }
@@ -1453,19 +1462,64 @@ pub mod testing {
     pub fn packs(store: &super::Store) -> Vec<(u64, u32, String, u64)> {
         store.spans().1.named().into_iter().map(|n| (n.id, n.generation, n.file, n.len)).collect()
     }
-    /// The TEST-ONLY publish of one pack (docs/pack-design.md section 13, gate 3; docs/agent-pack-docs.md): every live
-    /// span of these traces that is not packed yet goes into one new pack, in one commit of the span index. For a
-    /// store with no traffic: no job, no touched rule, no ready segment (gate 5). `shape`: the choices of the pack
-    /// writer (None: `pack::write::SHAPE`). A trace over a limit of the writer stays live.
+    /// One pack of chosen traces, for a store with no traffic (the tests of gate 3, docs/agent-pack-docs.md): every
+    /// live span of these traces that is not packed yet goes into one new pack. It is one pack JOB (`pack_now`) with
+    /// no cutoff, no quiet time and no least size. `shape`: the choices of the pack writer (None:
+    /// `pack::write::SHAPE`). A trace over a limit of the writer stays live. A job that was cancelled or that failed
+    /// is an error.
     #[cfg(feature = "test-next-format")]
     pub fn publish_packs(store: &super::Store, traces: &[String], shape: Option<crate::pack::write::Shape>) -> crate::Result<super::publish::Published> {
-        let traces = traces.to_vec();
-        store.ask(|ack| super::Msg::Publish { traces, shape, ack })
+        // What waits is committed first, as the test publish of gate 3 did: a job reads the last commit.
+        store.commit()?;
+        let plan = PackPlan { traces: Some(traces.to_vec()), shape: shape.unwrap_or(crate::pack::write::SHAPE), quiet: std::time::Duration::ZERO, min_new: 0, ..PackPlan::before(i64::MAX) };
+        match pack_now(store, &plan, None)? {
+            PackOutcome::Done(done) | PackOutcome::Nothing(_, done) => Ok(done),
+            PackOutcome::Cancelled(why) => Err(super::refuse(format!("the pack job was cancelled: {why}"))),
+            PackOutcome::Failed(why) => Err(super::refuse(why)),
+        }
+    }
+    /// One pack job of the store, now, on the thread of the caller (store/pack_job.rs; docs/pack-design.md 5.2 to
+    /// 5.4). `look`: called with each step that the job itself comes to (`PACK_STEPS`: 10, 1, 2).
+    #[cfg(feature = "test-next-format")]
+    pub fn pack_now(store: &super::Store, plan: &PackPlan, look: Option<PackLook<'_>>) -> crate::Result<PackOutcome> {
+        let f = store.front.as_ref().ok_or(crate::Error::ReadOnly)?;
+        Ok(super::pack_job::run(&f.pack, plan, look))
     }
     #[cfg(feature = "test-next-format")]
-    pub use super::publish::Published;
-    /// The next test publishes write documents against rule I4 (store/publish.rs `WRONG`: 1 to 6; 0: right ones), for
-    /// the tests of the rule and of the readers' refusals. For the whole process: such a test has a file of its own.
+    pub use super::pack_job::{Look as PackLook, Plan as PackPlan, CLOSE_AT as PACK_CLOSE_AT, MIN_NEW as PACK_MIN_NEW};
+    #[cfg(feature = "test-next-format")]
+    pub use super::publish::{Outcome as PackOutcome, PackStatus, Published, STEPS as PACK_STEPS};
+    /// The process ends itself (`abort`) when a pack job or its publish comes to this step (`PACK_STEPS`). 0: never.
+    #[cfg(feature = "test-next-format")]
+    pub use super::publish::ABORT_AT as PACK_ABORT_AT;
+    /// The thread of the pack jobs (`Options::pack_after`) starts a job this often (ms).
+    #[cfg(feature = "test-next-format")]
+    pub static PACK_PERIOD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// For the jobs of that thread: the quiet time (ms), the least new text of a pack, the new text that closes one,
+    /// and 1 for small frames and pages. `u64::MAX`: as the product (one hour, 16 MiB, 64 MiB).
+    #[cfg(feature = "test-next-format")]
+    pub static PACK_THREAD: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(u64::MAX) }; 4];
+    /// What the writer did for pack jobs: publishes, and commits that a publish made first because a write waited.
+    #[cfg(feature = "test-next-format")]
+    pub fn pack_swaps(store: &super::Store) -> [u64; 2] {
+        let f = store.front.as_ref().expect("a store with a writer");
+        std::array::from_fn(|i| f.pack_swaps[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// What the span index of the snapshot still holds of texts: [dead documents, bytes of their stored texts, live
+    /// documents that are not packed, bytes of their stored texts, live packed documents]. It reads every stored
+    /// document that is not a live packed one: for a count of a test.
+    #[cfg(feature = "test-next-format")]
+    pub fn pack_text_left(store: &super::Store) -> crate::Result<[u64; 5]> {
+        super::pack_job::text_left(&store.fields, &store.spans().0)
+    }
+    /// The status of the packs of the store (docs/pack-design.md section 11).
+    #[cfg(feature = "test-next-format")]
+    pub fn pack_status(store: &super::Store) -> crate::Result<PackStatus> {
+        store.pack_status()
+    }
+    /// The next pack jobs write documents against rule I4 (store/publish.rs `WRONG`: 1 to 6 with no check of the
+    /// documents, 101 to 106 with it; 0: right ones), for the tests of the rule, of the readers' refusals and of
+    /// step 6 of the check. For the whole process: such a test has a file of its own.
     #[cfg(feature = "test-next-format")]
     pub fn publish_wrong(how: u64) {
         super::publish::WRONG.store(how, std::sync::atomic::Ordering::Relaxed);
@@ -2539,10 +2593,13 @@ enum Msg {
     Close(mpsc::SyncSender<Result<()>>),
     /// `Store::set_retention`: the retention from now on. The timer looks at once.
     Retention(Option<Duration>),
-    /// `testing::publish_packs`: the TEST-ONLY publish of a pack (store/publish.rs; docs/pack-design.md, gate 3). Only
-    /// a build with the test feature `test-next-format` has it.
+    /// A pack job starts (store/pack_job.rs; docs/pack-design.md 5.2, step 1): the writer watches its candidates.
+    /// Only a build with the test feature `test-next-format` has the two.
     #[cfg(feature = "test-next-format")]
-    Publish { traces: Vec<String>, shape: Option<crate::pack::write::Shape>, ack: mpsc::SyncSender<Result<publish::Published>> },
+    PackWatch { ask: publish::Ask, ack: mpsc::SyncSender<Result<publish::Watched>> },
+    /// The swap of a pack (5.4, `Writer::pack_publish`).
+    #[cfg(feature = "test-next-format")]
+    PackPublish { ready: Box<publish::Ready>, ack: mpsc::SyncSender<Result<publish::Outcome>> },
 }
 
 /// Shared by the callers and the writer thread.
@@ -2641,8 +2698,11 @@ struct Writer {
     packs: Vec<crate::packs::Named>,
     next_pack: u64,
     pack_set: Arc<crate::packs::Set>,
-    #[cfg_attr(not(feature = "test-next-format"), allow(dead_code))] // only a publish reads it, and only the test format has one (gate 3)
+    #[cfg_attr(not(feature = "test-next-format"), allow(dead_code))] // only a publish reads it, and only the test format has one
     pack_dir: (IndexDir, PathBuf),
+    /// The watch on the candidates of a pack job, and the last write to each trace (store/publish.rs).
+    #[cfg(feature = "test-next-format")]
+    packer: publish::Packer,
     merge_limit_docs: usize,
     /// The merge rules of the span index and of the traces index (`merge.rs`), as the index writers hold them: a
     /// purge asks them which segments to write again together (`purge_round`). The span rule gets a new cap when
@@ -2895,6 +2955,12 @@ impl Writer {
                 self.applied_spans += items.len() as u64;
                 testing::add_count(36, items.len() as u64);
                 self.number(items.iter().map(|x| x.trace_id.as_str()))?;
+                // The touched rule of a pack job (docs/pack-design.md 5.2): a write to a candidate cancels the job.
+                #[cfg(feature = "test-next-format")]
+                for x in &items {
+                    let num = self.pending[&x.trace_id].num;
+                    self.pack_touch(num, &x.trace_id, if replace { "a replace of a span of" } else { "a write to" });
+                }
                 let mut places = places.into_iter();
                 // The batch in work: the cut texts of its spans stay in memory until it is done (3.3).
                 self.batch += 1;
@@ -3282,6 +3348,8 @@ impl Writer {
             }
             Prepared::Nothing => {}
             Prepared::DeleteTrace(trace_id) => {
+                #[cfg(feature = "test-next-format")]
+                self.pack_touch_id(&trace_id);
                 // spans in one index; summary and scores in the other
                 let query = || -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)) };
                 let waiting = self.pending.get(&trace_id);
@@ -3779,6 +3847,9 @@ impl Writer {
             // The hour is the half-open range from `hour * HOUR_MS` to the next hour line (the floor rule, negative
             // times too). Where a line would pass the ends of `i64`, that end of the range is open.
             let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
+            // A rebuild of an hour of a candidate cancels a pack job (docs/pack-design.md 5.2).
+            #[cfg(feature = "test-next-format")]
+            self.pack_touch(self.pending[&trace_id].num, &trace_id, "a rebuild of an hour of");
             let p = &self.pending[&trace_id];
             let (num, mark) = (p.num, p.dirty[&hour]);
             let (mut committed, mut visits): (Vec<(usize, DocId)>, usize) = (Vec::new(), 0);
@@ -3944,6 +4015,9 @@ impl Writer {
         if report.spans_dropped == 0 {
             return Ok(report);
         }
+        // The oldest traces go, and they are the candidates of a pack job (docs/pack-design.md 5.2).
+        #[cfg(feature = "test-next-format")]
+        self.pack_cancel("a drop of old spans");
         self.retire_before.fetch_max(cutoff, Relaxed);
         // The traces with a span before the cutoff: those whose summary starts before it.
         let old_traces = before(fs.tr_started_at).weight(EnableScoring::disabled_from_schema(ts.schema()))?;
@@ -4793,17 +4867,28 @@ impl Writer {
                     next_drop = keep.map(|_| Instant::now());
                 }
                 #[cfg(feature = "test-next-format")]
-                Some(Msg::Publish { traces, shape, ack }) => {
-                    // An error before the first change of the index is an answer. After it, the index writer holds
-                    // a part of the swap: the writer fails (D68), and the next open applies the log again.
+                Some(Msg::PackWatch { ask, ack }) => {
                     let res = match failed(&shared) {
                         Some(e) => Err(e),
-                        None => self.publish_packs(&traces, shape).map_err(|(changed, e)| {
-                            if changed {
+                        None => Ok(self.pack_watch(ask)),
+                    };
+                    let _ = ack.send(res);
+                }
+                #[cfg(feature = "test-next-format")]
+                Some(Msg::PackPublish { ready, ack }) => {
+                    // An error before the first change of the index is an answer: the job failed, the store goes
+                    // on. After it, the index writer holds a part of the swap: the writer fails (D68), and the next
+                    // open applies the log again and removes the file of the pack.
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => match self.pack_publish(*ready) {
+                            Ok(done) => Ok(done),
+                            Err((false, e)) => Ok(publish::Outcome::Failed(e.to_string())),
+                            Err((true, e)) => {
                                 fail(&shared, &e);
+                                Err(e)
                             }
-                            e
-                        }),
+                        },
                     };
                     deadline = None;
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
@@ -5844,6 +5929,13 @@ struct Front {
     /// The queue of the log sink and its thread (`Options::log_sink`, sink.rs). None: no sink.
     sink: Option<Arc<crate::sink::Queue>>,
     sink_thread: Mutex<Option<JoinHandle<()>>>,
+    /// The pack jobs of the store (store/pack_job.rs), their thread (`Options::pack_after`), and the writer's counts.
+    #[cfg(feature = "test-next-format")]
+    pack: Arc<pack_job::Ctx>,
+    #[cfg(feature = "test-next-format")]
+    pack_thread: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(feature = "test-next-format")]
+    pack_swaps: Arc<[AtomicU64; 2]>,
     /// The last field: freed after everything above (`Store::stop` has joined the writer thread and the thread of
     /// the sink before).
     _lock: WriterLock,
@@ -6355,6 +6447,12 @@ impl Store {
             let tx: Queue = Arc::new(Mutex::new(None));
             remove_unfinished(&tindex, &tpath, true)?;
             remove_unfinished(&index, &path, true)?;
+            // The files of `packs/` that the last commit does not name: the pack and the temporary files of a job
+            // that did not publish (docs/pack-design.md 5.5). Only a format with packs has the folder.
+            #[cfg(feature = "test-next-format")]
+            if fields.pk.is_some() {
+                publish::clean_packs(&path, &packs)?;
+            }
             // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
             // Summaries are small, and their segments also hold scores, session rows and saved sums, which have
             // no trace time: the traces index writes a segment with many dead documents again, also after a drop.
@@ -6396,7 +6494,9 @@ impl Store {
                 crate::bulk::limits(&opts, cores, pieces).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l })
             });
             let mut w = Writer {
-                bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
+                // In a format with packs every delete of the span index knows which segments came after it: a ready
+                // segment of a pack job is one (`Bulk::add_ready`).
+                bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()).wrap_always(fields.pk.is_some()),
                 index: spans,
                 traces,
                 fields,
@@ -6418,6 +6518,8 @@ impl Store {
                 next_pack,
                 pack_set,
                 pack_dir: (pack_dir, path.clone()),
+                #[cfg(feature = "test-next-format")]
+                packer: publish::Packer::default(),
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
                 span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 34), merge_room(&space, &shared, 0)),
@@ -6607,6 +6709,8 @@ impl Store {
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
             let for_thread = shared.clone();
+            #[cfg(feature = "test-next-format")]
+            let pack_swaps = w.packer.swaps.clone();
             let left = testing::NO_THREAD_AT_OPEN.get();
             if left > 0 {
                 testing::NO_THREAD_AT_OPEN.set(left - 1);
@@ -6641,6 +6745,21 @@ impl Store {
                 }
             };
             let (sink, sink_thread) = sink.map_or((None, None), |(q, t)| (Some(q), Some(t)));
+            // The pack jobs (store/pack_job.rs): with `Options::pack_after` a thread makes them. A store with no
+            // log to apply (the build store of an upgrade, a repair) makes none.
+            #[cfg(feature = "test-next-format")]
+            let (pack, pack_thread) = {
+                let ctx = Arc::new(pack_job::Ctx::new(index.clone(), fields, snap.clone(), tx.clone(), owner_counts.clone(), path.clone(), space.clone(), shared.clone()));
+                let thread = match opts.pack_after.filter(|_| apply_log && commit_as.is_none() && fields.pk.is_some()) {
+                    Some(after) => {
+                        let ctx = ctx.clone();
+                        // (No thread: the store runs with no pack job, as with the option off.)
+                        std::thread::Builder::new().name("magpie-pack".into()).spawn(move || pack_job::thread(ctx, after)).ok()
+                    }
+                    None => None,
+                };
+                (ctx, thread)
+            };
             Some(Front {
                 wal,
                 tx,
@@ -6652,6 +6771,12 @@ impl Store {
                 build: commit_as.is_some(),
                 sink,
                 sink_thread: Mutex::new(sink_thread),
+                #[cfg(feature = "test-next-format")]
+                pack,
+                #[cfg(feature = "test-next-format")]
+                pack_thread: Mutex::new(pack_thread),
+                #[cfg(feature = "test-next-format")]
+                pack_swaps,
                 _lock: lock,
             })
         };
@@ -6918,6 +7043,12 @@ impl Store {
 
     /// Can the store take writes? It reads memory and the free space of the volume (one `statvfs`, at most every
     /// 50 ms): cheap enough for a health check. `Health::Failed` stays until the store is closed and opened again.
+    #[cfg(feature = "test-next-format")]
+    pub(crate) fn pack_status(&self) -> Result<publish::PackStatus> {
+        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
+        f.pack.status()
+    }
+
     pub fn health(&self) -> Health {
         let Some(f) = &self.front else { return Health::ReadOnly };
         if let Some(why) = f.shared.failed.lock().unwrap().clone() {
@@ -7192,8 +7323,15 @@ impl Store {
     /// the answer.
     fn stop(&self) -> Result<()> {
         let Some(f) = &self.front else { return Ok(()) };
+        // The thread of the pack jobs ends first: a job that waits for the writer gets no answer and ends.
+        #[cfg(feature = "test-next-format")]
+        f.pack.end();
         f.tx.lock().unwrap().take(); // the thread sees the queue close, commits what is left, and ends
         if let Some(t) = f.thread.lock().unwrap().take() {
+            let _ = t.join();
+        }
+        #[cfg(feature = "test-next-format")]
+        if let Some(t) = f.pack_thread.lock().unwrap().take() {
             let _ = t.join();
         }
         let Some(q) = &f.sink else { return Ok(()) };

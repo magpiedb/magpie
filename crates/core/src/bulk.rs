@@ -416,6 +416,9 @@ pub(crate) struct Bulk {
     groups: u64,
     born: Born,
     counts: Counts,
+    /// Every delete is a `Before`, also in a store that never made a group: the store can get a ready segment of a
+    /// pack job (`add_ready`). Only a format with packs sets it.
+    always: bool,
 }
 
 /// What a store did with its groups (`testing::bulk_counts`): groups, their segments, documents taken out of a group by a
@@ -424,7 +427,32 @@ pub(crate) type Counts = Arc<[std::sync::atomic::AtomicU64; 6]>;
 
 impl Bulk {
     pub fn new(limits: Option<Limits>, index: &Index, ids: [Field; 2], counts: Counts) -> Bulk {
-        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts }
+        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts, always: false }
+    }
+
+    pub fn wrap_always(mut self, on: bool) -> Bulk {
+        self.always = on;
+        self
+    }
+
+    /// The delete of the swap of a pack (store/publish.rs; docs/pack-design.md 5.4, step 4), right before `add_ready`:
+    /// always a `Before`, so it passes over the ready segment whatever its query says.
+    #[cfg(feature = "test-next-format")]
+    pub fn delete_before_ready(&self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
+        w.delete_query(Box::new(Before { query: query.into(), groups: self.groups, born: self.born.clone() }))?;
+        Ok(())
+    }
+
+    /// The ready segment of a pack job (5.4, step 5). It counts as a group of its own, so no delete that the index
+    /// writer got before this call reaches its documents (module doc, "The order of writes and deletes"; the trap of
+    /// 5.4: Tantivy can give such a segment the deletes that were pushed before it). Call it with no group waiting
+    /// (`settle`).
+    #[cfg(feature = "test-next-format")]
+    pub fn add_ready(&mut self, w: &IndexWriter, segment: SegmentMeta) -> Result<()> {
+        self.groups += 1;
+        self.born.lock().unwrap().insert(segment.id(), self.groups);
+        w.add_segment(segment)?;
+        Ok(())
     }
 
     /// Do the documents go into groups now?
@@ -636,7 +664,7 @@ impl Bulk {
     /// A delete that the index writer gets at once: of documents that it has already. Every delete of the span index
     /// goes through here or through the queue (module doc).
     pub fn delete_now(&self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
-        if self.limits.is_none() && self.groups == 0 {
+        if self.limits.is_none() && self.groups == 0 && !self.always {
             w.delete_query(query)?; // a store that never makes a group (a server)
             return Ok(());
         }

@@ -1,29 +1,31 @@
-//! The TEST-ONLY publish of a pack (ANU-157; docs/pack-design.md section 13, gate 3: "a test-only publish into a store
-//! with no traffic"). Only a build with the test feature `test-next-format` has this file.
+//! The publish of a pack, on the writer thread (ANU-157; docs/pack-design.md 5.2 to 5.5, gate 5 of section 13;
+//! docs/agent-pack-job.md). Only a build with the test feature `test-next-format` has this file.
 //!
-//! It gives the tests of gate 3 a store with packed spans: every reader of a stored text is then compared with a
-//! control store (docs/agent-pack-docs.md). It is NOT the publish of the product (gate 5): no job on a thread, no
-//! candidates, no touched rule, no ready segment, no clean-up after a crash. What it keeps of 5.2 to 5.4:
+//! The JOB (store/pack_job.rs) runs on a thread of its own and never holds the writer. The writer thread does three
+//! small things for it, and all of them are here:
 //!
-//! - the texts are read WHOLE, through `owners::Texts`, from one snapshot (6.2, step 1);
-//! - the row of a document comes from the document that gave it, never from a look by id (section 0, rule 1);
-//! - the file is checked against the same texts before anything is published (5.3, steps 1 to 5);
-//! - every live document of a trace goes in ONE commit of the span index, at the same write-log number (5.4);
-//! - the writer forgets the facts and the tables of the packed traces before its next write (6.2, step 5).
+//! - `Writer::pack_watch`: it takes the candidate traces of a job, refuses those with a write that waits or that
+//!   came lately, and WATCHES the rest. From then on a write, a replace, a delete, a drop, a rebuild or a purge that
+//!   touches one of them cancels the whole job (`Writer::pack_touch` and its sisters: the touched rule of 5.2).
+//! - `Writer::pack_publish`: the swap of 5.4. One delete, one ready segment, one commit of the span index alone.
+//! - `clean_packs`: at the open of a writer, every file of `packs/` that the commit does not name goes (5.5).
+//!
+//! What a publish keeps of the test publish of gate 3: the texts were read WHOLE through `owners::Texts`; the file
+//! and the segment were checked before the first change; the pack is open as a file BEFORE the commit that names
+//! it; the commit has the write-log number of the commit before; `forget_nums`, then `show`.
 
-use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::atomic::AtomicU64;
 
-use tantivy::store::StoreReader;
-use tantivy::DocAddress;
+use tantivy::SegmentMeta;
 
+use super::delete::ByNum;
 use super::*;
-use crate::owners::{Texts, CALL_CACHE};
-use crate::pack::util::Fault;
-use crate::pack::write::{Over, Shape, SHAPE};
-use crate::pack::{check, write};
+use crate::pack::write::Made;
 use crate::packs::{self, Named, Set};
+use crate::query::NumSet;
 
-/// What one test publish did (`testing::publish_packs`).
+/// What one job did (`testing::pack_now`, `testing::publish_packs`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Published {
     /// The id of the new pack. None: no document was packed, and nothing changed.
@@ -34,212 +36,361 @@ pub struct Published {
     pub traces: Vec<String>,
     /// The traces that stay live, each with the limit of the writer that it is over (`pack::write::Over`).
     pub over: Vec<(String, String)>,
+    /// The traces that stay live because a text of them could not be read, each with the error (6.2, step 2).
+    pub unread: Vec<(String, String)>,
     /// Rows of the pack: one for each document.
     pub rows: u32,
-    /// Bytes of the file, and of its new text.
+    /// Bytes of the file, of its new text, and of the whole texts (inputs and outputs) that went into it.
     pub bytes: u64,
     pub new_text: u64,
+    pub whole_text: u64,
+    /// The pack has fewer lists, or fewer common keys, than the rule gives (`Made::lists_over_room`,
+    /// `Made::common_left_out`). It costs time of a search only.
+    pub lists_over_room: bool,
+    pub common_left_out: [u64; 2],
 }
 
-/// `testing::PUBLISH_WRONG`: the next publish of this thread's stores writes documents against rule I4, so that a test
-/// sees the rule and the readers refuse them. No file of a pack is wrong: only the documents. 0: a right publish.
+/// How a job ended.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// One pack is published, in one commit.
+    Done(Published),
+    /// No pack: there was nothing to pack, or too little. The text says which. Nothing changed.
+    Nothing(String, Published),
+    /// The touched rule (5.2): something touched a candidate, or a drop or a purge came. Nothing changed, the files
+    /// of the job are gone.
+    Cancelled(String),
+    /// The job failed: the check found a difference, the disk gave an error. Nothing changed, the files are gone,
+    /// the traces stay live.
+    Failed(String),
+}
+
+/// The status of the packs of a store (docs/pack-design.md section 11). The counts of jobs are of this process.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PackStatus {
+    /// Packs that the last commit names, and the bytes of their files.
+    pub packs: u64,
+    pub bytes: u64,
+    /// Rows of those packs; of them, rows that a live document names, and rows that none names (section 9).
+    pub rows: u64,
+    pub rows_live: u64,
+    pub rows_dead: u64,
+    /// Rows that a purge emptied. No purge of a pack is built (gate 8): always 0.
+    pub rows_emptied: u64,
+    /// Traces that a job of this process found over a limit of a pack, and traces that it could not read.
+    pub traces_over_limit: u64,
+    pub traces_unread: u64,
+    pub jobs_done: u64,
+    pub jobs_cancelled: u64,
+    pub jobs_failed: u64,
+    /// Jobs that found nothing, or too little, to pack.
+    pub jobs_nothing: u64,
+    /// The last error: of a job that failed, or of a trace that could not be read.
+    pub last_error: Option<String>,
+    /// When the last pack was published (ms since 1970). None: none by this process.
+    pub last_pack_ms: Option<i64>,
+    /// Packs of this process with fewer lists, and common keys that were left out (pack-join-fixes.md).
+    pub lists_over_room: u64,
+    pub common_left_out: [u64; 2],
+}
+
+/// `testing::publish_wrong`: the next jobs of this process write documents against rule I4. No file of a pack is
+/// wrong: only the documents. 0: a right job.
 ///
-/// 1: the first document keeps a text of its own. 2: the second document names the row of the first. 3: the last
+/// 1: the first document keeps a text of its own. 2: the second document names the row of the first. 3: the first
 /// document names a row after the last one of the pack. 4: the first document has `pk_row` and no `pk_pack`. 5: the
 /// first document has a word of a words field. 6: the first document has an own piece in a column.
-pub(crate) static WRONG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+///
+/// 1 to 6: step 6 of the check (5.3) is left out, so the documents are published: for the tests of rule I4 and of
+/// the readers. 101 to 106: the same documents with the check on: the job must fail.
+pub(crate) static WRONG: AtomicU64 = AtomicU64::new(0);
 
-fn fault(e: Fault) -> Error {
-    match e {
-        Fault::Io(e) => Error::Io(e),
-        other => refuse(format!("the pack was not published: {other}")),
+/// `testing::PACK_ABORT_AT`: the process ends itself (`abort`) when a job or a publish comes to this step. 0: never.
+/// The steps: `STEPS`.
+pub static ABORT_AT: AtomicU64 = AtomicU64::new(0);
+
+/// The steps of a job and of its publish where a test can stop the process or look (`testing::PACK_STEPS`).
+pub const STEPS: [(u64, &str); 10] = [
+    (10, "job: the writer watches the candidates"),
+    (1, "job: the pack file is written and flushed"),
+    (2, "job: the segment is made and the check passed"),
+    (3, "publish: what waited is committed (5.4, step 1)"),
+    (4, "publish: no group waits, the pack is open (step 3)"),
+    (5, "publish: the delete is with the index writer (step 4)"),
+    (6, "publish: the segment is with the index writer (step 5)"),
+    (7, "publish: the commit is prepared and not made (step 6)"),
+    (8, "publish: the commit is made (step 6)"),
+    (9, "publish: the cache forgot the traces, the snapshot is shown (step 7)"),
+];
+
+/// A step of a job or of a publish (`STEPS`): the process ends here when a test asked for it.
+pub(crate) fn step(n: u64) {
+    if ABORT_AT.load(Relaxed) == n {
+        std::process::abort();
     }
 }
 
-/// The whole input and output of a stored span document, and nothing else of it.
-fn texts_of(fs: &Fields, texts: &mut Texts<'_>, s: &Searcher, a: DocAddress) -> Result<(String, String)> {
-    let d = texts.whole(s.segment_reader(a.segment_ord), a.doc_id, s.doc(a)?)?;
-    Ok((fs.text(&d, 0).into_owned(), fs.text(&d, 1).into_owned()))
+/// The candidates of one job, as the writer watches them (the touched rule, 5.2). The job and the writer share it:
+/// the writer cancels, the job lets go of the traces that it does not pack.
+#[derive(Default)]
+pub(crate) struct Watch {
+    /// The numbers and the ids of the watched traces.
+    set: Mutex<(HashSet<u64>, HashSet<String>)>,
+    /// Why the job is cancelled.
+    why: Mutex<Option<String>>,
+    /// The job looks here between two documents.
+    pub stop: AtomicBool,
+    /// The job has ended: the writer forgets the watch at its next look.
+    pub done: AtomicBool,
 }
 
+impl Watch {
+    pub fn cancel(&self, why: impl FnOnce() -> String) {
+        let mut said = self.why.lock().unwrap();
+        if said.is_none() {
+            *said = Some(why());
+        }
+        self.stop.store(true, Relaxed);
+    }
+
+    pub fn cancelled(&self) -> Option<String> {
+        self.why.lock().unwrap().clone()
+    }
+
+    /// The job does not pack this trace (over a limit, not read, the pack is full): a touch of it cancels nothing.
+    pub fn let_go(&self, num: u64, id: &str) {
+        let mut set = self.set.lock().unwrap();
+        set.0.remove(&num);
+        set.1.remove(id);
+    }
+}
+
+/// The candidates of a job, for the writer: the snapshot they come from, and their numbers and ids.
+pub(crate) struct Ask {
+    /// `SearcherGeneration::generation_id` of the span searcher that the job read.
+    pub generation: u64,
+    pub traces: Vec<(u64, String)>,
+    /// A trace with a write in this time is no candidate (5.1: one hour).
+    pub quiet: Duration,
+}
+
+pub(crate) enum Watched {
+    /// The writer has shown another snapshot since: take the new one and ask again.
+    Stale,
+    /// Another job runs.
+    Busy,
+    /// The writer watches. `refused`: the candidates with a write that waits for a commit or that came lately; they
+    /// are not watched. `id`: the id that the pack of this job gets.
+    Yes { watch: Arc<Watch>, refused: Vec<u64>, id: u64 },
+}
+
+/// What a job gives the writer for the swap.
+pub(crate) struct Ready {
+    pub watch: Arc<Watch>,
+    pub nums: NumSet,
+    /// The segment of the facts: one document for each row, in the order of the rows.
+    pub segment: SegmentMeta,
+    pub named: Named,
+    pub made: Made,
+    pub out: Published,
+}
+
+/// What the writer thread keeps for the pack jobs of its store.
+#[derive(Default)]
+pub(crate) struct Packer {
+    watch: Option<Arc<Watch>>,
+    /// The last write to each trace, by its number: a trace with a write in the last hour is no candidate (5.1).
+    /// Emptied of old entries at each ask.
+    recent: HashMap<u64, Instant>,
+    /// `testing::pack_swaps`: publishes, and commits that a publish made first because a write waited (5.4, step 1).
+    pub swaps: Arc<[AtomicU64; 2]>,
+}
+
+/// The time of 5.1: this process saw no write to a candidate for this long.
+pub(crate) const QUIET: Duration = Duration::from_secs(3600);
+
 impl Writer {
-    /// `testing::publish_packs`. The error says if the index was changed before it: (false, ..) is an answer, and
-    /// nothing of the store changed; (true, ..) is a failure of the writer.
-    pub(super) fn publish_packs(&mut self, traces: &[String], shape: Option<Shape>) -> std::result::Result<Published, (bool, Error)> {
-        let before = |e: Error| (false, e);
-        let fs = self.fields;
-        let Some([pk_pack, pk_row]) = fs.pk else {
-            return Err(before(refuse("the schema of this store has no columns for a packed span".into())));
-        };
-        // 1. What waits is committed first: the swap commit holds the swap and nothing else (5.4, step 1).
+    fn watch(&mut self) -> Option<&Arc<Watch>> {
+        if self.packer.watch.as_ref().is_some_and(|w| w.done.load(Relaxed)) {
+            self.packer.watch = None;
+        }
+        self.packer.watch.as_ref()
+    }
+
+    /// A write or a replace of a span of this trace (`apply`), or a rebuild of one of its hours.
+    pub(super) fn pack_touch(&mut self, num: u64, id: &str, what: &str) {
+        self.packer.recent.insert(num, Instant::now());
+        if let Some(w) = self.watch() {
+            let hit = {
+                let set = w.set.lock().unwrap();
+                set.0.contains(&num) || set.1.contains(id)
+            };
+            if hit {
+                w.cancel(|| format!("{what} trace {id:?}, a candidate of the job"));
+            }
+        }
+    }
+
+    /// A delete of this trace (`delete_trace`): its number is not known here.
+    pub(super) fn pack_touch_id(&mut self, id: &str) {
+        if let Some(w) = self.watch() {
+            if w.set.lock().unwrap().1.contains(id) {
+                w.cancel(|| format!("a delete of trace {id:?}, a candidate of the job"));
+            }
+        }
+    }
+
+    /// A delete of these traces (`delete_traces`).
+    pub(super) fn pack_touch_nums(&mut self, nums: &NumSet) {
+        if let Some(w) = self.watch() {
+            if w.set.lock().unwrap().0.iter().any(|n| nums.contains(*n)) {
+                w.cancel(|| "a delete of traces took a candidate of the job".to_string());
+            }
+        }
+    }
+
+    /// A change of the whole store: a drop by time, a purge.
+    pub(super) fn pack_cancel(&mut self, why: &str) {
+        if let Some(w) = self.watch() {
+            w.cancel(|| why.to_string());
+        }
+    }
+
+    /// The start of a job (5.2, step 1): the writer gets the numbers of the candidate traces.
+    pub(super) fn pack_watch(&mut self, ask: Ask) -> Watched {
+        if self.watch().is_some() {
+            return Watched::Busy;
+        }
+        // The job read the snapshot that the store shows now, and the reader of the writer has no later one: so the
+        // snapshot holds every committed document, and what is not committed is in `pending`.
+        let shown = self.snap.lock().unwrap().0.generation().generation_id();
+        if shown != ask.generation || self.reader.searcher().generation().generation_id() != ask.generation {
+            return Watched::Stale;
+        }
+        let now = Instant::now();
+        self.packer.recent.retain(|_, at| now.duration_since(*at) < QUIET);
+        let (mut set, mut refused) = ((HashSet::new(), HashSet::new()), Vec::new());
+        for (num, id) in ask.traces {
+            let lately = self.packer.recent.get(&num).is_some_and(|at| now.duration_since(*at) < ask.quiet);
+            if lately || self.pending.contains_key(&id) {
+                refused.push(num);
+            } else {
+                set.0.insert(num);
+                set.1.insert(id);
+            }
+        }
+        let watch = Arc::new(Watch { set: Mutex::new(set), ..Watch::default() });
+        self.packer.watch = Some(watch.clone());
+        Watched::Yes { watch, refused, id: self.next_pack }
+    }
+
+    /// The publish of 5.4. The error says if the index was changed before it: (false, ..) is an answer, and nothing
+    /// of the store changed; (true, ..) is a failure of the writer (D68): the next open applies the log again, and
+    /// removes the file of the pack (`clean_packs`).
+    pub(super) fn pack_publish(&mut self, ready: Ready) -> std::result::Result<Outcome, (bool, Error)> {
+        let (before, after) = (|e: Error| (false, e), |e: Error| (true, e));
+        let Ready { watch, nums, segment, named, made, mut out } = ready;
+        if !self.watch().is_some_and(|w| Arc::ptr_eq(w, &watch)) {
+            return Err(before(refuse("the pack was not published: the writer does not watch this job".into())));
+        }
+        if named.id != self.next_pack {
+            return Err(before(refuse(format!("the pack was not published: it has the id {}, and the next pack of the store is {}", named.id, self.next_pack))));
+        }
+        // 1. What waits is committed first: the swap commit holds the swap and nothing else. (That commit can
+        // rebuild an hour or take a write that touches a candidate: both cancel, and step 2 sees it.)
         if self.dirty {
-            self.commit_now(false).map_err(|e| (true, e))?;
+            self.packer.swaps[1].fetch_add(1, Relaxed);
+            self.commit().map_err(after)?;
         }
-        let (s, set) = (self.reader.searcher(), self.pack_set.clone());
-        let folder = self.pack_dir.1.join(packs::DIR);
-        let first = !folder.exists();
-        fs::create_dir_all(&folder).map_err(|e| before(e.into()))?;
-
-        // 2. Every live document of each trace that is not packed, in the order of its start, with its whole texts.
-        let mut ids: Vec<&String> = traces.iter().collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let mut out = Published::default();
-        let mut writer = write::Writer::new(&folder, shape.unwrap_or(SHAPE)).map_err(|e| before(fault(e)))?;
-        let mut texts = Texts::new(fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.view.owner_counts.clone(), set.clone());
-        let mut rows_of: Vec<(DocAddress, u32, i64)> = Vec::new();
-        let mut nums = NumSet::default();
-        for id in ids {
-            let found = s.search(&TermQuery::new(Term::from_field_text(fs.trace_id, id), IndexRecordOption::Basic), &DocSetCollector).map_err(|e| before(e.into()))?;
-            let mut docs: Vec<(i64, DocAddress)> = Vec::new();
-            for a in found {
-                let seg = s.segment_reader(a.segment_ord);
-                if packs::row_column(&fs, seg).map_err(before)?.is_some_and(|rows| rows.first(a.doc_id).is_some()) {
-                    continue; // packed already: its row stays in its pack
-                }
-                let ff = seg.fast_fields();
-                docs.push((ff.i64(f::STARTED_AT).map_err(|e| before(e.into()))?.first(a.doc_id).unwrap_or(0), a));
-                if let Some(n) = ff.u64(f::TRACE_NUM).map_err(|e| before(e.into()))?.first(a.doc_id) {
-                    nums.insert(n);
-                }
-            }
-            if docs.is_empty() {
-                continue;
-            }
-            docs.sort_unstable();
-            let mut over = None;
-            for (start, a) in &docs {
-                let (input, output) = texts_of(&fs, &mut texts, &s, *a).map_err(before)?;
-                over = writer.row(&input, &output, *start).map_err(|e| before(fault(e)))?;
-                if over.is_some() {
-                    break;
-                }
-            }
-            if let Some(why) = over {
-                out.over.push((id.clone(), format!("{why:?}")));
-                if why == Over::Pack {
-                    break; // the pack is full: the traces after this one stay live too
-                }
-                continue;
-            }
-            let rows = writer.end_trace().map_err(|e| before(fault(e)))?;
-            if rows.len() != docs.len() {
-                return Err(before(refuse(format!("the pack writer gave {} rows for the {} documents of trace {id:?}", rows.len(), docs.len()))));
-            }
-            rows_of.extend(docs.iter().zip(rows).map(|((start, a), row)| (*a, *row, *start)));
-            out.traces.push(id.clone());
+        step(3);
+        // 2. Is a candidate touched since the snapshot of the job?
+        if let Some(why) = watch.cancelled() {
+            return Ok(Outcome::Cancelled(why));
         }
-        if rows_of.is_empty() {
-            return Ok(out);
-        }
-
-        // 3. The file, flushed; then the folder `packs/`, and the folder above it the first time (5.2).
-        let (id, generation) = (self.next_pack, 0);
-        let name = packs::file_name(id, generation);
-        let path = folder.join(&name);
-        let made = writer.finish(&path, id, generation).map_err(|e| before(fault(e)))?;
-        // 4. The check before a publish (5.3, steps 1 to 5), against the texts of the same snapshot. A failure from
-        // here to the first change of the index removes the file.
-        let checked = (|| -> Result<Arc<Set>> {
-            crate::dir::to_disk(&fs::File::open(&folder)?)?;
-            if first {
-                crate::dir::to_disk(&fs::File::open(&self.pack_dir.1)?)?;
-            }
-            let mut by_row: Vec<Option<(DocAddress, i64)>> = vec![None; made.rows as usize];
-            for (a, row, start) in &rows_of {
-                match by_row.get_mut(*row as usize) {
-                    Some(slot @ None) => *slot = Some((*a, *start)),
-                    _ => return Err(refuse(format!("the pack writer gave the row {row} twice, or a row that the pack does not have ({} rows)", made.rows))),
-                }
-            }
-            let mut source = |row: u32| -> crate::pack::util::Res<Option<check::Text>> {
-                let Some((a, started_at)) = by_row[row as usize] else { return Ok(None) };
-                let (input, output) = texts_of(&fs, &mut texts, &s, a).map_err(|e| Fault::Io(std::io::Error::other(e.to_string())))?;
-                Ok(Some(check::Text { input, output, started_at }))
-            };
-            check::check(&path, &folder, id, generation, &mut source).map_err(fault)?;
-            let bytes = fs::read(&path)?;
-            let tail = &bytes[bytes.len() - crate::pack::format::TAIL..];
-            let named = Named { id, generation, file: name.clone(), len: bytes.len() as u64, crc: u32::from_le_bytes(tail[4..8].try_into().expect("4 bytes")) };
-            let mut list = self.packs.clone();
-            list.push(named);
-            // Open as a file BEFORE the commit that names it: a snapshot is never shown with a pack that is not open.
-            Set::open(&self.pack_dir.0, &list, &set)
-        })();
-        let new_set = match checked {
-            Ok(set) => set,
-            Err(e) => {
-                let _ = fs::remove_file(&path);
-                return Err(before(e));
-            }
-        };
-        drop(texts);
-
-        // 5. The swap. One delete: "a span of one of these traces AND the document has no `pk_row`". Then the facts of
-        // each document, in the order of the rows, with its two numbers.
-        let after = |e: Error| (true, e);
+        // 3. No group of a load waits. And the pack is open as a file BEFORE the commit that names it: a snapshot is
+        // never shown with a pack that is not open.
         self.bulk.settle(&self.index).map_err(after)?;
-        let gone = TermSetQuery::new(out.traces.iter().map(|t| Term::from_field_text(fs.trace_id, t)));
-        self.bulk.delete_now(&self.index, Box::new(packs::Unpacked(Box::new(gone)))).map_err(after)?;
-        rows_of.sort_unstable_by_key(|(_, row, _)| *row);
-        let wrong = WRONG.load(Relaxed);
-        let (first_row, rows) = (rows_of[0].1, made.rows);
-        let mut open: Option<(u32, StoreReader, CopyColumns)> = None;
-        for (i, (a, row, _)) in rows_of.iter().enumerate() {
-            if open.as_ref().is_none_or(|o| o.0 != a.segment_ord) {
-                let seg = s.segment_reader(a.segment_ord);
-                open = Some((a.segment_ord, seg.get_store_reader(1).map_err(|e| after(e.into()))?, CopyColumns::open(seg).map_err(after)?));
-            }
-            let (_, stored, columns) = open.as_ref().expect("opened above");
-            let d: TantivyDocument = stored.get(a.doc_id).map_err(|e| after(e.into()))?;
-            let mut new = facts_document(&fs, &d, columns, a.doc_id);
-            // (A wrong document, for a test of rule I4: `WRONG`.)
-            let row = match (wrong, i) {
-                (2, 1) => first_row,
-                (3, _) if i + 1 == rows_of.len() => rows,
-                _ => *row,
-            };
-            match (wrong, i) {
-                (1, 0) => new.add_text(fs.input, "a text that a packed document must not have"),
-                (5, 0) => new.add_text(fs.w[0], "stray"),
-                (6, 0) => new.add_u64(fs.p[0], 7),
-                _ => {}
-            }
-            if (wrong, i) != (4, 0) {
-                new.add_u64(pk_pack, id);
-            }
-            new.add_u64(pk_row, u64::from(row));
-            self.index.add_document(new).map_err(|e| after(e.into()))?;
-        }
-        drop(open);
-
-        // 6. One commit of the span index alone, at the write-log number of the last commit of both indexes, with the
+        let mut list = self.packs.clone();
+        list.push(named.clone());
+        let new_set = Set::open(&self.pack_dir.0, &list, &self.pack_set).map_err(before)?;
+        let seq = match self.index.index().load_metas().map_err(|e| before(e.into()))?.payload {
+            Some(p) => payload_seq(&p, "the span index").map_err(before)?,
+            None => return Err(before(refuse("the span index has no commit to publish a pack at".into()))),
+        };
+        step(4);
+        // 4. One delete: "the trace number is one of these AND the document has no `pk_row`".
+        let nums = Arc::new(nums);
+        self.bulk.delete_before_ready(&self.index, Box::new(packs::Unpacked(Box::new(ByNum::new(nums.clone(), true))))).map_err(after)?;
+        step(5);
+        // 5. The ready segment of the job. No delete that the index writer got before this call reaches it
+        // (`Bulk::add_ready`).
+        self.bulk.add_ready(&self.index, segment).map_err(after)?;
+        step(6);
+        // 6. One commit of the span index ALONE, at the write-log number of the last commit of both indexes, with the
         // pack in its payload. The traces index does not change: no summary changes.
         (|| -> Result<()> {
-            let seq = match self.index.index().load_metas()?.payload {
-                Some(p) => payload_seq(&p, "the span index")?,
-                None => return Err(refuse("the span index has no commit to publish a pack at".into())),
-            };
             self.packs = new_set.named();
-            self.next_pack = id + 1;
+            self.next_pack = named.id + 1;
             let committing = testing::Committing::new();
             let payload = self.span_payload(seq);
             let mut prepared = self.index.prepare_commit()?;
             prepared.set_payload(&payload);
+            step(7);
             self.last_opstamp = prepared.commit()?;
             drop(committing);
+            step(8);
             self.reader.reload()?;
             Ok(())
         })()
         .map_err(after)?;
         // 7. The cache of the writer still has tables with pieces whose owners have left: the next span of such a
-        // trace would point to nothing (6.2, step 5). Then the new snapshot: the searcher and its packs in one step.
+        // trace would point to nothing (6.2, step 5). `next_piece`, `text_bytes` and `spans` do not change: this is
+        // no write. Then the new snapshot: the searcher and its packs in one step.
         self.cache.forget_nums(&nums);
         self.pack_set = new_set;
         self.show();
-        out.pack = Some(id);
-        out.file = name;
+        watch.done.store(true, Relaxed);
+        self.packer.watch = None;
+        self.packer.swaps[0].fetch_add(1, Relaxed);
+        step(9);
+        out.pack = Some(named.id);
+        out.file = named.file;
         (out.rows, out.bytes, out.new_text) = (made.rows, made.bytes, made.new_text);
-        Ok(out)
+        (out.lists_over_room, out.common_left_out) = (made.lists_over_room, made.common_left_out);
+        Ok(Outcome::Done(out))
     }
+}
+
+/// The clean-up of `packs/` at the open of a writer (5.5): every file and every folder there that the last commit
+/// does not name goes: the pack of a job that did not publish, its temporary files, a pack that a commit let go.
+/// Only the writer does this, under its lock, before any job starts. A name that cannot be removed is an error of
+/// the open: such a file holds text of users.
+pub(super) fn clean_packs(dir: &Path, named: &[Named]) -> Result<u64> {
+    let folder = dir.join(packs::DIR);
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let mut gone = 0;
+    for e in entries {
+        let e = e?;
+        let name = e.file_name();
+        if named.iter().any(|n| name == n.file.as_str()) {
+            continue;
+        }
+        let removed = match e.file_type()?.is_dir() {
+            true => fs::remove_dir_all(e.path()),
+            false => fs::remove_file(e.path()),
+        };
+        match removed {
+            Ok(()) => gone += 1,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(Error::Io(std::io::Error::new(err.kind(), format!("{}: a file of no commit in the folder of the packs cannot be removed: {err}", e.path().display())))),
+        }
+    }
+    if gone > 0 {
+        crate::dir::to_disk(&fs::File::open(&folder)?)?;
+    }
+    Ok(gone)
 }
