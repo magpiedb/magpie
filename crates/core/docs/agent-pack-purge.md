@@ -138,18 +138,135 @@ Placeholder names. Each row says where the design allows two readings, or says n
 
 ## Report
 
-GATE 8 PARTLY (the commit of this page)
+GATE 8 PARTLY 78ecdf65
 
-The code and the tests of the gate are on the branch `claude/pack-gate8`. The stop rule is the planted text in
-any file: no test found it. The Report is filled in at the end of the run; until then it names what is done.
+Gate 8 is built on the branch `claude/pack-gate8`, in the test format only. Its stop rule is the planted text in
+any file: no test found it. It is PARTLY and not DONE for the reasons of "What is NOT done", first of all:
+
+- **The base did not move.** `origin/claude/pack-int2` was still `b9e128e4` at the end: the merge of `main` (its
+  stage 2) is not in it, so it is not in this branch.
+- **No time is measured**, by the rules of the task: not the time of a pack that is made again, not of a purge.
 
 ### What is built
 
-| what | state |
-|---|---|
-| A pack made again from its live rows (3.14) | built |
-| The purge of packs inside `purge_deleted` | built |
-| The drop of whole packs at the commit of a drop | built |
-| The rule of the background: a third dead, an older tokenizer | built |
-| A pack of an older tokenizer: read, searched with no list | built |
-| The answers of the control at once after a delete, a replace, a drop | tested, no code needed |
+| what | where | state |
+|---|---|---|
+| A run made again: the same rows, dead rows empty, the stand-in (3.14) | `pack/write.rs` (`again_run`) | built |
+| A pack made again from the frames of its old file, with the check | `store/pack_again.rs` (`remake`) | built |
+| One commit for the new generations, then the old files go | `store/pack_again.rs` (`Writer::pack_again`) | built |
+| The rule of the background: more than a third dead; an older tokenizer | `store/pack_again.rs` (`tick`, `chosen`) | built |
+| The purge of packs in `purge_deleted`; it waits for the job | `store/delete.rs`, `store/pack_again.rs` (`purge_packs`) | built |
+| A drop lets a pack with no live row go at its commit | `store.rs` (`drop_inner`), `store/pack_again.rs` | built |
+| A pack of an older tokenizer: read, searched by its texts | `pack/format.rs`, `pack/search.rs` (`part_sets`) | built |
+| The count of emptied rows in the commit; the status | `packs.rs` (`Named::emptied`), `pack_job.rs` (`status`) | built |
+| The answers of the control at once after a delete, a replace, a drop | gates 3, 5 and 6b gave them | tested, no new code |
+
+### The tests
+
+| file | tests | what they hold |
+|---|---|---|
+| `tests/pack_again.rs` | 3 | one pack FILE made again with no store, 60 seeds and 3 generations each; the bytes of a dead row; the stand-in, byte for byte. It runs in every build |
+| `tests/pack_purge.rs` | 6 | the stop rule after a delete and a replace; a drop; the rule of a third; an older tokenizer; readers over a purge; a purge next to a job at 5 steps |
+| `tests/pack_purge_stops.rs` | 2 | a child ends itself at each of 17 steps, with pieces and without; then an open and the purge again |
+| `tests/pack_purge_race.rs` | 2 | purges, deletes and drops next to the thread of the jobs, 12 stores; the retention timer next to the thread |
+| `tests/model.rs` | `model_packs` | a round of packs made again after its commits; no dead row and rule I4 after each purge |
+| `tests/pack_job.rs` | `step_11_..` | changed: after the purge the dead rows are emptied and the pack has generation 1 |
+
+**The look of the stop rule** (`tests/pack_purge_support/scan.rs`) reads every file under the store folder:
+
+- the bytes as they are;
+- every zstd frame that starts anywhere in a file, unpacked;
+- every pack file through the reader: each row of each frame, the start text, every word, every block;
+- both indexes through Tantivy: every word of every list, every stored document (a dead one too), the text columns.
+
+**It searches** the middle of each planted word, in any case of letters. Each test first sees the look FIND the
+words in the pack (the rows and the words) before the purge. So a look that reads nothing would fail.
+
+**Where the text is planted:** in an input that every step of the run sends again, in outputs, in an attribute
+and in an error. The attribute and the error are facts: they are in the index and in the segment of a job.
+
+**The stops.** The child has two packs, a deleted planted trace, 16 dead rows of 42 in pack 0, and a write that
+waits. It stops at each step of `pack_again::STEPS`. At each step the parent sees:
+
+- the store opens, and every read is the read of the control: every accepted write once;
+- the commit names the new generation from the step "the commit is made" on, and never before;
+- `packs/` has the named files and no other after the open;
+- after the purge is done again, no file has the planted text, also after one more open.
+
+**The races, one run** (the test prints them): 72 looks at 12 stores; 32 purges next to the jobs; 670 jobs
+published, 79 cancelled; 209 packs made again by the thread, 257 let go; 83 pack files read by the last looks.
+
+**The model test, one run:** 23 packs made again by a round of the test, 7 let go, 54 rows emptied; 9 purges of a
+store with packs, which made again or removed 6 packs.
+
+### Test counts, in each mode
+
+IN WORK: the four whole modes run now. This part is filled in at the next push.
+
+### The planted bugs
+
+IN WORK: `python3 results/pack-gate8/plant.py <scratch folder>` runs now (26 bugs). This part is filled in at the next push.
+
+### Changes in the files of other builders
+
+| file | change | why |
+|---|---|---|
+| `src/pack/write.rs` (gate 2) | `again_run`; the footer number behind the test switch 40 | a run made again; an older tokenizer for a test |
+| `src/pack/format.rs` (gate 1) | a lower tokenizer number is read; `Footer::old_words` | 3.12 |
+| `src/pack/search.rs` (gates 6a, 7) | 4 lines at the top of `part_sets` | no list and no block of an old pack is used |
+| `src/packs.rs` (gate 3) | `Named::emptied`; `Open::footer_facts` | the count of emptied rows; the rule reads footers |
+| `src/store/pack_job.rs` (gate 5, the fixes builder) | `Ctx::alone`, `turn`, `closing`, `ask_writer`, `live_counts`; `INSIDE`; one call of `tick`; the status; `emptied: 0` in one `Named` | the turn of the pack work, the rule of the background |
+| `src/store/publish.rs` (gate 5) | four fields of `PackStatus` | the status |
+| `src/store/delete.rs` | the turn and `purge_packs` in `purge_deleted`; five fields of `PurgeReport` | the purge |
+| `src/store.rs` | `Msg::PackAgain` and its arm; 10 lines in `drop_inner`; `testing::pack_again` | the commit, the drop |
+| `tests/pack_job.rs`, `tests/model.rs` | one test, one case | above |
+
+**How candidates are chosen is not changed.** No line of `candidates`, of `Writer::pack_watch` or of the limits.
+
+**A place where a merge can break the build:** a new `Named { .. }` in another branch needs `emptied: 0`.
+
+### What is NOT done
+
+- **The merge of `main`.** See the top. The four whole modes ran on the base `b9e128e4` with gate 8.
+- **Times and memory.** Not measured: a pack made again (zstd 19 in the product shape), its check, a purge with
+  many packs. The memory of `remake` is not counted: one frame, the writer, the open old pack.
+- **One round makes every due pack before its one commit.** The disk needs room for all new files at once. A
+  round asks for the reserve only.
+- **A close** waits for the file and the check of the pack that is in work. Between two frames it stops.
+- **`pack_after: None`** starts no thread. Then nothing makes packs again but a purge.
+- **A drop** reads the pack column of every segment with a packed document. Not kept, not measured.
+- **A drop that an open finishes** lets no pack go (D-pack-8-18).
+- **A pack that cannot be made again** stops the purge with an error. No test makes such a pack.
+- **An old snapshot** keeps the old file open after it is removed. The promise is about the files of the folder.
+- **Copies** (gate 9): a backup, a bucket or the old copy of an upgrade made before a purge holds the text.
+- **A real older tokenizer** does not exist: the test file has right lists and the number 0. The mask of a frame
+  is read by no search today.
+- **A loss of power.** Every stop is `abort`: the page cache lives on. The flush of the folder has no test.
+- **The model test** still asks no text condition in a case with packs. That switch belongs to gate 7.
+- **`Store::disk_bytes`** does not count `packs/` (gate 9). `PurgeReport` has the bytes of the packs apart.
+- **Not run here:** the server suite, the S3 tests, the Node and Python packages, `bench/magpie/run.sh`, the
+  crash test, a debug build. The two packages do not build with the feature (known since gate 5).
+- **`docs/agents/check-split.py`** says FAIL on this branch and on its base alike. Not looked into.
+- **Linear, `docs/FINDINGS.md`, `docs/PLAN.md`.** Not written: the tool did not connect, and no number of the
+  product changed.
+
+### What gate 9 must know
+
+- **A pack id can have a new file.** A commit names (id, generation, file, length, checksum, emptied rows). Copy
+  the named files, never "the file of pack 3".
+- **Two more commits change `meta.json` of the span index alone** at the write-log number of the commit before:
+  a round of packs made again, as the swap of gate 5 does.
+- **A file goes right after the commit that does not name it.** A copy must open every file of a commit before
+  it copies a byte, as the backup does for segments, and read `meta.json` again when one is gone.
+- **`packs/` holds more than packs** while work runs: `pack-*.tmp/`, `pack-check-*.tmp/`, `*.source.tmp`, and a
+  new generation that no commit names yet. All hold text of users.
+- **A copy is not purged.** A backup or a bucket from before a purge has the old generation with the deleted
+  text. The clean-up of a bucket must take old generations as it takes old segments.
+- **The upgrade** must carry `Named::emptied`, or the next round counts emptied rows as dead and makes every
+  such pack again once.
+- **A hard link of a pack into a new folder** is safe: a pack file never changes, and a purge there makes a
+  new file. `purge_deleted` removes the old copy first, before its pack step.
+- **An undo** brings the old folder back, with the packs and generations of then. A text purged since is back.
+- **An older tokenizer number** is read now. A step that changes the tokenizer needs no rewrite of packs at
+  the upgrade: the thread makes them again. Until then a search of them reads every row inside.
+- **`Open::footer_facts`** gives rows and "old words" with one small read: enough for `disk_bytes` and a status.
