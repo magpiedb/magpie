@@ -138,6 +138,7 @@ fn store(seed: u64) -> (Vec<Vec<Row>>, Shape) {
         traces.push(trace(r, &v, start, step, common, &prompt));
     }
     let shape = Shape {
+        room: write::ROOM,
         frame: 1 + r.below(5000),
         start_text: r.below(3000),
         page: 1 + r.below(2500),
@@ -196,6 +197,8 @@ fn pack(dir: &Folder, traces: &[Vec<Row>], shape: Shape) -> (Vec<Row>, Made) {
             assert!(rows[*n as usize].replace((*r).clone()).is_none(), "two rows of the source got the row {n}");
         }
     }
+    // A test makes one pack after the other in its folder, and the writer never writes over a file.
+    let _ = std::fs::remove_file(dir.pack());
     let made = w.finish(&dir.pack(), ID, GENERATION).expect("a pack");
     (rows.into_iter().map(|r| r.expect("every row of the pack has a row of the source")).collect(), made)
 }
@@ -431,7 +434,7 @@ fn seeds() -> std::ops::Range<u64> {
     }
 }
 fn checked(dir: &Folder, source: &[Row]) -> Res<Checked> {
-    check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |row: u32| {
+    check::check(&dir.pack(), &dir.0, ID, GENERATION, source.len() as u32, &mut |row: u32| {
         let r = &source[row as usize];
         Ok(Some(Text { input: r.input.clone(), output: r.output.clone(), started_at: r.at }))
     })
