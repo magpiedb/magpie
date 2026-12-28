@@ -79,3 +79,17 @@ fn a_refused_open_of_a_writer() {
     let gone: Vec<_> = before.iter().filter(|f| !after.contains(f)).collect();
     println!("review limits: the error ends with {:?}; files that went: {gone:?}", &e[e.len().saturating_sub(24)..]);
 }
+
+/// A pack file of another length can never come right by waiting. How long does a read-only open wait for it?
+#[test]
+fn a_read_only_open_of_a_cut_pack_waits() {
+    let [p, _c] = two("wait");
+    let live = internals::live_folder(dir("wait-p")).unwrap();
+    p.close().unwrap();
+    let pack = std::fs::read_dir(live.join("packs")).unwrap().next().unwrap().unwrap().path();
+    let b = std::fs::read(&pack).unwrap();
+    std::fs::write(&pack, &b[..b.len() - 1]).unwrap();
+    let t = std::time::Instant::now();
+    let e = Store::open(dir("wait-p"), Options { read_only: true, ..opts() }).map(drop).unwrap_err().to_string();
+    println!("review limits: a cut pack: the read-only open waited {} whole seconds, then: {}", t.elapsed().as_secs(), &e[..60]);
+}
