@@ -94,18 +94,27 @@ pub(crate) struct Ctx {
     one: Mutex<()>,
     /// The thread of the jobs ends.
     stop: (Mutex<bool>, Condvar),
+    /// The watch of the job that runs: a store that closes cancels it, so the close does not wait for the read of
+    /// a whole pack.
+    current: Mutex<Option<Arc<Watch>>>,
     /// Live rows of each pack in a segment, by (segment, its delete number): `status`.
     live_rows: Mutex<HashMap<(SegmentId, Option<u64>), Arc<HashMap<u64, u64>>>>,
 }
 
 impl Ctx {
     pub(super) fn new(index: Index, fields: Fields, snap: Snapshot, tx: Queue, counts: crate::owners::Counts, dir: PathBuf, space: Arc<crate::space::Space>, shared: Arc<Shared>) -> Ctx {
-        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), small: Mutex::default(), one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), live_rows: Mutex::default() }
+        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), small: Mutex::default(), one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), current: Mutex::default(), live_rows: Mutex::default() }
     }
 
+    /// The store closes: the thread of the jobs ends after the job that runs, and that job is cancelled. It ends at
+    /// its next look at the watch: between two traces, or before it asks the writer. (Not inside the write of the
+    /// pack file and not inside the check: a close can wait for those.)
     pub(super) fn end(&self) {
         *self.stop.0.lock().unwrap() = true;
         self.stop.1.notify_all();
+        if let Some(watch) = self.current.lock().unwrap().take() {
+            watch.cancel(|| "the store closes".to_string());
+        }
     }
 
     fn ask<T>(&self, make: impl FnOnce(mpsc::SyncSender<Result<T>>) -> Msg) -> Result<T> {
@@ -563,6 +572,10 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     let path = folder.join(&name);
     let spill_path = folder.join(format!("{name}.source.tmp"));
     let mut left = Leftovers { files: vec![path.clone(), spill_path.clone()], watch: watch.clone(), keep: false };
+    *ctx.current.lock().unwrap() = Some(watch.clone());
+    if *ctx.stop.0.lock().unwrap() {
+        return Ok(Outcome::Cancelled("the store closes".into()));
+    }
     at(10);
     if cands.is_empty() {
         return Ok(Outcome::Nothing("every candidate has a write that waits or that came lately".into(), Published::default()));
