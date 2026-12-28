@@ -45,6 +45,12 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 - The bucket holds the `.idx` and `.pos` files as the writer made them (packed); the uploader and `restore` copy bytes, as before. The reader unpacks them in the core (`Store::open_on` wraps `S3Dir` in `packed::Packed`): the sizes of the manifest are the lengths on disk, `FileHandle::len` of a packed file is its logical length. The open of a packed file reads its end only (one request; `prefetch_tails` makes them all at once); the first read of block 0 also reads the head.
 
+## Requests of a cold text search (F220, D755)
+
+- `fast::open_lists` in the core reads the word lists that a search needs in a segment with one read. A new search that opens several names them in one call first, and only those it reads.
+- `S3File` never reads ahead in a `.term` file: a question by trace id must not fetch the words of the texts.
+- `a_cold_text_count_..` in `reader.rs` holds the counts (`Faulty::take_gets`).
+
 ## Real S3 (F88, docs/S3.md sections 6 to 8)
 
 - **A lost answer is not an upload.** A PUT can be done by the service and still end in an error (a timeout, a reset, a 500). `Status::manifest` and `wal_seq` change only in `Up::done`, and `done` is called only with a manifest that the service answered for or that was READ BACK (`Up::put`). A number taken by this writer's own id says nothing about what is under it: compare with `Manifest::same_publication` (everything but the number and the time). Never report from the id alone.
@@ -71,6 +77,6 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 - `walSeq` is a log record, not a count of writes: a delete takes two (its outcome, D699). The S3 tests count with `records(ops)` and map a record back with `writes_at` (`tests/s3.rs`), never with `ops.len()`.
 - A server of 0.2.1 takes ONE record for a delete. The upgrade tests ask the older server once (`upgrade::old_delete_records`), and each server's writes carry the rule of its build (`Srv::write`): never guess it from `--version` (this build also says 0.2.1).
 
-The tests of an upgrade (`crates/server/tests/s3/upgrade.rs`) need the test format and a server of format 14 (the normal build, or the release 0.2.1: run both before a release; `gh release download v0.2.1 -R magpiedb/magpie -p 'magpie-server-0.2.1-macos-arm64.tar.gz' -p SHA256SUMS`, check the SHA-256): `MAGPIE_OLD_BIN=$PWD/target/release/magpie-server MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade` (`S3_UPGRADE_KILLS=300` for a long kill run). In the normal build they print NOT RUN.
+The upgrade tests (`crates/server/tests/s3/upgrade.rs`): `docs/agents/commands.md`, "gate S". The normal build prints NOT RUN.
 
 S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3` (checked 2026-12-04; without `MINIO_BIN` each test prints SKIPPED, which is not a pass). Tests with an older server: `MAGPIE_RELEASE_BIN=<magpie-server of 0.4.0>`, else NOT RUN. The unit tests of this crate and of the proxy need no MinIO: `cargo test --release -p magpie-s3 -p magpie-s3-fault`. `crates/server/tests/s3-planted.sh <out>` plants 41 bugs (feature `planted-bugs`; never in a normal build; `ONLY="<bug> <bug>"` for some of them). Against a bucket that is there already (AWS too): `S3_TEST_BUCKET=<bucket>` with the AWS variables of the caller, or the whole run with limits and cleanup: `scripts/s3-real-run.sh` (`--minio <binary>` is its dry run; it needs the AWS CLI and jq). The prototype commands: `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.

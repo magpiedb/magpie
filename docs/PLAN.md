@@ -1165,3 +1165,19 @@ The design and its reasons: `docs/S3.md`, "An answer after the bucket". Anurag d
 | D747 | BUILT. A server that can answer no write any more ends with exit code 3. One that lives on looks healthy and refuses everything. |
 | D748 | BUILT. 250 ms between two log objects, as a constant and not a flag: it bounds the cost to 4 PUT a second. A flag when a user needs one. |
 | D749 | BUILT. A lifecycle rule that can delete or move the log stops the start. `--s3-no-lifecycle-rule` is for keys that may not ask. |
+
+## The word lists of a cold S3 reader (2026-12-27)
+
+| id | decision |
+|---|---|
+| D755 | BUILT. A text search opens the word lists it needs in a segment with one read, joined while the bytes between them are at most 5% of the lists. No format or API change. Not chosen: the whole `.term` file at its first read (a question by trace id would fetch every word), and a larger block (every small read pays). Numbers: F220. |
+
+## A quiet store lets go of the facts of its traces (2026-12-28)
+
+| id | decision |
+|---|---|
+| D756 | BUILT. Goes further than D680. After 15 minutes with no write a store also lets go of the facts of the spans of its traces and of the rows of the saved sums. For every store, with pieces and without. Only when each write is in a commit: the next commit needs the facts of the writes that wait, so with those only the tables go, as in D680. |
+
+**What comes back, and when.** The next commit that changes an old trace reads the facts of that trace from the index, once, as after an open. It does the same for a row of the saved sums. No answer changes, and no format.
+
+**The memory goes back to the system.** A store that held 10,000 spans or more then asks the allocator to give its free memory back (`give_back`, as after a load). Without that the allocator of Linux (glibc) keeps it.

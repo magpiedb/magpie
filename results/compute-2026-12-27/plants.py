@@ -18,6 +18,12 @@ ALONE = (TANTIVY + ["--lib", "--", "index::index_meta::"], "the_segments_alone_a
 QUIET = (STORE + ["--test", "tenant_memory", "a_store_with_little"], "a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing")
 RESTED = (STORE + ["--test", "quiet_pieces", "a_store_that_rested"], "a_store_that_rested_answers_like_one_that_did_not")
 BY_HAND = (STORE + ["--test", "quiet_pieces", "a_commit_long_after"], "a_commit_long_after_the_last_write_does_not_keep_the_memory")
+REST = (STORE + ["--test", "model", "model_rest"], "model_rest")
+BIG = (STORE + ["--test", "quiet_pieces", "a_big_trace"], "a_big_trace_that_gets_a_span_after_a_rest_is_exact")
+KILL = (STORE + ["--test", "quiet_pieces", "a_kill_right"], "a_kill_right_after_a_rest_loses_no_accepted_write")
+# The call of `rest` that lets everything go, and the one with a write in no commit.
+GOES = "            self.forget();\n            if much {"
+WAITS = "        } else if last {\n"
 RELOAD = (TANTIVY + ["--test", "magpie_changes", "a_reload_opens"], "a_reload_opens_only_what_is_new")
 COST = (STORE + ["--test", "commit_cost"], "the_merge_rule_reads_no_folder_and_looks_only_at_new_segments")
 
@@ -46,8 +52,14 @@ PLANTS = {
     ],
     "quiet-store-drops-facts": [
         ("before: only the tables go", [(SRC, "if last && !self.dirty {", "if false {")], [QUIET, RESTED]),
-        ("a trace keeps a part of its facts", [(SRC, "            self.forget();\n            if much {", "            for c in self.cache.traces.values_mut().filter(|c| c.facts.big.is_none()) {\n                if let Some(x) = c.facts.slots.iter_mut().find(|x| x.is_some()) {\n                    *x = None;\n                    c.facts.len -= 1;\n                }\n            }\n            if much {")], [RESTED]),
-        ("the timer does not start again after a commit by hand", [(SRC, "if !self.cache.traces.is_empty() || !self.rows.is_empty() {", "if false {")], [BY_HAND]),
+        ("a trace keeps a part of its facts", [(SRC, "            self.forget();\n            if much {", "            for c in self.cache.traces.values_mut().filter(|c| c.facts.big.is_none()) {\n                if let Some(x) = c.facts.slots.iter_mut().find(|x| x.is_some()) {\n                    *x = None;\n                    c.facts.len -= 1;\n                }\n            }\n            self.shared.cached.store(0, Relaxed);\n            if much {")], [RESTED]),
+        ("the timer does not start again after a commit by hand", [(SRC, "if !self.dirty && (!self.cache.traces.is_empty() || !self.rows.is_empty()) {", "if false {")], [BY_HAND]),
+        ("the rest forgets the next trace number too", [(SRC, GOES, GOES.replace("forget();", "forget();\n            self.next_num = 1;"))], [REST]),
+        ("the rest forgets what the rows of the saved sums held", [(SRC, GOES, GOES.replace("self.forget();", "let rows = self.rows.keys().map(|k| (k.clone(), Totals::default())).collect();\n            self.forget();\n            self.rows = rows;"))], [REST]),
+        ("the rest forgets the summary of the last commit, and the facts stay", [(SRC, GOES, GOES.replace("self.forget();", "self.cache.traces.values_mut().for_each(|c| c.facts.last = None);\n            self.shared.cached.store(0, Relaxed);"))], [REST]),
+        ("the rest forgets the writes that are in no commit", [(SRC, WAITS, WAITS + "            self.pending.clear();\n            self.forget();\n")], [REST]),
+        ("the facts of a trace come back from the index only up to 255 spans", [(SRC, "        testing::work(3, stored.values().map(Vec::len).sum());", "        testing::work(3, stored.values().map(Vec::len).sum());\n        stored.values_mut().for_each(|v| v.truncate(255));")], [BIG]),
+        ("the rest tells the write log that every write is in a commit", [(SRC, WAITS, WAITS + "            let _ = self.wal.lock().unwrap().committed(self.applied_seq);\n")], [KILL]),
     ],
     "reader-reuse": [
         ("before: the writer store opens every segment again", [(SRC, "            self.reader.reload_changed()?;", "            self.reader.reload()?;"), (SRC, "        self.treader.reload_changed()?;", "        self.treader.reload()?;")], [COST]),

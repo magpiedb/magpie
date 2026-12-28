@@ -1,0 +1,14 @@
+https://github.com/magpiedb/magpie/actions/runs/52093852085
+CAUGHT: before: only the tables go: a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing
+      a quiet store holds no facts of its spans: 13222367 bytes, then 13253247
+CAUGHT: before: only the tables go: a_store_that_rested_answers_like_one_that_did_not
+      the store let the facts go between the commits: 0 and 0 facts read from the index
+CAUGHT: a trace keeps a part of its facts: a_store_that_rested_answers_like_one_that_did_not
+      commit 1: other answers after a quiet time
+      [{"count":6,"traces":[{"traceId":"t1","rootSpanId":"1009","startedAt":5400000,"endedAt":5404165,"name":null,"userId":"u1","sessionId":"s2","spanCount":1,"errorCount":0,"inputTokens":0,"outputTokens":0
+      [{"count":7,"traces":[{"traceId":"t1","rootSpanId":"1009","startedAt":5400000,"endedAt":5404165,"name":null,"userId":"u1","sessionId":"s2","spanCount":1,"errorCount":0,"inputTokens":0,"outputTokens":0
+CAUGHT: the timer does not start again after a commit by hand: a_commit_long_after_the_last_write_does_not_keep_the_memory
+      after a commit by hand: a quiet store still holds (0, 256) bytes
+PASSES with no plant: a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing
+PASSES with no plant: a_store_that_rested_answers_like_one_that_did_not
+PASSES with no plant: a_commit_long_after_the_last_write_does_not_keep_the_memory

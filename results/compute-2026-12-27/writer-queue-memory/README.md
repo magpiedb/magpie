@@ -25,5 +25,7 @@ Files:
 - `measure.txt`: the raw lines and tables of the run on GitHub (4 CPUs, Linux). `../measure.rs` and `../run.py` made it.
 - `plants.txt`: two bugs put in on purpose (`../plants.py`); the new test fails with each.
 - `tests.txt`: the test suites and the crash test, with the link of the run.
+- `measure-main.txt`: the same cases again on the main of 2026-12-28, each change against the main just before it. Counts and memory only, because a time from a shared machine is no result. In words: F222 in `docs/FINDINGS.md`.
+- `tenants-memory.json`: the memory of 10 and of 100 open stores on a Mac, 0.4.0 and main (`bench/tenants`).
 
 Limits: one kind of machine, a shared one; made-up spans; no write log (`Durability::None`). Not measured: macOS, a server with real traffic.

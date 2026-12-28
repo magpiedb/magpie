@@ -634,8 +634,8 @@ Which limits you can change: [Server flags](https://docs.magpiedb.com/reference/
 | | measured | source |
 |---|---|---|
 | threads of one open tenant store | 8, and one search pool of up to 8 threads for the whole process | `crates/server/tests/threads.rs` (it fails when the number changes); `docs/FINDINGS.md` F25, F100, F119 |
-| memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
-| memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
+| memory of one open store, no data | about 2 MB (up to 0.4.0: about 7 MB) | F222 (F25) |
+| memory of one open store after small writes | 2 to 15 MB (up to 0.4.0: 11 to 25 MB) | F222 (F25) |
 | the most open stores in one process on a Mac | 292 in 0.1.0 with no reserve (the 293rd failed: macOS stops a process at 6,144 threads) | F25 |
 | the same, with the server's reserve of 512 threads | about 698 tenant stores (a computation, not a run) | F100; F119 |
 | the server, 16 OTLP writes at once, each an SDK's full batch (512 spans of 50 KB, 26 MB) | 1.0 to 1.3 GB peak (HTTP JSON, gRPC, HTTP protobuf) | F99, `results/anu87-sdk-batch/` |

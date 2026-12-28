@@ -38,8 +38,8 @@ Which limits you can change: [Server flags](/reference/server#limits). Rust retu
 | | measured | source |
 |---|---|---|
 | threads of one open store | 8 for a tenant store, and one search pool of up to 8 threads for the whole process. | `crates/server/tests/threads.rs` (it fails when the number changes); [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F25, F100 |
-| memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
-| memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
+| memory of one open store, no data | about 2 MB (up to 0.4.0: about 7 MB) | F222 (F25) |
+| memory of one open store after small writes | 2 to 15 MB (up to 0.4.0: 11 to 25 MB) | F222 (F25) |
 | open stores in one process on a Mac | In 0.1.0, 292 with no reserve (the 293rd failed: macOS stops a process at 6,144 threads). With the server's reserve of 512 threads: about 698 (a computation of the server's count, not a run of 698 stores). | F25, F100 |
 | the server, 16 OTLP writes at once, each an SDK's full batch (512 spans of 50 KB, 26 MB) | 1.0 to 1.3 GB peak (HTTP JSON, gRPC, HTTP protobuf) | F99, `results/anu87-sdk-batch/` |
 | the server, 16 OTLP writes at once at the body limit (64 MiB) | 2.0 GB (JSON) to 2.7 GB (protobuf) peak | F99 |
