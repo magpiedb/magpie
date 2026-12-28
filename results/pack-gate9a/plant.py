@@ -33,7 +33,7 @@ bugs=[
  ("the old copy of a store does not include its packs", U, "[TRACES_DIR, \"wal\", wal::SPOOL_DIR, packs::DIR].contains(&name.as_str())", "[TRACES_DIR, \"wal\", wal::SPOOL_DIR].contains(&name.as_str())"),
  # the upgrade in place: the commit of the new store
  ("the emptied rows of a pack do not go over", U, "(source.carried.clone(), next))?,", "(source.carried.iter().cloned().map(|mut n| { n.emptied = 0; n }).collect(), next))?,"),
- ("the emptied rows do not go over, and the upgrade does not compare the packs", U, "    if new.packs.named() != want || new.next_pack != next || new.unpack {", "    if new.unpack && { let _ = (want, next); true } && source.carried.is_empty() && TWO_BUGS {"),
+ ("the emptied rows do not go over, and the upgrade does not compare the packs", U, "    if new.packs.named() != want || new.next_pack != next || new.unpack {", "    if { let _ = (want, next); new.unpack } {"),
  ("the id of the next pack does not go over, and the upgrade does not compare it", S, "            Some(carry) if packs.is_empty() && next_pack == 0 && fields.pk.is_some() => carry,", "            Some(carry) if packs.is_empty() && next_pack == 0 && fields.pk.is_some() => (carry.0, 0),"),
  # the upgrade in place: the documents
  ("a carried span says that it has no input", P, "                (true, _) => out.add_bool(field, has[0]),", "                (true, _) => out.add_bool(field, false),"),
@@ -48,7 +48,7 @@ bugs=[
 ]
 # Two rows plant TWO changes: the bug, and the check of the upgrade that would refuse it. The second change of each:
 ALSO={
- "the emptied rows do not go over, and the upgrade does not compare the packs": [(U, "(source.carried.clone(), next))?,", "(source.carried.iter().cloned().map(|mut n| { n.emptied = 0; n }).collect(), next))?,"), (U, "use crate::packs::{self, Named};", "use crate::packs::{self, Named};\nconst TWO_BUGS: bool = true;")],
+ "the emptied rows do not go over, and the upgrade does not compare the packs": [(U, "(source.carried.clone(), next))?,", "(source.carried.iter().cloned().map(|mut n| { n.emptied = 0; n }).collect(), next))?,")],
  "the id of the next pack does not go over, and the upgrade does not compare it": [(U, "    if new.packs.named() != want || new.next_pack != next || new.unpack {", "    if new.packs.named() != want || { let _ = next; false } || new.unpack {")],
 }
 TESTS_OF=['pack_copies','pack_copies_stops','pack_copies_race']
