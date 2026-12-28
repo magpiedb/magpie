@@ -1669,11 +1669,10 @@ impl Store {
     }
 
     /// The query of each condition on facts of a filter, for the search inside packs (`search::Rows::fact`). A
-    /// condition on facts is one level with no `text`, no time range and no `and`, `or`, `not`: the same cut as
-    /// `level` of `pack/search.rs`. Change them together.
+    /// condition on facts is one level with no `text`, no time range and no `and`, `or`, `not`, its `errorText` apart:
+    /// the cut of the search itself (`facts_of_level`).
     fn pack_facts(&self, fl: &Filter, out: &mut HashMap<String, Box<dyn Query>>) -> Result<()> {
-        let facts = Filter { text: None, from: None, to: None, and: vec![], or: None, not: None, ..fl.clone() };
-        if facts != Filter::default() {
+        for facts in crate::pack::search::facts_of_level(fl).into_iter().flatten() {
             out.insert(crate::packs::fact_key(&facts)?, self.build_live(&facts)?);
         }
         for c in fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()) {

@@ -258,7 +258,7 @@ impl Rows for View<'_> {
         self.w.starts.fetch_add(1, Relaxed);
         Ok(self.w.rows[p][row].at)
     }
-    fn fact(&self, pack: usize, f: &Filter) -> Res<Bits> {
+    fn fact(&self, pack: usize, f: &Filter, _: &Bits) -> Res<Bits> {
         let p = self.order[pack];
         let only = Filter { kind: f.kind.clone(), ..Default::default() };
         assert!(*f == only && f.kind.is_some(), "a fact that this test does not know: {f:?}");
@@ -872,7 +872,7 @@ fn a_set_of_another_size_is_refused() {
         fn start(&self, _: usize, _: usize) -> Res<i64> {
             Ok(0)
         }
-        fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+        fn fact(&self, _: usize, _: &Filter, _: &Bits) -> Res<Bits> {
             Ok(Bits::new(1))
         }
     }
@@ -897,7 +897,7 @@ fn a_word_of_1023_bytes_is_found_by_its_start_and_its_middle() {
         fn start(&self, _: usize, _: usize) -> Res<i64> {
             Ok(0)
         }
-        fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+        fn fact(&self, _: usize, _: &Filter, _: &Bits) -> Res<Bits> {
             unreachable!()
         }
     }

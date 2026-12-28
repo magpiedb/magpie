@@ -209,7 +209,7 @@ mod control {
         fn start(&self, p: usize, row: usize) -> Res<i64> {
             Ok(self.0.rows[self.1[p]][row].at)
         }
-        fn fact(&self, p: usize, f: &Filter) -> Res<Bits> {
+        fn fact(&self, p: usize, f: &Filter, _: &Bits) -> Res<Bits> {
             let rows = &self.0.rows[self.1[p]];
             let mut b = Bits::new(rows.len());
             for (i, x) in rows.iter().enumerate() {
@@ -585,7 +585,7 @@ mod control {
             fn start(&self, p: usize, row: usize) -> Res<i64> {
                 Ok(self.1[p][row].started_at)
             }
-            fn fact(&self, p: usize, f: &Filter) -> Res<Bits> {
+            fn fact(&self, p: usize, f: &Filter, _: &Bits) -> Res<Bits> {
                 let hits = self.0.search(f, Default::default(), 1000).unwrap();
                 let mut b = Bits::new(self.1[p].len());
                 for (i, s) in self.1[p].iter().enumerate() {
@@ -883,7 +883,7 @@ mod damage {
         fn start(&self, _: usize, row: usize) -> Res<i64> {
             Ok(row as i64)
         }
-        fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+        fn fact(&self, _: usize, _: &Filter, _: &Bits) -> Res<Bits> {
             Ok(Bits::full(MAX_PACK_ROWS))
         }
     }
@@ -1049,7 +1049,7 @@ mod damage {
             fn start(&self, _: usize, _: usize) -> Res<i64> {
                 Ok(0)
             }
-            fn fact(&self, p: usize, _: &Filter) -> Res<Bits> {
+            fn fact(&self, p: usize, _: &Filter, _: &Bits) -> Res<Bits> {
                 if p >= 3 { bad(format!("pack {p}")) } else { Ok(Bits::full(1000)) }
             }
         }
@@ -1187,7 +1187,7 @@ mod memory {
         fn start(&self, _: usize, _: usize) -> Res<i64> {
             Ok(0)
         }
-        fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+        fn fact(&self, _: usize, _: &Filter, _: &Bits) -> Res<Bits> {
             unreachable!()
         }
     }
@@ -1441,7 +1441,7 @@ mod memory {
             fn start(&self, _: usize, _: usize) -> Res<i64> {
                 Ok(0)
             }
-            fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+            fn fact(&self, _: usize, _: &Filter, _: &Bits) -> Res<Bits> {
                 unreachable!()
             }
         }

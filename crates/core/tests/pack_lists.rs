@@ -543,7 +543,7 @@ fn a_long_phrase_reads_a_bounded_number_of_pages() {
         fn start(&self, _: usize, _: usize) -> Res<i64> {
             Ok(0)
         }
-        fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+        fn fact(&self, _: usize, _: &Filter, _: &Bits) -> Res<Bits> {
             unreachable!()
         }
     }

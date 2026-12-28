@@ -1503,6 +1503,11 @@ pub mod testing {
         std::array::from_fn(|i| crate::packs::SEARCHED[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub use crate::packs::SEARCH_NAMES as PACK_SEARCH_NAMES;
+    /// What the conditions on facts of those searches read of the span index: segments that one was asked of, and
+    /// documents that it gave there.
+    pub fn pack_fact_counts() -> [u64; 2] {
+        std::array::from_fn(|i| crate::packs::SEARCH_FACTS[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
     /// The memory account of the packs of the process (gate 7, packs/account.rs): its limit, its floor, what it
     /// holds, the most it held, its counts (`PACK_MEMORY_NAMES`).
     pub fn pack_memory() -> crate::packs::MemoryState {

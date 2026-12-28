@@ -78,6 +78,16 @@ fn a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader() {
             }
         }
         assert_eq!((errors, others), (refused, other_text), "way {way}: spans refused, spans with another text");
+        // A search of the packs refuses a store where two live documents name one row (D-pack-6b-10), a row that the
+        // pack does not have, or no pack. Without it one row would count for two documents.
+        let word: Filter = serde_json::from_value(serde_json::json!({"text": {"words": "in0x0w0"}})).unwrap();
+        match (way, st.count(&word)) {
+            (2, Err(e)) => assert!(e.to_string().contains("two live documents name its row 0"), "way 2: {e}"),
+            (3, Err(e)) => assert!(e.to_string().contains("a document names its row 4000000000"), "way 3: {e}"),
+            (4, Err(e)) => assert!(e.to_string().contains("a document has a row of a pack and names no pack"), "way 4: {e}"),
+            (2..=4, Ok(n)) => panic!("way {way}: a search gave {n} spans of a store that breaks rule I4"),
+            (_, n) => assert_eq!(n.unwrap(), 1, "way {way}"),
+        }
         // A whole trace: every span as written, or an error. Never a trace with a part of its texts.
         for t in ["t0", "t1", "t2"] {
             if let Ok(got) = st.get_trace(t) {

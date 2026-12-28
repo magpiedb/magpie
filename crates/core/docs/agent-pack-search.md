@@ -35,7 +35,9 @@ trait `Rows`):
 
 - `dead(pack)`: the rows that no live document names. A set.
 - `start(pack, row)`: the start time of a live row. Asked only for a frame that a border of a time range cuts.
-- `fact(pack, filter)`: the rows that meet a condition on facts (`kind`, `userId`, `errorText`, ..).
+- `fact(pack, filter, inside)`: the rows of `inside` that meet a condition on facts (`kind`, `userId`, ..).
+- **The `errorText` of a level is a condition of its own** (`facts_of_level`, D-pack-int3-2). It can be refused, so
+  the caller asks it only of segments that have a row of `inside`.
 
 ## Two readings of section 8, and the one taken
 
@@ -61,8 +63,10 @@ trait `Rows`):
 - **D-pack-6-3.** Every condition gives SURE and MAY for a pack. `and` cuts both. `or` joins both. `not` turns
   them: its SURE is what is not MAY below, its MAY is what is not SURE below.
 - **D-pack-6-4.** A row whose document is dead is in no set. A pack with no live row inside costs no read.
-- **D-pack-6-5.** In an `and`, the time range and the facts go first, then the texts. A text sees only the rows
-  that are left. With none left, no list is read.
+- **D-pack-6-5.** In an `and`, the time range goes first, then the facts, the nested `and` and `or`, the texts,
+  the error text, and `not` last. Each sees only the rows that are left. With none left, no list is read.
+- **Why this order** (changed by D-pack-int3-2): it is the order of `build_live`. A condition that can be refused
+  is not asked when an earlier one left no row.
 - **D-pack-6-6.** The threads are made for the call (`std::thread::scope`), at most `Limits::threads`. Each takes
   the next pack. The count is a sum, so the order does not change it. Of several errors the one of the first pack
   is given. Changed by the fixes of the review: the section "After the review" below.
@@ -282,7 +286,8 @@ reading of the code, not a proof:
   The start is asked only for a frame that a border of a time range cuts.
 - **A row is dead when no live document names it.** A row of a replaced span must be in `dead`, or it counts.
 - **A fact is a `Filter` with no text, no time range, no `and`, `or`, `not`.** `errorText` is a fact: the error
-  is in the document, not in a pack. The search does not test if the engine would refuse it.
+  is in the document, not in a pack. It comes alone, after the texts. The search does not test if the engine would
+  refuse it.
 - **The time range trusts the frame times** (3.4). They hold for rows with a document. So the times that
   `start` gives must be the times that the writer of the pack got.
 - **The same answer, not the same refusals.** A pack has no limit of 16,384 words for a `contains` of several

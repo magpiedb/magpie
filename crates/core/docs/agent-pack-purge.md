@@ -117,6 +117,9 @@ Placeholder names. Each row says where the design allows two readings, or says n
 
 ## Facts of the code, for whoever changes it
 
+- **`remake` reads the old file with a reader of its own** (`Open::apart`, D-pack-int3-1). It takes nothing of the
+  memory account of the searches and never its lane.
+- **The status and the rule read footers only.** Neither loads a pack.
 - **A new kind of pack work** takes the turn: `Ctx::turn` (after the job), or `Ctx::alone` (cancels the job and
   waits). Two rounds at once would make one pack twice.
 - **A change of the pack list** goes through `Writer::pack_again`, or is made right before a commit that the
@@ -309,7 +312,8 @@ four test files of the gate (the race test with 4 seeds). Result: `results/pack-
 - **A real older tokenizer** does not exist: the test file has right lists and the number 0. The mask of a frame
   is read by no search today.
 - **A loss of power.** Every stop is `abort`: the page cache lives on. The flush of the folder has no test.
-- **The model test** still asks no text condition in a case with packs. That switch belongs to gate 7.
+- **The model test** asked no text condition in a case with packs. It does since the third integration
+  (`review/pack-int3.md`).
 - **`Store::disk_bytes`** does not count `packs/` (gate 9). `PurgeReport` has the bytes of the packs apart.
 - **Not run here:** the server suite, the S3 tests, the Node and Python packages, `bench/magpie/run.sh`, the
   crash test, a debug build. The two packages do not build with the feature (known since gate 5).

@@ -150,6 +150,8 @@ The call ends. The count says that the account was over its limit. No test of th
 
 ### What is NOT in the account
 
+- **The pack that is made again** (gate 8): its reader and one frame, next to the memory of its writer and its check.
+  A store does one such work at a time.
 - **The frames that a reader of texts keeps** (gate 4, `Frames`): 4 MiB for a call, 32 MiB for an export. They
   have their own bound. The READERS of the packs that they use are in the account.
 - **The documents of a segment that match** (`PackWeight::docs`): a set of the index, as every query has.
@@ -215,6 +217,10 @@ work. About 13 readers more stay in memory. With 200 packs most readers are open
 - **A new thing that a call keeps for each pack** must be in `answer_room`. The test found 250 bytes for each
   pack that were held before any reservation.
 - **Never make the sets of a question depend on free memory.** That changes frames, and so refusals.
+- **Work that is not a search takes its reader with `Open::apart`** (D-pack-int3-1), not `Open::pack`: a pack that is
+  made again held the lane while it wrote and checked a whole pack. That reader is not in the account.
+- **A step of a trace list asks the packs once** (D-pack-int3-3). `Pattern` keeps the query, with its answer, from the
+  index part to the check. The bytes of the answer stay reserved for so long.
 - **`PackRows::top` only before the first run.** It makes a new query with a new answer.
 - **`Joined`** takes the place of the `BooleanQuery` of gate 6b. A caller that looks into a query for one term
   (`short`, `Words`) sees neither, as before.
@@ -425,6 +431,7 @@ report. No engine code.
   that changes no document keeps them, and they hold pack ids, not files.
 - **Gate 8:** an empty row of a pack that was made again has no live document, so it is a dead row here and is
   never looked at. No test of this gate has such a pack.
+- **Both are held by tests since the join** (`tests/pack_lists_again.rs`, `review/pack-int3.md`).
 - **Gate 9 (S3):** the open of a pack reads the end of its file twice: once for the bound of its memory, once in
   `Pack::open`. One read can serve both.
 - **Gate 10:** the timed runs above. `pack_scan_bytes` and the limit of the account become public options there.

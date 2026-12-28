@@ -72,6 +72,9 @@ pub const SEARCH_NAMES: [&str; 16] = [
     "lists of spans that asked in groups",
 ];
 pub(crate) static SEARCHED: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+/// What the conditions on facts read in this process (`testing::pack_fact_counts`): segments that one was asked of,
+/// and documents that it gave there.
+pub(crate) static FACTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// A test sets the number of threads of a search of packs (0: `Limits::default`).
 pub(crate) static THREADS: AtomicUsize = AtomicUsize::new(0);
 /// A test sets the order in which the packs of a group are asked (0: their order; else the seed of a shuffle).
@@ -457,8 +460,23 @@ impl<'a> Side<'a> {
         })
     }
 
-    /// The rows of this pack whose live document meets one condition on facts.
-    fn facts_of(&self, key: &str) -> Res<Bits> {
+    /// The first and the last live document of one place of the pack whose row is in `inside`. None: there is none.
+    /// It reads from the two ends, so a pack that lies together costs a few documents.
+    fn within(&self, seg: &SegmentReader, first: DocId, last: DocId, inside: &Bits) -> Result<Option<(DocId, DocId)>> {
+        let _index = enter(Phase::None);
+        let Some(rows) = row_column(&self.call.fs, seg)? else { return Ok(None) };
+        let ids = seg.fast_fields().u64(f::PK_PACK)?;
+        let n = self.pack.rows();
+        let is = |doc: &DocId| ids.first(*doc) == Some(self.id) && !seg.is_deleted(*doc) && rows.first(*doc).and_then(|r| usize::try_from(r).ok()).is_some_and(|r| r < n && inside.has(r));
+        let Some(first) = (first..=last).find(is) else { return Ok(None) };
+        Ok((first..=last).rev().find(is).map(|last| (first, last)))
+    }
+
+    /// The rows of `inside` whose live document meets one condition on facts. A segment with no document of `inside`
+    /// is not asked: the condition can be refused there (the word limit of `errorText`), and the engine does not ask
+    /// such a segment either (D-pack-int3-2). Of the others only the documents from the first to the last one that
+    /// is inside are read.
+    fn facts_of(&self, key: &str, inside: &Bits) -> Res<Bits> {
         let mut out = Bits::new(self.pack.rows());
         // The query of the facts runs in the index: its lists and its columns are memory of the index.
         let _index = enter(Phase::None);
@@ -476,14 +494,19 @@ impl<'a> Side<'a> {
         };
         for &(ord, first, last) in &self.place.ranges {
             let seg = self.call.at.0.spans.segment_reader(ord);
-            let Some(rows) = row_column(&self.call.fs, seg).map_err(|e| Fault::Io(std::io::Error::other(e.to_string())))? else { continue };
+            let store = |e: Error| Fault::Io(std::io::Error::other(e.to_string()));
+            let Some((first, last)) = self.within(seg, first, last, inside).map_err(store)? else { continue };
+            let Some(rows) = row_column(&self.call.fs, seg).map_err(store)? else { continue };
             let ids = self.index(seg.fast_fields().u64(f::PK_PACK))?;
             let mut scorer = self.index(weight.scorer(seg, 1.0))?;
             let mut doc = scorer.doc();
             if doc < first {
                 doc = scorer.seek(first);
             }
+            FACTS[0].fetch_add(1, Relaxed);
+            let mut read = 0;
             while doc != TERMINATED && doc <= last {
+                read += 1;
                 if ids.first(doc) == Some(self.id) && !seg.is_deleted(doc) {
                     // A row that the dead rows did not take is not in a set: `read_dead` refused every wrong one.
                     if let Some(row) = rows.first(doc).and_then(|r| usize::try_from(r).ok()).filter(|r| *r < self.pack.rows()) {
@@ -492,6 +515,7 @@ impl<'a> Side<'a> {
                 }
                 doc = scorer.advance();
             }
+            FACTS[1].fetch_add(read, Relaxed);
         }
         Ok(out)
     }
@@ -538,9 +562,9 @@ impl Rows for Side<'_> {
         }
     }
 
-    fn fact(&self, _: usize, facts: &Filter) -> Res<Bits> {
+    fn fact(&self, _: usize, facts: &Filter, inside: &Bits) -> Res<Bits> {
         let key = fact_key(facts).map_err(|e| Fault::Wrong(e.to_string()))?;
-        self.facts_of(&key)
+        self.facts_of(&key, inside)
     }
 }
 
@@ -1157,6 +1181,51 @@ mod tests {
 
     use super::At;
     use crate::{Durability, Filter, Options, Span, Store, Text};
+
+    /// The live part never stops on a packed document: not at its start, not after a step, not after a seek.
+    #[test]
+    fn a_seek_of_the_live_part_goes_past_packed_documents() {
+        use tantivy::query::{AllQuery, EnableScoring, Query};
+        use tantivy::{DocSet, TERMINATED};
+        let dir = std::env::temp_dir().join(format!("magpie-pack-ask-seek-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+        // Runs in commits of their own, three of four packed, until the merges of the store put packed and live
+        // documents into one segment. (The close waits for the merges, and the open shows them.)
+        for i in 0..40 {
+            let trace = format!("t{i:02}");
+            let mut s = Span::new(&trace, "s", "agent_run", i);
+            s.input = "some words".into();
+            store.write(vec![s]).unwrap();
+            store.commit().unwrap();
+            if i % 4 != 2 {
+                crate::store::testing::publish_packs(&store, &[trace], None).unwrap();
+            }
+        }
+        store.close().unwrap();
+        let store = Store::open(&dir, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+        let (s, _) = store.spans();
+        let weight = super::Unpacked(Box::new(AllQuery)).weight(EnableScoring::disabled_from_searcher(&s)).unwrap();
+        let mut stops = 0;
+        for seg in s.segment_readers() {
+            let packed = super::row_column(&store.fields, seg).unwrap();
+            let live = |d: &u32| !seg.is_deleted(*d) && packed.as_ref().is_none_or(|c| c.first(*d).is_none());
+            // A scorer gives deleted documents too: the collector leaves them out.
+            let next = |from: u32| (from..seg.max_doc()).find(|d| packed.as_ref().is_none_or(|c| c.first(*d).is_none())).unwrap_or(TERMINATED);
+            for target in 0..seg.max_doc() {
+                let mut it = weight.scorer(seg, 1.0).unwrap();
+                assert_eq!(it.doc(), next(0));
+                if it.doc() < target {
+                    assert_eq!(it.seek(target), next(target), "a seek to document {target}");
+                    assert_eq!(it.doc(), next(target));
+                    stops += u32::from(!live(&target));
+                }
+            }
+        }
+        assert!(stops > 0, "no seek went to a packed document");
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The answer of the packs is of ONE snapshot: its dead rows came from the documents of that snapshot. A query
     /// with a text that is run on another snapshot is an error, never an answer of old rows.

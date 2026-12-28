@@ -50,9 +50,13 @@ pub trait Rows: Sync {
     fn dead(&self, pack: usize) -> Option<&Bits>;
     /// The start of a row that is not dead, ms since 1970. Asked only for a frame that a border of a time range cuts.
     fn start(&self, pack: usize, row: usize) -> Res<i64>;
-    /// The rows that meet `facts`: a filter with no text, no time range and no `and`, `or`, `not`. Bits of dead rows
-    /// mean nothing.
-    fn fact(&self, pack: usize, facts: &Filter) -> Res<Bits>;
+    /// The rows that meet `facts`: a filter with no text, no time range and no `and`, `or`, `not`. It has the
+    /// `errorText` of its level and nothing else, or every other fact of its level (`facts_of_level`).
+    ///
+    /// `inside`: the rows that are still asked for, never empty and with no dead row. A bit of another row means
+    /// nothing. The caller need not look at a document whose row is not inside, and a condition that can be refused
+    /// (the word limit) is refused only for a segment that has one.
+    fn fact(&self, pack: usize, facts: &Filter, inside: &Bits) -> Res<Bits>;
 }
 
 /// The most threads of one call, with the thread of the caller: `Limits::threads` over it counts as this.
@@ -465,7 +469,7 @@ impl Question {
                     Leaf::Part(p) => (part_rows(p, inside, x)?, true),
                     Leaf::Time(from, to) => (Sets::exact(time_rows(*from, *to, inside, x)?), false),
                     Leaf::Fact(f) => {
-                        let mut b = x.rows.fact(x.i, f)?;
+                        let mut b = x.rows.fact(x.i, f, inside)?;
                         fit(&b, x.pack)?;
                         b.and(inside);
                         (Sets::exact(b), false)
@@ -639,8 +643,20 @@ fn keep(s: &Sets, part: bool, trunk: bool, x: &mut Ctx) -> Kept {
     }
 }
 
-/// One level of a filter. The order of the conditions is the order of the work: the facts and the time range, then
-/// the nested conditions, then the texts (8.2, step 1).
+/// The conditions on facts of one level of a filter, each a filter of its own: every fact but the error text, and
+/// the error text alone. `Store::pack_facts` builds the query of each. None: the level has no such condition.
+pub(crate) fn facts_of_level(f: &Filter) -> [Option<Filter>; 2] {
+    let facts = Filter { text: None, error_text: None, from: None, to: None, and: vec![], or: None, not: None, ..f.clone() };
+    let error = Filter { error_text: f.error_text.clone(), ..Filter::default() };
+    [facts, error].map(|f| (f != Filter::default()).then_some(f))
+}
+
+/// One level of a filter. The order of the conditions is the order of the work: the time range, then the facts (of
+/// the rows in the range), then the nested conditions, then the texts (8.2, step 1).
+///
+/// The error text comes after the texts, and `not` is the last one: the order of the engine (`build_live`). The
+/// error text has a word limit, met in one segment while the query runs. The engine does not ask it in a segment
+/// where an earlier condition left no document, so it must not be asked here for such a segment either (D-pack-int3-2).
 fn level(f: &Filter, leaves: &mut Vec<Leaf>) -> Result<Cond> {
     // The text is READ first, as the engine does: of two texts that are refused, the words name the outer one.
     let texts = match &f.text {
@@ -652,12 +668,12 @@ fn level(f: &Filter, leaves: &mut Vec<Leaf>) -> Result<Cond> {
         leaves.push(l);
         Cond::Leaf(leaves.len() - 1)
     };
-    let facts = Filter { text: None, from: None, to: None, and: vec![], or: None, not: None, ..f.clone() };
-    if facts != Filter::default() {
-        all.push(leaf(Leaf::Fact(Box::new(facts)), leaves));
-    }
+    let [facts, error] = facts_of_level(f);
     if f.from.is_some() || f.to.is_some() {
         all.push(leaf(Leaf::Time(f.from, f.to), leaves));
+    }
+    if let Some(facts) = facts {
+        all.push(leaf(Leaf::Fact(Box::new(facts)), leaves));
     }
     for c in &f.and {
         all.push(level(c, leaves)?);
@@ -665,11 +681,14 @@ fn level(f: &Filter, leaves: &mut Vec<Leaf>) -> Result<Cond> {
     if let Some(l) = &f.or {
         all.push(Cond::Or(l.iter().map(|c| level(c, leaves)).collect::<Result<_>>()?));
     }
-    if let Some(c) = &f.not {
-        all.push(Cond::Not(Box::new(level(c, leaves)?)));
-    }
     for p in texts {
         all.push(leaf(Leaf::Part(p), leaves));
+    }
+    if let Some(error) = error {
+        all.push(leaf(Leaf::Fact(Box::new(error)), leaves));
+    }
+    if let Some(c) = &f.not {
+        all.push(Cond::Not(Box::new(level(c, leaves)?)));
     }
     Ok(Cond::And(all))
 }
@@ -1319,7 +1338,7 @@ mod tests {
             fn start(&self, _: usize, _: usize) -> Res<i64> {
                 Ok(0)
             }
-            fn fact(&self, _: usize, _: &Filter) -> Res<Bits> {
+            fn fact(&self, _: usize, _: &Filter, _: &Bits) -> Res<Bits> {
                 unreachable!()
             }
         }

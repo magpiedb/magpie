@@ -603,8 +603,8 @@ two answers that add up: the live one for documents with text, the pack one for 
 
 ### 8.2 One text condition on one pack
 
-1. The other conditions first: time, user, name, .. from the facts. Through the two columns they give the rows INSIDE. A pack
-   with no row inside is left out before a byte of it is read.
+1. The other conditions first: the time range, then user, name, .. from the facts of the documents in it. Through the two
+   columns they give the rows INSIDE. A pack with no row inside is left out before a byte of its lists is read.
 2. List 1 gives the rows of each word. A word that is not there: no row.
 3. Then list 2, 3, .. for words that follow each other, as long as the keys are common. They give two sets: SURE (the row has the
    text) and MAY (only the text can say).
@@ -650,6 +650,8 @@ An example, with made-up numbers:
   the same rule (`store/delete.rs:416`). A filter delete over the limit at its first run is refused, and the log says so (D322, D699).
 - **Two stores with the same spans can differ in a refusal**, when one has packs and one has not. They never differ in an answer.
   The word limit of today has the same property.
+- **The word limit of `errorText`** is asked in the order of the engine, and only where a row is left (D-pack-int3-2).
+  One case is left where packs refuse and the control answers: `agent-pack-store-search.md`, D-pack-6b-9.
 
 ### 8.5 From a row to its document
 

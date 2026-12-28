@@ -7,6 +7,9 @@
 //! THE RULE, as in `pack_lists.rs`: a control store gets the same writes and never a pack. A pack that is made again
 //! changes no answer, so every page before, during and after is the page of the control.
 //!
+//! At the end the counts of two repairs of the third integration: what one call asks of the packs for its steps, and
+//! what a condition on facts reads of the index.
+//!
 //! Made-up text only.
 #![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
@@ -262,4 +265,70 @@ fn a_pack_made_again_and_a_status_do_not_take_the_lane() {
     testing::set_pack_memory(was.0, was.1);
     assert_eq!((state.counts[3], state.counts[4], state.counts[5]), (0, 0, 0), "a pack was made again in the lane: {state:?}");
     assert_eq!(p.packed().count(&word("common")).unwrap(), p.control().count(&word("common")).unwrap());
+}
+
+/// D-pack-int3-3: the index part of the steps and their check ask the packs once for each step, not twice. The
+/// answers are those of the control.
+#[test]
+fn a_step_asks_the_packs_once() {
+    let _one = alone();
+    let p = timeline("again-steps", 5, 2, None);
+    let delta = |f: &dyn Fn() -> String| -> (String, [u64; 16]) {
+        let before = testing::pack_search_counts();
+        let got = f();
+        let after = testing::pack_search_counts();
+        (got, std::array::from_fn(|i| after[i] - before[i]))
+    };
+    let one = json!({"text": {"phrase": LONG}});
+    let two = json!({"text": {"words": "common"}});
+    let (_, count) = delta(&|| said(p.packed().count(&filter(&one))));
+    assert_eq!(count[1], 5);
+    assert!(count[4] > 0);
+    // (the query, searches of the packs, how often the frames of the phrase open)
+    for (q, searches, phrases) in [
+        (json!({"steps": [{"span": one}]}), 1, 1),
+        (json!({"steps": [{"as": "x", "span": one}, {"span": two, "after": "x"}]}), 2, 1),
+        (json!({"steps": [{"as": "x", "span": one, "count": {"min": 2}}, {"span": two}]}), 2, 1),
+        (json!({"anyOf": [[{"span": two}, {"span": {"kind": "none"}}], [{"span": one}]]}), 2, 1),
+        // The step that must not be there is asked once too, and a step that may be there is built for the check only.
+        (json!({"steps": [{"span": two}, {"span": {"text": {"words": "filler3"}}, "none": true}]}), 2, 0),
+        (json!({"steps": [{"span": two}, {"span": one, "count": {"max": 9}}]}), 2, 1),
+    ] {
+        let tq: TraceQuery = serde_json::from_value(q.clone()).unwrap();
+        let (got, d) = delta(&|| said(p.packed().find_traces(&tq)));
+        assert_eq!(got, said(p.control().find_traces(&tq)), "{q}");
+        assert!(!got.contains("ERROR") && got.contains("t004-1"), "{q}: {got}");
+        println!("pack_lists_again: {q}: {} searches of packs, {} packs asked, {} frames", d[0], d[1], d[4]);
+        assert_eq!((d[0], d[1], d[4]), (searches, 5 * searches, phrases * count[4]), "{q}: searches, packs asked, frames opened");
+    }
+}
+
+/// D-pack-int3-2: a condition on facts reads the documents of the time range, not those of the whole index. 30 packs
+/// lie one after the other in time, and the range holds the rows of one of them.
+#[test]
+fn a_condition_on_facts_reads_the_rows_inside_the_time_range() {
+    let _one = alone();
+    let p = timeline("again-facts", 30, 2, None);
+    let read = |f: &Value| {
+        let before = testing::pack_fact_counts();
+        let n = p.packed().count(&filter(f)).unwrap();
+        assert_eq!(n, p.control().count(&filter(f)).unwrap(), "{f}");
+        let after = testing::pack_fact_counts();
+        (n, after[0] - before[0], after[1] - before[1])
+    };
+    let all = json!({"text": {"words": "common"}, "kind": "tool_call"});
+    let whole = read(&all);
+    assert_eq!((whole.0, whole.2), (180, 180), "every span is a tool call");
+    // The runs 20 and 21 of 60 are the pack 10. The second range cuts the pack in the middle of a run.
+    for (from, to, rows) in [(200_000, 220_000, 6), (200_100, 210_100, 3)] {
+        let mut f = all.clone();
+        (f["from"], f["to"]) = (json!(from), json!(to));
+        let got = read(&f);
+        println!("pack_lists_again: a condition on facts with no time range read {} documents of {} segments, with a range of {rows} rows {} of {}", whole.2, whole.1, got.2, got.1);
+        assert_eq!(got, (rows, 1, rows), "rows, segments asked, documents read of a range with {rows} rows");
+        // The same below an `or` and a `not`.
+        let nested = json!({"from": from, "to": to, "text": {"words": "common"}, "or": [{"kind": "tool_call"}, {"name": "x"}], "not": {"kind": "agent_run"}});
+        let got = read(&nested);
+        assert!(got.0 == rows && got.1 <= 3 && got.2 <= 2 * rows, "{got:?}");
+    }
 }

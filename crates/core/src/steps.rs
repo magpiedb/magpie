@@ -39,7 +39,7 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tantivy::collector::{Collector, Count, SegmentCollector};
@@ -279,6 +279,9 @@ pub(crate) struct Pattern<'a> {
     /// For each position p: the plain steps above p that a step at p or below names (the memo key), and as a mask.
     frontier: Vec<Vec<usize>>,
     frontier_mask: Vec<u64>,
+    /// In a store with packs: the query of each step, from the index part (`plan_steps`) to the check, which takes
+    /// it out. It keeps the answer of the packs, so one call asks them once for a step (D-pack-int3-3).
+    built: Vec<Mutex<Option<Box<dyn Query>>>>,
 }
 
 impl<'a> Pattern<'a> {
@@ -383,7 +386,7 @@ impl<'a> Pattern<'a> {
             frontier_mask[p] = ks.iter().fold(0, |m, k| m | 1 << k);
             frontier[p] = ks;
         }
-        Ok(Pattern { steps, links, range, same, fields, need, end, tree, frontier, frontier_mask })
+        Ok(Pattern { steps, links, range, same, fields, need, end, tree, frontier, frontier_mask, built: steps.iter().map(|_| Mutex::new(None)).collect() })
     }
 
     /// The attribute paths of `same` of any step.
@@ -466,16 +469,28 @@ impl Store {
     pub(crate) fn plan_steps(&self, at: &At, p: &Pattern, out: &mut Vec<Plan>) -> Result<()> {
         for (i, st) in p.steps.iter().enumerate() {
             match p.range[i] {
-                None => self.plan_spans(at, std::slice::from_ref(&st.span), out)?,
-                Some(r) if r.min.unwrap_or(0) >= 1 => self.plan_spans(at, std::slice::from_ref(&st.span), out)?,
+                None => self.plan_step(at, p, i, out)?,
+                Some(r) if r.min.unwrap_or(0) >= 1 => self.plan_step(at, p, i, out)?,
                 Some(r) if r.max == Some(0) && p.links[i].is_empty() => {
                     let mut some = Vec::new();
-                    self.plan_spans(at, std::slice::from_ref(&st.span), &mut some)?;
+                    self.plan_step(at, p, i, &mut some)?;
                     out.push(Plan::Not(Box::new(Plan::All(some))));
                 }
                 Some(_) => {
                     self.build(at, &st.span)?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// `plan_spans` for the span of one step. With packs the pattern keeps the query for the check.
+    fn plan_step(&self, at: &At, p: &Pattern, i: usize, out: &mut Vec<Plan>) -> Result<()> {
+        let from = out.len();
+        self.plan_spans(at, std::slice::from_ref(&p.steps[i].span), out)?;
+        if at.has_packs() {
+            if let [Plan::Spans(q)] = &out[from..] {
+                *p.built[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(q.box_clone());
             }
         }
         Ok(())
@@ -522,9 +537,14 @@ impl Store {
         let mut sel: Vec<Vec<usize>> = Vec::with_capacity(ps.len());
         for p in ps {
             let mut mine = Vec::with_capacity(p.steps.len());
-            for st in p.steps {
+            for (i, st) in p.steps.iter().enumerate() {
+                let kept = p.built[i].lock().unwrap_or_else(|e| e.into_inner()).take();
+                let step = match kept {
+                    Some(q) => q,
+                    None => self.build(at, &st.span)?,
+                };
                 let c = StepRows { cands: cands.clone(), cols: cols.clone(), used: used.clone(), cap: lim.rows, budget: Budget::unbounded() };
-                mine.push(rows.add(self.run(spans, &*self.build(at, &st.span)?, &c, true)?));
+                mine.push(rows.add(self.run(spans, &*step, &c, true)?));
                 if used.load(AtomicOrdering::Relaxed) > lim.rows {
                     return Err(bad(format!("steps: the steps meet more than {} spans in the traces to check. {NARROW}", lim.rows)));
                 }
