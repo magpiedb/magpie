@@ -50,11 +50,12 @@ its documents.
 |---|---|
 | `dead(pack)` | the live rows of step 1 |
 | `start(pack, row)` | the column `started_at` of the document that names the row. Read for one pack when a border of a time range cuts one of its frames |
-| `fact(pack, facts)` | the query of before for that one level (`build_live`), run once on the span index. One pass answers for all packs |
+| `fact(pack, facts, inside)` | the query of before for that one level (`build_live`), run on the documents of the pack whose rows are inside. Since gate 7 for each pack, since D-pack-int3-2 cut to `inside` |
 
 **A condition on facts** is one level of the filter with no `text`, no time range and no `and`, `or`, `not`.
-`errorText` is in it: the error text is in the document. `Store::pack_facts` builds the query of each such level.
-It makes the same cut as `level` of `pack/search.rs`: change them together.
+The error text is in the document, so `errorText` is such a condition too. `Store::pack_facts` builds the query of each such level.
+Both take the cut from one place, `facts_of_level` of `pack/search.rs`. The error text of a level is a condition of
+its own, asked after the texts (D-pack-int3-2).
 
 ## The callers
 
@@ -110,10 +111,23 @@ more place: `why` (below).
 | D-pack-6b-6 | A pack fails while others are asked | Every pack is asked. The error is that of the first pack of the commit that failed | The same error in every run, also when a test asks the packs in another order. `Question::count` of 6a takes no pack after the first failure; it always asks in the order of its list |
 | D-pack-6b-7 | Which threads? | Threads made for the call, 4 (`Limits::default`), at most 8 | As gate 6a. The search pool of the process is gate 7 |
 | D-pack-6b-8 | Does `count` use `Question::count`? | No. It counts the joined query, as every caller | One path to prove. `Question::rows_of` gives the rows that every caller needs |
-| D-pack-6b-9 | Refusals | The live part is built first, so every refusal of a filter comes with the words of before | The word limit of `contains` is met only by the live part. So a store with packs can answer where the control refuses (8.4 says so). Not tested: it needs 16,384 words |
+| D-pack-6b-9 | Refusals | The live part is built first, so every refusal of a filter comes with the words of before. **Corrected by D-pack-int3-2:** see "Refusals" below | The word limit of `contains` in `text` is met only by the live part. That of `errorText` is met by both parts |
 | D-pack-6b-10 | Two live documents that name one row | An error of the search: the store is against rule I4 | Rule 5 of section 0. The pass over the columns sees it for free |
 | D-pack-6b-11 | A query with a text is run on another snapshot than its own | An error, with words of its own | Its dead rows came from one snapshot. No caller does it. A guard for a later caller |
 | D-pack-6b-12 | The kind of the error of a damaged pack in a search | `Error::Index` with the io error inside, and the name of the file | The answer runs inside a query of the index. Gate 3 gives `Error::Io` for a read (D-pack-3-10). The text is the same |
+
+### Refusals (D-pack-6b-9, corrected)
+
+- **`text`:** a pack has no word limit. So a store with packs can answer where the control refuses (8.4 says so).
+  Read, not run.
+- **`errorText`:** its text is in the index, so the pack part meets the word limit (16,384 words in one segment).
+  This page said that it does not. The review found it.
+- **The order** is that of the engine: the error text after the texts of its level, `not` last. A segment with no
+  row left is not asked. Test: `a_filter_that_the_control_answers_is_not_refused`.
+- **One case is left.** The lists of a pack say "maybe" for a phrase over 8 words, or in another order of its words.
+  The error text is asked before the texts of those rows are read. When no row has the phrase, packs refuse and the
+  control says 0. Test: `a_refusal_that_only_packs_give_is_left`.
+- A refused call gives no wrong answer, and a refused delete deletes nothing.
 
 ## Facts of the code, for whoever changes it
 
@@ -199,6 +213,23 @@ the whole file runs in the two test-format modes.
 - On the base of this branch (`23cbba9b`, the code before gate 6b) it FAILED: the store with packs deleted 3
   traces, the control 1. The run is `results/pack-gate6b/l1-on-the-base.txt`.
 - On this branch it passes: both delete the one trace that does not say `keep`.
+
+## After this gate
+
+The report below is of the day when the gate was done. Later work changed these points of it:
+
+| point of the report | now |
+|---|---|
+| no work limit, no memory account, lists do not stop early, change (b) | gate 7 built them: `agent-pack-lists.md` |
+| no limit for the threads of the process; the live rows read again for each call | gate 7: 8 helpers for all calls. The live rows are still read for each pack of a call |
+| no bound for the sets of conditions on facts | gate 7 reserves one set for each condition (`Question::working_sets`) |
+| a pack with an old tokenizer number | gate 8 reads it with no list: `agent-pack-purge.md` |
+| the refusal that differs is not tested | "Refusals" above, with two tests |
+| two places cut a filter into conditions on facts | one place, `facts_of_level` |
+| no review | `review/pack-gate6b.md` on `claude/review-pack-gate6b`. Its five findings: `review/pack-int3.md` |
+
+**The planted bugs.** The review planted 12 more, and 7 of them failed no test of this gate. Its tests are in the tree now
+(`pack_store_search_review.rs`), with new ones for the bugs that no test of the review caught.
 
 ## Report
 

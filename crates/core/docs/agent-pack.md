@@ -2,12 +2,30 @@
 
 Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `pack-design.md` in this folder. Section 3 is the file format, section 13 the gates. Decisions: `docs/PLAN.md`, `D-pack-1` and on.
 
+## The pages of the tight pack
+
+Read `pack-design.md` first, then the page of your part.
+
+| part | page |
+|---|---|
+| one pack file: the reader (gate 1) | this page |
+| the writer and the check (gate 2) | `agent-pack-write.md` |
+| the join of reader and writer, and what its review changed | `pack-join.md`, `pack-join-fixes.md` |
+| packs in a store: `src/packs.rs` (gate 3) | `agent-pack-docs.md` |
+| the frames that a reader keeps (gate 4) | `agent-pack-pages.md` |
+| the job and the publish: `src/store/pack_job.rs`, `src/store/publish.rs` (gate 5) | `agent-pack-job.md` |
+| the search inside packs: `src/pack/search.rs` (gate 6a) | `agent-pack-search.md` |
+| a filter with a text in a store with packs: `src/packs/ask.rs` (gate 6b) | `agent-pack-store-search.md` |
+| lists that stop early, the work limit, the memory account: `src/packs/account.rs` (gate 7) | `agent-pack-lists.md` |
+| packs made again, the purge, a drop of whole packs, an older tokenizer: `src/store/pack_again.rs` (gate 8) | `agent-pack-purge.md` |
+
 ## Status
 
 - Gate 1 is built: the reader of ONE pack file. No store uses it, and no byte of a store changed.
 - Gate 2 (the writer and its check) is built and joined: `agent-pack-write.md`. What the two had in two ways: `pack-join.md`.
 - Gate 3 (reading documents of a store with packs, in the test format) is built: `agent-pack-docs.md`.
-- Gates 4 to 10 are not built.
+- Gates 4 to 8 are built, in the test format only: the table above. Gates 9 (copies) and 10 (the format step) are
+  not in this branch.
 
 ## Files
 

@@ -626,6 +626,26 @@ fn a_filter_that_the_control_answers_is_not_refused() {
     assert!(other.is_empty(), "with packs another answer than the control for {other:?}");
 }
 
+/// The one case that is left of finding 1. A phrase of ten words is longer than the lists of a pack: they say "maybe"
+/// for a row that has its first nine words and its last nine words, and not the phrase. The error text is asked
+/// before the texts of such rows are read, so packs refuse where the control says 0. A refusal, never an answer.
+#[test]
+fn a_refusal_that_only_packs_give_is_left() {
+    let mut p = Two::new("left", true);
+    let ten = ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9"];
+    let spans = errors_of_many_words_spans(&format!("{} apart {}", ten[..9].join(" "), ten[1..].join(" ")));
+    p.write(spans, false);
+    p.commit();
+    testing::publish_packs(&p.st[0], &p.traces(), None).unwrap();
+    let phrase = json!({"text": {"phrase": ten.join(" ")}});
+    let r = p.st.each_ref().map(|s| s.count(&read(phrase.clone())).unwrap());
+    assert_eq!(r, [0, 0]);
+    let mut both = phrase;
+    both["errorText"] = json!({"contains": "z q"});
+    assert_eq!(p.st[1].count(&read(both.clone())).unwrap(), 0);
+    assert!(matches!(p.st[0].count(&read(both)), Err(Error::InvalidQuery(_))), "packs answer now: say so in agent-pack-store-search.md, Refusals");
+}
+
 /// The spans of `costAbove` of a contract come from packs and from live runs. A run whose cost is over the bound only
 /// with its packed spans fails the contract, and one whose costly span has another text does not.
 #[test]
@@ -702,16 +722,20 @@ fn a_store_goes_on_after_a_delete_that_a_damaged_pack_stopped() {
     Store::open(&path, opts(true)).unwrap().close().unwrap();
 }
 
-/// 20 packed spans with 20,000 different words in their errors, in one segment.
+/// 20 spans with 20,000 different words in their errors.
+fn errors_of_many_words_spans(input: &str) -> Vec<Span> {
+    let all = (0..20).map(|i| {
+        let mut s = one(&format!("r{i:02}"), input.into());
+        s.error = Some((0..1000).map(|k| format!("q{:x}z ", i * 1000 + k)).collect());
+        s
+    });
+    all.collect()
+}
+
+/// Those spans, packed, in one segment.
 fn errors_of_many_words(tag: &str) -> Two {
     let mut p = Two::new(tag, true);
-    let mut all = Vec::new();
-    for i in 0..20 {
-        let mut s = one(&format!("r{i:02}"), "a b".into());
-        s.error = Some((0..1000).map(|k| format!("q{:x}z ", i * 1000 + k)).collect());
-        all.push(s);
-    }
-    p.write(all, false);
+    p.write(errors_of_many_words_spans("a b"), false);
     p.commit();
     let traces = p.traces();
     testing::publish_packs(&p.st[0], &traces, None).unwrap();
