@@ -451,3 +451,43 @@ impl Weight for PackWeight {
 pub(crate) fn joined(live: Box<dyn Query>, rows: PackRows) -> Box<dyn Query> {
     Box::new(BooleanQuery::union(vec![Box::new(Unpacked(live)), Box::new(rows)]))
 }
+
+#[cfg(all(test, feature = "test-next-format"))]
+mod tests {
+    use tantivy::collector::Count;
+
+    use super::At;
+    use crate::{Durability, Filter, Options, Span, Store, Text};
+
+    /// The answer of the packs is of ONE snapshot: its dead rows came from the documents of that snapshot. A query
+    /// with a text that is run on another snapshot is an error, never an answer of old rows.
+    #[test]
+    fn a_query_with_a_text_is_refused_on_another_snapshot() {
+        let dir = std::env::temp_dir().join(format!("magpie-pack-ask-snapshot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+        let span = |id: &str, text: &str| {
+            let mut s = Span::new("a", id, "agent_run", 0);
+            s.input = text.into();
+            s
+        };
+        store.write(vec![span("s1", "keep this"), span("s2", "keep more")]).unwrap();
+        store.commit().unwrap();
+        crate::store::testing::publish_packs(&store, &["a".to_string()], None).unwrap();
+        let word = Filter { text: Some(Text::Words("keep".into())), ..Default::default() };
+        let (old, old_packs) = store.spans();
+        let q = store.build(&At::new(&old, &old_packs), &word).unwrap();
+        assert_eq!(old.search(&*q, &Count).unwrap(), 2);
+        // The next snapshot: one packed span is replaced, so its row is dead there.
+        store.upsert(vec![span("s1", "other words")]).unwrap();
+        store.commit().unwrap();
+        let (new, new_packs) = store.spans();
+        let e = new.search(&*q, &Count).unwrap_err().to_string();
+        assert!(e.contains("built for one snapshot of the store and is run on another"), "{e}");
+        // On its own snapshot the old query still has its answer, and a query for the new one has the new answer.
+        assert_eq!(old.search(&*q, &Count).unwrap(), 2);
+        assert_eq!(new.search(&*store.build(&At::new(&new, &new_packs), &word).unwrap(), &Count).unwrap(), 1);
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

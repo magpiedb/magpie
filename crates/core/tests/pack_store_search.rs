@@ -444,6 +444,12 @@ fn asks(st: &Store, f: &Value, g: &Value, deep: bool) -> Vec<(String, String)> {
                 Ok(c) => out.push((format!("check_contract, {name}"), said(st.check_contract(&c)))),
                 Err(e) => panic!("{c}: {e}"),
             }
+            // The two other doors of a contract: several at one commit, and a verify with known runs.
+            let more: Vec<Contract> = serde_json::from_value(json!([c, c])).unwrap();
+            out.push((format!("check_contracts, {name}"), said(st.check_contracts(&more))));
+            let known = st.find_trace_ids(&TraceQuery { limit: 2, sort: Sort::Oldest, ..Default::default() }).unwrap().trace_ids;
+            let verify: VerifyQuery = serde_json::from_value(json!({"contract": c, "knownFailures": known[..known.len().min(1)], "knownSuccesses": known[known.len().min(1)..]})).unwrap();
+            out.push((format!("verify_contract, {name}"), said(st.verify_contract(&verify))));
         }
         // 8: `why`: the runs of group A come from the filter. Its work part has a clock in it.
         let q: WhyQuery = serde_json::from_value(json!({"a": {"anySpan": [f]}, "b": {"anySpan": [g]}})).unwrap();
@@ -484,6 +490,23 @@ struct Totals {
     packed: u64,
     dead_rows: u64,
     packs: u64,
+    /// In the stores with packs: segments answered by the pass over the word lists, by the direct path, by the fast
+    /// search of pieces, by the scan.
+    live_paths: [u64; 4],
+}
+
+impl Totals {
+    fn add_live_paths(&mut self, st: &Store) {
+        for (sum, n) in self.live_paths.iter_mut().zip(live_paths(st)) {
+            *sum += n;
+        }
+    }
+}
+
+/// What the fast paths of the live part did in one store since it opened (`testing::WORD_NAMES`, `FAST_NAMES`).
+fn live_paths(st: &Store) -> [u64; 4] {
+    let (w, fast) = (testing::word_counts(st), testing::fast_counts(st));
+    [w[3], fast[15], fast[0] + fast[1] + fast[2], fast[3] + fast[4] + fast[5] + fast[6]]
 }
 
 /// `n` random filters: every caller on the store with packs (and on `also`, a read-only store that follows it)
@@ -615,6 +638,7 @@ fn every_caller_gives_the_answer_of_the_control() {
             }
             check(&when("after a merge"), &p, None, &mut rng, 8, &mut t);
         }
+        t.add_live_paths(p.packed()); // the counts of a store start again at an open
         p.reopen();
         // A read-only store on the folder of the writer: its answers at this commit, and after one more pack.
         let reader = Store::open(&p.dirs[0], Options { read_only: true, ..p.opts.clone() }).unwrap();
@@ -625,6 +649,9 @@ fn every_caller_gives_the_answer_of_the_control() {
         check(&when("every run packed"), &p, Some(&reader), &mut rng, 8, &mut t);
         drop(reader);
         testing::CUT_ALL.set(false);
+        // The fast paths of the live part ran in the store with packs (D-pack-6b-3): the pass over the word lists,
+        // the direct path of a level with a key, the scan of texts with pointers.
+        t.add_live_paths(p.packed());
     }
     let after = testing::pack_search_counts();
     let searched: Vec<String> = testing::PACK_SEARCH_NAMES.iter().zip(after.iter().zip(before)).map(|(name, (a, b))| format!("{name}: {}", a - b)).collect();
@@ -632,12 +659,14 @@ fn every_caller_gives_the_answer_of_the_control() {
         "pack_store_search: {} filters ({} with a text, {} with a row in the control, {} refused by both), {} answers compared, {} counts in another order; {} deletes by a filter took {} traces; kinds of text {:?}; at the checks: {} packed documents, {} dead rows, {} packs",
         t.filters, t.with_text, t.with_rows, t.refused, t.answers, t.orders, t.deletes, t.deleted_traces, t.texts, t.packed, t.dead_rows, t.packs
     );
+    println!("pack_store_search: the live part of the stores with packs: {} segments answered by the pass over the word lists, {} by the direct path of a level with a key, {} by the fast search of pieces, {} by the scan", t.live_paths[0], t.live_paths[1], t.live_paths[2], t.live_paths[3]);
     println!("pack_store_search: the searches of packs of this process (all tests of the file): {}", searched.join("; "));
     if seeds() == (0..12) {
         // The cases must not get fewer.
         assert!(t.with_text >= 500 && t.with_rows >= 200, "too few filters with a text or with a row");
         assert!(t.texts.iter().all(|n| *n >= 100), "a kind of text was asked too seldom: {:?}", t.texts);
         assert!(t.dead_rows > 0 && t.packed > 0 && t.deletes >= 12 && t.deleted_traces > 0);
+        assert!(t.live_paths[..3].iter().all(|n| *n > 0), "a fast path of the live part never ran next to packs: {:?}", t.live_paths);
     }
 }
 
@@ -914,4 +943,108 @@ fn why_says_what_it_could_not_count_on_every_run() {
     }
     println!("pack_store_search: why with a sample of 10 runs: {text_facts} facts of a text word (counted on the sample), {counted} other facts counted on every run");
     assert!(text_facts > 0, "the test has a fact of a text word: {packed}");
+}
+
+/// Change (a) of 8.7: the packs are asked at once. 12 packs (one for each run), and each of 60 random filters with
+/// 1 to 8 threads in three orders of the packs: one count, the count of the control.
+#[test]
+fn the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads() {
+    let mut p = Pair::new("orders", true);
+    let mut rng = Rng(0xA11);
+    traffic(&mut p, &mut rng, "o", 12);
+    for trace in p.live_traces() {
+        p.publish(&[trace]);
+    }
+    // Dead rows in some packs, and a pack with no live row.
+    for st in p.both() {
+        st.delete_trace("o3").unwrap();
+    }
+    let mut again = p.control().get_trace("o5").unwrap();
+    again.truncate(2);
+    for s in &mut again {
+        s.input = words(&mut rng, 20, 1);
+    }
+    p.write(again, true);
+    p.commit();
+    let rule = testing::pack_rule(p.packed()).unwrap();
+    assert!(rule.packs == 12 && rule.dead_rows > 0, "{rule:?}");
+    let (mut texts, mut with_rows, mut counts) = ([0u64; 7], 0, 0);
+    for _ in 0..60 {
+        let f = tree(&mut rng, &p.pool, 1, &mut texts);
+        let fl = filter(&f);
+        let want = said(p.control().count(&fl));
+        with_rows += u64::from(want != "0" && !want.starts_with("ERROR"));
+        for threads in 1..=8 {
+            for order in [0, rng.next() | 1, rng.next() | 1] {
+                let before = testing::pack_search_order(threads, order);
+                let got = said(p.packed().count(&fl));
+                testing::pack_search_order(before.0, before.1);
+                assert_eq!(got, want, "{threads} threads, the order {order:x}, filter {f}");
+                counts += 1;
+            }
+        }
+    }
+    println!("pack_store_search: 12 packs, {} dead rows: 60 filters ({with_rows} with a row), {counts} counts with 1 to 8 threads in 3 orders, all as the control", rule.dead_rows);
+    assert!(with_rows >= 15);
+}
+
+/// The fast paths of the live part (D-pack-6b-3) next to packed spans: the pass over the word lists (`Words`), the
+/// direct path of a level with a key (`Narrow`), and the scan of texts with pointers. Runs with packed spans, with
+/// live spans, and with both in one run. Each path is seen to run, and each answer is the answer of the control.
+#[test]
+fn the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans() {
+    for direct in [false, true] {
+        let mut p = Pair::new(&format!("fast{direct}"), true);
+        testing::CUT_ALL.set(true);
+        let mut rng = Rng(0xFA57 + u64::from(direct));
+        traffic(&mut p, &mut rng, "f", 10);
+        let all = p.live_traces();
+        p.publish(&all[..5]);
+        // Late spans of packed runs: live rows that share nothing with the packed text of their run (design 6.3).
+        for trace in &all[..3] {
+            let late = run(&mut rng, trace, 3, 20 * HOUR).into_iter().map(|mut s| {
+                s.span_id = format!("late-{}", s.span_id);
+                s
+            });
+            p.write(late.collect(), false);
+        }
+        p.commit();
+        if direct {
+            for st in p.both() {
+                testing::narrow(st, testing::Narrow::Direct);
+            }
+        }
+        let before = live_paths(p.packed());
+        let (mut asked, mut with_rows) = (0, 0);
+        for i in 0..400 {
+            let mut texts = [0u64; 7];
+            // A FLAT level: a text of words or a phrase, most often with a key and a time range.
+            let mut m = serde_json::Map::new();
+            m.insert("text".into(), text_of(&mut rng, &p.pool, [0, 1, 2][i % 3]));
+            if i % 4 != 0 {
+                match rng.below(4) {
+                    0 => m.insert("kind".into(), json!(*rng.pick(&KINDS))),
+                    1 => m.insert("userId".into(), json!(*rng.pick(&USERS))),
+                    2 => m.insert("name".into(), json!(*rng.pick(&NAMES))),
+                    _ => m.insert("hasError".into(), json!(false)),
+                };
+            }
+            if rng.one_in(4) {
+                m.insert("from".into(), json!(rng.below(6) as i64 * HOUR / 2));
+            }
+            let f = Value::Object(m);
+            let g = tree(&mut rng, &p.pool, 3, &mut texts);
+            let want = asks(p.control(), &f, &g, false);
+            same(&format!("direct path forced: {direct}"), &f, &asks(p.packed(), &f, &g, false), &want);
+            asked += 1;
+            with_rows += u64::from(want[0].1 != "0");
+        }
+        let after = live_paths(p.packed());
+        let [pass, direct_path, pieces, scan]: [u64; 4] = std::array::from_fn(|i| after[i] - before[i]);
+        println!("pack_store_search: the fast paths next to packs (direct path forced: {direct}): {asked} flat filters, {with_rows} with a row; segments answered by the pass over the word lists {pass}, by the direct path {direct_path}, by the fast search of pieces {pieces}, by the scan {scan}");
+        assert!(with_rows >= 80, "filters with a row: {with_rows}");
+        // With the direct path forced, a level with a key never takes the pass over the word lists.
+        assert!(if direct { direct_path > 0 } else { pass > 0 && direct_path > 0 }, "the pass ran {pass} times, the direct path {direct_path} times");
+        testing::CUT_ALL.set(false);
+    }
 }

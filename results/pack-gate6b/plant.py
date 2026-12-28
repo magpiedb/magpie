@@ -46,6 +46,10 @@ bugs=[
  ("check_contract: the filters are built with no packs", C, "        Ok(self.run_contract(&At::new(&spans, &packs), &spans, &s, c, None, &HashSet::new())?.report)", "        let _ = &packs;\n        Ok(self.run_contract(&At::alone(&spans), &spans, &s, c, None, &HashSet::new())?.report)"),
  ("why: the groups are built with no packs", W, "        let at = crate::packs::At::new(&spans, &packs);\n        let packed", "        let at = crate::packs::At::alone(&spans);\n        let packed"),
  ("why counts a word of a text with the index, also with packs", W, "                if self.packed && field != fs.error {", "                if false && self.packed && field != fs.error {"),
+ ("check_contracts: the filters are built with no packs", C, "        cs.iter().map(|c| Ok(self.run_contract(&At::new(&spans, &packs), &spans, &s, c, None, &HashSet::new())?.report)).collect()", "        let _ = &packs;\n        cs.iter().map(|c| Ok(self.run_contract(&At::alone(&spans), &spans, &s, c, None, &HashSet::new())?.report)).collect()"),
+ ("verify_contract: the filters of the run are built with no packs", C, "        let mut run = self.run_contract(&At::new(&spans, &packs), &spans, &s, &v.contract, v.held_out.as_ref(), &ids)?;", "        let mut run = self.run_contract(&At::alone(&spans), &spans, &s, &v.contract, v.held_out.as_ref(), &ids)?;"),
+ ("verify_contract: the population is built with no packs", C, "self.population(&At::new(&spans, &packs), &spans, &s, &v.contract,", "self.population(&At::alone(&spans), &spans, &s, &v.contract,"),
+ ("a query with a text runs on another snapshot with the rows of its own", A, "        if !self.at.0.spans.segment_readers().iter().any(|s| s.segment_id() == seg.segment_id() && s.delete_opstamp() == seg.delete_opstamp()) {", "        if false {", ['--lib', 'packs::']),
  ("the delete by a filter: the filter is built with no packs", D, "DeleteTraces::Filter(tf) => match self.joined(&At::new(&spans, &packs), &spans, &ts, tf)? {", "DeleteTraces::Filter(tf) => match self.joined(&At::alone(&spans), &spans, &ts, tf)? {"),
  ("the steps of a trace list: the rows of a step are built with no packs", ST, "self.run(spans, &*self.build(at, &st.span)?, &c, true)?", "self.run(spans, &*self.build(&At::alone(spans), &st.span)?, &c, true)?"),
 ]
@@ -61,8 +65,10 @@ def main():
         subprocess.run(['git','-C',wt,'checkout','-q','--detach',head],check=True)
         subprocess.run(['git','-C',wt,'checkout','-q','--','.'],check=True)
     env=dict(os.environ,CARGO_TARGET_DIR=os.path.join(scratch,'target'),PACK_STORE_SEARCH_SEEDS=os.environ.get('PACK_STORE_SEARCH_SEEDS','0..4'))
-    def run():
-        cmd=['cargo','test','--release','--no-fail-fast','-p','magpiedb','--features','test-next-format']+[x for t in TESTS for x in ('--test',t)]+['--','--test-threads=4']
+    def run(only=None):
+        # `only`: the bug has a test of its own in the library (its fifth part: the words for cargo).
+        which=[only[0]] if only else [x for t in TESTS for x in ('--test',t)]
+        cmd=['cargo','test','--release','--no-fail-fast','-p','magpiedb','--features','test-next-format']+which+['--']+(only[1:] if only else [])+['--test-threads=4']
         r=subprocess.run(cmd,cwd=wt,env=env,capture_output=True,text=True)
         out=r.stdout+r.stderr
         if 'could not compile' in out:
@@ -73,7 +79,7 @@ def main():
     if failed is None or failed:
         sys.exit(f'the unchanged copy does not pass: {failed} {err}')
     rows=[]
-    for n,(name,path,old,new) in enumerate(bugs,1):
+    for n,(name,path,old,new,*more) in enumerate(bugs,1):
         if names and not any(x in name for x in names):
             continue
         full=os.path.join(wt,path); src=open(full).read()
@@ -81,10 +87,10 @@ def main():
             sys.exit(f'bug {n} ({name}): its place is there {src.count(old)} times in {path}')
         open(full,'w').write(src.replace(old,new))
         try:
-            failed,err=run()
+            failed,err=run(more[0] if more else None)
         finally:
             open(full,'w').write(src)
-        row={'bug':n,'name':name,'file':path,'caught':bool(failed),'tests_that_fail':failed if failed is not None else 'DOES NOT COMPILE'}
+        row={'bug':n,'name':name,'file':path,'tests':' '.join(more[0]) if more else ' '.join(TESTS),'caught':bool(failed),'tests_that_fail':failed if failed is not None else 'DOES NOT COMPILE'}
         if failed is None: row['compiler']=err
         rows.append(row); print(json.dumps(row),flush=True)
     out=os.path.join(os.path.dirname(os.path.abspath(__file__)),'planted.json')
