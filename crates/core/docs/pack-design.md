@@ -1,7 +1,7 @@
-# Design: the tight pack for old runs. Revision 3
+# Design: the tight pack for old runs. Revision 4
 
-**For the builders of the product code (Linear ANU-157).** This page stands alone. It takes the place of revision 2
-(`DESIGN-PACK.md`, kept as it was). Date: 2026-12-27. Engine: main `40b82acd`, schema 14.
+**For the builders of the product code (Linear ANU-157).** This page stands alone. It takes the place of revision 3.
+Revision 2 is `DESIGN-PACK.md`, kept as it was. Date: 2026-12-28. Engine: main `40b82acd`, schema 14.
 
 Nothing of this is in the product. The file format is proven in a trial program, `pack-trial/` on the work branch (not for main)
 (`REPORT-0.md`, `REPORT-0B.md`, `REPORT-0C.md`). Section 3 is the format, and it is the only copy of that page.
@@ -9,7 +9,51 @@ Nothing of this is in the product. The file format is proven in a trial program,
 **How to read a claim.** A number has its source next to it. "Proposal" = nobody built it. "OPEN" = nobody knows yet.
 Code places (`store.rs:3420`) are of main `40b82acd`.
 
-## 0. What is new against revision 2
+## 0. What is new
+
+### 0.1 Revision 4: gate 0 was run
+
+**Source of every number of 0.1:** gate 0, one laptop, one run, synthetic and real sets, by the main session. Its raw
+files are not on this branch. The run: 936 questions on 4 sets, layout C, the live store next to it.
+
+| what | result |
+|---|---|
+| wrong answers | 0 |
+| cells over a worst limit | none |
+| size against raw text, the two all-old sets | 109.9x and 91.2x. The line is 88x |
+| cells over the MEDIAN limit | on two sets: 10 of 204 and 20 of 204 |
+| highest median of a family on these two sets | 39 ms and 49 ms |
+| the median limits of revision 3 | 10 ms for the newest 50, 20 ms for a count and a trace list |
+| the 30 failing cells against the live store | in 26 the pack was faster, 1.2 to 8 times. In 4 it was slower, by 6 to 10 ms |
+| time of all questions | packs 4.8 to 20.1 s, live store 20.8 to 85.6 s |
+
+**Where the time went:**
+
+- `contains` reads all the words of every pack and many row lists.
+- "Newest 50" asks the packs one after the other.
+- Live rows next to packs cost 8 to 12 ms for each `contains`.
+
+**The owner's rule for the product:** a query that a user waits for passes when it is under 100 ms, or when it
+takes at most 1.2 times the time without the feature.
+
+**The decision:**
+
+1. The format and layout C stay. Section 3 does not change.
+2. The stop rule of gate 0 changes (section 13).
+3. The ORDER of the search changes in two places: (a) several packs are asked at once while nothing is found, (b)
+   the live rows are asked at the same time as the packs. Section 8.7, gates 6 and 7.
+4. Gate 10 keeps "the rules of gate 0". So a new timed run must prove the two changes.
+
+| what | revision 3 | now | where |
+|---|---|---|---|
+| Times | not known | gate 0 was run: the table above | 0.1 |
+| Stop rule of gate 0 | a median limit of 10 ms and 20 ms | a median of 50 ms, and a family over the old limit must not lose more than 10 ms against the live store | 13 |
+| Order of the search | the packs one after the other, then the live rows | several packs at once, the live rows at the same time | 8.7 |
+| Gate 6 | one gate | 6a: the search inside packs, a library with no store. 6b: the store part | 13 |
+
+**Not changed by revision 4:** sections 1, 3 to 7 and 9 to 11. No time of the two changes is measured yet.
+
+### 0.2 Revision 3 against revision 2
 
 | what | revision 2 | now | where |
 |---|---|---|---|
@@ -55,7 +99,7 @@ Code places (`store.rs:3420`) are of main `40b82acd`.
 - The goal is 88x with everything old. `swe` allows 143.70 MB for it and needs 138.72 MB, so 4.98 MB are left.
 - **Why layout C.** All counts of 936 questions on `swe` open 130,373 frames in C, 216,065 in A, 996,577 in B. A and C have
   nearly the same size (REPORT-0B, sections 3 and 4).
-- **No time is known.** The timed run of the trial (the timed run of the trial (run by the main session)) is not made. It can still say no: gate 0.
+- **The times** of the trial are known since revision 4: section 0.1. The two changes of 8.7 are not timed: gate 10.
 
 ## 3. The format, version 1
 
@@ -576,7 +620,7 @@ opens more frames. The answer stays exact.
 
 - **Count:** sure rows plus the rows that their texts confirm, less the dead ones. Dead = not named by a live document.
 - **Newest 50 spans:** packs and frames from new to old by their times. Stop when nothing left can be as new as the worst kept row. The
-  slices of `top_by_time` are frames here, not segments.
+  slices of `top_by_time` are frames here, not segments. The packs are asked in groups: 8.7.
 - **List of traces:** it gives the exact total, so it cannot stop at 50. It costs what a count costs.
 - Packed and live matches of one trace join by the trace number of the document. A trace counts once.
 - Rows can stand in any order in a segment. The two columns are the only truth.
@@ -625,6 +669,34 @@ One account for all packs of the process, with a limit. Reserve first, then use.
   room works on one pack and one frame at a time. That always fits.
 - A set of rows that has no room is not kept: its key counts as "not common". More frames open, the answer is right.
 - Open files: a limit for the process. 100 stores of 200 packs would be 20,000 files.
+
+### 8.7 The order of the search (revision 4)
+
+Gate 0 said where the time goes (0.1). The answers were right, so the rules of 8.1 to 8.6 stay. Two changes of the
+ORDER, and nothing else:
+
+**(a) Several packs are asked at once while nothing is found.**
+
+- **A count and a list of traces** ask every pack that has a row inside. The packs go to a bounded number of
+  threads. Each thread takes the next pack: its lists, then its frames.
+- **The newest 50 spans** take the packs from new to old, in groups. A group is asked at once. The next group is
+  asked only while a pack that is left can be as new as the worst kept row.
+- **The same answer in every order.** A count is a sum. A list joins its rows by time and ids. Nothing depends on
+  which thread ends first.
+- **The groups come from the times of the packs**, never from the threads. So the frames that a call opens are the
+  same in every run, and the work limit (8.4) refuses the same calls.
+- **Bounded.** The threads have a limit for the process. A call that gets no memory works on one pack and one
+  frame at a time (8.6). An error of one pack is the error of the call.
+
+**(b) The live rows are asked at the same time as the packs.**
+
+- A text condition has two answers that add up (8.1): the live one and the pack one. Revision 3 asked the live one
+  first. Now both run together.
+- Each answer is exact for its own documents. No document is in both. So the sum is the same.
+- The pack part must never wait for the scan of the live part while it holds a reservation (8.6, "no deadlock").
+
+**What is proven where.** Change (a) for counts: gate 6. Change (a) for lists, and change (b): gate 7. The times
+of both: gate 10, by a new timed run. **No time of 8.7 is measured.**
 
 ## 9. Delete, replace, drop, purge
 
@@ -686,7 +758,7 @@ over a limit stays live. The list of packs is in every commit: about 120 bytes f
 
 | OPEN | who decides |
 |---|---|
-| all times: counts, lists, a page with previews | gate 0 (timed run), gates 4, 6, 7 |
+| the times with the two changes of 8.7; a page with previews | gates 4, 6, 7, and the timed run of gate 10 |
 | memory and time of the job and of its check | gates 2 and 3 |
 | space during and after a publish | gate 5 |
 | segments that cover one moment, after many packs | gate 5 |
@@ -705,19 +777,31 @@ Each gate is work for one builder, with one review by somebody else. A gate that
 
 | gate | delivers | test | stop rule |
 |---|---|---|---|
-| **0. Times** | the timed run of the trial, on a quiet machine | the timed run of the trial (run by the main session): 936 questions, 3 kinds, live store next to it | newest 50 spans over 10 ms median or 250 ms worst; count or trace list over 20 ms median or 500 ms worst; under 88x with 64 MiB packs. Then the design changes first |
+| **0. Times** | the timed run of the trial, on a quiet machine. **Run: section 0.1** | the timed run of the trial (run by the main session): 936 questions, 3 kinds, live store next to it | the rule below the table (revision 4). Then the design changes first |
 | **1. Reader** | `crates/core/src/pack/`: footer, tables, frames, lists of one file. No store uses it | every file of `writer.py cases` in `testdata/packs/` (73 files, 1.2 MB); 3,000 changed bits; cuts; an allocator that counts | one file that must be refused opens; a panic; more memory than the limits say |
 | **2. Writer and check** | texts -> file, with bounded memory; the check of 5.3; a tool `check` | the made-up texts of `synth.rs`; the planted bugs of the writer; the bytes of the trial for the same input and the same choices | over 512 MiB and no smaller pack holds 88x; a planted bug that the check does not see |
 | **3. Reading documents** | the two columns and the payload in the test format; `Texts` with packs; snapshots; a test-only publish into a store with no traffic | each reader of 7.2 against the control; rule I4; a lost and a damaged file | one empty or wrong text |
 | **4. Pages** | `get_trace` and lists of packed spans, frames kept between rows | counts of frames for a trace, a page of 50, an export | a page over the rule of gate 0: then previews as a new part first |
 | **5. Job and publish** | candidates, job on a thread, touched rule, the swap of 5.4, clean-up at the open, status | the table of 6.2, one test for each step; stops at each step of 5.4; the test of the old delete; the model test with packs | one lost text; p99 of writes during a publish over 1.2 times without; live text left after the merges over 10% of what was packed (the 10% is a proposal) |
-| **6. Search: counts** | 8.1 to 8.3 for counts and filters, `not`, `or`, two texts | the shared query examples; random filters, packed and live and dead rows mixed, against the control | one wrong count |
-| **7. Search: lists, limits** | newest spans, trace lists, pages; the work limit; the memory of 8.6 | the same questions, all pages; 200 packs with room for 5; a filter delete over the limit, live and at a replay | one wrong page; memory over the limit; a call that never ends |
+| **6. Search: counts** | 8.1 to 8.3 for counts and filters, `not`, `or`, two texts; change (a) of 8.7 for counts. **6a:** the search inside packs, a library with no store (`agent-pack-search.md`). **6b:** the store part | 6a: random questions against a scan of the texts, the same count in every order of the packs. 6b: the shared query examples; random filters, packed and live and dead rows mixed, against the control | one wrong count; a count that depends on the order of the packs |
+| **7. Search: lists, limits** | newest spans, trace lists, pages; the work limit; the memory of 8.6; change (a) of 8.7 for lists and change (b) | the same questions, all pages, the same page in every order of the packs; 200 packs with room for 5; a filter delete over the limit, live and at a replay; a count of the frames that a call opens, the same in every run | one wrong page; memory over the limit; a call that never ends; a refusal that depends on the threads |
 | **8. Purge and again** | packs made again, purge, drop of whole packs; a pack with an old tokenizer number | plant a text, delete, purge: unpack every part of every file; a purge that races with a job and with a delete | the planted text in any file |
 | **9. Copies** | backup, `disk_bytes`, S3, upgrade, undo | the table of section 10, with MinIO; an upgrade that is stopped at each step | a copy that does not open, or has another text |
-| **10. Format step, measure** | the real schema step (one step, together with the other changes that wait for one), the options, the pages for users | quiet machine, all data sets, against `main` with packs off and on | packs off: any change of size or time; packs on: the rules of gate 0 |
+| **10. Format step, measure** | the real schema step (one step, together with the other changes that wait for one), the options, the pages for users | quiet machine, all data sets, against `main` with packs off and on | packs off: any change of size or time; packs on: the rules of gate 0, by a new timed run with the two changes of 8.7 |
 
-**Order.** 1 and 2 can run side by side: the files of the second writer are the meeting point. 3 needs 1. 5 needs 2 and 3. 6 needs 3. 4, 7 and 8 come
+**The stop rule of gate 0 (revision 4).** The three kinds are: the newest 50 spans, a count, a list of traces. The
+design stops when one of these is true:
+
+- a median over 50 ms for any of the three kinds;
+- a worst over 250 ms for the newest 50, or over 500 ms for a count or a list of traces;
+- a family over the old median limit (10 ms for the newest 50, 20 ms for a count and a list of traces) that is
+  slower than the live store by more than 10 ms;
+- under 88x with 64 MiB packs on an all-old set.
+
+**Why it changed.** The old rule had a median limit alone. Gate 0 had cells over it that were faster than the live
+store (0.1). The owner's rule asks for 100 ms, or 1.2 times the time without the feature.
+
+**Order.** 1 and 2 can run side by side: the files of the second writer are the meeting point. 3 needs 1. 5 needs 2 and 3. 6a needs 1 and 2. 6b needs 3 and 6a. 4, 7 and 8 come
 after them. 9 needs 5 and 8. Turning the option on by default is a decision of its own, after gate 10.
 
 **A limit needs an honest file.** A file that only claims a wrong size proves nothing: another test refuses it too, and nobody sees that
