@@ -51,10 +51,9 @@ fn send_both(a: &Srv, b: &Srv, op: Op, ops: &mut Vec<Op>) -> Res<()> {
 /// Every span of `srv` with every fact and text is the one of the control, and both are what was written.
 fn as_the_control(srv: &Srv, control: &Srv, ops: &[Op], what: &str) -> Res<u64> {
     let st = state(ops);
-    let spans = st.values().map(|t| t.spans.len() as u64).sum::<u64>();
     for srv in [srv, control] {
-        // The last writes are seen after the next commit of the server.
-        wait_for("the server to show every span", 30, || Ok(count_of(srv, json!({}))? == spans))?;
+        // The last writes, a score too, are seen after the next commit of the server. (What is still wrong is said below.)
+        let _ = wait_for("the server to show every write", 30, || Ok(check(srv, &st, usize::MAX, what).is_ok()));
     }
     check(srv, &st, usize::MAX, what)?;
     check(control, &st, usize::MAX, "the control")?;
