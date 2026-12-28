@@ -109,3 +109,25 @@ comparison of segment bytes between the two builds says nothing here.
 
 The document bytes of D758 are compared inside the change (`plan::tests::packed`, `test_doc_with_packed_tokens`).
 I checked those two tests by a planted bug (P6 below), not by a comparison of my own.
+
+## Part 4: the test counts
+
+At a51553d2, Linux, 4 cores. Counts only, no times.
+
+`cargo test --release -p magpiedb --test pieces --test pointers --test repeated --test bulk_pieces --test repeats --test gate6_writer -- --test-threads=4`
+
+| Test file | Pieces on: passed, failed, ignored | `--features pieces-off-default` |
+|---|---|---|
+| `bulk_pieces` | 24, 0, 0 | 24, 0, 0 |
+| `gate6_writer` | 14, 0, 4 | 14, 0, 4 |
+| `pieces` | 27, 0, 0 | 27, 0, 0 |
+| `pointers` | 53, 0, 0 | 53, 0, 0 |
+| `repeated` | 5, 0, 0 | 5, 0, 0 |
+| `repeats` | 4, 0, 0 | 4, 0, 0 |
+| All | 127, 0, 4 | 127, 0, 4 |
+
+`cargo check --workspace --all-targets`: exit 0, no error. No warning is in a line that the change added.
+
+The judge of the cutter with 8 other seeds (the patch adds the test, ignored by default):
+`cargo test --release -p magpiedb --lib -- --ignored other_seeds`: 1 passed. That is 480,000 texts more, half of
+them after an earlier text, with the pieces, positions, end and first known place of the cutter from before.
