@@ -1170,6 +1170,103 @@ fn cache_stays_under_its_limit(env: &Env) -> Res<Value> {
     Ok(json!({"limitBytes": limit, "blockBytes": block, "mostBytesInCacheDir": max, "fetchedBytes": s["fetchedBytes"], "evictedBlocks": s["cache"]["evicted"], "searchesCompared": same, "store": checked, "looksAtTheFolder": looks}))
 }
 
+/// The blocks in the cache dir of a reader: each file with the key of its object, as the reader writes it in the name.
+fn cached_blocks(cache: &Path) -> Res<Vec<(PathBuf, String)>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(cache).map_err(s)? {
+        let path = e.map_err(s)?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if let Some((key, _)) = name.split_once('@') {
+            out.push((path, key.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+/// The files of `cache` that hold `word` as plain bytes (a block of a file that is not compressed there).
+fn files_with(cache: &Path, word: &str) -> Res<Vec<String>> {
+    // A block can go between the list and the read.
+    let holds = |p: &Path| std::fs::read(p).is_ok_and(|b| b.windows(word.len()).any(|w| w == word.as_bytes()));
+    Ok(std::fs::read_dir(cache).map_err(s)?.flatten().filter(|e| holds(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+}
+
+/// Traces are deleted and purged, and the cleanup of the writer deleted their objects: no read-only server keeps a
+/// block of them in its cache dir once it shows the new manifest. Three servers: one that runs all the time, one that
+/// was stopped before the delete and starts after the cleanup, one that answers from a full copy.
+fn a_reader_lets_go_of_purged_files(env: &Env) -> Res<Value> {
+    let p = "let-go";
+    let w = Srv::writer(env, "let-go-w", p, &env.dir("let-go-w"), &["--s3-upload-interval", "100ms", "--s3-lease", "2s", "--s3-gc-grace", "2s", "--s3-gc-interval", "200ms"])?;
+    let mut writes = Writes::new(77, 600);
+    let mut ops = fill(&w, &mut writes, 30)?;
+    // The planted word is in the text and in the id of a score: the text of a block can be compressed.
+    let word = "qzxplantedwordjvk";
+    for t in 100..130 {
+        for op in [Op::Put { trace: t, spans: vec![(0, format!("{word} {}", writes.rng.text(600)))] }, Op::Score { trace: t, name: format!("{word}{t}"), value: 0.5 }] {
+            send(w.port, &op)?;
+            ops.push(op);
+        }
+    }
+    w.uploaded(records(&ops))?;
+    let st = state(&ops);
+    let bucket = env.bucket(p)?;
+    let (caches, copy) = (["runs", "stopped", "copy"].map(|n| env.dir(&format!("let-go-cache-{n}"))), env.dir("let-go-copy"));
+    let start = |i: usize, name: &str| Srv::reader(env, name, p, &caches[i], &["--s3-refresh", "200ms"]);
+    let mut held = Vec::new();
+    let mut read_all = |r: &Srv, i: usize| -> Res<()> {
+        wait_for("the reader to show the writes", 60, || Ok(r.storage()?["walSeq"].as_u64() >= Some(records(&ops))))?;
+        check(r, &st, usize::MAX, "the reader before the delete")?;
+        ensure!(count_of(r, json!({"text": {"words": word}}))? == 30, "the planted word is not in 30 spans");
+        held.push(files_with(&caches[i], word)?);
+        Ok(())
+    };
+    let runs = start(0, "let-go-runs")?;
+    read_all(&runs, 0)?;
+    let stopped = start(1, "let-go-stopped")?;
+    read_all(&stopped, 1)?;
+    stopped.stop()?;
+    // This one reads through the bucket first; then it starts again with a copy.
+    let copies = start(2, "let-go-before-copy")?;
+    read_all(&copies, 2)?;
+    copies.stop()?;
+    let copies = Srv::reader(env, "let-go-copies", p, &caches[2], &["--s3-refresh", "200ms", "--copy-dir", &copy.to_string_lossy()])?;
+    wait_for("the copy to answer", 60, || Ok(copies.storage()?["copy"]["answers"] == true))?;
+    ensure!(held.iter().all(|h| !h.is_empty()), "no cached block holds the planted word as plain bytes, so a search for it proves nothing: {held:?}");
+    // Every object of now goes: the purge writes the segments again.
+    for t in 100..130 {
+        ops.push(w.write(Op::Delete { trace: t, records: DELETE_RECORDS })?);
+    }
+    w.uploaded(records(&ops))?;
+    let had: BTreeSet<String> = bucket.list("seg").map_err(s)?.into_iter().map(|o| o.key).collect();
+    w.post("/v1/purge", &json!({}))?;
+    let keys = || -> Res<BTreeSet<String>> { Ok(bucket.newest().map_err(s)?.ok_or("no manifest")?.0.files.into_values().map(|at| at.key).collect()) };
+    wait_for("the cleanup to delete what the newest manifest does not name", 60, || {
+        let (named, there) = (keys()?, bucket.list("seg").map_err(s)?);
+        Ok(there.iter().all(|o| named.contains(&o.key)) && had.iter().any(|k| !named.contains(k)))
+    })?;
+    let stopped = start(1, "let-go-again")?;
+    let st = state(&ops);
+    let mut blocks = Vec::new();
+    for (r, cache, what) in [(&runs, &caches[0], "a server that runs"), (&stopped, &caches[1], "a server that starts again"), (&copies, &caches[2], "a server with a copy")] {
+        let n = bucket.newest().map_err(s)?.ok_or("no manifest")?.0.n;
+        // The status of a copy that holds the same files moves on with the lease too.
+        wait_for(&format!("{what} to show manifest {n}"), 60, || Ok(r.storage()?["manifest"].as_u64() >= Some(n)))?;
+        let named: BTreeSet<String> = keys()?.iter().map(|k| k.trim_start_matches("seg/").replace('/', "_")).collect();
+        let left = || -> Res<Vec<String>> { Ok(cached_blocks(cache)?.into_iter().filter(|(_, key)| !named.contains(key)).map(|(p, _)| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect()) };
+        // The last query of the old state can end a moment after the move.
+        let gone = wait_for("the old blocks to go", 3, || Ok(left()?.is_empty()));
+        let with_word = files_with(cache, word)?;
+        ensure!(gone.is_ok() && with_word.is_empty(), "{what}: manifest {n} does not name the files of {} cached blocks: {:?}; the planted word is in {with_word:?}", left()?.len(), left()?);
+        check(r, &st, usize::MAX, what)?;
+        let c = r.storage()?;
+        ensure!(c["notFound"] == json!(0), "{what} met a deleted object: {c}");
+        let on_disk: u64 = cached_blocks(cache)?.iter().map(|(p, _)| std::fs::metadata(p).map_or(0, |m| m.len())).sum();
+        ensure!(c["cache"]["bytes"] == json!(on_disk) && c["cache"]["blocks"] == json!(cached_blocks(cache)?.len()), "{what}: the cache counts {} and its folder holds {on_disk} bytes", c["cache"]);
+        blocks.push(c["cache"]["blocks"].clone());
+    }
+    w.stop()?;
+    Ok(json!({"plantedWordWasIn": held, "blocksAfter": blocks}))
+}
+
 /// What a cold query costs in requests: a new read-only server with an empty cache dir. For each query, the GETs
 /// and the bytes it fetched the first time, and the second time (which must fetch nothing: the blocks are in the
 /// cache). Counts only. The store is small (a few MB): a block of 256 KB is a large share of each file here, so
@@ -3908,6 +4005,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_folder_and_its_bucket", a_folder_and_its_bucket, Needs::Bucket),
     ("gc_and_a_slow_reader", gc_and_a_slow_reader, Needs::Bucket),
     ("cache_stays_under_its_limit", cache_stays_under_its_limit, Needs::Bucket),
+    ("a_reader_lets_go_of_purged_files", a_reader_lets_go_of_purged_files, Needs::Bucket),
     ("cold_queries_count_requests", cold_queries_count_requests, Needs::Bucket),
     ("the_list_of_one_user_costs_a_reader_no_more_than_before", the_list_of_one_user_costs_a_reader_no_more_than_before, Needs::Bucket),
     ("crash_loop", crash_loop, Needs::Bucket),
