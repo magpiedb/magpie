@@ -326,6 +326,73 @@ fn the_room_of_a_write_is_never_less_than_its_record() -> Result<()> {
     Ok(())
 }
 
+/// A large write of a load with no log: its record goes into the spool after the call has returned (store/ahead.rs). So the
+/// call asks for the room of the whole record, with its attributes and events, and for the records of the writes before it
+/// that are not on the disk yet. A write that is refused fails nothing.
+#[test]
+fn a_large_write_of_a_load_asks_for_the_room_of_the_records_that_wait() -> Result<()> {
+    let d = dir("ahead");
+    let load = testing::BulkLimits { workers: 2, text_bytes: 1 << 40, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+    testing::BULK.set(Some(load));
+    let st = Store::open(&d, Options { pieces: true, ..opts(Durability::None) })?;
+    testing::BULK.set(None);
+    st.write(vec![sp("p", "s", 1, "ann", "hello")])?;
+    testing::read_back(&st)?; // the load is on
+    let large = |id: &str, bytes: usize| sp("a", id, 2, "ann", &"word ".repeat(bytes / 5 + 1));
+    testing::FAIL_AHEAD.set(testing::SLOW_AHEAD); // half a second before each write
+    let mut heavy = large("s0", 512 << 10);
+    heavy.attributes = Some(serde_json::json!({ "blob": "synthetic value ".repeat(1 << 18) }));
+    testing::free_bytes(&st, Some(4 * MIB));
+    let got = st.write(vec![heavy]);
+    testing::FAIL_AHEAD.set(0);
+    assert!(full(&got), "a record of 4.5 MiB, and 3 MiB above the reserve, got {got:?}");
+    // 1 MiB of text counts 1.25 with its cuts, and needs 4 times that: its record, and 3 for its commit. The next one needs 5 of
+    // its own, 3.75 and the record (1) for the first, and with the reserve that is 10.75. (When the record of the first is on
+    // the disk, the disk has less free: not this one.)
+    testing::free_bytes(&st, Some(10 * MIB + MIB / 4));
+    assert_eq!(st.write(vec![large("s1", 1 << 20)])?, 1);
+    let got = st.write(vec![large("s2", 1 << 20)]);
+    assert!(full(&got), "the record of the write before is not on the disk yet, got {got:?}");
+    testing::read_back(&st)?;
+    assert_eq!(st.write(vec![large("s2", 1 << 20)])?, 1, "the record of the write before is on the disk");
+    st.commit()?;
+    assert_eq!((st.health(), st.span_count()), (Health::Ok, 3));
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A write that goes to the thread next to the caller is let in with the number that it then counts, its cuts too. So a store
+/// that took a write has room for it: with the same free space it does not say `LowSpace` right after.
+#[test]
+fn a_large_write_of_a_load_is_let_in_with_what_it_counts() -> Result<()> {
+    let d = dir("ahead-counts");
+    let load = testing::BulkLimits { workers: 2, text_bytes: 1 << 40, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+    testing::BULK.set(Some(load));
+    let st = Store::open(&d, Options { pieces: true, ..opts(Durability::None) })?;
+    testing::BULK.set(None);
+    st.write(vec![sp("p", "s", 1, "ann", "hello")])?;
+    testing::read_back(&st)?; // the load is on
+    testing::FAIL_AHEAD.set(testing::SLOW_AHEAD); // half a second before the write: nothing of it is on the disk yet
+    let large = sp("a", "s", 2, "ann", &"word ".repeat(1 << 18));
+    // The least free space with which the store takes it, in steps of 32 KiB.
+    let mut free = 4 * MIB;
+    loop {
+        testing::free_bytes(&st, Some(free));
+        match st.write(vec![large.clone()]) {
+            got if full(&got) => free += 32 << 10,
+            got => break assert_eq!(got?, 1),
+        }
+    }
+    testing::FAIL_AHEAD.set(0);
+    assert_eq!(st.health(), Health::Ok, "with {free} bytes free, right after the write");
+    assert!(free > 4 * MIB && free < 16 * MIB, "{free}");
+    st.commit()?;
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// The room of an open has the reserve of the store, not 5% of the volume (the review of 99dd8a2, M3). The owner
 /// of a store that cannot write asks `open_room` before it opens the store again. It asked for 5% of the whole
 /// volume with no upper limit: on a volume of 1 TiB a server waited for 51 GiB free, while a start of the same
@@ -616,6 +683,54 @@ mod real_disk {
         assert!(e.disk_full(), "write {n}: {e}");
         assert!(matches!(st.health(), Health::Failed(_)), "{:?}", st.health());
         Ok(())
+    }
+
+    /// A load of a store with pieces and no write log: the thread next to the caller meets the full disk, in the spool
+    /// (store/ahead.rs), when the call has returned. The commit and the next write name the disk, and the next open has the
+    /// last commit.
+    #[test]
+    fn a_full_disk_in_a_load_is_named_by_the_commit() -> Result<()> {
+        let disk = Disk::new("load", 64);
+        let o = Options { min_free_bytes: Some(0), durability: Durability::None, commit_interval: None, pieces: true, ..Default::default() };
+        // One group, which stays in memory until the commit: only the spool writes.
+        let load = testing::BulkLimits { workers: 2, text_bytes: 1 << 40, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+        testing::BULK.set(Some(load));
+        let st = Store::open(disk.mnt.join("store"), o.clone())?;
+        testing::BULK.set(None);
+        let write = |st: &Store, w: u32| st.write((1..=4).map(|n| big(w * 4 + n, 256 << 10)));
+        write(&st, 0)?;
+        st.commit()?;
+        for w in 1..=2 {
+            write(&st, w)?;
+            testing::read_back(&st)?; // asks the writer thread: the load is on after its first write
+        }
+        let made = testing::cuts_aside(&st)[1];
+        assert!(made > 0, "the thread made no write");
+        let path = disk.mnt.join("filler");
+        let mut filler = std::fs::File::create(&path)?;
+        while filler.write_all(&[0x5a; 1 << 16]).is_ok() {}
+        // The volume keeps some room that the filler did not get. A call can return before its record meets the full disk:
+        // nothing is promised before a commit.
+        let mut taken = 0;
+        let e = loop {
+            match write(&st, 3 + taken) {
+                Ok(_) => taken += 1,
+                Err(e) => break e,
+            }
+            assert!(taken < 60, "60 writes of 1 MB were taken on a full disk");
+            std::thread::sleep(std::time::Duration::from_millis(50)); // the thread writes the record
+        };
+        assert!(e.disk_full() && matches!(st.health(), Health::Failed(_)), "write {taken}: {e}; {:?}", st.health());
+        assert!(testing::cuts_aside(&st)[1] < made + taken, "a write whose call returned `Ok` met the full disk");
+        let e = st.commit().unwrap_err();
+        assert!(e.disk_full(), "the commit: {e}");
+        assert!(st.close().is_err(), "the close of a failed store says so");
+        drop(filler);
+        std::fs::remove_file(&path)?;
+        let st = Store::open(disk.mnt.join("store"), o)?;
+        assert_eq!((st.health(), st.span_count()), (Health::Ok, 4), "the last commit");
+        write(&st, 4)?;
+        st.close()
     }
 
     /// Every live process (not a zombie) as (pid, parent, process group).

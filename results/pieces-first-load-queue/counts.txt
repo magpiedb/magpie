@@ -1,0 +1,32 @@
+Counts of loads with pieces, 2026-12-28, one laptop with other work (so no times). Ginstr, Gcycles: 1e9 instructions and
+cycles of the process; foot, rss: peak footprint and peak resident memory in MB (/usr/bin/time -l). No write log.
+
+1. Four callers share the writes of a set (1,000 spans each), three runs in turns. main: e916a056. head: the branch after
+the second review (nobody waits for the write of another caller). ahead: the writes that went through the thread
+magpie-ahead (main has no such thread: always 0). The program was a scratch command of magpie-bench that is not in the repo: it reads the whole set first, and
+its reading is in the counts.
+
+main small Ginstr 381.2 Gcycles 136.3 foot 3001 {"ahead":0,"disk_bytes":475681689,"segments":17,"writes":810}
+head small Ginstr 380.9 Gcycles 137.8 foot 3039 {"ahead":0,"disk_bytes":475679040,"segments":17,"writes":810}
+main real-swe-smith Ginstr 306.3 Gcycles 93.8 foot 2176 {"ahead":0,"disk_bytes":299940788,"segments":12,"writes":342}
+head real-swe-smith Ginstr 306.5 Gcycles 94.2 foot 2156 {"ahead":0,"disk_bytes":300069009,"segments":12,"writes":342}
+main small Ginstr 380.1 Gcycles 130.4 foot 2969 {"ahead":0,"disk_bytes":475621473,"segments":17,"writes":810}
+head small Ginstr 379.9 Gcycles 129.8 foot 3048 {"ahead":0,"disk_bytes":475638454,"segments":17,"writes":810}
+main real-swe-smith Ginstr 306.3 Gcycles 93.8 foot 2161 {"ahead":0,"disk_bytes":299977075,"segments":12,"writes":342}
+head real-swe-smith Ginstr 306.1 Gcycles 93.9 foot 2090 {"ahead":0,"disk_bytes":300056152,"segments":12,"writes":342}
+main small Ginstr 381.0 Gcycles 134.2 foot 3006 {"ahead":0,"disk_bytes":475583864,"segments":17,"writes":810}
+head small Ginstr 379.9 Gcycles 131.8 foot 2985 {"ahead":0,"disk_bytes":475526493,"segments":17,"writes":810}
+main real-swe-smith Ginstr 306.3 Gcycles 94.8 foot 2257 {"ahead":0,"disk_bytes":300022215,"segments":12,"writes":342}
+head real-swe-smith Ginstr 306.4 Gcycles 95.8 foot 2187 {"ahead":0,"disk_bytes":300003400,"segments":12,"writes":342}
+
+2. One caller. 8296b858 reads every text of a write once more, to know the bytes of its record. variant: it takes a limit
+from above and reads no text (not kept). The variant also had main e916a056 in it.
+
+8296b858 heavy p1 rss 1373 Ginstr 917.1 Gcycles 322.1 foot 1065 seg 64 disk 1080507929
+variant heavy p1 rss 1314 Ginstr 908.3 Gcycles 318.0 foot 1056 seg 64 disk 1080507913
+8296b858 heavy p1 rss 1363 Ginstr 916.3 Gcycles 319.0 foot 1070 seg 64 disk 1080507297
+variant heavy p1 rss 1332 Ginstr 908.8 Gcycles 316.6 foot 1061 seg 64 disk 1080507201
+8296b858 real-swe-smith p1 rss 1072 Ginstr 309.5 Gcycles 99.1 foot 1001 seg 12 disk 299555388
+8296b858 real-lmcache p1 rss 626 Ginstr 175.5 Gcycles 48.6 foot 508 seg 24 disk 85613665
+variant real-swe-smith p1 rss 1208 Ginstr 304.3 Gcycles 97.8 foot 1162 seg 12 disk 299554301
+variant real-lmcache p1 rss 634 Ginstr 166.2 Gcycles 47.7 foot 507 seg 24 disk 85613538

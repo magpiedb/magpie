@@ -12809,6 +12809,211 @@ The other three sets commit for their text, and their commits are the same as be
 
 **Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
 
+## F219. In a load with pieces the caller did work that the writer thread waited for
+
+**Status: MEASURED, and not enough alone.** Date: 2026-12-28. One laptop, 10 CPUs. Decision D750.
+
+- The shares of samples: with other work, one run for each number. File: `results/anu72-writes/load-phases-ahead.txt`.
+- The times: 13:56 to 14:05, on BATTERY power, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-aside/`.
+
+**The cause.** For each write the caller made the record for the spool, the cuts of the texts and the documents, one after the other. Then it read its next input. A load without pieces has no spool and no cuts.
+
+Shares in percent, with D739 and pieces on:
+
+| Set | Writer thread: no work | Caller: record and spool | Caller: cuts | Caller: documents |
+|---|---|---|---|---|
+| `heavy` | 8 | 16 | 13 | under 1 |
+| `small` | 23 | 18 | 7 | 5 |
+| `real-wildchat` | 36 | 11 | 20 | 4 |
+| `real-swe-smith` | 36 | 20 | 16 | 4 |
+| `real-lmcache` | 16 | 21 | 4 | under 1 |
+
+**The change.** The record and the cuts are made side by side, for a write of a load with 512 KiB of text or more. Each of the two reads every byte of the texts. A smaller write does as before.
+
+**What stays.** The caller still waits for the longer of the two, and still makes the documents and writes the spool. On `real-wildchat` it then waited 32% of its samples for the cuts. So this change alone is not enough: F221.
+
+**The times with pieces**, median of 3. Before is ba21f343, now is 5b486b3a:
+
+| Set | Load, before | Load, now | Peak memory, before | Peak memory, now |
+|---|---|---|---|---|
+| `real-lmcache` | 3.84 s | 3.30 s | 631 MB | 681 MB |
+| `real-swe-smith` | 5.36 s | 5.15 s | 937 MB | 1,016 MB |
+| `heavy` | 12.58 s | 12.55 s | 1,398 MB | 1,503 MB |
+| `small` | 5.96 s | 6.18 s | 1,655 MB | 1,659 MB |
+| `real-wildchat` | 6.36 s | 6.62 s | 1,739 MB | 1,703 MB |
+
+**Two sets got faster, and two got 4% slower.** On `real-wildchat` the ranges of the two builds do not meet. On `small` they overlap.
+
+**Why two sets lose is not measured.** The samples say this much: on both, the cuts take longer than the record, so the caller still waits for them. Each write also starts a thread, next to 8 workers that are busy.
+
+**The decision.** D750 does not go to `main` alone. It goes with D751, when the pair is not slower than `main` on any set.
+
+**Without pieces** the loads took 0.98 to 1.01 times as long, and the peaks were 0.96 to 1.10 times as high. The 1.10 is `real-lmcache`, and there the ranges overlap.
+
+## F221. One thread next to the caller of a load does the work that pieces add for the caller
+
+**Status: MEASURED.** Date: 2026-12-28. One laptop, 10 CPUs. Decisions D751 and D752.
+
+- The times before D752: 15:43 to 15:52, on battery power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-ahead/`.
+- The times with D752: 16:55 to 17:04, on AC power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-queue/`. `heavy` alone, 5 rounds: `heavy-alone/` there.
+- The times of the build that went to `main`: 17:53 to 18:02, on AC power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-queue/run13/`.
+- The peak memory before and after D752: a later run, with other work. File: `memory.txt` of `results/pieces-first-load-ahead/`.
+- The shares of samples: with other work, one run for each number. Files: `results/anu72-writes/load-phases-ahead.txt`, `load-groups.jsonl`.
+
+**The change.** In a load of a store with pieces the thread `magpie-ahead` makes the spool record, the cuts and the documents of the large writes. The caller checks its spans, takes the number of the write and goes on. The rules of the thread: `crates/core/docs/agent-ahead.md`.
+
+Shares in percent, with pieces:
+
+| Set | Writer thread: no work, before | Writer thread: no work, now | Caller: work for a write, before | Caller: the same, now | `magpie-ahead`: works |
+|---|---|---|---|---|---|
+| `heavy` | 8 | 11 | 29 | 0 | 34 |
+| `small` | 23 | 19 | 30 | 0 | 33 |
+| `real-wildchat` | 36 | 24 | 35 | 0 | 31 |
+| `real-swe-smith` | 36 | 24 | 40 | 0 | 36 |
+| `real-lmcache` | 16 | 20 | 25 | 0 | 49 |
+
+**How to read it.** The caller now reads its input and waits for room in the queue, as in a load without pieces. On `heavy` and `real-lmcache` the writer thread did not get more work from it in these runs.
+
+**The spool.** It is the largest part of the new thread: 16 to 40% of its samples. Other jobs used the disk in these runs. In an earlier run on `real-wildchat` with a quiet disk it was 2% of the samples of the caller.
+
+**What stays the same.** The groups of each commit, the segments, and the bytes on disk (within 0.001%). The instructions are 0.2 to 0.7% more. A store with no pieces has no such thread.
+
+**The result.** Loads with pieces, median of 3 (range). Before is `main` at b33b601a, now is ffb1b1db, the build that went to `main` (D750, D751 and D752):
+
+| Set | Load, before | Load, now | Now / before |
+|---|---|---|---|
+| `heavy` | 12.43 s (12.12 to 12.69) | 12.47 s (12.30 to 12.66) | 1.00 |
+| `small` | 5.98 s (5.95 to 5.99) | 5.73 s (5.73 to 5.75) | 0.96 |
+| `real-wildchat` | 6.28 s (6.27 to 6.39) | 5.97 s (5.92 to 6.02) | 0.95 |
+| `real-swe-smith` | 5.33 s (5.31 to 5.35) | 4.56 s (4.52 to 4.58) | 0.86 |
+| `real-lmcache` | 3.37 s (3.36 to 3.38) | 3.10 s (3.09 to 3.10) | 0.92 |
+
+On four sets the ranges do not meet, and `heavy` is equal. Without pieces the loads took 0.99 to 1.01 times as long. The segments are the same.
+
+With pieces against without, in the same run. The peak is `ru_maxrss` of the build now:
+
+| Set | Time, before | Time, now | Peak, with pieces | Peak, without |
+|---|---|---|---|---|
+| `heavy` | 1.19 | 1.20 | 1,339 MB | 1,498 MB |
+| `small` | 1.32 | 1.26 | 1,742 MB | 1,715 MB |
+| `real-wildchat` | 1.46 | 1.37 | 1,787 MB | 2,017 MB |
+| `real-swe-smith` | 1.48 | 1.27 | 1,041 MB | 1,139 MB |
+| `real-lmcache` | 1.50 | 1.39 | 659 MB | 650 MB |
+
+**Still over the goal of 1.2** on four sets, and over 1.30 on two. One laptop and 3 rounds: a difference of 1 or 2% says nothing. The sections below are the steps on the way.
+
+**The times with pieces, before D752**, median of 3, on battery power. Before is 98b3926d, now is 373ff25e (D750 and D751 together):
+
+| Set | Load, before | Load, now | Now / before | Now, with pieces / without |
+|---|---|---|---|---|
+| `heavy` | 14.02 s | 13.37 s | 0.95 | 1.25 |
+| `small` | 6.94 s | 6.34 s | 0.91 | 1.27 |
+| `real-wildchat` | 7.58 s | 6.86 s | 0.90 | 1.31 |
+| `real-swe-smith` | 6.37 s | 5.18 s | 0.81 | 1.18 |
+| `real-lmcache` | 3.94 s | 3.38 s | 0.86 | 1.22 |
+
+On `real-swe-smith` and `real-lmcache` the ranges of the two builds do not meet. On the other three they overlap. Without pieces the loads took 0.99 to 1.02 times as long.
+
+**The memory went up, and came back.** The caller has no other work now, so it filled the queue up to `max_queued_bytes`, 256 MiB. Before, the queue was nearly empty. So a write that goes to the thread waits for less now: a quarter of that, or three writes of its size (D752).
+
+Peak memory in MB (`ru_maxrss`), two runs each:
+
+| Set | Without pieces | 98b3926d | 373ff25e | With D752 |
+|---|---|---|---|---|
+| `heavy` | 1,538 and 1,499 | 1,370 and 1,301 | 1,527 and 1,553 | 1,399 and 1,404 |
+| `small` | 1,734 and 1,741 | 1,694 and 1,689 | 1,841 and 1,880 | 1,824 and 1,819 |
+| `real-wildchat` | 2,193 and 2,153 | 1,811 and 1,727 | 2,121 and 2,146 | 2,090 and 2,125 |
+| `real-swe-smith` | 1,165 and 1,156 | 987 and 979 | 1,273 and 1,350 | 1,096 and 1,119 |
+| `real-lmcache` | 659 and 580 | 623 and 654 | 772 and 757 | 599 and 615 |
+
+**The times with pieces, with D752**, median of 3, on AC power. Before is `main` at dab44703 (D750 and D751 are not in it), now is 8296b858:
+
+| Set | Load, before (range) | Load, now (range) | Now / before | With pieces / without: before | The same, now |
+|---|---|---|---|---|---|
+| `heavy` | 13.15 s (13.07 to 13.20) | 13.98 s (12.89 to 14.12) | 1.06 | 1.25 | 1.31 |
+| `small` | 6.30 s (6.04 to 6.48) | 5.96 s (5.84 to 5.97) | 0.95 | 1.29 | 1.26 |
+| `real-wildchat` | 6.76 s (6.37 to 7.11) | 6.14 s (6.06 to 6.41) | 0.91 | 1.45 | 1.34 |
+| `real-swe-smith` | 5.58 s (5.39 to 5.64) | 4.76 s (4.61 to 4.81) | 0.85 | 1.47 | 1.26 |
+| `real-lmcache` | 3.54 s (3.45 to 3.56) | 3.16 s (3.06 to 3.19) | 0.89 | 1.43 | 1.32 |
+
+Without pieces the loads took 0.96 to 1.02 times as long. The segments are the same, and the bytes on disk are within 0.002%.
+
+**`heavy` alone, 5 rounds more.** The 1.06 did not come again. 17:07 to 17:14, on AC power, the two builds in turns, median of 5:
+
+| `heavy` | Before (range) | Now (range) | Now / before |
+|---|---|---|---|
+| With pieces | 12.91 s (12.49 to 13.19) | 12.67 s (12.39 to 13.47) | 0.98 |
+| Without pieces | 10.45 s (10.18 to 10.84) | 10.70 s (10.04 to 11.01) | 1.02 |
+
+The ranges overlap in both rows, so `heavy` is equal. With pieces it takes 1.18 times as long as without in this run (before: 1.24). The peak with pieces is 1,373 MB (before: 1,400).
+
+**The peak in the run of all five sets**, median of 3, `ru_maxrss` in MB:
+
+| Set | Without pieces, now | With pieces, before | With pieces, now |
+|---|---|---|---|
+| `heavy` | 1,521 | 1,412 | 1,345 |
+| `small` | 1,742 | 1,677 | 1,730 |
+| `real-wildchat` | 2,137 | 1,744 | 1,831 |
+| `real-swe-smith` | 1,157 | 990 | 1,080 |
+| `real-lmcache` | 645 | 628 | 665 |
+
+**`small` in the two runs of `memory.txt` is 5% above.** The queue is not the cause there: a queue of 32 MiB gave the same peak. Seven groups are built at once now, as in a load without pieces. Before, there were five. The index of a group is 67 MB with pieces and 53 MB without.
+
+**What macOS counts.** `ru_maxrss` has pages that the allocator gave back and the system did not take yet. The footprint has none of them. Its peak in MB, of the same runs (`/usr/bin/time -l`):
+
+| Set | Without pieces | 98b3926d | 373ff25e | With D752 |
+|---|---|---|---|---|
+| `heavy` | 1,202 and 1,085 | 1,099 and 981 | 1,245 and 1,214 | 1,094 and 1,084 |
+| `small` | 1,550 and 1,570 | 1,454 and 1,284 | 1,508 and 1,483 | 1,461 and 1,421 |
+| `real-wildchat` | 1,892 and 1,922 | 1,612 and 1,470 | 1,717 and 1,862 | 1,819 and 1,884 |
+| `real-swe-smith` | 995 and 1,035 | 809 and 824 | 1,110 and 1,218 | 936 and 994 |
+| `real-lmcache` | 588 and 569 | 531 and 581 | 639 and 638 | 512 and 510 |
+
+So the footprint with D752 is at or under the one without pieces on every set. On `small` it is 8% less.
+
+**A changed answer.** With no log, a write that meets a full disk now returns `Ok`, and the commit gives the error. Before, the call itself gave it. In both cases every later write is refused, and the next open has the last commit.
+
+**A hard stop in the middle.** With a log the next open has every write whose call returned, also those that the thread still had. With none it has the last commit.
+
+**After a review.** Five points changed, each with a test that failed before:
+
+- With no log, a large write asked the reserve of the disk for its texts only. Now it asks for its whole record, and for the records that the thread has not written yet.
+- A small write behind a large one was cut before it, so two runs of the same calls could make other pieces. Now it is cut after it.
+- A rebuild of a dirty hour took the pending spans by their place in the spool, which has two files now. Now it takes them in the order of the writes. No wrong answer was seen.
+- The queue counted the cuts of a waiting write only when they were made, so it could go over `max_queued_bytes`. Now it has room for them before the write is let in.
+- A test looked for the spool in the wrong folder of a store with generations.
+
+**After a second review.** Three points changed, each with a test that failed before:
+
+- The small queue counted all work. Scores that came without end could keep a write of a load out. Now it counts the writes that go through the thread, and no others.
+- One of several callers at once waited for the write of another one. Now nobody waits: calls that overlap have no order.
+- A write was let in with a smaller number than it then counted, so the store could say `LowSpace` right after it took the write.
+
+**Four callers at once**, against `main` at e916a056, median of 3 (`counts.txt` of `results/pieces-first-load-queue/`):
+
+| Set | Instructions, `main` | Instructions, now | Peak footprint, `main` | Peak footprint, now |
+|---|---|---|---|---|
+| `small` | 381.0 G | 379.9 G | 3,001 MB | 3,039 MB |
+| `real-swe-smith` | 306.3 G | 306.4 G | 2,176 MB | 2,156 MB |
+
+The thread took none of their writes: it works for one caller alone. Times were not measured. `magpie-server` never has this thread, because its stores take no loads.
+
+**The size of a record.** With no log the caller reads each text once more, only to know the size of the record. That is 0.9% of the instructions of a load of `heavy`, 1.7% of `real-swe-smith` and 5.3% of `real-lmcache` (one or two runs). A limit from above needs no such pass. It was tried and not kept, because the exact size is simple.
+
+**Limits.**
+
+- Many cut texts of about 256 bytes can bring the queue over `max_queued_bytes` by a bounded amount.
+- After a panic in the thread the store has failed, and its count of queued bytes does not go back to 0.
+- A small write that is refused can change the pieces of a later write. That depends on the timing of the thread. No answer changes.
+
+**Tests.** Eight in `tests/bulk_pieces.rs`, two in `tests/disk_space.rs` (one on a disk that really fills), and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
+
+- an error that is not told,
+- a wrong order,
+- two spool files with one name,
+- a check that comes too late,
+- a call that returns before its record is in the log.
+
 ## F220. The first text count of an S3 reader read each word list with up to three requests; now it makes one or two for a segment
 
 **Status: MEASURED (counts, not times).** Date: 2026-12-27. Decision D755. Files: `results/s3-term-requests-2026-12-27/`. A bucket in memory, 3 segments, made-up text, blocks of 256 KB, an empty cache.
