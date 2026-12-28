@@ -886,12 +886,10 @@ fn a_damaged_pack_is_an_error_and_a_delete_takes_nothing() {
     assert_eq!(p.control().delete_traces(&what).unwrap().traces_deleted, 2);
 }
 
-/// `why` counts a word of a text on every run with the index, when it read only a sample of the runs. With packs
-/// the index cannot count a word of one text field (D-pack-6b-5): such a fact keeps the counts of the sample and
-/// says so. A count that says "all runs" is the count of the control.
-#[test]
-fn why_says_what_it_could_not_count_on_every_run() {
-    let mut p = Pair::new("why", true);
+/// 40 runs for `why`: 20 with the tag `bad` that say "the broken marker", 20 with the tag `good` that say "the fine
+/// marker". Nothing else tells the two groups apart.
+fn why_runs(tag: &str) -> Pair {
+    let mut p = Pair::new(tag, true);
     let mut rng = Rng(7);
     for t in 0..40 {
         let bad = t % 2 == 0;
@@ -900,49 +898,73 @@ fn why_says_what_it_could_not_count_on_every_run() {
             s.status = Status::Unset;
             s.error = None;
             (s.user_id, s.session_id, s.model, s.attributes) = (Some("u0".into()), None, None, None);
-            (s.name, s.output) = ("step".into(), String::new());
+            (s.name, s.input) = ("step".into(), String::new());
             s.tags = vec![if bad { "bad".to_string() } else { "good".to_string() }];
-            s.input = format!("{} {}", if bad { "the broken marker" } else { "the fine marker" }, words(&mut rng, 5, 5));
+            // In the output: `why` cannot count with the index who wrote a text of an input.
+            s.output = format!("{} {}", if bad { "the broken marker" } else { "the fine marker" }, words(&mut rng, 5, 5));
         }
         p.write(spans, false);
     }
     p.commit();
+    p
+}
+
+fn why_answer(st: &Store, max_runs: Option<usize>) -> Value {
+    let mut q = json!({"a": {"filter": {"tag": "bad"}, "anySpan": [{"text": {"words": "broken"}}]}, "b": {"filter": {"tag": "good"}}});
+    if let Some(n) = max_runs {
+        q["maxRuns"] = json!(n);
+    }
+    let mut v = serde_json::to_value(st.why_traces(&serde_json::from_value(q).unwrap()).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("work");
+    v
+}
+
+fn why_facts(v: &Value) -> Vec<Value> {
+    v["facts"].as_array().into_iter().chain(v["errors"].as_array()).flatten().cloned().collect()
+}
+
+fn of_a_text_word(fact: &Value) -> bool {
+    fact["parts"].as_array().unwrap().iter().any(|p| matches!(p["kind"].as_str(), Some("word" | "phrase")) && matches!(p["field"].as_str(), Some("input" | "output" | "toolResult")))
+}
+
+/// `why` counts a word of a text on every run with the index, when it read only a sample of the runs. With packs
+/// the index cannot count a word of one text field (D-pack-6b-5): such a fact keeps the counts of the sample and
+/// says so. A count that says "all runs" is the count of the control.
+///
+/// The hard case: ONE run of the first group is packed, and `why` did not read it. Then the index agrees with every
+/// run that was read, and a count by the index is one too low. Each of the 20 runs is the packed one in its turn,
+/// so in some turns the packed run is not in the sample of 10.
+#[test]
+fn why_says_what_it_could_not_count_on_every_run() {
+    // Every run packed, every run read: the answer of the control.
+    let p = why_runs("why-all");
     p.publish(&p.live_traces());
-    let q = |max_runs: Option<usize>| -> WhyQuery {
-        let mut q = json!({"a": {"filter": {"tag": "bad"}, "anySpan": [{"text": {"words": "broken"}}]}, "b": {"filter": {"tag": "good"}}});
-        if let Some(n) = max_runs {
-            q["maxRuns"] = json!(n);
-        }
-        serde_json::from_value(q).unwrap()
-    };
-    let answer = |st: &Store, max_runs| {
-        let mut v = serde_json::to_value(st.why_traces(&q(max_runs)).unwrap()).unwrap();
-        v.as_object_mut().unwrap().remove("work");
-        v
-    };
-    // Every run read: the answer of the control.
-    assert_eq!(answer(p.packed(), None), answer(p.control(), None));
-    // A sample: the groups are those of the control, and no fact of a text word says "all runs" with another count.
-    let (packed, control) = (answer(p.packed(), Some(10)), answer(p.control(), Some(10)));
-    assert_eq!(packed["a"]["runs"], control["a"]["runs"]);
-    assert_eq!(packed["b"]["runs"], control["b"]["runs"]);
-    let facts = |v: &Value| -> Vec<Value> { v["facts"].as_array().into_iter().chain(v["errors"].as_array()).flatten().cloned().collect() };
+    assert_eq!(why_answer(p.packed(), None), why_answer(p.control(), None));
+    let control = why_answer(p.control(), Some(10));
+    let in_control: Vec<Value> = why_facts(&control).into_iter().filter(of_a_text_word).collect();
+    assert!(in_control.iter().any(|f| f["allRuns"] == json!(true)), "the control counts a fact of a text word on every run: {control}");
+    drop(p);
     let (mut text_facts, mut counted) = (0, 0);
-    for f in facts(&packed) {
-        let of_text = f["parts"].as_array().unwrap().iter().any(|p| matches!(p["kind"].as_str(), Some("word" | "phrase")) && matches!(p["field"].as_str(), Some("input" | "output" | "toolResult")));
-        if of_text {
-            text_facts += 1;
-            assert_eq!(f["allRuns"], json!(false), "a word of a text is not counted on every run with packs: {f}");
-        } else if f["allRuns"] == json!(true) {
-            counted += 1;
-            let same = facts(&control).into_iter().find(|c| c["parts"] == f["parts"]);
-            if let Some(c) = same.filter(|c| c["allRuns"] == json!(true)) {
-                assert_eq!((&f["a"], &f["b"]), (&c["a"], &c["b"]), "a count on every run is the count of the control: {f}");
+    for one in 0..20 {
+        let p = why_runs(&format!("why-{one}"));
+        let done = p.publish(&[format!("w{:02}", one * 2)]);
+        assert_eq!(done.traces.len(), 1);
+        let (packed, control) = (why_answer(p.packed(), Some(10)), why_answer(p.control(), Some(10)));
+        assert_eq!((&packed["a"]["runs"], &packed["b"]["runs"]), (&control["a"]["runs"], &control["b"]["runs"]), "the groups, with run {one} packed");
+        for f in why_facts(&packed) {
+            if of_a_text_word(&f) {
+                text_facts += 1;
+                assert_eq!(f["allRuns"], json!(false), "run {one} packed: a word of a text is not counted on every run with packs: {f}");
+            } else if f["allRuns"] == json!(true) {
+                counted += 1;
+                if let Some(c) = why_facts(&control).into_iter().find(|c| c["parts"] == f["parts"] && c["allRuns"] == json!(true)) {
+                    assert_eq!((&f["a"], &f["b"]), (&c["a"], &c["b"]), "run {one} packed: a count on every run is the count of the control: {f}");
+                }
             }
         }
     }
-    println!("pack_store_search: why with a sample of 10 runs: {text_facts} facts of a text word (counted on the sample), {counted} other facts counted on every run");
-    assert!(text_facts > 0, "the test has a fact of a text word: {packed}");
+    println!("pack_store_search: why with a sample of 10 of 20 runs, each run packed in its turn: {text_facts} facts of a text word (all counted on the sample), {counted} other facts counted on every run");
+    assert!(text_facts >= 20, "each turn has a fact of a text word");
 }
 
 /// Change (a) of 8.7: the packs are asked at once. 12 packs (one for each run), and each of 60 random filters with
