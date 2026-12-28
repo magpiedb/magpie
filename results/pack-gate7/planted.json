@@ -1,0 +1,284 @@
+[
+ {
+  "n": 1,
+  "bug": "a row at the time of the cursor counts as a row after it",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "rows_at_one_time_come_in_the_order_of_their_ids"
+  ],
+  "caught": true
+ },
+ {
+  "n": 2,
+  "bug": "a frame whose best row is as good as the worst kept row is not opened",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "rows_at_one_time_come_in_the_order_of_their_ids"
+  ],
+  "caught": true
+ },
+ {
+  "n": 3,
+  "bug": "the groups stop at a pack whose best row is as good as the worst kept row",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "rows_at_one_time_come_in_the_order_of_their_ids"
+  ],
+  "caught": true
+ },
+ {
+  "n": 4,
+  "bug": "a pack of a group whose best row is as good as the worst kept row is left out",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "rows_at_one_time_come_in_the_order_of_their_ids"
+  ],
+  "caught": true
+ },
+ {
+  "n": 5,
+  "bug": "a pack whose last row is at the time of the cursor is not asked",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "rows_at_one_time_come_in_the_order_of_their_ids"
+  ],
+  "caught": true
+ },
+ {
+  "n": 6,
+  "bug": "a frame whose last row is at the time of the cursor is not opened",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "rows_at_one_time_come_in_the_order_of_their_ids"
+  ],
+  "caught": true
+ },
+ {
+  "n": 7,
+  "bug": "the frames of a pack go from new to old also for the oldest rows",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "a_delete_an_update_and_a_publish_next_to_a_reader",
+   "a_list_of_the_newest_rows_stops_before_the_old_packs",
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "rows_at_one_time_come_in_the_order_of_their_ids",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 8,
+  "bug": "a count is never refused by the work limit",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay"
+  ],
+  "caught": true
+ },
+ {
+  "n": 9,
+  "bug": "a list over the work limit gives the rows that it has",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so"
+  ],
+  "caught": true
+ },
+ {
+  "n": 10,
+  "bug": "every row of a pack counts as dead",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "a_delete_an_update_and_a_publish_next_to_a_reader",
+   "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay",
+   "a_list_of_the_newest_rows_stops_before_the_old_packs",
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "rows_at_one_time_come_in_the_order_of_their_ids",
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 11,
+  "bug": "the rows that the frames of the second round found are forgotten",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay",
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 12,
+  "bug": "the answer of a pack is cut before its last live rows",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "a_delete_an_update_and_a_publish_next_to_a_reader",
+   "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay",
+   "a_list_of_the_newest_rows_stops_before_the_old_packs",
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "rows_at_one_time_come_in_the_order_of_their_ids",
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 13,
+  "bug": "the wide part of the account is the whole limit",
+  "file": "crates/core/src/packs/account.rs",
+  "built": true,
+  "failed": [
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 14,
+  "bug": "bytes of the wide part are never given back",
+  "file": "crates/core/src/packs/account.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 15,
+  "bug": "a reader that was paid from the floor is kept after the lane",
+  "file": "crates/core/src/packs.rs",
+  "built": true,
+  "failed": [
+   "the_memory_of_the_packs_is_never_over_its_limit"
+  ],
+  "caught": true
+ },
+ {
+  "n": 16,
+  "bug": "the open of a pack reserves nothing",
+  "file": "crates/core/src/packs.rs",
+  "built": true,
+  "failed": [
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 17,
+  "bug": "a replay of a delete that ran keeps the work limit of its open",
+  "file": "crates/core/src/store/delete.rs",
+  "built": true,
+  "failed": [
+   "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay"
+  ],
+  "caught": true
+ },
+ {
+  "n": 18,
+  "bug": "a refusal of the work limit comes out as an error of the index",
+  "file": "crates/core/src/lib.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay"
+  ],
+  "caught": true
+ },
+ {
+  "n": 19,
+  "bug": "a list of spans forgets the rows of the packs",
+  "file": "crates/core/src/query.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "a_delete_an_update_and_a_publish_next_to_a_reader",
+   "a_list_of_the_newest_rows_stops_before_the_old_packs",
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "rows_at_one_time_come_in_the_order_of_their_ids",
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 20,
+  "bug": "the packs are asked for the other end of the list",
+  "file": "crates/core/src/query.rs",
+  "built": true,
+  "failed": [
+   "a_call_over_the_work_limit_is_refused_and_says_so",
+   "a_delete_an_update_and_a_publish_next_to_a_reader",
+   "a_list_of_the_newest_rows_stops_before_the_old_packs",
+   "random_questions_as_lists_have_the_pages_of_the_control",
+   "rows_at_one_time_come_in_the_order_of_their_ids",
+   "the_memory_of_the_packs_is_never_over_its_limit",
+   "two_hundred_packs_with_room_for_five"
+  ],
+  "caught": true
+ },
+ {
+  "n": 21,
+  "bug": "one part of a text reads any number of pages of the longer lists",
+  "file": "crates/core/src/pack/search.rs",
+  "built": true,
+  "failed": [
+   "a_long_phrase_reads_a_bounded_number_of_pages"
+  ],
+  "caught": true
+ },
+ {
+  "n": 22,
+  "bug": "a call that needs exactly the work limit is refused",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay"
+  ],
+  "caught": true
+ },
+ {
+  "n": 23,
+  "bug": "a word that a part has twice is read for each place",
+  "file": "crates/core/src/pack/search.rs",
+  "built": true,
+  "failed": [
+   "a_long_phrase_reads_a_bounded_number_of_pages"
+  ],
+  "caught": true
+ },
+ {
+  "n": 24,
+  "bug": "the lists of the second round are kept with no bound",
+  "file": "crates/core/src/packs/ask.rs",
+  "built": true,
+  "failed": [
+   "the_memory_of_the_packs_is_never_over_its_limit"
+  ],
+  "caught": true
+ }
+]

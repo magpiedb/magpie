@@ -675,24 +675,33 @@ One account for all packs of the process, with a limit. Reserve first, then use.
 Gate 0 said where the time goes (0.1). The answers were right, so the rules of 8.1 to 8.6 stay. Two changes of the
 ORDER, and nothing else:
 
-**(a) Several packs are asked at once while nothing is found.**
+**(a) Several packs are asked at once.** For a list: while nothing is found. A count asks every pack.
 
-- **A count and a list of traces** ask every pack that has a row inside. The packs go to a bounded number of
-  threads. Each thread takes the next pack: its lists, then its frames.
+- **A count and a list of traces** ask every pack that has a row inside, in TWO ROUNDS (gate 7). Round 1: the
+  lists of every pack. Then the work of 8.4 is known, and a call over the limit is refused. Round 2: the frames.
+- In each round the packs go to a bounded number of threads. Each thread takes the next pack.
+- Between the rounds a call keeps the sets of a pack while it has room for them. Else round 2 asks the lists again.
 - **The newest 50 spans** take the packs from new to old, in groups. A group is asked at once. The next group is
   asked only while a pack that is left can be as new as the worst kept row.
+- **The groups, exactly (gate 7).** Packs are sorted by the newest start of their live rows, then by their id.
+  The groups have 4, 8, 16, 32, 32, .. packs.
+- **The worst kept row inside a group** is the one of the moment when the group began, for every pack of it.
 - **The same answer in every order.** A count is a sum. A list joins its rows by time and ids. Nothing depends on
   which thread ends first.
 - **The groups come from the times of the packs**, never from the threads. So the frames that a call opens are the
   same in every run, and the work limit (8.4) refuses the same calls.
-- **Bounded.** The threads have a limit for the process. A call that gets no memory works on one pack and one
-  frame at a time (8.6). An error of one pack is the error of the call.
+- **Bounded.** The threads have a limit for the process: one for each call, and 8 helpers for all calls. A call
+  that gets no memory works on one pack and one frame at a time (8.6). An error of one pack is the error of the call.
+- **Little memory opens the same frames (gate 7).** The room for the sets of a question is a fixed number for a
+  pack, reserved first. One pack at a time is slower. It is never another answer or another refusal.
 
 **(b) The live rows are asked at the same time as the packs.**
 
 - A text condition has two answers that add up (8.1): the live one and the pack one. Revision 3 asked the live one
   first. Now both run together.
 - Each answer is exact for its own documents. No document is in both. So the sum is the same.
+- **The live part never gives its rows to the pack part (gate 7).** For a list of spans each side makes its own
+  list and stops by its own rows. Else the frames that open would depend on which side is faster.
 - The pack part must never wait for the scan of the live part while it holds a reservation (8.6, "no deadlock").
 
 **What is proven where.** Change (a) for counts: gate 6. Change (a) for lists, and change (b): gate 7. The times
@@ -800,6 +809,12 @@ design stops when one of these is true:
 
 **Why it changed.** The old rule had a median limit alone. Gate 0 had cells over it that were faster than the live
 store (0.1). The owner's rule asks for 100 ms, or 1.2 times the time without the feature.
+
+**OPEN since the review of gate 6a (its finding 12). The owner decides:**
+
+- The rule above says "a family over the old median limit". The table of 0.1 counts cells. Which one is meant?
+- The new limits (50 ms, 10 ms) were chosen after the run of gate 0, next to its results (49 ms, 6 to 10 ms).
+- Gate 4 says "a page over the rule of gate 0". A page with previews is none of the three kinds. Which number holds?
 
 **Order.** 1 and 2 can run side by side: the files of the second writer are the meeting point. 3 needs 1. 5 needs 2 and 3. 6a needs 1 and 2. 6b needs 3 and 6a. 4, 7 and 8 come
 after them. 9 needs 5 and 8. Turning the option on by default is a decision of its own, after gate 10.

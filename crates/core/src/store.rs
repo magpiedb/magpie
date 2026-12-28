@@ -329,6 +329,23 @@ pub struct Options {
     /// packs that the store has stay readable.
     #[cfg(feature = "test-next-format")]
     pub pack_after: Option<Duration>,
+    /// The work limit of a search in packs (docs/pack-design.md 8.4), in the test format only: the most plain bytes
+    /// of pack frames that ONE call opens to look at text. A call over it is refused (`Error::InvalidQuery`), never
+    /// answered in part. Start value: `PACK_SCAN_BYTES`, 2 GiB.
+    #[cfg(feature = "test-next-format")]
+    pub pack_scan_bytes: u64,
+}
+
+/// The start value of `Options::pack_scan_bytes` (docs/pack-design.md 8.4; the final value is OPEN until the timed
+/// run of gate 10).
+pub const PACK_SCAN_BYTES: u64 = 2 << 30;
+
+/// The work limit of the views of a store with these options.
+fn pack_scan_of(_opts: &Options) -> u64 {
+    #[cfg(feature = "test-next-format")]
+    return _opts.pack_scan_bytes;
+    #[cfg(not(feature = "test-next-format"))]
+    PACK_SCAN_BYTES
 }
 
 // (A panic of `on_retention_drop` is caught on the writer thread, after the drop is done.)
@@ -370,6 +387,8 @@ impl Default for Options {
             upgrade: Upgrade::Never,
             #[cfg(feature = "test-next-format")]
             pack_after: None,
+            #[cfg(feature = "test-next-format")]
+            pack_scan_bytes: PACK_SCAN_BYTES,
         }
     }
 }
@@ -1480,10 +1499,27 @@ pub mod testing {
         crate::packs::rule(&store.fields, &s, &packs)
     }
     /// What the searches of packs did in this process (gate 6b; `packs::SEARCH_NAMES`). Counts, not times.
-    pub fn pack_search_counts() -> [u64; 8] {
+    pub fn pack_search_counts() -> [u64; 16] {
         std::array::from_fn(|i| crate::packs::SEARCHED[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub use crate::packs::SEARCH_NAMES as PACK_SEARCH_NAMES;
+    /// The memory account of the packs of the process (gate 7, packs/account.rs): its limit, its floor, what it
+    /// holds, the most it held, its counts (`PACK_MEMORY_NAMES`).
+    pub fn pack_memory() -> crate::packs::MemoryState {
+        crate::packs::account::account().state()
+    }
+    /// Of the packs of the last commit of this store: how many have their reader in memory now, the bytes of the
+    /// largest of those, and the most bytes that the open of one of them reserves.
+    pub fn pack_loaded(store: &super::Store) -> crate::Result<(usize, usize, usize)> {
+        store.spans().1.loaded()
+    }
+    /// Sets the limit and the floor of that account for the whole process, and starts its counts again. Returns
+    /// what they were. Also forgets what the searches kept of the segments.
+    pub fn set_pack_memory(limit: usize, floor: usize) -> (usize, usize) {
+        crate::packs::forget_segments();
+        crate::packs::account::account().set(limit, floor)
+    }
+    pub use crate::packs::{MemoryState as PackMemory, FIRST_GROUP as PACK_FIRST_GROUP, LARGEST_GROUP as PACK_LARGEST_GROUP, MAX_HELPERS as PACK_MAX_HELPERS, MEMORY_FLOOR as PACK_MEMORY_FLOOR, MEMORY_LIMIT as PACK_MEMORY_LIMIT, MEMORY_NAMES as PACK_MEMORY_NAMES, SEARCH_SETS as PACK_SEARCH_SETS, TOP_MOST as PACK_TOP_MOST};
     /// The threads of a search of packs in this process (0: the start value), and the order in which it asks the
     /// packs (0: the order of the commit; else the seed of a shuffle). For the test that every order and every
     /// number of threads gives one answer. Returns what they were.
@@ -6021,6 +6057,9 @@ pub struct Store {
     /// The word limit of a `contains` or `prefix` of several pieces (`contains::MAX_WORDS`). `u32::MAX` only in the
     /// writer's view, for the time of the search of a delete that the log says ran in its first run (ANU-149).
     pub(crate) word_limit: u32,
+    /// The work limit of a search in packs (`Options::pack_scan_bytes`, docs/pack-design.md 8.4). `u64::MAX` only in
+    /// the writer's view, for the same search of a delete that ran in its first run.
+    pub(crate) pack_scan: u64,
 }
 
 /// The scan search of one store (scan.rs, scan_stream.rs): if its test switch is on (`testing::SCAN_SEARCH`), its
@@ -6770,6 +6809,7 @@ impl Store {
                     term_files: None, // the writer asks for no list
                     span_files: None,
                     word_limit: crate::contains::MAX_WORDS,
+                    pack_scan: pack_scan_of(&opts),
                 },
                 opts: opts.clone(),
                 back,
@@ -6993,6 +7033,7 @@ impl Store {
             term_files: Some(term_files),
             span_files: Some(span_files),
             word_limit: crate::contains::MAX_WORDS,
+            pack_scan: pack_scan_of(&opts),
             _watches: vec![],
             snap,
             executor,
@@ -7080,6 +7121,7 @@ impl Store {
             term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1], false)),
             span_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[0], true)),
             word_limit: crate::contains::MAX_WORDS,
+            pack_scan: PACK_SCAN_BYTES,
             fields: Fields::new(&follow.indexes[0].schema())?,
             front: None,
             commits: None,

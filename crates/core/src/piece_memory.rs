@@ -57,10 +57,13 @@ pub enum Phase {
     Test2 = 6,
     /// The tests of this module.
     Test = 7,
+    /// The packs of the process (packs/account.rs, ANU-157 gate 7): open packs and the work of a search of packs. Its
+    /// account is not an `Account` of this file (it has a floor and a lane): it tells its bytes with `outside`.
+    Packs = 8,
 }
 
 /// The number of phases (the size of the arrays of a test allocator).
-pub const PHASES: usize = 8;
+pub const PHASES: usize = 9;
 
 /// The bytes reserved now by the accounts of each phase, over the whole process (a byte counts once, for the phase
 /// of the account its lease is on).
@@ -79,6 +82,15 @@ pub fn phase() -> u8 {
 /// at every allocation of that phase: no allocation of a phase may take its bytes in use over this.
 pub fn reserved_in(phase: u8) -> usize {
     RESERVED.get(phase as usize).map_or(0, |r| r.load(Acquire))
+}
+
+/// An account that is not of this file (packs/account.rs) took or gave back bytes of `phase`: they count in
+/// `reserved_in`.
+pub(crate) fn outside(phase: Phase, bytes: usize, took: bool) {
+    match took {
+        true => RESERVED[phase as usize].fetch_add(bytes, AcqRel),
+        false => RESERVED[phase as usize].fetch_sub(bytes, AcqRel),
+    };
 }
 
 /// The thread is in `phase` until the guard drops (then in the phase it was in before).
