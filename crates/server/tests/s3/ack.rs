@@ -871,6 +871,70 @@ pub fn a_damaged_log_stops_the_start(env: &Env) -> Res<Value> {
     Ok(json!({"objects": row.len()}))
 }
 
+// ---------- tests of the review of ANU-119 (review/s3-ack.md) ----------
+
+/// Review. A records object does not get to the bucket, and the read back does not get through either. Nothing is
+/// known then, so the write is not answered. When the bucket is back the write is answered, it is in the store once,
+/// the server lives on, and a server that starts from the bucket has it.
+pub fn review_a_read_back_that_fails(env: &Env) -> Res<Value> {
+    let p = "ack-review-read-back";
+    let proxy = env.proxy()?;
+    let srv = Srv::writer_at(env, Some(&proxy.endpoint()), p, p, &env.dir(p), &quick_with(&RARE))?;
+    let mut writes = Writes::new(61, 200);
+    let mut ops = vec![srv.write(writes.new_trace())?];
+    let no_put = proxy.add(Rule::on("PUT", ROW, Fault::Cut).body_has("\"kind\":\"records\""));
+    let no_read = proxy.add(Rule::on("GET", ROW, Fault::Cut));
+    let (op, port) = (writes.new_trace(), srv.port);
+    let (sent, first) = (op.clone(), std::thread::spawn(move || send(port, &op)));
+    wait_for("a read back that fails", 60, || Ok(proxy.fired(no_read) >= 1))?;
+    pause(300);
+    ensure!(!first.is_finished() || matches!(send(srv.port, &sent), Err(_)), "a write was answered while nothing was known of its object");
+    proxy.remove(no_put);
+    proxy.remove(no_read);
+    let _ = first.join().map_err(|_| "a panic")?; // a 503 when it waited too long: it goes again
+    ops.push(srv.write(sent)?);
+    ops.push(srv.write(writes.new_trace())?);
+    let log = srv.storage()?["log"].clone();
+    ensure!(log["state"] == "ok", "{log}");
+    srv.kill();
+    proxy.clear();
+    let next = Srv::writer(env, "ack-review-read-back-next", p, &env.dir("ack-review-read-back-next"), &QUICK)?;
+    let store = check(&next, &state(&ops), 100, "after a read back that failed")?;
+    Ok(json!({"store": store, "log": log}))
+}
+
+/// Review. A server was replaced and ended with exit code 3. Its supervisor starts it again on the same folder, which
+/// holds writes that no manifest of its own has. The start must not go on with the folder's own log. It is refused with
+/// a text that says what to do, it changes nothing in the bucket, and the server that has the store works on.
+pub fn review_the_folder_of_a_replaced_server(env: &Env) -> Res<Value> {
+    let p = "ack-review-replaced";
+    let b = env.bucket(p)?;
+    let args = quick_with(&RARE);
+    let mut writes = Writes::new(71, 200);
+    let mut ops: Vec<Op> = Vec::new();
+    let old_dir = env.dir("ack-review-replaced-0");
+    let mut old = Srv::writer(env, "ack-review-replaced-0", p, &old_dir, &args)?;
+    in_the_log_alone(&old, &b, &mut writes, &mut ops, 2)?;
+    let new = Srv::writer(env, "ack-review-replaced-1", p, &env.dir("ack-review-replaced-1"), &args)?;
+    // It finds out with its next write.
+    let probe = Op::Put { trace: 91_000_000, spans: vec![(0, "a write to the server that was replaced".into())] };
+    ensure!(send(old.port, &probe).is_err(), "the server that was replaced answered a write");
+    ends_as_replaced(&mut old, "the old server")?;
+    in_the_log_alone(&new, &b, &mut writes, &mut ops, 2)?;
+    let before = (keys(&b, "cluster/wal")?, keys(&b, "manifest")?);
+    let endpoint = env.endpoint.clone().unwrap_or_default();
+    let (url, dir) = (env.url(p), old_dir.to_str().ok_or("a path")?.to_string());
+    let again = [&["--s3", &url, "--s3-endpoint", &endpoint, "--dir", &dir, "--durability", "os"][..], &args].concat();
+    let (code, text) = refused(env, Path::new(env!("CARGO_BIN_EXE_magpie-server")), &again)?;
+    ensure!(code != 0 && text.contains("empty --dir") && text.contains("Every write that was answered with --s3-ack bucket is in the bucket"), "the start of the old folder: {code} {text}");
+    ensure!(before == (keys(&b, "cluster/wal")?, keys(&b, "manifest")?), "the refused start changed the bucket");
+    ops.push(new.write(writes.new_trace())?);
+    new.kill();
+    let last = Srv::writer(env, "ack-review-replaced-2", p, &env.dir("ack-review-replaced-2"), &QUICK)?;
+    let store = check(&last, &state(&ops), 100, "after the start of the old folder")?;
+    Ok(json!({"exitCodeOfTheOldFolder": code, "store": store}))
+}
+
 // ---------- a release that knows nothing of the log ----------
 
 /// The server of release 0.4.0, if the caller has it.

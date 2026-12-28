@@ -1,0 +1,108 @@
+diff --git a/crates/s3/src/sink.rs b/crates/s3/src/sink.rs
+index e1a5b44a..ac23d73d 100644
+--- a/crates/s3/src/sink.rs
++++ b/crates/s3/src/sink.rs
+@@ -181,6 +181,7 @@ impl RowSink {
+                     }
+                     return Ok(());
+                 }
++                Err(Error::Fenced { .. }) if plant("review-sink-ignores-fence") => return Ok(()),
+                 Err(Error::Unreachable(why)) if !plant("sink-gives-up") => why,
+                 Err(e) => return Err(e.to_string()),
+             };
+@@ -207,7 +208,7 @@ impl LogSink for RowSink {
+     /// One linger after the start of the last object: the engine waits until then before it takes the records that wait, so
+     /// the ones that come meanwhile go in the same object.
+     fn ready_at(&self) -> Option<Instant> {
+-        self.lock().last_put.map(|at| at + self.linger)
++        self.lock().last_put.filter(|_| !plant("review-no-linger")).map(|at| at + self.linger)
+     }
+ 
+     fn keep(&self, _first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+diff --git a/crates/s3/src/writer.rs b/crates/s3/src/writer.rs
+index 25cb2fa9..4050d76e 100644
+--- a/crates/s3/src/writer.rs
++++ b/crates/s3/src/writer.rs
+@@ -1528,6 +1528,7 @@ impl Up {
+         // The records of the log that every kept manifest holds.
+         if let (Some(row), true, Some(covered)) = (&self.row, self.status.log_in_use.load(Relaxed), self.gc_files.values().map(|(seq, _)| *seq).min()) {
+             let covered = if plant("cleanup-by-the-newest-commit") { self.status.local_wal_seq.load(Relaxed) } else { covered };
++            let covered = if plant("review-cleanup-by-newest-kept") { self.gc_files.values().map(|(seq, _)| *seq).max().unwrap_or(covered) } else { covered };
+             row.cleanup(covered)?;
+         }
+         self.status.gc_runs.fetch_add(1, Relaxed);
+diff --git a/crates/s3/src/row.rs b/crates/s3/src/row.rs
+index a2b4643d..2c7dc727 100644
+--- a/crates/s3/src/row.rs
++++ b/crates/s3/src/row.rs
+@@ -202,13 +202,15 @@ impl Row {
+                 Ok(Some(raw)) => {
+                     let (head, _) = wal::decode(&raw).map_err(|why| Error::Damaged { n, why })?;
+                     self.known.lock().unwrap().insert(n, head.clone());
+-                    if raw != body {
++                    let own = plant("review-read-back-by-id") && wal::head(body).is_ok_and(|(h, _)| h.writer_id == head.writer_id && h.writer_epoch == head.writer_epoch);
++                    if raw != body && !own {
+                         return Ok(Put::Other(head));
+                     }
+                     counts.read_back += 1;
+                     return Ok(Put::Mine);
+                 }
+                 Ok(None) => {}
++                Err(_) if plant("review-read-back-error-is-mine") => return Ok(Put::Mine),
+                 Err(e) => return Err(Error::Unreachable(format!("{why}; {e}"))),
+             }
+         }
+@@ -400,7 +402,12 @@ impl Taker {
+         if plant("start-fence-at-list") {
+             n = self.row.numbers()?.last().copied().unwrap_or(0) + 1;
+         }
+-        if !plant("no-start-fence") {
++        if plant("review-start-fence-walks") {
++            while let Put::Other(_) = self.row.put(n, &wal::encode_start(self.epoch, &self.id, next_record), &mut self.counts)? {
++                n += 1;
++            }
++            n += 1;
++        } else if !plant("no-start-fence") {
+             match self.row.put(n, &wal::encode_start(self.epoch, &self.id, next_record), &mut self.counts)? {
+                 Put::Mine => n += 1,
+                 Put::Other(h) => return Err(Error::Fenced { at: n, by_epoch: h.writer_epoch }),
+diff --git a/crates/s3/src/start.rs b/crates/s3/src/start.rs
+index 48cf9cfd..22d4b8ec 100644
+--- a/crates/s3/src/start.rs
++++ b/crates/s3/src/start.rs
+@@ -51,7 +51,7 @@ impl Prepared {
+         let manifest_record = self.last.as_ref().map_or(0, |m| m.wal_seq);
+ 
+         // 1.
+-        let (taker, tail) = row.close(self.epoch, &self.id, manifest_record, first).map_err(|e| self.about(e))?;
++        let (taker, tail) = row.close(self.epoch, &self.id, manifest_record, first && !plant("review-first-start-not-told")).map_err(|e| self.about(e))?;
+         if first && bucket.newest_number()? > 0 {
+             return Err(format!("another writer started on {} at the same time, and has it now", bucket.url).into());
+         }
+@@ -112,7 +112,8 @@ impl Prepared {
+         // 4.
+         let up = self.attach_with(&store, Some(row.clone()))?;
+         let status = up.status();
+-        if (held > last || first || !on) && !plant("start-fence-before-manifest") {
++        let early = plant("review-drain-before-manifest") && !on;
++        if (held > last || first || !on) && !plant("start-fence-before-manifest") && !early {
+             // The uploader sends the commit of the open at once, and tries for ever (and says so).
+             while status.in_bucket_up_to() < held {
+                 if let Some(why) = status.stopped() {
+@@ -124,13 +125,14 @@ impl Prepared {
+         crate::testing::step("after-upload");
+ 
+         // 5. and 6.
+-        let writer = taker.start(if on { held } else { status.in_bucket_up_to() })?;
++        let up_to = || if early { last } else { status.in_bucket_up_to() };
++        let writer = taker.start(if on { held } else { up_to() })?;
+         crate::testing::step("after-start");
+         if on {
+             sink.release(writer)?;
+             status.log_is(sink.clone());
+         } else {
+-            row.cleanup(status.in_bucket_up_to())?;
++            row.cleanup(up_to())?;
+             status.log_is_empty();
+             eprintln!("magpie-server: {}: --s3-ack bucket was on before, and is off now. Every write that it answered is in the store.", bucket.url);
+         }

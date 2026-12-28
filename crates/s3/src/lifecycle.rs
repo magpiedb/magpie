@@ -109,4 +109,13 @@ mod tests {
         assert!(why.contains("\"b & c\"") && why.contains("team/a/cluster/"), "{why}");
         assert_eq!(judge(&[]), Verdict::Fine);
     }
+
+    /// Review, finding 7 (D749). A bucket answers 200 with rules in a form that this code does not know (here the form of
+    /// Google Cloud Storage, which deletes objects after 30 days). "I do not understand the rules" must not be "no rule
+    /// can delete the log".
+    #[test]
+    fn review_rules_in_a_form_that_is_not_known_are_not_fine() {
+        let other = "<?xml version=\"1.0\"?><LifecycleConfiguration><Rule><Action><Delete/></Action><Condition><Age>30</Age></Condition></Rule></LifecycleConfiguration>";
+        assert_ne!(judge(other, "team/a/cluster/"), Verdict::Fine);
+    }
 }

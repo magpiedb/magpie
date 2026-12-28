@@ -973,4 +973,53 @@ mod tests {
         println!("{done} schedules, {answered} answered records, {two} schedules where more than one writer answered");
         assert!(done as u64 == schedules && answered as u64 > 3 * schedules && two * 5 > done, "the schedules test too little: {done}, {answered}, {two}");
     }
+
+    // ---------- tests of the review of ANU-119 (review/s3-ack.md) ----------
+
+    /// Review, finding 1, on the row alone: what the start that turns the option off does (`start.rs`: the two fences,
+    /// then ONE cleanup), on a row with more records objects than one cleanup reads heads of.
+    #[test]
+    fn review_one_cleanup_after_the_option_was_turned_off_takes_every_records_object() {
+        let (row, _) = row();
+        let (mut a, _) = begin(&row, 1, "a", 0);
+        let n = HEADS_PER_CLEANUP as u64 + 150;
+        for r in 1..=n {
+            a.append(&recs(r, 1)).unwrap();
+        }
+        // The newest manifest holds every record: the start reads the top of the row only.
+        let off = fresh(&row);
+        let (taker, tail) = off.close(2, "off", n, false).unwrap();
+        assert_eq!(tail.objects.len(), 1);
+        taker.start(n).unwrap();
+        off.cleanup(n).unwrap();
+        let left = row.heads(&row.numbers().unwrap()).unwrap().values().filter(|h| h.kind == Kind::Records).count();
+        assert_eq!(left, 0, "records objects are left, and no later cleanup comes with the option off");
+    }
+
+    /// Review. A create of a writer that was killed lands after the option was turned off and the log was emptied
+    /// (docs/FINDINGS.md F212, limits). Writes with the option off follow, then the option is on again: the object is
+    /// below a start fence, the start does not read it, and the next cleanup takes it.
+    #[test]
+    fn review_a_late_object_after_the_option_was_off_is_passed_over_and_cleaned() {
+        let (row, s3) = row();
+        let (mut a, _) = begin(&row, 1, "a", 0);
+        for r in 1..=3 {
+            a.append(&recs(r, 1)).unwrap(); // 3, 4, 5
+        }
+        let late = raw(&s3, 4);
+        let off = fresh(&row);
+        let (taker, _) = off.close(2, "off", 3, false).unwrap(); // 6
+        taker.start(3).unwrap(); // 7
+        assert_eq!(off.cleanup(3), Ok(3));
+        put_raw(&s3, 4, late);
+        // Writes 4 to 9 came with the option off: the manifest holds them, the row does not.
+        let on = fresh(&row);
+        let (taker, tail) = on.close(3, "on", 9, false).unwrap(); // 8
+        assert_eq!((numbers_of(&tail), tail.next_record), (vec![7], 10));
+        let mut w = taker.start(9).unwrap(); // 9
+        assert_eq!(w.append(&recs(10, 1)), Ok(10));
+        assert_eq!(on.cleanup(9), Ok(1));
+        assert_eq!(row.numbers().unwrap(), [1, 2, 6, 7, 8, 9, 10]);
+        assert_eq!(fresh(&row).tail(9).unwrap().next_record, 11);
+    }
 }

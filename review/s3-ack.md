@@ -21,3 +21,10 @@ Open candidates from the read:
 
 - The start that turns the option off calls `Row::cleanup` once. That call reads at most 4,000 heads that the process does not know (`HEADS_PER_CLEANUP`), and no later cleanup runs with the option off. With the default grace time the row can hold more records objects than that.
 - A folder of a server that was replaced does not start again without an empty `--dir`. Is that on the user pages?
+
+## Part 3, so far: what ran (Linux, 4 cores, MinIO built from source at commit 7aac2a2c, the fault proxy)
+
+- `cargo test --release -p magpie-s3`: 72 passed, 0 failed (before my tests).
+- `MINIO_BIN=.. S3_TESTS=require cargo test --release -p magpie-server --test s3 -- ack_`: the 14 `ack_` tests that need no older server passed.
+- With a `magpie-server` built from the tag `v0.4.0`: `ack_an_older_server_is_refused` and `ack_off_is_as_the_release_before` passed.
+- My tests: `review/s3-ack-tests.patch` (14 unit tests, 2 server tests). 5 unit tests fail. Each is a finding; the list comes with the last part.

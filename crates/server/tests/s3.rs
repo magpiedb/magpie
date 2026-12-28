@@ -3977,6 +3977,8 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("ack_on_off_and_on_again", ack::on_off_and_on_again, Needs::Bucket),
     ("ack_a_lifecycle_rule_stops_the_start", ack::a_lifecycle_rule_stops_the_start, Needs::Proxy),
     ("ack_a_damaged_log_stops_the_start", ack::a_damaged_log_stops_the_start, Needs::Bucket),
+    ("ack_review_a_read_back_that_fails", ack::review_a_read_back_that_fails, Needs::Proxy),
+    ("ack_review_the_folder_of_a_replaced_server", ack::review_the_folder_of_a_replaced_server, Needs::Bucket),
     ("ack_an_older_server_is_refused", ack::an_older_server_is_refused, Needs::Release),
     ("ack_off_is_as_the_release_before", ack::off_is_as_the_release_before, Needs::Release),
     ("ack_requests_per_second", ack::requests_per_second, Needs::Bucket),
