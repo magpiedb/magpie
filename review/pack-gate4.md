@@ -1,4 +1,4 @@
-VERDICT: NOT YET (the review runs; this line is set at the end)
+VERDICT: GO ON
 
 # Review of pack gate 4: pages (`claude/pack-gate4`, `8be60aa`)
 
@@ -11,20 +11,31 @@ run was made. All texts of the tests are made up.
 The tests of the review: `review/pack-gate4-tests.patch` (a new file `crates/core/tests/review_gate4.rs`). Run:
 `cargo test --release -p magpiedb --features test-next-format --test review_gate4 -- --test-threads=1 --nocapture`.
 
-## Parts
+## The findings
 
-| part | state |
-|---|---|
-| 1. Wrong answers | done: none found |
-| 2. Bounds, frames opened twice, the stated miss | done: findings 1 to 5 |
-| 3. Errors | done: none found |
-| 4. Feature off, no pack | read; a run is open |
-| 5. Readers next to a publish or a merge | done: none found |
-| 6. Planted bugs | done: 5 of 10 are caught by no test of the gate (findings 6 to 9) |
+No MUST FIX. No wrong answer, no lost data, no panic and no hang was found.
+
+| # | weight | what | where |
+|---|---|---|---|
+| 5 | SHOULD | The stop rule of the gate is a time, and no time exists. The stated miss (10,080,998 bytes) is right | design 7.3, 13 |
+| 6 | SHOULD | No test asks a preview of a packed span over 1,000 characters: a planted wrong answer passes | `query.rs:945` |
+| 7 | SHOULD | The bound of 4 MiB is not tested for `get_trace`, `map_spans`, the diff | `owners.rs:196` |
+| 10 | SHOULD | The report is not finished: five counts are placeholders | `agent-pack-pages.md:130-211` |
+| 1 | SHOULD (report), LATER (code) | A page with copies in two packs: 47 frames opened, 8 different | `query.rs:3067` |
+| 2 | LATER | `diff_traces` with copies opens every frame twice | `query.rs:2663` |
+| 3 | LATER | One copy live, one packed: `map_spans` and the diff read in document order | `export.rs:295`, `diff.rs:437` |
+| 8, 9 | LATER | No count for a trace in two packs, a backward chunk of two packs, a diff with copies | part 6 |
+| 11 | LATER | A page no longer refuses a document that breaks rule I4 | `query.rs:933` |
+
+Why GO ON: the code gives the answers of the control in every case that was tried, and its bounds hold. The
+SHOULD list is tests, the report and one timed run. None of them changes a reader.
+
+**Before gate 7 builds on this:** the timed run of finding 5. Design says that a page over the rule stops the work
+after the gate.
 
 ## Part 1: wrong answers
 
-**No wrong answer found.** The 14 tests of `tests/pack_pages.rs` pass here (`14 passed; 0 failed`, 54 s).
+**No wrong answer found.** The 14 tests of `tests/pack_pages.rs` pass here (`14 passed; 0 failed`).
 
 The test `hard_texts_are_those_of_the_control` of the review compares a store with packs to its control:
 
@@ -154,6 +165,45 @@ The advice of the builder (time first, then decide) is what design says. A page 
 
 Not tested by anybody: a pack file that gets shorter WHILE a store has it open. The read is `Handle::read`, an I/O
 error by reading the code. LATER.
+
+## Part 4: the feature off, and the feature on with no pack
+
+**No fault found.** By reading, each changed path does the work of before:
+
+| path | with no pack |
+|---|---|
+| `owners.rs:226` (`packed`) | feature off: `fs.pk` is `None`, the first line returns. Feature on: one look in a map; the columns of a segment were asked once before too (`start`, `whole`) |
+| `query.rs:933` (page) | `packed` is `None`: the same document read, in the same order |
+| `query.rs:993` (`get_trace`) | the key is `(None, i)`: the order of before |
+| `query.rs:2514-2519` (`stored_texts`) | the key is `((None, i), i)`: the order of before |
+| `export.rs:295`, `diff.rs:437` | the key is `(None, first place)`: the order of before |
+| `export.rs:739-748` (chunk) | the key is `(None, (slot, doc))`: the order of before. A score asks nothing |
+| `Frames::new` | an empty map and tree: no memory |
+
+Run here, the whole test suite of `magpiedb` with NO feature (`cargo test --release -p magpiedb --no-fail-fast --
+--test-threads=2`): **1,109 passed, 2 failed, 60 ignored.** The 2 are the known ones of `tests/upgrade.rs` as root
+(`crates/core/AGENTS.md`). Tests that count the reads of documents are in that suite (`tests/pieces.rs`, `tests/real_reads.rs`).
+
+Feature on, no pack: the controls of `pack_pages.rs`, of `pack_docs.rs` and of the review are such stores, and
+`a_store_with_no_pack_has_no_new_file_and_no_new_byte_in_its_payload` passes.
+
+**Not done:** the same reads on a build of `claude/pack-int`, byte against byte. No time was measured.
+
+### Finding 10. SHOULD: the report of the builder is not finished
+
+`agent-pack-pages.md:130-211`. It says "GATE 4 PARTLY". Five places hold a placeholder and no number:
+`@NORMAL@`, `@OFF@`, `@NEXTOFF@`, `@CHECK@`, and `@BYTES@`, the whole section "Packs off changes nothing".
+
+Rule 1 of `AGENTS.md`: no claim without proof. This review gives the normal count (above). Still owed:
+`pieces-off-default`, both features, `cargo check --workspace --all-targets`, the server tests.
+
+### Finding 11. LATER: a page shows a text that `get_span` refuses
+
+`query.rs:933-936` (D-pack-4-4). A page no longer reads the document of a packed span, so it does not see a
+document with a text AND a row (rule I4). Before the gate the page was an error (`owners.rs:257`).
+
+Only a bug of a publish makes such a document, and `testing::pack_rule` finds it. The owner should know that one
+refusal is gone.
 
 ## Part 5: readers next to a publish or a merge
 
