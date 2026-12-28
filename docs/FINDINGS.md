@@ -13328,7 +13328,7 @@ Billions of instructions of a load with pieces:
 
 With pieces off the loads are equal (0.96 to 1.00). The segments are the same on every set, and the bytes on disk differ by less than 0.01%.
 
-**The peak memory of `real-wildchat` went up**: from 1,808 MB (1,779 to 1,851) to 2,115 MB (2,051 to 2,149). Pieces off uses 2,067 MB. The cause is not proven yet. OPEN.
+**The peak memory of `real-wildchat` went up**: from 1,808 MB (1,779 to 1,851) to 2,115 MB (2,051 to 2,149). Pieces off uses 2,067 MB. The cause is counted below ("The peak memory is the groups at work").
 
 ### The stitches are packed once (D758)
 
@@ -13399,6 +13399,24 @@ Only on `real-lmcache` the ranges do not meet. Its peak memory went from 665 to 
 **The proof.** A rebuild reads its spans back from both files of the spool, and each field is equal. One changed byte of a text fails the commit. A full disk in the middle of a record fails the store. 12 planted bugs each fail a test.
 
 **Two of them passed at first.** No test read back two large writes from one file of the spool, so a wrong place in the file or a lost end of a buffer went unseen. The first gap was in `main` too. The new test has both cases now.
+
+### The peak memory is the groups at work
+
+**The question.** With D757 the peak of a load of `real-wildchat` with pieces went up by 300 MB. Does a new stage hold memory that no limit counts?
+
+**The count.** The most groups at once, and the peak in MB, of the quiet races (`groups-and-memory.txt`):
+
+| `real-wildchat` | Groups at once | Peak |
+|---|---|---|
+| Pieces off, all three races | 9 | 2,014 to 2,220 |
+| Pieces on, before D757 | 4 to 5 | 1,779 to 1,851 |
+| Pieces on, D757 and after | 7 to 9 | 2,039 to 2,213 |
+
+**The same in each stage** (`memory-stages.txt`, 12 runs on a laptop with other work on it). At the peak the text that waits is small. Nearly all of the documents, 624 to 679 MiB, are at the 8 workers.
+
+**D757 holds no more by itself.** Where `main` with pieces had 8 groups at work, it had the same peak: 1,940 to 1,990 MiB, and 1,946 to 2,041 with D757. The three runs of D759 had at most 3, 5 and 7 groups at work, and 1,284, 1,480 and 1,706 MiB.
+
+**The answer.** The writer thread now feeds the workers fast enough to keep all of them at work, as a load without pieces does. The number of groups already has its limit, from `Options::load_memory_bytes` (`limits` in `bulk.rs`). The limit of the work ahead (D752) does not need to count it.
 
 ### The three changes together
 

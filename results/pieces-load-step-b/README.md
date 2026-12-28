@@ -14,6 +14,8 @@ The files `*.txt` are counts of instructions, with no times, on a laptop with ot
 | `run16/` | the race of D759, 21:24 to 21:32, as `run14/`: `p0` is 6dfb6a1e (D758), `p1` is a51553d2 (D759) |
 | `counts-d759.txt` | the parts of a load on five sets, before and after D759 |
 | `answers-d759.txt` | the answers, the segments and the bytes on disk with D759 |
+| `groups-and-memory.txt` | the most groups at once and the peak memory of each load of the three races |
+| `memory-stages.txt` | what each stage of a load of `real-wildchat` holds at the peak, 12 runs |
 | `hostile-d757.txt` | the cutter on 18 hostile and plain texts of 1 MB and 4 MB, before and after D757 |
 
 The real sets are private. The files hold counts, times and sizes, and no text of a data set.
