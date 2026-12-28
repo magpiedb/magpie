@@ -22,13 +22,14 @@ NOT = "    if let Some(c) = &f.not {\n        all.push(Cond::Not(Box::new(level(
 TIME = "    if f.from.is_some() || f.to.is_some() {\n        all.push(leaf(Leaf::Time(f.from, f.to), leaves));\n    }\n"
 FACTS = "    if let Some(facts) = facts {\n        all.push(leaf(Leaf::Fact(Box::new(facts)), leaves));\n    }\n"
 WITHIN = "        let Some(first) = (first..=last).find(is) else { return Ok(None) };\n        Ok((first..=last).rev().find(is).map(|last| (first, last)))"
+FIRST = "    if let Some(error) = &error {\n        all.push(leaf(Leaf::Fact(Box::new(error.clone())), leaves));\n    }\n"
 BUGS = [
     ("a pack is made again through the account of the searches", AG, "open.apart(&set.counts)?", "open.pack(&set.counts)?"),
     ("the status opens every pack", J, "set.get(n.id)?.footer_facts()?.0;", "set.get(n.id)?.pack(&set.counts)?.rows() as u64;"),
     ("the reader of an old file is never given back", P, "                slot.held = Some(held.clone());", "                slot.held = Some(held.clone());\n                std::mem::forget(held.clone());"),
     ("every row of a pack counts as live, also a dead and an emptied one", A, "        dead.minus(&live);\n        Ok(dead)", "        dead = Bits::new(self.pack.rows());\n        Ok(dead)"),
     ("the error text is asked before the texts of its level", S, TEXTS + ERROR, ERROR + TEXTS),
-    ("the error text is asked first of its level", S, TIME + FACTS, ERROR.replace("(error)", "(error.clone())").replace("= error {", "= &error {") + TIME + FACTS),
+    ("the error text is asked first of its level", S, TIME + FACTS, FIRST + TIME + FACTS),
     ("`not` is asked before the texts of its level", S, TEXTS + ERROR + NOT, NOT + TEXTS + ERROR),
     ("the facts are asked before the time range", S, TIME + FACTS, FACTS + TIME),
     ("a condition on facts is asked of a segment with no document inside", A, WITHIN, "        let _ = is;\n        Ok(Some((first, last)))"),

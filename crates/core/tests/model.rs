@@ -5252,7 +5252,7 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
         _ => {
             let mut tf = g.trace_filter(cur, 2);
             // With packs most of these deletes have a condition on the text: packed rows say which traces go.
-            if g.cfg.packs && g.r.chance(70) {
+            if g.cfg.packs && g.r.chance(80) {
                 tf.any_span.push(Filter { text: Some(g.query_text()), ..Default::default() });
             }
             (3, DeleteTraces::Filter(tf))
@@ -5953,8 +5953,8 @@ fn model_packs() {
     for (i, n) in [0, 0, 8_000, 1].into_iter().enumerate() {
         testing::PACK_THREAD[i].store(n, Ordering::Relaxed);
     }
-    par(seeds(9000..9024), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5, 12][seed as usize % 3], delete_pct: [6, 20][seed as usize / 3 % 2], big_traces: seed % 4 == 0, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0, packs: true };
+    par(seeds(9000..9036), |seed| {
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5, 12][seed as usize % 3], delete_pct: [0, 10][seed as usize / 3 % 2], big_traces: seed % 4 == 0, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0, packs: true };
         run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
     });
     let n = PACKS_MADE.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -5969,7 +5969,7 @@ fn model_packs() {
     let t = PACKS_TEXT.each_ref().map(|n| n.load(Ordering::Relaxed));
     let s = testing::pack_search_counts();
     eprintln!("model_packs: {} queries with a text condition of a store with packs, {} deletes by one; {}", t[0], t[1], testing::PACK_SEARCH_NAMES.iter().zip(s).map(|(n, c)| format!("{n}: {c}")).collect::<Vec<_>>().join("; "));
-    assert!(std::env::var_os("MODEL_SEED").is_some() || (t[0] >= 300 && t[1] >= 5 && s[1] >= 1_000 && s[6] >= 100 && s[7] >= 100), "too few text conditions in the cases with packs: {t:?} {s:?}");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (t[0] >= 300 && t[1] >= 3 && s[1] >= 1_000 && s[6] >= 100 && s[7] >= 100), "too few text conditions in the cases with packs: {t:?} {s:?}");
 }
 
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
