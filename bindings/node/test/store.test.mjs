@@ -596,6 +596,7 @@ test('errors: invalid input is a rejected Promise with the error text, and the s
     [() => s.aggregate({ groupBy: 'all', metrics: ['tokens'] }), /unknown variant `tokens`/],
     [() => s.getTrace(5), /invalid type: integer `5`, expected a string/],
     [() => Store.open(newDir(), { readonly: true }), /unknown field `readonly`/],
+    [() => Store.open(newDir(), { packAfter: 1000 }), /unknown field `packAfter`/], // no public option makes a pack
     [() => Store.open(newDir(), { compression: { zstd: 99 } }), /zstd level must be 1 to 22/],
     [() => Store.open(newDir(), { durability: 'fast' }), /unknown variant `fast`/],
     [() => Store.open(undefined), /path must be a string/],

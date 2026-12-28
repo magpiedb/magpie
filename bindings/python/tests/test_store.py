@@ -630,6 +630,7 @@ class StoreTest(unittest.TestCase):
                 (lambda: s.get_trace(5), "invalid type: integer `5`, expected a string"),
                 (lambda: Store.open(new_dir(), readonly=True), "unknown field `readonly`"),
                 (lambda: Store.open(new_dir(), readOnly=True), "unknown field `readOnly`"),
+                (lambda: Store.open(new_dir(), pack_after=1000), "unknown field `pack_after`"),  # no public option makes a pack
                 (lambda: Store.open(new_dir(), compression={"zstd": 99}), "zstd level must be 1 to 22"),
                 (lambda: Store.open(new_dir(), durability="fast"), "unknown variant `fast`"),
                 (lambda: Store.open(new_dir(), commit_interval=0.5), "invalid type: floating point `0.5`"),

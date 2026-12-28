@@ -305,6 +305,7 @@ impl OptionsPy {
             Some(CompressionPy::Zstd(l)) if (1..=22).contains(&l) => mc::Compression::Zstd(l),
             Some(CompressionPy::Zstd(l)) => return Err(format!("zstd level must be 1 to 22, got {l}")),
         };
+        #[allow(clippy::needless_update)] // `..d`, below: a normal build has no field left
         Ok(mc::Options {
             durability: match self.durability {
                 None => d.durability,
@@ -343,6 +344,10 @@ impl OptionsPy {
                 Some(UpgradePy::Never) => mc::Upgrade::Never,
                 Some(UpgradePy::Auto) => mc::Upgrade::Auto,
             },
+            // Every field of a normal build is named above: name a new one too. Only a build of magpiedb with its
+            // test feature `test-next-format` has one more (`pack_after`, the pack jobs): it stays off, and no
+            // option of this package turns it on. (No feature of this crate can name it: release-check.sh.)
+            ..d
         })
     }
 }
