@@ -13263,3 +13263,253 @@ It is more than 1, because the traces index replaces its commit record and its s
 **Limits.** Made-up spans, small segments (1,100 spans) and no write log. The instructions are of one long run less one short run. Why 71 segments need more than 300 was not looked at. The time of a commit was not measured on a quiet machine: F140 has 57 to 94 us for each segment that is opened, in a store of 1 billion spans.
 
 **Run it.** As F222, with the topics `reader-reuse`, `reader-reuse-300` and `reader-reuse-753`. For "before", write `reload()` for `reload_changed()` in `crates/core/src/store.rs`. Raw lines: `results/compute-2026-12-27/reader-reuse/measure-main.txt`.
+
+## F226. A load with pieces read the words of every long text, and cut one text of ten
+
+**Status: MEASURED** (counts and times). Date: 2026-12-28. Main at 2e87311e, with and without each change. Raw files: `results/pieces-load-step-b/`.
+
+**The question.** Loads with pieces took 1.37 times as long as without on `real-wildchat`, and 1.39 on `real-lmcache` (F221). Where is that work?
+
+**How it was counted.** Each part of each thread has a counter of its instructions (macOS, `thread_selfcounts`) in a scratch copy of the build. The parts add up to the whole process within 1.1 billion.
+
+What pieces add to a load, in billions of instructions:
+
+| Part | `real-wildchat` | `real-lmcache` |
+|---|---|---|
+| The cuts | +37.0 | +5.1 |
+| The record for the spool, its size and the write | +9.7 | +22.4 |
+| The words of the pieces | +13.9 | +22.7 |
+| The plan, and the documents of planned texts | +1.4 | +10.4 |
+| Groups and compression | +3.0 | -37.5 |
+| The whole load | +67.6 | +25.6 |
+
+### The words around a cut only (D757)
+
+**The cause.** The cutter first made a map of all the words of a text. That was 27 of the 37 billion on `real-wildchat`. It has 501,323 texts of 256 bytes or more there, and 47,993 of them are cut in the end.
+
+**The change.** A cut needs three things: that it is inside no word, that its piece has 8 words, and where the last word of the text ends. Now the cutter reads the words around these places. The map is made only for a text that is cut, because its pieces have positions.
+
+Billions of instructions of a load with pieces:
+
+| Set | The cuts, before | Now | The whole load, before | Now | Change |
+|---|---|---|---|---|---|
+| `heavy` | 33.6 | 36.3 | 919.3 | 921.6 | +0.3% |
+| `small` | 11.7 | 11.7 | 384.1 | 384.0 | 0.0% |
+| `real-wildchat` | 37.0 | 14.6 | 423.8 | 401.2 | -5.3% |
+| `real-swe-smith` | 15.8 | 16.1 | 310.4 | 310.9 | +0.2% |
+| `real-lmcache` | 5.1 | 5.4 | 175.2 | 175.5 | +0.2% |
+
+**Where it costs.** On `heavy` nearly every text is cut, so the map is made as before, and the words at each place are read next to it.
+
+**What stays the same.** Every text is cut at the same places. The answers of the five sets are right, the number of segments is the same, and the bytes on disk of each set are inside the range of three runs of `main`.
+
+**The proof.** The cutter from before stays in the tests as the judge. 60,000 texts of every script give the same pieces and positions. The three questions are also asked at every byte of 3,000 texts. 15 planted bugs each fail a test, an "8 words" that is off by one among them.
+
+**Hostile texts.** The work grows in line with the length, but some texts cost more than before (`hostile-d757.txt`). Instructions for each byte, to find the places of the cuts:
+
+| Text of 1 MB | Before | Now |
+|---|---|---|
+| Thai and Latin letters, no space | 1,527 | 11,598 |
+| Zero width spaces only | 190 | 1,169 |
+| Thai with 90 zero width spaces between two words | 26 | 551 |
+| One word, or signs only | 4 | 41 |
+| Korean words | 58 | 8 |
+| Plain words | 6 | 3 |
+
+**The race of D757** (`run14/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.60 (12.40 to 13.05) | 12.69 (12.55 to 13.04) | 1.01 | 1.22 |
+| `small` | 5.68 (5.66 to 5.74) | 5.72 (5.65 to 5.85) | 1.01 | 1.27 |
+| `real-wildchat` | 5.94 (5.93 to 5.94) | 5.09 (5.08 to 5.12) | 0.86 | 1.15 |
+| `real-swe-smith` | 4.58 (4.56 to 4.63) | 4.56 (4.56 to 4.65) | 1.00 | 1.26 |
+| `real-lmcache` | 3.14 (3.13 to 3.31) | 3.12 (3.11 to 3.12) | 0.99 | 1.39 |
+
+With pieces off the loads are equal (0.96 to 1.00). The number of segments is the same on every set, and the bytes on disk differ by less than 0.01%.
+
+**The peak memory of `real-wildchat` went up**: from 1,808 MB (1,779 to 1,851) to 2,115 MB (2,051 to 2,149). Pieces off uses 2,067 MB. The cause is counted below ("The peak memory is the groups at work").
+
+### The stitches are packed once (D758)
+
+**The cause.** The words around a seam (the stitches) go into the document of a planned text. The writer thread made a string for each word, copied the whole list, and then packed the copy into the document. On `real-lmcache` the copy and its packing alone were 6.1 billion instructions for 26,230 texts.
+
+**The change.** The writer thread writes each word into the packed form at once, and the document copies those bytes. This needs a small addition to our copy of Tantivy (row 20 of `CHANGES-FROM-TANTIVY.md`).
+
+Billions of instructions of a load with pieces:
+
+| Set | Documents of planned texts, before | Now | The whole load, before | Now | Change |
+|---|---|---|---|---|---|
+| `heavy` | 10.3 | 3.2 | 921.6 | 909.8 | -1.3% |
+| `small` | 3.8 | 1.7 | 384.0 | 380.9 | -0.8% |
+| `real-wildchat` | 0.5 | 0.5 | 401.2 | 400.8 | -0.1% |
+| `real-swe-smith` | 2.1 | 1.2 | 310.9 | 307.4 | -1.1% |
+| `real-lmcache` | 7.7 | 1.3 | 175.5 | 163.4 | -6.9% |
+
+**The race of D758** (`run15/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.64 (12.39 to 12.65) | 12.74 (12.63 to 12.80) | 1.01 | 1.21 |
+| `small` | 5.80 (5.73 to 5.94) | 5.71 (5.67 to 5.73) | 0.98 | 1.26 |
+| `real-wildchat` | 5.15 (5.13 to 5.15) | 5.06 (5.05 to 5.11) | 0.98 | 1.15 |
+| `real-swe-smith` | 4.59 (4.59 to 4.63) | 4.54 (4.53 to 4.60) | 0.99 | 1.24 |
+| `real-lmcache` | 3.10 (3.06 to 3.33) | 2.99 (2.95 to 3.01) | 0.96 | 1.33 |
+
+With pieces off the loads are equal (0.97 to 1.00). The peak memory with pieces is 0.99 to 1.03 of before.
+
+**Not all of it is the stitches.** On `real-lmcache` 2.1 of the 12.1 billion are in the JSON of the record for the spool. That source did not change, so the compiler made other code of it. Without that part the change is -5.7%.
+
+**What stays the same.** The document has the same bytes. The plan of before stays in the tests and packs its list of tokens: 40 random stores give the same plans, and both forms give the same document. The answers of the five sets are right, the number of segments is the same, and the bytes on disk are at most 143 bytes outside the range of three runs of `main` (`answers-d758.txt`). Four planted bugs (the number of a word, the order of the seams, the place in the document, the room) each fail a test.
+
+### The spool has the texts as they are (D759)
+
+**The cause.** A store with pieces and no write log keeps each span in a spool, a file on disk that is gone at the commit. A span was there as JSON. To write a long text as JSON means to look at each byte, and that was done two times: once for the size, once for the record.
+
+**The change.** Input and output go to the spool as they are, and only the rest of the span is JSON. The checksum of a span covers all of it. A store with a write log does not change: its log is a file format.
+
+Billions of instructions of a load with pieces:
+
+| Set | The record, its size and the write, before | Now | The whole load, before | Now | Change |
+|---|---|---|---|---|---|
+| `heavy` | 24.2 | 10.0 | 909.8 | 898.6 | -1.2% |
+| `small` | 13.1 | 9.0 | 380.9 | 378.0 | -0.8% |
+| `real-wildchat` | 9.7 | 5.4 | 400.8 | 398.2 | -0.7% |
+| `real-swe-smith` | 15.0 | 5.0 | 307.4 | 298.5 | -2.9% |
+| `real-lmcache` | 20.3 | 4.9 | 163.4 | 148.1 | -9.4% |
+
+On `real-lmcache` a load with pieces now has about as many instructions as one without (148.1 and 149.7).
+
+**The race of D759** (`run16/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.71 (12.71 to 12.94) | 12.84 (12.79 to 12.86) | 1.01 | 1.21 |
+| `small` | 5.83 (5.74 to 5.88) | 5.73 (5.63 to 5.80) | 0.98 | 1.23 |
+| `real-wildchat` | 5.25 (5.08 to 5.38) | 5.13 (5.02 to 5.15) | 0.98 | 1.14 |
+| `real-swe-smith` | 4.63 (4.53 to 4.81) | 4.50 (4.43 to 4.62) | 0.97 | 1.19 |
+| `real-lmcache` | 3.04 (3.02 to 3.06) | 2.66 (2.64 to 2.73) | 0.87 | 1.14 |
+
+Only on `real-lmcache` the ranges do not meet. Its peak memory went from 665 to 595 MB (0.89). With pieces off the loads are equal (0.96 to 1.01).
+
+**OPEN: a small plus with pieces off.** The counts of D759 show 0.3 to 0.8% more instructions there, in the group builders, whose source did not change. The cause is not known. The race shows no loss of time.
+
+**The first form was worse on `small`.** The checksum got each small part of the JSON alone, and the record cost 13.1 billion there, not 9.0. Now the JSON of a span is made in memory first, then it has one checksum and one write.
+
+**The proof.** A rebuild reads its spans back from both files of the spool, and each field is equal. One changed byte of a text fails the commit. A full disk in the middle of a record fails the store. 12 planted bugs each fail a test.
+
+**Two of them passed at first.** No test read back two large writes from one file of the spool, so a wrong place in the file or a lost end of a buffer went unseen. The first gap was in `main` too. The new test has both cases now.
+
+**A third gap, found by a review.** No test saw a lost error of the last flush of a record. A disk that fills there would show later as a damaged record, not as a full disk. The flush is in `write_raw_buffered` now, and the test gives it room for all but the last byte.
+
+### A table for the letters (D760)
+
+**The cause.** For each character that is not ASCII the tokenizer asked the standard library: is this a letter? That library keeps its letters as a list of distances and adds them up. For the first Russian letter that is 30 numbers, for Hindi 102 and for Thai 344 (`library/core/src/unicode/unicode_data.rs` of Rust 1.99.1).
+
+**The change.** The tokenizer has its own table: two bits for each character, 64 KB in all, made by the compiler from ranges in the source. One question reads one byte.
+
+**A second reason.** The words of a text are a part of the file format. Until now they followed the Unicode version of the compiler. The table is the same with every compiler.
+
+**Which letters.** Those of Unicode 18, as Rust 1.101.0 has them. Every release up to 0.4.0 was built with Rust 1.100.1 or 1.101.0, and the two agree on every character (`unicode-versions.txt`). So the words of every published build stay as they are.
+
+**How that was found.** The first table was made on a Mac with Rust 1.99.1, which has Unicode 17. Its test failed on GitHub, which has 1.101.0: 12,833 characters are letters in Unicode 18 and not in 17. None went away.
+
+Billions of instructions of a load:
+
+| Set | Pieces on, before | Now | Change | Pieces off, before | Now | Change |
+|---|---|---|---|---|---|---|
+| `heavy` | 898.6 | 886.0 | -1.4% | 765.2 | 756.0 | -1.2% |
+| `small` | 378.0 | 373.5 | -1.2% | 304.9 | 301.9 | -1.0% |
+| `real-wildchat` | 398.2 | 370.7 | -6.9% | 357.8 | 337.5 | -5.7% |
+| `real-swe-smith` | 298.5 | 291.1 | -2.5% | 273.4 | 267.0 | -2.3% |
+| `real-lmcache` | 148.1 | 145.7 | -1.6% | 149.7 | 149.3 | -0.3% |
+
+**Five scripts.** Made-up chats of 960 calls, 38 to 128 MB a set, random words of one script each (`languages-d760.txt`). Billions of instructions of a load, medians of 3:
+
+| Script | Pieces on, before | Now | Change | Pieces off, before | Now | Change |
+|---|---|---|---|---|---|---|
+| Thai | 82.5 | 16.9 | -80% | 41.6 | 16.8 | -60% |
+| Hindi | 22.1 | 10.9 | -51% | 14.8 | 10.5 | -29% |
+| Arabic | 10.8 | 6.9 | -36% | 6.8 | 5.3 | -22% |
+| Russian | 9.4 | 6.9 | -27% | 6.2 | 5.3 | -15% |
+| Korean | 5.8 | 5.7 | -1% | 4.3 | 4.3 | 0% |
+
+A load of Thai with pieces cost two times one without. Now the two are equal.
+
+**The new table costs the same.** The counts above and the races below are with the first table. With the letters of Unicode 18 a load of `real-wildchat` has 0.4% less instructions, and one of Thai 0.5% less, medians of 3 (`table-18.txt`).
+
+**What stays the same.** A test compares the table with the rule of before for every character of Unicode, where the compiler has the Unicode version of the table. GitHub does that today. On every compiler a hash guards the table. The answers of the five sets are right, the number of segments is the same, and the bytes on disk are at most 376 bytes outside the range of three runs of `main` (`answers-d760.txt`). 13 planted bugs each fail a test.
+
+**Hostile texts** (`hostile-d760.txt`). The texts that D757 made expensive are cheap now. ASCII texts with long words or only signs still cost more than before D757, and the Thai text with 90 zero width spaces. Instructions for each byte, to find the places of the cuts:
+
+| Text of 1 MB | Before D757 | With D757 | Now |
+|---|---|---|---|
+| Thai and Latin letters, no space | 1,527 | 11,598 | 370 |
+| Zero width spaces only | 190 | 1,169 | 95 |
+| Thai with 90 zero width spaces between two words | 26 | 551 | 55 |
+| One long Thai run | 1,734 | 6,028 | 181 |
+| One word, or signs only | 4 | 41 | 37 to 41 |
+| Plain words | 6 | 3 | 3 |
+
+**The race of D760** (`run17/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.61 (12.55 to 12.78) | 12.93 (12.52 to 13.24) | 1.03 | 1.24 |
+| `small` | 5.67 (5.65 to 5.81) | 5.64 (5.64 to 5.65) | 0.99 | 1.23 |
+| `real-wildchat` | 5.15 (4.99 to 5.16) | 4.88 (4.78 to 4.95) | 0.95 | 1.11 |
+| `real-swe-smith` | 4.51 (4.40 to 4.52) | 4.42 (4.36 to 4.47) | 0.98 | 1.19 |
+| `real-lmcache` | 2.72 (2.68 to 2.81) | 2.68 (2.62 to 2.68) | 0.98 | 1.17 |
+
+Only on `real-wildchat` the ranges do not meet. A second race of `heavy` alone (`run18/`, 4 rounds) gives 0.99 there. With pieces off the loads are 0.97 to 1.01 of before. The peak memory of `real-wildchat` with pieces went from 2,081 to 2,224 MB; pieces off has 2,134 to 2,157.
+
+**The second step of `heavy`** writes 11,921 spans again. With pieces it took 1.11 times as long in the first race and 1.06 times in the second. The ranges meet. The count shows no more work with D760: 265.4 billion instructions, before 266.7 (`second-step-d760.txt`).
+
+**The slow rounds come by chance, before D760 too.** Each round of 7.18 seconds or more has one mark in the counters, and no faster round has it: 7 of 23, three of them without D760. Such a run has the same commits and the same merges.
+
+**What a slow run does.** A stack sampler caught one, with other work on the laptop. Its merge threads were 57% of their time in the system call that writes a file, 4% in a normal run. So the disk was busy. That this is also the cause in the races is likely, not proven.
+
+**Limits.**
+
+- The made-up sets are for a count: no real Thai or Hindi was loaded.
+- Only a build that somebody made with a Rust before 1.100 had other words, for the 12,833 characters. Its store can miss a word with one of them now. 11,328 are one block, U+3D000 to U+3FC3F. The rest are rare too, among them 3 Armenian and 2 Hebrew ones. No repair (ANU-81).
+- Lower case still comes from the standard library. For 20 characters a Rust before 1.100 gives another answer than the releases: U+A7DD, U+A7E2, U+AB6C, U+AB6D and 16 from U+1DF40 to U+1DF7E (ANU-81).
+- To find the places of the cuts, one long ASCII word or a text of signs costs 37 to 41 instructions a byte, 4 before D757. Thai with 90 zero width spaces costs 55, 26 before D757 (ANU-81).
+
+### The peak memory is the groups at work
+
+**The question.** With D757 the peak of a load of `real-wildchat` with pieces went up by 300 MB. Does a new stage hold memory that no limit counts?
+
+**The count.** The most groups at once, and the peak in MB, of the quiet races (`groups-and-memory.txt`):
+
+| `real-wildchat` | Groups at once | Peak |
+|---|---|---|
+| Pieces off, all three races | 9 | 2,014 to 2,220 |
+| Pieces on, before D757 | 4 to 5 | 1,779 to 1,851 |
+| Pieces on, D757 and after | 7 to 9 | 2,039 to 2,213 |
+
+**The same in each stage** (`memory-stages.txt`, 12 runs on a laptop with other work on it). At the peak the text that waits is small. Nearly all of the documents, 624 to 679 MiB, are at the 8 workers.
+
+**D757 holds no more by itself.** Where `main` with pieces had 8 groups at work, it had the same peak: 1,940 to 1,990 MiB, and 1,946 to 2,041 with D757. The three runs of D759 had at most 3, 5 and 7 groups at work, and 1,284, 1,480 and 1,706 MiB.
+
+**The answer.** The writer thread now feeds the workers fast enough to keep all of them at work, as a load without pieces does. The number of groups already has its limit, from `Options::load_memory_bytes` (`limits` in `bulk.rs`). The limit of the work ahead (D752) does not need to count it.
+
+### The three changes together
+
+A load with pieces against a load without, medians of 3 rounds each. "Before" is the engine of `main` at 2e87311e in `run14/`, "now" is a51553d2 in `run16/`:
+
+| Set | Before | Now | The three changes, each race multiplied |
+|---|---|---|---|
+| `heavy` | 1.21 | 1.21 | 1.03 |
+| `small` | 1.25 | 1.23 | 0.97 |
+| `real-wildchat` | 1.34 | 1.14 | 0.82 |
+| `real-swe-smith` | 1.24 | 1.19 | 0.96 |
+| `real-lmcache` | 1.34 | 1.14 | 0.84 |
+
+All five sets are under the line of 1.30 now.
+
+**`heavy` got no faster.** Each of the three races shows 1.01 there, and each time the ranges meet. It has 2.3% fewer instructions than before. Why the time did not follow is not known.
+
+**Limits of the races.** One Mac, 3 rounds for each. Each race is against the commit before it. There is no race of the three changes as one, so the last column is a product of three medians, not a measurement.
+
+**Limits of the counts.** One laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758). The spool is only in a store with no write log (`Durability::None`): a load with a log has the JSON as before.

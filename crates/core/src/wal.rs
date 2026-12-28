@@ -9,10 +9,11 @@
 //!
 //! For a store that has or makes pieces (ANU-72, docs/DESIGN-PIECES.md 3.8) the log also says where the JSON of
 //! each span is (`Ref`), and one span can be read back from its file (`ReadBack`). Such a store with no log
-//! (`Durability::None`) writes the records of its spans to a spool: the folder `spool/`, the same record, the same
-//! code, no flush. The spool is emptied by every writer `open`, is never read by `open`, and its files go at the
-//! commit that holds their records. The mark `wal/DAMAGED`: the running writer found bytes of a record it had
-//! appended itself that are not what it wrote; no store opens while the mark is there, and no log file goes.
+//! (`Durability::None`) writes the records of its spans to a spool: the folder `spool/`, with no flush. There a span
+//! has its input and its output as they are, not as JSON (`write_raw`, D759). The spool is emptied by every writer
+//! `open`, is never read by `open`, and its files go at the commit that holds their records. The mark `wal/DAMAGED`:
+//! the running writer found bytes of a record it had appended itself that are not what it wrote; no store opens while
+//! the mark is there, and no log file goes.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Write};
@@ -153,19 +154,19 @@ const HEADER: usize = 16;
 pub(crate) const SPOOL_DIR: &str = "spool";
 pub(crate) const DAMAGED: &str = "DAMAGED";
 
-/// Where the JSON of one span is, in a file of the write log or of the spool: 24 bytes for each pending span.
+/// Where one span is, in a file of the write log (its JSON) or of the spool (`write_raw`): 24 bytes for each pending span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Ref {
     /// The number in the name of the file (the number of its first record).
     pub file: u64,
-    /// The first byte of the span's JSON in the file.
+    /// The first byte of the span in the file.
     pub at: u64,
     pub len: u32,
     /// The checksum of these bytes.
     pub crc: u32,
 }
 
-/// Where the JSON of one span is in its record: `at` counts from the first byte of the record (its header too).
+/// Where one span is in its record: `at` counts from the first byte of the record (its header too).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
     pub at: u64,
@@ -180,7 +181,7 @@ impl Place {
     }
 }
 
-/// The bytes of a record (`Wal::encode`), and the place of each of its spans when the store keeps references.
+/// The bytes of a record (`Wal::encode`, `Wal::raw`), and the place of each of its spans when the store keeps references.
 pub(crate) struct Record {
     pub bytes: Bytes,
     pub spans: Vec<Place>,
@@ -450,6 +451,82 @@ fn spans_with_places(body: &[u8]) -> Option<(bool, Vec<Span>, Vec<Place>)> {
         }
     }
     Some((*replace, spans, places))
+}
+
+/// The bytes of the record that `write_raw` writes of these spans, or an error for a record that is too large.
+pub(crate) fn raw_bytes(spans: &[Span]) -> Result<usize> {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut n = Count(0);
+    for s in spans {
+        n.0 += RAW_HEAD + s.input.len() + s.output.len();
+        crate::json::write_span_with(&mut n, s, ["", ""]).map_err(std::io::Error::other)?;
+    }
+    Ok(HEADER + record_len(n.0)? as usize)
+}
+
+/// The lengths before a span in the spool: of its input and of its output, two `u32`.
+const RAW_HEAD: usize = 8;
+
+/// Writes a record of `len` bytes (`raw_bytes`) of a store with no log, for the spool, and gives the place of each span. The
+/// header is that of the log with no checksum: nothing reads the record, only a span of it, which has its own. A span: the
+/// lengths of its input and output, its JSON with both of them empty, and the two texts as they are. (The JSON of the
+/// texts was most of the work of the record: F226, D759.)
+pub(crate) fn write_raw(to: &mut impl Write, seq: u64, len: usize, spans: &[Span]) -> Result<Vec<Place>> {
+    to.write_all(&record_len(len - HEADER)?.to_le_bytes())?;
+    to.write_all(&[0; 4])?;
+    to.write_all(&seq.to_le_bytes())?;
+    let (mut at, mut head, mut places) = (HEADER, Vec::new(), Vec::with_capacity(spans.len()));
+    for s in spans {
+        // JSON is written in many small parts: together first, then one checksum and one write.
+        head.clear();
+        for text in [&s.input, &s.output] {
+            head.extend_from_slice(&record_len(text.len())?.to_le_bytes());
+        }
+        crate::json::write_span_with(&mut head, s, ["", ""]).map_err(std::io::Error::other)?;
+        let (from, mut crc) = (at, crc32fast::Hasher::new());
+        for part in [&head[..], s.input.as_bytes(), s.output.as_bytes()] {
+            crc.update(part);
+            to.write_all(part)?;
+            at += part.len();
+        }
+        places.push(Place { at: from as u64, len: record_len(at - from)?, crc: crc.finalize() });
+    }
+    debug_assert_eq!(at, len);
+    Ok(places)
+}
+
+/// `write_raw` through a buffer, so that small texts do not make a write to the file each. It looks at the error of the last
+/// flush: a full disk can show there first, and a buffer that is dropped says nothing.
+pub(crate) fn write_raw_buffered(to: impl Write, seq: u64, len: usize, spans: &[Span]) -> Result<Vec<Place>> {
+    let mut to = std::io::BufWriter::with_capacity(64 << 10, to);
+    let places = write_raw(&mut to, seq, len, spans)?;
+    to.flush()?;
+    Ok(places)
+}
+
+/// The span that `write_raw` wrote as these bytes.
+pub(crate) fn read_raw(bytes: &[u8]) -> std::result::Result<Span, String> {
+    let cut = || {
+        let (head, rest) = bytes.split_at_checked(RAW_HEAD)?;
+        let n = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().expect("four bytes")) as usize;
+        let (json, texts) = rest.split_at_checked(rest.len().checked_sub(n(0) + n(4))?)?;
+        Some((json, texts.split_at(n(0))))
+    };
+    let (json, (input, output)) = cut().ok_or("the lengths of its texts are wrong")?;
+    let mut span: Span = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    for (text, bytes) in [(&mut span.input, input), (&mut span.output, output)] {
+        *text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?.to_owned();
+    }
+    Ok(span)
 }
 
 /// The op of a record. With `refs`, for a record of spans: also the place of each span in the record (a record
@@ -1002,22 +1079,11 @@ impl Wal {
         Ok(Record { bytes: buf, spans: places })
     }
 
-    /// The bytes of the record that `encode` makes of these spans, or its error for a record that is too large. It makes
-    /// nothing: for a caller that must know the room of a record that another thread makes (store/ahead.rs).
-    pub fn record_bytes(replace: bool, spans: &[Span]) -> Result<usize> {
-        struct Count(usize);
-        impl Write for Count {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.0 += b.len();
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let mut n = Count(SPANS_HEAD[usize::from(replace)].0.len() + spans.len().saturating_sub(1) + SPANS_END.len());
-        spans.iter().try_for_each(|s| crate::json::write_span(&mut n, s)).map_err(std::io::Error::other)?;
-        Ok(HEADER + record_len(n.0)? as usize)
+    /// The record of these spans for the spool of a store with no log, in memory (`write_raw`).
+    pub fn raw(spans: &[Span]) -> Result<Record> {
+        let mut bytes = Bytes::new();
+        let spans = write_raw(&mut bytes, 0, raw_bytes(spans)?, spans)?;
+        Ok(Record { bytes, spans })
     }
 
     /// Gives the next record number. With a record (`encode`), appends it to the file, and says where it is. It is
@@ -1555,7 +1621,6 @@ mod tests {
             let bytes = rec.bytes.to_vec();
             assert_eq!(&bytes[HEADER..], &serde_json::to_vec(&op).unwrap()[..], "{n} spans");
             assert_eq!(Wal::encode(&op, false).unwrap().bytes.to_vec(), bytes);
-            assert_eq!(Wal::record_bytes(replace, &spans).unwrap(), bytes.len());
             assert!(Wal::encode(&op, false).unwrap().spans.is_empty());
             assert_eq!(rec.spans.len(), n);
             for (place, span) in rec.spans.iter().zip(&spans) {
@@ -1577,6 +1642,52 @@ mod tests {
         let body = br#" { "Spans" : { "spans" : [ {"traceId":"t","spanId":"a","kind":"k","startedAt":1} , {"traceId":"t","spanId":"b","kind":"k","startedAt":2} ], "replace" : true } } "#;
         let (Op::Spans { replace: true, spans }, places) = decode(body, true).unwrap() else { panic!("not spans") };
         assert_eq!((spans.iter().map(|s| s.span_id.as_str()).collect::<Vec<_>>(), places.len()), (vec!["a", "b"], 0));
+    }
+
+    /// A record of the spool (D759): its length is known before, each span comes back from its place with every field, also
+    /// one with an empty text or the largest number, and its checksum sees one changed byte anywhere. A record that a full
+    /// disk cuts is an error. Bytes that are no span are an error, whatever their lengths say.
+    #[test]
+    fn a_span_of_the_spool_has_its_texts_as_they_are() {
+        struct Full(usize);
+        impl Write for Full {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                let n = b.len().min(self.0);
+                self.0 -= n;
+                if n == 0 { Err(std::io::Error::other("the disk is full")) } else { Ok(n) }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let all: Span = serde_json::from_str(crate::json::PROBE).unwrap();
+        for n in [0, 1, 9] {
+            let mut spans: Vec<Span> = (0..n).map(rich).collect();
+            spans.extend((n > 1).then(|| Span { input: String::new(), output: "\0\n\"\\ 日本".into(), started_at: i64::MIN, input_tokens: u64::MAX, ..all.clone() }));
+            spans.extend((n > 1).then(|| Span { input: "é".repeat(700_000), output: String::new(), ..all.clone() }));
+            let record = Wal::raw(&spans).unwrap();
+            let bytes = record.bytes.to_vec();
+            assert_eq!((bytes.len(), record.spans.len()), (raw_bytes(&spans).unwrap(), spans.len()));
+            for (p, want) in record.spans.iter().zip(&spans) {
+                let one = &bytes[p.at as usize..][..p.len as usize];
+                assert_eq!((&read_raw(one).unwrap(), crc32fast::hash(one)), (want, p.crc));
+                for text in [&want.input, &want.output] {
+                    assert!(text.is_empty() || one.windows(text.len()).any(|w| w == text.as_bytes()), "a text is not there as it is");
+                }
+                let mut wrong = one.to_vec();
+                for i in (0..one.len()).step_by(1 + one.len() / 500) {
+                    wrong[i] ^= 1;
+                    assert_ne!(crc32fast::hash(&wrong), p.crc);
+                    let _ = read_raw(&wrong); // an error or another span, never a panic
+                    wrong[i] ^= 1;
+                    assert!(read_raw(&one[..i.min(RAW_HEAD + 20)]).is_err());
+                }
+            }
+            for room in (0..bytes.len()).step_by(1 + bytes.len() / 50).chain([bytes.len() - 1, bytes.len()]) {
+                let fits = [write_raw(&mut Full(room), 1, bytes.len(), &spans).is_ok(), write_raw_buffered(Full(room), 1, bytes.len(), &spans).is_ok()];
+                assert_eq!(fits, [room == bytes.len(); 2], "room for {room} bytes of {}", bytes.len());
+            }
+        }
     }
 
     /// The bytes of a record of spans are the bytes that `main` at 4adb084 wrote (it gave the whole `OpRef` to

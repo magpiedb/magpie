@@ -28,9 +28,9 @@
 //! `SCHEMA_VERSION`, and change the copy of these rules in `tests/model.rs`. `tests/languages.rs` has a real
 //! sentence for each script.
 
-use std::cmp::Ordering::{Equal, Greater, Less};
-
 use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, Token, TokenStream, Tokenizer};
+
+use crate::letters::LETTERS;
 
 pub const NAME: &str = "magpie";
 /// Words of this many bytes or more are not indexed.
@@ -154,20 +154,84 @@ pub(crate) fn is_cjk(c: char) -> bool {
 }
 
 /// The letters and marks that are indexed as pairs: the scripts that Unicode says need a word list to find the
-/// words (line-break class SA in LineBreak.txt), and the Hangul syllables. Their digits are digits as in any script.
-pub(crate) fn is_pair(c: char) -> bool {
-    match c as u32 {
-        0xAC00..=0xD7A3 => true, // Hangul syllables
-        0x0E00..=0x0EFF          // Thai, Lao
-        | 0x1000..=0x109F        // Myanmar (Burmese, Shan, Mon, Karen)
-        | 0x1780..=0x17FF        // Khmer
-        | 0x1950..=0x19DF        // Tai Le, New Tai Lue
-        | 0x1A20..=0x1AAF        // Tai Tham
-        | 0xA9E0..=0xA9FF        // Myanmar extended B
-        | 0xAA60..=0xAADF        // Myanmar extended A, Tai Viet
-        | 0x11700..=0x1174F => c.is_alphabetic() || is_mark(c), // Ahom
-        _ => false,
+/// words (line-break class SA in LineBreak.txt), and the Hangul syllables. Their digits are digits as in any script: they
+/// are not in these ranges. A character here that is no letter and no mark is a sign.
+#[rustfmt::skip]
+const PAIRS: &[(u32, u32)] = &[
+    (0x0E00, 0x0E4F), (0x0E5A, 0x0ECF), (0x0EDA, 0x0EFF),    // Thai, Lao
+    (0x1000, 0x103F), (0x104A, 0x108F), (0x109A, 0x109F),    // Myanmar (Burmese, Shan, Mon, Karen)
+    (0x1780, 0x17DF),                                        // Khmer
+    (0x1950, 0x19CF),                                        // Tai Le, New Tai Lue
+    (0x1A20, 0x1A7F), (0x1A9A, 0x1AAF),                      // Tai Tham
+    (0xA9E0, 0xA9EF), (0xA9FA, 0xA9FF), (0xAA60, 0xAADF),    // Myanmar extended B and A, Tai Viet
+    (0xAC00, 0xD7A3),                                        // Hangul syllables
+    (0x11700, 0x1172F), (0x1173C, 0x1174F),                  // Ahom
+];
+
+/// What a character is for the words. `Mark`: a combining mark that is no letter (`MARKS`), it continues a word and never
+/// starts one. `Letter`: a letter or a digit, those of `is_cjk` too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+enum Kind {
+    Sign,
+    Mark,
+    Letter,
+    Pair,
+}
+
+/// The kind of each character, two bits for each (D760). The compiler makes it from `LETTERS`, `MARKS` and `PAIRS`. The
+/// standard library adds up 344 numbers to say that U+0E01 (Thai) is a letter (Rust 1.99.1); this table reads one byte.
+/// Nothing after its end has a word.
+static KINDS: [u8; 0x40000 / 4] = {
+    const fn set(kinds: &mut [u8], (mut c, last): (u32, u32), kind: Kind) {
+        while c <= last {
+            let (at, bit) = (c as usize / 4, c % 4 * 2);
+            if bit == 0 && c + 3 <= last {
+                kinds[at] = kind as u8 * 0b0101_0101; // four characters at once
+                c += 4;
+            } else {
+                kinds[at] = kinds[at] & !(3 << bit) | (kind as u8) << bit;
+                c += 1;
+            }
+        }
     }
+    let (mut kinds, mut i) = ([Kind::Sign as u8; 0x40000 / 4], 0);
+    while i < MARKS.len() {
+        set(&mut kinds, MARKS[i], Kind::Mark);
+        i += 1;
+    }
+    i = 0;
+    while i < LETTERS.len() {
+        set(&mut kinds, LETTERS[i], Kind::Letter);
+        i += 1;
+    }
+    i = 0;
+    while i < PAIRS.len() {
+        let (mut c, last) = PAIRS[i];
+        while c <= last {
+            if kinds[c as usize / 4] >> (c % 4 * 2) & 3 != Kind::Sign as u8 {
+                set(&mut kinds, (c, c), Kind::Pair);
+            }
+            c += 1;
+        }
+        i += 1;
+    }
+    kinds
+};
+
+#[inline]
+fn kind(c: char) -> Kind {
+    match KINDS.get(c as usize / 4).map_or(0, |k| k >> (c as u32 % 4 * 2) & 3) {
+        0 => Kind::Sign,
+        1 => Kind::Mark,
+        2 => Kind::Letter,
+        _ => Kind::Pair,
+    }
+}
+
+/// A letter or a mark that is indexed as a pair with the next one (`PAIRS`).
+pub(crate) fn is_pair(c: char) -> bool {
+    kind(c) == Kind::Pair
 }
 
 /// A zero width space. Writers of Khmer (and of Burmese and Thai) put it between words to say where a line may
@@ -176,8 +240,8 @@ const ZWSP: char = '\u{200B}';
 
 /// Combining marks that `char::is_alphanumeric` does not count (it counts 1,380 of the 2,543 marks of Unicode 17,
 /// those with the property Other_Alphabetic). Ranges of general category Mn, Mc, Me from UnicodeData.txt 17.0.0.
-/// Two ranges are one when only letters are between them. Left out on purpose: the variation selectors and the
-/// marks for symbols (U+20D0..U+20FF), which follow digits in emoji such as the keycaps.
+/// Two ranges are one when only letters are between them (`KINDS` has those as letters). Left out on purpose: the
+/// variation selectors and the marks for symbols (U+20D0..U+20FF), which follow digits in emoji such as the keycaps.
 /// The test `marks_table` makes this table again from UnicodeData.txt.
 #[rustfmt::skip]
 const MARKS: &[(u32, u32)] = &[
@@ -210,12 +274,6 @@ const MARKS: &[(u32, u32)] = &[
     (0x1E130, 0x1E136), (0x1E2AE, 0x1E2AE), (0x1E2EC, 0x1E2EF), (0x1E4EC, 0x1E4EF), (0x1E5EE, 0x1E5EF),
     (0x1E8D0, 0x1E8D6), (0x1E944, 0x1E94A),
 ];
-
-/// A combining mark (or a letter between two of them, see `MARKS`). It continues a word and never starts one.
-fn is_mark(c: char) -> bool {
-    let c = c as u32;
-    c >= MARKS[0].0 && MARKS.binary_search_by(|&(lo, hi)| if hi < c { Less } else if lo > c { Greater } else { Equal }).is_ok()
-}
 
 /// Adds a word to a token with the three case rules of the module doc. `LowerCaser` does the rest.
 fn push_folded(out: &mut String, word: &str) {
@@ -333,7 +391,7 @@ impl<'a> Words<'a> {
     }
 
     /// The end of a word whose bytes up to `at` are read: the letters, digits and marks that follow each other. It stops
-    /// before a character of the other two kinds (`is_cjk`, `is_pair`). And: all of it from `at` on is ASCII.
+    /// before a character that is a word or a pair of its own (`is_cjk`, `is_pair`). And: all of it from `at` on is ASCII.
     #[inline]
     fn end_of(&self, mut at: usize) -> (usize, bool) {
         let (bytes, mut ascii) = (self.text.as_bytes(), true);
@@ -353,7 +411,7 @@ impl<'a> Words<'a> {
                 return (at, ascii);
             }
             let (n, len) = char_at(self.text, at);
-            if !(n.is_alphanumeric() || is_mark(n)) || is_cjk(n) || is_pair(n) {
+            if !matches!(kind(n), Kind::Letter | Kind::Mark) || is_cjk(n) {
                 return (at, ascii);
             }
             at += len;
@@ -423,7 +481,7 @@ impl Iterator for Words<'_> {
                         }
                         return Some(Word { position: self.position, from, to, pair: Some((c, n)), ascii: false });
                     }
-                    if !c.is_alphanumeric() {
+                    if kind(c) != Kind::Letter {
                         // a mark with no letter before it is a separator too
                         self.slashes = 0;
                         continue;
@@ -478,6 +536,58 @@ pub(crate) fn each_word<E>(text: &str, room: &mut [String; 2], mut f: impl FnMut
     Ok(())
 }
 
+/// No word goes on over this character, and nothing that comes before it changes the words after it. (A Han or Kana
+/// character is a word alone. A zero width space can be inside a pair.)
+fn is_edge(c: char) -> bool {
+    is_cjk(c) || kind(c) == Kind::Sign && c != ZWSP
+}
+
+/// The last place up to `at` where the words can be read from: after an edge, or `from`, a place inside no word.
+fn edge_before(text: &str, from: usize, at: usize) -> usize {
+    text[from..at].char_indices().rev().find(|(_, c)| is_edge(*c)).map_or(from, |(i, c)| from + i + c.len_utf8())
+}
+
+/// A cut at `at` is inside a word: the end of it (of a run of pairs: the end of the run). `from`: a place before it that is
+/// inside no word. Only the text around `at` is read (as `last_word_end` and `word_at`: the cutter asks at a few places, and
+/// most texts are never cut).
+pub(crate) fn inside_word(text: &str, from: usize, at: usize) -> Option<usize> {
+    let sign = |b: Option<&u8>| b.is_none_or(|b| b.is_ascii() && !b.is_ascii_alphanumeric());
+    let bytes = text.as_bytes();
+    if at == from || sign(bytes.get(at)) || sign(bytes.get(at - 1)) {
+        return None;
+    }
+    let (start, mut end) = (edge_before(text, from, at), at);
+    for w in Words::new(&text[start..]) {
+        if start + w.from >= end {
+            break;
+        }
+        end = end.max(start + w.to);
+    }
+    (end > at).then_some(end)
+}
+
+/// The word with this position in `text[from..]`, where no word goes on over `from`: its first byte, and its end (in a run of
+/// pairs a cut there is inside the next one: `inside_word`).
+pub(crate) fn word_at(text: &str, from: usize, position: usize) -> Option<(usize, usize)> {
+    Words::new(&text[from..]).find(|w| w.position == position).map(|w| (from + w.from, from + w.to))
+}
+
+/// The end of the last word of a text, when `most` bytes or fewer follow it.
+pub(crate) fn last_word_end(text: &str, most: usize) -> Option<usize> {
+    let mut end = text.len();
+    loop {
+        end = text[..end].trim_end_matches(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric()).len();
+        let c = text[..end].chars().next_back().filter(|_| text.len() - end <= most)?;
+        let at = end - c.len_utf8();
+        // What follows `end` has no word in it, and no word goes on into it.
+        let start = if is_edge(c) { at } else { edge_before(text, 0, at) };
+        if let Some(w) = Words::new(&text[start..end]).last() {
+            return Some(start + w.to).filter(|to| text.len() - to <= most);
+        }
+        end = start;
+    }
+}
+
 /// Eight bytes with each ASCII capital in lower case.
 #[inline]
 fn lower(x: u64) -> u64 {
@@ -486,8 +596,8 @@ fn lower(x: u64) -> u64 {
     u64::from_le_bytes(b)
 }
 
-/// Where the words of a text are, one bit for each of its bytes: all that the cutter asks (cut.rs). A list of the words
-/// is twice as large as the text, and the cutter read it at a few places only.
+/// Where the words of a text are, one bit for each of its bytes: the cutter counts the positions of a text that is cut
+/// with it (`cut::Cutter::count`). A list of the words is twice as large as the text.
 #[derive(Default)]
 pub(crate) struct WordMap {
     /// The first byte of each word that has a position of its own.
@@ -590,6 +700,7 @@ impl WordMap {
     }
 
     /// The first byte at `at` or after it where the bit is `set`.
+    #[cfg(test)]
     fn next(bits: &[u64], at: usize, set: bool) -> Option<usize> {
         let of = |w: u64| if set { w } else { !w };
         let mut mask = !0u64 << (at % 64);
@@ -603,18 +714,22 @@ impl WordMap {
         None
     }
 
-    /// A cut at `at` is inside a word: the end of it (of a run of pairs: the end of the run).
+    /// A cut at `at` is inside a word: the end of it (of a run of pairs: the end of the run). This and the next two are for
+    /// the judge of the cutter (`cut::tests::Judge`), which asked the map before D757.
+    #[cfg(test)]
     pub fn inside(&self, at: usize) -> Option<usize> {
         (self.inside[at / 64] >> (at % 64) & 1 == 1).then(|| WordMap::next(&self.inside, at, false).expect("the bit after the text is not set"))
     }
 
     /// The end of the first word that starts at `at` or after it.
+    #[cfg(test)]
     pub fn next_end(&self, at: usize) -> Option<usize> {
         let start = WordMap::next(&self.starts, at, true)?;
         Some(WordMap::next(&self.inside, start + 1, false).expect("the bit after the text is not set"))
     }
 
     /// The end of the last word.
+    #[cfg(test)]
     pub fn end(&self) -> Option<usize> {
         let (i, w) = self.starts.iter().zip(&self.inside).map(|(a, b)| a | b).enumerate().rfind(|(_, w)| *w != 0)?;
         Some(i * 64 + 64 - w.leading_zeros() as usize)
@@ -654,7 +769,10 @@ impl TokenStream for WordTokenStream<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
+    use crate::letters::UNICODE;
 
     fn words(text: &str) -> Vec<(usize, String)> {
         let mut a = analyzer();
@@ -665,6 +783,51 @@ mod tests {
         }
         out
     }
+
+    /// `is_mark` and `is_pair` as they were before the table (D760), with the letters of the standard library. (They hide the
+    /// two of the tokenizer in this module.)
+    fn is_mark(c: char) -> bool {
+        MARKS.iter().any(|&(lo, hi)| (lo..=hi).contains(&(c as u32)))
+    }
+
+    fn is_pair(c: char) -> bool {
+        match c as u32 {
+            0xAC00..=0xD7A3 => true,
+            0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x1950..=0x19DF | 0x1A20..=0x1AAF | 0xA9E0..=0xA9FF | 0xAA60..=0xAADF | 0x11700..=0x1174F => {
+                c.is_alphabetic() || is_mark(c)
+            }
+            _ => false,
+        }
+    }
+
+    /// The table of the kinds: a hash of it, on every compiler. And where the standard library has the same Unicode version,
+    /// every character has the kind that the rule with the standard library gives.
+    #[test]
+    fn the_table_is_the_rule() {
+        let what_to_do = "The words of a text are in the files of every store. Keep the table as it is, so that old stores stay right. \
+                          Another table is a step of the file format: a decision in docs/PLAN.md (crates/core/docs/agent-queries.md, D760).";
+        let hash = ('\0'..=char::MAX).fold(0xcbf2_9ce4_8422_2325_u64, |h, c| (h ^ kind(c) as u64).wrapping_mul(0x100_0000_01b3)); // FNV-1a
+        assert_eq!(hash, HASH, "{what_to_do}");
+        // (not `eprintln!`: the test runner hides that when a test passes)
+        let (its, ours, same) = (char::UNICODE_VERSION, UNICODE, char::UNICODE_VERSION == UNICODE);
+        let said = if same { "compared with the standard library" } else { "NOT compared with the standard library" };
+        writeln!(std::io::stderr(), "the_table_is_the_rule: {said}: this Rust has Unicode {its:?}, the table {ours:?}").unwrap();
+        if !same {
+            return;
+        }
+        for c in '\0'..=char::MAX {
+            let want = match () {
+                _ if is_pair(c) => Kind::Pair,
+                _ if c.is_alphanumeric() => Kind::Letter,
+                _ if is_mark(c) => Kind::Mark,
+                _ => Kind::Sign,
+            };
+            assert_eq!(kind(c), want, "U+{:04X}. {what_to_do}", c as u32);
+            assert_eq!(is_edge(c), is_cjk(c) || !(c.is_alphanumeric() || is_mark(c) || is_pair(c) || c == ZWSP), "U+{:04X}", c as u32);
+        }
+    }
+
+    const HASH: u64 = 0x07af_1057_ee17_3c56;
 
     /// The word rules as they were written first, one character after the other. The words are in the files of every
     /// store: a change of them changes the file format.
@@ -829,6 +992,12 @@ mod tests {
                 // A run of pairs is one word after the other, each inside the one before it.
                 let end = inside(at).map(|mut to| { while let Some(next) = inside(to) { to = next } to });
                 assert_eq!(map.inside(at), end, "{at} in {text:?}");
+                // The same, from the text around the place only: read from the start, and from the last place inside no word.
+                if text.is_char_boundary(at) {
+                    let before = (0..at).rev().find(|p| text.is_char_boundary(*p) && inside(*p).is_none()).unwrap_or(0);
+                    assert_eq!((inside_word(text, 0, at), inside_word(text, before, at)), (end, end), "{at} after {before} in {text:?}");
+                }
+                assert_eq!(last_word_end(text, at), map.end().filter(|to| text.len() - to <= at), "{at} bytes after the last word of {text:?}");
                 if end.is_some() || !text.is_char_boundary(at) {
                     continue;
                 }
@@ -838,6 +1007,8 @@ mod tests {
                 assert_eq!((map.count(0, at) as usize, map.count(at, text.len()) as usize), (before, all - before), "{at} in {text:?}");
                 let end = next.map(|t| { let mut to = t.to; while let Some(next) = inside(to) { to = next } to });
                 assert_eq!(map.next_end(at), end, "{at} in {text:?}");
+                let first = word_at(text, at, 0).map(|(from, to)| (from, inside_word(text, from, to).unwrap_or(to)));
+                assert_eq!(first, next.map(|t| t.from).zip(end), "{at} in {text:?}");
                 asked += 1;
             }
         }

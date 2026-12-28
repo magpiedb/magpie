@@ -1,0 +1,8 @@
+Answers and bytes with pieces, D759 (one run each) against the three runs of main in results/pieces-first-load-queue/run13/on/r*-p1.
+bench/magpie/run.sh ended with 0 on each set: every checked answer is right. No times: other work ran on the laptop.
+
+heavy           spans 126502  segments 64 (main 64, 64, 64)  bytes on disk 1080507791 (main 1080507922, 1080507595, 1080507964)
+small           spans 809982  segments 17 (main 17, 17, 17)  bytes on disk 475254426 (main 475256676, 475258041, 475254683)
+real-wildchat   spans 454445  segments 12 (main 12, 12, 12)  bytes on disk 530742421 (main 530740420, 530752605, 530725303)
+real-swe-smith  spans 341370  segments 12 (main 12, 12, 12)  bytes on disk 299555274 (main 299554720, 299554055, 299554614)
+real-lmcache    spans 48034  segments 24 (main 24, 24, 24)  bytes on disk 85613483 (main 85613719, 85613381, 85613203)

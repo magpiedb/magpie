@@ -1,0 +1,19 @@
+What a load of `real-wildchat` holds at its highest footprint, stage by stage (MiB). A scratch copy of the build samples the
+footprint of the process (macOS, `proc_pid_rusage`) and a gauge of each stage every 5 ms. 3 runs of each build, on a laptop with
+other work on it: a slow run has fewer groups at work, and that is what the table is for. No time in it is a result.
+"queue": the writes that wait. "ahead": the part of them that is prepared before the writer takes it (D751). "collected": the
+documents of the group that the writer fills. "waiting" and "at work": the documents of the groups at the workers.
+main = ffb1b1db (the engine of 2e87311e), D757 = 4a95a859, D759 = a51553d2.
+
+D757 pieces off run 1  peak 1905 MiB at  11.7 of  33.1s | then queue   0 ahead   0 collected  42 waiting  80 at work  639 | groups waiting 1 at work 8 | most at work 8, most held at work 639 MiB, most queue 252 most ahead 0
+D757 pieces off run 2  peak 1839 MiB at  10.9 of  24.8s | then queue   0 ahead   0 collected   0 waiting  42 at work  639 | groups waiting 1 at work 8 | most at work 8, most held at work 639 MiB, most queue 252 most ahead 0
+D757 pieces off run 3  peak 1894 MiB at  12.3 of  31.5s | then queue   0 ahead   0 collected  42 waiting  80 at work  639 | groups waiting 1 at work 8 | most at work 8, most held at work 639 MiB, most queue 252 most ahead 0
+D757 pieces on  run 1  peak 2041 MiB at  10.3 of  25.9s | then queue   0 ahead   0 collected   0 waiting   0 at work  624 | groups waiting 0 at work 8 | most at work 8, most held at work 680 MiB, most queue 63 most ahead 63
+D757 pieces on  run 2  peak 1946 MiB at  12.3 of  26.8s | then queue   0 ahead   0 collected   0 waiting  30 at work  679 | groups waiting 1 at work 8 | most at work 8, most held at work 680 MiB, most queue 63 most ahead 63
+D757 pieces on  run 3  peak 1946 MiB at  30.9 of  83.3s | then queue   0 ahead   0 collected  30 waiting  85 at work  679 | groups waiting 1 at work 8 | most at work 8, most held at work 680 MiB, most queue 63 most ahead 63
+D759 pieces on  run 1  peak 1480 MiB at  61.0 of  61.0s | then queue   0 ahead   0 collected   0 waiting   0 at work    0 | groups waiting 0 at work 0 | most at work 5, most held at work 369 MiB, most queue 63 most ahead 63
+D759 pieces on  run 2  peak 1706 MiB at  17.9 of  31.9s | then queue   0 ahead   0 collected   0 waiting   0 at work  539 | groups waiting 0 at work 7 | most at work 7, most held at work 596 MiB, most queue 63 most ahead 63
+D759 pieces on  run 3  peak 1284 MiB at 114.2 of 158.2s | then queue   0 ahead   0 collected   0 waiting   0 at work  200 | groups waiting 0 at work 3 | most at work 3, most held at work 256 MiB, most queue 63 most ahead 63
+main pieces on  run 1  peak 1941 MiB at  13.1 of  31.5s | then queue   0 ahead   0 collected   0 waiting  30 at work  679 | groups waiting 1 at work 8 | most at work 8, most held at work 680 MiB, most queue 63 most ahead 63
+main pieces on  run 2  peak 1940 MiB at  11.3 of  25.2s | then queue   2 ahead   2 collected  29 waiting  85 at work  679 | groups waiting 1 at work 8 | most at work 8, most held at work 680 MiB, most queue 63 most ahead 63
+main pieces on  run 3  peak 1990 MiB at  15.5 of  55.0s | then queue   0 ahead   0 collected   0 waiting  30 at work  679 | groups waiting 1 at work 8 | most at work 8, most held at work 680 MiB, most queue 63 most ahead 63

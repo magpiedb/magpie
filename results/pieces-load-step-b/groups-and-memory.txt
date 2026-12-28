@@ -1,0 +1,34 @@
+The most groups of a load at once (`bulk_load.most_groups_at_once`: at work and waiting) and the peak resident memory (MB) of the
+same process, for each of the 3 rounds. From the output of the races run14 (D757), run15 (D758) and run16 (D759), on the quiet Mac.
+The limit of the engine on this Mac: 8 workers and 1 group that waits (`Limits::workers` + 1), from `Options::load_memory_bytes`.
+
+run14 real-wildchat   pieces off | before: groups 9, 9, 9  MB 2015, 2068, 2109      | after: groups 9, 9, 9  MB 2046, 2135, 2066
+run14 real-wildchat   pieces on  | before: groups 5, 4, 4  MB 1808, 1851, 1779      | after: groups 8, 8, 8  MB 2148, 2114, 2050
+run14 real-lmcache    pieces off | before: groups 8, 8, 8  MB 578, 637, 606         | after: groups 8, 7, 7  MB 622, 629, 642
+run14 real-lmcache    pieces on  | before: groups 4, 4, 4  MB 678, 658, 662         | after: groups 4, 4, 4  MB 663, 662, 650
+run14 real-swe-smith  pieces off | before: groups 8, 7, 8  MB 1149, 1132, 1176      | after: groups 8, 8, 8  MB 1140, 1208, 1181
+run14 real-swe-smith  pieces on  | before: groups 5, 5, 5  MB 1061, 1037, 1047      | after: groups 4, 5, 5  MB 1044, 1034, 1058
+run14 small           pieces off | before: groups 8, 7, 8  MB 1774, 1716, 1751      | after: groups 8, 8, 7  MB 1720, 1765, 1710
+run14 small           pieces on  | before: groups 6, 6, 6  MB 1697, 1721, 1748      | after: groups 7, 6, 6  MB 1760, 1695, 1771
+run14 heavy           pieces off | before: groups 9, 9, 9  MB 1557, 1449, 1549      | after: groups 9, 9, 9  MB 1473, 1535, 1454
+run14 heavy           pieces on  | before: groups 9, 9, 9  MB 1330, 1314, 1340      | after: groups 9, 9, 9  MB 1336, 1331, 1332
+run15 real-wildchat   pieces off | before: groups 9, 9, 9  MB 2162, 2036, 2164      | after: groups 9, 9, 9  MB 2043, 2162, 2014
+run15 real-wildchat   pieces on  | before: groups 8, 7, 8  MB 2102, 2066, 2081      | after: groups 8, 9, 9  MB 2039, 2150, 2213
+run15 real-lmcache    pieces off | before: groups 8, 7, 7  MB 575, 623, 576         | after: groups 8, 7, 7  MB 668, 599, 624
+run15 real-lmcache    pieces on  | before: groups 4, 4, 4  MB 646, 660, 670         | after: groups 4, 4, 4  MB 641, 655, 655
+run15 real-swe-smith  pieces off | before: groups 8, 7, 8  MB 1180, 1187, 1151      | after: groups 7, 8, 7  MB 1153, 1164, 1128
+run15 real-swe-smith  pieces on  | before: groups 5, 5, 4  MB 1043, 1048, 1040      | after: groups 5, 5, 5  MB 1057, 1066, 1055
+run15 small           pieces off | before: groups 7, 7, 8  MB 1712, 1720, 1752      | after: groups 7, 8, 7  MB 1755, 1742, 1701
+run15 small           pieces on  | before: groups 6, 6, 6  MB 1711, 1708, 1722      | after: groups 6, 6, 6  MB 1720, 1713, 1762
+run15 heavy           pieces off | before: groups 9, 9, 9  MB 1500, 1447, 1545      | after: groups 9, 9, 9  MB 1402, 1541, 1482
+run15 heavy           pieces on  | before: groups 9, 9, 9  MB 1323, 1348, 1362      | after: groups 9, 9, 9  MB 1419, 1345, 1348
+run16 real-wildchat   pieces off | before: groups 9, 9, 9  MB 2167, 2220, 2133      | after: groups 9, 9, 9  MB 2155, 2183, 2133
+run16 real-wildchat   pieces on  | before: groups 8, 8, 8  MB 2102, 2130, 2151      | after: groups 9, 9, 8  MB 2079, 2099, 2069
+run16 real-lmcache    pieces off | before: groups 8, 8, 7  MB 623, 626, 591         | after: groups 8, 8, 8  MB 600, 616, 652
+run16 real-lmcache    pieces on  | before: groups 4, 4, 4  MB 664, 670, 665         | after: groups 5, 4, 5  MB 609, 595, 567
+run16 real-swe-smith  pieces off | before: groups 8, 8, 8  MB 1203, 1132, 1201      | after: groups 7, 8, 7  MB 1156, 1203, 1154
+run16 real-swe-smith  pieces on  | before: groups 5, 5, 5  MB 1054, 1037, 1042      | after: groups 5, 5, 5  MB 1065, 1083, 1075
+run16 small           pieces off | before: groups 7, 8, 8  MB 1730, 1772, 1778      | after: groups 7, 8, 7  MB 1741, 1759, 1723
+run16 small           pieces on  | before: groups 6, 6, 6  MB 1710, 1808, 1768      | after: groups 7, 6, 6  MB 1828, 1773, 1761
+run16 heavy           pieces off | before: groups 9, 9, 9  MB 1610, 1505, 1538      | after: groups 9, 9, 9  MB 1567, 1504, 1430
+run16 heavy           pieces on  | before: groups 9, 9, 9  MB 1374, 1391, 1383      | after: groups 9, 9, 9  MB 1302, 1326, 1321

@@ -235,6 +235,7 @@ impl Quick {
 
 /// How one text is cut (`plan::CutText` without its text).
 pub(crate) struct Marks {
+    /// The positions (the second number) are 0 until the end, as `ids`.
     pub pieces: Vec<(usize, u32)>,
     pub end: usize,
     /// The identities of the pieces and of the text: made at the end, when the text is cut.
@@ -447,7 +448,7 @@ impl Seen {
                 let found = starts.find(keys, text, |p| get(p).as_str());
                 let before = found.map(|(p, common)| (p, out[p.0 as usize][p.1 as usize].as_ref().expect("a text that is cut"), common));
                 let before = before.map(|(p, e, common)| (get(p).as_str(), e, common, traces[p.0 as usize] == trace));
-                let mut m = self.one(&mut cutter, text, trace, me, before);
+                let mut m = self.one(&cutter, text, trace, me, before);
                 m.0.from = m.0.from.zip(found).map(|((_, kept), f)| (f.0, kept));
                 yes[i][which] |= enough(m.1, text.len()) || self.sorts.often(me.sort) || was.is_some();
                 cuts += 1;
@@ -467,13 +468,16 @@ impl Seen {
                 if !yes[i][which] && (cuts == 1 || !enough(later().sum(), text.len())) {
                     continue;
                 }
+                // The identities and the positions: an earlier text that is cut has the first ones.
+                let earlier = c.from.and_then(|((i, which), kept)| Some((out[i as usize][which as usize].as_ref()?, kept)));
                 let mut ids = Vec::with_capacity(c.pieces.len());
-                if let Some((e, kept)) = c.from.and_then(|((i, which), kept)| Some((out[i as usize][which as usize].as_ref()?, kept))) {
-                    ids.extend_from_slice(&e.ids[..kept]);
-                }
+                ids.extend(earlier.iter().flat_map(|(e, kept)| &e.ids[..*kept]));
                 for k in ids.len()..c.pieces.len() {
                     ids.push(self.hasher.piece(hour, &text.as_bytes()[start(k)..c.pieces[k].0]));
                 }
+                let counted = earlier.map_or(&[][..], |(e, kept)| &e.pieces[..kept]);
+                c.pieces[..counted.len()].copy_from_slice(counted);
+                cutter.count(text, &mut c.pieces, counted.len());
                 c.hash = self.hasher.text(&ids, &text.as_bytes()[c.end..]);
                 c.ids = ids;
                 self.is_cut(traces[i].wrapping_add(self.keys.hash_one((spans[i].span_id.as_str(), which))), c.at);
@@ -485,7 +489,7 @@ impl Seen {
 
     /// One text: its pieces, and how many of its bytes are in pieces that another text has too. `earlier`: a text of the
     /// same write that starts with the same bytes, its marks, how many bytes, and: it is of this trace and hour.
-    fn one(&self, cutter: &mut Cutter, text: &str, trace: u64, me: Me, earlier: Option<(&str, &Marks, usize, bool)>) -> (Marks, usize) {
+    fn one(&self, cutter: &Cutter, text: &str, trace: u64, me: Me, earlier: Option<(&str, &Marks, usize, bool)>) -> (Marks, usize) {
         let b = text.as_bytes();
         let key = |hash: u64| trace.wrapping_add(hash);
         let start = self.keys.hash_one((trace, &b[..CUT_FROM]));
@@ -527,7 +531,7 @@ impl Seen {
             (Earlier { pieces: &e.pieces[..same], ..e }, common)
         });
         let mut next = None;
-        let (Cut { pieces, end }, known) = cutter.cut_after(text, earlier, |pieces, kept| {
+        let (Cut { pieces, end }, known) = cutter.ends_after(text, earlier, |pieces, kept| {
             if pieces.len() == kept && got.hashes.len() > kept {
                 // Nothing is taken over after all.
                 (got, from) = (Got::default(), None);
@@ -843,6 +847,59 @@ mod tests {
             }
         }
         assert!(ends > 500, "{ends} texts with a cut where an earlier one ended");
+    }
+
+    /// Whole writes, with texts that start as others of the same write, of its trace and of another one, which are cut or not:
+    /// each piece of a cut text has the position and the identity that its bytes alone say, and the text its hash.
+    #[test]
+    fn a_cut_text_has_its_positions_and_identities() {
+        let mut r = Rng(58);
+        let mut s = Seen::default();
+        let mut cutter = Cutter::new(TARGET);
+        let (mut texts, mut raw): (Vec<String>, Vec<Tok>) = (vec![mixed_text(&mut r, 60)], Vec::new());
+        let (mut cut, mut whole, mut taken) = (0, 0, 0);
+        for i in 0..20_000 {
+            if i % 4 == 0 {
+                s = Seen::default(); // (Else every new text is soon cut at once: `Sorts`.)
+            }
+            let spans: Vec<Span> = (0..1 + r.below(8)).map(|k| {
+                let from = &texts[r.below(texts.len())];
+                let mut to = if r.below(2) == 0 { from.len() } else { r.below(from.len() + 1) };
+                while !from.is_char_boundary(to) {
+                    to -= 1;
+                }
+                // Half of the texts start anew, with words that no other text has: most of them stay whole.
+                let start = [&from[..to], ""][r.below(2)].to_string();
+                let n = r.below(30);
+                let text = format!("{start}{}{}", new_text(&mut r, 1500), mixed_text(&mut r, n / 10));
+                if text.len() < 30_000 {
+                    texts.push(text.clone());
+                }
+                let mut x = span(["t", "u"][r.below(2)], &format!("{i}-{k}"), &text, "");
+                x.started_at += 3_600_000 * i64::from(r.below(4) == 0);
+                x
+            }).collect();
+            for (x, m) in spans.iter().zip(s.cut(&spans)) {
+                let Some(m) = &m[0] else {
+                    whole += usize::from(x.input.len() >= CUT_FROM);
+                    continue;
+                };
+                let (hour, mut from, mut positions) = (x.started_at.div_euclid(3_600_000), 0, 0);
+                assert_eq!(m.ids.len(), m.pieces.len());
+                for (k, (&(to, after), id)) in m.pieces.iter().zip(&m.ids).enumerate() {
+                    cutter.words(&x.input[from..to], &mut raw);
+                    positions += raw.last().map_or(0, |t| t.pos + 1);
+                    assert_eq!((after, *id), (positions, s.hasher.piece(hour, &x.input.as_bytes()[from..to])), "piece {k} of {:?}", x.input);
+                    from = to;
+                }
+                assert_eq!((from, m.hash), (m.end, s.hasher.text(&m.ids, &x.input.as_bytes()[m.end..])), "{:?}", x.input);
+                (cut, taken) = (cut + 1, taken + usize::from(m.from.is_some_and(|f| f.1 > 0)));
+            }
+            while texts.len() > 40 {
+                texts.swap_remove(r.below(texts.len()));
+            }
+        }
+        assert!(cut > 2_000 && whole > 2_000 && taken > 400, "{cut} texts cut, {whole} whole, {taken} that start as one of their write");
     }
 
     /// A new text is cut at once when the texts of its sort often come again in a LATER write; never because they come

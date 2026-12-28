@@ -1,0 +1,23 @@
+Hostile texts for the cutter (D757): instructions for each byte of the text to find the places of the cuts.
+For each size: the cutter before D757 (the judge of the tests), the cutter now, now / before, and the pieces.
+Each piece is also asked for a named place 20,011 bytes on. The number for a byte does not grow from 1 MB to 4 MB: the
+work grows in line with the length. The counter is thread_selfcounts of macOS, in a test of a scratch copy.
+
+one word                    | 1 MB:     3.9    41.1  10.6x     1 pieces | 4 MB:     3.7    40.1  10.8x     1 pieces
+thai run                    | 1 MB:  1733.7  6028.3   3.5x     1 pieces | 4 MB:  1733.7  6011.4   3.5x     1 pieces
+han run                     | 1 MB:    92.0     0.2   0.0x    53 pieces | 4 MB:    91.9     0.1   0.0x   211 pieces
+marks after a letter        | 1 MB:   191.6   747.6   3.9x     1 pieces | 4 MB:   191.5   744.2   3.9x     1 pieces
+zero width spaces           | 1 MB:   190.0  1168.9   6.2x     1 pieces | 4 MB:   189.9  1164.5   6.1x     1 pieces
+thai, 90 zero width spaces  | 1 MB:    26.3   551.4  21.0x     2 pieces | 4 MB:    26.2   546.7  20.9x     2 pieces
+backslashes                 | 1 MB:    26.5    68.7   2.6x     1 pieces | 4 MB:    26.6    68.9   2.6x     1 pieces
+signs                       | 1 MB:     3.8    41.1  10.9x     1 pieces | 4 MB:     3.7    41.0  11.0x     1 pieces
+han signs                   | 1 MB:   158.3   628.0   4.0x     1 pieces | 4 MB:   158.3   631.0   4.0x     1 pieces
+a word in 300 signs         | 1 MB:     3.6     1.5   0.4x    53 pieces | 4 MB:     3.6     1.5   0.4x   211 pieces
+a word in 5000 signs        | 1 MB:     5.5    25.6   4.7x    27 pieces | 4 MB:     5.4    25.7   4.7x   105 pieces
+a word in 300 marks         | 1 MB:   199.2   180.3   0.9x   125 pieces | 4 MB:   199.2   181.0   0.9x   498 pieces
+words of 3000 bytes         | 1 MB:     6.5    12.4   1.9x    44 pieces | 4 MB:     6.5    12.3   1.9x   175 pieces
+thai and latin, no space    | 1 MB:  1527.2 11597.6   7.6x   128 pieces | 4 MB:  1527.3 11688.2   7.7x   512 pieces
+korean words                | 1 MB:    57.5     8.2   0.1x   128 pieces | 4 MB:    57.5     8.2   0.1x   512 pieces
+emoji                       | 1 MB:    63.9   252.4   4.0x     1 pieces | 4 MB:    63.8   253.6   4.0x     1 pieces
+latin, zero width space     | 1 MB:   276.0  1095.1   4.0x    75 pieces | 4 MB:   276.1  1104.5   4.0x   299 pieces
+plain words                 | 1 MB:     6.0     2.6   0.4x    77 pieces | 4 MB:     5.9     2.5   0.4x   299 pieces

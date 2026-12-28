@@ -648,7 +648,6 @@ impl Cutter {
     pub fn cut(&mut self, table: &mut TraceTable, hour: i64, text: &str, toks: &[Tok], repeat: Option<f64>) -> CutText {
         let b = text.as_bytes();
         let pl = Places::new(text, toks);
-        self.rules.read(text);
         // 1. The end with no word in it.
         let mut out = CutText { end: internals::words_end(b.len(), toks), ..Default::default() };
         let end = out.end;
