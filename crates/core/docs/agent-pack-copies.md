@@ -109,6 +109,10 @@ build keeps its format.
   spans, with their texts. A later job packs them again.
 - **Today the build has one format.** So the second case is reached only by `testing::UPGRADE_UNPACK`.
 - **The id of the next pack** goes over in every case. No id is used twice in one store.
+- **A store with packs before and no live span** upgrades too: no pack goes over, the next id does. `verify` asks
+  for the source's list and next id in every case.
+- **A source between its two commits** counts the spans of its last whole commit. A pack that its drop or delete
+  empties is carried with no live row. A round or a purge lets it go.
 
 ## Undo, finalize, purge
 

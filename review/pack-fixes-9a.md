@@ -1,0 +1,10 @@
+FIXES IN WORK
+
+# The repairs after the review of pack gate 9a
+
+Branch `claude/pack-fixes-9a`, from `claude/pack-gate9a` at `e71d4641`. The review: `review/pack-gate9a.md` on
+`claude/review-pack-gate9a`. One machine: a cloud container, 4 CPUs, Linux, as root. Made-up texts only. No timed run.
+
+## 1. MUST FIX: a store with packs and no live span
+
+In work: repaired, the counts come at the end.
