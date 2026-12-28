@@ -1,0 +1,302 @@
+[
+ {
+  "bug": 1,
+  "what": "finding 1 again: a thread that the system refuses stops the count",
+  "its_test": "a_count_goes_on_when_no_thread_can_be_made",
+  "verdict": "caught by its test",
+  "failed": [
+   "damage::f1_no_thread_left",
+   "pack::search::tests::a_count_goes_on_when_no_thread_can_be_made"
+  ]
+ },
+ {
+  "bug": 2,
+  "what": "finding 2 again: a set of rows always has room",
+  "its_test": "f2_the_sets_of_a_long_question_are_under_the_limit",
+  "verdict": "caught by its test",
+  "failed": [
+   "damage::damaged_packs_that_open_give_no_panic_and_an_end",
+   "memory::f2_the_sets_of_a_long_question_are_under_the_limit"
+  ]
+ },
+ {
+  "bug": 3,
+  "what": "finding 2 again: equal parts of a text are asked each",
+  "its_test": "f2_equal_parts_of_a_text_are_asked_once",
+  "verdict": "caught by its test",
+  "failed": [
+   "memory::f2_equal_parts_of_a_text_are_asked_once"
+  ]
+ },
+ {
+  "bug": 4,
+  "what": "finding 3 again: a kept state always has room",
+  "its_test": "f3_the_kept_states_of_a_frame_are_under_the_limit",
+  "verdict": "caught by its test",
+  "failed": [
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "memory::f3_the_kept_states_of_a_frame_are_under_the_limit",
+   "random_questions_have_the_count_of_the_control"
+  ]
+ },
+ {
+  "bug": 5,
+  "what": "finding 7 again: the levels of a filter are not counted",
+  "its_test": "f7_the_levels_of_a_filter_have_the_limit_of_the_engine",
+  "verdict": "caught by its test",
+  "failed": [
+   "damage::f7_the_levels_of_a_filter_have_the_limit_of_the_engine"
+  ]
+ },
+ {
+  "bug": 6,
+  "what": "finding 8 again: the text of a level is read after its `and`",
+  "its_test": "f8_the_words_of_two_refusals_are_the_words_of_the_engine",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "damage::f8_the_words_of_two_refusals_are_the_words_of_the_engine"
+  ]
+ },
+ {
+  "bug": 7,
+  "what": "finding 9 again: packs are taken after a pack failed",
+  "its_test": "f9_no_pack_is_asked_after_the_first_error",
+  "verdict": "caught by its test",
+  "failed": [
+   "damage::f9_no_pack_is_asked_after_the_first_error"
+  ]
+ },
+ {
+  "bug": 8,
+  "what": "finding 10 again: the threads of a count have no upper bound",
+  "its_test": "f10_the_threads_of_a_count_have_an_upper_bound",
+  "verdict": "caught by its test",
+  "failed": [
+   "damage::f9_no_pack_is_asked_after_the_first_error",
+   "memory::f10_the_threads_of_a_count_have_an_upper_bound"
+  ]
+ },
+ {
+  "bug": 9,
+  "what": "finding 11, plant P13 of the review: 63 long words in a row are refused as 64 are",
+  "its_test": "borders_of_the_refusals",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::borders_of_the_refusals",
+   "control::the_shared_examples_have_the_count_of_the_engine"
+  ]
+ },
+ {
+  "bug": 10,
+  "what": "finding 11, plant P14 of the review: a phrase of 4,096 positions is not refused",
+  "its_test": "borders_of_the_refusals",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::borders_of_the_refusals",
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count"
+  ]
+ },
+ {
+  "bug": 11,
+  "what": "a leaf under an `or` counts as a leaf of the trunk",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 12,
+  "what": "a leaf under a `not` counts as a leaf of the trunk",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine"
+  ]
+ },
+ {
+  "bug": 13,
+  "what": "a part of the trunk that is not exact holds for every open row",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "control::the_shared_examples_have_the_count_of_the_engine",
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "memory::f3_the_kept_states_of_a_frame_are_under_the_limit",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 14,
+  "what": "the kept sure rows of a part of the trunk are its MAY rows",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 15,
+  "what": "a part whose sets had no room is not looked at in the text",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "a_damaged_pack_is_an_error_also_under_not",
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "control::the_shared_examples_have_the_count_of_the_engine",
+   "damage::damaged_packs_that_open_give_no_panic_and_an_end",
+   "memory::f2_the_sets_of_a_long_question_are_under_the_limit",
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "memory::f3_the_kept_states_of_a_frame_are_under_the_limit",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 16,
+  "what": "a chain whose `rare` has no room goes on with no rare row",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "a_damaged_pack_is_an_error_also_under_not",
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "damage::damaged_packs_that_open_give_no_panic_and_an_end",
+   "memory::f2_the_sets_of_a_long_question_are_under_the_limit",
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "random_questions_have_the_count_of_the_control",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 17,
+  "what": "the rare rows of the second chain are forgotten in a longer list",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "memory::f2_the_sets_of_a_long_question_are_under_the_limit",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 18,
+  "what": "a kept state leaves out a first position that the next word can add to",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 19,
+  "what": "a kept state forgets the parts that are found",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "memory::f3_the_kept_states_of_a_frame_are_under_the_limit",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 20,
+  "what": "a state that is taken up starts at position 0",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 21,
+  "what": "a kept state does not count the words of its last position",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 22,
+  "what": "a row with no kept state reads the whole input of the earlier row",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "random_questions_have_the_count_of_the_control",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 23,
+  "what": "a row that shares nothing goes on from the state of the row before",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "control::the_shared_examples_have_the_count_of_the_engine",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ },
+ {
+  "bug": 24,
+  "what": "the first positions of a state stay when it is made new",
+  "its_test": "random_questions_have_the_count_of_the_control",
+  "verdict": "caught by its test",
+  "failed": [
+   "control::larger_packs_of_the_shape_of_the_writer",
+   "control::the_engine_and_the_packs_give_one_count",
+   "control::the_shared_examples_have_the_count_of_the_engine",
+   "memory::f3_a_row_with_no_kept_state_reads_its_input_again",
+   "random_questions_have_the_count_of_the_control",
+   "the_counts_are_the_counts_of_the_engine",
+   "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+  ]
+ }
+]
