@@ -182,7 +182,8 @@ impl Ctx {
         }
         *kept = now;
         for n in &named {
-            let rows = set.get(n.id)?.pack(&set.counts)?.rows() as u64;
+            // From the footer alone: a status must not load every pack, nor push the readers of the searches out.
+            let rows = set.get(n.id)?.footer_facts()?.0;
             let alive = live.get(&n.id).copied().unwrap_or(0).min(rows);
             // A row that a made-again pack holds empty is not dead any more (section 9).
             let emptied = u64::from(n.emptied).min(rows - alive);

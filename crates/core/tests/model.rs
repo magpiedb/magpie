@@ -222,9 +222,8 @@ struct Cfg {
     /// The tight pack (ANU-157, gate 5; docs/agent-pack-job.md), only in a build with the test format: after a commit
     /// the store of the case runs a pack job (`testing::pack_now`), and for one seed in three its own thread runs
     /// jobs all the time (`Options::pack_after`). Every answer must still be the reference's, and rule I4 must hold.
-    /// Until the search of packs is in the store (gate 6b), such a case asks no text condition and deletes by no
-    /// filter with one. No rebuild of the whole store and no copy of a commit point: gate 9. Only `model_packs` has
-    /// it on; with it off the generator takes the same random numbers as before it was there.
+    /// The case asks every query, text conditions and deletes by them too (gates 6b and 7). No rebuild of the whole
+    /// store and no copy of a commit point: gate 9. Only `model_packs` has it on; with it off the generator takes the same random numbers as before it was there.
     packs: bool,
 }
 const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false };
@@ -3066,6 +3065,7 @@ impl Q {
 
 /// Does a query or a filter, as JSON, ask a condition on the input and the output of a span (`Filter::text`)? A
 /// condition on the error text (`errorText`) is no such one: the error of a packed span stays in the index.
+#[cfg(feature = "test-next-format")]
 fn asks_text(v: &Value) -> bool {
     match v {
         Value::Object(m) => m.iter().any(|(k, v)| (k == "text" && !v.is_null()) || asks_text(v)),
@@ -3081,6 +3081,9 @@ static PACKS_MADE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 /// store with packs, packs that those purges made again.
 #[cfg(feature = "test-next-format")]
 static PACKS_AGAIN: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+/// Queries with a text condition that a store with packs was asked, and deletes by such a filter.
+#[cfg(feature = "test-next-format")]
+static PACKS_TEXT: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 /// One pack job of the store of a case with packs (`Cfg::packs`), or none: a random cutoff and a random size of a
 /// pack, no quiet time. A job never fails. Then rule I4.
@@ -4857,13 +4860,12 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         m.vis = m.cur.clone();
         if cfg.cut {
             g.cut_needles(&m.vis);
-            if !cfg.packs {
-                check_cut_needles(&ctx(c, "after commit"), &st, &m.vis, &g.needles);
-            }
+            check_cut_needles(&ctx(c, "after commit"), &st, &m.vis, &g.needles);
         }
-        let mut qs = g.queries(&m.vis, n_queries);
-        if cfg.packs {
-            qs.retain(|q| !asks_text(&q.json()));
+        let qs = g.queries(&m.vis, n_queries);
+        #[cfg(feature = "test-next-format")]
+        if cfg.packs && !testing::packs(&st).is_empty() {
+            PACKS_TEXT[0].fetch_add(qs.iter().filter(|q| asks_text(&q.json())).count(), Ordering::Relaxed);
         }
         verify(&ctx(c, "after commit"), &st, &m.vis, &g.tids, &qs);
         if (seed + c as u64) % 3 == 0 {
@@ -5247,12 +5249,19 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
             (1, DeleteTraces::SessionId(id))
         }
         5 | 6 => (2, DeleteTraces::TraceIds((0..g.r.below(4)).map(|_| if g.r.chance(10) { g.orphan.clone() } else { g.some_tid() }).collect())),
-        _ => match g.trace_filter(cur, 2) {
-            // A case with packs deletes by no filter with a text condition (`Cfg::packs`): one trace by its id.
-            tf if g.cfg.packs && asks_text(&serde_json::to_value(&tf).unwrap()) => (2, DeleteTraces::TraceIds(vec![g.some_tid()])),
-            tf => (3, DeleteTraces::Filter(tf)),
-        },
+        _ => {
+            let mut tf = g.trace_filter(cur, 2);
+            // With packs most of these deletes have a condition on the text: packed rows say which traces go.
+            if g.cfg.packs && g.r.chance(70) {
+                tf.any_span.push(Filter { text: Some(g.query_text()), ..Default::default() });
+            }
+            (3, DeleteTraces::Filter(tf))
+        }
     };
+    #[cfg(feature = "test-next-format")]
+    if g.cfg.packs && !testing::packs(st).is_empty() && asks_text(&serde_json::to_value(&what).unwrap()) {
+        PACKS_TEXT[1].fetch_add(1, Ordering::Relaxed);
+    }
     log!("X {}", serde_json::to_string(&what).unwrap());
     let count = |i: usize, n: u64| DELETES[kind][i].fetch_add(n as usize, Ordering::Relaxed);
     count(0, 1);
@@ -5945,7 +5954,7 @@ fn model_packs() {
         testing::PACK_THREAD[i].store(n, Ordering::Relaxed);
     }
     par(seeds(9000..9024), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5, 12][seed as usize % 3], delete_pct: [0, 10][seed as usize / 3 % 2], big_traces: seed % 4 == 0, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0, packs: true };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5, 12][seed as usize % 3], delete_pct: [6, 20][seed as usize / 3 % 2], big_traces: seed % 4 == 0, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0, packs: true };
         run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
     });
     let n = PACKS_MADE.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -5956,6 +5965,11 @@ fn model_packs() {
     let a = PACKS_AGAIN.each_ref().map(|n| n.load(Ordering::Relaxed));
     eprintln!("model_packs: {} packs made again by a round of the test, {} let go, {} rows emptied; {} purges of a store with packs, which made again or removed {} packs", a[0], a[1], a[2], a[3], a[4]);
     assert!(std::env::var_os("MODEL_SEED").is_some() || (a[0] >= 10 && a[1] >= 5 && a[3] >= 5), "too few packs made again in the cases with packs: {a:?}");
+    // The text conditions: asked of the store, and answered by rows of packs (by their lists, and by their texts).
+    let t = PACKS_TEXT.each_ref().map(|n| n.load(Ordering::Relaxed));
+    let s = testing::pack_search_counts();
+    eprintln!("model_packs: {} queries with a text condition of a store with packs, {} deletes by one; {}", t[0], t[1], testing::PACK_SEARCH_NAMES.iter().zip(s).map(|(n, c)| format!("{n}: {c}")).collect::<Vec<_>>().join("; "));
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (t[0] >= 300 && t[1] >= 5 && s[1] >= 1_000 && s[6] >= 100 && s[7] >= 100), "too few text conditions in the cases with packs: {t:?} {s:?}");
 }
 
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.

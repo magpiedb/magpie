@@ -148,7 +148,8 @@ fn chosen(ctx: &Ctx, s: &Searcher, set: &Set, which: Which) -> Result<Vec<(Named
 /// snapshot names. The file is written, flushed and checked. No commit names it yet. None: the store closes.
 fn remake(ctx: &Ctx, s: &Searcher, set: &Set, old: &Named, shape: Shape) -> Result<Option<Named>> {
     let open = set.get(old.id)?;
-    let pack = open.pack(&set.counts)?;
+    // Its own reader, never one of the searches: with no room that one holds the lane of the account.
+    let pack = open.apart(&set.counts)?;
     let rows = pack.rows();
     let live = live_rows(&ctx.fields, s, old.id, rows)?;
     let folder = ctx.dir.join(packs::DIR);

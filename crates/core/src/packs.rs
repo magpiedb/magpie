@@ -243,6 +243,18 @@ impl Open {
         Ok(Loaded { held: Arc::new(self.read(lease, counts)?), _lane: Some(lane) })
     }
 
+    /// A reader of the file for work that is not a search: a pack that is made again (gate 8). It is of its caller
+    /// alone. It takes nothing of the account and never the lane (D-pack-int3-1): such work writes and checks a whole
+    /// pack, and with the lane in its hands every search with no room would wait for it.
+    #[cfg(feature = "test-next-format")]
+    pub(crate) fn apart(&self, counts: &Counts) -> Result<Pack> {
+        // Compares the footer with the commit, as `pack` does.
+        self.open_bound()?;
+        let pack = Pack::open(Box::new(Handle(self.file.clone())), self.named.id, self.named.generation).map_err(|e| self.fault(e))?;
+        counts[0].fetch_add(1, Relaxed);
+        Ok(pack)
+    }
+
     fn read(&self, mut lease: account::Lease, counts: &Counts) -> Result<Held> {
         let pack = Pack::open(Box::new(Handle(self.file.clone())), self.named.id, self.named.generation).map_err(|e| self.fault(e))?;
         counts[0].fetch_add(1, Relaxed);
