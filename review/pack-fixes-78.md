@@ -22,3 +22,8 @@ The table of the kept packs of a segment is of the store now (`packs::Set::kept`
 
 The answer of a call that took the lane becomes the document sets of the index before the lane is free
 (D-pack-fix78-1, `crates/core/docs/agent-pack-lists.md`).
+
+## C. Done
+
+Findings 4 to 7 of the review of gate 7: one work limit for a call, the thread that asks stops with its call, a
+read-only open takes `pack_scan_bytes`, and tests for the planted bugs that nothing caught.

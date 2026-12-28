@@ -358,6 +358,14 @@ fn a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay() {
         }
         let st = Store::open(c, opts(scan)).unwrap();
         assert_eq!(&traces(&st), want, "{c:?}: {n} records of the delete, a limit of {scan} bytes");
+        if (n, scan) == (2, 1) {
+            // The limit was lifted for the replay alone (planted bug 7 of the review of gate 7): in the same open a
+            // new delete over the limit is refused, and takes nothing.
+            let more = DeleteTraces::Filter(TraceFilter { any_span: vec![phrase("please keep this run one two three four five six")], ..Default::default() });
+            let e = st.delete_traces(&more).unwrap_err().to_string();
+            assert!(e.starts_with("invalid query: text: this search must read") && e.contains("pack_scan_bytes"), "{e}");
+            assert_eq!(&traces(&st), want, "a delete over the limit ran after a replay");
+        }
         st.close().unwrap();
         if want == &all {
             // The open decided "refused" and wrote it down: the delete is over for every later open.

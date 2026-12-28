@@ -84,6 +84,8 @@ change it. A delete or an update does, as it changes the answer.
   second one. Each stops early by its own rows. The page is cut from both.
 - With no thread to have, the thread of the call asks the packs itself.
 - A panic of the thread that asks is an error of the call. Nobody waits for ever.
+- **A call that ends before the answer** (the live part refused it) tells the thread to stop, and waits until it
+  has: at most one pack's lists or one frame on each thread (D-pack-fix78-4).
 
 ### Threads
 
@@ -95,6 +97,9 @@ change it. A delete or an update does, as it changes the answer.
 
 - **The option:** `Options::pack_scan_bytes` (test format only). Start value `PACK_SCAN_BYTES`, 2 GiB.
 - **What it counts:** the plain bytes of the frames that one call opens to look at text. Nothing else.
+- **A call with several conditions** (a trace filter) has ONE limit for all of them (D-pack-fix78-3). A condition
+  waits for the first round of those that began before it, and has what they left.
+- **The words of such a refusal** name the bytes of the conditions up to the first one that is over.
 - **A count, a trace list, a delete:** refused after the lists, before a frame opens. The words say the bytes
   needed and the limit.
 - **A list of spans:** added up as frames open. Each pack of a group may use what was left when the group began.
@@ -103,7 +108,8 @@ change it. A delete or an update does, as it changes the answer.
   and `From<TantivyError>` makes it an invalid query again (`packs::limit_error`).
 - **A replay** of a delete that ran in its first run lifts the limit, next to the word limit (`delete.rs`).
 - **A delete over the limit at its first run** is refused, and the log says so. No later open runs it.
-- **A read-only store** has the start value: its open takes no option of the packs.
+- **A read-only store** has the limit of its `Options` (`Store::open` with `read_only`). `Store::open_on` takes
+  no options and has the start value.
 
 ## The memory account (8.6)
 
@@ -187,7 +193,7 @@ The call ends. The count says that the account was over its limit. No test of th
 | D-pack-7-13 | A long phrase and the pages of the lists (finding 6) | A repeated word is read once. One part reads at most 1,024 pages of the longer lists | 31,972 reads for one word 4,000 times. Over the bound the text says: more frames, the same answer |
 | D-pack-7-14 | The first error of several | The error of the first pack in the order of the commit, in the first round or group that failed | The same in every run (as D-pack-6b-6) |
 | D-pack-7-15 | The times of a pack for the groups | From the columns of its live documents, kept for each segment at its last delete number (since the repairs: by the store) | The commit entry of a pack has no times. Opening 200 packs to sort them would defeat the groups |
-| D-pack-7-16 | The work limit of a read-only store | The start value | Its open takes no options. A limit for it is a decision of gate 10 |
+| D-pack-7-16 | The work limit of a read-only store | The start value for `open_on`. `Store::open` read-only takes the option (finding 6 of the review) | `open_on` takes no options. `Store::open` does, and dropped this one without a word |
 
 ### Why 128 MiB and 48 MiB (D-pack-7-2)
 
@@ -216,6 +222,12 @@ work. About 13 readers more stay in memory. With 200 packs most readers are open
 | D-pack-fix78-1 | An answer that outlives the lane (an export that a client still reads) | Before the lane is free it becomes the document sets of the index, and its bytes go back | Finding 2: 1,500 open exports held 18.6 MB with a limit of 7.3 MB. No new refusal, and 40 lines of code |
 | D-pack-fix78-2 | Where the kept packs of a segment live | In the packs of ONE store (`Set::kept`), one entry for a segment | Findings 1 and 3: a copy of a store folder has the same segment ids and its own delete numbers |
 
+| D-pack-fix78-3 | The work limit of a call with several conditions | One limit. The conditions take from it in the order in which they began, on the thread of the call | Finding 4: 5 conditions read 5 times the limit. A fixed order gives the same refusal and the same words in every run |
+| D-pack-fix78-4 | The thread that asks when its call has ended | The last holder of the query sets a flag and waits for the thread | Finding 5: 67 MB were read after the return. A wait makes "nothing runs after the call" true at the return |
+
+**What D-pack-fix78-3 costs.** The first rounds of the conditions of one call run one after the other. Each still
+asks its packs at once. The frames of an earlier condition and the lists of a later one run together.
+
 **What D-pack-fix78-1 costs.** Such an answer is one bit for each document of each segment that has a packed
 document, outside the account. Each run of a query makes one such set anyway.
 
@@ -228,6 +240,11 @@ When they fill it, every later call works alone in the lane, one at a time, unti
   `open_exports_hold_no_byte_of_the_floor` (`tests/pack_fixes78.rs`) holds it.
 - **`Found` has two forms:** rows of each pack with a lease, or documents of each segment with none
   (`Found::into_docs`). Read it through `Found::docs_of` only.
+- **A condition takes its place** (`At::turn`) where it begins: `PackRows::start`, on the thread of the call. It
+  waits for the earlier ones at the top of `ask`, where it holds no lane and no byte. Never wait later.
+- **Every end of `ask` tells its need** (`Turn::tell`, or the drop of the `Turn`): a later condition waits for it.
+- **The thread that asks has no `Hold`.** Every other copy of a `PackRows` has one. Check `Call::go_on` before each
+  pack and each frame of new work.
 - **The kept packs of a segment** are in `Set::kept` (`ask::Kept`). `Set::open` carries the table on, as it does
   the counts. Never make it a `static` again.
 

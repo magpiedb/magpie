@@ -6519,7 +6519,7 @@ impl Store {
             }
             let dir = |p: &Path| -> Result<IndexDir> { Ok(IndexDir::open(p).map_err(tantivy::TantivyError::from)?) };
             let folders = [dir(&path)?, dir(&tpath)?];
-            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)));
+            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)), pack_scan_of(&opts));
         }
         // A generation folder is not a store folder (U10): asked before the lock, which makes a file.
         crate::door::not_a_generation(&root)?;
@@ -7086,11 +7086,13 @@ impl Store {
     // docs/S3.md. Before Tantivy opens the segments of a commit, the end of each of their files is read, all files at
     // once. `Store::open` read-only asks the writer lock of the store folder if a writer runs.
     pub fn open_on(spans: impl Directory, traces: impl Directory) -> Result<Store> {
-        Store::read_only(Box::new(spans), Box::new(traces), None)
+        Store::read_only(Box::new(spans), Box::new(traces), None, PACK_SCAN_BYTES)
     }
 
-    /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
-    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>) -> Result<Store> {
+    /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own. `pack_scan`: the work
+    /// limit of a search in packs: `Options::pack_scan_bytes` of `Store::open`, the start value for `open_on`, which
+    /// takes no options.
+    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>, pack_scan: u64) -> Result<Store> {
         crate::json::check_build()?;
         let (path, folders) = on.map(|(root, live, folders)| ((root, live), folders)).unzip();
         let what = path.as_ref().map_or("the store".to_string(), |p| p.0.display().to_string());
@@ -7142,7 +7144,7 @@ impl Store {
             term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1], false)),
             span_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[0], true)),
             word_limit: crate::contains::MAX_WORDS,
-            pack_scan: PACK_SCAN_BYTES,
+            pack_scan,
             fields: Fields::new(&follow.indexes[0].schema())?,
             front: None,
             commits: None,
