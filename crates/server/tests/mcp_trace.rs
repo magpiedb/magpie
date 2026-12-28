@@ -209,14 +209,15 @@ async fn a_page_unpacks_each_block_once_and_holds_few() {
     let ([(blocks, _), again], _) = work(dir.path()).await;
     assert_eq!((blocks, again.0), (1, 0), "blocks unpacked for 50 spans of one block, and for the same page again");
 
-    // Pieces, 10 segments: the owner of a text is in the first, and in each a block for its own spans.
+    // Pieces, 7 segments: the owner of a text is in the first, and in each a block for its own spans. Not 8: a merge of
+    // the store that is open here unpacks blocks too, and the counts are of the process.
     let dir = tempfile::tempdir().unwrap();
     let st = open(dir.path(), true, BLOCK);
-    let again: Vec<String> = (0..10).map(|k| span(k, 6_000).input).collect();
-    for c in 0..10u64 {
-        let rows = (0..6u64).map(|k| {
-            let mut s = span(c * 6 + k, 14_000);
-            s.input = again[((c + k) % 10) as usize].clone() + &s.input;
+    let again: Vec<String> = (0..8).map(|k| span(k, 6_000).input).collect();
+    for c in 0..7u64 {
+        let rows = (0..8u64).map(|k| {
+            let mut s = span(c * 8 + k, 11_000);
+            s.input = again[((c + k) % 8) as usize].clone() + &s.input;
             s
         });
         st.write(rows.collect::<Vec<_>>()).unwrap();
@@ -224,7 +225,7 @@ async fn a_page_unpacks_each_block_once_and_holds_few() {
     }
     let ([(blocks, peak), again], owners) = work(dir.path()).await;
     assert!(owners > 0, "no owner read: the case asks nothing");
-    // 6 spans in each segment: the 50 rows are in 9 of them, and so are their owners.
-    assert_eq!((blocks, again.0), (9, 0), "blocks unpacked, and for the same page again");
+    // 8 spans in each segment: the 50 rows are in 7 of them, and so are their owners.
+    assert_eq!((blocks, again.0), (7, 0), "blocks unpacked, and for the same page again");
     assert!(peak < 24 * BLOCK as isize, "{peak} bytes at one time");
 }
