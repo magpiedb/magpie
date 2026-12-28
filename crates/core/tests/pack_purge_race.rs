@@ -213,3 +213,103 @@ fn purges_deletes_and_drops_race_with_the_thread_of_the_jobs() {
         assert!(found_before >= 12, "the last looks read too few pack files: {found_before}");
     }
 }
+
+/// Retention next to a job: the retention timer of the store (`Options::retention`, set while the store runs) drops
+/// the old runs while the thread of the jobs packs and makes packs again. The answers are those of a control with
+/// the same retention, the packs of the old runs go, and after a purge no file has their planted word.
+#[test]
+fn the_retention_timer_drops_packed_runs_next_to_the_thread_of_the_jobs() {
+    testing::PACK_PERIOD_MS.store(2, Relaxed);
+    for (i, n) in [0, 0, 6_000, 1].into_iter().enumerate() {
+        testing::PACK_THREAD[i].store(n, Relaxed);
+    }
+    const DAY: i64 = 24 * HOUR;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    for pieces in [true, false] {
+        let base = Options { durability: Durability::Os, ..options(pieces) };
+        let packed = Options { pack_after: Some(Duration::ZERO), commit_interval: Some(Duration::from_millis(3)), ..base.clone() };
+        let mut p = Pair::with(&format!("retention-{pieces}"), base, Some(packed), true);
+        let mut rng = Rng(555);
+        let root = p.dirs[0].clone();
+        // Old runs (100 days), with a planted word; runs of 50 days; new runs.
+        let [old_word, kept_word, ..] = PLANTED;
+        for t in 0..6 {
+            let spans = run(&mut rng, &format!("old{t}"), 5, now - 100 * DAY + t * HOUR);
+            p.write(spans, false);
+        }
+        p.write(planted("oldsecret", 0, old_word, 5).into_iter().map(|mut s| { s.started_at += now - 100 * DAY; s.ended_at = Some(s.started_at + 5); s }).collect(), false);
+        for t in 0..6 {
+            let spans = run(&mut rng, &format!("mid{t}"), 5, now - 50 * DAY + t * HOUR);
+            p.write(spans, false);
+        }
+        p.write(planted("midsecret", 0, kept_word, 5).into_iter().map(|mut s| { s.started_at += now - 50 * DAY; s.ended_at = Some(s.started_at + 5); s }).collect(), false);
+        p.commit();
+        // The thread packs them: wait for the first packs.
+        let all = |p: &Pair| p.model.spans.values().map(Vec::len).sum::<usize>() as u64;
+        let wait_packed = |p: &Pair, what: &str| {
+            for _ in 0..4000 {
+                let rule = testing::pack_rule(p.packed()).unwrap();
+                if rule.packed == all(p) && rule.documents == all(p) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("pieces {pieces}: {what}: the thread did not pack every span");
+        };
+        wait_packed(&p, "before the retention");
+        p.same("all packed");
+        assert!(same_count(&p, old_word, "packed") >= 5);
+        // The retention of 60 days, set in both stores: the timer looks at once and drops the runs of 100 days. New
+        // runs come in while it does.
+        for st in p.stores.as_ref().unwrap() {
+            st.set_retention(Some(Duration::from_secs(60 * 24 * 3600))).unwrap();
+        }
+        for t in 0..4 {
+            let spans = run(&mut rng, &format!("new{t}"), 4, now - DAY + t * HOUR);
+            p.write(spans, false);
+            p.commit();
+        }
+        p.model.spans.retain(|_, copies| copies[0].started_at >= now - 70 * DAY);
+        let want = all(&p);
+        for st in p.stores.as_ref().unwrap() {
+            let mut n = st.count(&Filter::default()).unwrap();
+            for _ in 0..4000 {
+                if n == want {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                n = st.count(&Filter::default()).unwrap();
+            }
+            assert_eq!(n, want, "pieces {pieces}: the retention timer did not drop the old runs");
+        }
+        p.same("after the drop of the timer");
+        assert_eq!(same_count(&p, old_word, "dropped"), 0);
+        assert!(same_count(&p, kept_word, "dropped") >= 5);
+        wait_packed(&p, "after the retention");
+        // Every pack that the commit names has a live row, some time after the drop: the drop commit lets a pack
+        // with none go, and the thread lets go what an open finished.
+        let mut status = testing::pack_status(p.packed()).unwrap();
+        for _ in 0..4000 {
+            if status.rows_dead * 3 <= status.rows {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            status = testing::pack_status(p.packed()).unwrap();
+        }
+        assert!(status.jobs_failed == 0 && status.again_failed == 0, "{status:?}");
+        assert!(status.rows_dead * 3 <= status.rows, "pieces {pieces}: the packs of the dropped runs are still there: {status:?}");
+        p.same("some time after the drop");
+        // The purge, a close, and the look at every file.
+        p.packed().purge_deleted().unwrap();
+        p.control().purge_deleted().unwrap();
+        p.same("purged");
+        for st in p.stores.take().unwrap() {
+            st.close().unwrap();
+        }
+        let (places, looked) = found(&root, &[old_word]);
+        assert!(places.is_empty(), "pieces {pieces}: the word of a dropped run is in a file after the purge: {places:#?}");
+        assert!(looked.packs >= 1, "{looked:?}");
+        let (places, _) = found(&root, &[kept_word]);
+        assert!(places.iter().any(|x| x.starts_with("a row of a pack")), "the word of a run that stays is in its pack: {places:?}");
+    }
+}
