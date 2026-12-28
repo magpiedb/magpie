@@ -1100,10 +1100,19 @@ fn readers_count_the_same_while_spans_move_into_packs() {
     let traces: TraceQuery = serde_json::from_value(json!({"anySpan": [{"text": {"words": "anchormark"}}], "limit": 0})).unwrap();
     let done = std::sync::atomic::AtomicBool::new(false);
     let asked = AtomicU64::new(0);
+    // Set when a reader ends, also by a failed check: then the writer must not wait for its answers.
+    let gone = std::sync::atomic::AtomicBool::new(false);
+    struct Gone<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Relaxed);
+        }
+    }
     std::thread::scope(|scope| {
         for who in 0..3 {
-            let (st, reader, done, asked, mark, not_mark, traces) = (&st, &reader, &done, &asked, &mark, &not_mark, &traces);
+            let (st, reader, done, asked, gone, mark, not_mark, traces) = (&st, &reader, &done, &asked, &gone, &mark, &not_mark, &traces);
             scope.spawn(move || {
+                let _gone = Gone(gone);
                 while !done.load(Relaxed) {
                     // Two readers ask the store of the writer, one a read-only store that follows it.
                     let on = if who == 2 { reader } else { st };
@@ -1138,7 +1147,7 @@ fn readers_count_the_same_while_spans_move_into_packs() {
         }
         // Each reader asks the last snapshot too.
         let at = asked.load(Relaxed);
-        while asked.load(Relaxed) < at + 30 {
+        while asked.load(Relaxed) < at + 30 && !gone.load(Relaxed) {
             std::thread::yield_now();
         }
         done.store(true, Relaxed);
