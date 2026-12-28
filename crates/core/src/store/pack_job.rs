@@ -184,9 +184,12 @@ impl Ctx {
         for n in &named {
             let rows = set.get(n.id)?.pack(&set.counts)?.rows() as u64;
             let alive = live.get(&n.id).copied().unwrap_or(0).min(rows);
+            // A row that a made-again pack holds empty is not dead any more (section 9).
+            let emptied = u64::from(n.emptied).min(rows - alive);
             out.rows += rows;
             out.rows_live += alive;
-            out.rows_dead += rows - alive;
+            out.rows_emptied += emptied;
+            out.rows_dead += rows - alive - emptied;
         }
         Ok(out)
     }
@@ -224,12 +227,15 @@ pub(crate) fn thread(ctx: Arc<Ctx>, after: Duration) {
             st.jobs_failed += 1;
             st.last_error = Some("a pack job panicked".into());
         }
+        // The packs with many dead rows, or of an older tokenizer, are made again (section 9, 3.12; gate 8).
+        super::pack_again::tick(&ctx, plan.shape);
     }
 }
 
 /// One job: at most one pack.
 pub(crate) fn run(ctx: &Ctx, plan: &Plan, mut look: Option<Look<'_>>) -> Outcome {
     let _one = ctx.one.lock().unwrap_or_else(|e| e.into_inner());
+    let _inside = Inside::enter();
     let mut notes = Notes::default();
     let out = match job(ctx, plan, &mut look, &mut notes) {
         Ok(out) => out,
@@ -509,7 +515,98 @@ fn flush_folder(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-fn fault(e: Fault) -> Error {
+thread_local! {
+    /// This thread runs a job now (`run`): a call of the store from the look of a test must not wait for its turn.
+    static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct Inside;
+
+impl Inside {
+    fn enter() -> Inside {
+        INSIDE.set(true);
+        Inside
+    }
+}
+
+impl Drop for Inside {
+    fn drop(&mut self) {
+        INSIDE.set(false);
+    }
+}
+
+/// What the packs that are made again and the purge need of the jobs (store/pack_again.rs, gate 8).
+impl Ctx {
+    /// The turn of the pack work of this store, with no job next to it: a job that runs is cancelled, and the call
+    /// waits for its end. So the files of that job are gone when the call returns (`Leftovers`), and no job starts
+    /// while the guard lives.
+    ///
+    /// None: the caller is inside a job of this thread (only the look of a test is: `testing::pack_now`). That job is
+    /// cancelled and still there; it holds the turn, and it ends when the look returns.
+    pub(super) fn alone(&self, why: &str) -> Option<std::sync::MutexGuard<'_, ()>> {
+        loop {
+            if let Some(watch) = self.current.lock().unwrap().as_ref() {
+                watch.cancel(|| why.to_string());
+            }
+            if INSIDE.get() {
+                return None;
+            }
+            match self.one.try_lock() {
+                Ok(turn) => return Some(turn),
+                Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+
+    /// The same turn, after the job that runs: nothing is cancelled.
+    pub(super) fn turn(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.one.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The live rows of each pack of a snapshot, counted from the columns. The count of a segment is kept by
+    /// (segment, its delete number), as for the status: a round reads only the segments that changed.
+    pub(super) fn live_counts(&self, s: &Searcher) -> Result<HashMap<u64, u64>> {
+        let mut live: HashMap<u64, u64> = HashMap::new();
+        let mut kept = self.live_rows.lock().unwrap();
+        let mut now = HashMap::new();
+        for seg in s.segment_readers() {
+            let key = (seg.segment_id(), seg.delete_opstamp());
+            let counted = match kept.get(&key) {
+                Some(c) => c.clone(),
+                None => {
+                    let mut c: HashMap<u64, u64> = HashMap::new();
+                    if packs::row_column(&self.fields, seg)?.is_some() {
+                        let of = seg.fast_fields().u64(f::PK_PACK)?;
+                        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+                            if let Some(pack) = of.first(doc) {
+                                *c.entry(pack).or_default() += 1;
+                            }
+                        }
+                    }
+                    Arc::new(c)
+                }
+            };
+            for (pack, n) in counted.iter() {
+                *live.entry(*pack).or_default() += n;
+            }
+            now.insert(key, counted);
+        }
+        *kept = now;
+        Ok(live)
+    }
+
+    /// The store closes: work in the background ends at its next look.
+    pub(super) fn closing(&self) -> bool {
+        *self.stop.0.lock().unwrap()
+    }
+
+    pub(super) fn ask_writer<T>(&self, make: impl FnOnce(mpsc::SyncSender<Result<T>>) -> Msg) -> Result<T> {
+        self.ask(make)
+    }
+}
+
+pub(super) fn fault(e: Fault) -> Error {
     match e {
         Fault::Io(e) => Error::Io(e),
         other => refuse(format!("the pack was not published: {other}")),
@@ -995,7 +1092,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         let mut tail = [0u8; crate::pack::format::TAIL];
         file.seek(SeekFrom::Start(len - tail.len() as u64))?;
         file.read_exact(&mut tail)?;
-        Named { id, generation: 0, file: name, len, crc: u32::from_le_bytes(tail[4..8].try_into().expect("4 bytes")) }
+        Named { id, generation: 0, file: name, len, crc: u32::from_le_bytes(tail[4..8].try_into().expect("4 bytes")), emptied: 0 }
     };
     at(2);
     if watch.stop.load(Relaxed) {

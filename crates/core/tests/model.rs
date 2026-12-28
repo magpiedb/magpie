@@ -3077,6 +3077,10 @@ fn asks_text(v: &Value) -> bool {
 /// Packs published by the cases of `model_packs`, jobs cancelled, jobs with nothing to pack, packed documents seen.
 #[cfg(feature = "test-next-format")]
 static PACKS_MADE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+/// Gate 8: packs made again by a round of the test, packs with no live row that it let go, rows emptied, purges of a
+/// store with packs, packs that those purges made again.
+#[cfg(feature = "test-next-format")]
+static PACKS_AGAIN: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
 
 /// One pack job of the store of a case with packs (`Cfg::packs`), or none: a random cutoff and a random size of a
 /// pack, no quiet time. A job never fails. Then rule I4.
@@ -3095,6 +3099,20 @@ fn pack_some(ctx: &str, st: &Store, r: &mut Rng) {
             testing::PackOutcome::Nothing(..) => PACKS_MADE[2].fetch_add(1, Ordering::Relaxed),
             testing::PackOutcome::Failed(why) => panic!("{ctx}: A PACK JOB FAILED: {why}"),
         };
+    }
+    // Gate 8: a round of the packs that are made again, by the rule of the background or for every dead row (as a
+    // purge). No answer changes by it: the checks after it say so. After "every dead row" no pack holds a dead row.
+    if r.chance(35) {
+        let shape = Shape { frame: 2 << 10, cut: 6 << 10, page: 1 << 10, level: 3, ..SHAPE };
+        let which = if r.chance(50) { testing::PackWhich::Rule } else { testing::PackWhich::EveryDead };
+        let done = testing::pack_again(st, which, Some(shape)).unwrap_or_else(|e| panic!("{ctx}: A PACK WAS NOT MADE AGAIN: {e}"));
+        for (n, v) in PACKS_AGAIN.iter().zip([done.again.len(), done.let_go.len(), done.rows_emptied as usize]) {
+            n.fetch_add(v, Ordering::Relaxed);
+        }
+        if which == testing::PackWhich::EveryDead {
+            let status = testing::pack_status(st).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+            assert_eq!(status.rows_dead, 0, "{ctx}: A PACK HOLDS A DEAD ROW AFTER EVERY PACK WITH ONE WAS MADE AGAIN: {status:?}");
+        }
     }
     let rule = testing::pack_rule(st).unwrap_or_else(|e| panic!("{ctx}: RULE I4 OF THE PACKS DOES NOT HOLD: {e}"));
     PACKS_MADE[3].fetch_add(rule.packed as usize, Ordering::Relaxed);
@@ -5293,6 +5311,15 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
         }
         let dead: Vec<SegmentInfo> = st.segments().unwrap().into_iter().filter(|s| s.deleted_docs > 0).collect();
         assert!(p.segments_with_deleted == 0 && dead.is_empty(), "purge_deleted left deleted documents: {p:?} {dead:?}");
+        // Gate 8 of the packs: after a purge no pack holds a dead row, and rule I4 holds.
+        #[cfg(feature = "test-next-format")]
+        if g.cfg.packs {
+            let status = testing::pack_status(st).unwrap();
+            assert_eq!(status.rows_dead, 0, "purge_deleted left a dead row in a pack: {status:?} {p:?}");
+            testing::pack_rule(st).unwrap_or_else(|e| panic!("RULE I4 OF THE PACKS DOES NOT HOLD after a purge: {e}"));
+            PACKS_AGAIN[3].fetch_add(1, Ordering::Relaxed);
+            PACKS_AGAIN[4].fetch_add((p.packs_made_again + p.packs_removed) as usize, Ordering::Relaxed);
+        }
         for (n, v) in PURGES.iter().zip([1, p.segments_rewritten, p.docs_removed]) {
             n.fetch_add(v as usize, Ordering::Relaxed);
         }
@@ -5926,6 +5953,9 @@ fn model_packs() {
     print_drops("model_packs");
     print_deletes("model_packs");
     assert!(std::env::var_os("MODEL_SEED").is_some() || (n[0] >= 40 && n[3] >= 400), "too few packs in the cases with packs: {n:?}");
+    let a = PACKS_AGAIN.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("model_packs: {} packs made again by a round of the test, {} let go, {} rows emptied; {} purges of a store with packs, which made again or removed {} packs", a[0], a[1], a[2], a[3], a[4]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (a[0] >= 10 && a[1] >= 5 && a[3] >= 5), "too few packs made again in the cases with packs: {a:?}");
 }
 
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.

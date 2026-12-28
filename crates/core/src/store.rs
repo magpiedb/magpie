@@ -53,6 +53,8 @@ use crate::{switch, tokenizer, Error, Result, Score, Span};
 mod delete;
 mod known;
 #[cfg(feature = "test-next-format")]
+pub(crate) mod pack_again;
+#[cfg(feature = "test-next-format")]
 pub(crate) mod pack_job;
 #[cfg(feature = "test-next-format")]
 pub(crate) mod publish;
@@ -1550,6 +1552,17 @@ pub mod testing {
     pub fn pack_text_left(store: &super::Store) -> crate::Result<[u64; 5]> {
         super::pack_job::text_left(&store.fields, &store.spans().0)
     }
+    /// One round of the packs that are made again, now, on the thread of the caller (store/pack_again.rs; design
+    /// section 9 and 3.12). `which`: the rule of the background, or every pack with a dead row, as a purge takes
+    /// them. `shape`: the choices of the pack writer (None: `pack::write::SHAPE`). It waits for the job that runs.
+    #[cfg(feature = "test-next-format")]
+    pub fn pack_again(store: &super::Store, which: PackWhich, shape: Option<crate::pack::write::Shape>) -> crate::Result<PackAgainReport> {
+        let f = store.front.as_ref().ok_or(crate::Error::ReadOnly)?;
+        let _turn = f.pack.turn();
+        super::pack_again::round(&f.pack, which, shape.unwrap_or(crate::pack::write::SHAPE))
+    }
+    #[cfg(feature = "test-next-format")]
+    pub use super::pack_again::{AgainReport as PackAgainReport, Which as PackWhich, STEPS as PACK_AGAIN_STEPS};
     /// The status of the packs of the store (docs/pack-design.md section 11).
     #[cfg(feature = "test-next-format")]
     pub fn pack_status(store: &super::Store) -> crate::Result<PackStatus> {
@@ -2657,6 +2670,9 @@ enum Msg {
     /// The swap of a pack (5.4, `Writer::pack_publish`).
     #[cfg(feature = "test-next-format")]
     PackPublish { ready: Box<publish::Ready>, ack: mpsc::SyncSender<Result<publish::Outcome>> },
+    /// Packs that are made again or that leave, in one commit (section 9, `Writer::pack_again`; gate 8).
+    #[cfg(feature = "test-next-format")]
+    PackAgain { changes: Vec<pack_again::Change>, ack: mpsc::SyncSender<Result<pack_again::Changed>> },
 }
 
 /// Shared by the callers and the writer thread.
@@ -4159,7 +4175,18 @@ impl Writer {
         for (num, id) in cut {
             self.pending.insert(id, PendingTrace { num, ..Default::default() });
         }
+        // A pack with no live row after this drop leaves the payload at this commit, and its file goes after it
+        // (docs/pack-design.md section 9). The snapshot keeps it until the commit is made.
+        #[cfg(feature = "test-next-format")]
+        let gone = self.packs_without_rows(&spans, cutoff)?;
+        #[cfg(feature = "test-next-format")]
+        {
+            self.packs.retain(|n| !gone.contains(n));
+            publish::step(41);
+        }
         self.commit_inner(false, Some(Alone::Drop(&Dropped { cutoff, traces })))?;
+        #[cfg(feature = "test-next-format")]
+        self.packs_gone(&gone)?;
         Ok(report)
     }
 
@@ -4965,6 +4992,25 @@ impl Writer {
                         None => match self.pack_publish(*ready) {
                             Ok(done) => Ok(done),
                             Err((false, e)) => Ok(publish::Outcome::Failed(e.to_string())),
+                            Err((true, e)) => {
+                                fail(&shared, &e);
+                                Err(e)
+                            }
+                        },
+                    };
+                    deadline = None;
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
+                    let _ = ack.send(res);
+                }
+                #[cfg(feature = "test-next-format")]
+                Some(Msg::PackAgain { changes, ack }) => {
+                    // As a publish: an error before the index writer changed is an answer, one after it fails the
+                    // writer (D68), and the next open removes the files that no commit names.
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => match self.pack_again(changes) {
+                            Ok(done) => Ok(done),
+                            Err((false, e)) => Ok(pack_again::Changed::Refused(e.to_string())),
                             Err((true, e)) => {
                                 fail(&shared, &e);
                                 Err(e)
