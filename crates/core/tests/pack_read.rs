@@ -877,7 +877,9 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.7 a word in more runs than there are", Later("more runs than the pack"), |mut r| { r.page(0, 0, |b, _| { b.extend([0, 4, 0xF4, 0x8F, 0xBF, 0xBF]); b.extend(v(1 << 40)) }); r.file() }),
         ("3.7 names that end in the middle", Later("ends too early"), |mut r| { r.page(0, 0, |b, _| { b.pop(); }); r.file() }),
         ("3.7 a longer key with a number over 32 bits", Later("a number that is too large"), |mut r| { r.page_of(false, 0, 0, 0, |b, _| { b.extend(v(1 << 40)); b.extend([0, 0]) }); r.file() }),
-        ("3.7 a longer key whose part is no common key", Later("a part that is not common"), |mut r| { let k = r.tables(false)[0].len() - 1; r.page_of(false, 0, k, 0, |b, _| { b.extend(v(1 << 20)); b.extend([0, 0]) }); r.file() }),
+        ("3.7 a longer key whose part is no common key", Later("a part that is not common"), |mut r| { let k = r.tables(false)[0].len() - 1; r.page_of(false, 0, k, 0, |b, _| { b.extend(v(1 << 20)); b.extend([0, 2]) }); r.page_of(false, 0, k, 1, |b, p| { b.insert(p.n[5] as usize, 0); p.n[5] += 1 }); r.file() }), // in the first run: a key in no run is refused before
+        ("3.7 a word that is in no run", Later("a key of a pack is in no run"), |mut r| { let k = r.last_page(); r.page(k, 0, |b, _| b.extend([0, 2, b'z', b'z', 0])); r.file() }),
+        ("3.7 a longer key that is in no run", Later("a key of a pack is in no run"), |mut r| { let k = r.tables(false)[0].len() - 1; r.page_of(false, 0, k, 0, |b, _| b.extend([0, 1, 1])); r.file() }),
         ("3.7 a longer key that goes back", Later("keys of a pack are not in order"), |mut r| { r.page_of(false, 0, 0, 0, |b, _| b.extend([0, 0, 0])); r.file() }),
         // 3.8 The rows of a key
         ("3.8 rows that end in the middle", Later("ends too early"), |mut r| { r.page(0, 1, |b, p| { b.pop(); if p.n[5] + p.n[6] > b.len() as u64 { p.n[6] -= 1 } }); r.file() }),

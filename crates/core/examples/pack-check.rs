@@ -33,7 +33,7 @@ fn run(file: &Path, rows: Option<&Path>) -> Res<String> {
                 Ok(b)
             })?;
             let mut lines = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(rows)?).split(b'\n');
-            check(file, &tmp, foot.id, foot.generation, &mut |row: u32| {
+            let c = check(file, &tmp, foot.id, foot.generation, foot.rows, &mut |row: u32| {
                 let Some(line) = lines.next() else { return Err(Fault::Differs(format!("the source has no line for row {row}"))) };
                 let line = line?;
                 if line.iter().all(u8::is_ascii_whitespace) {
@@ -42,7 +42,12 @@ fn run(file: &Path, rows: Option<&Path>) -> Res<String> {
                 // JSON from outside goes through the reader of the engine (D105).
                 let s: magpiedb::Span = magpiedb::internals::read_json(&line).map_err(|e| Fault::Differs(format!("the line of row {row} of the source is no span: {e}")))?;
                 Ok(Some(Text { input: s.input, output: s.output, started_at: s.started_at }))
-            })?
+            })?;
+            // The tool reads the source line by line, so it knows only now if the source has rows that the pack has not.
+            if lines.next().is_some() {
+                return Err(Fault::Differs(format!("the source has more lines than the {} rows of the pack", c.rows)));
+            }
+            c
         }
     };
     Ok(serde_json::json!({
