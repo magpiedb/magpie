@@ -4,8 +4,8 @@
 
 It makes WORKERS worktrees of HEAD in the scratch folder, each with a target folder of its own (docs/agents/lessons.md:
 never plant in the tree you work in, and two checkouts never share a target folder). Each worker plants one bug at a
-time in the code of gate 4, runs `tests/pack_pages.rs`, `tests/pack_rule.rs` and 6 seeds of `tests/pack_docs.rs` in a
-release build of the test format, and says which tests fail. A bug that no test catches is NOT CAUGHT. It writes
+time in the code of gate 4, runs `tests/pack_pages.rs` in a release build of the test format, and says which tests
+fail. When none does, it runs `tests/pack_rule.rs` and 6 seeds of `tests/pack_docs.rs` too. A bug that no test catches is NOT CAUGHT. It writes
 planted.json next to this file; with names, only the rows of those bugs change. First every worker runs the tests on
 its unchanged copy: they must all pass.
 """
@@ -60,16 +60,18 @@ for w in range(WORKERS):
     trees.put(tree)
 for n,f,o,_ in bugs:
     assert open(os.path.join(here,f)).read().count(o)==1,'not one place: '+n
-TESTS="PACK_DOCS_SEEDS=0..6 cargo test --release --config 'profile.release.package.magpiedb.opt-level=2' --no-fail-fast -p magpiedb --features test-next-format --target-dir %s --test pack_pages --test pack_docs --test pack_rule -- --test-threads=2 2>&1"
-def run(tree): return subprocess.run(TESTS%(tree+'-target'),shell=True,capture_output=True,text=True,cwd=tree)
+TESTS="PACK_DOCS_SEEDS=0..6 cargo test --release --config 'profile.release.package.magpiedb.opt-level=2' --no-fail-fast -p magpiedb --features test-next-format --target-dir %s %s -- --test-threads=2 2>&1"
+FIRST,THEN="--test pack_pages","--test pack_docs --test pack_rule"
+def run(tree,which): return subprocess.run(TESTS%(tree+'-target',which),shell=True,capture_output=True,text=True,cwd=tree)
 def clean(tree):
-    p=run(tree); assert p.returncode==0 and 'FAILED' not in p.stdout,'the tests fail with no planted bug:\n'+p.stdout[-3000:]
+    p=run(tree,FIRST+" "+THEN); assert p.returncode==0 and 'FAILED' not in p.stdout,'the tests fail with no planted bug:\n'+p.stdout[-3000:]
 with ThreadPoolExecutor(WORKERS) as pool: list(pool.map(clean,list(trees.queue)))
 print('with no planted bug: every test passes',flush=True)
 def one(bug):
     name,file,old,new=bug; tree=trees.get(); path=os.path.join(tree,file); s=open(path).read()
     try:
-        open(path,'w').write(s.replace(old,new)); p=run(tree)
+        open(path,'w').write(s.replace(old,new)); p=run(tree,FIRST)
+        if p.returncode==0: p=run(tree,THEN)
     finally:
         open(path,'w').write(s); trees.put(tree)
     failed=sorted(set(re.findall(r'^test (\S+) \.\.\. .*?FAILED$',p.stdout,re.M)) | set(re.findall(r'^    (\w+)$',p.stdout,re.M)))

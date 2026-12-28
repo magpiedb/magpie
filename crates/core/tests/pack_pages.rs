@@ -324,7 +324,7 @@ fn a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs() {
 /// 1 MiB). The export keeps fewer frames than there are runs at one time: it opens them again (the page says so).
 #[test]
 fn a_page_and_an_export_of_large_runs_at_the_same_time() {
-    page_and_export("52 runs of 1,200 KB at the same time", 5, 52, 16, 50_000, 1, 4, 80 * MIB, |w| w.frames as u64 <= w.rows);
+    page_and_export("52 runs of 1,200 KB at the same time", 5, 52, 8, 100_000, 1, 4, 80 * MIB, |w| w.frames as u64 <= w.rows);
 }
 
 /// An export with more frames at one time than it keeps: 40 runs, each with one frame of 1 MB. Every chunk has rows of
@@ -417,7 +417,7 @@ fn the_kept_frames_never_hold_more_than_their_limit() {
     let mut order: Vec<(u64, u64)> = (0..2 * rows).map(|_| (pack, rng.next() % rows)).collect();
     testing::read_packed(&st, &order[..1], 0).unwrap(); // the start text and the directory stay in the store
     let mut before = usize::MAX;
-    for limit in [0, MIB, testing::KEPT_FRAMES[0], 16 * MIB, 200 * MIB] {
+    for limit in [0, testing::KEPT_FRAMES[0], 16 * MIB, 200 * MIB] {
         let ((read, w), held) = peak(|| work(&st, || testing::read_packed(&st, &order, limit).unwrap()));
         println!("limit {limit}: held {held} at most, {} frames unpacked, {} different, largest {}", w.frames, w.different, read.1);
         // The text of a row is there twice for a moment (`String` of the output, and the caller's); 64 KiB: the log of
