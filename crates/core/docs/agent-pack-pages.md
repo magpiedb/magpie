@@ -124,3 +124,134 @@ large rows. So nearly each row opens its frame again. The rows of that store are
 | `diff_traces`, two runs of 200 spans | 12 | 48 | 12 |
 | `find_traces`, 100 traces, 200 characters | 0 | 0 | 0 |
 | `find_traces`, 100 traces, 1,000 characters | 60 | 100 | 60 |
+
+## Report
+
+GATE 4 PARTLY 822b4f6b
+
+(The code is whole. Three of the four test modes still run; `@..@` is a count that is not there yet.)
+
+**The base is `claude/pack-int` (`0c8107fc`).** It was not ready after 2 hours, so the work began on `claude/pack-gate3`
+(`fee30b08`). `claude/pack-int` was merged in when it came (`822b4f6b`), and the four modes ran after that merge.
+
+### The goals
+
+| goal | result |
+|---|---|
+| A trace opens each of its frames once | Yes, in the five traces of the test. The order gives it, for any size of a trace |
+| A page of 50 opens at most one frame for each row, and none twice | Yes. With copies of spans: see below |
+| The kept frames have a fixed bound | Yes: 4 MiB a call, 32 MiB an export, or one larger frame alone. Tested with an allocator |
+| The answers do not change | Yes: every reader of gate 3 against the control, and pages with cursors over packed and live spans |
+
+**The one page that can open a frame twice:** a page with copies of spans. The copy order reads whole texts first,
+and the previews come after it. When the frames of these copies are over 4 MiB, a frame can go in between.
+
+### Does a page of 50 stay under 50 frames and 8 MiB?
+
+- **Frames: yes.** A row is in one frame, and no frame is opened twice.
+- **8 MiB: no, not in a normal case.** 50 spans of 50 different runs of 200 KB unpack **10,080,998 bytes**. That is over
+  8,388,608.
+- **Why that is normal.** `real-swe-smith` has 1.20 GB in 6,026 traces (`docs/FINDINGS.md`): about 200 KB a run. A
+  frame holds whole runs, so it holds about one such run.
+- **When it happens:** the 50 rows are of 50 runs. For example the newest spans with an error, or many runs at one time.
+- **When it does not:** the newest 50 spans of a few runs. The test has 2 to 5 frames, under 0.5 MB.
+- **The line** is about 168 KB for each run (8 MiB / 50). Runs of 1,200 KB unpack 62,507,603 bytes for one page.
+
+**This is a count, not a time.** The rule of gate 0 is a time, and this machine cannot say it. A timed run must decide.
+
+### The case for previews in the pack
+
+Not built: the format is not changed.
+
+| | now | with a part of previews |
+|---|---|---|
+| read for a page of 50, runs of 200 KB | 10,080,998 plain bytes | at most 2 x 200 characters a row: 20,000 characters, and what is packed next to them |
+| previews over 200 characters | the frame | the frame, as now |
+| format | - | a new part with the SKIP flag (3.13): an old reader passes over it |
+| size of a pack | - | not measured. It must be, on the real sets, against the 88x line |
+
+**My advice:** time the page of 50 different runs first (`real-swe-smith`, `real-lmcache`). Add the part only when that
+page is over the rule. Another way with no new part is a smaller `Shape::cut`. It makes frames smaller and packs
+larger, because each cut run writes its history again. Its size was not measured.
+
+### Tests
+
+`tests/pack_pages.rs`, 14 tests, only with `test-next-format`:
+
+| test | what it holds |
+|---|---|
+| `a_trace_opens_each_of_its_frames_once` | Traces of 1, 10, 100, 1,000 and 360 spans, and every text |
+| `a_page_and_an_export_of_..` (7 tests) | The tables above: frames, rows, plain bytes, and the memory of the thread |
+| `an_export_with_more_frames_than_it_keeps` | The order of a chunk, every second one backwards. A page of 100 rows |
+| `the_other_lists_open_each_frame_once` | `map_spans`, the diff, the long previews of traces |
+| `the_copies_of_a_page_and_its_previews_share_the_kept_frames` | The copy order gives its frames on |
+| `the_kept_frames_never_hold_more_than_their_limit` | Random rows, four limits, one frame over the limit |
+| `the_frame_used_longest_ago_goes_first` | Which frame goes |
+| `pages_over_packed_and_live_spans_are_those_of_the_control` | 16 seeds, 6,742 pages with cursors, 6,406 of them over stores with both kinds, 120 copies, 15 packs that were published between two pages |
+
+### Test counts, in each mode
+
+One machine: a cloud container with 4 CPUs, as root. `--release -- --test-threads=4`, every test file to its end (two
+files at a time). Counts, no times.
+
+| mode | passed | failed | ignored |
+|---|---|---|---|
+| normal | @NORMAL@ |
+| `--features pieces-off-default` | @OFF@ |
+| `--features test-next-format` | 1,139 | 2 | 60 |
+| `--features test-next-format,pieces-off-default` | @NEXTOFF@ |
+
+- **The 2 failures** are the known ones of `tests/upgrade.rs` as root: `a_cleanup_that_fails_does_not_hide_the_cause`
+  and `check_only_reads_and_every_command_removes_a_leftover`.
+- **Against `claude/pack-int`** (`review/pack-int.md`): 1,125 passed there in the test format, and 14 tests more here.
+- `cargo check --workspace --all-targets`: @CHECK@.
+
+### Packs off changes nothing
+
+@BYTES@
+
+### The planted bugs
+
+`python3 results/pack-gate4/plant.py <scratch folder>`. Result: `results/pack-gate4/planted.json`. **26 of 26 caught.**
+
+- **The kept frames (8):** the wrong frame, no limit, room made too late, the wrong frame goes (2), a wrong sum, nothing
+  kept, the small limit for an export.
+- **The start of a text (5):** no shared part, the wrong row, a character as one byte, a cut character, one too many.
+- **Pages, traces, lists (7):** the order of a page, of `get_trace` and of trace previews; swapped, lost and double
+  previews; the frames of the copy order.
+- **Exports and others (6):** the order of a chunk, always forwards, the small limit, `map_spans`, the diff, `place`.
+
+**The planted bugs ran before `claude/pack-int` was merged in** (commits `bf5bade1` and the one after it). The code of
+this gate did not change with the merge.
+
+**Two were not caught in the first run:** the order of a page, and of the long previews of traces. The kept frames hid
+both, because all frames had room. Both tests now have more frames than a call keeps.
+
+### Changes outside my files
+
+- `store.rs`: only in `testing`: `pack_unpacked_bytes`, `FRAMES_OPENED`, `read_packed`, `KEPT_FRAMES`.
+- `export.rs`: `map_spans`, `SpanReader::place`, `read_rows`, `chunk_of`. `diff.rs`: the order of `diff_run`.
+- `store/publish.rs` and `pack/`: no change.
+
+### What is NOT done
+
+- **No time was measured**, and no real data set was read.
+- **An export of many large runs at the same time** still opens a frame for nearly each row (the last row of its table).
+- **`why`** reads by run, not by place. Each of its threads keeps up to 4 MiB. Its frames were not counted.
+- **`find_traces`** with long previews reads a row twice when both texts are of one span. It opens the frame once.
+- **Not run:** the server tests, the Node and Python packages, `bench/magpie/run.sh`, the S3 tests.
+
+### What the builder of gate 7 must know
+
+- **Read by place.** Sort your hits with `Texts::place`, or by (pack, row), before you read a text. Then one kept frame
+  is enough. Put the answers back in the order of the list by their number.
+- **One place for the memory of 8.6.** `packs::Frames` holds every kept frame of a document reader. `Frames::get` makes room
+  first, with `Pack::frame_memory`. Reserve there, and give back when a frame goes and when `Frames` is dropped.
+- **What is in no account yet:** `Frames` (4 MiB for each call and for each thread of `why`, 32 MiB for each export),
+  and the start text and tables of each open pack.
+- **Hand frames on** inside one call with `with_frames` and `into_frames`: a search that opened a frame can give it to the
+  previews of the same page. Only for one snapshot: a frame is told by pack id and number, not by generation.
+- **Previews:** `Texts::row_texts(at, Some(n), ..)` gives both starts from one row, with no document read.
+- **Count with** `testing::FRAMES_OPENED`. It is for one thread: a frame that another thread opens is not in it, but it is
+  in `testing::pack_counts`.
+- **A page of 50 is over 8 MiB** for runs of 200 KB. A text condition finds rows of many runs, so it meets this case often.
