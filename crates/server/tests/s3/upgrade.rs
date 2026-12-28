@@ -601,8 +601,8 @@ pub fn killed_at_any_moment(env: &Env) -> Res<Value> {
 /// A long upload (after an upgrade the whole store goes up again) keeps the lease of its writer: another writer cannot
 /// take the bucket in the middle of it. (In every build: the files go up slowly here.)
 ///
-/// The lease is 6 s, so a renewal may come 3 s late: this test runs with others at the same time (`MOSTLY_WAITING`), and
-/// with a lease of 2 s one manifest that took a second longer on a slow machine gave the store away.
+/// The lease is 6 s, so a renewal may come 3 s late: this test runs with others at the same time (`MOSTLY_WAITING`). With a
+/// lease of 2 s a renewal may come only 1 s late, whatever the writer does.
 pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     let p = "long-upload";
     let proxy = env.proxy()?;
@@ -616,7 +616,7 @@ pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     ops.extend(fill(&w, &mut writes, 1)?);
     wait_for("the upload to start", 30, || Ok(proxy.fired(slow) > 0))?;
     pause(8000); // longer than the lease
-    let e = Srv::writer(env, "long-w2", p, &env.dir("long-w2"), &args).err().ok_or("another writer took the store in the middle of an upload")?;
+    let e = Srv::writer(env, "long-w2", p, &env.dir("long-w2"), &args).err().ok_or_else(|| taken("another writer took the store in the middle of an upload", &w, env, p))?;
     ensure!(e.contains("another writer may hold"), "{e}");
     let renewed = w.storage()?["manifest"].as_u64().unwrap_or(0) - n0;
     ensure!(renewed > 0, "no manifest kept the lease during the upload");
@@ -625,6 +625,12 @@ pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     check(&w, &state(&ops), usize::MAX, "the writer after the long upload")?;
     w.stop()?;
     Ok(json!({"writes": ops.len(), "manifestsDuringTheUpload": renewed}))
+}
+
+/// Why a second writer could start: what the first one says, and when each manifest came to the bucket.
+fn taken(what: &str, w: &Srv, env: &Env, p: &str) -> String {
+    let manifests = env.bucket(p).and_then(|b| b.list("manifest").map_err(s)).map(|l| l.into_iter().map(|o| (o.key, o.modified_ms)).collect::<Vec<_>>());
+    format!("{what}: {:?}, manifests {manifests:?}", w.storage())
 }
 
 /// The bucket takes manifests and refuses files (a policy, a service that says no): every upload fails at once and is tried
@@ -642,7 +648,7 @@ pub fn uploads_that_fail_keep_the_lease(env: &Env) -> Res<Value> {
     ops.extend(fill(&w, &mut writes, 1)?);
     wait_for("the upload to fail", 30, || Ok(w.storage()?["lastError"].is_string()))?;
     pause(8000); // longer than the lease
-    let e = Srv::writer(env, "failing-w2", p, &env.dir("failing-w2"), &args).err().ok_or("another writer took the store of a writer that is alive")?;
+    let e = Srv::writer(env, "failing-w2", p, &env.dir("failing-w2"), &args).err().ok_or_else(|| taken("another writer took the store of a writer that is alive", &w, env, p))?;
     ensure!(e.contains("another writer may hold"), "{e}");
     let renewed = w.storage()?["manifest"].as_u64().unwrap_or(0) - n0;
     ensure!(renewed > 0, "no manifest kept the lease while the uploads failed");
