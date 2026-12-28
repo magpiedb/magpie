@@ -130,7 +130,7 @@ impl Prepared {
             sink.release(writer)?;
             status.log_is(sink.clone());
         } else {
-            row.cleanup(status.in_bucket_up_to())?;
+            row.empty(status.in_bucket_up_to())?;
             status.log_is_empty();
             eprintln!("magpie-server: {}: --s3-ack bucket was on before, and is off now. Every write that it answered is in the store.", bucket.url);
         }
@@ -302,6 +302,30 @@ mod tests {
         end(&s3, on, up);
         let (on, _) = start(&bucket, &c, Ack::Bucket).unwrap();
         assert_eq!(traces(&on), 9);
+    }
+
+    /// The folder can lack answered writes (a power cut), and only its own bucket has them. A bucket with no store does not
+    /// take it as a new store in silence.
+    #[test]
+    fn a_folder_of_the_option_does_not_go_to_another_bucket_without_its_log() {
+        let (s3, bucket) = Faulty::bucket();
+        let a = Dir::new("moved");
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 3);
+        end(&s3, store, up);
+        let (_, mut other) = Faulty::bucket();
+        Arc::get_mut(&mut other).unwrap().url = "s3://another".into();
+        for ack in [Ack::Disk, Ack::Bucket] {
+            let why = start(&other, &a, ack).err().expect("the folder became a new store in another bucket").to_string();
+            assert!(why.contains("--s3-ack disk") && why.contains(&bucket.url), "{why}");
+        }
+        assert!(other.newest().unwrap().is_none() && row(&other).is_empty(), "the refused start wrote to the other bucket");
+        // The way that the text names.
+        let (store, up) = start(&bucket, &a, Ack::Disk).unwrap();
+        store.close().unwrap();
+        up.finish().unwrap();
+        let (store, _up) = start(&other, &a, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 3);
     }
 
     /// The server stops in the moment after that start: the last manifest says that the log is empty all the same.

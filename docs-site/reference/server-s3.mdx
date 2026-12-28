@@ -114,11 +114,12 @@ From the next release. With `--s3-ack bucket` a write is answered when it is in 
 | another writer took the store | The server ends with exit code 3. It answers no write after the new one started. |
 | turn it on | Stop the server, start it with the flag. The start uploads what only the disk has. |
 | turn it off | Start with `--s3-ack disk`. Every write of the log goes into the store and a manifest first. Then the log is emptied. |
-| the folder with no `--s3` | Refused, also by `magpie-server import`: the bucket can hold answered writes that the folder lacks. Start once with `--s3-ack disk`. |
+| the folder with no `--s3`, or with another empty bucket | Refused, also by `magpie-server import`: the first bucket can hold answered writes that the folder lacks. Start once with `--s3-ack disk` on the first bucket. |
 | read-only servers | They show the newest manifest, as before. Update them before you turn the option on. |
 | release 0.4.0 or older | Refuses a bucket whose log is in use, and changes nothing in it. It works again after a start with `--s3-ack disk`. |
-| a lifecycle rule | One that can delete or move objects under `<prefix>/cluster/` stops the start. |
-| a damaged log | A missing or changed object stops the start, with its number. The server never goes on with a gap. |
+| a lifecycle rule | One that can delete or move objects under `<prefix>/cluster/` stops the start. So do rules that the server cannot read. |
+| a damaged log | A hole or a changed object stops the start, with its number. The server never goes on with a gap. |
+| who may delete | Nobody but Magpie may delete objects under `<prefix>/cluster/`. When the newest ones are gone, nothing shows that they were there. |
 
 ## The folder and the bucket: who wins
 
@@ -141,7 +142,7 @@ A read-only server that meets a manifest of another format keeps the manifest it
 
 Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, is behind another writer.
 
-The server never picks a loser by itself, and a refusal says what to do. To go on from the bucket, move the old folder away and give an empty `--dir`. A server without `--s3` can still read and export the old folder.
+The server never picks a loser by itself, and a refusal says what to do. To go on from the bucket, move the old folder away and give an empty `--dir`. A server without `--s3` can still read and export the old folder, but not one that was used with `--s3-ack bucket`.
 
 To keep the folder's store, upload it to a prefix with no store. `--s3-take-over` does not change these rules: it is only about the lease.
 

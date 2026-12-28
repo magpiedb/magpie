@@ -349,6 +349,18 @@ impl Row {
     /// the same object again. A list from the last place on would never see it, and the text of a deleted trace would stay
     /// in the bucket.
     pub fn cleanup(&self, covered: u64) -> Result<usize, Error> {
+        Ok(self.cleanup_once(covered)?.0)
+    }
+
+    /// `cleanup` until it has looked at every object: for the start that turns the option off, because no cleanup of the
+    /// log comes after it. The text of a trace that is deleted later would stay in the bucket.
+    pub fn empty(&self, covered: u64) -> Result<(), Error> {
+        while self.cleanup_once(covered)?.1 && !plant("empty-in-one-run") {}
+        Ok(())
+    }
+
+    /// How many objects it deleted, and if there are objects that it did not look at.
+    fn cleanup_once(&self, covered: u64) -> Result<(usize, bool), Error> {
         let mut numbers = self.numbers()?;
         let known: Vec<u64> = self.known.lock().unwrap().keys().copied().collect();
         let mut unknown: Vec<u64> = numbers.iter().copied().filter(|n| known.binary_search(n).is_err()).collect();
@@ -370,7 +382,7 @@ impl Row {
                 known.insert(*n, Head { kind: Kind::Close, ..h }); // the bug: this number is never looked at again
             }
         }
-        Ok(gone.len())
+        Ok((gone.len(), !too_many.is_empty()))
     }
 }
 
@@ -763,6 +775,26 @@ mod tests {
 
     /// A records object that lands again after the cleanup deleted it (a create that was given up) is deleted again, by
     /// the same writer and by a new one: it can hold the text of a deleted trace.
+    /// What the start that turns the option off does: a log with more objects than one cleanup looks at.
+    #[test]
+    fn the_start_that_turns_the_option_off_empties_a_long_log() {
+        let (row, _) = row();
+        let (mut a, _) = begin(&row, 1, "a", 0);
+        let n = HEADS_PER_CLEANUP as u64 + 150;
+        for r in 1..=n {
+            a.append(&recs(r, 1)).unwrap();
+        }
+        // The newest manifest holds every record: the start reads the top of the row only.
+        let off = fresh(&row);
+        let (taker, tail) = off.close(2, "off", n, false).unwrap();
+        assert_eq!(tail.objects.len(), 1);
+        taker.start(n).unwrap();
+        off.empty(n).unwrap();
+        let left = row.heads(&row.numbers().unwrap()).unwrap();
+        assert!(left.values().all(|h| h.kind != Kind::Records), "records objects are left, and no later cleanup comes");
+        assert_eq!(left.len(), 4, "the fences stay");
+    }
+
     #[test]
     fn a_records_object_that_comes_back_is_deleted_again() {
         let (row, s3) = row();

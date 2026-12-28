@@ -1,0 +1,5 @@
+{"bug": "empty-in-one-run", "what": "start: the start that turns the option off looks at the first 4,000 objects of the log only", "tests": "unit", "exit": 101, "failed": ["row::tests::the_start_that_turns_the_option_off_empties_a_long_log"], "passed": 73}
+{"bug": "another-bucket-without-the-log", "what": "start: a folder of the option becomes a new store in another bucket, without the log", "tests": "unit", "exit": 101, "failed": ["start::tests::a_folder_of_the_option_does_not_go_to_another_bucket_without_its_log"], "passed": 73}
+{"bug": "any-lifecycle-form", "what": "lifecycle: rules in a form that is not known count as no rule", "tests": "unit", "exit": 101, "failed": ["lifecycle::tests::rules_in_a_form_that_is_not_known_are_not_fine"], "passed": 73}
+{"bug": "", "what": "control: the unit tests with no bug planted (must pass: exit 0)", "tests": "unit", "exit": 0, "failed": [], "passed": 74}
+{"bug": "", "what": "control: the same build with no bug planted (must pass: exit 0)", "tests": "ack_a_lifecycle", "exit": 0, "failed": [], "passed": 1}

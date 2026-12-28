@@ -425,6 +425,9 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
             if restoring {
                 return Err(format!("{show} holds a download from {url} that did not finish, and {url} has no manifest now. Delete the folder, or use the right bucket.").into());
             }
+            if let Some(from) = log_of_the_bucket(dir).filter(|_| !plant("another-bucket-without-the-log")) {
+                return Err(format!("the store in {show} was last written with --s3 {from} --s3-ack bucket, and {url} has no store: the first bucket can hold answered writes that this folder lacks (after a power cut), and the new one would never get them. Start it once with --s3 {from} --s3-ack disk: that takes every write from that bucket. After that the folder can go to another one. If {from} is gone for good, delete {show}/{NOTE}: the folder is then uploaded as it is. Nothing was changed.").into());
+            }
             if let Some(error) = older.take() {
                 return Err(NeedsUpgrade { restored: None, error }.into());
             }
@@ -467,10 +470,11 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
                     m.n
                 ),
                 Some(n) => format!(
-                    "another writer (epoch {}) wrote to {url} after this folder's last upload (manifest {}; the bucket is at {}), and the folder cannot catch up: {why}.{in_the_log} To go on from the bucket, give an empty --dir: what this folder wrote after its last upload is then not in the store (the folder keeps it; move it away, do not delete it). To keep this folder's store instead, upload it to a prefix with no store.",
+                    "another writer (epoch {}) wrote to {url} after this folder's last upload (manifest {}; the bucket is at {}), and the folder cannot catch up: {why}.{in_the_log} To go on from the bucket, give an empty --dir: what this folder wrote after its last upload is then not in the store (the folder keeps it; move it away, do not delete it). To keep this folder's store instead, {}upload it to a prefix with no store.",
                     m.writer_epoch,
                     n.manifest.map_or("none".into(), |k| k.to_string()),
-                    m.n
+                    m.n,
+                    if n.log { format!("delete {show}/{NOTE} and ") } else { String::new() } // with the note, another bucket refuses it
                 ),
             }
             .into());
@@ -628,7 +632,7 @@ fn no_rule_for_the_log(bucket: &Bucket, told_so: bool) -> Res<()> {
             Ok(lifecycle::Verdict::Refused(why)) => return Err(format!("{}: {why}. Nothing was changed.", bucket.url).into()),
             Ok(lifecycle::Verdict::NotTold(_)) if told_so => return Ok(()),
             Ok(lifecycle::Verdict::NotTold(status)) => {
-                return Err(format!("{}: --s3-ack bucket needs to know that no lifecycle rule of the bucket deletes objects under {folder}, and the bucket does not show its rules (HTTP {status}). Give the keys the right s3:GetLifecycleConfiguration. Or, when no such rule exists, start with --s3-no-lifecycle-rule. Nothing was changed.", bucket.url).into())
+                return Err(format!("{}: --s3-ack bucket needs to know that no lifecycle rule of the bucket deletes objects under {folder}, and the bucket does not show its rules, or not in the form of Amazon S3 (HTTP {status}). Give the keys the right s3:GetLifecycleConfiguration. Or, when no such rule exists, start with --s3-no-lifecycle-rule. Nothing was changed.", bucket.url).into())
             }
             Err(e) => why = e,
         }
