@@ -238,10 +238,13 @@ fn every_postings_file_is_packed_and_reads_back() -> Result<()> {
     st.write_scores(vec![magpiedb::Score::new("t1", "quality", 0.5, T0)])?;
     st.commit()?;
     assert_eq!(answers(&st, SPANS)?, want(SPANS), "the writer");
-    // The merges run next to the commits: on a fast disk the first one can still run after the last commit.
+    // The merges run next to the commits: on a fast disk the first one can still run after the last commit. The readers
+    // of the store follow a merge at a commit only, and a commit with nothing new is none: so a score each time.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while st.segment_count() >= 12 && std::time::Instant::now() < until {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        st.write_scores(vec![magpiedb::Score::new("t1", "quality", 0.5, T0)])?;
+        st.commit()?;
     }
     let segments = st.segment_count();
     // The merges of the merge rule ran on Tantivy's merge threads, which keep no block in the cache (packed.rs
