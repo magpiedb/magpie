@@ -612,8 +612,14 @@ impl SegmentUpdater {
         let merge_policy = self.get_merge_policy();
 
         let current_opstamp = self.stamper.stamp();
-        let mut merge_candidates: Vec<MergeOperation> = merge_policy
-            .compute_merge_candidates(&uncommitted_segments)
+        // With no uncommitted segment there is nothing to ask (a change of Magpie). The question about the committed ones
+        // below is asked with an empty list too: from it the merge rule of Magpie sees that a merge has ended.
+        let uncommitted_candidates = if uncommitted_segments.is_empty() {
+            Vec::new()
+        } else {
+            merge_policy.compute_merge_candidates(&uncommitted_segments)
+        };
+        let mut merge_candidates: Vec<MergeOperation> = uncommitted_candidates
             .into_iter()
             .map(|merge_candidate| {
                 MergeOperation::new(&self.merge_operations, current_opstamp, merge_candidate.0)

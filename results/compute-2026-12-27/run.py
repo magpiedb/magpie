@@ -16,7 +16,7 @@ CASES = {  # arguments, rounds
     "term-table-start-small": [("small 500", ROUNDS), ("load 100000", ROUNDS)],
     "writer-queue-memory": [("empty 100 0", 3), ("empty 100 1", 3), ("small 500", ROUNDS), ("load 100000", 5)],
     "meta-json-parsed-once": [("small 500", ROUNDS), ("segments 8 200", ROUNDS), ("segments 71 100", 3)],
-    "quiet-store-drops-facts": [("quiet 100000", 3), ("quiet 500000", 3)],
+    "quiet-store-drops-facts": [("quiet 100000 1", 3), ("quiet 500000 1", 3), ("quiet 500000 0", 3)],
     "reader-reuse": [("segments 8 200", ROUNDS), ("segments 71 100", ROUNDS), ("segments 300 50", 3), ("segments 753 50", 3)],
 }
 INSTRUCTIONS = {  # the long run, the short run, over how many things

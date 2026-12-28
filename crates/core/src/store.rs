@@ -1359,6 +1359,9 @@ pub mod testing {
         /// A store that this thread opens pushes the tables of its cached traces out after every so many batches, as one
         /// with no room does (`Writer::evict_for_room`, D677). 0: never. `PUSHED_OUT` counts the tables.
         pub static PUSH_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The minute of `Writer::rest` in ms, for a store that this thread opens. 0: `REST_MINUTE_MS`, which is of the
+        /// whole process.
+        pub static REST_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     pub static PUSHED_OUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// The size of the blocks of a log record can be set: `RECORD_BLOCK` and MAGPIE_TESTING_RECORD_BLOCK work. Only in
@@ -1910,6 +1913,11 @@ pub mod testing {
     ];
     /// The minute of `Writer::rest`, in ms (D680).
     pub static REST_MINUTE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// How many traces and rows of the saved sums the writer of this store holds in its cache, as of its last commit or
+    /// rest. 0 after a rest with every write in a commit.
+    pub fn cached(store: &super::Store) -> u64 {
+        store.front.as_ref().expect("a writer store").shared.cached.load(std::sync::atomic::Ordering::Relaxed)
+    }
     /// The bytes that a writer store holds to know which texts repeat (`src/seen.rs`).
     pub fn seen_bytes(store: &super::Store) -> usize {
         store.seen.as_ref().map_or(0, |s| s.bytes())
@@ -2562,6 +2570,8 @@ struct Shared {
     unspooled: std::sync::atomic::AtomicU64,
     /// `testing::joining`.
     joining: AtomicBool,
+    /// `testing::cached`.
+    cached: std::sync::atomic::AtomicU64,
 }
 
 /// If a thread of the store ends by a panic, a caller that waits for room in the queue would wait for ever: nobody
@@ -2741,6 +2751,8 @@ struct Writer {
     purse: crate::load::Purse,
     /// `testing::PUSH_OUT`.
     push_out: u64,
+    /// `testing::REST_MS`.
+    rest_ms: u64,
     /// `testing::piece_counts`.
     planned: Arc<[std::sync::atomic::AtomicU64; 32]>,
 }
@@ -3884,10 +3896,11 @@ impl Writer {
         Ok(())
     }
 
-    /// The caches may no longer match the index: read from the index again.
+    /// The caches may no longer match the index, or nobody needs them (`rest`): read from the index again.
     fn forget(&mut self) {
         self.cache = FactCache::default();
-        self.rows.clear();
+        self.rows = HashMap::new();
+        self.shared.cached.store(0, Relaxed);
     }
 
     /// `Store::drop_before` on the writer thread: every span that started before `cutoff` (a whole hour) goes, and
@@ -4370,6 +4383,7 @@ impl Writer {
                 _ => self.rows.insert(k, t),
             };
         }
+        self.shared.cached.store((self.cache.traces.len() + self.rows.len()) as u64, Relaxed);
         testing::add_time(14, part);
         testing::add_time(1, all);
         testing::add_usage(43, false, used.0);
@@ -4517,14 +4531,23 @@ impl Writer {
     }
 
     /// No write came for so many minutes: what the store remembers of its texts goes when other stores need the room, and
-    /// after `REST_MINUTES` in any case, then with the tables of the cached traces (D680). A store that is open and has
-    /// no traffic holds nothing for pieces; a trace that goes on loads its tables again. False: it has nothing more.
+    /// after `REST_MINUTES` in any case, then with all that is cached of the traces: their tables (D680), their facts
+    /// and the rows of the saved sums (D756). A store that is open and has no traffic holds nothing of the spans it got; the
+    /// next commit reads what it needs of a trace from the index, as after an open. With a write that is in no commit
+    /// yet only the tables go. False: it has nothing more.
     fn rest(&mut self, minutes: u32) -> bool {
         if let Some(s) = &self.seen {
             s.rest(minutes);
         }
         let last = minutes >= crate::seen::REST_MINUTES;
-        if last {
+        if last && !self.dirty {
+            // (About 450 bytes a span. The allocator of glibc keeps freed memory; not worth the call for a small store.)
+            let much = self.cache.spans >= 10_000;
+            self.forget();
+            if much {
+                crate::bulk::give_back();
+            }
+        } else if last {
             self.cache.forget_tables(|_, _| true);
         }
         !last
@@ -4569,16 +4592,22 @@ impl Writer {
         // When the merges start that waited for the end of a load (`Writer::end_load`), of this process or of the one
         // before. And when the readers follow them (`follow_merges`).
         let mut calm: Option<Instant> = None;
-        // A store that writes pieces and gets quiet: when it looks if it gives their memory back (`Writer::rest`).
-        let minute = || Duration::from_millis(testing::REST_MINUTE_MS.load(Relaxed));
+        // A store that gets quiet: when it looks if it gives its memory back (`Writer::rest`).
+        let own = self.rest_ms;
+        let minute = || Duration::from_millis(if own > 0 { own } else { testing::REST_MINUTE_MS.load(Relaxed) });
         // (From the start: the replay of the log at the open filled the memory with no `Op` message.)
-        let mut rest: Option<Instant> = self.pieces.then(|| Instant::now() + minute());
+        let mut rest = Some(Instant::now() + minute());
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             shared.loading.store(self.bulk.on(), Relaxed);
             shared.joining.store(self.join_due || self.joining, Relaxed);
             if (self.join_due || self.joining) && !self.dirty && calm.is_none() {
                 calm = Some(Instant::now() + crate::bulk::CALM);
+            }
+            // (A commit puts its traces into the cache, also one by hand long after the last write: look again.)
+            // Not with a write that is in no commit: `rest` keeps them then, and the store would look every minute for ever.
+            if !self.dirty && (!self.cache.traces.is_empty() || !self.rows.is_empty()) {
+                rest.get_or_insert_with(|| Instant::now() + minute());
             }
             // Looked at before every message too: under steady load the wait below never times out.
             if next_drop.is_some_and(|t| Instant::now() >= t) {
@@ -4622,7 +4651,7 @@ impl Writer {
                     *shared.queued.lock().unwrap() -= bytes;
                     shared.space.notify_all();
                     self.last_op = Instant::now();
-                    rest = self.pieces.then(|| self.last_op + minute());
+                    rest = Some(self.last_op + minute());
                     self.since.get_or_insert(self.last_op);
                     deadline = self.deadline(deadline);
                     // Commit now if the timer ran out (under steady load the queue is never empty, so the
@@ -4760,8 +4789,6 @@ impl Writer {
                         None => self.wal.lock().unwrap().tidy().map(|()| self.last_opstamp).inspect_err(|e| fail(&shared, e)),
                     };
                     deadline = None;
-                    // (A commit puts the tables of its traces into the cache: the quiet timer looks again.)
-                    rest = rest.or(self.pieces.then(|| Instant::now() + minute()));
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }
@@ -6375,6 +6402,7 @@ impl Store {
                 seen: seen.clone(),
                 purse: crate::load::Purse::new(testing::CUT_ALL.get()),
                 push_out: testing::PUSH_OUT.get(),
+                rest_ms: testing::REST_MS.get(),
                 load_limits: {
                     let [recipe, bytes, text, fail_after] = testing::LOAD_LIMITS.get();
                     let or = |v: u64, d: u64| if v == 0 { d } else { v };
