@@ -12797,9 +12797,10 @@ Shares in percent, with D739 and pieces on:
 
 ## F221. One thread next to the caller of a load does the work that pieces add for the caller
 
-**Status: MEASURED on battery power.** Date: 2026-12-28. One laptop, 10 CPUs. Decisions D751 and D752.
+**Status: MEASURED.** Date: 2026-12-28. One laptop, 10 CPUs. Decisions D751 and D752.
 
-- The times: 15:43 to 15:52, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-ahead/`.
+- The times before D752: 15:43 to 15:52, on battery power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-ahead/`.
+- The times with D752: 16:55 to 17:04, on AC power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-queue/`.
 - The peak memory: a later run, with other work. File: `memory.txt` there.
 - The shares of samples: with other work, one run for each number. Files: `results/anu72-writes/load-phases-ahead.txt`, `load-groups.jsonl`.
 
@@ -12821,7 +12822,7 @@ Shares in percent, with pieces:
 
 **What stays the same.** The groups of each commit, the segments, and the bytes on disk (within 0.001%). The instructions are 0.2 to 0.7% more. A store with no pieces has no such thread.
 
-**The times with pieces**, median of 3. Before is 98b3926d, now is 373ff25e (D750 and D751 together):
+**The times with pieces, before D752**, median of 3, on battery power. Before is 98b3926d, now is 373ff25e (D750 and D751 together):
 
 | Set | Load, before | Load, now | Now / before | Now, with pieces / without |
 |---|---|---|---|---|
@@ -12845,7 +12846,31 @@ Peak memory in MB (`ru_maxrss`), two runs each:
 | `real-swe-smith` | 1,165 and 1,156 | 987 and 979 | 1,273 and 1,350 | 1,096 and 1,119 |
 | `real-lmcache` | 659 and 580 | 623 and 654 | 772 and 757 | 599 and 615 |
 
-**`small` stays 5% above.** The queue is not the cause there: a queue of 32 MiB gave the same peak. Seven groups are built at once now, as in a load without pieces. Before, there were five. The index of a group is 67 MB with pieces and 53 MB without.
+**The times with pieces, with D752**, median of 3, on AC power. Before is `main` at dab44703 (D750 and D751 are not in it), now is 8296b858:
+
+| Set | Load, before (range) | Load, now (range) | Now / before | With pieces / without: before | The same, now |
+|---|---|---|---|---|---|
+| `heavy` | 13.15 s (13.07 to 13.20) | 13.98 s (12.89 to 14.12) | 1.06 | 1.25 | 1.31 |
+| `small` | 6.30 s (6.04 to 6.48) | 5.96 s (5.84 to 5.97) | 0.95 | 1.29 | 1.26 |
+| `real-wildchat` | 6.76 s (6.37 to 7.11) | 6.14 s (6.06 to 6.41) | 0.91 | 1.45 | 1.34 |
+| `real-swe-smith` | 5.58 s (5.39 to 5.64) | 4.76 s (4.61 to 4.81) | 0.85 | 1.47 | 1.26 |
+| `real-lmcache` | 3.54 s (3.45 to 3.56) | 3.16 s (3.06 to 3.19) | 0.89 | 1.43 | 1.32 |
+
+Without pieces the loads took 0.96 to 1.02 times as long. The segments are the same, and the bytes on disk are within 0.002%.
+
+**`heavy` is OPEN.** Its median is 6% slower than `main`, but its best round is faster than each round of `main`. One write of `heavy` takes about 50 MiB of the queue, so its limit is three writes, and before it was five. If that is the cause is not measured.
+
+**The peak in the same run**, median of 3, `ru_maxrss` in MB:
+
+| Set | Without pieces, now | With pieces, before | With pieces, now |
+|---|---|---|---|
+| `heavy` | 1,521 | 1,412 | 1,345 |
+| `small` | 1,742 | 1,677 | 1,730 |
+| `real-wildchat` | 2,137 | 1,744 | 1,831 |
+| `real-swe-smith` | 1,157 | 990 | 1,080 |
+| `real-lmcache` | 645 | 628 | 665 |
+
+**`small` in the two runs of `memory.txt` is 5% above.** The queue is not the cause there: a queue of 32 MiB gave the same peak. Seven groups are built at once now, as in a load without pieces. Before, there were five. The index of a group is 67 MB with pieces and 53 MB without.
 
 **What macOS counts.** `ru_maxrss` has pages that the allocator gave back and the system did not take yet. The footprint has none of them. Its peak in MB, of the same runs (`/usr/bin/time -l`):
 
