@@ -144,9 +144,64 @@ fn the_memory_of_the_packs_is_never_over_its_limit() {
         testing::set_pack_memory(was.0, was.1);
     }
     testing::pack_search_order(0, 0);
+    many_rows();
     // With the store closed nothing of the packs is in use, and the account holds nothing.
     drop(p);
     testing::set_pack_memory(testing::PACK_MEMORY_LIMIT, testing::PACK_MEMORY_FLOOR);
     assert_eq!(testing::pack_memory().held, 0, "the account holds bytes of a closed store");
     assert!(seen().ph_live[PACKS] <= SLACK, "{} bytes of the packs are in use after the store closed", seen().ph_live[PACKS]);
+}
+
+/// Packs of 6,000 rows: the sets of rows are large here, and so are the lists that a count keeps of each pack
+/// between its two rounds. They must be reserved too.
+fn many_rows() {
+    let dir = Dir::new("memory-rows");
+    let st = Store::open(dir.0.join("s"), Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    let (packs, runs, steps) = (12usize, 150usize, 40usize);
+    for k in 0..packs {
+        let mut traces = Vec::new();
+        for r in 0..runs {
+            let trace = format!("p{k:02}r{r:03}");
+            let spans: Vec<Span> = (0..steps)
+                .map(|i| {
+                    let mut s = Span::new(&trace, format!("s{i:02}"), "tool_call", (k * runs + r) as i64 * 1_000 + i as i64);
+                    s.input = format!("alpha beta gamma delta epsilon zeta eta theta iota kappa {}", i % 7);
+                    s
+                })
+                .collect();
+            st.write(spans).unwrap();
+            traces.push(trace);
+        }
+        st.commit().unwrap();
+        testing::publish_packs(&st, &traces, None).unwrap();
+    }
+    assert_eq!(testing::pack_rule(&st).unwrap().packs, packs as u64);
+    // Two phrases of ten words under an `or`: the lists are sure of no row, and each branch keeps two sets.
+    let ten = |last: &str| Filter { text: Some(Text::Phrase(format!("alpha beta gamma delta epsilon zeta eta theta iota kappa {last}"))), ..Default::default() };
+    let fl = Filter { or: Some(vec![ten("3"), ten("5")]), ..Default::default() };
+    let want = (packs * runs * (0..steps).filter(|i| i % 7 == 3 || i % 7 == 5).count()) as u64;
+    assert_eq!(st.count(&fl).unwrap(), want);
+    let was = testing::set_pack_memory(testing::PACK_MEMORY_LIMIT, testing::PACK_MEMORY_FLOOR);
+    mark();
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                for _ in 0..3 {
+                    assert_eq!(st.count(&fl).unwrap(), want);
+                }
+            });
+        }
+    });
+    let (got, state) = (seen(), testing::pack_memory());
+    println!(
+        "pack_lists_memory: {packs} packs of {} rows, 4 callers: the account held at most {}; at most {} bytes in use; in use over reserved at the worst moment: {}",
+        runs * steps,
+        state.high,
+        got.ph_peak[PACKS],
+        got.over[PACKS]
+    );
+    assert!(got.over[PACKS] <= SLACK, "{} bytes in use over the bytes that were reserved", got.over[PACKS]);
+    assert!(state.high <= state.limit && state.counts[5] == 0, "{state:?}");
+    drop(st);
+    testing::set_pack_memory(was.0, was.1);
 }
