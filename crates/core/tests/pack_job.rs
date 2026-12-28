@@ -471,6 +471,50 @@ fn step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments() {
     only_named_files("after the purge", &p);
 }
 
+/// Step 12, THE STATE OF TODAY, not the rule of the design: the search of packs is not in the store (gate 6b). A text
+/// condition finds the live spans only, so inside `not` a packed span with the word counts as "has it not": a wrong
+/// count, known, with the option off. A condition on the facts of a span finds packed and live spans, inside `not`
+/// too. This test holds that state, so that the builder of gate 6b sees it change; then it must say: each kind of
+/// text condition, inside `not` too, gives the count of the control.
+#[test]
+fn step_12_a_text_condition_does_not_read_a_packed_span_yet() {
+    let mut p = six("step12", true);
+    done(pack(&p, &plan_of(&["t0", "t1", "t2"])));
+    let mut late = span_of(&p, "t1", 5);
+    late.span_id = "t1-late".into();
+    late.started_at += 1;
+    p.write(vec![late], false);
+    p.commit();
+    p.same("three packed traces, a late span, three live traces");
+    let packed: BTreeSet<&str> = ["t0", "t1", "t2"].into();
+    let is_live = |s: &Span| !packed.contains(s.trace_id.as_str()) || s.span_id == "t1-late";
+    let all: Vec<&Span> = p.model.spans.values().flatten().collect();
+    // A word of the system prompt of each run is in most of its spans.
+    let mut asked = 0;
+    for t in ["t1", "t4"] {
+        let word = span_of(&p, t, 0).input.split(' ').find(|w| w.starts_with("sysw")).unwrap().to_string();
+        for text in [Text::Words(word.clone()), Text::Phrase(word.clone()), Text::Contains(word[1..].to_string())] {
+            let has = Filter { text: Some(text.clone()), ..Default::default() };
+            let not = Filter { not: Some(Box::new(has.clone())), ..Default::default() };
+            let (with, without) = (p.control().count(&has).unwrap(), p.control().count(&not).unwrap());
+            assert_eq!(with + without, all.len() as u64);
+            let live_with = p.control().search_query(&SearchQuery { filter: has.clone(), limit: 1000, ..Default::default() }).unwrap().spans.iter().filter(|g| all.iter().any(|s| s.span_id == g.span_id && is_live(s))).count() as u64;
+            assert_eq!(p.packed().count(&has).unwrap(), live_with, "{text:?}: a text condition finds the live spans, and no packed span yet");
+            assert_eq!(p.packed().count(&not).unwrap(), all.len() as u64 - live_with, "{text:?}: inside `not`, a packed span counts as a span with no such text (gate 6b changes this)");
+            asked += u64::from(with > live_with);
+        }
+    }
+    assert!(asked >= 3, "the test must ask for words that packed spans have: {asked}");
+    // The facts: the same counts as the control, inside `not` too.
+    for kind in ["model_generation", "tool_call"] {
+        let is = Filter { kind: Some(kind.into()), ..Default::default() };
+        let not = Filter { not: Some(Box::new(is.clone())), ..Default::default() };
+        for f in [is, not] {
+            assert_eq!(p.packed().count(&f).unwrap(), p.control().count(&f).unwrap(), "{f:?}");
+        }
+    }
+}
+
 /// Step 13: a commit that touches a packed trace can need an old preview again. A late span that starts before
 /// every other span of its trace changes which span gives the preview: the summary is the summary of the control.
 #[test]
