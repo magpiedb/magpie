@@ -1,0 +1,32 @@
+{
+  "blockBytes": 4096,
+  "packs": 6,
+  "questions": [
+    {
+      "bytes": 30765,
+      "framesUnpacked": 4,
+      "packsOpened": 1,
+      "question": "one trace",
+      "requests": 3,
+      "runs": 3
+    },
+    {
+      "bytes": 162799,
+      "framesUnpacked": 0,
+      "packsOpened": 6,
+      "question": "a count of a word",
+      "requests": 19,
+      "runs": 3
+    },
+    {
+      "bytes": 83158,
+      "framesUnpacked": 16,
+      "packsOpened": 1,
+      "question": "the newest 20 spans",
+      "requests": 14,
+      "runs": 3
+    }
+  ],
+  "service": "MinIO on localhost, started by the test; says nothing about real S3",
+  "spans": 525
+}

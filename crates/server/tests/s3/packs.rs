@@ -51,6 +51,11 @@ fn send_both(a: &Srv, b: &Srv, op: Op, ops: &mut Vec<Op>) -> Res<()> {
 /// Every span of `srv` with every fact and text is the one of the control, and both are what was written.
 fn as_the_control(srv: &Srv, control: &Srv, ops: &[Op], what: &str) -> Res<u64> {
     let st = state(ops);
+    let spans = st.values().map(|t| t.spans.len() as u64).sum::<u64>();
+    for srv in [srv, control] {
+        // The last writes are seen after the next commit of the server.
+        wait_for("the server to show every span", 30, || Ok(count_of(srv, json!({}))? == spans))?;
+    }
     check(srv, &st, usize::MAX, what)?;
     check(control, &st, usize::MAX, "the control")?;
     for (t, trace) in st.iter().filter(|(_, t)| !t.spans.is_empty()) {
@@ -71,16 +76,17 @@ fn as_the_control(srv: &Srv, control: &Srv, ops: &[Op], what: &str) -> Res<u64> 
 /// also the writes that no manifest has.
 pub fn a_lost_disk_loses_no_text(env: &Env) -> Res<Value> {
     let mut out = BTreeMap::new();
-    for (ack, more) in [("disk", &[][..]), ("bucket", &["--s3-ack", "bucket"][..])] {
+    // (With the log: an upload each 5 s, so the last writes before a kill are in no manifest.)
+    let rare = ["--s3-take-over", "--s3-upload-interval", "5s", "--s3-lease", "20s", "--s3-gc-grace", "1h", "--s3-gc-interval", "10m", "--s3-ack", "bucket"];
+    for (ack, flags) in [("disk", &SLOW_CLEANUP[..]), ("bucket", &rare[..])] {
         let p = format!("pack-lost-{ack}");
         let b = env.bucket(&p)?;
-        let flags = [&SLOW_CLEANUP[..], more].concat();
         let control = Srv::writer(env, &format!("{p}-control"), &format!("{p}-control"), &env.dir(&format!("{p}-control")), &["--s3-upload-interval", "1h", "--s3-lease", "4h"])?;
-        let (mut writes, mut ops) = (Writes::new(91 + more.len() as u64, 700), Vec::new());
+        let (mut writes, mut ops) = (Writes::new(91 + flags.len() as u64, 700), Vec::new());
         let (mut packed, mut in_log) = (0, 0);
         for round in 0..3 {
             let dir = env.dir(&format!("{p}-{round}"));
-            let w = writer(env, env.endpoint.as_deref(), &format!("{p}-w{round}"), &p, &dir, &flags)?;
+            let w = writer(env, env.endpoint.as_deref(), &format!("{p}-w{round}"), &p, &dir, flags)?;
             if round > 0 {
                 as_the_control(&w, &control, &ops, &format!("ack {ack}, machine {round}"))?;
             }
@@ -90,7 +96,7 @@ pub fn a_lost_disk_loses_no_text(env: &Env) -> Res<Value> {
             let m = manifest_with(&b, "a manifest with packs", records(&ops), |m| packs_of(m).len() > round)?;
             if ack == "bucket" {
                 // These are answered, and most of them in no manifest yet.
-                for _ in 0..25 {
+                for _ in 0..4 {
                     send_both(&w, &control, writes.next(), &mut ops)?;
                 }
             }
@@ -101,14 +107,14 @@ pub fn a_lost_disk_loses_no_text(env: &Env) -> Res<Value> {
             bucket_is_whole(&b, false)?;
         }
         let dir = env.dir(&format!("{p}-last"));
-        let w = writer(env, env.endpoint.as_deref(), &format!("{p}-last"), &p, &dir, &flags)?;
+        let w = writer(env, env.endpoint.as_deref(), &format!("{p}-last"), &p, &dir, flags)?;
         let traces = as_the_control(&w, &control, &ops, &format!("ack {ack}, the last machine"))?;
         w.stop()?;
         control.stop()?;
         // The texts did come from packs.
         let to = env.dir(&format!("{p}-restored"));
         magpie_s3::restore(&b, &to, &b.newest().map_err(s)?.ok_or("no manifest")?.0).map_err(s)?;
-        let st = Store::open_read_only(&to).map_err(s)?;
+        let st = sync::read_only(&to).map_err(s)?;
         let rule = magpiedb::testing::pack_rule(&st).map_err(s)?;
         ensure!(rule.packs > 0 && rule.packed > 0, "ack {ack}: no span of the restored store is packed: {rule:?}");
         out.insert(ack, json!({"writes": ops.len(), "traces": traces, "kills": 3, "packs": rule.packs, "packedSpans": rule.packed, "recordsOnlyInTheLog": in_log}));
@@ -134,7 +140,7 @@ pub fn a_question_makes_the_same_requests(env: &Env) -> Res<Value> {
         let m = manifest_with(&b, "every write", records(&ops), |m| !packs_of(m).is_empty())?;
         let _ = std::fs::remove_dir_all(&to);
         magpie_s3::restore(&b, &to, &m).map_err(s)?;
-        let rule = magpiedb::testing::pack_rule(&Store::open_read_only(&to).map_err(s)?).map_err(s)?;
+        let rule = magpiedb::testing::pack_rule(&sync::read_only(&to).map_err(s)?).map_err(s)?;
         newest = Some(rule);
         Ok(rule.packed == rule.documents)
     })?;
@@ -155,7 +161,7 @@ pub fn a_question_makes_the_same_requests(env: &Env) -> Res<Value> {
                         let word = st[&9].spans.values().next().and_then(|t| t.split(' ').next()).unwrap_or("");
                         store.count(&serde_json::from_value(json!({"text": {"words": word}})).map_err(s)?).map_err(s)?
                     }
-                    _ => store.search_query(&serde_json::from_value(json!({"limit": 20})).map_err(s)?).map_err(s)?.spans.len() as u64,
+                    _ => store.search_query(&serde_json::from_value(json!({"limit": 20, "previewChars": 60})).map_err(s)?).map_err(s)?.spans.len() as u64,
                 })
             };
             let answer = ask()?;
@@ -311,7 +317,7 @@ pub fn made_again_during_an_upload(env: &Env) -> Res<Value> {
     bucket_is_whole(&b, false)?;
     let to = env.dir("pack-again-to");
     magpie_s3::restore(&b, &to, &m).map_err(s)?;
-    let st = Store::open_read_only(&to).map_err(s)?;
+    let st = sync::read_only(&to).map_err(s)?;
     magpiedb::testing::pack_rule(&st).map_err(s)?;
     for (t, trace) in state(&ops) {
         let got: BTreeSet<String> = st.get_trace(&trace_id(t)).map_err(s)?.into_iter().map(|sp| sp.input).collect();
@@ -365,7 +371,7 @@ pub fn a_catch_up_killed_at_each_step(env: &Env) -> Res<Value> {
         let (code, said) = run(&d, i as i64 + 1)?;
         ensure!(code == magpie_s3::testing::STOPPED, "step {}, {step:?}: it ended with {code}: {said}", i + 1);
         let is_marked = d.join("s3-restoring").exists();
-        match Store::open_read_only(&d) {
+        match sync::read_only(&d) {
             Ok(st) if is(&st, &before)? => old += 1,
             Ok(st) if is(&st, &after)? => new += 1,
             Ok(_) => return Err(format!("stopped after step {}, {step:?}: a state that no manifest has", i + 1)),
@@ -375,7 +381,7 @@ pub fn a_catch_up_killed_at_each_step(env: &Env) -> Res<Value> {
             }
         }
         magpie_s3::sync(&b, &d, &to, &SyncOptions::default()).map_err(s)?;
-        ensure!(is(&Store::open_read_only(&d).map_err(s)?, &after)?, "stopped after step {}, {step:?}: the next call left other texts", i + 1);
+        ensure!(is(&sync::read_only(&d).map_err(s)?, &after)?, "stopped after step {}, {step:?}: the next call left other texts", i + 1);
         let mut files: Vec<String> = std::fs::read_dir(d.join("packs")).map_err(s)?.flatten().map(|e| format!("packs/{}", e.file_name().to_string_lossy())).collect();
         files.sort();
         ensure!(files.iter().collect::<Vec<_>>() == packs_of(&to), "stopped after step {}, {step:?}: packs/ has {files:?}", i + 1);
@@ -386,7 +392,7 @@ pub fn a_catch_up_killed_at_each_step(env: &Env) -> Res<Value> {
     let r = Reader::open(&b, &env.dir("pack-steps-cache"), ReaderOptions::default()).map_err(s)?;
     let bucket_store = Arc::new(r.store().map_err(s)?);
     r.keep_copy(&copy, Default::default()).map_err(s)?;
-    wait_for("the copy to answer", 60, || Ok(r.copy().is_some_and(|c| c.json()["answers"] == true)))?;
+    wait_for("the copy to answer", 60, || Ok(r.copy().is_some_and(|c| c.answers)))?;
     let sent = r.counters();
     ensure!(is(&r.serving(&bucket_store), &after)? && r.counters() == sent, "the full copy has other texts, or asked the bucket");
     r.stop_copy();

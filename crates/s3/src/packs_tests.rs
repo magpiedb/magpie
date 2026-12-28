@@ -185,7 +185,7 @@ fn pack_names(m: &Manifest) -> Vec<String> {
 }
 
 fn read_only(dir: &Path) -> Store {
-    Store::open_read_only(dir).unwrap()
+    Store::open(dir, Options { read_only: true, ..Default::default() }).unwrap()
 }
 
 /// The files of `packs/` in the store folder `dir`.
@@ -519,7 +519,8 @@ fn a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files() {
     let mut there = BTreeSet::new();
     let mut manifests = 0;
     for (key, taken) in r.s3.take_puts() {
-        assert!(taken, "{key}");
+        // (The second create of the start check is refused on purpose.)
+        assert!(taken || key.starts_with("probe/"), "{key}");
         if key.starts_with("manifest/") {
             let m: Manifest = serde_json::from_slice(&r.s3.bytes(&key).unwrap()).unwrap();
             m.files.values().for_each(|at| assert!(there.contains(&at.key), "{key} names {}, which was not in the bucket yet", at.key));
