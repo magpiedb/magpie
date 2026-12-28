@@ -222,8 +222,8 @@ struct Cfg {
     /// The tight pack (ANU-157, gate 5; docs/agent-pack-job.md), only in a build with the test format: after a commit
     /// the store of the case runs a pack job (`testing::pack_now`), and for one seed in three its own thread runs
     /// jobs all the time (`Options::pack_after`). Every answer must still be the reference's, and rule I4 must hold.
-    /// The case asks every query, text conditions and deletes by them too (gates 6b and 7). No rebuild of the whole
-    /// store and no copy of a commit point: gate 9. Only `model_packs` has it on; with it off the generator takes the same random numbers as before it was there.
+    /// The case asks every query, text conditions and deletes by them too (gates 6b and 7). The rebuild
+    /// of the whole store and the copy of a commit point run too (gate 9a). Only `model_packs` has it on; with it off the generator takes the same random numbers as before it was there.
     packs: bool,
 }
 const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false };
@@ -4420,11 +4420,9 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
             }
             // The upgrade in place (gate R): the rebuild of the folder of a crash, with its tail in the write log,
             // gives the store that its open gives.
-            // (Not with packs: the upgrade in place does not carry a pack yet, gate 9 of ANU-157.)
-            if !g.cfg.packs {
-                whole_rebuild(&format!("{ctx} copy of the copy"), &copy3.0, &manual);
-                count_whole_rebuild(2);
-            }
+            // With packs too: the upgrade carries them (gate 9a of ANU-157).
+            whole_rebuild(&format!("{ctx} copy of the copy"), &copy3.0, &manual);
+            count_whole_rebuild(2);
             let c3 = Store::open(&copy3.0, manual.clone()).unwrap();
             verify(&format!("{ctx} copy of the copy, after a rebuild of the whole store"), &c3, &m, &tids, &[]);
             c3.close().unwrap();
@@ -4889,7 +4887,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             // (the store is the source again, with every answer) and a second rebuild. Not in a case with a control
             // store (`Cfg::rebuild`): its documents are compared one by one, and a rebuilt store has new trace
             // numbers. (The numbers 2 and 3 did nothing before: the cases take the same random numbers as before.)
-            n @ (2 | 3) if control.is_none() && !cfg.packs => {
+            n @ (2 | 3) if control.is_none() => {
                 log!("REBUILD of the whole store");
                 st.close().unwrap();
                 // With the log sink of the case (ANU-122), as every open of this store: the rebuild gives the sink

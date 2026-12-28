@@ -1029,12 +1029,11 @@ impl Drop for Feed {
     }
 }
 
-/// The names of the files of a commit as a manifest has them: the segment files of both indexes, and its packs. Only what
-/// the commit names: a file in work and a pack that no commit names never go to the bucket. Each name once.
+/// The names of the files of a commit as a manifest has them: the segment files of both indexes, and its packs
+/// (`CommitPoint::files`, the one list, also of a backup). Only what the commit names: a file in work and a pack that no commit
+/// names never go to the bucket.
 pub(crate) fn names(cp: &CommitPoint) -> Res<Vec<String>> {
-    let packs = cp.pack_files()?;
-    let segments = cp.files()?.into_iter().filter(|f| !packs.contains(f)).collect::<Vec<_>>();
-    Ok(segments.into_iter().chain(packs).map(|f| f.to_string_lossy().into_owned()).filter(|n| !(plant("skip-del") && n.ends_with(".del"))).collect())
+    Ok(cp.files()?.into_iter().map(|f| f.to_string_lossy().into_owned()).filter(|n| !(plant("skip-del") && n.ends_with(".del"))).collect())
 }
 
 /// The running uploader of a writer.

@@ -73,6 +73,12 @@ struct Looked {
 
 /// The places under `root` that hold one of the words: "<how>: <file>: <word>".
 fn found(root: &std::path::Path, words: &[&str]) -> (std::collections::BTreeSet<String>, Looked) {
+    look_into(root, words, true)
+}
+
+/// `found`. `indexes` false: without part 4, which opens the segments that `meta.json` names one after the other. For a
+/// folder whose store works meanwhile: a merge can remove a segment between the two.
+fn look_into(root: &std::path::Path, words: &[&str], indexes: bool) -> (std::collections::BTreeSet<String>, Looked) {
     use magpiedb::internals::pack::{format, read::Pack};
     let needles: Vec<(String, Vec<u8>)> = words.iter().map(|w| (w.to_string(), needle(w))).collect();
     let mut out = std::collections::BTreeSet::new();
@@ -132,6 +138,9 @@ fn found(root: &std::path::Path, words: &[&str]) -> (std::collections::BTreeSet<
         for block in 0..pack.blocks() {
             see("a popular block of a pack", &name, pack.block_text(block).as_bytes());
         }
+    }
+    if !indexes {
+        return (out, looked);
     }
     // 4. Both indexes, through Tantivy.
     let live = magpiedb::internals::live_folder(root).unwrap_or_else(|_| root.to_path_buf());

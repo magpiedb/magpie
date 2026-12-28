@@ -87,32 +87,6 @@ impl Named {
 
 // ---------- for the crates around this one (gate 9b, crates/s3/docs/agent-pack-bucket.md) ----------
 
-impl crate::CommitPoint {
-    /// The pack files that this commit names, relative to the folder of the span index (`packs/<name>`), next to
-    /// `CommitPoint::files`. Each name has the one form of section 4 (`Named::check`). Empty in every build but the
-    /// test format, which alone has packs.
-    #[doc(hidden)]
-    pub fn pack_files(&self) -> Result<Vec<PathBuf>> {
-        if !crate::testing::NEXT_FORMAT {
-            return Ok(Vec::new());
-        }
-        #[derive(Deserialize)]
-        struct Meta {
-            payload: Option<String>,
-        }
-        #[derive(Deserialize)]
-        struct Payload {
-            #[serde(default)]
-            packs: Vec<Named>,
-        }
-        let bad = |e: serde_json::Error| wrong(format!("the packs of a commit cannot be read: {e}"));
-        let meta: Meta = serde_json::from_slice(&self.spans_meta).map_err(bad)?;
-        let Some(payload) = meta.payload else { return Ok(Vec::new()) };
-        let payload: Payload = serde_json::from_str(&payload).map_err(bad)?;
-        payload.packs.iter().map(|n| n.check().map(|()| n.path())).collect()
-    }
-}
-
 impl crate::Options {
     /// For the tests of the server and of the S3 crate, which cannot see the features of this crate: the store packs
     /// every span older than `after`, looks every `every`, with no quiet time, no least size and small frames.
@@ -312,10 +286,9 @@ impl Open {
         Ok(Loaded { held: Arc::new(self.read(lease, counts)?), _lane: Some(lane) })
     }
 
-    /// A reader of the file for work that is not a search: a pack that is made again (gate 8). It is of its caller
-    /// alone. It takes nothing of the account and never the lane (D-pack-int3-1): such work writes and checks a whole
+    /// A reader of the file for work that is not a search: a pack that is made again (gate 8), and an upgrade in place
+    /// that reads rows (`Set::apart`). It is of its caller alone. It takes nothing of the account and never the lane (D-pack-int3-1): such work writes and checks a whole
     /// pack, and with the lane in its hands every search with no room would wait for it.
-    #[cfg(feature = "test-next-format")]
     pub(crate) fn apart(&self, counts: &Counts) -> Result<Pack> {
         // Compares the footer with the commit, as `pack` does.
         self.open_bound()?;
@@ -461,13 +434,35 @@ fn text_start(bytes: &[u8], whole: bool, chars: usize) -> Option<String> {
 pub(crate) struct Set {
     packs: Vec<Arc<Open>>,
     pub counts: Counts,
+    /// Some: the set of a copy of the store (`Set::apart`), with the readers that it keeps, the last used last.
+    apart: Option<Mutex<Vec<(u64, Arc<Pack>)>>>,
+}
+
+/// The readers that a set of `Set::apart` keeps. Its rows come in the order of time, and packs overlap in time only
+/// where a late span was packed.
+const APART_KEPT: usize = 4;
+
+/// The reader of one row: of the account of the process, or of a set that is apart.
+enum RowReader {
+    Shared(Loaded),
+    Own(Arc<Pack>),
+}
+
+impl std::ops::Deref for RowReader {
+    type Target = Pack;
+    fn deref(&self) -> &Pack {
+        match self {
+            RowReader::Shared(pack) => pack,
+            RowReader::Own(pack) => pack,
+        }
+    }
 }
 
 impl Set {
     /// No pack: every store of a build with no packs, and a reader that has no store (the source of an upgrade).
     pub(crate) fn none() -> Arc<Set> {
         static NONE: OnceLock<Arc<Set>> = OnceLock::new();
-        NONE.get_or_init(|| Arc::new(Set { packs: Vec::new(), counts: Arc::default() })).clone()
+        NONE.get_or_init(|| Arc::new(Set { packs: Vec::new(), counts: Arc::default(), apart: None })).clone()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -510,7 +505,36 @@ impl Set {
         }
         // The counts of a store go on from set to set.
         let counts = if had.packs.is_empty() { Arc::default() } else { had.counts.clone() };
-        Ok(Arc::new(Set { packs, counts }))
+        Ok(Arc::new(Set { packs, counts, apart: None }))
+    }
+
+    /// `open` for a COPY of the store that reads rows (the source of an upgrade in place, D-pack-int4-2): its readers
+    /// are of `Open::apart`. It takes no byte of the account and never the lane, so the searches of other stores of
+    /// the process do not wait for it, and it does not open a pack again for each row when the account has no room.
+    pub(crate) fn apart(dir: &dyn Directory, named: &[Named]) -> Result<Arc<Set>> {
+        let set = Set::open(dir, named, &Set::none())?;
+        if set.is_empty() {
+            return Ok(set);
+        }
+        Ok(Arc::new(Set { packs: set.packs.clone(), counts: set.counts.clone(), apart: Some(Mutex::default()) }))
+    }
+
+    fn reader(&self, open: &Arc<Open>) -> Result<RowReader> {
+        let Some(kept) = &self.apart else { return Ok(RowReader::Shared(open.pack(&self.counts)?)) };
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+        let had = kept.iter().position(|(id, _)| *id == open.named.id).map(|at| kept.remove(at).1);
+        let pack = match had {
+            Some(pack) => pack,
+            None => {
+                // The oldest goes before the next one is read.
+                if kept.len() >= APART_KEPT {
+                    kept.remove(0);
+                }
+                Arc::new(open.apart(&self.counts)?)
+            }
+        };
+        kept.push((open.named.id, pack.clone()));
+        Ok(RowReader::Own(pack))
     }
 
     /// For tests: how many packs have their reader in memory now, the bytes of the largest of them, and the
@@ -529,7 +553,7 @@ impl Set {
     pub(crate) fn get(&self, id: u64) -> Result<&Arc<Open>> {
         match self.packs.binary_search_by_key(&id, |p| p.named.id) {
             Ok(i) => Ok(&self.packs[i]),
-            Err(_) if self.packs.is_empty() => Err(wrong(format!("a document names pack {id}, and this reader has no pack: it reads the index with no store (the upgrade in place does not carry packs yet), or the commit names none"))),
+            Err(_) if self.packs.is_empty() => Err(wrong(format!("a document names pack {id}, and this reader has no pack: it reads the index with no store (`Export::spans_of`), or the commit names none"))),
             Err(_) => Err(wrong(format!("a document names pack {id}, and the commit of this snapshot names no such pack ({} packs)", self.packs.len()))),
         }
     }
@@ -538,7 +562,7 @@ impl Set {
     /// `kept`: the frames that the caller keeps between its rows.
     pub(crate) fn texts(&self, id: u64, row: u64, chars: Option<usize>, kept: &mut Frames) -> Result<[String; 2]> {
         let open = self.get(id)?;
-        let pack = open.pack(&self.counts)?;
+        let pack = self.reader(open)?;
         let Some((row, frame)) = usize::try_from(row).ok().and_then(|r| Some((r, pack.frame_of(r)?))) else {
             return Err(open.damaged(format!("a document names its row {row}, and it has {} rows", pack.rows())));
         };

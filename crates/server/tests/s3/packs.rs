@@ -397,3 +397,32 @@ pub fn a_catch_up_killed_at_each_step(env: &Env) -> Res<Value> {
     r.stop_copy();
     Ok(json!({"steps": steps.len(), "oldState": old, "newState": new, "marked": marked}))
 }
+
+/// The joint of gates 7, 8, 9a and 9b (review/pack-int4.md): the body of the two tests with a bucket in memory
+/// (crates/s3/src/packs_tests.rs), here on the S3 service of the run. The writer is in this process.
+mod joint {
+    include!("../../../s3/tests/support/pack_int4.rs");
+}
+use ::magpie_s3;
+
+/// A panic of the body is the error of the test, and the other tests go on.
+fn body(f: impl FnOnce() -> String) -> Res<Value> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map(|said| json!(said)).map_err(|e| e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|e| e.to_string())).unwrap_or_else(|| "a panic".into()))
+}
+
+pub fn traffic_a_reader_and_a_purge(env: &Env) -> Res<Value> {
+    let mut out = Vec::new();
+    for (name, ack) in [("disk", magpie_s3::Ack::Disk), ("bucket", magpie_s3::Ack::Bucket)] {
+        let p = format!("pack-traffic-{name}");
+        let (b, dir) = (env.bucket(&p)?, env.dir(&p));
+        std::fs::create_dir_all(&dir).map_err(s)?;
+        out.push(body(|| joint::traffic_and_a_purge(&b, &dir, ack, 60))?);
+    }
+    Ok(json!(out))
+}
+
+pub fn many_packs_and_a_large_one(env: &Env) -> Res<Value> {
+    let (b, dir) = (env.bucket("pack-many")?, env.dir("pack-many"));
+    std::fs::create_dir_all(&dir).map_err(s)?;
+    body(|| joint::many_packs_and_a_large_one(&b, &dir))
+}

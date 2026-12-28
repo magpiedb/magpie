@@ -2437,8 +2437,8 @@ pub mod testing {
     pub static UPGRADE_NO_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// What the last upgrade of this process did with packs: [packs carried by a hard link, packs carried by a copy,
     /// packs whose rows became live spans, packed spans carried, previews of them read from a pack, frames of the
-    /// source that it unpacked].
-    pub static UPGRADE_PACKS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+    /// source that it unpacked, readers of packs that it opened].
+    pub static UPGRADE_PACKS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
     /// The rules of this build refuse a span that an older build took (`upgrade::Step::rules_change`): with this
     /// on, `Span::rules` refuses a span of the kind `RULES_CHANGE_KIND`. For the whole process (the rules are asked
     /// on the thread of the caller and on the writer thread).

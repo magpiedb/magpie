@@ -526,7 +526,8 @@ impl Source {
             Some(p) if fields.pk.is_some() => payload_packs(&p, &what)?,
             _ => (Vec::new(), 0),
         };
-        let packs = packs::Set::open(&IndexDir::open(live).map_err(tantivy::TantivyError::from)?, &named, &packs::Set::none())?;
+        // Apart from the account of the searches: other stores of the process answer meanwhile (D-pack-int4-2).
+        let packs = packs::Set::apart(&IndexDir::open(live).map_err(tantivy::TantivyError::from)?, &named)?;
         let (carried, unpack) = carried_packs(&fields, &spans, &packs, false)?;
         let carry = std::sync::Arc::new(carried.iter().map(|n| n.id).collect());
         Ok(Source { fields, index, tindex, spans, traces, span_seq, trace_seq, apart, next_piece, packs, next_pack, carried, carry, unpack: unpack > 0, unpacked: unpack, previews: true })
@@ -1186,6 +1187,7 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
     })();
     drop(source);
     testing::UPGRADE_PACKS[5].store(source_packs.counts[1].load(Relaxed), Relaxed);
+    testing::UPGRADE_PACKS[6].store(source_packs.counts[0].load(Relaxed), Relaxed);
     drop(source_packs);
     let state = match built {
         Ok(state) => state,

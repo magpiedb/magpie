@@ -2,7 +2,8 @@
 //!
 //! `cargo test --release -p magpie-s3 --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format`
 //!
-//! In a normal build only the test of the names says something; the others print NOT RUN. Texts are made up.
+//! In a normal build only the test of the names says something; the others print NOT RUN,
+//! and fail with `PACK_TESTS=require`. Texts are made up.
 //! `PACK_S3_COUNTS=<file>`: where `a_question_reads_a_pack_with_the_same_requests_in_every_run` writes its counts.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,9 +19,11 @@ use crate::{packs, prepare, restore, sync, Ack, Bucket, Manifest, Reader, Reader
 
 include!("../../core/tests/pack_purge_support/scan.rs");
 
-/// True: this build has no packs, and the test says so.
+/// True: this build has no packs, and the test says so. With PACK_TESTS=require (the CI step with the test format) that is
+/// a failure: a test that did not run must not pass there.
 fn no_packs(test: &str) -> bool {
     if !testing::NEXT_FORMAT {
+        assert!(std::env::var("PACK_TESTS").as_deref() != Ok("require"), "{test}: PACK_TESTS=require, and this build makes no packs (--features magpiedb/test-next-format)");
         println!("{test}: NOT RUN: this build makes no packs (--features magpiedb/test-next-format)");
     }
     !testing::NEXT_FORMAT
@@ -526,7 +529,7 @@ fn a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files() {
             let m: Manifest = serde_json::from_slice(&r.s3.bytes(&key).unwrap()).unwrap();
             m.files.values().for_each(|at| assert!(there.contains(&at.key), "{key} names {}, which was not in the bucket yet", at.key));
             // Its packs are those of its own commit, no more and no less.
-            let mut named: Vec<String> = m.point().pack_files().unwrap().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            let mut named: Vec<String> = m.point().packs().unwrap().iter().map(|p| format!("packs/{}", p.2)).collect();
             named.sort();
             assert_eq!(pack_names(&m), named, "{key}");
             manifests += 1;
@@ -657,4 +660,32 @@ fn the_end_of_a_pack_is_what_its_open_reads() {
     let other = r.dir.join("other");
     std::fs::write(&other, "no pack").unwrap();
     assert!(packs::end_of(&std::fs::File::open(&other).unwrap(), 7).is_none() && !packs::file_ok(&other, false));
+}
+
+/// The joint of gates 7, 8, 9a and 9b (review/pack-int4.md), on a bucket in memory. `crates/server/tests/s3/packs.rs` runs
+/// the same body on MinIO.
+mod joint {
+    #![allow(clippy::unused_unit)]
+    include!("../tests/support/pack_int4.rs");
+}
+use crate as magpie_s3;
+
+#[test]
+fn traffic_with_packs_a_reader_backups_and_a_purge() {
+    if no_packs("traffic_with_packs_a_reader_backups_and_a_purge") {
+        return;
+    }
+    for ack in [Ack::Disk, Ack::Bucket] {
+        let dir = Folder::new();
+        println!("{}", joint::traffic_and_a_purge(&Faulty::bucket().1, &dir.0, ack, 60));
+    }
+}
+
+#[test]
+fn a_bucket_with_200_packs_and_a_large_one() {
+    if no_packs("a_bucket_with_200_packs_and_a_large_one") {
+        return;
+    }
+    let dir = Folder::new();
+    println!("{}", joint::many_packs_and_a_large_one(&Faulty::bucket().1, &dir.0));
 }

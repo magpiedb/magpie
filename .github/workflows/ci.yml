@@ -203,8 +203,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: cargo test --release --locked -p magpie-s3 -p magpie-s3-fault
       # The packs of a store in a bucket (src/packs_tests.rs) exist only in the test format (ANU-157). The same folder: this
-      # machine makes no release.
+      # machine makes no release. In a normal build most of them say NOT RUN and pass: here that is a failure (PACK_TESTS).
       - run: cargo test --release --locked -p magpie-s3 --features magpiedb/test-next-format
+        env:
+          PACK_TESTS: require
   # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API. Two machines share
   # its test files (.github/server-tests.py). tests/s3.rs needs a MinIO: the job `s3` runs it.
   server:

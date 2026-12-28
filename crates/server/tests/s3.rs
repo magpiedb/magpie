@@ -3995,6 +3995,8 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("pack_a_purge_leaves_no_text_in_the_bucket", packs::a_purge_leaves_no_text_in_the_bucket, Needs::Packs),
     ("pack_made_again_during_an_upload", packs::made_again_during_an_upload, Needs::Packs),
     ("pack_a_catch_up_killed_at_each_step", packs::a_catch_up_killed_at_each_step, Needs::Packs),
+    ("pack_traffic_a_reader_and_a_purge", packs::traffic_a_reader_and_a_purge, Needs::Packs),
+    ("pack_many_packs_and_a_large_one", packs::many_packs_and_a_large_one, Needs::Packs),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
     ("an_upload_that_begins_late_keeps_the_lease", upgrade::an_upload_that_begins_late_keeps_the_lease, Needs::Proxy),
     ("uploads_that_fail_keep_the_lease", upgrade::uploads_that_fail_keep_the_lease, Needs::Proxy),
