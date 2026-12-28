@@ -652,3 +652,45 @@ fn a_wrong_name_in_the_payload_opens_nothing() {
     assert!(st.get_trace("t0").is_err());
     testing::READ_WAIT_MS.store(10_000, SeqCst);
 }
+
+/// A drop, a delete, a replaced packed span and a late span that stop BETWEEN their two commits (the traces index has
+/// it, the span index has not). The next open ends them. The pack list must go on in the payload of that open.
+#[test]
+fn a_stop_between_the_two_commits_keeps_the_packs() {
+    for how in ["drop", "delete", "replaced", "late"] {
+        for pieces in [true, false] {
+            let tmp = Tmp::new();
+            let spans = fixed(9, 6); // 6 traces, from hour 0 to hour 1.7
+            let mut st: Vec<Store> = ["p", "c"].iter().map(|d| Store::open(tmp.0.join(d), opts(pieces, false)).unwrap()).collect();
+            st.iter().for_each(|s| assert!(s.write(spans.clone()).is_ok() && s.commit().is_ok()));
+            testing::publish_packs(&st[0], &(0..5).map(|t| format!("t{t}")).collect::<Vec<_>>(), None).unwrap();
+            let named = testing::packs(&st[0]);
+            let mut new = spans[7].clone();
+            new.input = "another text".into();
+            if how == "late" {
+                (new.span_id, new.started_at) = ("late".into(), new.started_at - 1);
+            }
+            let act = |s: &Store| -> Result<()> {
+                match how {
+                    "drop" => s.drop_before(H).map(|_| ()),
+                    "delete" => s.delete_traces(&DeleteTraces::TraceIds(vec!["t1".into(), "t5".into()])).map(|_| ()),
+                    _ => s.upsert(vec![new.clone()]).and_then(|_| s.commit()).map(|_| ()),
+                }
+            };
+            act(&st[1]).unwrap();
+            testing::fail_commits(&st[0], 1, 1);
+            let e = act(&st[0]);
+            assert!(e.is_err(), "{how}: the stop did not come");
+            st.clear();
+            for open in 0..2 {
+                st = ["p", "c"].iter().map(|d| Store::open(tmp.0.join(d), opts(pieces, false)).unwrap()).collect();
+                st.iter().for_each(|s| assert!(s.commit().is_ok()));
+                assert_eq!(testing::packs(&st[0]), named, "{how}, pieces {pieces}, open {open}: the packs of the store");
+                testing::pack_rule(&st[0]).unwrap();
+                let left: Known = known(&spans).into_iter().chain([(new.trace_id.clone(), new.span_id.clone())]).filter(|k| st[1].get_span(&k.0, &k.1).unwrap().is_some()).collect();
+                same(&format!("{how}, pieces {pieces}, open {open}"), &reads(&st[0], &left), &reads(&st[1], &left));
+                st.clear();
+            }
+        }
+    }
+}
