@@ -4543,6 +4543,7 @@ fn groups(seed: u64, cfg: Cfg, opts: &Options) -> Option<testing::BulkLimits> {
         start_bytes: [0, 0, 2_000][pick(6, 3) as usize],
         commit_text: if small_queue && pick(7, 2) == 0 { 3_000 } else { 1 << 40 },
         commit_facts: 1 << 40,
+        pieces_bytes: 0,
         commit_log: 1 << 40,
         max_wait_ms: 100,
         slow_ms: pick(2, 3),
@@ -5677,8 +5678,9 @@ fn model_cut() {
         // after a reopen (144 loads; 185 refused over a limit: the small trace caches of the seeds; 283 stored documents
         // read); one reopen in four writes whole texts with pieces off, so mixed hours are loaded too. The load takes
         // cases from row 2 and from "the trace does not share": row 2 hard 14, row 2 proved 34, whole 450 (the floors
-        // of those three are half of that now).
-        for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 225), (12, 20), (15, 400), (16, 6), (17, 7), (18, 17), (19, 40), (20, 50), (23, 8), (24, 70), (25, 90), (27, 140)] {
+        // of those three are half of that now). 2026-12-28: row 2 hard was 6 in four runs of the same seeds and 11 in two, on
+        // two builds; it depends on which thread is first. Its floor is half of the lowest.
+        for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 225), (12, 20), (15, 400), (16, 6), (17, 3), (18, 17), (19, 40), (20, 50), (23, 8), (24, 70), (25, 90), (27, 140)] {
             assert!(done[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::PIECE_NAMES[i], done[i]);
         }
         for (i, floor) in [(1, 350), (2, 850), (4, 250), (6, 300), (7, 45), (8, 200), (9, 14)] {

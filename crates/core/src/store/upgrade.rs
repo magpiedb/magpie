@@ -32,7 +32,7 @@ use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::{Directory, HasLen, Index, Searcher, TantivyDocument, Term};
 
 use super::delete::ByNum;
-use super::{commit_seq, commit_seq_as, live_files, payload_seq_as, reader, refuse, span_sizes, testing, Durability, Options, Store, Undo, WriterLock, TRACES_DIR};
+use super::{commit_seq, commit_seq_as, live_files, payload_seq_as, readers, refuse, span_sizes, testing, Durability, Options, Store, Undo, WriterLock, TRACES_DIR};
 use crate::dir::IndexDir;
 use crate::export::{Entry, Export, Rows};
 use crate::ordered::{ordered, Out};
@@ -467,7 +467,7 @@ impl Source {
             return Err(refuse(format!("{what}: the traces index is behind the spans (commit {trace_seq} < {span_seq})")));
         }
         let fields = Fields::new(&index.schema())?;
-        let (spans, traces) = (reader(&index)?.searcher(), reader(&tindex)?.searcher());
+        let [spans, traces] = readers(&index, &tindex)?.map(|r| r.searcher());
         let next_piece = span_sizes(&index).2;
         let apart = if trace_seq > span_seq { Some(Source::apart(&fields, &traces)?) } else { None };
         Ok(Source { fields, index, tindex, spans, traces, span_seq, trace_seq, apart, next_piece })
