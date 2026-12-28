@@ -41,7 +41,9 @@
 //!
 //! **Pieces (ANU-72, D644 to D647).** A store with pieces makes groups too. Everything that has an order stays with
 //! the one writer thread: which span owns a piece, the numbers, the tables, the proof that a replaced text has no
-//! pointer. A worker gets documents that are finished, and nothing else. What the pieces add to the memory is counted
+//! pointer. The words of the pieces have no order: the writer thread makes them for many texts of a batch at once, with up to
+//! three threads next to it (`plan::finish_all`, D736), while the workers build the groups before. A worker gets documents
+//! that are finished, and nothing else. What the pieces add to the memory is counted
 //! before it is made: the writer's account W is a part of the memory of the load (`limits`); the cut texts of a batch
 //! are in the queue until the batch is done; and the document of a span with a cut text is a copy that the writer
 //! thread makes, so its room is asked for BEFORE that (`Bulk::room`), with the piece fields, the words and the stitches

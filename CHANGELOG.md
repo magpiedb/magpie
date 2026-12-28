@@ -2,6 +2,11 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
+## Unreleased
+
+- **Reading one span, a diff or a page of an agent does far less work.** 100 single spans need 60 times fewer instructions, 20 whole traces half: [F205](docs/FINDINGS.md).
+- **A read-only server on S3 asks the bucket about half as often** for a trace or a span that is not in its cache: [F205](docs/FINDINGS.md).
+
 ## 0.4.0 (2026-12-27)
 
 Repeated text is stored once, by default, so a store of agent traces is much smaller. The store format is the same, so there is no upgrade step.

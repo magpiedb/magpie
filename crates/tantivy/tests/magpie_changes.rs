@@ -393,7 +393,7 @@ fn a_sorted_segment_has_no_links() {
     assert_eq!(COUNTS.linked_docs.load(Ordering::Relaxed), before);
 }
 
-/// The table of the terms starts small, and says the size that Tantivy gives it from the start (change 13): the segments
+/// The table of the terms starts small, and says the size that Tantivy gives it from the start (change 17): the segments
 /// of a load end at the same documents, with the same bytes.
 #[test]
 fn a_load_ends_its_segments_where_tantivy_ends_them() {
@@ -786,6 +786,63 @@ fn a_new_segment_that_cannot_be_written_leaves_nothing() {
         drop(writer);
         goes_on(dir.path(), 1..=1, &what);
     }
+}
+
+/// Blocks that the readers of all segments share (`SharedBlocks`): never more bytes than the limit, but always the last
+/// block; a commit keeps those of the segments that stay, and a merge lets go of those of the segments that went. The
+/// bytes that `Searcher::store_reader` gives of a document are in the block: they hold its text.
+#[test]
+fn the_blocks_of_all_segments_have_one_limit() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut schema = tantivy::schema::Schema::builder();
+    let text = schema.add_text_field("text", tantivy::schema::STORED);
+    let mut index = Index::create_in_ram(schema.build());
+    index.settings_mut().docstore_blocksize = 1_000;
+    let mut writer: IndexWriter = index.writer_with_num_threads(1, 20_000_000).unwrap();
+    writer.set_merge_policy(Box::new(NoMergePolicy));
+    // Documents of about 700 bytes, two in a block of about 1,400; the 41st has 50,000.
+    let mut write = |docs: std::ops::Range<usize>| {
+        for i in docs {
+            writer.add_document(tantivy::doc!(text => format!("{i:06} ").repeat(if i == 40 { 7_000 } else { 100 }))).unwrap();
+        }
+        writer.commit().unwrap();
+    };
+    write(0..20);
+    write(20..40);
+    let blocks = tantivy::store::SharedBlocks::new(10_000);
+    let reader = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).doc_store_blocks(blocks.clone()).try_into().unwrap();
+    let unpacked = || tantivy::store::UNPACKED[0].load(Ordering::Relaxed);
+    // How many blocks a read of these documents of every segment unpacks; each answer is looked at.
+    let read = |docs: std::ops::Range<u32>| {
+        let (s, before) = (reader.searcher(), unpacked());
+        let mut ords: Vec<u32> = (0..s.segment_readers().len() as u32).collect();
+        ords.sort_by_key(|ord| std::cmp::Reverse(s.segment_reader(*ord).max_doc())); // the big document last
+        for ord in ords {
+            for doc in docs.clone().filter(|d| *d < s.segment_reader(ord).max_doc()) {
+                let of = s.doc::<tantivy::TantivyDocument>(tantivy::DocAddress::new(ord, doc)).unwrap();
+                let of = tantivy::schema::Value::as_str(&of.get_first(text).unwrap()).unwrap().to_string();
+                let number: usize = of[..6].parse().unwrap();
+                let bytes = s.store_reader(ord).get_document_bytes(doc).unwrap();
+                assert!(bytes.as_slice().ends_with(of.as_bytes()));
+                assert_eq!((number % 20, of.len()), (doc as usize, if number == 40 { 49_000 } else { 700 }));
+            }
+        }
+        unpacked() - before
+    };
+    assert_eq!((read(0..4), read(0..4)), (4, 0), "two blocks of each segment, and the second time none");
+    assert!(blocks.bytes() > 4 * 1_400 && blocks.bytes() <= 10_000);
+    assert_eq!((read(0..20), read(0..20)), (18, 20), "more than the limit: the oldest went, also before they came again");
+    assert!(blocks.bytes() <= 10_000);
+    assert_eq!(read(0..4), 4);
+    write(40..41);
+    reader.reload().unwrap();
+    assert_eq!(read(1..4), 0, "a commit takes no block of a segment that stays");
+    assert_eq!((read(0..1), blocks.bytes() > 49_000), (1, true), "one block that is larger than the limit");
+    assert_eq!(read(0..1), 3, "it is the last of three segments: it stays alone, and goes when the next one comes");
+    let old = index.searchable_segment_ids().unwrap();
+    writer.merge(&old).wait().unwrap();
+    reader.reload().unwrap();
+    assert_eq!((reader.searcher().segment_readers().len(), blocks.bytes()), (1, 0), "no block of a segment that is gone");
 }
 
 /// A worker that meets a full disk ends, and the caller gets the error of the disk, whoever sees it first: an add after
