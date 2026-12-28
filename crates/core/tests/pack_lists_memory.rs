@@ -133,6 +133,13 @@ fn the_memory_of_the_packs_is_never_over_its_limit() {
             assert!(got.ph_peak[PACKS] <= limit as isize, "{name}: the blocks of the packs had {} bytes in use, over the limit of {limit}", got.ph_peak[PACKS]);
             assert!(got.over[PACKS] <= SLACK, "{name}: {} bytes in use over the bytes that were reserved", got.over[PACKS]);
             assert!(got.allocs[PACKS] > 1000, "{name}: the recorder saw no work of the packs");
+            if limit - floor < bound {
+                // No open of a pack fits the wide part: every reader was made in the lane, for one caller, and none
+                // of them stays in memory when the lane is free again.
+                let loaded = testing::pack_loaded(p.packed()).unwrap().0;
+                assert_eq!(loaded, 0, "{name}: {loaded} readers that were paid from the floor are kept");
+                assert!(state.counts[7] > 0 && state.counts[6] == state.counts[7], "{name}: {:?}", state.counts);
+            }
         }
         testing::set_pack_memory(was.0, was.1);
     }
