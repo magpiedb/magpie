@@ -1148,3 +1148,13 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D722 | BUILT. An owner is looked for in the segment of its reader first, and in another one only while a piece is not found. On S3 each segment that is looked at costs requests. |
 | D723 | BUILT, in our Tantivy. The head of a word list is read when it is asked for, and a column is looked up once by its name. Both cost each read of a store something, with pieces on and off. |
 | D724 | OPEN, a proposal. Blocks of 1 MiB in the S3 reader (now 256 KiB) ask for about half as many requests for a result page, and for 1.2 to 1.6 times the bytes. One trace gets the same number of requests and 4 times the bytes (F205). Not measured on Amazon S3, so the default stays. A new default also needs a rule for a cache folder of the old size: `Reader::open` refuses it today. |
+
+## A quiet store lets go of the facts of its traces (2026-12-28)
+
+| id | decision |
+|---|---|
+| D756 | BUILT. Goes further than D680. After 15 minutes with no write a store also lets go of the facts of the spans of its traces and of the rows of the saved sums. For every store, with pieces and without. Only when each write is in a commit: the next commit needs the facts of the writes that wait, so with those only the tables go, as in D680. |
+
+**What comes back, and when.** The next commit that changes an old trace reads the facts of that trace from the index, once, as after an open. It does the same for a row of the saved sums. No answer changes, and no format.
+
+**The memory goes back to the system.** A store that held 10,000 spans or more then asks the allocator to give its free memory back (`give_back`, as after a load). Without that the allocator of Linux (glibc) keeps it.
