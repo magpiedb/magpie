@@ -627,6 +627,41 @@ pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     Ok(json!({"writes": ops.len(), "manifestsDuringTheUpload": renewed}))
 }
 
+/// F227, with a lease of 10 s for the 60 s of a real server. A long upload begins when the newest manifest is 4 s old, and the
+/// one renewal in it comes 1.9 s late. 0.4.0 counted half a lease from the begin of the upload: no manifest came before
+/// 10.9 s, and a second writer took the store of this one. Now one is due at 5 s.
+pub fn an_upload_that_begins_late_keeps_the_lease(env: &Env) -> Res<Value> {
+    let p = "late-upload";
+    let proxy = env.proxy()?;
+    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "10s"];
+    let w = Srv::writer_at(env, Some(&proxy.endpoint()), "late-w", p, &env.dir("late-w"), &args)?;
+    let mut writes = Writes::new(69, 200);
+    let mut ops = fill(&w, &mut writes, 5)?;
+    w.uploaded(records(&ops))?;
+    pause(1000); // no other manifest of these writes comes after this
+    let b = env.bucket(p)?;
+    let first = b.newest().map_err(s)?.ok_or("no manifest")?.1;
+    // Waits until the manifest of the last upload is `ms` old.
+    let until = |ms: u64| {
+        let old = magpie_s3::now_ms().saturating_sub(first).max(0) as u64;
+        std::thread::sleep(Duration::from_millis((ms * scale()).saturating_sub(old)));
+    };
+    until(4000);
+    let slow = proxy.add(Rule::on("PUT", "/seg/", Fault::Delay(Duration::from_secs(60 * scale()))));
+    let late = proxy.add(Rule::on("PUT", "/manifest/", Fault::Delay(Duration::from_millis(1900 * scale()))).times(1));
+    ops.extend(fill(&w, &mut writes, 1)?);
+    until(10_100);
+    ensure!(proxy.fired(slow) > 0 && proxy.fired(late) > 0, "no upload, or no renewal in it: this run tests nothing");
+    let e = Srv::writer(env, "late-w2", p, &env.dir("late-w2"), &args).err().ok_or_else(|| taken("another writer took the store in the middle of an upload that began late", &w, env, p))?;
+    ensure!(e.contains("another writer may hold"), "{e}");
+    proxy.remove(slow);
+    w.uploaded(records(&ops))?;
+    ensure!(w.storage()?["fenced"].is_null(), "the writer lost the store: {}", w.storage()?);
+    check(&w, &state(&ops), usize::MAX, "the writer after the late upload")?;
+    w.stop()?;
+    Ok(json!({"writes": ops.len()}))
+}
+
 /// Why a second writer could start: what the first one says, and when each manifest came to the bucket.
 fn taken(what: &str, w: &Srv, env: &Env, p: &str) -> String {
     let manifests = env.bucket(p).and_then(|b| b.list("manifest").map_err(s)).map(|l| l.into_iter().map(|o| (o.key, o.modified_ms)).collect::<Vec<_>>());

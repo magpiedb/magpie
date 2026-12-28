@@ -3983,6 +3983,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("ack_off_is_as_the_release_before", ack::off_is_as_the_release_before, Needs::Release),
     ("ack_requests_per_second", ack::requests_per_second, Needs::Bucket),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
+    ("an_upload_that_begins_late_keeps_the_lease", upgrade::an_upload_that_begins_late_keeps_the_lease, Needs::Proxy),
     ("uploads_that_fail_keep_the_lease", upgrade::uploads_that_fail_keep_the_lease, Needs::Proxy),
     ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
     ("upgrade_and_the_copy_of_a_reader", upgrade::and_the_copy_of_a_reader, Needs::OldBuild),
@@ -4001,6 +4002,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
 const MOSTLY_WAITING: &[&str] = &[
     "a_slow_service_still_works",
     "a_long_upload_keeps_the_lease",
+    "an_upload_that_begins_late_keeps_the_lease",
     "uploads_that_fail_keep_the_lease",
     "a_thin_line_is_not_cut",
     "a_start_waits_seconds_for_a_lost_answer",
