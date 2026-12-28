@@ -25,8 +25,14 @@
 //! with a pointer (refused: its pointers become own pieces); what its document gets (refused: the text is whole);
 //! the room of what the table learns (refused: the table stops learning, as at its entry limit). Then the changes
 //! (numbers, entries, POINTED, GLUED), which cannot fail.
+//!
+//! In a load (D736, F210) the words of a text with a pointer come AFTER the changes of the table (`Planned::todo`): they
+//! were most of the work of the writer thread, and they need nothing of the table but what the plan already knows. Their room
+//! is taken before the changes (`Room`), so they cannot be refused later. `finish_all` makes the words of many texts side by
+//! side, a trace on one thread. The order of the decisions, the numbers and the documents is the same as with no load.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use tantivy::tokenizer::{PreTokenizedString, Token};
 
@@ -39,7 +45,7 @@ pub(crate) mod budget;
 mod table;
 
 pub(crate) use budget::{BatchWords, Budget};
-use budget::{Place, Places, STITCH};
+use budget::{Place, Places, STITCH, WORDS_LATER, WORDS_NOW, WORDS_OF_A_HELPER, WORDS_WITH_NO_ROOM};
 pub(crate) use table::{hour_bytes, hours_bytes, Tables};
 use table::Table;
 
@@ -113,8 +119,19 @@ pub(crate) struct Planned {
     /// Counts: new pieces, copies, pointer pieces, hits with other bytes, seams, stitches, entries the table did
     /// not learn (it stopped).
     pub counts: PlanCounts,
+    /// A text of a load whose words are made later (`Room`): until `finish_all` only `own`, `end` and `counts` are there.
+    pub todo: Option<Box<Todo>>,
     /// The bytes of all of the above, charged to W (the last field: it is given back after they are freed).
     pub lease: Held,
+}
+
+/// What the rest of a plan needs, once the table has changed: what each piece is, its number, the seams.
+#[derive(Debug, Clone)]
+pub(crate) struct Todo {
+    is: Vec<Is>,
+    number: Vec<u64>,
+    seam: Vec<bool>,
+    _lease: Held,
 }
 
 impl Planned {
@@ -228,9 +245,9 @@ fn stitch(bw: &BatchWords, cut: &CutText, number: &[u64], i: usize, mut f: impl 
 /// The words of a text with a pointer (D170): each piece's words through the cache (every byte charged before it
 /// is made), W (the words of the pointer pieces that no own piece has, each once, in the order they first come), the
 /// stored preview (a pointer piece starts inside the first 200 characters), and the room of
-/// the stitches of every pair that can be a seam. Refused: nothing of the table changed; the cache may hold records
-/// of this text's numbers, which the caller empties when the numbers are not taken.
-fn words(bw: &mut BatchWords, cut: &CutText, is: &[Is], number: &[u64], lease: &mut Lease) -> Result<Words, Refused> {
+/// the stitches of every pair that can be a seam (`seam`: when they are known). Refused: nothing of the table changed;
+/// the cache may hold records of this text's numbers, which the caller empties when the numbers are not taken.
+fn words_in(bw: &mut BatchWords, cut: &CutText, is: &[Is], number: &[u64], seam: Option<&[bool]>, lease: &mut Lease) -> Result<Words, Refused> {
     let n = cut.pieces.len();
     for i in 0..n {
         bw.piece(number[i], &cut.text[start(cut, i)..cut.pieces[i].0], cut.pieces[i].1 - first_pos(cut, i))?;
@@ -252,11 +269,25 @@ fn words(bw: &mut BatchWords, cut: &CutText, is: &[Is], number: &[u64], lease: &
     let preview = preview(cut, is, lease)?;
     // The stitches: every pair of pieces that are not both own can be a seam.
     let (mut tokens, mut bytes) = (0usize, 0usize);
-    for i in (1..n).filter(|i| !(own(is[*i - 1]) && own(is[*i]))) {
+    for i in (1..n).filter(|i| seam.map_or(!(own(is[*i - 1]) && own(is[*i])), |s| s[*i])) {
         stitch(bw, cut, number, i, |_, id| (tokens, bytes) = (tokens + 1, bytes.saturating_add(pm::block(bw.word(id).len()))));
     }
     lease.grow(pm::vec_bytes::<Token>(tokens).saturating_add(bytes), Why::Plan)?;
     Ok(Words { w, preview })
+}
+
+/// `words_in`; refused, the cache is emptied (a text boundary) and asked again once when it held earlier texts.
+fn words(bw: &mut BatchWords, cut: &CutText, is: &[Is], number: &[u64], seam: Option<&[bool]>, lease: &mut Lease) -> Result<Words, Refused> {
+    let had = bw.held();
+    words_in(bw, cut, is, number, seam, lease).or_else(|refused| {
+        lease.shrink(lease.bytes());
+        if !had {
+            return Err(refused);
+        }
+        bw.empty();
+        bw.budget().count(4, 1);
+        words_in(bw, cut, is, number, seam, lease).inspect_err(|_| lease.shrink(lease.bytes()))
+    })
 }
 
 /// The stored preview of a text with a pointer: its first 200 characters when a pointer piece starts inside them.
@@ -275,8 +306,8 @@ fn preview(cut: &CutText, is: &[Is], lease: &mut Lease) -> Result<Option<String>
 
 /// Steps 5 to 8 of 3.5 for one cut text of a span in `hour` of a trace that shares. None: the text is written whole
 /// (the hour is PLAIN; or, gate 6, no room in W for a new hour or for the plan: counted in `bw.budget()`). `next`:
-/// the counter of piece numbers.
-pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, next: &mut u64, bw: &mut BatchWords) -> Option<Planned> {
+/// the counter of piece numbers. `room`: in a load, the words of a text with a pointer can be made later (`Planned::todo`).
+pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, next: &mut u64, bw: &mut BatchWords, room: Option<&mut Room>) -> Option<Planned> {
     let _in = pm::enter(Phase::Writer);
     bw.batch(here.batch);
     if tables.plain(hour) {
@@ -288,7 +319,7 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     }
     let n = cut.pieces.len();
     // The scratch (declared first: it is given back after the buffers it pays for are freed).
-    let Ok(_scratch) = bw.budget().w().lease(scratch_bytes(n), Why::Plan) else {
+    let Ok(scratch) = bw.budget().w().lease(scratch_bytes(n), Why::Plan) else {
         bw.budget().count(0, 1);
         return None;
     };
@@ -298,25 +329,20 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     let mut to = *next;
     let mut number = numbers(&is, &mut to);
     let mut lease = bw.budget().w().empty();
-    let mut prep = None;
+    let (mut prep, mut later) = (None, false);
     if is.iter().any(|x| !own(*x)) {
-        // The words: refused, the cache is emptied (a text boundary) and asked again once when it held earlier
-        // texts; refused again, the pointers of this text become own pieces (decided before anything of the table
-        // changes).
-        let had = bw.held();
-        let mut got = words(bw, cut, &is, &number, &mut lease);
-        if got.is_err() && had {
-            bw.empty();
-            bw.budget().count(4, 1);
-            lease.set(0, Why::Plan).expect("a lease gives back");
-            got = words(bw, cut, &is, &number, &mut lease);
+        // The words: later, when they have their room now. Else now: refused, the pointers of this text become own pieces
+        // (decided before anything of the table changes).
+        later = room.is_some_and(|r| r.make(cut, &is, &number, table));
+        if !later {
+            bw.budget().count(WORDS_NOW, 1);
         }
-        match got {
-            Ok(w) => prep = Some(w),
-            Err(_) => {
+        match (!later).then(|| words(bw, cut, &is, &number, None, &mut lease)) {
+            None => {}
+            Some(Ok(w)) => prep = Some(w),
+            Some(Err(_)) => {
                 bw.empty();
                 bw.budget().count(2, 1);
-                lease.set(0, Why::Plan).expect("a lease gives back");
                 is.iter_mut().filter(|x| !own(**x)).for_each(|x| *x = Is::Alone);
                 to = *next;
                 number = numbers(&is, &mut to);
@@ -325,7 +351,7 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     }
     // What the document gets: no room, the text is whole (and the numbers of this text are not taken: the cache
     // forgets what it took for them).
-    if lease.grow(output_bytes(&is), Why::Plan).is_err() {
+    if !later && lease.grow(output_bytes(&is), Why::Plan).is_err() {
         if prep.is_some() {
             bw.empty();
         }
@@ -371,7 +397,147 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     out.counts.new = (0..n).filter(|i| is[*i] == Is::New).count() as u64;
     let mut seam = vec![false; n];
     mark(tables.table_mut(hour).expect("made above"), bw.places(), here, &is, &number, Some(&mut seam), &mut out.counts);
+    if later {
+        let mut scratch = scratch;
+        let lists = pm::vec_bytes::<Is>(n) + pm::vec_bytes::<u64>(n) + pm::vec_bytes::<bool>(n);
+        scratch.set((lists + pm::block(size_of::<Todo>())).min(scratch.bytes()), Why::Plan).expect("a lease gives back");
+        out.todo = Some(Box::new(Todo { is, number, seam, _lease: Held(Some(scratch)) }));
+        return Some(out);
+    }
     Some(finish(bw, cut, &is, &number, &seam, prep, out, lease))
+}
+
+/// The room of the texts of a load whose words are made later, side by side (`finish_all`): what they need at most, held
+/// by one lease of W from before the table changes until they are made. So nothing can be refused after the change.
+/// (Words were 24 to 66% of the time of the one writer thread of a load with pieces: F210.)
+pub(crate) struct Room {
+    lease: Lease,
+    /// The limit of the word cache.
+    cache: usize,
+}
+
+/// What the rests of the plans of one step of `finish_all` may need, in W, next to the word cache.
+const LATER_BYTES: usize = 48 << 20;
+/// What `Room` leaves free in W: for the tables of the batch in work. A table with no room would stop learning.
+const LEFT_FOR_TABLES: usize = 16 << 20;
+
+impl Room {
+    pub fn new(budget: &Budget) -> Room {
+        Room { lease: budget.w().empty(), cache: budget.words().limit() }
+    }
+
+    /// Gives the room back: every text that has a part of it is finished, or is finished next.
+    pub fn free(&mut self) {
+        self.lease.shrink(self.lease.bytes());
+    }
+
+    /// Do these texts need the room that the waiting ones hold? Then those are finished first. (A guess: `make` counts.)
+    pub fn full<'a>(&self, cuts: impl Iterator<Item = &'a CutText> + Clone) -> bool {
+        let more = cuts.clone().map(|c| 3 * c.text.len() + (64 << 10)).sum::<usize>();
+        self.lease.bytes() > 0
+            && (self.lease.bytes() + more > self.cache + LATER_BYTES || self.lease.account().room() < more + LEFT_FOR_TABLES || cuts.clone().any(|c| !self.fits(c)))
+    }
+
+    /// Do the words of the text surely fit an empty word cache? In lower case a text has at most one and a half times its
+    /// bytes, and a position has at most two words (`tokenizer::Words::variant`). A word takes 31 bytes of the lists and of
+    /// the index of the cache, each of them holds its old buffer while it grows, and 4 bytes in the record of each piece.
+    fn fits(&self, cut: &CutText) -> bool {
+        let (bytes, tokens) = most(cut);
+        (3 * bytes).saturating_add(70 * tokens).saturating_add(512 * cut.pieces.len() + (64 << 10)) <= self.cache
+    }
+
+    /// Makes room for the rest of the plan of one text (`words`, `output_bytes`), and once for a full word cache. False: the
+    /// words do not surely fit an empty cache, or W has no room. Then they are made now.
+    fn make(&mut self, cut: &CutText, is: &[Is], number: &[u64], table: &Table) -> bool {
+        let (bytes, tokens) = most(cut);
+        let seams = (1..is.len()).filter(|&i| !glued(is, number, table, i)).count();
+        let stitched = (4 * STITCH as usize * seams).min(2 * tokens);
+        let need = pm::block(bytes + tokens)
+            .saturating_add(pm::block(4 * KEPT_PREVIEW_CHARS))
+            .saturating_add(pm::vec_bytes::<Token>(stitched) + (384 * stitched).min(2 * bytes + 32 * stitched))
+            .saturating_add(output_bytes(is))
+            .saturating_add(if self.lease.bytes() == 0 { self.cache } else { 0 });
+        self.fits(cut) && self.lease.account().room() >= need.saturating_add(LEFT_FOR_TABLES) && self.lease.grow(need, Why::Plan).is_ok()
+    }
+}
+
+/// The most bytes in lower case, and the most words, that a cut text has.
+fn most(cut: &CutText) -> (usize, usize) {
+    (cut.text.len() + cut.text.len() / 2, 2 * cut.pieces.last().map_or(0, |p| p.1 as usize))
+}
+
+/// One text whose plan `finish_all` finishes: the number of its trace, and the text.
+pub(crate) type Rest<'a> = (u64, &'a CutText, &'a mut Planned);
+
+/// Finishes the plans of these texts (`Planned::todo`) on up to `threads` threads, this one is one of them. The texts of
+/// a trace stay together and in their order: they have the same pieces, and a thread reads the words of a piece once.
+/// The room that `Room` made for them is free now. What a text gets does not depend on the thread or on the others.
+pub(crate) fn finish_all(budget: &Budget, threads: usize, mut rests: Vec<Rest>) {
+    rests.sort_by_key(|r| r.0);
+    let mut traces: Vec<&mut [Rest]> = rests.chunk_by_mut(|a, b| a.0 == b.0).collect();
+    // The largest first: the last thread to end then ends soon after the others.
+    traces.sort_by_key(|t| std::cmp::Reverse(t.iter().map(|r| r.1.text.len()).sum::<usize>()));
+    let threads = threads.min(traces.len());
+    let (queue, left) = (Mutex::new(traces.into_iter()), Mutex::new(Vec::new()));
+    let work = |note: usize| {
+        let mut bw = BatchWords::new(budget.clone());
+        loop {
+            let Some(trace) = queue.lock().unwrap().next() else { return };
+            for rest in trace {
+                match finish_one(&mut bw, rest.1, rest.2) {
+                    Ok(()) => budget.count(note, 1),
+                    // The other threads have the room of the cache now.
+                    Err(_) => left.lock().unwrap().push(rest),
+                }
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..threads {
+            // No thread left in the system: the others do the work.
+            let _ = std::thread::Builder::new().name("magpie-words".into()).spawn_scoped(s, || work(WORDS_OF_A_HELPER));
+        }
+        work(WORDS_LATER);
+    });
+    for (_, cut, plan) in left.into_inner().unwrap() {
+        // Alone, with an empty cache, a text has its room (`Room::make`). A refusal here is a wrong count of ours: the table
+        // has the pieces already, so the text is finished with no limit, and it is counted.
+        match finish_one(&mut BatchWords::new(budget.clone()), cut, plan) {
+            Ok(()) => budget.count(WORDS_LATER, 1),
+            Err(_) => {
+                budget.count(WORDS_WITH_NO_ROOM, 1);
+                rest_of(&mut BatchWords::new(Budget::unmetered()), cut, plan).expect("an account with no limit");
+            }
+        }
+    }
+}
+
+/// The rest of one plan (`rest_of`), in the phase of the writer: its bytes are of W.
+fn finish_one(bw: &mut BatchWords, cut: &CutText, plan: &mut Planned) -> Result<(), Refused> {
+    let _in = pm::enter(Phase::Writer);
+    rest_of(bw, cut, plan)
+}
+
+/// The rest of one plan: its words and what the document gets. Refused: nothing changed.
+fn rest_of(bw: &mut BatchWords, cut: &CutText, plan: &mut Planned) -> Result<(), Refused> {
+    let Some(todo) = &plan.todo else { return Ok(()) };
+    let mut lease = bw.budget().w().empty();
+    let prep = words(bw, cut, &todo.is, &todo.number, Some(&todo.seam), &mut lease)?;
+    lease.grow(output_bytes(&todo.is), Why::Plan)?;
+    let mut out = std::mem::take(plan);
+    let todo = out.todo.take().expect("looked at above");
+    *plan = finish(bw, cut, &todo.is, &todo.number, &todo.seam, Some(prep), out, lease);
+    Ok(())
+}
+
+/// Step 8 of 3.5: is piece `i` glued to the one before it? Two own pieces, or two pointers whose numbers follow each other
+/// when the table says it of the first.
+fn glued(is: &[Is], number: &[u64], table: &Table, i: usize) -> bool {
+    match (own(is[i - 1]), own(is[i])) {
+        (true, true) => true,
+        (false, false) => number[i] == number[i - 1] + 1 && table.glued(number[i - 1]),
+        _ => false,
+    }
 }
 
 /// Where the bytes of piece `i` of a text of the batch in work are.
@@ -519,15 +685,7 @@ pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old:
     let mut lease = bw.budget().w().empty();
     let mut prep = None;
     if is.iter().any(|x| !own(*x)) {
-        let had = bw.held();
-        let mut got = words(bw, cut, &is, &number, &mut lease);
-        if got.is_err() && had {
-            bw.empty();
-            bw.budget().count(4, 1);
-            lease.set(0, Why::Keep).expect("a lease gives back");
-            got = words(bw, cut, &is, &number, &mut lease);
-        }
-        match got {
+        match words(bw, cut, &is, &number, None, &mut lease) {
             Ok(w) => prep = Some(w),
             Err(_) => {
                 bw.budget().count(5, 1);
@@ -543,9 +701,7 @@ pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old:
     // `adopt` and `keep` do not change (the own pairs of an old run are glued since its plan or its load).
     let mut seam = vec![false; n];
     for i in 1..n {
-        let glued = (own(is[i - 1]) && own(is[i]))
-            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.glued(number[i - 1]));
-        seam[i] = !glued;
+        seam[i] = !glued(&is, &number, table, i);
     }
     out.counts.seams = seam.iter().filter(|s| **s).count() as u64;
     let planned = finish(bw, cut, &is, &number, &seam, prep, out, lease);
@@ -604,12 +760,10 @@ fn mark(table: &mut Table, places: &Places, here: &Here, is: &[Is], number: &[u6
     let mut seams = 0;
     let mut out = seam;
     for i in 1..n {
-        let glued = if own(is[i - 1]) && own(is[i]) {
+        if own(is[i - 1]) && own(is[i]) {
             table.glue(number[i - 1]);
-            true
-        } else {
-            !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.glued(number[i - 1])
-        };
+        }
+        let glued = glued(is, number, table, i);
         if let Some(s) = out.as_deref_mut() {
             s[i] = !glued;
         }
@@ -999,8 +1153,12 @@ mod tests {
     /// output, the same piece again in one text, owners in the same batch (the compare of bytes) and in earlier
     /// batches, two hours, a small table limit (the stop place), and (with the hook of the hash) pieces of one
     /// length that have one hash and other bytes.
+    ///
+    /// And the plan of a load, whose words are made later on three threads (`finish_all`): the same plan, W word for word.
+    /// In one seed of five the word cache has no room at all by then: the texts are finished all the same.
     #[test]
     fn the_plan_is_the_reference() {
+        let mut side = [0u64; 4];
         // What the plans made: [texts with a pointer, pointer pieces, seams, stitches, hits with other bytes, copies,
         // not learned, texts with W, the same piece again in one text, the cache emptied for room].
         let mut seen = [0u64; 10];
@@ -1010,6 +1168,7 @@ mod tests {
             let limit = if seed % 4 == 0 { 9 } else { TABLE_LIMIT };
             let (mut new, mut old) = (Tables::new(limit, pm::unmetered()), OldTables::new(limit));
             let (mut next_new, mut next_old) = (0u64, 0u64);
+            let (mut load, mut next_load) = (Tables::new(limit, pm::unmetered()), 0u64);
             let mut history = String::new();
             let mut made: Vec<String> = Vec::new();
             for batch in 1..=6u64 {
@@ -1049,7 +1208,10 @@ mod tests {
                 // shapes that surely empty it).
                 pm::set_test_limit("words", (seed % 4 == 1).then_some(1 << 20));
                 let mut words = bw();
+                let mut words_load = bw();
                 pm::set_test_limit("words", None);
+                let mut room = Room::new(words_load.budget());
+                let mut later: Vec<(u64, CutText, Planned, String)> = Vec::new();
                 for (k, item) in items.iter().enumerate() {
                     let hour = (batch as i64 / 4) * 3_600_000;
                     for which in 0..2 {
@@ -1064,7 +1226,7 @@ mod tests {
                             cut_text(&item[which], hour.div_euclid(3_600_000), &h)
                         };
                         let here = Here { batch, item: k as u32, which: which as u8, texts: &texts };
-                        let a = plan(&mut new, hour, &cut, &here, &mut next_new, &mut words);
+                        let a = plan(&mut new, hour, &cut, &here, &mut next_new, &mut words, None);
                         seen[9] += words.budget().counts()[4];
                         assert_eq!(words.budget().counts()[..4], [0, 0, 0, 0], "seed {seed}: no text is whole, own or stopped for room");
                         let b = plan_reference(&mut old, hour, &cut, &here, &mut next_old);
@@ -1082,16 +1244,35 @@ mod tests {
                         assert_eq!(rest(&a), rest(&b), "seed {seed}, batch {batch}, item {k}, text {which}: the plans differ");
                         assert_eq!(state(&new), old_state(&old), "seed {seed}, batch {batch}, item {k}: the tables differ");
                         assert_eq!(next_new, next_old);
+                        let c = plan(&mut load, hour, &cut, &here, &mut next_load, &mut words_load, Some(&mut room));
+                        assert_eq!((state(&load), next_load, c.is_some()), (state(&new), next_new, a.is_some()), "seed {seed}, batch {batch}, item {k}: the load");
+                        if let (Some(a), Some(c)) = (a, c) {
+                            later.push((k as u64 % 5, cut, c, format!("{a:?}")));
+                        }
                     }
                 }
+                words_load.empty();
+                room.free();
+                if seed % 5 == 0 {
+                    words_load.budget().words().refuse_from_now(1, 0);
+                }
+                finish_all(words_load.budget(), 3, later.iter_mut().map(|(trace, cut, plan, _)| (*trace, &*cut, plan)).collect());
+                for (_, _, plan, want) in &later {
+                    assert_eq!(&format!("{plan:?}"), want, "seed {seed}, batch {batch}: a plan that is finished later");
+                }
+                (0..4).for_each(|i| side[i] += words_load.budget().w().notes()[WORDS_NOW + i]);
+                drop(later);
+                assert_eq!(words_load.budget().w().reserved(), words_load.places().bytes(), "every byte is given back");
                 if batch == 3 {
                     // A dirty hour: both PLAIN, and an old version lost in the other.
                     new.make_plain(0);
                     old.make_plain(0);
+                    load.make_plain(0);
                 }
             }
         }
-        eprintln!("the_plan_is_the_reference saw {seen:?}");
+        eprintln!("the_plan_is_the_reference saw {seen:?}, words made {side:?}");
+        assert!(side[0] == 0 && side[1..].iter().all(|n| *n >= 3), "[now, later, by a helper, with no room]: {side:?}");
         assert!(seen[..9].iter().all(|n| *n >= 3), "a shape is missing: {seen:?}");
     }
 
@@ -1111,7 +1292,7 @@ mod tests {
         for (k, t) in texts.iter().enumerate() {
             let cut = cut_text(t, 0, &h);
             let here = Here { batch: 1, item: k as u32, which: 0, texts: &items };
-            let p = plan(&mut new, 0, &cut, &here, &mut a, &mut words).unwrap();
+            let p = plan(&mut new, 0, &cut, &here, &mut a, &mut words, None).unwrap();
             let r = plan_reference(&mut old, 0, &cut, &here, &mut b).unwrap();
             assert!(p.recipe.is_some(), "text {k} points to itself");
             assert_eq!(format!("{:?}", Planned { words: None, ..p.clone() }), format!("{:?}", Planned { words: None, ..r.clone() }), "text {k}");
@@ -1136,7 +1317,7 @@ mod tests {
         let mut tables = Tables::new(TABLE_LIMIT, pm::unmetered());
         let mut next = 0;
         let mut words = bw();
-        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next, &mut words).unwrap();
+        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next, &mut words, None).unwrap();
         let (old, before, at) = (planned.own, state(&tables), next);
         assert!(trial(&tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &[[Some(text.replacen("w0 ", "w9 ", 1)), None]] }, old, &mut words).is_none(), "the old text in memory with other bytes");
         // Another batch: the hash of the text is trusted.
@@ -1172,12 +1353,12 @@ mod tests {
         let texts = vec![[Some(text.clone()), None]];
         let mut tables = Tables::new(TABLE_LIMIT, pm::unmetered());
         let mut next = 0;
-        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next, &mut bw()).expect("an hour with a table");
+        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next, &mut bw(), None).expect("an hour with a table");
         let (first, count) = planned.own;
         assert_eq!((first, count as usize), (0, cut.pieces.len()));
         // All entries there, none POINTED: proved, and they go.
         let mut t2 = Tables::new(TABLE_LIMIT, pm::unmetered());
-        plan(&mut t2, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut 0, &mut bw()).unwrap();
+        plan(&mut t2, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut 0, &mut bw(), None).unwrap();
         assert!(t2.lose(0, first, count));
         assert_eq!(t2.entries(), 0);
         // One entry missing below the stop place (there is none: the table learned all): a doubt, nothing goes.

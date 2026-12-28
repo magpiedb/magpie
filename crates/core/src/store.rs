@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, EnableScoring, Query, TermQuery, TermSetQuery, Weight};
 use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::store::{Compressor, ZstdCompressor};
+use tantivy::store::{Compressor, SharedBlocks, ZstdCompressor};
 use tantivy::schema::Value;
 use tantivy::directory::{Directory, RamDirectory, WatchCallback, WatchHandle};
 use tantivy::index::{IndexMeta, SegmentComponent, SegmentId};
@@ -1834,8 +1834,12 @@ pub mod testing {
         /// The byte limit of the cache of pieces of every resolver of owners made on this thread (the reads of a test;
         /// not the writer's rebuild, which runs on the writer thread). None: the limits of the design (owners.rs).
         pub static OWNER_CACHE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-        /// The pieces that `get_trace` kept for other documents of the trace, in all its calls on this thread (D611).
-        pub static TRACE_KEPT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The spans that `get_trace` put together only after it read every document of the trace (an owner comes after
+        /// its user), in all its calls on this thread.
+        pub static TRACE_WAITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The places of texts that the resolver of owners looked at while it read owners (owners.rs `read_owner`): one for
+        /// each piece that a pointer names, not the whole text again for each owner.
+        pub static OWNER_PLACES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     pub(crate) fn doc_read(seg: u32, doc: u32) {
         DOC_READS.with_borrow_mut(|r| {
@@ -1896,6 +1900,11 @@ pub mod testing {
     /// Gate 6: the counts of the budget of a writer store (`plan::budget::COUNT_NAMES`: what it did for room).
     pub fn budget_counts(store: &super::Store) -> [u64; 11] {
         store.accounts.as_ref().map_or([0; 11], |b| std::array::from_fn(|i| b.w().notes()[i]))
+    }
+    /// The texts with a pointer by who made their words (`plan::budget`): the writer thread before the table changed, the
+    /// writer thread later in a load, a thread next to it, and with no room (0 in a correct build).
+    pub fn words_made(store: &super::Store) -> [u64; 4] {
+        store.accounts.as_ref().map_or([0; 4], |b| std::array::from_fn(|i| b.w().notes()[crate::plan::budget::WORDS_NOW + i]))
     }
     /// Gate 6 (the ledger of the window, rule G6-BUDGET; the design of gate 6, 2.6 (a) and (c)): the three byte
     /// budgets of one store as JSON, read when it is called. W and its two sublimits (`words`, `reload`; null for a
@@ -2406,6 +2415,34 @@ struct Item {
     at_least: u64,
 }
 
+/// The documents of a batch whose texts wait for the rest of their plans, in the order of the writes. With no load it is one:
+/// `Writer::finish_texts` comes after each span.
+struct Waiting {
+    docs: Vec<WaitingDoc>,
+    room: crate::plan::Room,
+    /// Of the documents of the batch that the group has: their text and the memory they hold.
+    text: usize,
+    held: usize,
+}
+
+struct WaitingDoc {
+    /// Its place in the batch, and the number of its trace.
+    item: usize,
+    trace: u64,
+    doc: TantivyDocument,
+    text: usize,
+    held: usize,
+    plans: [Option<Planned>; 2],
+    /// Of a plan that is not finished: the cut text, without the text itself (`Writer::batch_texts` has it).
+    cuts: [Option<Box<CutText>>; 2],
+}
+
+/// The threads that make the words of the texts of a load, at most (`plan::finish_all`, F210); never more than the load has
+/// workers.
+const WORD_THREADS: usize = 4;
+/// With less text than this a thread costs more than it brings.
+const WORD_THREADS_FROM: usize = 256 << 10;
+
 /// A write, ready for the index: validated, documents built.
 enum Prepared {
     /// Per span: its trace id, its fact, its text bytes, its document, and how many pieces its input and its
@@ -2811,11 +2848,14 @@ impl Writer {
                     }
                     self.hold_merges(true);
                 }
-                let (mut batch_text, mut batch_held) = (0, 0);
+                let mut waiting = Waiting { docs: Vec::new(), room: crate::plan::Room::new(self.batch_words.budget()), text: 0, held: 0 };
                 for (k, item) in items.into_iter().enumerate() {
                     let Item { trace_id, mut fact, text, texts, mut doc, held, mut cuts, kept, at_least } = item;
-                    // What the group gets: less text and other bytes when the writer plans a text of the span (below).
-                    let (mut group_text, mut group_held) = (text as usize, held);
+                    // What waits goes first when the room gets full, and when this `upsert` takes a span of it out of the group.
+                    let taken = |s: &Self| replace && s.pending.get(&trace_id).is_some_and(|p| p.facts.has(&fact.span_id));
+                    if waiting.room.full(cuts.iter().flatten().map(|c| &**c)) || (!waiting.docs.is_empty() && taken(self)) {
+                        self.finish_texts(&mut waiting)?;
+                    }
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
                     self.next_piece = self.next_piece.max(at_least);
                     // The reference of the span: where its JSON is in the write log or the spool (3.8). It stays
@@ -2906,6 +2946,7 @@ impl Writer {
                         p.tables.is_none() && cut_text > 0 && !p.tried && !p.new && !p.reset && !p.stale && on && !self.replaying && (again || self.purse.pays(cut_text))
                     };
                     if load {
+                        self.room_for_more(&mut waiting)?;
                         self.load(&trace_id, cut_text, place);
                     }
                     // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
@@ -3013,6 +3054,9 @@ impl Writer {
                             }
                         }
                     }
+                    if old.iter().any(Option::is_some) {
+                        self.room_for_more(&mut waiting)?;
+                    }
                     let p = self.pending.get_mut(&trace_id).expect("numbered above");
                     // The test hook of the dirty mark (change 3a-2): it marks the hour of the span that is written.
                     if forced && !p.dirty.contains_key(&hour) {
@@ -3077,6 +3121,7 @@ impl Writer {
                     // A write to a dirty hour is not given to the index: the rebuild of the hour adds it, whole
                     // (3.2). Its fact, its reference and its delete (for an `upsert`) are made as for any write.
                     let dirty = p.dirty.contains_key(&hour);
+                    let mut plans: [Option<Planned>; 2] = [None, None];
                     if dirty {
                         fact.pieces = None; // not known: the rebuild writes the span whole
                         let n = cuts.iter().flatten().count();
@@ -3086,7 +3131,6 @@ impl Writer {
                     } else {
                         // 3.5, steps 4 to 8, for each cut text: planned with the table of the trace and hour, or
                         // whole (a trace that does not share, a PLAIN hour, the option off).
-                        let mut plans: [Option<Planned>; 2] = [None, None];
                         let mut counts = [0u64; 32];
                         // 3.6: every kept text first says where its bytes are (`adopt`: this span), before any text
                         // is finished or planned: a pointer from one text of the span into the other then sets no
@@ -3099,7 +3143,7 @@ impl Writer {
                         }
                         let order = if trials[1].is_some() && trials[0].is_none() { [1, 0] } else { [0, 1] };
                         for which in order {
-                            let Some(c) = cuts[which].take() else { continue };
+                            let Some(mut c) = cuts[which].take() else { continue };
                             let len = c.text.len() as u64;
                             let kept = trials[which].take().zip(old[which].map(|(h, _)| h));
                             let was_kept = kept.is_some();
@@ -3112,7 +3156,9 @@ impl Writer {
                                 }
                                 (Some(tables), true) => {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
-                                    let planned = plan(tables, hour, &c, &here, &mut self.next_piece, &mut self.batch_words);
+                                    // In a load the words of the text can wait: `finish_texts` makes those of many texts.
+                                    let room = self.bulk.on().then_some(&mut waiting.room);
+                                    let planned = plan(tables, hour, &c, &here, &mut self.next_piece, &mut self.batch_words, room);
                                     if planned.is_none() {
                                         (counts[12], counts[13]) = (counts[12] + 1, counts[13] + len);
                                     }
@@ -3131,51 +3177,40 @@ impl Writer {
                             if let Some(pl) = planned.as_ref().filter(|_| !was_kept) {
                                 let c = pl.counts;
                                 counts[0] += 1;
-                                counts[1] += pl.recipe.is_some() as u64;
+                                counts[1] += (pl.recipe.is_some() || pl.todo.is_some()) as u64;
                                 for (i, n) in [(2, c.new), (3, c.pointers), (4, c.copies), (5, c.other_bytes), (6, c.seams), (7, c.stitches), (8, pl.preview.is_some() as u64), (9, c.not_learned)] {
                                     counts[i] += n;
                                 }
                             }
                             plans[which] = planned;
-                            self.batch_texts[k][which] = Some(c.text);
+                            self.batch_texts[k][which] = Some(std::mem::take(&mut c.text));
+                            cuts[which] = Some(c);
                         }
                         for (i, n) in counts.iter().enumerate().filter(|(_, n)| **n > 0) {
                             self.planned[i].fetch_add(*n, Relaxed);
                             testing::PIECES_DONE[i].fetch_add(*n, Relaxed);
                         }
-                        let texts: [Option<(&str, Option<&Planned>)>; 2] = std::array::from_fn(|w| self.batch_texts[k][w].as_deref().map(|t| (t, plans[w].as_ref())));
-                        // The document is made in its own phase (a mark for the tests' allocator, F69): it goes to
-                        // Tantivy's queue, and its bytes are not the pieces'.
-                        let _docs = crate::piece_memory::enter(crate::piece_memory::Phase::Docs);
-                        if texts.iter().any(Option::is_some) {
-                            // The texts are in the batch (the queue counts them until it is done), and the document is
-                            // a copy of a part of them: its room in the load comes before it.
-                            let room = self.bulk.room(&self.index, self.fields.texts_room(&doc, &texts))?;
-                            group_text = text as usize - texts.iter().flatten().filter_map(|(t, plan)| plan.map(|p| t.len() - p.own_bytes(t.len()))).sum::<usize>();
-                            doc = self.fields.put_texts(doc, texts, room);
-                            group_held = doc.held_bytes();
-                        }
-                        doc.add_u64(self.fields.trace_num, p.num);
-                        drop(_docs);
                         fact.pieces = Some(Box::new(std::array::from_fn(|w| plans[w].as_ref().map_or((0, 0), |pl| pl.own))));
                     }
                     p.facts.push(fact, self.big_from);
+                    let num = p.num;
                     if dirty {
                         self.rebuilt[5].fetch_add(1, Relaxed);
                         testing::REBUILD_DONE[5].fetch_add(1, Relaxed);
-                    } else if self.bulk.on() {
-                        (batch_text, batch_held) = (batch_text + group_text, batch_held + group_held);
-                        self.bulk.add(&self.index, doc, group_text, group_held)?;
                     } else {
-                        self.index.add_document(doc)?;
+                        waiting.docs.push(WaitingDoc { item: k, trace: num, doc, text: text as usize, held, plans, cuts });
+                        if !self.bulk.on() {
+                            self.finish_texts(&mut waiting)?;
+                        }
                     }
                     if std::mem::take(&mut self.fail_apply) {
                         return Err(refuse("testing::FAIL_APPLY".into()));
                     }
                 }
+                self.finish_texts(&mut waiting)?;
                 self.batch_texts.clear();
                 self.batch_words.done();
-                self.bulk.batch_done(&self.index, batch_text, batch_held)?;
+                self.bulk.batch_done(&self.index, waiting.text, waiting.held)?;
             }
             Prepared::Scores(docs, bytes) => {
                 for (key, doc) in docs {
@@ -3196,6 +3231,71 @@ impl Writer {
                 self.traces.delete_term(Term::from_field_text(self.fields.trace_id, &trace_id));
                 self.pending.insert(trace_id, PendingTrace { reset: true, ..Default::default() });
                 self.uncommitted_bytes += TRACE_DELETE_BYTES;
+            }
+        }
+        Ok(())
+    }
+
+    /// A load of a trace, or a text that may keep its part, needs room in W: with little of it, what waits is finished first.
+    fn room_for_more(&mut self, waiting: &mut Waiting) -> Result<()> {
+        let budget = self.batch_words.budget();
+        match budget.w().room() < budget.reload().limit() {
+            true => self.finish_texts(waiting),
+            false => Ok(()),
+        }
+    }
+
+    /// Makes the documents that wait, in the order of the writes, and gives them to the index. First the rests of their plans:
+    /// in a load side by side (`plan::finish_all`).
+    fn finish_texts(&mut self, waiting: &mut Waiting) -> Result<()> {
+        let later = |x: &WaitingDoc, w: usize| x.plans[w].as_ref().is_some_and(|p| p.todo.is_some());
+        let rests: Vec<(usize, usize)> = waiting.docs.iter().enumerate().flat_map(|(i, x)| (0..2).filter(move |w| later(x, *w)).map(move |w| (i, w))).collect();
+        if !rests.is_empty() {
+            let mut len = 0;
+            for &(i, w) in &rests {
+                let x = &mut waiting.docs[i];
+                let cut = x.cuts[w].as_mut().expect("a plan that is not finished has its cut text");
+                cut.text = self.batch_texts[x.item][w].take().expect("the text of a plan is in the batch");
+                len += cut.text.len();
+            }
+            // The words of other texts of the batch, and the room, are for these threads now.
+            self.batch_words.empty();
+            waiting.room.free();
+            let threads = if len < WORD_THREADS_FROM { 1 } else { self.bulk.limits.map_or(1, |l| l.workers.min(WORD_THREADS)) };
+            let work = waiting.docs.iter_mut().flat_map(|WaitingDoc { trace, plans, cuts, .. }| {
+                plans.iter_mut().zip(cuts).filter_map(|(p, c)| Some((*trace, c.as_deref()?, p.as_mut().filter(|p| p.todo.is_some())?)))
+            });
+            crate::plan::finish_all(self.batch_words.budget(), threads, work.collect());
+            for (i, w) in rests {
+                let x = &mut waiting.docs[i];
+                self.batch_texts[x.item][w] = x.cuts[w].take().map(|c| c.text);
+                let plan = x.plans[w].as_ref().expect("finished above");
+                for (i, n) in [(7, plan.counts.stitches), (8, plan.preview.is_some() as u64)] {
+                    self.count_piece(i, n);
+                }
+            }
+        }
+        for WaitingDoc { item, trace, mut doc, mut text, mut held, plans, .. } in waiting.docs.drain(..) {
+            let texts: [Option<(&str, Option<&Planned>)>; 2] = std::array::from_fn(|w| self.batch_texts[item][w].as_deref().map(|t| (t, plans[w].as_ref())));
+            // The document is made in its own phase (a mark for the tests' allocator, F69): it goes to
+            // Tantivy's queue, and its bytes are not the pieces'.
+            let _docs = crate::piece_memory::enter(crate::piece_memory::Phase::Docs);
+            if texts.iter().any(Option::is_some) {
+                // The texts are in the batch (the queue counts them until it is done), and the document is
+                // a copy of a part of them: its room in the load comes before it.
+                let room = self.bulk.room(&self.index, self.fields.texts_room(&doc, &texts))?;
+                // What the group gets: less text and other bytes than the span has.
+                text -= texts.iter().flatten().filter_map(|(t, plan)| plan.map(|p| t.len() - p.own_bytes(t.len()))).sum::<usize>();
+                doc = self.fields.put_texts(doc, texts, room);
+                held = doc.held_bytes();
+            }
+            doc.add_u64(self.fields.trace_num, trace);
+            drop(_docs);
+            if self.bulk.on() {
+                (waiting.text, waiting.held) = (waiting.text + text, waiting.held + held);
+                self.bulk.add(&self.index, doc, text, held)?;
+            } else {
+                self.index.add_document(doc)?;
             }
         }
         Ok(())
@@ -3526,9 +3626,8 @@ impl Writer {
         if own.concat().is_empty() || !self.pointed(&s, &own.concat(), replaced, &mut stays)? {
             return Ok(Stored::Other);
         }
-        let mut texts = crate::owners::Texts::new(self.fields, std::borrow::Cow::Borrowed(s.segment_readers()), crate::owners::CALL_CACHE, self.view.owner_counts.clone());
-        let old = self.fields.from_doc(&texts.whole(seg, a.doc_id, s.doc(a)?)?)?;
-        let new = self.fields.from_doc(doc)?;
+        let old = crate::owners::Texts::new(self.fields, crate::owners::Owners::Commit(&s), crate::owners::CALL_CACHE, self.view.owner_counts.clone()).exact(&s, a)?;
+        let new = crate::stored::Parts::of(&self.fields, doc)?.exact_span([None, None])?;
         if same_span(&old, &new) {
             return Ok(Stored::Same);
         }
@@ -3612,7 +3711,7 @@ impl Writer {
         // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
         // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
         let searcher = self.view.searcher();
-        let mut texts = crate::owners::Texts::new(fs, std::borrow::Cow::Borrowed(searcher.segment_readers()), match testing::REBUILD_CACHE.load(Relaxed) {
+        let mut texts = crate::owners::Texts::new(fs, crate::owners::Owners::Commit(&searcher), match testing::REBUILD_CACHE.load(Relaxed) {
             0 => crate::owners::REBUILD_CACHE,
             n => n,
         }, self.view.owner_counts.clone());
@@ -4913,17 +5012,20 @@ fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize, pack
     Ok((index, seq))
 }
 
-/// How many decompressed blocks of stored documents a reader keeps per segment: Tantivy's 100 for its 16 KB
-/// blocks, and fewer for bigger blocks, so that the blocks kept are about 4 MB at most. Without this limit a store
-/// with 1 MB blocks could keep 100 MB per segment.
-fn doc_cache_blocks(block_bytes: usize) -> usize {
-    ((4 << 20) / block_bytes.max(1)).clamp(1, 100)
-}
+/// The unpacked blocks of stored spans that a store keeps for its reads, in bytes, for all its segments together (F205).
+/// A page of the 50 newest results with previews needs up to about 20 blocks of 1 MiB, and the next page or another
+/// filter mostly the same ones. The block used longest ago goes first, but the last one stays, whatever its size; a
+/// commit takes away only the blocks of segments that are gone. (Before: 4 blocks for each segment, and none after a
+/// commit.)
+// ponytail: for each open store; one limit for the process when many open tenants need it
+pub(crate) const UNPACKED_BYTES: usize = 32 << 20;
+/// The same for the traces index, whose blocks are small (`TRACES_DOC_STORE`).
+const TRACES_UNPACKED_BYTES: usize = 8 << 20;
 
-/// The reader of one index. It reloads only when the store tells it to.
-fn reader(index: &Index) -> Result<IndexReader> {
-    let blocks = doc_cache_blocks(index.settings().docstore_blocksize);
-    Ok(index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(blocks).try_into()?)
+/// The readers of the two indexes. They reload only when the store tells them to.
+fn readers(spans: &Index, traces: &Index) -> Result<[IndexReader; 2]> {
+    let reader = |index: &Index, bytes: usize| index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_blocks(SharedBlocks::new(bytes)).try_into();
+    Ok([reader(spans, UNPACKED_BYTES)?, reader(traces, TRACES_UNPACKED_BYTES)?])
 }
 
 /// The doc store of the traces index: blocks of 16,384 bytes and zstd level 3, whatever
@@ -5263,10 +5365,7 @@ impl Follow {
                     if prefetch {
                         prefetch_tails(&Self::new_files(&dirs, &files, &[vec![], vec![]]));
                     }
-                    let opened = (|| -> Result<[IndexReader; 2]> {
-                        Ok([reader(&ix[0])?, reader(&ix[1])?])
-                    })();
-                    match opened {
+                    match readers(&ix[0], &ix[1]) {
                         Ok(_) if !Self::still(&home, &token)? => {
                             Self::forget(&dirs, &home)?;
                             (Self::switching(&what), look.started + Duration::from_millis(testing::OPEN_WAIT_MS.get()))
@@ -6044,7 +6143,7 @@ impl Store {
             tokenizer::register(i);
         }
         let fields = Fields::new(&index.schema())?;
-        let (reader, treader) = (reader(&index)?, reader(&tindex)?);
+        let [reader, treader] = readers(&index, &tindex)?;
         let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
         let executor = search_executor()?;
         testing::hold(1);
@@ -7261,11 +7360,6 @@ mod tests {
     /// capacity, and how much the memory of the process (`phys_footprint`, macOS) grows when it is built. Prints.
     /// `CACHE_LAYOUT=list` builds the plain list that the cache held before ANU-64, for the comparison. Run each in
     /// a process of its own:
-    #[test]
-    fn the_block_cache_is_bounded_in_bytes() {
-        // Tantivy's 100 blocks at the default size (no change), then about 4 MB, and never none.
-        assert_eq!([16_384, 65_536, 262_144, 1 << 20, 1 << 28, 0].map(doc_cache_blocks), [100, 64, 16, 4, 1, 100]);
-    }
 
     fn words(tag: &str, n: usize) -> String {
         (0..n).map(|i| format!("{tag}{}", (i * 7_919 + tag.len()) % 997)).collect::<Vec<_>>().join(" ")

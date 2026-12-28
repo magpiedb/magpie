@@ -561,7 +561,7 @@ fn estimate_total_num_tokens_in_single_segment(
     field: Field,
 ) -> crate::Result<u64> {
     if !reader.has_deletes() {
-        return Ok(reader.inverted_index(field)?.total_num_tokens());
+        return Ok(reader.inverted_index(field)?.total_num_tokens()?);
     }
     if let Some(fieldnorm_reader) = reader.fieldnorms_readers().get_field(field)? {
         let mut count: [usize; 256] = [0; 256];
@@ -579,7 +579,7 @@ fn estimate_total_num_tokens_in_single_segment(
             .sum::<u64>();
         return Ok(total_num_tokens);
     }
-    let segment_num_tokens = reader.inverted_index(field)?.total_num_tokens();
+    let segment_num_tokens = reader.inverted_index(field)?.total_num_tokens()?;
     if reader.max_doc() == 0 {
         return Ok(0u64);
     }

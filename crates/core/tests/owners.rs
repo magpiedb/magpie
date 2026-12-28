@@ -796,10 +796,10 @@ fn a_pointer_text_next_to_a_plain_text() -> Result<()> {
     Ok(())
 }
 
-/// `get_trace` of every trace of a store against its control, and the pieces that it kept for other documents
-/// (`testing::TRACE_KEPT`): those that a document of the trace needs and does not own, as the index says it
-/// (`testing::pieces_of`), and no other.
-fn trace_reads(when: &str, st: &Store, control: &Store) -> Result<Vec<(String, u64)>> {
+/// `get_trace` of every trace of a store against its control, with two counts that the index says too
+/// (`testing::pieces_of`): the pieces that it took from another document of the trace (`testing::owner_counts`), and the
+/// spans that waited for an owner that comes after them (`testing::TRACE_WAITED`). No owner is read a second time.
+fn trace_reads(when: &str, st: &Store, control: &Store) -> Result<Vec<(String, u64, u64)>> {
     let pieces = testing::pieces_of(st)?;
     let mut traces: Vec<String> = pieces.iter().map(|p| p.trace_id.clone()).collect();
     traces.sort_unstable();
@@ -807,19 +807,20 @@ fn trace_reads(when: &str, st: &Store, control: &Store) -> Result<Vec<(String, u
     let mut out = Vec::new();
     for t in traces {
         let of: Vec<_> = pieces.iter().filter(|p| p.trace_id == t).collect();
-        let own = |p: &testing::SpanPieces| -> Vec<u64> { p.texts.iter().flat_map(|x| x.own.clone()).collect() };
-        let mut needed = std::collections::BTreeSet::new();
+        let (mut pointers, mut waits, mut before) = (0, 0, std::collections::BTreeSet::new());
         for p in &of {
-            let own = own(p);
-            needed.extend(p.texts.iter().flat_map(|x| x.recipe.clone()).filter(|n| !own.contains(n)));
+            let own: Vec<u64> = p.texts.iter().flat_map(|x| x.own.clone()).collect();
+            let taken: Vec<_> = p.texts.iter().flat_map(|x| x.recipe.clone()).filter(|n| !own.contains(n)).map(|n| (p.started_at.div_euclid(HOUR), n)).collect();
+            (pointers, waits) = (pointers + taken.len() as u64, waits + u64::from(taken.iter().any(|n| !before.contains(n))));
+            before.extend(own.into_iter().map(|n| (p.started_at.div_euclid(HOUR), n)));
         }
-        let want: usize = of.iter().map(|p| own(p).iter().filter(|n| needed.contains(n)).count()).sum();
-        testing::TRACE_KEPT.set(0);
+        testing::TRACE_WAITED.set(0);
+        let counts = testing::owner_counts(st);
         let (got, whole) = (st.get_trace(&t)?, control.get_trace(&t)?);
-        let kept = testing::TRACE_KEPT.get();
+        let done: [u64; 6] = std::array::from_fn(|i| testing::owner_counts(st)[i] - counts[i]);
         same_reads(when, &[(format!("get_trace {t}"), format!("{got:?}"))], &[(format!("get_trace {t}"), format!("{whole:?}"))]);
-        assert_eq!(kept, want as u64, "{when}: the pieces kept for trace {t}");
-        out.push((t, kept));
+        assert_eq!((done[1], testing::TRACE_WAITED.get(), done[3]), (pointers, waits, 0), "{when}: the pieces taken for trace {t}, the spans that waited, the owners read again");
+        out.push((t, pointers, waits));
     }
     Ok(out)
 }
@@ -845,12 +846,12 @@ fn one_segment(dir: &std::path::Path, earliest_first: bool) -> Result<()> {
     Ok(())
 }
 
-/// `get_trace` keeps only the pieces that ANOTHER document of the trace needs (D611). The fixture: pointers inside one
+/// `get_trace` takes each piece out of the text of its owner in the answer. The fixture: pointers inside one
 /// text (T), between the input and the output of one span (S), several owners, two hours, two copies of one span. As it
 /// was committed, and as one segment in both orders: with the last segment first each owner of another segment comes
 /// after its user.
 #[test]
-fn get_trace_keeps_what_other_documents_need() -> Result<()> {
+fn get_trace_takes_pieces_from_the_answer() -> Result<()> {
     for order in [None, Some(true), Some(false)] {
         let (stores, dirs) = two("needed", &manual())?;
         fill(&stores)?;
@@ -863,10 +864,13 @@ fn get_trace_keeps_what_other_documents_need() -> Result<()> {
         let spans = testing::pieces_of(&hand)?;
         let at = |id: &str| spans.iter().position(|p| p.span_id == id).unwrap();
         assert!(order.is_none_or(|o| o == (at("O") < at("P"))), "the order of the documents, {order:?}");
-        // Trace t: the pieces 100 to 103 of O and 400 of O2, of 17 that its spans own (S and T point to themselves
-        // only). Trace u: 300, of 2.
+        // Trace t: P takes four pieces, R three, Q, P2, L, M and each copy of c one (S and T point to themselves only).
+        // Trace u: V one. With the owners last, each of these spans waits.
         let got = trace_reads(&format!("{order:?}"), &hand, &control)?;
-        assert_eq!(got, [("t".to_string(), 5), ("u".to_string(), 1)], "{order:?}");
+        if let Some(earliest_first) = order {
+            let waits = if earliest_first { [0, 0] } else { [8, 1] };
+            assert_eq!(got, [("t".to_string(), 13, waits[0]), ("u".to_string(), 1, waits[1])], "{order:?}");
+        }
         same_reads(&format!("{order:?}"), &reads(&hand)?, &reads(&control)?);
         hand.close()?;
         control.close()?;
@@ -912,7 +916,8 @@ fn get_trace_finds_each_piece_in_its_hour_and_every_owner() -> Result<()> {
         one_segment(&dirs[0], earliest_first)?;
         let hand = Store::open(&dirs[0], manual())?;
         let got = trace_reads(&format!("earliest first: {earliest_first}"), &hand, &control)?;
-        assert_eq!(got, [("all".to_string(), 3), ("hours".to_string(), 2), ("sides".to_string(), 2)], "earliest first: {earliest_first}");
+        let waits = if earliest_first { [0, 1, 1] } else { [2, 1, 1] };
+        assert_eq!(got, [("all".to_string(), 5, waits[0]), ("hours".to_string(), 2, waits[1]), ("sides".to_string(), 2, waits[2])], "earliest first: {earliest_first}");
         hand.close()?;
         control.close()?;
         for d in dirs {

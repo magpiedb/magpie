@@ -3,7 +3,7 @@ use std::io;
 use common::json_path_writer::JSON_END_OF_PATH;
 #[cfg(feature = "quickwit")]
 use common::BitSet;
-use common::{BinarySerializable, ByteCount};
+use common::{BinarySerializable, ByteCount, HasLen};
 #[cfg(feature = "quickwit")]
 use futures_util::{FutureExt, StreamExt, TryStreamExt};
 #[cfg(feature = "quickwit")]
@@ -60,7 +60,8 @@ pub struct InvertedIndexReader {
     postings_file_slice: FileSlice,
     positions_file_slice: FileSlice,
     record_option: IndexRecordOption,
-    total_num_tokens: u64,
+    /// Magpie: the 8 bytes of the file that say it; empty for a reader with no terms.
+    total_num_tokens: FileSlice,
 }
 
 /// Object that records the amount of space used by a field in an inverted index.
@@ -97,8 +98,8 @@ impl InvertedIndexReader {
         positions_file_slice: FileSlice,
         record_option: IndexRecordOption,
     ) -> io::Result<InvertedIndexReader> {
-        let (total_num_tokens_slice, postings_body) = postings_file_slice.split(8);
-        let total_num_tokens = u64::deserialize(&mut total_num_tokens_slice.read_bytes()?)?;
+        // Magpie: the head is read when somebody asks for it (`total_num_tokens`).
+        let (total_num_tokens, postings_body) = postings_file_slice.split(8);
         Ok(InvertedIndexReader {
             termdict,
             postings_file_slice: postings_body,
@@ -116,7 +117,7 @@ impl InvertedIndexReader {
             postings_file_slice: FileSlice::empty(),
             positions_file_slice: FileSlice::empty(),
             record_option,
-            total_num_tokens: 0u64,
+            total_num_tokens: FileSlice::empty(),
         }
     }
 
@@ -295,8 +296,14 @@ impl InvertedIndexReader {
 
     /// Returns the total number of tokens recorded for all documents
     /// (including deleted documents).
-    pub fn total_num_tokens(&self) -> u64 {
-        self.total_num_tokens
+    ///
+    /// Magpie: read here and not when the reader is opened. Only scores and merges need it, and in a bucket it is a
+    /// request of its own for each segment.
+    pub fn total_num_tokens(&self) -> io::Result<u64> {
+        if self.total_num_tokens.is_empty() {
+            return Ok(0);
+        }
+        u64::deserialize(&mut self.total_num_tokens.read_bytes()?)
     }
 
     /// Returns the segment postings associated with the term, and with the given option,
