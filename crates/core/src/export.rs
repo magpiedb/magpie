@@ -16,7 +16,7 @@ use tantivy::tokenizer::MAX_TOKEN_LEN;
 use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, TERMINATED};
 
 use crate::owners::{Texts, CALL_CACHE, EXPORT_CACHE};
-use crate::packs::Set;
+use crate::packs::{Frames, Set, EXPORT_FRAMES};
 use std::sync::Arc;
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, ListWork, Pos, Strings};
 use crate::rollup::HOUR_MS;
@@ -290,10 +290,11 @@ impl Store {
                 found.push((places, i));
             }
         }
-        found.sort_unstable();
         let mut out: Vec<Option<T>> = span_ids.iter().map(|_| None).collect();
         let mut spans = SpanReader::new(self, &s, packs);
-        for (places, i) in found {
+        let mut found = found.into_iter().map(|(p, i)| Ok((spans.place(p[0])?, p, i))).collect::<Result<Vec<_>>>()?;
+        found.sort_unstable();
+        for (_, places, i) in found {
             out[i] = Some(f(&spans.span(&places)?));
             spans.texts.keep_few_stores();
         }
@@ -451,8 +452,8 @@ impl Store {
 /// The readers of stored spans that `SpanReader` keeps, with one unpacked block in each.
 const OPEN_READERS: usize = 4;
 
-/// Reads many spans, each as `get_span` gives it. Read them in the order of the doc store: neighbours share a block,
-/// and it is unpacked once for them.
+/// Reads many spans, each as `get_span` gives it. Read them in the order of `place`: neighbours share a block, or a
+/// frame of a pack, and it is unpacked once for them.
 ///
 /// It keeps at most `OPEN_READERS` unpacked blocks, whatever the number of segments, and the pieces and the owners'
 /// blocks of `Texts`.
@@ -476,6 +477,11 @@ impl<'a> SpanReader<'a> {
         let mut docs = copies.iter().enumerate().map(|(i, a)| self.doc(i % OPEN_READERS, *a)).collect::<Result<Vec<_>>>()?;
         let i = if docs.len() == 1 { 0 } else { least_copy(&self.fields, &docs)? };
         self.fields.from_doc(&docs.swap_remove(i))
+    }
+
+    /// The order in which to ask for many spans: `Texts::place`.
+    pub(crate) fn place(&mut self, a: DocAddress) -> Result<(Option<(u64, u64)>, DocAddress)> {
+        self.texts.place(self.s.segment_reader(a.segment_ord), a.doc_id, a)
     }
 
     fn doc(&mut self, slot: usize, a: DocAddress) -> Result<TantivyDocument> {
@@ -535,6 +541,8 @@ pub struct Export {
     pending: VecDeque<(i64, usize, DocId)>,
     /// Rows to try for the next chunk.
     batch: usize,
+    /// This chunk reads its packed rows from the last frame to the first: every second one (`chunk_of`).
+    back: bool,
     /// The owners of the pieces that a text with a pointer points to (owners.rs, docs/DESIGN-PIECES.md 5.2): looked
     /// for in a list of ALL segments of the commit that own a piece, kept apart from the rows. A segment there is
     /// not one of `waiting` or `open`: an owner can be in a segment with no matching row, or in one that the rows
@@ -580,7 +588,7 @@ impl Export {
                 owners.push(seg.clone());
             }
         }
-        let texts = Texts::new(fields, Cow::Owned(owners), EXPORT_CACHE, counts, packs);
+        let texts = Texts::new(fields, Cow::Owned(owners), EXPORT_CACHE, counts, packs).with_frames(Frames::new(EXPORT_FRAMES));
         let mut waiting = Vec::with_capacity(s.segment_readers().len());
         for (i, seg) in s.segment_readers().iter().enumerate() {
             let lo = match kind {
@@ -598,7 +606,7 @@ impl Export {
         }
         waiting.sort_by_key(|x| Reverse(x.0));
         // Only the segments are kept, not the searcher: a segment's files are free when the export has passed it.
-        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64, texts, owner_ends })
+        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64, back: false, texts, owner_ends })
     }
 
     /// Finds the matching documents of a segment and puts it among the open ones.
@@ -726,7 +734,22 @@ impl Export {
         if rows.is_empty() {
             return Ok(None);
         }
-        let (lines, held, done) = read_rows(&rows, |r| (r.1, r.2), |r| read(self, r))?;
+        // Neighbour chunks have rows of the same frames. When these are more than the reader keeps, an order that is
+        // the same each time finds none of them: the oldest goes right before it is asked for. So every second chunk
+        // goes backwards, and begins with the frames that the chunk before ended with (docs/agent-pack-pages.md).
+        let mut places = Vec::with_capacity(rows.len());
+        self.back = !self.back;
+        for &(_, slot, doc) in &rows {
+            let o = self.open[slot].as_ref().expect("a row keeps its segment open");
+            places.push(match self.kind {
+                Kind::Spans => match self.texts.place(&o.seg, doc, (slot, doc))? {
+                    (Some((pack, row)), at) if self.back => (Some((!pack, !row)), at), // `!`: the largest first
+                    place => place,
+                },
+                Kind::Scores => (None, (slot, doc)),
+            });
+        }
+        let (lines, held, done) = read_rows(&rows, |i| places[i], |r| read(self, r))?;
         let n = lines.len();
         let mut out = Vec::with_capacity(n);
         for (line, &(_, slot, _)) in lines.into_iter().zip(&rows) {
@@ -755,12 +778,13 @@ impl Export {
     }
 }
 
-/// Reads rows in the order of the document store (`place`), so that rows of one block follow each other. It stops when
+/// Reads rows in the order of `place` (of the row with this number): the document store, then the packs
+/// (`Texts::place`), so that rows of one block or frame follow each other. It stops when
 /// the values hold `CHUNK_BYTES`: the answer is then the values of the rows from the first up to the first one not
 /// read, at least one. With them: the bytes of all that was read, and how many rows were.
-fn read_rows<R: Copy, T>(rows: &[R], place: impl Fn(&R) -> (usize, DocId), mut read: impl FnMut(R) -> Result<(usize, T)>) -> Result<(Vec<T>, usize, usize)> {
+fn read_rows<R: Copy, P: Ord, T>(rows: &[R], place: impl Fn(usize) -> P, mut read: impl FnMut(R) -> Result<(usize, T)>) -> Result<(Vec<T>, usize, usize)> {
     let mut by_place: Vec<usize> = (0..rows.len()).collect();
-    by_place.sort_unstable_by_key(|&i| place(&rows[i]));
+    by_place.sort_unstable_by_key(|&i| place(i));
     let mut values: Vec<Option<T>> = (0..rows.len()).map(|_| None).collect();
     let (mut held, mut done) = (0, 0);
     for i in by_place {
@@ -806,7 +830,7 @@ impl Rows {
         let rows = &self.rows[self.at..(self.at + self.batch).min(self.rows.len())];
         let (part, _, done) = read_rows(
             rows,
-            |r| *r,
+            |i| rows[i],
             |(seg, doc)| {
                 let (seg, store) = &mut segs[seg];
                 let store = match store {
