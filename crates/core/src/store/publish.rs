@@ -95,6 +95,8 @@ pub struct PackStatus {
     /// Packs that this process made again (a new generation), and packs with no live row that it let go (gate 8).
     pub packs_again: u64,
     pub packs_let_go: u64,
+    /// Rounds of the background that failed to make a pack again: the pack stays as it was (`last_error`).
+    pub again_failed: u64,
 }
 
 /// `testing::publish_wrong`: the next jobs of this process write documents against rule I4. No file of a pack is

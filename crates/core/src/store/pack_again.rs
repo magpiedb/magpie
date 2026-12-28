@@ -338,7 +338,13 @@ pub(crate) fn tick(ctx: &Ctx, shape: Shape) {
         Ok(Err(e)) => format!("a pack was not made again: {e}"),
         Err(_) => "the work that makes packs again panicked".to_string(),
     };
-    ctx.status.lock().unwrap_or_else(|e| e.into_inner()).last_error = Some(error);
+    // (A store that closes or fails under the round is no failure of the round.)
+    if ctx.closing() || ctx.shared.failed.lock().unwrap().is_some() {
+        return;
+    }
+    let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+    st.again_failed += 1;
+    st.last_error = Some(error);
 }
 
 /// The shape of the packs that the purge and a test make again: `SHAPE`, or the small frames of the tests of the
