@@ -1448,7 +1448,11 @@ pub mod testing {
         let (_, packs) = store.spans();
         std::array::from_fn(|i| packs.counts[i].load(std::sync::atomic::Ordering::Relaxed))
     }
-    pub use crate::packs::{Rule as PackRule, COUNT_NAMES as PACK_COUNT_NAMES};
+    /// The plain bytes of the frames that the readers of this store unpacked so far.
+    pub fn pack_unpacked_bytes(store: &super::Store) -> u64 {
+        store.spans().1.counts[4].load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub use crate::packs::{Rule as PackRule, COUNT_NAMES as PACK_COUNT_NAMES, FRAMES_OPENED};
     /// The packs that the snapshot of the store names: (id, generation, the file name in `packs/`, bytes).
     pub fn packs(store: &super::Store) -> Vec<(u64, u32, String, u64)> {
         store.spans().1.named().into_iter().map(|n| (n.id, n.generation, n.file, n.len)).collect()
@@ -1464,6 +1468,15 @@ pub mod testing {
     }
     #[cfg(feature = "test-next-format")]
     pub use super::publish::Published;
+    /// Reads rows of packs, (pack, row), in this order, as one reader that keeps at most `limit` bytes of frames: the
+    /// bytes of the texts, and the most bytes that one of the frames needs alone (packs.rs `read_rows`).
+    #[cfg(feature = "test-next-format")]
+    pub fn read_packed(store: &super::Store, rows: &[(u64, u64)], limit: usize) -> crate::Result<(u64, usize)> {
+        crate::packs::read_rows(&store.spans().1, rows, limit)
+    }
+    /// The limits of the frames that a reader keeps: a call, an export (docs/agent-pack-pages.md).
+    #[cfg(feature = "test-next-format")]
+    pub const KEPT_FRAMES: [usize; 2] = [crate::packs::CALL_FRAMES, crate::packs::EXPORT_FRAMES];
     /// The next test publishes write documents against rule I4 (store/publish.rs `WRONG`: 1 to 6; 0: right ones), for
     /// the tests of the rule and of the readers' refusals. For the whole process: such a test has a file of its own.
     #[cfg(feature = "test-next-format")]

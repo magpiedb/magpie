@@ -15,7 +15,7 @@
 //!
 //! A lost or a damaged pack is an ERROR, never an empty text (section 0, rule 5).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -29,7 +29,7 @@ use tantivy::query::{EnableScoring, Explanation, Query, Scorer, Weight};
 use tantivy::{DocId, DocSet, Score, SegmentReader, TantivyDocument, Term, TERMINATED};
 
 use crate::pack::format::TAIL;
-use crate::pack::read::{Pack, Source};
+use crate::pack::read::{Pack, Source, Unpacked as Unpack};
 use crate::pack::util::Fault;
 use crate::span::{f, Fields};
 use crate::{Error, Result};
@@ -103,8 +103,15 @@ impl Source for Handle {
 }
 
 /// What the readers of the packs of a store did: `testing::pack_counts`, `COUNT_NAMES`.
-pub(crate) type Counts = Arc<[AtomicU64; 4]>;
+/// After those four: the plain bytes of the frames that were unpacked (`testing::pack_unpacked_bytes`).
+pub(crate) type Counts = Arc<[AtomicU64; 5]>;
 pub const COUNT_NAMES: [&str; 4] = ["packs opened (start text, directory, tables)", "frames unpacked", "rows read", "bytes of texts given"];
+
+thread_local! {
+    /// `testing::FRAMES_OPENED`. When Some: each frame that a reader on this thread unpacks goes into it, as (pack,
+    /// frame, plain bytes). So a test sees a frame that was unpacked twice.
+    pub static FRAMES_OPENED: std::cell::RefCell<Option<Vec<(u64, usize, usize)>>> = const { std::cell::RefCell::new(None) };
+}
 
 /// One pack of a snapshot: its file, open, and its reader, made at the first read (D-pack-3-6).
 pub(crate) struct Open {
@@ -146,11 +153,90 @@ impl Open {
     }
 }
 
-/// The frame of a pack that a reader read last (D-pack-3-12): the next row of it costs no read.
-pub(crate) struct Kept {
-    id: u64,
-    frame: usize,
-    texts: crate::pack::read::Unpacked,
+/// The most bytes of unpacked frames that one reader keeps (D-pack-4-1): a page, `get_trace`, `get_span`, a diff, one
+/// thread of `why`.
+pub(crate) const CALL_FRAMES: usize = 4 << 20;
+/// The same for an export. Its rows come in the order of time, and the runs of that time lie in many frames.
+pub(crate) const EXPORT_FRAMES: usize = 32 << 20;
+
+/// The frames that a reader keeps between its rows (gate 4, docs/agent-pack-pages.md). Those used longest ago go
+/// first, BEFORE the next one is read. What it holds, with the packed bytes of the frame that is being read, is never
+/// over `limit`, or it is one frame alone: a frame larger than the limit is still read.
+///
+/// For the packs of ONE snapshot: a frame is told by the id of its pack and its number.
+pub(crate) struct Frames {
+    limit: usize,
+    held: usize,
+    tick: u64,
+    kept: HashMap<(u64, usize), Kept>,
+    /// tick -> the frame that was used then, the oldest first.
+    used: BTreeMap<u64, (u64, usize)>,
+}
+
+struct Kept {
+    texts: Unpack,
+    /// The tick of its last use.
+    at: u64,
+}
+
+impl Frames {
+    pub(crate) fn new(limit: usize) -> Frames {
+        Frames { limit, held: 0, tick: 0, kept: HashMap::new(), used: BTreeMap::new() }
+    }
+
+    fn get(&mut self, open: &Open, pack: &Pack, frame: usize, counts: &Counts) -> Result<&Unpack> {
+        let key = (open.named.id, frame);
+        self.tick += 1;
+        if let Some(k) = self.kept.get_mut(&key) {
+            self.used.remove(&k.at);
+            k.at = self.tick;
+        } else {
+            let need = pack.frame_memory(frame);
+            while self.held.saturating_add(need) > self.limit {
+                let Some((_, oldest)) = self.used.pop_first() else { break };
+                self.held -= self.kept.remove(&oldest).map_or(0, |k| k.texts.memory());
+            }
+            let texts = pack.frame(frame).map_err(|e| open.fault(e))?;
+            self.held += texts.memory();
+            self.kept.insert(key, Kept { texts, at: self.tick });
+            let plain = pack.frames()[frame].plain as usize;
+            counts[1].fetch_add(1, Relaxed);
+            counts[4].fetch_add(plain as u64, Relaxed);
+            FRAMES_OPENED.with_borrow_mut(|log| log.iter_mut().for_each(|log| log.push((key.0, frame, plain))));
+        }
+        self.used.insert(self.tick, key);
+        Ok(&self.kept[&key].texts)
+    }
+}
+
+/// The first `most` bytes of the input of a row (all of it when it is shorter), as `Unpacked::input` puts it together:
+/// its own rest, then of each earlier row what is under it. None: the frame has no such row.
+fn input_start(texts: &Unpack, row: usize, most: usize) -> Option<Vec<u8>> {
+    let first = texts.rows().start;
+    let (mut at, mut need) = (row, texts.input_len(row)?.min(most));
+    let mut out = vec![0; need];
+    while need > 0 {
+        let r = texts.row(at)?;
+        let keep = r.keep as usize;
+        if need > keep {
+            out[keep..need].copy_from_slice(&texts.rest(at)?[..need - keep]);
+            need = keep;
+        }
+        at = first + r.up as usize; // not read when `keep` was 0
+    }
+    Some(out)
+}
+
+/// The first `chars` characters of a text from its first bytes. `whole`: these bytes are the whole text; else they
+/// can end inside a character. None: not UTF-8.
+fn text_start(bytes: &[u8], whole: bool, chars: usize) -> Option<String> {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) if !whole && e.error_len().is_none() => std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()?,
+        Err(_) => return None,
+    };
+    let end = text.char_indices().nth(chars).map_or(text.len(), |(i, _)| i);
+    Some(text[..end].to_string())
 }
 
 /// The packs of one snapshot (section 7.1), by id. Each is open as a file, so a pack that leaves the folder stays
@@ -218,30 +304,47 @@ impl Set {
         }
     }
 
-    /// The input and the output of row `row` of pack `id`. `kept`: the frame that the caller read last.
-    pub(crate) fn texts(&self, id: u64, row: u64, kept: &mut Option<Kept>) -> Result<[String; 2]> {
+    /// The input and the output of row `row` of pack `id`: whole, or the first `chars` characters of each.
+    /// `kept`: the frames that the caller keeps between its rows.
+    pub(crate) fn texts(&self, id: u64, row: u64, chars: Option<usize>, kept: &mut Frames) -> Result<[String; 2]> {
         let open = self.get(id)?;
         let pack = open.pack(&self.counts)?;
         let Some((row, frame)) = usize::try_from(row).ok().and_then(|r| Some((r, pack.frame_of(r)?))) else {
             return Err(open.damaged(format!("a document names its row {row}, and it has {} rows", pack.rows())));
         };
-        if !kept.as_ref().is_some_and(|k| (k.id, k.frame) == (id, frame)) {
-            *kept = None; // its bytes go before the next frame comes
-            *kept = Some(Kept { id, frame, texts: pack.frame(frame).map_err(|e| open.fault(e))? });
-            self.counts[1].fetch_add(1, Relaxed);
-        }
-        let texts = &kept.as_ref().expect("set above").texts;
-        let mut input = Vec::new();
-        let output = match (texts.input(row, &mut input), texts.output(row)) {
-            (true, Some(output)) => output,
-            _ => return Err(open.damaged(format!("frame {frame} does not have row {row}"))),
+        let texts = kept.get(open, pack, frame, &self.counts)?;
+        // A character has at most 4 bytes: so many bytes have the first `chars` characters for sure.
+        let most = chars.map_or(usize::MAX, |n| n.saturating_mul(4));
+        let (Some(input), Some(output), Some(input_len)) = (input_start(texts, row, most), texts.output(row), texts.input_len(row)) else {
+            return Err(open.damaged(format!("frame {frame} does not have row {row}")));
         };
         let utf8 = |which: &str| open.damaged(format!("the {which} of row {row} is not UTF-8"));
-        let out = [String::from_utf8(input).map_err(|_| utf8("input"))?, std::str::from_utf8(output).map_err(|_| utf8("output"))?.to_string()];
+        let out = match chars {
+            None => [String::from_utf8(input).map_err(|_| utf8("input"))?, std::str::from_utf8(output).map_err(|_| utf8("output"))?.to_string()],
+            Some(n) => [
+                text_start(&input, input.len() == input_len, n).ok_or_else(|| utf8("input"))?,
+                text_start(&output[..output.len().min(most)], output.len() <= most, n).ok_or_else(|| utf8("output"))?,
+            ],
+        };
         self.counts[2].fetch_add(1, Relaxed);
         self.counts[3].fetch_add((out[0].len() + out[1].len()) as u64, Relaxed);
         Ok(out)
     }
+}
+
+/// `testing::read_packed`: reads these rows (pack, row) in this order through the kept frames of one reader with this
+/// limit. Gives the bytes of the texts, and the most bytes that one of their frames needs alone (`Pack::frame_memory`).
+#[cfg(feature = "test-next-format")]
+pub(crate) fn read_rows(set: &Set, rows: &[(u64, u64)], limit: usize) -> Result<(u64, usize)> {
+    let mut kept = Frames::new(limit);
+    let (mut bytes, mut largest) = (0, 0);
+    for &(id, row) in rows {
+        let [input, output] = set.texts(id, row, None, &mut kept)?;
+        bytes += (input.len() + output.len()) as u64;
+        let pack = set.get(id)?.pack(&set.counts)?;
+        largest = largest.max(pack.frame_of(row as usize).map_or(0, |frame| pack.frame_memory(frame)));
+    }
+    Ok((bytes, largest))
 }
 
 /// The column `pk_row` of a segment. None: the schema has no packs, or no document of the segment is packed.

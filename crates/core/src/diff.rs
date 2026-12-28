@@ -430,18 +430,22 @@ impl Store {
         hits.retain(|h| seen.insert(h.id.clone())); // a copy of a span id listed already is no step
         let places = self.latest_copies(&s, trace_id, &hits)?;
         let mut spans = SpanReader::new(self, &s, packs);
+        // In the order of the doc store, then of the packs: each block and each frame is unpacked once. Up to the budget:
+        // past it the run is cut.
+        let mut by_place = Vec::with_capacity(hits.len());
+        for i in (0..hits.len()).filter(|i| !places[*i].is_empty()) {
+            by_place.push((spans.place(places[i][0])?, i));
+        }
+        by_place.sort_unstable();
         let mut step = |i: usize| -> Result<(Read, usize)> {
             let span = spans.span(&places[i])?;
             let bytes = span.input.len() + span.output.len() + span.error.as_ref().map_or(0, String::len);
             Ok((Read::of(span, preview, keys), bytes))
         };
         let budget = TEXT_BYTES.with(Cell::get);
-        // In the order of the doc store: each block is unpacked once. Up to the budget: past it the run is cut.
-        let mut by_place: Vec<usize> = (0..hits.len()).filter(|i| !places[*i].is_empty()).collect();
-        by_place.sort_unstable_by_key(|i| places[*i][0]);
         let mut done: Vec<Option<(Read, usize)>> = hits.iter().map(|_| None).collect();
         let mut bytes = 0usize;
-        for i in by_place {
+        for (_, i) in by_place {
             if bytes >= budget {
                 break;
             }

@@ -25,7 +25,7 @@ use crate::store::column_text;
 use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies, stored_fact};
 use crate::owners::{with_texts, Counts, Texts, CALL_CACHE};
-use crate::packs::Set;
+use crate::packs::{Frames, Set, CALL_FRAMES};
 use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
@@ -909,7 +909,8 @@ impl Store {
         let (s, packs) = self.spans();
         let query = self.build(&q.filter)?;
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, None);
-        let hits = c.finish(&s, &packs, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1)?;
+        let mut frames = Frames::new(CALL_FRAMES); // kept from the copies of the list to the previews
+        let hits = c.finish(&s, &packs, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1, &mut frames)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
         c.work.tell();
         // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
@@ -922,14 +923,27 @@ impl Store {
         if let Some(n) = q.preview_chars {
             // Up to 200 characters: one stored document for each row, as before (a text with a pointer inside them
             // has its stored preview, 5.3). More: the owners of the pieces that hold them (owners.rs).
-            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone(), packs);
+            //
+            // A packed span gives both from its row (docs/agent-pack-pages.md): its stored document has no text and is not
+            // read. Its row is read after the live ones, in the order of the packs: each frame is unpacked once.
+            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone(), packs).with_frames(frames);
+            let mut packed: Vec<((u64, u64), usize)> = Vec::new();
             for (addr, i) in by_addr {
+                let seg = s.segment_reader(addr.segment_ord);
+                if let Some(at) = texts.packed(seg, addr.doc_id)? {
+                    packed.push((at, i));
+                    continue;
+                }
                 let d: TantivyDocument = s.doc(addr)?;
                 testing::preview_read(0, 1);
                 testing::doc_read(addr.segment_ord, addr.doc_id);
-                let seg = s.segment_reader(addr.segment_ord);
                 spans[i].input_preview = Some(texts.start(seg, addr.doc_id, &d, 0, n)?);
                 spans[i].output_preview = Some(texts.start(seg, addr.doc_id, &d, 1, n)?);
+            }
+            packed.sort_unstable();
+            for (at, i) in packed {
+                let [input, output] = texts.row_texts(at, Some(n), &spans[i].trace_id, &spans[i].span_id)?;
+                (spans[i].input_preview, spans[i].output_preview) = (Some(input), Some(output));
             }
         }
         Ok(SpanList { spans, next_cursor })
@@ -960,7 +974,7 @@ impl Store {
         for a in &addrs {
             pointed |= texts.need(s.segment_reader(a.segment_ord), a.doc_id)?;
         }
-        let mut later: Vec<(usize, TantivyDocument)> = Vec::new();
+        let mut later: Vec<(Option<(u64, u64)>, usize, TantivyDocument)> = Vec::new();
         let mut spans: Vec<(Span, DocAddress)> = Vec::with_capacity(addrs.len());
         for a in addrs {
             let d: TantivyDocument = s.doc(a)?;
@@ -968,14 +982,16 @@ impl Store {
             if pointed {
                 texts.keep_own(seg, a.doc_id, &d)?;
                 if texts.apart(seg, a.doc_id)? {
-                    later.push((spans.len(), d));
+                    later.push((texts.packed(seg, a.doc_id)?, spans.len(), d));
                     spans.push((Span::new("", "", "", 0), a)); // put together below
                     continue;
                 }
             }
             spans.push((self.fields.from_doc(&d)?, a));
         }
-        for (i, d) in later {
+        // The packed ones by pack and row: each frame of the trace is unpacked once, whatever the order of the documents.
+        later.sort_unstable_by_key(|(at, i, _)| (*at, *i));
+        for (_, i, d) in later {
             let a = spans[i].1;
             spans[i].0 = self.fields.from_doc(&texts.whole(s.segment_reader(a.segment_ord), a.doc_id, d)?)?;
         }
@@ -2494,7 +2510,14 @@ pub(crate) fn stored_texts(s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: 
     read(first.iter().flatten().copied().collect(), &mut docs)?;
     let mut texts: Vec<String> = vec![String::new(); wanted.len()];
     let mut again = tied.clone(); // to look at every live copy
-    for (i, (w, at)) in wanted.iter().zip(&first).enumerate() {
+    // The live spans as they are asked for, then the packed ones by pack and row: each frame is unpacked once.
+    let mut order: Vec<((Option<(u64, u64)>, usize), usize)> = Vec::with_capacity(wanted.len());
+    for (i, at) in first.iter().enumerate() {
+        let place = at.first().map(|a| owners.place(s.segment_reader(a.segment_ord), a.doc_id, i)).transpose()?;
+        order.push((place.unwrap_or((None, i)), i));
+    }
+    order.sort_unstable();
+    for (i, w, at) in order.into_iter().map(|(_, i)| (i, &wanted[i], &first[i])) {
         let Some(a) = at.first() else {
             again[i] |= matches!(w.of, Of::Starts(_));
             continue;
@@ -2637,7 +2660,7 @@ impl Store {
     ) -> Result<(u64, Vec<Hit>, Option<String>)> {
         let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after, self.terms());
         let (count, top) = self.top_by_time(s, q, &c, true)?;
-        let (top, next) = c.page(c.finish(s, packs, &self.fields, &self.owner_counts, top)?, list, limit);
+        let (top, next) = c.page(c.finish(s, packs, &self.fields, &self.owner_counts, top, &mut Frames::new(CALL_FRAMES))?, list, limit);
         c.work.tell();
         Ok((count, top, next))
     }
@@ -3006,8 +3029,8 @@ impl TopByTime {
     /// `order_copies`, D143), so that the `n` of a cursor skips the same copies on every page of one commit, also
     /// when a merge moved the documents between two pages. A key with one row does no such work.
     /// `packs`: of the commit of `s`, for a list of spans (`Store::spans`); `Set::none()` for a list of summaries or
-    /// of session rows, which reads no text of a span.
-    fn finish(&self, s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: &Counts, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
+    /// of session rows, which reads no text of a span. `frames`: those that the caller keeps for its next reads.
+    fn finish(&self, s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: &Counts, mut cands: Vec<Cand>, frames: &mut Frames) -> Result<Vec<Hit>> {
         // Everything strictly better than the time at the cut is in. Ties at the cut are decided by the ids.
         cands.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         if cands.len() > self.limit {
@@ -3041,11 +3064,12 @@ impl TopByTime {
             for run in hits.chunk_by_mut(|a, b| (a.time, &a.id, &a.id2) == (b.time, &b.id, &b.id2)).filter(|r| r.len() > 1) {
                 if self.time_field == f::STARTED_AT {
                     // The copy order sees the whole texts of the copies (owners.rs).
-                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone(), packs.clone());
+                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone(), packs.clone()).with_frames(std::mem::replace(frames, Frames::new(0)));
                     let docs = run
                         .iter()
                         .map(|h| texts.whole(s.segment_reader(h.addr.segment_ord), h.addr.doc_id, s.doc::<TantivyDocument>(h.addr)?))
                         .collect::<Result<Vec<_>>>()?;
+                    *frames = texts.into_frames();
                     let was: Vec<Hit> = run.to_vec();
                     for (slot, i) in run.iter_mut().zip(order_copies(fs, &docs)?) {
                         *slot = was[i].clone();

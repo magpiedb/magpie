@@ -32,7 +32,7 @@ use tantivy::store::StoreReader;
 use tantivy::index::SegmentId;
 use tantivy::{DocId, DocSet, SegmentReader, TantivyDocument, TERMINATED};
 
-use crate::packs::{Kept, Set};
+use crate::packs::{Frames, Set, CALL_FRAMES};
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields};
 use crate::store::testing;
@@ -182,10 +182,10 @@ pub(crate) struct Texts<'a> {
     /// is put together. The owners are looked up here, never in the doc store.
     known: Option<HashMap<(i64, u64), Arc<str>>>,
     /// The packs of the snapshot that this resolver reads (packs.rs), the two columns of each segment that has a packed
-    /// document, and the frame that the last packed text came from.
+    /// document, and the frames that are kept between the rows.
     packs: Arc<Set>,
     pk: HashMap<SegmentId, Option<[Column<u64>; 2]>>,
-    frame: Option<Kept>,
+    frames: Frames,
 }
 
 impl<'a> Texts<'a> {
@@ -193,7 +193,7 @@ impl<'a> Texts<'a> {
     /// (`Store::spans`). `Set::none()` only where no snapshot of a store is read.
     pub(crate) fn new(fs: Fields, segs: Cow<'a, [SegmentReader]>, limit: usize, counts: Counts, packs: Arc<Set>) -> Texts<'a> {
         let limit = testing::OWNER_CACHE.get().unwrap_or(limit);
-        Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, needed: HashMap::new(), known: None, packs, pk: HashMap::new(), frame: None }
+        Texts { fs, segs, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, needed: HashMap::new(), known: None, packs, pk: HashMap::new(), frames: Frames::new(CALL_FRAMES) }
     }
 
     /// For `get_trace`: owners only among the documents given to `keep_own`, after `need` saw every document.
@@ -201,6 +201,24 @@ impl<'a> Texts<'a> {
         let mut t = Texts::new(fs, Cow::Owned(Vec::new()), 0, counts, packs);
         t.known = Some(HashMap::new());
         t
+    }
+
+    /// With these kept frames: another limit, or those that another resolver of the same call and snapshot kept
+    /// (`into_frames`).
+    pub(crate) fn with_frames(mut self, frames: Frames) -> Texts<'a> {
+        self.frames = frames;
+        self
+    }
+
+    pub(crate) fn into_frames(self) -> Frames {
+        self.frames
+    }
+
+    /// The order in which a reader of many spans asks for them, so that it opens each block and each frame as few times
+    /// as it can (gate 4): the live ones first, in the order of the doc store (`at`: the place there); then the
+    /// packed ones, by pack and row, because the rows of a frame follow each other.
+    pub(crate) fn place<P>(&mut self, seg: &SegmentReader, doc: DocId, at: P) -> Result<(Option<(u64, u64)>, P)> {
+        Ok((self.packed(seg, doc)?, at))
     }
 
     /// The pack and the row of a packed document (docs/pack-design.md section 4). None: its texts are in the index.
@@ -231,14 +249,21 @@ impl<'a> Texts<'a> {
 
     /// The two texts of a packed document, from its row. `d`: the stored document, which must have no text of its own
     /// (rule I4): a document with both would have two texts, and only one can be the answer.
-    fn packed_texts(&mut self, d: &TantivyDocument, (pack, row): (u64, u64)) -> Result<[String; 2]> {
+    /// `chars`: only the first so many characters of each.
+    fn packed_texts(&mut self, d: &TantivyDocument, (pack, row): (u64, u64), chars: Option<usize>) -> Result<[String; 2]> {
         let fs = self.fs;
-        let of = || format!("span {:?} of trace {:?}", id_of(d, fs.span_id), id_of(d, fs.trace_id));
+        let (trace, span) = (id_of(d, fs.trace_id), id_of(d, fs.span_id));
         if d.get_first(fs.input).is_some() || d.get_first(fs.output).is_some() {
-            return Err(damaged(format!("{} is packed (pack {pack}, row {row}) and its document has a text too", of())));
+            return Err(damaged(format!("span {span:?} of trace {trace:?} is packed (pack {pack}, row {row}) and its document has a text too")));
         }
-        self.packs.clone().texts(pack, row, &mut self.frame).map_err(|e| match e {
-            Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), format!("{e} (asked for {})", of()))),
+        self.row_texts((pack, row), chars, &trace, &span)
+    }
+
+    /// The two texts of a row of a pack, whole or the first `chars` characters of each. No document is read: the
+    /// caller has the numbers from `packed`, and names the span for an error.
+    pub(crate) fn row_texts(&mut self, (pack, row): (u64, u64), chars: Option<usize>, trace: &str, span: &str) -> Result<[String; 2]> {
+        self.packs.texts(pack, row, chars, &mut self.frames).map_err(|e| match e {
+            Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), format!("{e} (asked for span {span:?} of trace {trace:?})"))),
             other => other,
         })
     }
@@ -325,7 +350,7 @@ impl<'a> Texts<'a> {
     /// text as one value in the place of its first value (`with_texts`). An owner is read once for the document.
     pub(crate) fn whole(&mut self, seg: &SegmentReader, doc: DocId, d: TantivyDocument) -> Result<TantivyDocument> {
         if let Some(at) = self.packed(seg, doc)? {
-            let texts = self.packed_texts(&d, at)?;
+            let texts = self.packed_texts(&d, at, None)?;
             return Ok(with_texts(&self.fs, &d, texts.each_ref().map(String::as_str)));
         }
         let pointed = self.pointed(seg, doc)?;
@@ -346,7 +371,7 @@ impl<'a> Texts<'a> {
     #[cfg(any(test, feature = "test-pieces-by-hand"))]
     pub(crate) fn text<'d>(&mut self, seg: &SegmentReader, doc: DocId, d: &'d TantivyDocument, which: usize) -> Result<Cow<'d, str>> {
         if let Some(at) = self.packed(seg, doc)? {
-            let [input, output] = self.packed_texts(d, at)?;
+            let [input, output] = self.packed_texts(d, at, None)?;
             return Ok(Cow::Owned(if which == 0 { input } else { output }));
         }
         match self.pointed(seg, doc)?[which] {
@@ -361,12 +386,8 @@ impl<'a> Texts<'a> {
     pub(crate) fn start(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument, which: usize, n: usize) -> Result<String> {
         // A packed span has no preview in its document and none in its pack (docs/pack-design.md 7.3): its row is read.
         if let Some(at) = self.packed(seg, doc)? {
-            let [input, output] = self.packed_texts(d, at)?;
-            let mut text = if which == 0 { input } else { output };
-            if let Some((cut, _)) = text.char_indices().nth(n) {
-                text.truncate(cut);
-            }
-            return Ok(text);
+            let [input, output] = self.packed_texts(d, at, Some(n))?;
+            return Ok(if which == 0 { input } else { output });
         }
         if n <= KEPT_PREVIEW_CHARS {
             if let Some(pv) = d.get_first(self.fs.pv[which]).and_then(|v| v.as_str()) {
