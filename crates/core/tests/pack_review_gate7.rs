@@ -8,7 +8,13 @@
 #![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
+mod gate6_support;
 include!("pack_lists_support/base.rs");
+
+use gate6_support::{mark, seen, Recorder};
+#[global_allocator]
+static A: Recorder = Recorder;
+const PACKS: usize = magpiedb::piece_memory::Phase::Packs as usize;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -224,6 +230,7 @@ fn eight_callers_with_a_small_account_all_end() {
     let want: Vec<Vec<String>> = filters.iter().map(|f| ask(p.control(), f)).collect();
     for (limit, floor) in [(5 << 20, 4 << 20), ((3 << 20) + 1000, 3 << 20), (9 << 20, 3 << 20)] {
         let was = testing::set_pack_memory(limit, floor);
+        mark();
         let done = AtomicU64::new(0);
         let (over, end) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false));
         std::thread::scope(|s| {
@@ -259,11 +266,57 @@ fn eight_callers_with_a_small_account_all_end() {
                 x.unwrap();
             }
         });
-        let state = testing::pack_memory();
+        let (state, got) = (testing::pack_memory(), seen());
         testing::set_pack_memory(was.0, was.1);
-        println!("review 7: limit {limit}, floor {floor}: {} rounds of 5 calls; {state:?}", done.load(Relaxed));
+        println!("review 7: limit {limit}, floor {floor}: {} rounds of 5 calls; {state:?}; real bytes at most {}, over the reserved at most {}", done.load(Relaxed), got.ph_peak[PACKS], got.over[PACKS]);
+        assert!(got.ph_peak[PACKS] <= limit as isize && got.over[PACKS] <= 64 << 10, "the allocator saw {} bytes, {} over the reserved", got.ph_peak[PACKS], got.over[PACKS]);
         assert!(state.high <= limit && state.counts[5] == 0, "{state:?}");
     }
+}
+
+/// Errors in every round and every size of the account give all bytes and the lane back.
+#[test]
+fn a_damaged_frame_gives_every_lease_back() {
+    let _one = alone();
+    let dir = Dir::new("rev7-damage");
+    let st = Store::open(dir.0.join("s"), Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    for t in 0..9i64 {
+        st.write((0..4).map(|i| { let mut s = Span::new(format!("t{t}"), format!("s{i}"), "tool_call", t * 1000 + i); s.input = format!("one two three four five six seven eight nine ten {t} {i} {}", (0..300).map(|x| format!("w{} ", x * 7 + t * 31 + i)).collect::<String>()); s }).collect::<Vec<_>>()).unwrap();
+        st.commit().unwrap();
+        testing::publish_packs(&st, &[format!("t{t}")], Some(small_shape())).unwrap();
+    }
+    let fl = phrase("one two three four five six seven eight nine ten");
+    let q = |sort| SearchQuery { filter: fl.clone(), sort, limit: 36, ..Default::default() };
+    assert_eq!(st.count(&fl).unwrap(), 36);
+    st.close().unwrap();
+    // One bad byte near the start of every second pack: in a frame.
+    let packs = testing::live(&dir.0.join("s")).join("packs");
+    let mut files: Vec<_> = std::fs::read_dir(&packs).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pack")).collect();
+    files.sort();
+    assert_eq!(files.len(), 9);
+    for f in files.iter().step_by(2) {
+        let mut b = std::fs::read(f).unwrap();
+        b[200] ^= 0x55;
+        std::fs::write(f, b).unwrap();
+    }
+    let st = Store::open(dir.0.join("s"), Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    let mut words = BTreeSet::new();
+    for (limit, floor) in [(testing::PACK_MEMORY_LIMIT, testing::PACK_MEMORY_FLOOR), (5 << 20, 4 << 20), ((3 << 20) + 1000, 3 << 20)] {
+        let was = testing::set_pack_memory(limit, floor);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| for _ in 0..10 { assert!(st.count(&fl).is_err() && st.search_query(&q(Sort::Newest)).is_err() && st.search_query(&q(Sort::Oldest)).is_err()) });
+            }
+        });
+        words.insert(st.count(&fl).unwrap_err().to_string());
+        let state = testing::pack_memory();
+        testing::set_pack_memory(limit, floor); // the readers that nobody uses go
+        let held = testing::pack_memory().held;
+        testing::set_pack_memory(was.0, was.1);
+        assert_eq!((held, state.counts[5]), (0, 0), "bytes are held after calls that failed: {state:?}");
+    }
+    println!("review 7: 720 failed calls, nothing held; the words {words:?}");
+    assert_eq!(words.len(), 1);
 }
 
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
@@ -313,6 +366,49 @@ fn finding_a_store_and_its_copy_in_one_process() {
     println!("review 7: a delete by a filter of the word took {deleted} runs of the copy, and {left} spans with the word are left");
     assert_eq!(first, (3, vec!["b2".to_string(), "b1".into(), "b0".into()]));
     assert_eq!((second, deleted, left), ((3, fine.map(String::from).to_vec()), 1, 0), "the copy lost its rows");
+}
+
+/// The same with one folder: a store is put back from a copy of its folder while the process runs, and goes another way.
+#[test]
+fn finding_a_store_put_back_from_a_copy() {
+    let _one = alone();
+    let dir = Dir::new("rev7-restore");
+    let (home, copy) = (dir.0.join("s"), dir.0.join("copy"));
+    let open = || Store::open(&home, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    two_runs(&home).close().unwrap();
+    copy_dir(&home, &copy);
+    let st = open();
+    st.delete_trace("a").unwrap();
+    st.commit().unwrap();
+    assert_eq!(st.count(&word("common")).unwrap(), 3);
+    st.close().unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
+    copy_dir(&copy, &home);
+    let st = open();
+    assert_eq!(st.count(&word("common")).unwrap(), 6);
+    st.delete_trace("b").unwrap();
+    st.commit().unwrap();
+    assert_eq!(st.get_trace("a").unwrap().len(), 3);
+    assert_eq!(st.count(&word("common")).unwrap(), 3, "run a is there, and the count does not find it");
+}
+
+/// `Options::pack_scan_bytes` of a read-only open is ignored without a word.
+#[test]
+fn finding_a_read_only_open_ignores_the_work_limit() {
+    let _one = alone();
+    let dir = Dir::new("rev7-read-only");
+    let st = Store::open(dir.0.join("s"), Options { commit_interval: None, durability: Durability::None, pack_scan_bytes: 1, ..Default::default() }).unwrap();
+    let mut s = Span::new("t", "s", "tool_call", 1);
+    s.input = format!("one two three four five six seven eight nine ten {}", "padding ".repeat(80));
+    st.write(vec![s]).unwrap();
+    st.commit().unwrap();
+    testing::publish_packs(&st, &["t".into()], Some(small_shape())).unwrap();
+    let fl = phrase("one two three four five six seven eight nine ten");
+    assert!(st.count(&fl).is_err());
+    let ro = Store::open(dir.0.join("s"), Options { read_only: true, pack_scan_bytes: 1, ..Default::default() }).unwrap();
+    let got = ro.count(&fl);
+    println!("review 7: a limit of 1 byte: the writer refuses, the read-only store says {got:?}");
+    assert!(got.is_err());
 }
 
 /// The work limit is of ONE call (8.4). A trace list with N conditions reads N times the limit.
@@ -388,13 +484,8 @@ fn finding_the_pack_thread_outlives_a_refused_call() {
     let _one = alone();
     let dir = Dir::new("rev7-thread");
     let st = Store::open(dir.0.join("s"), Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
-    let mut traces = vec![];
-    for t in 0..1200i64 {
-        st.write((0..4).map(|i| { let mut s = Span::new(format!("t{t}"), format!("s{i}"), "tool_call", t * 1000 + i); s.input = format!("{} p{}za {LONG_TAIL}", format!("filler{t}x{i} ").repeat(2000), t * 4 + i); s }).collect::<Vec<_>>()).unwrap();
-        traces.push(format!("t{t}"));
-    }
-    st.commit().unwrap();
-    testing::publish_packs(&st, &traces, Some(small_shape())).unwrap();
+    // The live segment has the most documents, so it is asked first.
+    st.write((0..6000).map(|i| Span::new("many", format!("m{i}"), "tool_call", i)).collect::<Vec<_>>()).unwrap();
     // Live rows with more different words than the word limit: the live part refuses.
     for k in 0..5i64 {
         let mut s = Span::new("live", format!("l{k}"), "tool_call", k);
@@ -402,15 +493,24 @@ fn finding_the_pack_thread_outlives_a_refused_call() {
         st.write(vec![s]).unwrap();
     }
     st.commit().unwrap();
+    let mut traces = vec![];
+    for t in 0..1200i64 {
+        st.write((0..4).map(|i| { let mut s = Span::new(format!("t{t}"), format!("s{i}"), "tool_call", t * 1000 + i); s.input = format!("{} p{}za {LONG_TAIL}", format!("filler{t}x{i} ").repeat(2000), t * 4 + i); s }).collect::<Vec<_>>()).unwrap();
+        traces.push(format!("t{t}"));
+    }
+    st.commit().unwrap();
+    testing::publish_packs(&st, &traces, Some(small_shape())).unwrap();
     testing::pack_search_order(1, 0);
     let before = testing::pack_search_counts();
     let r = st.count(&Filter { text: Some(Text::Contains(format!("za {LONG_TAIL}"))), ..Default::default() });
+    // `packs opened` of the account: it goes up when the thread is at work.
+    let c = (testing::pack_search_counts(), testing::pack_memory().counts[0]);
     let at_return = testing::pack_memory().held;
-    let c = testing::pack_search_counts();
     std::thread::sleep(Duration::from_secs(3));
-    let d = testing::pack_search_counts();
+    let d = (testing::pack_search_counts(), testing::pack_memory().counts[0]);
     testing::pack_search_order(0, 0);
-    println!("review 7: {:?}; asked {}..{}: frames at the return {}, 3 s later {}; held {} then {}", r.map_err(|e| e.to_string()), before[0], d[0], c[4] - before[4], d[4] - before[4], at_return, testing::pack_memory().held);
+    println!("review 7: reservations at the return {}, 3 s later {}", c.1, d.1);
+    println!("review 7: {:?}; asked {}..{}: frames at the return {}, 3 s later {}; held {} then {}", r.map_err(|e| e.to_string()), before[0], d.0[0], c.0[4] - before[4], d.0[4] - before[4], at_return, testing::pack_memory().held);
     assert_eq!(c, d, "the search of the packs went on after the call");
 }
 

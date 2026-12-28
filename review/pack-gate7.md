@@ -11,4 +11,11 @@ Read so far: the whole diff. Shown by a test that fails (`crates/core/tests/pack
 3. The kept packs of the segments fill the wide part for ever. `finding_the_kept_segments_fill_the_account`.
 4. The work limit is of one condition, not of one call. `finding_the_work_limit_is_of_one_condition_not_of_one_call`.
 
-Still to do: many pages, 8 callers in both modes, 12 planted bugs, the test counts.
+5. The thread that asks the packs outlives a call that was refused by its live part: 67 MB read after the return.
+   `finding_the_pack_thread_outlives_a_refused_call`.
+6. A read-only open ignores `pack_scan_bytes`. `finding_a_read_only_open_ignores_the_work_limit`.
+
+Found right so far: 58,725 pages against the control (two modes), 8 callers in three small accounts in both modes under
+the counting allocator, 720 calls that fail on damaged frames. The five test files of the gate pass in both modes.
+
+Still to do: the planted bugs, the final page.
