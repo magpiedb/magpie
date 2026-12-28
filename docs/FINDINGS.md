@@ -12847,7 +12847,17 @@ Peak memory in MB (`ru_maxrss`), two runs each:
 
 **`small` stays 5% above.** The queue is not the cause there: a queue of 32 MiB gave the same peak. Seven groups are built at once now, as in a load without pieces. Before, there were five. The index of a group is 67 MB with pieces and 53 MB without.
 
-**What macOS counts.** `ru_maxrss` has pages that the allocator gave back and the system did not take yet. The peak of the footprint has none of them. For `small` it was 1,461 and 1,421 MB with pieces, and 1,550 and 1,570 without.
+**What macOS counts.** `ru_maxrss` has pages that the allocator gave back and the system did not take yet. The footprint has none of them. Its peak in MB, of the same runs (`/usr/bin/time -l`):
+
+| Set | Without pieces | 98b3926d | 373ff25e | With D752 |
+|---|---|---|---|---|
+| `heavy` | 1,202 and 1,085 | 1,099 and 981 | 1,245 and 1,214 | 1,094 and 1,084 |
+| `small` | 1,550 and 1,570 | 1,454 and 1,284 | 1,508 and 1,483 | 1,461 and 1,421 |
+| `real-wildchat` | 1,892 and 1,922 | 1,612 and 1,470 | 1,717 and 1,862 | 1,819 and 1,884 |
+| `real-swe-smith` | 995 and 1,035 | 809 and 824 | 1,110 and 1,218 | 936 and 994 |
+| `real-lmcache` | 588 and 569 | 531 and 581 | 639 and 638 | 512 and 510 |
+
+So the footprint with D752 is at or under the one without pieces on every set. On `small` it is 8% less.
 
 **A changed answer.** With no log, a write that meets a full disk now returns `Ok`, and the commit gives the error. Before, the call itself gave it. In both cases every later write is refused, and the next open has the last commit.
 
