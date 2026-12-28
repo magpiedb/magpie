@@ -12638,3 +12638,118 @@ As the bench loads it (`-x`: after the extra load):
 **Limits.** Instructions of one warm call on one machine, not times. `errorText` is never cut: its numbers are the segments only.
 
 **Run it.** `WIDE=1 CASES="q1 rare word;common word;q8 common word, kind, from;errorText word" python3 results/pieces-on-search/table.py phrase small@-one-x small heavy`.
+
+## F216. The first load, 0.4.0 against the build with the words side by side: 13% less time on `heavy` with pieces, and nothing slower with pieces off
+
+**Status: MEASURED.** Date: 2026-12-27, 23:02 to 23:15. One laptop, on AC power, one session, 4 rounds, the two builds in turns. A = main at 970796d5 (0.4.0), B = 1f5854d3 (A with D736 and D737). Files: `results/pieces-first-load-ab/`.
+
+Seconds of a first load, median of 4, and B divided by A:
+
+| Set | Off: A | Off: B | Off: B/A | On: A | On: B | On: B/A |
+|---|---|---|---|---|---|---|
+| `heavy` | 11.14 | 11.02 | 0.99 | 16.25 | 14.11 | 0.87 |
+| `small` | 4.45 | 4.55 | 1.02 | 6.62 | 6.62 | 1.00 |
+| `real-wildchat` | 5.10 | 4.95 | 0.97 | 7.09 | 7.14 | 1.01 |
+| `real-swe-smith` | 3.77 | 3.77 | 1.00 | 5.59 | 5.50 | 0.98 |
+| `real-lmcache` | 2.46 | 2.40 | 0.97 | 3.96 | 3.86 | 0.97 |
+
+**What is still over the line.** The goal is a load with pieces that takes at most 1.2 times the time of one without. With B it takes 1.28 (`heavy`), 1.46 (`small`), 1.44 (`real-wildchat`), 1.46 (`real-swe-smith`) and 1.61 (`real-lmcache`) times.
+
+**The same in A and B.** The segments are equal in every cell, and the bytes on disk differ by less than 0.01%. Every answer was checked.
+
+**The memory.** The peak of `heavy` with pieces went from 1,125 to 1,401 MB. Without pieces it is 1,529 MB. The limit of a load is the same.
+
+**Where the memory goes, as far as counted.** More groups are in work at the same time: 5.1 to 5.6 on average in three traces, 2.8 and 4.5 in two traces of the build before (5.8 without pieces, one trace). The account of the pieces took 53 MiB more. Not measured: who holds each byte. File: `results/anu72-writes/groups-at-once.txt`.
+
+**Limits.** One laptop and one session. The three real sets are private, so a reader can run `heavy` and `small` only.
+
+**Run it.** `WTA=<checkout A> WTB=<checkout B> results/pieces-first-load-ab/ab-two.sh <out> 4 heavy small`, then `python3 results/pieces-first-load-ab/sum-two.py <out>/on`.
+
+## F217. A load of texts that repeat had three large groups in a commit, and five of eight workers had nothing to do
+
+**Status: MEASURED.** Decision D738.
+
+- The counts: 2026-12-27, one laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl`.
+- The times: 2026-12-28, 02:27 to 02:36, the same laptop with no other work and ON BATTERY, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-groups/`.
+
+**The cause.** A load commits after 710 MiB of text as it was sent (on this laptop). A group ended after 128 MiB of the text that the pieces LEFT. On `real-lmcache` little is left, so a commit had three large groups. The writer thread then waits for the last of them.
+
+**The change.** A group counts the text as it was sent, as the commit does. The other limit of a group is the memory of its documents, and that one did not change.
+
+The groups in each commit of a load, from a trace of the writer thread:
+
+| Set | Off | On, before | On, now |
+|---|---|---|---|
+| `real-lmcache` | 14, 14, 14, 2 | 3, 3, 3 | 7, 8, 7, 2 |
+| `small` | 12, 4 | 6, 7, 3 | 6, 7, 3 |
+| `heavy` | 10, 10, 10, 10, 11, 10, 3 | the same | the same |
+| `real-swe-smith` | 11, 4 | 8, 3 | 8, 3 |
+| `real-wildchat` | 12 | 8, 3 | 8, 3 |
+
+What it costs on `real-lmcache`: 24 segments and not 9 (44 without pieces), 0.9% more bytes on disk, and 1.6% more instructions. The peak of the memory went down. The other sets keep their segments and their bytes.
+
+**The times on `real-lmcache` with pieces**, median of 3:
+
+| | Before (1f5854d3) | Now (dd6acd3e) |
+|---|---|---|
+| first load | 3.77 s | 3.42 s |
+| the same, divided by a load without pieces | 1.68 | 1.54 |
+| peak of the memory | 719 MB | 622 MB |
+| open | 2.6 ms | 4.3 ms |
+| slowest query (Q4) | 0.51 ms | 0.50 ms |
+| Q2, the newest spans | 0.26 ms | 0.28 ms |
+| slowest first run of a query (Q1) | 5.7 ms | 18.9 ms |
+
+**The other sets.** With pieces a load of the other four takes 1.01 times as long as before. Without pieces all five take 0.99 to 1.01 times as long. The segments are equal in each of these cells, and every answer was checked.
+
+**Still over the goal of 1.2.** With pieces a load takes 1.22 (`heavy`), 1.44 (`small`), 1.56 (`real-wildchat`), 1.47 (`real-swe-smith`) and 1.54 (`real-lmcache`) times as long as without.
+
+**Limits.** The laptop was on battery, so compare only the two builds of this session (F21). The first run of a query has one value for each round, from 1.8 to 23.7 ms for Q1 now.
+
+**What stays.** `small` and `real-wildchat` have one commit more with pieces than without: F218.
+
+**Test.** `a_load_with_pieces_starts_and_ends_its_groups_where_a_load_without_them_does` counts the groups: 61 without pieces and 1 with them before the change, now the same.
+
+## F218. A load with pieces committed once more on two sets, for memory that its pieces did not use
+
+**Status: MEASURED.** Decision D739.
+
+- The counts: 2026-12-27, one laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl` (the rows with D739; in two of them the build cut the texts next to the log record too, D750).
+- The times: 2026-12-28, 11:00 to 11:10, the same laptop on AC power, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-facts/`.
+
+**The cause.** A load commits when the facts of its spans fill their part of the memory. With pieces that part was 320 MiB and not 512, because the most that the pieces may ever hold (128 MiB) came off it. The pieces of `small` held at most 26 MiB, those of `real-wildchat` 7.
+
+**The change.** The facts and the pieces share one part of the memory. A commit comes when the two together fill it. The limit of a load is the same.
+
+The groups in each commit of a load:
+
+| Set | Off | On, before | On, now |
+|---|---|---|---|
+| `small` | 12, 4 | 6, 7, 3 | 9, 7 |
+| `real-wildchat` | 12 | 8, 3 | 11 |
+
+The other three sets commit for their text, and their commits are the same as before. The segments of the two sets did not change, and their bytes changed by less than 0.1%.
+
+**The memory.** The peaks of two runs, in MiB: 1,363 and 1,631 on `small`, 1,599 and 1,826 on `real-wildchat`. The build before had 1,228 to 1,554 and 1,456 to 1,822. Without pieces it is 1,753 and 1,958. Two runs of one build differ this much, because the laptop had other work.
+
+**The instructions** are the same within 0.7%.
+
+**The times with pieces**, median of 3. Before is dd6acd3e, now is 45dfd630:
+
+| Set | Load, before | Load, now | Peak memory, before | Peak memory, now |
+|---|---|---|---|---|
+| `small` | 6.70 s | 6.31 s | 1,559 MB | 1,717 MB |
+| `real-wildchat` | 6.96 s | 6.37 s | 1,567 MB | 1,820 MB |
+| `heavy` | 13.20 s | 13.09 s | 1,416 MB | 1,399 MB |
+| `real-swe-smith` | 5.60 s | 5.74 s | 1,006 MB | 941 MB |
+| `real-lmcache` | 3.48 s | 3.55 s | 657 MB | 640 MB |
+
+**The peak goes up on the two sets** that now commit less often, because more facts wait for a commit: at most 407 MiB and not 303 on `small`, 405 and not 314 on `real-wildchat`. It stays under the peak without pieces: 1,792 MB (`small`) and 2,216 MB (`real-wildchat`).
+
+**Without pieces** D739 changes nothing: `pieces_bytes` is 0, so the rule of a commit is the old one. The loads took 0.97 to 1.04 times as long, and the peaks were 0.97 to 1.07 times as high. That is the noise of 3 rounds: on `real-wildchat` dd6acd3e alone had 2,079 MB here and 2,157 MB in the session of F217.
+
+**Still over the goal of 1.2.** With pieces a load takes 1.21 (`heavy`), 1.31 (`small`), 1.43 (`real-wildchat`), 1.44 (`real-swe-smith`) and 1.52 (`real-lmcache`) times as long as without.
+
+**Limits.** The laptop had started 16 minutes before, and a scan of the system used about half a CPU for a part of the run.
+
+**Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.

@@ -39,9 +39,9 @@ impl Drop for Dir {
     }
 }
 
-/// Groups of `text` bytes that the documents hold, from the first span on; the first group of every three is ready last.
+/// Groups of `text` bytes that the caller sent, from the first span on; the first group of every three is ready last.
 fn groups_of(text: usize) -> BulkLimits {
-    BulkLimits { workers: 3, text_bytes: text, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 5, fail_group: 0 }
+    BulkLimits { workers: 3, text_bytes: text, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 5, fail_group: 0 }
 }
 
 /// Every commit is a call of the test, and nothing is merged away in between that a test counts.
@@ -141,8 +141,24 @@ fn check(when: &str, st: &Store) -> invariants::Seen {
     invariants::check(st).unwrap_or_else(|e| panic!("{when}: {e}"))
 }
 
-/// Copies a store folder as it is now (a hard stop of the process), without the lock files.
+/// Copies a store folder as it is now (a hard stop of the process), without the lock files. The files are copied one after
+/// the other, and a merge can end in the middle: its new `meta.json` then names a segment that is not in the copy. No hard
+/// stop leaves such a folder, so the copy starts again when a `meta.json` changed.
 fn copy(from: &Path, to: &Path) {
+    let metas = || ["meta.json", "traces/meta.json"].map(|f| std::fs::read(testing::live(from).join(f)).ok());
+    for _ in 0..100 {
+        let before = metas();
+        let _ = std::fs::remove_dir_all(to);
+        copy_files(from, to);
+        if metas() == before {
+            return;
+        }
+    }
+    panic!("the store {} was never quiet for one copy", from.display());
+}
+
+/// Copies a store folder as it is now (a hard stop of the process), without the lock files.
+fn copy_files(from: &Path, to: &Path) {
     let (from, to) = (&testing::live(from), &testing::copy_layout(from, to).unwrap());
     for sub in ["", "wal", "spool", "traces"] {
         let Ok(files) = std::fs::read_dir(from.join(sub)) else { continue };
@@ -506,6 +522,32 @@ fn a_load_commits_by_itself_with_pointers_over_the_commit() {
     assert!(check("after the load", &st)[2] > 200 && testing::bulk_counts(&st)[0] > 10 && testing::rebuild_counts(&st)[1] > 0);
 }
 
+/// The facts of a load and its pieces share a part of the memory: a commit comes for the facts when the two together
+/// fill it. So a load whose pieces need little of it commits as seldom as one with no pieces.
+#[test]
+fn the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need() {
+    let chats: Vec<Span> = (0..100).flat_map(|t| steps(t, 10)).collect();
+    // The groups of the load, and the spans in a commit before its end.
+    let load = |pieces_bytes: usize| {
+        let dir = Dir::new("facts");
+        let st = open(&dir.0, opts(true), Some(BulkLimits { commit_facts: 100 << 10, pieces_bytes, ..groups_of(200 << 10) }));
+        for batch in chats.chunks(10) {
+            st.write(batch.to_vec()).unwrap();
+        }
+        let _ = testing::read_back(&st); // asks the writer thread, so it has every batch now
+        let early = st.span_count();
+        st.commit().unwrap();
+        let groups = testing::bulk_counts(&st)[0];
+        assert!(check("after the load", &st)[2] > 200);
+        st.close().unwrap();
+        (groups, early)
+    };
+    let ((groups, own), all, held) = (load(0), load(1 << 30), load(1));
+    assert!(own > 500, "{own} spans were in a commit before the end");
+    assert_eq!(all, (groups, 0), "the pieces hold little of 1 GiB: one commit, at the end");
+    assert_eq!(held, (groups, own), "the pieces hold all of it");
+}
+
 /// The words of the pieces are most of the work of a plan. In a load the writer thread only decides (which piece is new,
 /// which one a pointer), and the words of the texts of a batch are made side by side. The plans, the groups and the
 /// answers are those of a load that makes them one after the other (one worker), and of a store with no groups.
@@ -514,9 +556,9 @@ fn the_words_of_a_load_are_made_side_by_side() {
     let chats: Vec<Vec<Span>> = (0..40).map(|t| steps(t, 12)).collect();
     // As agents send them: a step of each trace, then the next step.
     let writes: Vec<Vec<Span>> = (0..12).flat_map(|k| chats.iter().map(move |c| c[k].clone())).collect::<Vec<_>>().chunks(120).map(<[Span]>::to_vec).collect();
-    let load = |limits: Option<BulkLimits>, replace: bool| {
+    let load = |limits: Option<BulkLimits>, replace: bool, pieces: bool| {
         let dir = Dir::new("words");
-        let st = open(&dir.0, opts(true), limits);
+        let st = open(&dir.0, opts(pieces), limits);
         for batch in &writes {
             if replace { st.upsert(batch.clone()) } else { st.write(batch.clone()) }.unwrap();
         }
@@ -526,27 +568,32 @@ fn the_words_of_a_load_are_made_side_by_side() {
         (made, st, dir)
     };
     let limits = groups_of(200 << 10);
-    let ((side, pieces, groups), st, _dir) = load(Some(limits), false);
+    let ((side, pieces, groups), st, _dir) = load(Some(limits), false, true);
     let pointed = pieces[1]; // the texts with a pointer
     assert!(pointed > 400 && groups > 1, "{pointed} texts with a pointer, {groups} groups");
     assert_eq!((side[0], side[1] + side[2], side[3]), (0, pointed, 0), "no text on the writer thread before its turn: {side:?}");
     assert!(side[2] > 0, "a helper has made words: {side:?}");
     for (what, limits, replace) in [("one worker", Some(BulkLimits { workers: 1, ..limits }), false), ("no groups", None, false), ("a load of updates", Some(limits), true)] {
-        let ((made, same_pieces, same_groups), other, _dir) = load(limits, replace);
+        let ((made, same_pieces, same_groups), other, _dir) = load(limits, replace, true);
         assert_eq!((&same_pieces[..15], &made[3]), (&pieces[..15], &0), "{what}");
-        assert_eq!(made.iter().sum::<u64>(), pointed, "{what}: {made:?}");
+        assert_eq!((made[..4].iter().sum::<u64>(), made[4] > 1), (pointed, limits.is_some()), "{what}: {made:?}");
         assert!(limits.is_none() || same_groups == groups, "{what}: {same_groups} groups, not {groups}");
         same(what, &other, &st);
         other.close().unwrap();
     }
+    // With pieces off no document waits for the end of its batch: a worker can begin with it.
+    let ((made, _, off), other, _dir) = load(Some(limits), false, false);
+    assert!(made == [0, 0, 0, 0, 1] && off > 1, "{made:?}, {off} groups");
+    other.close().unwrap();
     st.close().unwrap();
 }
 
-/// The groups start and end a load of a store with pieces at the same writes as in a store with none: the text that the
-/// caller sends decides, not the text that is left after the plan.
+/// The groups start and end a load of a store with pieces at the same writes as in a store with none, and each group ends
+/// where one without pieces ends: the text that the caller sends decides, not the text that is left after the plan. (A
+/// commit counts the text as it was sent too. With large groups of little text it had three of them, and waited for the last.)
 #[test]
-fn a_load_with_pieces_starts_where_a_load_without_them_starts() {
-    let mut loads = [0; 2];
+fn a_load_with_pieces_starts_and_ends_its_groups_where_a_load_without_them_does() {
+    let mut loads = [(0, 0); 2];
     for pieces in [true, false] {
         let dir = Dir::new("start");
         let st = open(&dir.0, opts(pieces), Some(BulkLimits { start_bytes: 400 << 10, ..groups_of(10_000) }));
@@ -558,10 +605,15 @@ fn a_load_with_pieces_starts_where_a_load_without_them_starts() {
             n += 1;
             assert!(n < 1000, "no load");
         }
-        loads[pieces as usize] = n;
+        for k in n..n + 60 {
+            st.write(vec![span(1, k, k as i64, chat(1, 6), String::new())]).unwrap();
+        }
+        st.commit().unwrap();
+        loads[pieces as usize] = (n, testing::bulk_counts(&st)[0]);
         st.close().unwrap();
     }
-    assert_eq!(loads[0], loads[1], "the writes until the load starts");
+    assert_eq!(loads[0], loads[1], "the writes until the load starts, and its groups");
+    assert!(loads[0].1 > 5, "{loads:?}");
 }
 
 /// With the limits of the product: 64 MB of chats with no commit in between turn the groups on in a store with pieces
