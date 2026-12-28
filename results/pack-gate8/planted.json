@@ -1,0 +1,260 @@
+[
+ {
+  "bug": "a dead row keeps its text in the new file",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_dead_row_has_the_bytes_of_the_design",
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_pack_that_is_made_again_has_its_live_rows_and_empty_dead_rows",
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_reader_over_a_purge_has_the_packs_of_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "a_text_that_two_live_rows_shared_with_a_dead_row_is_written_once",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "a text that a dead row and two live rows shared is written twice",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_text_that_two_live_rows_shared_with_a_dead_row_is_written_once"
+  ]
+ },
+ {
+  "bug": "a dead row cuts one byte too many of the input before it",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_dead_row_has_the_bytes_of_the_design",
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_pack_that_is_made_again_has_its_live_rows_and_empty_dead_rows",
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_reader_over_a_purge_has_the_packs_of_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "a live row above a dead row shares as many bytes as it shared with the dead one",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_dead_row_has_the_bytes_of_the_design",
+   "a_pack_that_is_made_again_has_its_live_rows_and_empty_dead_rows",
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_text_that_two_live_rows_shared_with_a_dead_row_is_written_once",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "the row before a dead row counts as empty for the cut",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_dead_row_has_the_bytes_of_the_design",
+   "a_pack_that_is_made_again_has_its_live_rows_and_empty_dead_rows",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "a row that an earlier round emptied counts as dead",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "a pack with exactly a third of its rows dead is made again",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again"
+  ]
+ },
+ {
+  "bug": "a pack of an older tokenizer is not made again",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_of_an_older_tokenizer_is_read_and_made_again"
+  ]
+ },
+ {
+  "bug": "a pack with no live row is made again, not let go",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again"
+  ]
+ },
+ {
+  "bug": "the purge makes again only the packs of the rule of the background",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_reader_over_a_purge_has_the_packs_of_its_commit",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "a deleted document counts as a live row of its pack",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop"
+  ]
+ },
+ {
+  "bug": "the check of a pack that is made again is left out",
+  "file": "pack_again.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "the commit does not keep the count of the emptied rows",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "the commit of a pack that is made again does not name the new generation",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_reader_over_a_purge_has_the_packs_of_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "the old file of a pack stays after the commit that does not name it",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_pack_of_an_older_tokenizer_is_read_and_made_again",
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "the old file of a pack goes before the commit that does not name it",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop"
+  ]
+ },
+ {
+  "bug": "the snapshot after the commit has the files of before",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_pack_of_an_older_tokenizer_is_read_and_made_again",
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "a pack that a drop let go is put back by the round that made it again",
+  "file": "pack_again.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "a drop lets no pack go",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop"
+  ]
+ },
+ {
+  "bug": "a drop lets every pack go",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_retention_timer_drops_packed_runs_next_to_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "a drop leaves the file of a pack that it let go",
+  "file": "pack_again.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "purges_deletes_and_drops_race_with_the_thread_of_the_jobs",
+   "the_retention_timer_drops_packed_runs_next_to_the_thread_of_the_jobs"
+  ]
+ },
+ {
+  "bug": "a pack with a deleted document after the cutoff stays for it",
+  "file": "pack_again.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "a purge does not wait for the job that runs",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_purge_next_to_a_job_that_writes_the_planted_text"
+  ]
+ },
+ {
+  "bug": "a purge does not make the packs again",
+  "file": "delete.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_lets_a_pack_with_no_live_row_go_at_its_commit",
+   "a_reader_over_a_purge_has_the_packs_of_its_commit",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ },
+ {
+  "bug": "the lists of a pack of an older tokenizer are used",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_of_an_older_tokenizer_is_read_and_made_again"
+  ]
+ },
+ {
+  "bug": "the status counts an emptied row as dead",
+  "file": "pack_job.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again",
+   "a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop",
+   "the_planted_text_is_in_no_file_after_a_purge"
+  ]
+ }
+]

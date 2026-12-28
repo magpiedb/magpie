@@ -529,3 +529,62 @@ fn a_purge_next_to_a_job_that_writes_the_planted_text() {
         p.same("packed after it");
     }
 }
+
+/// The check before the commit (5.3, steps 1 to 5) guards a pack that is made again: a writer that keeps the text of
+/// a dead row (a test switch of the writer) makes a file that the check refuses. Nothing changes, no file is left,
+/// and the purge says that it failed.
+#[test]
+fn a_wrong_pack_that_is_made_again_is_refused_by_the_check() {
+    let _one = small_again();
+    let mut p = Pair::new("wrong-again", true, true);
+    let a = runs(&mut p, 51, "a", 4, 6, 0);
+    pack(&p, &plan_of(&a.iter().map(String::as_str).collect::<Vec<_>>()));
+    p.delete(&a[1]);
+    p.commit();
+    let before = testing::packs(p.packed());
+    magpiedb::internals::pack::write::testing::plant(41);
+    let round = testing::pack_again(p.packed(), PackWhich::EveryDead, Some(small_shape()));
+    let purge = p.packed().purge_deleted();
+    magpiedb::internals::pack::write::testing::plant(0);
+    let why = round.expect_err("a pack whose dead rows keep their text was published").to_string();
+    assert!(why.contains("pack"), "{why}");
+    assert!(purge.is_err(), "a purge said that it is done, and a dead row has its text");
+    assert_eq!(testing::packs(p.packed()), before, "the commit names the pack of before");
+    only_named_files("a refused pack", &p);
+    p.same("after a refused pack");
+    // With a right writer the purge goes through.
+    let report = p.packed().purge_deleted().unwrap();
+    p.control().purge_deleted().unwrap();
+    assert_eq!(report.packs_made_again, 1);
+    p.same("purged");
+}
+
+/// A drop counts LIVE documents: a pack whose only document after the cutoff is deleted has no live row after the
+/// drop, and leaves at its commit.
+#[test]
+fn a_drop_does_not_keep_a_pack_for_a_deleted_document() {
+    let _one = small_again();
+    let mut p = Pair::new("drop-deleted", true, true);
+    let early = runs(&mut p, 61, "a", 3, 5, 0);
+    let late = runs(&mut p, 62, "b", 1, 5, 20);
+    // A long live trace in the same commits: the segments keep their dead documents.
+    let keep: Vec<Span> = (0..120).map(|i| {
+        let mut s = Span::new("keep", format!("keep-s{i:03}"), "tool_call", 40 * HOUR + i);
+        (s.input, s.output) = (format!("the call {i}"), format!("its answer {i}"));
+        s
+    }).collect();
+    p.write(keep, false);
+    let mut ids: Vec<&str> = early.iter().map(String::as_str).collect();
+    ids.push(late[0].as_str());
+    pack(&p, &plan_of(&ids));
+    p.delete(&late[0]);
+    p.commit();
+    assert!(p.packed().segments().unwrap().iter().any(|s| s.index == "spans" && s.deleted_docs > 0), "the test needs a deleted document in a segment");
+    for st in p.stores.as_ref().unwrap() {
+        st.drop_before(10 * HOUR).unwrap();
+    }
+    p.model.spans.retain(|_, copies| copies[0].started_at >= 10 * HOUR);
+    assert_eq!(generations(&p), vec![], "the pack has no live row after the drop");
+    only_named_files("dropped", &p);
+    p.same("dropped");
+}
