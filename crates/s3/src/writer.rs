@@ -1026,7 +1026,7 @@ impl Up {
             closing |= stop.load(Relaxed);
             let now = Instant::now();
             let res = match &pending {
-                Some(p) if closing || now >= not_before => self.upload(p).map(|()| pending = None),
+                Some(p) if closing || now >= not_before => self.try_upload(p).map(|()| pending = None),
                 None if closing => break,
                 None if now >= due => self.renew(),
                 _ => continue,
@@ -1070,12 +1070,18 @@ impl Up {
         }
     }
 
+    /// `upload`. After one that failed the lease is renewed when that is due: a writer whose uploads fail one after the other
+    /// is alive.
+    fn try_upload(&mut self, p: &Opened) -> Result<(), Stop> {
+        let res = self.upload(p);
+        if matches!(res, Err(Stop::Failed(_))) && self.renew_in().is_zero() {
+            self.renew_beside()?;
+        }
+        res
+    }
+
     /// Uploads the files of a commit point that are not in the bucket, then its manifest.
     fn upload(&mut self, (cp, opened, point): &Opened) -> Result<(), Stop> {
-        // Also when no file gets through: a writer whose uploads fail one after the other is alive.
-        if self.renew_in().is_zero() {
-            self.renew()?;
-        }
         let need = names(cp)?;
         let known = self.uploaded.lock().unwrap().clone();
         let mut files = BTreeMap::new();
@@ -1204,7 +1210,7 @@ impl Up {
             // part of the lease between two renewals, also when a manifest takes long.)
             match bucket.block(async { tokio::time::timeout(self.renew_in().max(self.opts.lease / 20), &mut work).await }) {
                 Ok(done) => return Ok(done?),
-                Err(_) => self.renew()?,
+                Err(_) => self.renew_beside()?,
             }
         }
     }
@@ -1312,6 +1318,16 @@ impl Up {
         let (stored, point) = self.put(m, self.last_point)?;
         self.status.renewals.fetch_add(1, Relaxed);
         self.done(stored, point);
+        Ok(())
+    }
+
+    /// A renewal beside an upload. One that fails does not end the upload, whose own manifest renews the lease too
+    /// (`a_lost_renewal_is_not_an_upload`): only the status says it, and it is tried again.
+    fn renew_beside(&mut self) -> Result<(), Stop> {
+        match self.renew() {
+            Err(Stop::Failed(e)) => *self.status.last_error.lock().unwrap() = Some(e.to_string()),
+            res => return res,
+        }
         Ok(())
     }
 
@@ -1531,6 +1547,20 @@ mod tests {
         rig.bucket_is_whole(&p);
     }
 
+    /// The renewal that is due in the middle of an upload fails. The upload goes on, and its manifest is made.
+    #[test]
+    fn a_renewal_that_fails_does_not_end_the_upload() {
+        let mut rig = Rig::new("failing-renewal", HOUR);
+        rig.up.opts.lease = Duration::from_millis(100);
+        let p = rig.commit();
+        *rig.s3.slow.lock().unwrap() = Some(".store"); // this file takes 200 ms
+        let refused = AtomicBool::new(false);
+        rig.s3.refuse(move |key| key.starts_with("manifest/") && !refused.swap(true, Relaxed)); // the first one only
+        rig.up.upload(&p).map_err(why).unwrap();
+        assert_eq!(rig.s3.take_puts().iter().filter(|(key, ok)| key.starts_with("manifest/") && !ok).count(), 1, "no renewal failed");
+        rig.bucket_is_whole(&p);
+    }
+
     /// The bucket takes a manifest and refuses every file: each try of the upload fails at once. The writer is alive and
     /// can say so, and another writer must not take its store.
     #[test]
@@ -1541,7 +1571,7 @@ mod tests {
         let p = rig.commit();
         rig.s3.refuse(|key| key.starts_with("seg/"));
         for _ in 0..20 {
-            assert!(rig.up.upload(&p).is_err());
+            assert!(rig.up.try_upload(&p).is_err());
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(rig.up.status.renewals.load(Relaxed) > before, "20 tries in more than two leases, and no manifest");
