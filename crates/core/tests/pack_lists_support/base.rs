@@ -1,8 +1,6 @@
 // The helpers of `tests/pack_store_search.rs` (gate 6b), lines 13 to 375, copied for the tests of gate 7
 // (`tests/pack_lists.rs`, `tests/pack_lists_memory.rs`): the made-up runs, the pair of a store with packs and its
 // control, the random filters. A test file takes them in with `include!`. Change both copies together.
-#![allow(dead_code)]
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -364,5 +362,3 @@ fn lines(e: Result<Export>) -> String {
         Err(e) => format!("ERROR {e}"),
     }
 }
-
-/// EVERY caller that decides something by a text condition and changes nothing, each with a name

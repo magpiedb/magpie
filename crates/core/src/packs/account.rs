@@ -212,18 +212,6 @@ impl Account {
         Lease { wide: 0, narrow: bytes }
     }
 
-    /// `bytes` that the caller cannot do without and cannot take in the lane (it is small, and it is held over the
-    /// whole call). Past the limit when there is no room: counted (`FORCED`).
-    pub(crate) fn must(&self, bytes: usize) -> Lease {
-        if let Some(l) = self.take(bytes) {
-            return l;
-        }
-        self.wide.fetch_add(bytes, AcqRel);
-        self.counts[FORCED].fetch_add(1, Relaxed);
-        self.took(bytes);
-        Lease { wide: bytes, narrow: 0 }
-    }
-
     /// Takes the lane. It waits for the thread that has it, and for nothing else. A thread that holds it already
     /// goes on (the guard then does nothing).
     pub(crate) fn lane(&'static self) -> Lane {
@@ -291,8 +279,8 @@ impl Account {
     /// before. Not while a search of packs runs: bytes that are held stay held.
     pub(crate) fn set(&self, limit: usize, floor: usize) -> (usize, usize) {
         let was = (self.limit.swap(limit, Relaxed), self.floor.swap(floor.min(limit), Relaxed));
-        // Open packs of before may be over the new limit: those that nobody uses go.
-        while self.wide.load(Relaxed) > limit.saturating_sub(floor) && self.evict() {}
+        // The open packs that nobody uses go: what is held after it is held by somebody.
+        while self.evict() {}
         self.high.store(self.wide.load(Relaxed) + self.narrow.load(Relaxed), Relaxed);
         self.counts.iter().for_each(|c| c.store(0, Relaxed));
         was

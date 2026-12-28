@@ -1483,6 +1483,11 @@ pub mod testing {
     pub fn pack_memory() -> crate::packs::MemoryState {
         crate::packs::account::account().state()
     }
+    /// Of the packs of the last commit of this store: how many have their reader in memory now, the bytes of the
+    /// largest of those, and the most bytes that the open of one of them reserves.
+    pub fn pack_loaded(store: &super::Store) -> crate::Result<(usize, usize, usize)> {
+        store.spans().1.loaded()
+    }
     /// Sets the limit and the floor of that account for the whole process, and starts its counts again. Returns
     /// what they were. Also forgets what the searches kept of the segments.
     pub fn set_pack_memory(limit: usize, floor: usize) -> (usize, usize) {

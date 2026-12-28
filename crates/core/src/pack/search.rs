@@ -57,6 +57,10 @@ pub trait Rows: Sync {
 
 /// The most threads of one call, with the thread of the caller: `Limits::threads` over it counts as this.
 pub const MAX_THREADS: usize = 8;
+/// The pages of lists that ONE part of a text reads in the longer lists of one pack, at most (finding 6 of the
+/// review of gate 6a). A phrase of a few hundred words stays under it. Over it the chains end, and the text of the
+/// rows that are left says: more frames open, the answer is the same.
+pub const PART_PAGES: u64 = 1024;
 /// The start value of `Limits::states`.
 pub const MAX_STATES: usize = 8 << 20;
 
@@ -744,6 +748,7 @@ fn time_rows(from: Option<i64>, to: Option<i64>, inside: &Bits, x: &mut Ctx) -> 
 }
 
 /// A common key of a list, with the rows that have it.
+#[derive(Clone)]
 struct Known {
     num: u32,
     rows: Bits,
@@ -909,8 +914,24 @@ fn part_sets(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
     let mut turn: Vec<usize> = (0..needs.len()).collect();
     turn.sort_by_key(|i| (needs[*i].before || needs[*i].after, std::cmp::Reverse(needs[*i].word.len())));
     let mut chains: Vec<Chain> = vec![];
+    // A whole word that the part has more than once is read once (finding 6 of the review of gate 6a): the place
+    // of its chain in `chains`, when it has one.
+    let mut read: HashMap<&str, Option<usize>> = HashMap::new();
     for i in turn {
         let n = &needs[i];
+        if let Some(first) = (!n.before && !n.after).then(|| read.get(&*n.word)).flatten() {
+            // Its rows cut MAY already. Its chain again, for this place in the part, when the sets have room.
+            if let Some(c) = first.map(|k| &chains[k]) {
+                if x.room.left >= c.sets() * x.room.set {
+                    x.room.left -= c.sets() * x.room.set;
+                    let again = Chain { of: vec![i], rare: c.rare.clone(), commons: c.commons.clone() };
+                    chains.push(again);
+                } else {
+                    x.work.no_room += 1;
+                }
+            }
+            continue;
+        }
         // A walk over every name of the pack, for rows in one or two frames: their text says it for less.
         if needs.len() > 1 && n.before && few(pack, &may) {
             continue;
@@ -930,6 +951,9 @@ fn part_sets(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
         if may.empty() {
             return Ok(Sets::none(rows));
         }
+        if !n.before && !n.after {
+            read.insert(&n.word, c.is_some().then_some(chains.len()));
+        }
         chains.extend(c);
     }
     // One requirement: list 1 is exact (3.7).
@@ -948,13 +972,22 @@ fn part_sets(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
         sized.sort_by_key(|(n, c)| (needs[c.of[0]].off, *n));
         sized.dedup_by_key(|(_, c)| needs[c.of[0]].off);
         let mut chains: Vec<Chain> = sized.into_iter().map(|(_, c)| c).collect();
-        for list in 2..=pack.lists() {
+        let pages = x.work.pages;
+        'lists: for list in 2..=pack.lists() {
             let mut next = vec![];
+            // One chain for each offset: the chain one word further is found by its offset, in one pass.
+            let at: HashMap<u32, usize> = chains.iter().enumerate().map(|(k, c)| (needs[c.of[0]].off, k)).collect();
             for a in &chains {
-                for b in &chains {
+                {
+                    let Some(b) = at.get(&(needs[a.of[0]].off + 1)).map(|k| &chains[*k]) else { continue };
                     // `b` is `a` one word further.
-                    if needs[b.of[0]].off != needs[a.of[0]].off + 1 || a.of[1..] != b.of[..list - 2] {
+                    if a.of[1..] != b.of[..list - 2] {
                         continue;
+                    }
+                    // A long part has read its pages: the text says the rest (`PART_PAGES`).
+                    if x.work.pages - pages >= PART_PAGES {
+                        x.work.no_room += 1;
+                        break 'lists;
                     }
                     let of: Vec<usize> = a.of.iter().chain(b.of.last()).copied().collect();
                     let (s, mut rare, commons) = keys_with(list, &a.commons, &b.commons, x)?;

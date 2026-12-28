@@ -206,6 +206,8 @@ impl At {
 
     /// The packs of the live documents of one segment: one pass over two columns, or the answer of a call before.
     fn segment(fs: &Fields, seg: &SegmentReader) -> Result<Option<Arc<SegPacks>>> {
+        // What the index makes when a column is opened is memory of the index, as for every query.
+        let _index = enter(Phase::None);
         let Some(rows) = row_column(fs, seg)? else { return Ok(None) };
         let key: SegKey = (seg.segment_id(), seg.delete_opstamp());
         if let Some(kept) = SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
@@ -391,8 +393,10 @@ impl<'a> Side<'a> {
 
     /// Goes over the live documents of the pack: (document, row).
     fn each_doc(&self, seg: &SegmentReader, first: DocId, last: DocId, mut f: impl FnMut(DocId, usize) -> Result<()>) -> Result<()> {
+        let index = enter(Phase::None); // the columns are memory of the index
         let Some(rows) = row_column(&self.call.fs, seg)? else { return Ok(()) };
         let ids = seg.fast_fields().u64(f::PK_PACK)?;
+        drop(index);
         let n = self.pack.rows();
         for doc in first..=last {
             if ids.first(doc) != Some(self.id) || seg.is_deleted(doc) {
@@ -430,7 +434,10 @@ impl<'a> Side<'a> {
         let mut out = vec![0i64; self.pack.rows()].into_boxed_slice();
         for &(ord, first, last) in &self.place.ranges {
             let seg = self.call.at.0.spans.segment_reader(ord);
-            let starts = seg.fast_fields().i64(f::STARTED_AT).map_err(Error::from)?;
+            let starts = {
+                let _index = enter(Phase::None);
+                seg.fast_fields().i64(f::STARTED_AT).map_err(Error::from)?
+            };
             self.each_doc(seg, first, last, |doc, row| {
                 // `At::segment` refused a packed document with no start.
                 out[row] = starts.first(doc).unwrap_or(0);
@@ -450,6 +457,9 @@ impl<'a> Side<'a> {
 
     /// The rows of this pack whose live document meets one condition on facts.
     fn facts_of(&self, key: &str) -> Res<Bits> {
+        let mut out = Bits::new(self.pack.rows());
+        // The query of the facts runs in the index: its lists and its columns are memory of the index.
+        let _index = enter(Phase::None);
         let weight = {
             let mut made = self.call.weights.lock().unwrap_or_else(|e| e.into_inner());
             match made.get(key) {
@@ -462,7 +472,6 @@ impl<'a> Side<'a> {
                 }
             }
         };
-        let mut out = Bits::new(self.pack.rows());
         for &(ord, first, last) in &self.place.ranges {
             let seg = self.call.at.0.spans.segment_reader(ord);
             let Some(rows) = row_column(&self.call.fs, seg).map_err(|e| Fault::Io(std::io::Error::other(e.to_string())))? else { continue };
@@ -940,7 +949,8 @@ impl PackRows {
     fn all(&self, places: &Places, live: &[usize], threads: usize, found: &mut Found, lane: &mut Option<account::Lane>, sum: &mut Work) -> Result<()> {
         SEARCHED[1].fetch_add(live.len() as u64, Relaxed);
         SEARCHED[13].fetch_add(1, Relaxed);
-        self.answer_room(places, live, 0, found, lane);
+        // And what each round keeps of a pack until all packs of the round are done.
+        self.answer_room(places, live, live.len() * (3 * size_of::<Result<Listed>>() + 64), found, lane);
         let helpers = Helpers::take(if lane.is_some() { 0 } else { threads - 1 });
         // Every pack is asked, also after one failed: the error of the call is the one of the first pack of the
         // commit that failed, the same in every order and in every run.
@@ -1016,7 +1026,7 @@ impl PackRows {
             let group: Vec<usize> = order[at..(at + size_of_group).min(order.len())].iter().map(|x| x.2).collect();
             SEARCHED[13].fetch_add(1, Relaxed);
             // And the ranks that each pack of the group gives back, and those that are kept.
-            self.answer_room(places, &group, (group.len() + 2) * limit * 8, found, lane);
+            self.answer_room(places, &group, (group.len() + 2) * limit * 8 + group.len() * (3 * size_of::<Result<Topped>>() + 64), found, lane);
             let helpers = Helpers::take(if lane.is_some() { 0 } else { threads - 1 });
             let left = self.call.scan.saturating_sub(used);
             let got = each(&group, helpers.0, &|i| self.alone(&|| self.topped(places, i, &kept, left)));

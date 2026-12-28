@@ -122,6 +122,9 @@ thread_local! {
     pub static FRAMES_OPENED: std::cell::RefCell<Option<Vec<(u64, usize, usize)>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Bytes that the reader of a pack holds next to what `Pack::memory` counts (`Open::read`).
+const READER_MORE: usize = 4 << 10;
+
 /// One pack of a snapshot: its file, open, and its reader, made at the first read (D-pack-3-6). The reader is
 /// memory of the account of the process (gate 7, `account.rs`): it goes when room is needed and nobody uses it, and
 /// the next read makes it again.
@@ -213,7 +216,9 @@ impl Open {
         let pack = Pack::open(Box::new(Handle(self.file.clone())), self.named.id, self.named.generation).map_err(|e| self.fault(e))?;
         counts[0].fetch_add(1, Relaxed);
         account::account().count(account::OPENED);
-        lease.shrink(pack.memory());
+        // `Pack::memory` counts the lists of the reader. Next to them: the handle of the file, the two `Arc`, and
+        // what the allocator rounds up of each small list.
+        lease.shrink(pack.memory() + READER_MORE);
         Ok(Held { pack, _lease: lease })
     }
 
@@ -394,6 +399,19 @@ impl Set {
         // The counts of a store go on from set to set.
         let counts = if had.packs.is_empty() { Arc::default() } else { had.counts.clone() };
         Ok(Arc::new(Set { packs, counts }))
+    }
+
+    /// For tests: how many packs have their reader in memory now, the bytes of the largest of them, and the
+    /// largest bound of an open of a pack of this set (`Open::open_bound`).
+    pub(crate) fn loaded(&self) -> Result<(usize, usize, usize)> {
+        let (mut n, mut most, mut bound) = (0, 0, 0);
+        for open in &self.packs {
+            if let Some(held) = open.slot.lock().unwrap_or_else(|e| e.into_inner()).held.as_ref() {
+                (n, most) = (n + 1, most.max(held.pack.memory()));
+            }
+            bound = bound.max(open.open_bound()?);
+        }
+        Ok((n, most, bound))
     }
 
     pub(crate) fn get(&self, id: u64) -> Result<&Arc<Open>> {
