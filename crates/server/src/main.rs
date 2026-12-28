@@ -114,8 +114,14 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  uploaded; an empty --dir starts from the bucket. Keys and region: the usual
                                  AWS_ variables. Not with --tenants-dir
   [--s3-endpoint <url>]          another S3 service (MinIO); default: AWS_ENDPOINT_URL if set, or else AWS
+  [--s3-ack disk|bucket]         when a write is answered. disk (default): when it is on the local disk; a lost
+                                 disk takes the writes since the last upload with it. bucket: when it is in the
+                                 bucket; a lost disk takes no answered write, and each write waits for a request
+                                 to the bucket (README: S3)
+  [--s3-no-lifecycle-rule]       with --s3-ack bucket: you say that no lifecycle rule of the bucket deletes or
+                                 moves objects under <prefix>/cluster/, for keys that may not read the rules
   [--s3-upload-interval 10s]     at most one upload per this time (ms, s, m, h or d): what is lost when the
-                                 writer's disk is lost
+                                 writer's disk is lost (not with --s3-ack bucket)
   [--s3-lease 60s]               a new writer does not start while the bucket's newest manifest is younger
   [--s3-take-over]               start although another writer may hold the store; that writer then stops
                                  accepting writes
@@ -319,7 +325,7 @@ struct Args {
 const ADDR: &str = "must be an IP address and a port, such as 127.0.0.1:4318 or 0.0.0.0:4318 (not a host name)";
 
 /// Flags that take no value.
-const SWITCHES: [&str; 6] = ["--read-only", "--s3-take-over", "--no-ui", "--no-mcp", "--no-builtin-prices", "--cors-allow-no-keys"];
+const SWITCHES: [&str; 7] = ["--read-only", "--s3-take-over", "--s3-no-lifecycle-rule", "--no-ui", "--no-mcp", "--no-builtin-prices", "--cors-allow-no-keys"];
 
 /// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
 fn span(s: &str) -> Result<Duration, String> {
@@ -647,6 +653,9 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
         Ok(m) => m,
         Err(e) => return fail(e),
     };
+    if let Some(why) = lacks_writes(&a.dir) {
+        return fail(why);
+    }
     // The store first: a second writer on the directory (a running server) is refused here, before any work.
     let opts = with_store_block(Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) }, a.store_block);
     let store = match Store::open(&a.dir, opts) {
@@ -836,6 +845,14 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--s3-upload-interval" => a.writer.upload_interval = span(&value).map_err(|e| bad(&e))?,
             "--s3-lease" => a.writer.lease = span(&value).map_err(|e| bad(&e))?,
             "--s3-take-over" => a.writer.take_over = value == "true",
+            "--s3-ack" => {
+                a.writer.ack = match value.as_str() {
+                    "disk" => magpie_s3::Ack::Disk,
+                    "bucket" => magpie_s3::Ack::Bucket,
+                    _ => return Err(bad(&"must be disk or bucket")),
+                }
+            }
+            "--s3-no-lifecycle-rule" => a.writer.no_lifecycle_rule = value == "true",
             "--s3-gc-grace" => a.writer.gc_grace = span(&value).map_err(|e| bad(&e))?,
             "--s3-gc-interval" => a.writer.gc_interval = span(&value).map_err(|e| bad(&e))?,
             "--read-only" => a.read_only = value == "true",
@@ -866,6 +883,23 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     }
     if a.copy_dir.is_some() && a.copy_dir == a.cache_dir {
         return Err("--copy-dir and --cache-dir must be two folders".into());
+    }
+    if a.writer.ack == magpie_s3::Ack::Bucket {
+        // Refused here is what cannot keep the promise "answered: it is in the bucket".
+        if a.tenants {
+            return Err("--s3-ack bucket works with one store (--dir) and --s3, not with --tenants-dir: a tenant's store is on the local disk only".into());
+        }
+        if a.s3.is_none() {
+            return Err("--s3-ack bucket needs --s3 <s3://bucket/prefix>: a write is answered when it is in that bucket".into());
+        }
+        if a.read_only {
+            return Err("--s3-ack is for the writer: a read-only server takes no writes".into());
+        }
+        if a.durability == Durability::None {
+            return Err("--s3-ack bucket needs a write log, and --durability none has none: give os or disk".into());
+        }
+    } else if a.writer.no_lifecycle_rule {
+        return Err("--s3-no-lifecycle-rule is for --s3-ack bucket".into());
     }
     match (&a.s3, a.read_only) {
         (None, true) => return Err("--read-only needs --s3 <s3://bucket/prefix>: a read-only server reads its store from a bucket".into()),
@@ -1094,8 +1128,9 @@ type S3Args = (String, Option<String>, bool, magpie_s3::WriterOptions, magpie_s3
 /// the store if the folder is empty and takes the store (`magpie_s3::prepare`); a read-only server opens the store
 /// in the bucket, with `dir` as its cache, and starts to fill its full copy if it keeps one. Blocks on requests to the bucket.
 fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Result<(Store, S3), NotOpen> {
-    let local = |opts| Store::open(dir, opts).map_err(|e| format!("cannot open store {}: {e}", dir.display()));
-    let Some((url, endpoint, read_only, writer, cache, copy)) = s3 else { return Ok((local(opts)?, S3::No)) };
+    let Some((url, endpoint, read_only, writer, cache, copy)) = s3 else {
+        return Ok((Store::open(dir, opts).map_err(|e| format!("cannot open store {}: {e}", dir.display()))?, S3::No));
+    };
     let bucket = magpie_s3::Bucket::open(&url, endpoint.as_deref()).map_err(|e| format!("--s3 {url}: {e}"))?;
     if read_only {
         // With the time between two refreshes, the reader holds the rule of the help text: at most half of the
@@ -1132,13 +1167,48 @@ fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Resul
         );
     }
     eprintln!("magpie-server: this server is the writer of {url} (writer epoch {})", prepared.writer_epoch());
-    let (store, older, grace) = (local(opts)?, prepared.older, prepared.gc_grace());
-    let uploader = prepared.attach(&store).map_err(|e| e.to_string())?;
+    let (older, grace) = (prepared.older, prepared.gc_grace());
+    let (store, uploader) = prepared.open(opts).map_err(|e| e.to_string())?;
     if let Some(from) = older {
         say_when_upgraded(uploader.status(), from, url, grace);
     }
     Ok((store, S3::Writer(uploader)))
 }
+
+/// A store folder opened with no bucket, whose bucket can hold answered writes that the folder lacks: why not.
+fn lacks_writes(dir: &std::path::Path) -> Option<String> {
+    magpie_s3::log_of_the_bucket(dir).map(|url| {
+        format!(
+            "the store in {} was last written by a server with --s3 {url} --s3-ack bucket: the bucket can hold answered writes that this folder lacks (after a power cut), and without the bucket nobody would know. Start it once with --s3 {url} --s3-ack disk: that takes every write from the bucket. After that the folder also works without --s3. Nothing was changed",
+            dir.display()
+        )
+    })
+}
+
+/// The end of a server with `--s3-ack bucket` that can answer no write any more: another writer has the store, or the log
+/// in the bucket is damaged. A process that lives on would refuse every write and look alive; the next start reads the
+/// bucket and says what is wrong. No answered write is only here, so it ends at once.
+fn end_when_failed(status: Arc<magpie_s3::Status>, store: std::sync::Weak<Store>) {
+    let failed = move || {
+        status.failed().or_else(|| match store.upgrade()?.health() {
+            magpiedb::Health::Failed(why) => Some(why),
+            _ => None,
+        })
+    };
+    let watch = move || loop {
+        std::thread::sleep(Duration::from_millis(50));
+        if let Some(why) = failed() {
+            eprintln!("magpie-server: the server ends, because it can answer no write any more: {why}");
+            std::process::exit(i32::from(CANNOT_ANSWER));
+        }
+    };
+    std::thread::Builder::new().name("magpie-s3-watch".into()).spawn(watch).expect("a thread");
+}
+
+/// The exit code of `end_when_failed`.
+const CANNOT_ANSWER: u8 = 3;
+/// How long a stop waits for a bucket that does not take the last writes. Nobody was told that they are saved.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// After an upgrade in place the whole store goes up again. The line that says that it is done tells what to do next:
 /// the readers of the bucket are of the older release.
@@ -1612,6 +1682,10 @@ async fn main() -> ExitCode {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
         // disk with no room (`local.rs`). With no retention yet: see below.
         let opts = with_store_block(Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
+        if let Some(why) = lacks_writes(&a.dir) {
+            eprintln!("magpie-server: {why}");
+            return ExitCode::FAILURE;
+        }
         let dir = a.dir.clone();
         match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
             Ok(l) => {
@@ -1654,6 +1728,9 @@ async fn main() -> ExitCode {
                     S3::No => (srv, Some(s), None),
                     S3::Writer(up) => {
                         let srv = srv.with_s3_writer(up.status());
+                        if up.status().answers_from_the_bucket() {
+                            end_when_failed(up.status(), Arc::downgrade(&s));
+                        }
                         uploader = Some(up);
                         (srv, Some(s), None)
                     }
@@ -1904,7 +1981,10 @@ async fn main() -> ExitCode {
     let spans = |n: u64| count(n, "span");
     let mut rows = vec![("Data", match (&store, &a.s3) {
         (Some(s), Some(url)) if a.read_only => format!("{url} ({}; read-only, cache in {}{})", spans(s.span_count()), a.dir.display(), a.copy_dir.as_ref().map_or(String::new(), |d| format!(", full copy in {}", d.display()))),
-        (Some(s), Some(url)) => format!("{} ({}), uploaded to {url}", a.dir.display(), spans(s.span_count())),
+        (Some(s), Some(url)) => {
+            let ack = if a.writer.ack == magpie_s3::Ack::Bucket { "; a write is answered when it is in the bucket" } else { "" };
+            format!("{} ({}), uploaded to {url}{ack}", a.dir.display(), spans(s.span_count()))
+        }
         (Some(s), None) => format!("{} ({})", a.dir.display(), spans(s.span_count())),
         (None, _) if local.is_some() => format!("{} ({})", a.dir.display(), spans(local.as_ref().and_then(|l| l.spans()).unwrap_or(0))),
         (None, _) => format!("{} (one store per tenant, at most {} open)", a.dir.display(), a.max_open),
@@ -2044,6 +2124,17 @@ async fn main() -> ExitCode {
                 ok = false;
             }
         }
+    }
+    if let Some(up) = uploader.as_ref().map(|up| up.status()).filter(|up| up.answers_from_the_bucket()) {
+        // The close waits for the bucket. When that does not answer, the process ends: every answered write is there.
+        let late = move || loop {
+            std::thread::sleep(Duration::from_millis(250));
+            if up.writes_wait().is_some_and(|d| d > STOP_WAIT) {
+                eprintln!("magpie-server: the bucket does not take the last writes: the server ends without them. None of them was answered as saved.");
+                std::process::exit(1);
+            }
+        };
+        std::thread::spawn(late);
     }
     if let Some(store) = store {
         let closed = match Arc::try_unwrap(store) {

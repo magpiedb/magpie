@@ -49,11 +49,18 @@ pub(crate) async fn small<T>(tries: usize, request: impl Future<Output = T>) -> 
 
 /// Runs the requests for `bytes` bytes of a file: as small ones, or with the limit of `object_store`.
 pub(crate) async fn sized<T>(bytes: u64, request: impl Future<Output = T>) -> T {
+    again(0, bytes, request).await
+}
+
+/// `sized`, for a request that the caller sends again itself: `tries` as in `small`.
+pub(crate) async fn again<T>(tries: usize, bytes: u64, request: impl Future<Output = T>) -> T {
     if bytes <= SMALL_BYTES {
-        small(0, request).await
-    } else {
-        request.await
+        return small(tries, request).await;
     }
+    if tries > 0 {
+        tokio::time::sleep(Duration::from_millis(50 << tries)).await;
+    }
+    request.await
 }
 
 /// How long the last eight answers to small requests took. The first wait of a request is twice the SECOND slowest of

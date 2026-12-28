@@ -440,14 +440,14 @@ async fn version() -> Json<Value> {
 async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Reply<Value> {
     json_only(&h)?;
     srv.no_writes()?;
-    let place = match srv.admission.enter().await {
+    let mut place = match srv.admission.enter().await {
         Ok(p) => p,
         Err(f) => {
             srv.drop_refused_body(&h, body); // BUSY: the client gets its 429, not a reset (`Server::drop_refused_body`)
             return Err(f.into());
         }
     };
-    let body = srv.body(&h, body).await?;
+    let body = srv.body_of_a_write(&h, body, &mut place).await?;
     // A score object costs about 1 KiB once read (a map with `at` put in it, then a `Score`): the memory first (D269).
     let cost = crate::budget::json(&body, 1024);
     if cost.items > srv.caps.items {
@@ -483,7 +483,7 @@ async fn delete_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text
     json_only(&h)?;
     srv.no_writes()?;
     let what = magpiedb::internals::read_delete(&body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))?;
-    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
+    Ok(Json(srv.blocking_delete(tenant(&h)?, move |s| s.delete_traces(&what)).await?))
 }
 
 /// Takes the bytes of deleted data off the disk (`Store::purge_deleted`). Answers when it is done: on a large
@@ -491,7 +491,7 @@ async fn delete_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text
 async fn purge_deleted(State(srv): State<Server>, h: HeaderMap) -> Reply<PurgeReport> {
     json_only(&h)?;
     srv.no_writes()?;
-    Ok(Json(srv.blocking(tenant(&h)?, false, |s| s.purge_deleted()).await?.map_err(write_failure)?))
+    Ok(Json(srv.blocking_delete(tenant(&h)?, |s| s.purge_deleted()).await?))
 }
 
 #[cfg(test)]

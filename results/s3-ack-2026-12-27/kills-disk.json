@@ -1,0 +1,160 @@
+{
+  "answeredSpansLost": 8656,
+  "flag": "--s3-ack disk (the default)",
+  "kills": 30,
+  "rounds": [
+    {
+      "answeredSpans": 404,
+      "answeredSpansLost": 377,
+      "answeredWrites": 185
+    },
+    {
+      "answeredSpans": 437,
+      "answeredSpansLost": 404,
+      "answeredWrites": 193
+    },
+    {
+      "answeredSpans": 378,
+      "answeredSpansLost": 333,
+      "answeredWrites": 162
+    },
+    {
+      "answeredSpans": 315,
+      "answeredSpansLost": 284,
+      "answeredWrites": 127
+    },
+    {
+      "answeredSpans": 324,
+      "answeredSpansLost": 262,
+      "answeredWrites": 132
+    },
+    {
+      "answeredSpans": 767,
+      "answeredSpansLost": 631,
+      "answeredWrites": 293
+    },
+    {
+      "answeredSpans": 471,
+      "answeredSpansLost": 311,
+      "answeredWrites": 189
+    },
+    {
+      "answeredSpans": 208,
+      "answeredSpansLost": 162,
+      "answeredWrites": 83
+    },
+    {
+      "answeredSpans": 261,
+      "answeredSpansLost": 202,
+      "answeredWrites": 100
+    },
+    {
+      "answeredSpans": 326,
+      "answeredSpansLost": 283,
+      "answeredWrites": 134
+    },
+    {
+      "answeredSpans": 347,
+      "answeredSpansLost": 305,
+      "answeredWrites": 142
+    },
+    {
+      "answeredSpans": 115,
+      "answeredSpansLost": 95,
+      "answeredWrites": 50
+    },
+    {
+      "answeredSpans": 458,
+      "answeredSpansLost": 434,
+      "answeredWrites": 188
+    },
+    {
+      "answeredSpans": 350,
+      "answeredSpansLost": 235,
+      "answeredWrites": 138
+    },
+    {
+      "answeredSpans": 297,
+      "answeredSpansLost": 297,
+      "answeredWrites": 116
+    },
+    {
+      "answeredSpans": 247,
+      "answeredSpansLost": 188,
+      "answeredWrites": 98
+    },
+    {
+      "answeredSpans": 289,
+      "answeredSpansLost": 256,
+      "answeredWrites": 125
+    },
+    {
+      "answeredSpans": 189,
+      "answeredSpansLost": 189,
+      "answeredWrites": 71
+    },
+    {
+      "answeredSpans": 443,
+      "answeredSpansLost": 311,
+      "answeredWrites": 175
+    },
+    {
+      "answeredSpans": 352,
+      "answeredSpansLost": 315,
+      "answeredWrites": 133
+    },
+    {
+      "answeredSpans": 194,
+      "answeredSpansLost": 160,
+      "answeredWrites": 84
+    },
+    {
+      "answeredSpans": 398,
+      "answeredSpansLost": 398,
+      "answeredWrites": 163
+    },
+    {
+      "answeredSpans": 351,
+      "answeredSpansLost": 314,
+      "answeredWrites": 157
+    },
+    {
+      "answeredSpans": 256,
+      "answeredSpansLost": 195,
+      "answeredWrites": 95
+    },
+    {
+      "answeredSpans": 223,
+      "answeredSpansLost": 223,
+      "answeredWrites": 91
+    },
+    {
+      "answeredSpans": 366,
+      "answeredSpansLost": 304,
+      "answeredWrites": 131
+    },
+    {
+      "answeredSpans": 299,
+      "answeredSpansLost": 299,
+      "answeredWrites": 131
+    },
+    {
+      "answeredSpans": 310,
+      "answeredSpansLost": 270,
+      "answeredWrites": 140
+    },
+    {
+      "answeredSpans": 439,
+      "answeredSpansLost": 390,
+      "answeredWrites": 175
+    },
+    {
+      "answeredSpans": 277,
+      "answeredSpansLost": 229,
+      "answeredWrites": 110
+    }
+  ],
+  "service": "MinIO on localhost, started by the test; says nothing about real S3",
+  "test": "ack_the_same_kills_with_the_option_off_lose_writes",
+  "uploadInterval": "1500ms"
+}

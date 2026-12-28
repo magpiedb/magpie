@@ -1362,12 +1362,14 @@ fn drops_race_with_writes() -> Result<()> {
     let d = dir("drop-race");
     let st = Store::open(&d, Options { commit_interval: Some(std::time::Duration::from_millis(5)), durability: Durability::Os, max_queued_bytes: 4096, ..Default::default() })?;
     const TRACES: i64 = 300;
+    // How many write calls of each writer have returned: two for each trace, first its root ("r"), then its second span ("c").
+    let returned: [std::sync::atomic::AtomicI64; 3] = Default::default();
     std::thread::scope(|sc| -> Result<()> {
         // 3 writers: trace i of writer w has a root in hour i % 6 (session of its own per hour and writer), and a
         // second span one hour later, written with `upsert` in a second call. So traces cross every hour line.
         let writers: Vec<_> = (0..3)
             .map(|w| {
-                let st = &st;
+                let (st, returned) = (&st, &returned[w]);
                 sc.spawn(move || -> Result<()> {
                     for i in 0..TRACES {
                         let (t, h) = (format!("w{w}-{i}"), i % 6);
@@ -1375,8 +1377,10 @@ fn drops_race_with_writes() -> Result<()> {
                         root.session_id = Some(format!("s{w}-{h}"));
                         root.input_tokens = 1;
                         st.write(vec![root])?;
+                        returned.store(2 * i + 1, std::sync::atomic::Ordering::SeqCst);
                         st.write_scores(vec![Score::new(&t, "q", 0.5, i)])?;
                         st.upsert(vec![span(&t, "c", Some("r"), "tool_call", (h + 1) * HOUR + i, "raceword")])?;
+                        returned.store(2 * i + 2, std::sync::atomic::Ordering::SeqCst);
                     }
                     Ok(())
                 })
@@ -1385,9 +1389,16 @@ fn drops_race_with_writes() -> Result<()> {
         // Drops at rising hour lines while they write, and reads that must never see a half-done drop.
         for round in 0..40 {
             let cutoff = (1 + round % 3) * HOUR;
+            let before = returned.each_ref().map(|n| n.load(std::sync::atomic::Ordering::SeqCst));
             let r = st.drop_before(cutoff + 17)?;
             assert_eq!(r.cutoff, cutoff);
-            assert_eq!(st.count(&Filter { to: Some(cutoff), ..Default::default() })?, 0, "an old span right after the drop at {cutoff}");
+            // Gone: every old span whose write returned before the drop began. An old span that was written later stays, and the
+            // timer can commit it before this read.
+            for s in st.search(&Filter { to: Some(cutoff), ..Default::default() }, Sort::Newest, 10_000)? {
+                let (w, i) = s.trace_id[1..].split_once('-').unwrap();
+                let call = 2 * i.parse::<i64>().unwrap() + if s.span_id == "r" { 1 } else { 2 };
+                assert!(call > before[w.parse::<usize>().unwrap()], "the old span {} of {} right after the drop at {cutoff}", s.span_id, s.trace_id);
+            }
             let rows = st.aggregate(&Filter::default(), GroupBy::All, &[])?;
             // Both from one commit each; writes go on between the two calls, so only a lower bound holds.
             assert!(rows.iter().map(|r| r.count).sum::<u64>() <= st.span_count() + 6 * TRACES as u64);

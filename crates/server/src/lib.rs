@@ -95,6 +95,17 @@ const INGEST_SLOTS: usize = 16;
 const INGEST_QUEUE: usize = 64;
 /// `--ingest-memory-mb`: what the decodes of the writes in flight may take at once (D269).
 pub const INGEST_MEMORY: u64 = 512 << 20;
+/// The places of a server whose writes wait for a bucket (`--s3-ack bucket`): the writes that run at one moment go to
+/// the bucket in one request, 4 of them a second, so 16 places would give 64 writes a second.
+const BUCKET_PLACES: (usize, usize) = (256, 1024);
+/// At most `INGEST_SLOTS` of these hold a body larger than this, or a packed one larger than a 16th of it: the memory
+/// that bodies can take stays near the one of 16 places.
+const LARGE_BODY: usize = 1 << 20;
+/// With `--s3-ack bucket`: how long a write waits for its place, for memory and for the bucket, before it gets a 503.
+/// Shorter than the 10 s after which an OTLP client gives up by itself: the client then knows that it must send again.
+const BUCKET_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+/// With `--s3-ack bucket`: how long a delete or a purge waits for the manifest that holds it.
+const BUCKET_WAIT_DELETE: std::time::Duration = std::time::Duration::from_secs(120);
 /// At most this many reasons for refused spans in one partial-success message.
 const MAX_REASONS: usize = 5;
 // The answer shows reasons that `genai::Refused` kept as text.
@@ -233,6 +244,8 @@ struct Admission {
     /// The memory of the decodes in flight, in KiB (D269).
     memory: Arc<Semaphore>,
     memory_kib: u32,
+    /// The writes wait for a bucket (`for_a_bucket`): the permits for large bodies. None: every place may hold one.
+    large: Option<Arc<Semaphore>>,
 }
 
 /// A place of a write, and the memory its decode takes: free again when it is dropped.
@@ -240,6 +253,28 @@ pub(crate) struct Place {
     _place: OwnedSemaphorePermit,
     _slot: OwnedSemaphorePermit,
     _memory: Option<OwnedSemaphorePermit>,
+    /// The permits for large bodies, and the one of this write once its body is large.
+    large: Option<Arc<Semaphore>>,
+    _large: Option<OwnedSemaphorePermit>,
+}
+
+impl Place {
+    /// The body of this write has `bytes` bytes so far (`packed`: before gzip). Waits for a permit when that is large.
+    async fn holds(&mut self, bytes: usize, packed: bool) -> Result<(), Failure> {
+        let large = bytes > if packed { LARGE_BODY / 16 } else { LARGE_BODY };
+        if let (Some(all), true, None) = (&self.large, large, &self._large) {
+            self._large = in_time(Some(BUCKET_WAIT), all.clone().acquire_owned()).await?.ok();
+        }
+        Ok(())
+    }
+}
+
+/// Waits for `work` at most as long as a write may wait for a bucket.
+async fn in_time<T>(limit: Option<std::time::Duration>, work: impl std::future::Future<Output = T>) -> Result<T, Failure> {
+    let Some(limit) = limit else { return Ok(work.await) };
+    tokio::time::timeout(limit, work).await.map_err(|_| {
+        (StatusCode::SERVICE_UNAVAILABLE, format!("BUCKET_SLOW: the bucket did not take the write within {} s, so it is not answered as saved (--s3-ack bucket). Send it again", limit.as_secs()))
+    })
 }
 
 impl Admission {
@@ -256,14 +291,25 @@ impl Admission {
             places: Arc::new(Semaphore::new(running.saturating_add(waiting))),
             memory: Arc::new(Semaphore::new(memory_kib as usize)),
             memory_kib,
+            large: None,
         }
+    }
+
+    /// The places of writes that wait for a bucket.
+    fn for_a_bucket(memory: u64) -> Admission {
+        Admission { large: Some(Arc::new(Semaphore::new(INGEST_SLOTS))), ..Admission::with_places(BUCKET_PLACES.0, BUCKET_PLACES.1, memory) }
+    }
+
+    /// The longest wait of a write.
+    fn limit(&self) -> Option<std::time::Duration> {
+        self.large.as_ref().map(|_| BUCKET_WAIT)
     }
 
     async fn enter(&self) -> Result<Place, Failure> {
         let busy = || (StatusCode::TOO_MANY_REQUESTS, format!("BUSY: {} writes run and {} wait; send it again later", self.running, self.waiting));
         let place = self.places.clone().try_acquire_owned().map_err(|_| busy())?;
-        let slot = self.slots.clone().acquire_owned().await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
-        Ok(Place { _place: place, _slot: slot, _memory: None })
+        let slot = in_time(self.limit(), self.slots.clone().acquire_owned()).await?.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
+        Ok(Place { _place: place, _slot: slot, _memory: None, large: self.large.clone(), _large: None })
     }
 
     /// The memory of a decode of `cost` bytes, for `place` (D269): a decode that would take more than the whole budget
@@ -274,7 +320,7 @@ impl Admission {
             let m = format!("DECODE_TOO_LARGE: decoding the request would take about {cost} bytes, more than {} KiB (--ingest-memory-mb). Send fewer spans or attributes in one request", self.memory_kib);
             return Err((StatusCode::PAYLOAD_TOO_LARGE, m));
         }
-        let permit = self.memory.clone().acquire_many_owned(kib.max(1) as u32).await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
+        let permit = in_time(self.limit(), self.memory.clone().acquire_many_owned(kib.max(1) as u32)).await?.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
         place._memory = Some(permit);
         Ok(place)
     }
@@ -282,8 +328,8 @@ impl Admission {
 
 /// The body of a request, read after the request has its place: at most `max` bytes, else 413. `drain`: what is read
 /// and dropped of a body over the limit, so its client gets the 413 (`Drain`); None (gRPC: HTTP/2 ends one stream and
-/// its answer arrives): nothing.
-pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: usize, drain: Option<Drain>) -> Result<Bytes, Failure> {
+/// its answer arrives): nothing. `place`: the place of a write, which a large body needs a permit for (`Place::holds`).
+pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: usize, drain: Option<Drain>, mut place: Option<&mut Place>) -> Result<Bytes, Failure> {
     use tokio_stream::StreamExt;
     let too_large = || (StatusCode::PAYLOAD_TOO_LARGE, format!("body is larger than {max} bytes"));
     let length = content_length(headers);
@@ -295,6 +341,10 @@ pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: 
         }
         return Err(too_large());
     }
+    let packed = [header::CONTENT_ENCODING.as_str(), "grpc-encoding"].iter().any(|h| headers.get(*h).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"gzip")));
+    if let Some(p) = &mut place {
+        p.holds(length.unwrap_or(0) as usize, packed).await?;
+    }
     let mut buf = Vec::with_capacity(length.unwrap_or(0) as usize);
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| (StatusCode::BAD_REQUEST, "the body of the request could not be read".to_string()))?;
@@ -303,6 +353,9 @@ pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: 
                 d.spawn(headers, stream, d.bytes);
             }
             return Err(too_large());
+        }
+        if let Some(p) = &mut place {
+            p.holds(buf.len() + chunk.len(), packed).await?;
         }
         buf.extend_from_slice(&chunk);
     }
@@ -419,7 +472,7 @@ impl Server {
     /// The memory that the decodes of the writes in flight may take at once (`--ingest-memory-mb`, D269). Left
     /// out: `INGEST_MEMORY`.
     pub fn with_ingest_memory(mut self, bytes: u64) -> Server {
-        self.admission = Admission::with_places(self.admission.running, self.admission.waiting, bytes);
+        self.admission = Admission { large: self.admission.large.clone(), ..Admission::with_places(self.admission.running, self.admission.waiting, bytes) };
         self
     }
 
@@ -464,13 +517,22 @@ impl Server {
         self.body_at_most(headers, body, self.max_body).await
     }
 
+    /// `body`, of a write that has its place.
+    pub(crate) async fn body_of_a_write(&self, headers: &HeaderMap, body: axum::body::Body, place: &mut Place) -> Result<Bytes, Failure> {
+        self.body_with(headers, body, self.max_body, Some(place)).await
+    }
+
     /// `body` with a smaller limit than the body limit (`max`, at most `--max-body-bytes`): MCP (`mcp.rs`).
     pub(crate) async fn body_at_most(&self, headers: &HeaderMap, body: axum::body::Body, max: usize) -> Result<Bytes, Failure> {
+        self.body_with(headers, body, max, None).await
+    }
+
+    async fn body_with(&self, headers: &HeaderMap, body: axum::body::Body, max: usize, place: Option<&mut Place>) -> Result<Bytes, Failure> {
         let max = max.min(self.max_body);
         let t = self.body_timeout;
         let late = || (StatusCode::REQUEST_TIMEOUT, format!("BODY_TIMEOUT: the body did not arrive within {t:?} (--body-timeout)"));
         let drain = Drain { bytes: DRAIN_BYTES.max(self.max_body as u64), time: t };
-        tokio::time::timeout(t, read_body(headers, body, max, Some(drain))).await.unwrap_or_else(|_| Err(late()))
+        tokio::time::timeout(t, read_body(headers, body, max, Some(drain), place)).await.unwrap_or_else(|_| Err(late()))
     }
 
     /// The body of a write refused before its body was read (`429 BUSY`, D263): read and dropped after the answer, in
@@ -497,7 +559,13 @@ impl Server {
     }
 
     /// The one store is uploaded to a bucket by `uploader`. When it says "fenced", writes are refused.
+    ///
+    /// When its writes are answered from the bucket (`magpie_s3::Ack::Bucket`): more places for writes, a limit for the
+    /// time that a write waits (then 503), and a delete or a purge is answered when a manifest in the bucket holds it.
     pub fn with_s3_writer(mut self, uploader: Arc<magpie_s3::Status>) -> Server {
+        if uploader.answers_from_the_bucket() {
+            self.admission = Admission::for_a_bucket(u64::from(self.admission.memory_kib) * 1024);
+        }
         self.storage = Storage::S3Writer(uploader);
         self
     }
@@ -722,6 +790,30 @@ impl Server {
     /// Runs `f` on the request's store, on a thread that may block (store calls wait for the disk and for the
     /// writer thread; a tenant's store may have to open). `create`: a write, which makes a new tenant's store.
     async fn blocking<T: Send + 'static>(&self, tenant: Option<String>, create: bool, f: impl FnOnce(&Store) -> T + Send + 'static) -> Result<T, Failure> {
+        // A write that is over its limit goes on in its thread, with its place: it can still get into the bucket.
+        self.blocking_for(if create { self.admission.limit() } else { None }, tenant, create, f).await
+    }
+
+    /// `blocking` for a delete or a purge. With `--s3-ack bucket` it is answered only when a manifest in the bucket holds
+    /// it: until then read-only servers show the old state, and a purge has no record in the log, so a server that starts
+    /// from the bucket would have the bytes of the deleted data again.
+    async fn blocking_delete<T: Send + 'static>(&self, tenant: Option<String>, f: impl FnOnce(&Store) -> Result<T, Error> + Send + 'static) -> Result<T, Failure> {
+        let uploader = match &self.storage {
+            Storage::S3Writer(up) if up.answers_from_the_bucket() => Some(up.clone()),
+            _ => None,
+        };
+        let limit = uploader.as_ref().map(|_| BUCKET_WAIT_DELETE);
+        let run = move |store: &Store| {
+            let done = f(store).map_err(write_failure)?;
+            match uploader.map(|up| up.wait_uploaded(BUCKET_WAIT_DELETE)) {
+                Some(Err(why)) => Err((StatusCode::SERVICE_UNAVAILABLE, format!("BUCKET_SLOW: it is done in the store of this server, and not yet in the bucket. Send it again. {why}"))),
+                _ => Ok(done),
+            }
+        };
+        self.blocking_for(limit, tenant, false, run).await?
+    }
+
+    async fn blocking_for<T: Send + 'static>(&self, limit: Option<std::time::Duration>, tenant: Option<String>, create: bool, f: impl FnOnce(&Store) -> T + Send + 'static) -> Result<T, Failure> {
         let (stores, storage) = (self.stores.clone(), self.storage.clone());
         let run = move || {
             let store = match (&stores, tenant) {
@@ -733,7 +825,7 @@ impl Server {
             };
             Ok(f(&store))
         };
-        match tokio::task::spawn_blocking(run).await {
+        match in_time(limit, tokio::task::spawn_blocking(run)).await? {
             Ok(v) => v,
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         }
@@ -896,7 +988,7 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
         Err(f) => return otlp_error(json, f),
     };
     // The place first, then the body (D263). With keys, the key was checked before this handler (`auth::http`).
-    let place = match srv.admission.enter().await {
+    let mut place = match srv.admission.enter().await {
         Ok(p) => p,
         Err(f) => {
             // BUSY: the 429 now, and the body is read and dropped, so its client gets the 429 and not a reset.
@@ -905,7 +997,7 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
         }
     };
     let (max, caps) = (srv.max_body, srv.caps);
-    let body = match srv.body(&headers, body).await {
+    let body = match srv.body_of_a_write(&headers, body, &mut place).await {
         Ok(b) => b,
         // The body did not arrive in time, or the connection broke off: the batch is not bad. The OTLP spec drops a
         // 408 or a 400 and sends a 503 again; the rest of the body may still come, so the connection closes.
@@ -918,12 +1010,12 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
         Err(f) => return otlp_error(json, f),
     };
     // What the decode would cost, from the bytes, before the decode; then the memory for it (D269).
-    let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost), Failure> {
-        let body = if gzip { Bytes::from(gunzip(&body, max)?) } else { body };
+    let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost, Place), Failure> {
+        let body = if gzip { Bytes::from(gunzip(&body, max, &mut place)?) } else { body };
         let cost = if json { budget::otlp_json(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {m}")))? } else { budget::protobuf(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))? };
-        Ok((body, cost))
+        Ok((body, cost, place))
     });
-    let (body, cost) = match counted.await.expect("count") {
+    let (body, cost, place) = match counted.await.expect("count") {
         Ok(c) => c,
         Err(f) => return otlp_error(json, f),
     };
@@ -1089,15 +1181,15 @@ impl Server {
     /// with no compression, and the place in the request's extensions.
     async fn grpc_door(&self, req: GrpcRequest) -> Result<GrpcRequest, GrpcResponse> {
         let refuse = |f: Failure| grpc_status(f).into_http();
-        let (mut parts, raw, gzip, place) = self.grpc_body(req, true).await?;
+        let (mut parts, raw, gzip, mut place) = self.grpc_body(req, true).await?;
         let max = self.max_body;
         // The message, and what its decode would cost, before tonic decodes it; then the memory for it (D269).
-        let counted = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, budget::Cost), Failure> {
-            let msg = unframe(&raw, gzip, max)?;
+        let counted = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, budget::Cost, Place), Failure> {
+            let msg = unframe(&raw, gzip, max, &mut place)?;
             let cost = budget::protobuf(&msg).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))?;
-            Ok((msg, cost))
+            Ok((msg, cost, place))
         });
-        let (msg, cost) = counted.await.expect("count").map_err(refuse)?;
+        let (msg, cost, place) = counted.await.expect("count").map_err(refuse)?;
         if cost.spans > self.caps.spans {
             return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, genai::too_many_spans(cost.spans, self.caps.spans))));
         }
@@ -1148,10 +1240,10 @@ impl Server {
                 return Err(resp);
             }
         };
-        let place = self.admission.enter().await.map_err(refuse)?;
+        let mut place = self.admission.enter().await.map_err(refuse)?;
         let (parts, body) = req.into_parts();
         let max = self.max_body;
-        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5, None).await {
+        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5, None, Some(&mut place)).await {
             Ok(raw) => raw,
             Err((StatusCode::PAYLOAD_TOO_LARGE, _)) => return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)))),
             Err((_, m)) => return Err(refuse((StatusCode::SERVICE_UNAVAILABLE, m))), // broken off: send it again
@@ -1166,7 +1258,7 @@ fn too_large(max: usize) -> String {
 
 /// The one message of a gRPC body: a frame of 5 bytes (compressed or not, the length) and as many bytes; decoded
 /// from gzip when the frame says so. At most `max` bytes, before and after gzip: else 413 (RESOURCE_EXHAUSTED).
-fn unframe(raw: &[u8], gzip: bool, max: usize) -> Result<Vec<u8>, Failure> {
+fn unframe(raw: &[u8], gzip: bool, max: usize, place: &mut Place) -> Result<Vec<u8>, Failure> {
     let bad = |m: &str| (StatusCode::BAD_REQUEST, format!("BAD_FRAME: {m}"));
     let (head, msg) = raw.split_at_checked(5).ok_or_else(|| bad("a gRPC message starts with a frame of 5 bytes"))?;
     let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
@@ -1178,18 +1270,22 @@ fn unframe(raw: &[u8], gzip: bool, max: usize) -> Result<Vec<u8>, Failure> {
     }
     match (head[0], gzip) {
         (0, _) => Ok(msg.to_vec()),
-        (1, true) => gunzip(msg, max).map_err(|(code, m)| if code == StatusCode::PAYLOAD_TOO_LARGE { (code, too_large(max)) } else { (code, m) }),
+        (1, true) => gunzip(msg, max, place).map_err(|(code, m)| if code == StatusCode::PAYLOAD_TOO_LARGE { (code, too_large(max)) } else { (code, m) }),
         (1, false) => Err(bad("a compressed message needs grpc-encoding: gzip")),
         _ => Err(bad("the first byte of a frame is 0 or 1")),
     }
 }
 
-fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
+/// Blocks, and only on a thread that may (`spawn_blocking`): a small body that unpacks to a large one waits for its permit.
+fn gunzip(b: &[u8], max: usize, place: &mut Place) -> Result<Vec<u8>, Failure> {
+    let bad = |e: std::io::Error| (StatusCode::BAD_REQUEST, format!("bad gzip body: {e}"));
     let mut out = Vec::new();
-    flate2::read::MultiGzDecoder::new(b)
-        .take(max as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(|e| (StatusCode::BAD_REQUEST, format!("bad gzip body: {e}")))?;
+    let mut unpacked = flate2::read::MultiGzDecoder::new(b);
+    unpacked.by_ref().take(LARGE_BODY.min(max) as u64 + 1).read_to_end(&mut out).map_err(bad)?;
+    if out.len() > LARGE_BODY.min(max) && place.large.is_some() {
+        tokio::runtime::Handle::current().block_on(place.holds(out.len(), false))?;
+    }
+    unpacked.take((max as u64 + 1).saturating_sub(out.len() as u64)).read_to_end(&mut out).map_err(bad)?;
     if out.len() > max {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("body is larger than {max} bytes after gzip decoding")));
     }
