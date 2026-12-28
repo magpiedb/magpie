@@ -12823,7 +12823,16 @@ Shares in percent, with pieces:
 
 **A hard stop in the middle.** With a log the next open has every write whose call returned, also those that the thread still had. With none it has the last commit.
 
-**Tests.** Five in `tests/bulk_pieces.rs`, one on a disk that really fills in `tests/disk_space.rs`, and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
+**After a review.** Four points changed, each with a test that failed before:
+
+- With no log, a large write asked the reserve of the disk for its texts only. Now it asks for its whole record, and for the records that the thread has not written yet.
+- A small write behind a large one was cut before it, so two runs of the same calls could make other pieces. Now it is cut after it.
+- A rebuild of a dirty hour took the pending spans by their place in the spool, which has two files now. Now it takes them in the order of the writes. No wrong answer was seen.
+- A test looked for the spool in the wrong folder of a store with generations.
+
+**A limit.** The queue counts what the cuts of a waiting write hold only when they are made. So it can go over `max_queued_bytes` by that much.
+
+**Tests.** Seven in `tests/bulk_pieces.rs`, two in `tests/disk_space.rs` (one on a disk that really fills), and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
 
 - an error that is not told,
 - a wrong order,

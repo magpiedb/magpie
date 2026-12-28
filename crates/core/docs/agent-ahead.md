@@ -16,7 +16,8 @@ A review checks these first. Each has its reasons in a section below, and its te
 
 - A write starts it when all of this is true: the store has pieces, a load is on, the write has 512 KiB of text or more (`CUT_ASIDE`), and no other call of `Store::add` runs.
 - It stays until the store closes. A store with no pieces, and a store that never takes a load, has no such thread.
-- A small write, and each of several callers at once, makes its documents itself, as before. Its message goes through the thread too.
+- While the thread has a write that it has not made (`Shared::later`), it takes the next one too, whatever its size (`Store::ahead`).
+- Every other small write, and each of several callers at once, makes its documents itself, as before. Its message goes through the thread too.
 - When the system gives no thread, the caller does the work.
 
 ## The order
@@ -25,6 +26,12 @@ A review checks these first. Each has its reasons in a section below, and its te
 - `Store::ahead` changes the sender under the lock of `Front::tx`. What was sent before is in the queue of the writer thread already.
 - The caller takes the number of its write under the lock of the log, as each write does. `Msg::Later` never comes to the writer thread.
 - Never send to the writer thread past this thread.
+
+### The order of the cuts
+
+- `Seen` learns from each text that is cut, and that decides how the next one is cut. So a write is cut after every write whose call returned before its own call.
+- That is why a small write goes behind a large one. One of several callers at once waits until the thread has no write (`wait_for_none`), then cuts its texts itself.
+- No answer depends on this order. The pieces of a store do: two runs of the same calls make the same ones.
 
 ## What a caller was told
 
@@ -45,7 +52,8 @@ A review checks these first. Each has its reasons in a section below, and its te
 - With a log this thread writes nothing to the disk.
 - With no log it writes the spool. When that fails, the rules of an error hold, and the error names the full disk (`Error::disk_full`).
 - Before D751 the call itself gave that error. Every later write was refused then too.
-- The reserve (`Options::min_free_bytes`) refuses a write in its call, before the disk is full.
+- The reserve (`Options::min_free_bytes`) refuses a write in its call, before the disk is full. With no log the call counts the bytes of the record without making it (`Wal::record_bytes`), so a record that is too large is refused there too.
+- The bytes that the thread still writes are not on the disk yet. The reserve counts them (`Shared::unspooled`) until the write is made.
 
 ## A stop or a crash in the middle
 
@@ -60,33 +68,39 @@ What the process had in its queues is gone. What the next open finds:
 ## A panic
 
 - `Panicked` marks the store as failed and wakes the callers that wait for room. Then the rules of an error hold.
+- It does that before the queue of the callers goes (`for msg in &rx`). So nobody sees a closed queue of a store that says it is well.
 - It is dropped before the sender of the thread. So the writer thread sees the mark before it sees the end of its queue, and does not commit.
 
 ## The close
 
 - `Store::stop` takes the sender, joins this thread, and then the writer thread. This thread first makes every write that is in its queue.
+- `Store::close` and `Store::commit` give the error of a write that failed here. A drop gives none. With no log, a load that ends with a drop alone does not know if its last writes are stored.
 
 ## The memory
 
 - A write counts in the queue (`Shared::queued`) from its call until the writer thread has it. What its cuts hold is added when they are made.
-- One write at a time is in the hands of the thread.
+- One write at a time is in the hands of the thread. So the queue can go over its limit by what the cuts of the waiting writes hold: never by more texts.
 
 ## The spool file
 
 - The thread has a file of its own (`Wal::ahead`) and writes it with no lock held. With the lock, the caller waited a quarter of its time for its next number.
 - A commit leaves the file, and the thread starts a new one. The old file goes when a commit holds every number that was taken before it was left.
 - Two files must never have one name: `Wal::name`.
+- So the place of a span (file, first byte) is not the order of the writes. `Writer::rebuild` takes the order of the facts of the trace, which is that of the queue.
 
 ## Tests
 
 | Rule | Test |
 |---|---|
 | when it runs, and the same answers | `a_thread_next_to_the_caller_prepares_the_large_writes_of_a_load` |
+| the order of the cuts | `a_small_write_behind_a_large_one_is_cut_after_it` |
+| the order in a rebuild, with two spool files | `a_rebuild_keeps_the_order_of_the_writes_of_a_load_with_two_spool_files` |
 | the order | `the_calls_after_a_write_that_is_prepared_keep_their_order` |
 | several callers | `several_callers_of_a_load_write_what_one_does` |
 | an error, a panic, and the next open | `a_write_that_fails_next_to_the_caller_fails_the_commit` |
 | a hard stop with writes in the thread, and a torn record in the spool | `a_hard_stop_with_writes_in_the_thread_next_to_the_caller` |
 | a full disk | `a_full_disk_in_a_load_is_named_by_the_commit` (`tests/disk_space.rs`, macOS) |
+| the reserve | `a_large_write_of_a_load_asks_for_the_room_of_the_records_that_wait` (`tests/disk_space.rs`) |
 | the spool file | `the_mark_and_the_spool` (`src/wal.rs`) |
 
 A thread-local test switch of the caller does not reach this thread. `testing::FAIL_AHEAD` is handed over at its start: an error, a panic, or a wait before each write.

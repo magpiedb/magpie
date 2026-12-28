@@ -673,7 +673,7 @@ fn the_calls_after_a_write_that_is_prepared_keep_their_order() {
             s.commit().unwrap();
             s.upsert(writes[1][..5].to_vec()).unwrap();
         }
-        assert_eq!(testing::cuts_aside(&st)[1], 3, "{what}");
+        assert!(testing::cuts_aside(&st)[1] >= 3, "{what}: the three large writes, and a small one that was behind them");
         for s in [&st, &plain] {
             s.commit().unwrap();
         }
@@ -682,6 +682,77 @@ fn the_calls_after_a_write_that_is_prepared_keep_their_order() {
         st.close().unwrap();
         same(&what, &Store::open(&dir.0, opts).unwrap(), &plain);
     }
+}
+
+/// What repeats is known from the texts that were cut before. So a small write that comes behind a large one is cut after it,
+/// also when the thread next to the caller has not begun with the large one: the same calls make the same pieces.
+#[test]
+fn a_small_write_behind_a_large_one_is_cut_after_it() {
+    let texts = [1, 2].map(|t| chat(t, 120));
+    assert!(texts.iter().all(|t| t.len() < 512 << 10 && 2 * t.len() > 512 << 10), "one is a small write, two are a large one");
+    let load = |durability, slow: bool, callers: bool| {
+        let dir = Dir::new("behind");
+        let st = open(&dir.0, Options { durability, ..opts(true) }, Some(groups_of(200 << 10)));
+        st.write(steps(1000, 3)).unwrap();
+        let _ = testing::read_back(&st); // the load is on
+        testing::FAIL_AHEAD.set(if slow { testing::SLOW_AHEAD } else { 0 });
+        let step = |t: usize, k: u64| span(t as u64 + 1, k, (t as i64 + 1) * 1000 + k as i64, texts[t].clone(), String::new());
+        st.write((0..2).flat_map(|t| [step(t, 0), step(t, 1)]).collect::<Vec<_>>()).unwrap();
+        testing::FAIL_AHEAD.set(0);
+        if !slow {
+            let _ = testing::read_back(&st); // the thread has made it
+        }
+        if callers {
+            // Two callers, each with a trace of its own.
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                for t in 0..2 {
+                    let (st, start, step) = (&st, &start, &step);
+                    s.spawn(move || {
+                        start.wait();
+                        (2..6).for_each(|k| assert!(st.write(vec![step(t, k)]).is_ok()));
+                    });
+                }
+            });
+        } else {
+            (0..2).for_each(|t| assert!(st.write(vec![step(t, 2)]).is_ok()));
+        }
+        st.commit().unwrap();
+        check("a small write behind a large one", &st);
+        testing::piece_counts(&st)
+    };
+    for durability in [Durability::None, Durability::Os] {
+        for callers in [false, true] {
+            let (first, behind) = (load(durability, false, callers), load(durability, true, callers));
+            assert_eq!(behind[..15], first[..15], "{durability:?}, two callers: {callers}");
+            assert!(first[1] >= 4, "the later copies point to the first: {first:?}");
+        }
+    }
+}
+
+/// The rebuild of a dirty hour writes its pending spans in the order of the queue, and knows which came before the mark. A
+/// load with no log has two files in its spool, so that is not the order of the places.
+#[test]
+fn a_rebuild_keeps_the_order_of_the_writes_of_a_load_with_two_spool_files() {
+    let dir = Dir::new("two-files");
+    let st = open(&dir.0, Options { durability: Durability::None, ..opts(true) }, Some(groups_of(200 << 10)));
+    let write = |ids: std::ops::Range<u64>, messages: u64| {
+        st.write(ids.map(|k| span(1, k, k as i64, chat(1, messages), String::new())).collect::<Vec<_>>()).unwrap();
+        let _ = testing::read_back(&st); // the thread next to the caller, if it has the write, has made it
+    };
+    write(0..1, 2);
+    write(1..13, 30); // the large one
+    write(13..14, 2);
+    assert_eq!(testing::cuts_aside(&st), [1, 1], "the large write alone went through the thread");
+    testing::dirty(&st, 1);
+    write(14..15, 2); // marks the hour
+    testing::dirty(&st, 0);
+    write(15..16, 2);
+    st.commit().unwrap();
+    let n = testing::rebuild_counts(&st);
+    assert_eq!((n[1], n[3], n[4]), (1, 16, 14), "one hour, its 16 spans, 14 of them before the mark: {n:?}");
+    let order: Vec<String> = testing::documents(&st).unwrap().into_iter().map(|d| d.span_id).collect();
+    assert_eq!(order, (0..16).map(|k| format!("s{k}")).collect::<Vec<_>>());
 }
 
 /// Several callers at once: some writes go to the thread next to the callers, the others are prepared by their own caller,
@@ -711,7 +782,7 @@ fn several_callers_of_a_load_write_what_one_does() {
         }
         check(&what, &st);
         same(&what, &st, &plain);
-        let spool = dir.0.join("spool");
+        let spool = testing::live(&dir.0).join("spool");
         assert!(durability != Durability::None || std::fs::read_dir(spool).unwrap().all(|f| f.unwrap().metadata().unwrap().len() == 0), "a file of the spool stayed");
         st.close().unwrap();
     }

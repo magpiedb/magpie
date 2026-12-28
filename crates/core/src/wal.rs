@@ -1002,6 +1002,24 @@ impl Wal {
         Ok(Record { bytes: buf, spans: places })
     }
 
+    /// The bytes of the record that `encode` makes of these spans, or its error for a record that is too large. It makes
+    /// nothing: for a caller that must know the room of a record that another thread makes (store/ahead.rs).
+    pub fn record_bytes(replace: bool, spans: &[Span]) -> Result<usize> {
+        struct Count(usize);
+        impl Write for Count {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0 += b.len();
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut n = Count(SPANS_HEAD[usize::from(replace)].0.len() + spans.len().saturating_sub(1) + SPANS_END.len());
+        spans.iter().try_for_each(|s| crate::json::write_span(&mut n, s)).map_err(std::io::Error::other)?;
+        Ok(HEADER + record_len(n.0)? as usize)
+    }
+
     /// Gives the next record number. With a record (`encode`), appends it to the file, and says where it is. It is
     /// NOT on disk yet: with `Durability::Disk` the caller then waits in `Flusher::wait_synced`, outside this lock.
     /// Without a record (durability off) only the number is used, so numbers stay in order.
@@ -1537,6 +1555,7 @@ mod tests {
             let bytes = rec.bytes.to_vec();
             assert_eq!(&bytes[HEADER..], &serde_json::to_vec(&op).unwrap()[..], "{n} spans");
             assert_eq!(Wal::encode(&op, false).unwrap().bytes.to_vec(), bytes);
+            assert_eq!(Wal::record_bytes(replace, &spans).unwrap(), bytes.len());
             assert!(Wal::encode(&op, false).unwrap().spans.is_empty());
             assert_eq!(rec.spans.len(), n);
             for (place, span) in rec.spans.iter().zip(&spans) {

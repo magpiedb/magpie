@@ -13,7 +13,7 @@ use std::collections::{hash_map, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::{Relaxed, SeqCst}};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -72,6 +72,9 @@ pub enum Compression {
 pub enum Durability {
     /// No write log. A crash loses what was written after the last commit. The fastest; for bulk loads that can
     /// be run again.
+    ///
+    /// A write is stored when a later `commit` or `close` has returned `Ok`. An error of the disk can come there, after
+    /// `write` returned. A store that is dropped tells no error, so call one of the two before the source of a load goes.
     None,
     /// The write is in the log, in the operating system's memory. It survives a crash of the process, not a
     /// crash of the machine.
@@ -417,11 +420,9 @@ struct PendingTrace {
     /// The dirty hours of the trace (docs/DESIGN-PIECES.md 3.7; an hour is `started_at.div_euclid(HOUR_MS)`): the
     /// commit deletes every document of the trace and hour and writes each again, whole (`Writer::rebuild`). From
     /// its mark on, a write to the hour is not given to the index: the rebuild adds it. Several marks of one hour
-    /// are one entry and one rebuild. The value: the place (file, first byte: `Ref`) of the span whose write made
-    /// the mark; a pending span of the hour with a lower place was given to the index before the mark. A
-    /// `delete_trace` makes a new `PendingTrace`, so its marks go. Change 3a-2 has no hard case yet: only the test
-    /// hook `testing::DIRTY` makes a mark.
-    dirty: std::collections::BTreeMap<i64, (u64, u64)>,
+    /// are one entry and one rebuild. The value: the pending spans of the hour that the index had been given before
+    /// the mark (`mark`), a count for the tests. A `delete_trace` makes a new `PendingTrace`, so its marks go.
+    dirty: std::collections::BTreeMap<i64, usize>,
     /// The tables of the trace when it shares (docs/DESIGN-PIECES.md 3.4): from the first write of this commit on,
     /// moved here from the cache (`Facts::tables`), and back at the commit. None: the trace is PLAIN for its new
     /// writes (it was not in the cache, or the store makes no pieces).
@@ -434,6 +435,11 @@ struct PendingTrace {
     /// may be sent again whole (`Writer::apply`). A guess: no answer hangs on it.
     stored: u64,
     writes: u64,
+}
+
+/// Marks the hour in `PendingTrace::dirty`, before the span whose write makes the mark is one of `facts`.
+fn mark(dirty: &mut std::collections::BTreeMap<i64, usize>, facts: &Facts, hour: i64) {
+    dirty.entry(hour).or_insert_with(|| facts.iter().filter(|x| x.started_at.div_euclid(HOUR_MS) == hour).count());
 }
 
 /// A trace with at least this many spans gets an index of its span ids and a running summary (`Big`). A smaller
@@ -1784,7 +1790,8 @@ pub mod testing {
     }
     /// Reads every pending span of the store back by its reference, on the writer thread: the spans that are
     /// accepted and not committed, without those that a later `upsert` or `delete_trace` of the same commit took
-    /// away, in the order of the queue. A span that cannot be read back fails the store, as it will fail the
+    /// away, in the order of their places: the order of the queue, but a load with no log has a second file, for the
+    /// writes that ahead.rs makes. A span that cannot be read back fails the store, as it will fail the
     /// commit that needs it (the rebuild of change 3a-2): damaged bytes in the write log leave the mark
     /// `wal/DAMAGED`, a read call that fails two times leaves none. An error too: the store keeps no references
     /// (it has no pieces and makes none, and `READ_BACK` is off).
@@ -1810,7 +1817,7 @@ pub mod testing {
         "documents written by a rebuild: the copy of a committed document",
         // Each one was read back from the write log or the spool by its reference.
         "documents written by a rebuild: a pending span, read back by its reference",
-        "documents given to the index and then deleted by a rebuild",
+        "pending documents of a dirty hour that the index had been given before the mark",
         "writes to a dirty hour that were not given to the index",
         // 5.1: the live documents of the trace, in the segments that hold the hour, whose columns a rebuild read.
         "column visits",
@@ -2549,6 +2556,10 @@ struct Shared {
     bulk: crate::bulk::Counts,
     /// The groups of a bulk load are on (`Store::loading`).
     loading: AtomicBool,
+    /// The writes that the thread next to the caller of a load has and has not made yet, and the bytes that it still writes
+    /// to the spool for them: the disk does not show those yet (ahead.rs `Held`).
+    later: std::sync::atomic::AtomicUsize,
+    unspooled: std::sync::atomic::AtomicU64,
     /// `testing::joining`.
     joining: AtomicBool,
 }
@@ -2573,11 +2584,11 @@ use crate::space::{COMMIT_ROOM, MERGE_ROOM};
 
 /// The room that a store still needs on its volume for what it has taken (space.rs): for the commit of the accepted
 /// writes that no commit holds yet (those in the queue to the writer thread, and those that it has handed to the
-/// index since the last commit), and for the merges that run.
+/// index since the last commit), for their records that are not in the spool yet, and for the merges that run.
 fn pending(shared: &Shared) -> u64 {
     let merging: u64 = shared.merging.iter().map(|m| m.load(Relaxed)).sum();
     let waiting = (*shared.queued.lock().unwrap() as u64).saturating_add(shared.indexed.load(Relaxed));
-    waiting.saturating_mul(COMMIT_ROOM).saturating_add(merging)
+    waiting.saturating_mul(COMMIT_ROOM).saturating_add(merging).saturating_add(shared.unspooled.load(Relaxed))
 }
 
 /// The look of a merge rule at the room on the disk (merge.rs `Room`), for the span index (`which` 0) or the traces
@@ -2921,7 +2932,6 @@ impl Writer {
                     self.uncommitted_held += held;
                     let forced = self.forced();
                     let hour = fact.started_at.div_euclid(HOUR_MS);
-                    let place = fact.at.as_deref().map_or((0, 0), |r| (r.file, r.at));
                     // 3.5, step 1: do the numbers run out? Decided first, before anything of the span is kept: from
                     // then on the option acts as off, and the counter in the commit is `MAX_PIECE`.
                     let cut_pieces: u64 = cuts.iter().flatten().map(|c| c.pieces.len() as u64).sum();
@@ -2989,7 +2999,7 @@ impl Writer {
                     };
                     if load {
                         self.room_for_more(&mut waiting)?;
-                        self.load(&trace_id, cut_text, place);
+                        self.load(&trace_id, cut_text);
                     }
                     // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
                     // version that may keep its part (3.6: `old`, a candidate) is not lost here: its trial comes
@@ -3090,7 +3100,7 @@ impl Writer {
                         for old_hour in dirty_hours {
                             self.planned[16].fetch_add(1, Relaxed);
                             testing::PIECES_DONE[16].fetch_add(1, Relaxed);
-                            p.dirty.entry(old_hour).or_insert(place);
+                            mark(&mut p.dirty, &p.facts, old_hour);
                             if let Some(t) = &mut p.tables {
                                 t.make_plain(old_hour);
                             }
@@ -3102,7 +3112,7 @@ impl Writer {
                     let p = self.pending.get_mut(&trace_id).expect("numbered above");
                     // The test hook of the dirty mark (change 3a-2): it marks the hour of the span that is written.
                     if forced && !p.dirty.contains_key(&hour) {
-                        p.dirty.insert(hour, place);
+                        mark(&mut p.dirty, &p.facts, hour);
                         if let Some(t) = &mut p.tables {
                             t.make_plain(hour);
                         }
@@ -3155,7 +3165,7 @@ impl Writer {
                                 }
                                 self.planned[16].fetch_add(1, Relaxed);
                                 testing::PIECES_DONE[16].fetch_add(1, Relaxed);
-                                p.dirty.entry(old_hour).or_insert(place);
+                                mark(&mut p.dirty, &p.facts, old_hour);
                                 tables.make_plain(old_hour);
                             }
                         }
@@ -3446,7 +3456,7 @@ impl Writer {
         Ok(span)
     }
 
-    /// The reference of every pending span, in the order of the queue (the order of the log), with the trace id,
+    /// The reference of every pending span, in the order of the places (`testing::read_back`), with the trace id,
     /// the span id and the start of the fact that holds it.
     fn pending_refs(&self) -> Result<Vec<(Ref, String, String, i64)>> {
         let mut refs = Vec::new();
@@ -3527,8 +3537,8 @@ impl Writer {
     /// D): its facts with their piece parts known go into the cache (they take the place of a cached entry with no
     /// tables) and its tables into the pending trace, and the projected bytes are charged to `uncommitted_bytes`.
     /// Refused (a limit, a doubt, an error of a read): nothing changes, and the trace does not share in this commit
-    /// (whole texts, row 2). `place`: where the span of the write is in the log.
-    fn load(&mut self, trace_id: &str, cut_text: u64, place: (u64, u64)) {
+    /// (whole texts, row 2).
+    fn load(&mut self, trace_id: &str, cut_text: u64) {
         let Some(hasher) = self.hasher.clone() else { return };
         // Gate 6 (D-g6l-1, D350): the load reserves what it needs, as it needs it, in the reload sublimit of W. No
         // room there or in W: refused (whole texts, row 2), and the count says it was for room.
@@ -3560,7 +3570,7 @@ impl Writer {
                         let hour = x.started_at.div_euclid(HOUR_MS);
                         let parts = x.pieces.as_deref().expect("a load knows the piece part of each fact");
                         if !parts.iter().all(|&(first, count)| tables.lose(hour, first, count)) {
-                            p.dirty.entry(hour).or_insert(place);
+                            mark(&mut p.dirty, &p.facts, hour);
                             tables.make_plain(hour);
                             hard += 1;
                         }
@@ -3621,7 +3631,8 @@ impl Writer {
         }
         for (id, hour) in hard {
             // Every pending span of the hour came before this mark.
-            self.pending.get_mut(&id).expect("a trace of the list above").dirty.entry(hour).or_insert((u64::MAX, u64::MAX));
+            let p = self.pending.get_mut(&id).expect("a trace of the list above");
+            mark(&mut p.dirty, &p.facts, hour);
         }
         Ok(())
     }
@@ -3762,7 +3773,7 @@ impl Writer {
             // times too). Where a line would pass the ends of `i64`, that end of the range is open.
             let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
             let p = &self.pending[&trace_id];
-            let (num, mark) = (p.num, p.dirty[&hour]);
+            let (num, given) = (p.num, p.dirty[&hour]);
             let (mut committed, mut visits): (Vec<(usize, DocId)>, usize) = (Vec::new(), 0);
             if !p.reset {
                 for (ord, seg) in searcher.segment_readers().iter().enumerate() {
@@ -3788,15 +3799,15 @@ impl Writer {
                     }
                 }
             }
+            // In the order of the queue, which the facts keep. (Not that of the places: a load with no log has two files.)
             let mut pending: Vec<Ref> = Vec::new();
             for x in p.facts.iter().filter(|x| x.started_at.div_euclid(HOUR_MS) == hour) {
                 let at = x.at.as_deref().ok_or_else(|| refuse(format!("a rebuild needs the pending span {:?} of trace {trace_id:?} again, and it has no reference into the write log or the spool", x.span_id)))?;
                 pending.push(*at);
             }
-            pending.sort_unstable_by_key(|r| (r.file, r.at)); // the order of the queue
             self.count_rebuild(1, 1);
             self.count_rebuild(10, self.replaying as usize);
-            self.count_rebuild(4, pending.iter().filter(|r| (r.file, r.at) < mark).count());
+            self.count_rebuild(4, given);
             self.count_rebuild(6, visits);
 
             let mut gone: Vec<Box<dyn Query>> = vec![Box::new(TermQuery::new(Term::from_field_text(fs.trace_id, &trace_id), IndexRecordOption::Basic))];
@@ -6852,11 +6863,16 @@ impl Store {
         self.put(self.prepare_checked(spans, masked, replace)?)
     }
 
-    /// The thread next to the caller of a load, when it takes this write (ahead.rs): a large one of a load with pieces, and
-    /// no other call writes now. It starts here.
+    /// The thread next to the caller of a load, when it takes this write (ahead.rs): a large one of a load with pieces, or any
+    /// one behind a write that the thread still has, and no other call writes now. It starts here.
     fn ahead(&self, spans: &[Span]) -> Option<&Front> {
         let (f, seen) = (self.front.as_ref()?, self.seen.as_ref()?);
-        if !self.loading() || text_bytes(spans) < CUT_ASIDE || f.adding.load(Relaxed) > 1 || testing::lays_out_by_hand() {
+        let behind = f.shared.later.load(SeqCst) > 0;
+        let large = self.loading() && text_bytes(spans) >= CUT_ASIDE;
+        if !(large || behind) || f.adding.load(Relaxed) > 1 || testing::lays_out_by_hand() {
+            if behind {
+                ahead::wait_for_none(&f.shared);
+            }
             return None;
         }
         let mut thread = f.ahead.lock().unwrap();
@@ -6883,8 +6899,10 @@ impl Store {
         };
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans));
         let (n, bytes) = (spans.len(), spans.iter().map(queued_bytes).sum());
-        self.room(record.as_ref().map_or(0, |r| r.bytes.len()).max(bytes))?;
-        self.submit(bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places }))?;
+        let spool = if record.is_none() { Wal::record_bytes(replace, &spans)? } else { 0 };
+        self.room(record.as_ref().map_or(spool, |r| r.bytes.len()).max(bytes))?;
+        let held = ahead::Held::new(&f.shared, spool as u64);
+        self.submit(bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places, held }))?;
         if let (Some(m), Some(tally)) = (&self.mask, masked) {
             m.count(&tally);
         }

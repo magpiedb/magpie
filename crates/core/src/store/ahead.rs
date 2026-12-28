@@ -10,6 +10,8 @@
 //! - What a caller was told. Every check that can refuse a write is made before the call returns. With a log the record is
 //!   in the log then too. With none (`Durability::None`) nothing is promised before a commit: an error here fails the store,
 //!   as one of the writer thread does, and that commit and every later call say so.
+//! - The cuts. What repeats is known from the texts that were cut before (`Seen`), so they are cut in the order of the
+//!   calls: while this thread has a write, the next one goes behind it, or waits until the thread has none (`Store::ahead`).
 //! - The memory. A write counts in the queue (`Shared::queued`) from its call until the writer thread has it.
 //! - Several callers at once make their documents themselves, side by side, as they did (`Store::add`).
 
@@ -27,6 +29,37 @@ pub(super) struct Later {
     /// Of the spans in the record that the caller put in the log. None: a store with no log; the record is made here, for
     /// the spool.
     pub places: Option<Vec<Place>>,
+    pub held: Held,
+}
+
+/// A write is in the hands of the thread, with so many bytes that it still writes to the spool. It ends where the write is
+/// dropped: when it is made, when it fails, or with the queue that it is in.
+pub(super) struct Held(Arc<Shared>, u64);
+
+impl Held {
+    pub fn new(shared: &Arc<Shared>, spool: u64) -> Held {
+        shared.later.fetch_add(1, SeqCst);
+        shared.unspooled.fetch_add(spool, Relaxed);
+        Held(shared.clone(), spool)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // With the lock of the wait below, so that nobody misses the call between a look and a wait.
+        let _queued = self.0.queued.lock().unwrap_or_else(|e| e.into_inner());
+        self.0.unspooled.fetch_sub(self.1, Relaxed);
+        self.0.later.fetch_sub(1, SeqCst);
+        self.0.space.notify_all();
+    }
+}
+
+/// Waits until the thread has no write, or the store has failed.
+pub(super) fn wait_for_none(shared: &Shared) {
+    let mut queued = shared.queued.lock().unwrap();
+    while shared.later.load(SeqCst) > 0 && shared.failed.lock().unwrap().is_none() {
+        queued = shared.space.wait(queued).unwrap();
+    }
 }
 
 pub(super) struct Ahead {
@@ -44,7 +77,8 @@ impl Ahead {
     /// Until the store closes (`Front::tx` is empty), or the writer thread has ended.
     pub fn run(mut self, rx: mpsc::Receiver<Msg>, to: mpsc::Sender<Msg>) {
         let _panicked = Panicked(self.shared.clone(), "the thread that prepares the writes of a load panicked");
-        for msg in rx {
+        // (`&rx`: a panic marks the store as failed before the callers see that the queue has gone.)
+        for msg in &rx {
             let msg = match msg {
                 Msg::Later(w) => {
                     let bytes = w.bytes;
@@ -78,7 +112,7 @@ impl Ahead {
             testing::SLOW_AHEAD => std::thread::sleep(std::time::Duration::from_millis(500)),
             _ => self.fail -= 1,
         }
-        let Later { mut at, bytes, replace, spans, places } = w;
+        let Later { mut at, bytes, replace, spans, places, held: _held } = w;
         let (places, marks) = match places {
             Some(places) => (places, self.seen.cut(&spans)),
             None => {

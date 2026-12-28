@@ -83,7 +83,7 @@ Queries, commits, deletes, drops and the purge still work. Writes pass again whe
 
 ## When the writer fails
 
-If the writer fails, every write is refused and queries answer from the last commit, until the store is closed and opened again. No accepted write is lost: the open applies the write log again. In Rust, `health()` gives `Failed` with the reason.
+If the writer fails, every write is refused and queries answer from the last commit, until the store is closed and opened again. With a write log, no accepted write is lost: the open applies the log again. With `durability: 'none'` the store opens with its last commit. In Rust, `health()` gives `Failed` with the reason.
 
 <Columns cols={2}>
   <Card title="Write spans" icon="pen" href="/libraries/write-spans">
