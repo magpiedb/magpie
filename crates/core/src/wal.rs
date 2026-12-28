@@ -504,6 +504,15 @@ pub(crate) fn write_raw(to: &mut impl Write, seq: u64, len: usize, spans: &[Span
     Ok(places)
 }
 
+/// `write_raw` through a buffer, so that small texts do not make a write to the file each. It looks at the error of the last
+/// flush: a full disk can show there first, and a buffer that is dropped says nothing.
+pub(crate) fn write_raw_buffered(to: impl Write, seq: u64, len: usize, spans: &[Span]) -> Result<Vec<Place>> {
+    let mut to = std::io::BufWriter::with_capacity(64 << 10, to);
+    let places = write_raw(&mut to, seq, len, spans)?;
+    to.flush()?;
+    Ok(places)
+}
+
 /// The span that `write_raw` wrote as these bytes.
 pub(crate) fn read_raw(bytes: &[u8]) -> std::result::Result<Span, String> {
     let cut = || {
@@ -1674,10 +1683,10 @@ mod tests {
                     assert!(read_raw(&one[..i.min(RAW_HEAD + 20)]).is_err());
                 }
             }
-            for room in (0..bytes.len()).step_by(1 + bytes.len() / 50) {
-                assert!(write_raw(&mut Full(room), 1, bytes.len(), &spans).is_err(), "room for {room} bytes of {}", bytes.len());
+            for room in (0..bytes.len()).step_by(1 + bytes.len() / 50).chain([bytes.len() - 1, bytes.len()]) {
+                let fits = [write_raw(&mut Full(room), 1, bytes.len(), &spans).is_ok(), write_raw_buffered(Full(room), 1, bytes.len(), &spans).is_ok()];
+                assert_eq!(fits, [room == bytes.len(); 2], "room for {room} bytes of {}", bytes.len());
             }
-            assert!(write_raw(&mut Full(bytes.len()), 1, bytes.len(), &spans).is_ok());
         }
     }
 

@@ -803,7 +803,18 @@ pub(crate) mod tests {
     /// that starts as an earlier one, and with places that somebody names anywhere.
     #[test]
     fn every_text_is_cut_as_the_judge_cuts_it() {
-        let mut r = Rng(757);
+        judged(757);
+    }
+
+    /// The same with other seeds (the review of step B): 8 times the texts. `cargo test --release -p magpiedb --lib -- --ignored other_seeds`
+    #[test]
+    #[ignore = "8 times the work of the test above"]
+    fn every_text_is_cut_as_the_judge_cuts_it_with_other_seeds() {
+        (1..=8).for_each(judged);
+    }
+
+    fn judged(seed: u64) {
+        let mut r = Rng(seed);
         let (mut texts, mut cuts, mut near_the_end, mut one, mut kept, mut taken) = (0, 0, 0, 0, 0, 0);
         let fixed = ["", "a", "\\", "日", "ก", "\u{301}", "\u{200b}", " "].map(String::from);
         for round in 0..60_000 {

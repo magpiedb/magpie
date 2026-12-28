@@ -13301,7 +13301,7 @@ Billions of instructions of a load with pieces:
 
 **Where it costs.** On `heavy` nearly every text is cut, so the map is made as before, and the words at each place are read next to it.
 
-**What stays the same.** Every text is cut at the same places. The answers of the five sets are right, the segments are the same, and the bytes on disk of each set are inside the range of three runs of `main`.
+**What stays the same.** Every text is cut at the same places. The answers of the five sets are right, the number of segments is the same, and the bytes on disk of each set are inside the range of three runs of `main`.
 
 **The proof.** The cutter from before stays in the tests as the judge. 60,000 texts of every script give the same pieces and positions. The three questions are also asked at every byte of 3,000 texts. 15 planted bugs each fail a test, an "8 words" that is off by one among them.
 
@@ -13326,7 +13326,7 @@ Billions of instructions of a load with pieces:
 | `real-swe-smith` | 4.58 (4.56 to 4.63) | 4.56 (4.56 to 4.65) | 1.00 | 1.26 |
 | `real-lmcache` | 3.14 (3.13 to 3.31) | 3.12 (3.11 to 3.12) | 0.99 | 1.39 |
 
-With pieces off the loads are equal (0.96 to 1.00). The segments are the same on every set, and the bytes on disk differ by less than 0.01%.
+With pieces off the loads are equal (0.96 to 1.00). The number of segments is the same on every set, and the bytes on disk differ by less than 0.01%.
 
 **The peak memory of `real-wildchat` went up**: from 1,808 MB (1,779 to 1,851) to 2,115 MB (2,051 to 2,149). Pieces off uses 2,067 MB. The cause is counted below ("The peak memory is the groups at work").
 
@@ -13360,7 +13360,7 @@ With pieces off the loads are equal (0.97 to 1.00). The peak memory with pieces 
 
 **Not all of it is the stitches.** On `real-lmcache` 2.1 of the 12.1 billion are in the JSON of the record for the spool. That source did not change, so the compiler made other code of it. Without that part the change is -5.7%.
 
-**What stays the same.** The document has the same bytes. The plan of before stays in the tests and packs its list of tokens: 40 random stores give the same plans, and both forms give the same document. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 143 bytes outside the range of three runs of `main` (`answers-d758.txt`). Four planted bugs (the number of a word, the order of the seams, the place in the document, the room) each fail a test.
+**What stays the same.** The document has the same bytes. The plan of before stays in the tests and packs its list of tokens: 40 random stores give the same plans, and both forms give the same document. The answers of the five sets are right, the number of segments is the same, and the bytes on disk are at most 143 bytes outside the range of three runs of `main` (`answers-d758.txt`). Four planted bugs (the number of a word, the order of the seams, the place in the document, the room) each fail a test.
 
 ### The spool has the texts as they are (D759)
 
@@ -13400,6 +13400,8 @@ Only on `real-lmcache` the ranges do not meet. Its peak memory went from 665 to 
 
 **Two of them passed at first.** No test read back two large writes from one file of the spool, so a wrong place in the file or a lost end of a buffer went unseen. The first gap was in `main` too. The new test has both cases now.
 
+**A third gap, found by a review.** No test saw a lost error of the last flush of a record. A disk that fills there would show later as a damaged record, not as a full disk. The flush is in `write_raw_buffered` now, and the test gives it room for all but the last byte.
+
 ### A table for the letters (D760)
 
 **The cause.** For each character that is not ASCII the tokenizer asked the standard library: is this a letter? That library keeps its letters as a list of distances and adds them up. For the first Russian letter that is 30 numbers, for Hindi 102 and for Thai 344 (`library/core/src/unicode/unicode_data.rs` of Rust 1.99.1).
@@ -13436,7 +13438,7 @@ A load of Thai with pieces cost two times one without. Now the two are equal.
 
 **The new table costs the same.** The counts above and the races below are with the first table. With the letters of Unicode 18 a load of `real-wildchat` has 0.4% less instructions, and one of Thai 0.5% less, medians of 3 (`table-18.txt`).
 
-**What stays the same.** A test compares the table with the rule of before for every character of Unicode, where the compiler has the Unicode version of the table. GitHub does that today. On every compiler a hash guards the table. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 376 bytes outside the range of three runs of `main` (`answers-d760.txt`). 13 planted bugs each fail a test.
+**What stays the same.** A test compares the table with the rule of before for every character of Unicode, where the compiler has the Unicode version of the table. GitHub does that today. On every compiler a hash guards the table. The answers of the five sets are right, the number of segments is the same, and the bytes on disk are at most 376 bytes outside the range of three runs of `main` (`answers-d760.txt`). 13 planted bugs each fail a test.
 
 **Hostile texts** (`hostile-d760.txt`). The texts that D757 made expensive are cheap now. ASCII texts with long words or only signs still cost more than before D757, and the Thai text with 90 zero width spaces. Instructions for each byte, to find the places of the cuts:
 
