@@ -176,32 +176,37 @@ fn many_rows() {
         testing::publish_packs(&st, &traces, None).unwrap();
     }
     assert_eq!(testing::pack_rule(&st).unwrap().packs, packs as u64);
-    // Two phrases of ten words under an `or`: the lists are sure of no row, and each branch keeps two sets.
-    let ten = |last: &str| Filter { text: Some(Text::Phrase(format!("alpha beta gamma delta epsilon zeta eta theta iota kappa {last}"))), ..Default::default() };
-    let fl = Filter { or: Some(vec![ten("3"), ten("5")]), ..Default::default() };
-    let want = (packs * runs * (0..steps).filter(|i| i % 7 == 3 || i % 7 == 5).count()) as u64;
+    // Six phrases of ten words under an `or`: the lists are sure of no row, and each branch keeps two sets. So a
+    // count keeps 14 sets of each pack between its rounds: more bytes than `SLACK` for the 12 packs of one call.
+    let ten = |last: usize| Filter { text: Some(Text::Phrase(format!("alpha beta gamma delta epsilon zeta eta theta iota kappa {last}"))), ..Default::default() };
+    let fl = Filter { or: Some((1..7).map(ten).collect()), ..Default::default() };
+    let want = (packs * runs * (0..steps).filter(|i| i % 7 != 0).count()) as u64;
+    assert!(packs * 14 * (runs * steps / 8) > SLACK as usize + (32 << 10));
     assert_eq!(st.count(&fl).unwrap(), want);
     let was = testing::set_pack_memory(testing::PACK_MEMORY_LIMIT, testing::PACK_MEMORY_FLOOR);
-    mark();
-    std::thread::scope(|s| {
-        for _ in 0..4 {
-            s.spawn(|| {
-                for _ in 0..3 {
-                    assert_eq!(st.count(&fl).unwrap(), want);
-                }
-            });
-        }
-    });
-    let (got, state) = (seen(), testing::pack_memory());
-    println!(
-        "pack_lists_memory: {packs} packs of {} rows, 4 callers: the account held at most {}; at most {} bytes in use; in use over reserved at the worst moment: {}",
-        runs * steps,
-        state.high,
-        got.ph_peak[PACKS],
-        got.over[PACKS]
-    );
-    assert!(got.over[PACKS] <= SLACK, "{} bytes in use over the bytes that were reserved", got.over[PACKS]);
-    assert!(state.high <= state.limit && state.counts[5] == 0, "{state:?}");
+    // One caller alone first: the unused room of another call cannot hide bytes that this one did not reserve.
+    for callers in [1, 4] {
+        mark();
+        std::thread::scope(|s| {
+            for _ in 0..callers {
+                s.spawn(|| {
+                    for _ in 0..3 {
+                        assert_eq!(st.count(&fl).unwrap(), want);
+                    }
+                });
+            }
+        });
+        let (got, state) = (seen(), testing::pack_memory());
+        println!(
+            "pack_lists_memory: {packs} packs of {} rows, {callers} callers: the account held at most {}; at most {} bytes in use; in use over reserved at the worst moment: {}",
+            runs * steps,
+            state.high,
+            got.ph_peak[PACKS],
+            got.over[PACKS]
+        );
+        assert!(got.over[PACKS] <= SLACK, "{callers} callers: {} bytes in use over the bytes that were reserved", got.over[PACKS]);
+        assert!(state.high <= state.limit && state.counts[5] == 0, "{state:?}");
+    }
     drop(st);
     testing::set_pack_memory(was.0, was.1);
 }
