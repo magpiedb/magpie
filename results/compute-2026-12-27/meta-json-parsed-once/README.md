@@ -28,6 +28,6 @@ Files:
 - `measure.txt`: the raw lines and tables of the run on GitHub (4 CPUs, Linux). `../measure.rs` and `../run.py` made it.
 - `plants.txt`: five bugs put in on purpose (`../plants.py`); the tests fail with each.
 - `tests.txt`: the test suites and the crash test, with the link of the run.
-- `measure-main.txt`: the same cases again on the main of 2026-12-28, each change against the main just before it. Counts and memory only, because a time from a shared machine is no result. In words: F-compute-2 in `docs/FINDINGS.md`.
+- `measure-main.txt`: the same cases again on the main of 2026-12-28, each change against the main just before it. Counts and memory only, because a time from a shared machine is no result. In words: F223 in `docs/FINDINGS.md`.
 
 Limits: one kind of machine, a shared one; made-up spans; no write log (`Durability::None`), so no disk flush is in the times. Not measured: macOS, a server with real traffic.

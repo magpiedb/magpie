@@ -6,9 +6,9 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 - **Reading one span, a diff or a page of an agent does far less work.** 100 single spans need 60 times fewer instructions, 20 whole traces half: [F205](docs/FINDINGS.md).
 - **A read-only server on S3 asks the bucket about half as often** for a trace or a span that is not in its cache: [F205](docs/FINDINGS.md).
-- **An open store with no data takes about 2 MB of memory**, not 7. A server with many tenants gets the most of it: [F-compute-1](docs/FINDINGS.md).
-- **A store with no traffic gives its memory back.** After 15 minutes with no write, a store of 500,000 spans takes 74 MB, before 530 MB. The next write to an old trace first reads what it needs of that trace from the index, once: [F-compute-3](docs/FINDINGS.md).
-- **A small commit does a quarter less work.** A commit of one span needs 46 million instructions, before 63 million: [F-compute-2](docs/FINDINGS.md).
+- **An open store with no data takes about 2 MB of memory**, not 7. A server with many tenants gets the most of it: [F222](docs/FINDINGS.md).
+- **A store with no traffic gives its memory back.** After 15 minutes with no write, a store of 500,000 spans takes 74 MB, before 530 MB. The next write to an old trace first reads what it needs of that trace from the index, once: [F224](docs/FINDINGS.md).
+- **A small commit does a quarter less work.** A commit of one span needs 46 million instructions, before 63 million: [F223](docs/FINDINGS.md).
 
 ## 0.4.0 (2026-12-27)
 
