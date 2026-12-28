@@ -58,3 +58,69 @@ chunk begins with the frames that the chunk before it ended with.
 
 **What a page no longer sees.** A document with a text AND a row breaks rule I4. `get_span`, `get_trace` and the
 export still refuse it. A page of previews now shows the text of the pack. `testing::pack_rule` finds such a document.
+
+## Counts, before and after
+
+`results/pack-gate4/counts.sh <scratch folder>` makes them: `before.txt` (the code of gate 3 with counters) and
+`after.txt`, next to the script. Frames unpacked, not times. Made-up text, frames as the product writes them (64 KiB
+or a whole run), compression level 3. "KB" of a run: its plain bytes in the pack.
+
+### One trace (`get_trace`)
+
+| spans | frames of the trace | unpacked before | after | plain bytes before | after |
+|---|---|---|---|---|---|
+| 1 | 1 | 1 | 1 | 68,788 | 68,788 |
+| 10 | 1 | 1 | 1 | 68,788 | 68,788 |
+| 100 | 1 | 1 | 1 | 68,788 | 68,788 |
+| 1,000, one long history | 1 | 1 | 1 | 614,176 | 614,176 |
+| 360, no shared text, documents in 4 segments | 7 | 28 | 7 | 28,817,096 | 7,204,274 |
+
+The number "before" of the last row changes from run to run (28 here): four threads deal the documents out.
+
+### A page of the 50 newest spans with previews
+
+| store | packs | frames before | after | rows read before | after | plain bytes, before and after |
+|---|---|---|---|---|---|---|
+| 400 runs of 30 KB, one after the other | 1 | 3 | 3 | 100 | 50 | 218,166 |
+| the same | 20 | 5 | 5 | 100 | 50 | 311,854 |
+| 400 runs of 30 KB at the same time | 1 | 18 | 18 | 100 | 50 | 1,621,445 |
+| the same | 20 | 30 | 30 | 100 | 50 | 2,182,600 |
+| 60 runs of 150 KB at the same time | 20 | 50 | 50 | 100 | 50 | 7,642,189 |
+| 60 runs of 200 KB at the same time | 20 | 50 | 50 | 100 | 50 | **10,080,998** |
+| 52 runs of 1,200 KB at the same time | 4 | 50 | 50 | 100 | 50 | **62,507,603** |
+
+- **A simple page did not need fewer frames.** The code of gate 3 already opened each once here, because these
+  documents lie in the order of the rows. What is new for it: half the rows read, and only the start of each text built.
+- Previews of 200 and of 1,000 characters unpack the same frames.
+
+Two pages where the order and the kept frames count:
+
+| page | frames before | after | plain bytes before | after |
+|---|---|---|---|---|
+| 50 rows, each span written twice (two packs) | 72 | 20 | 5,044,961 | 1,401,353 |
+| 100 rows of 40 runs of 1 MB, documents in 4 segments | 89 | 40 | 89,256,176 | 40,115,267 |
+
+### An export of a whole store
+
+| store | packs | frames of the store | unpacked before | after | plain bytes before | after |
+|---|---|---|---|---|---|---|
+| 400 runs of 30 KB, one after the other | 1 | 134 | 134 | 134 | 12,472,726 | 12,472,726 |
+| the same | 20 | 140 | 425 | 140 | 38,415,629 | 12,472,599 |
+| 400 runs of 30 KB at the same time | 1 | 134 | 1,422 | 134 | 132,392,581 | 12,472,194 |
+| the same | 20 | 140 | 1,781 | 140 | 158,998,968 | 12,473,012 |
+| 60 runs of 150 KB at the same time | 20 | 60 | 1,113 | 60 | 170,110,447 | 9,170,360 |
+| 60 runs of 200 KB at the same time | 20 | 60 | 1,215 | 60 | 244,971,153 | 12,097,336 |
+| 40 runs of 1 MB at the same time, 250 spans each | 1 | 40 | 5,653 | 360 | 5,669,273,870 | 361,039,887 |
+| 52 runs of 1,200 KB at the same time, 8 spans each | 4 | 52 | 434 | 428 | 542,566,024 | 535,065,115 |
+
+**The last row is not solved.** Its frames (62 MB) are more than an export keeps, and a chunk has only a few of its
+large rows. So nearly each row opens its frame again. The rows of that store are large too: up to about 1 MB of text each.
+
+### The other lists
+
+| read | different frames | unpacked before | after |
+|---|---|---|---|
+| `trace_spans` for MCP (`map_spans`), 200 spans | 6 | 24 | 6 |
+| `diff_traces`, two runs of 200 spans | 12 | 48 | 12 |
+| `find_traces`, 100 traces, 200 characters | 0 | 0 | 0 |
+| `find_traces`, 100 traces, 1,000 characters | 60 | 100 | 60 |
