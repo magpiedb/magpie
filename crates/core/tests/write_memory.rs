@@ -6,6 +6,7 @@
 //!    and in no commit.
 //! 2. The open after a hard stop applies the write log in steps: it never holds every record of the log at once, and it
 //!    commits by the rule of the writer thread while it applies them. Its memory does not grow with the log.
+//! 3. A commit of one span makes no block of 4 MiB: the table of the terms of a segment starts small.
 //!
 //! An allocator counts the bytes of the whole process, so each measurement runs in a child process of its own: this
 //! binary again, with one test named and `MAGPIE_WRITE_MEMORY` set. The child prints what it counted (the most bytes
@@ -23,9 +24,14 @@ struct Counting;
 /// The bytes that are allocated now, and the most at one time since `PEAK` was set.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// All bytes that were asked for, and the largest block, since they were set.
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+static LARGEST: AtomicUsize = AtomicUsize::new(0);
 
 fn up(n: usize) {
     PEAK.fetch_max(LIVE.fetch_add(n, Relaxed) + n, Relaxed);
+    ASKED.fetch_add(n, Relaxed);
+    LARGEST.fetch_max(n, Relaxed);
 }
 
 unsafe impl GlobalAlloc for Counting {
@@ -319,4 +325,34 @@ fn the_open_after_a_hard_stop_does_not_hold_the_whole_log() -> Result<()> {
     // while a commit runs (at most two, `wal::Replay`). Holding the whole log would be 24 MiB more.
     assert!(got[1] - got[0] < 6.0, "the open of 8 MiB of log took {} MiB, of 32 MiB {} MiB", got[0], got[1]);
     Ok(())
+}
+
+/// The child half of `a_commit_of_one_span_makes_no_large_table`.
+#[test]
+fn small_commit_child() -> Result<()> {
+    if std::env::var("MAGPIE_WRITE_MEMORY").is_err() {
+        return Ok(());
+    }
+    let st = Store::open(PathBuf::from(std::env::var("MAGPIE_DIR").unwrap()), opts(Durability::None, WRITE_QUEUE))?;
+    let commit = |i: i64| -> Result<()> {
+        st.write(vec![Span { input: "a few words".into(), ..Span::new(format!("t{i}"), "s", "tool_call", 1_760_000_000_000 + i) }])?;
+        st.commit().map(|_| ())
+    };
+    commit(0)?;
+    commit(1)?;
+    (ASKED.store(0, Relaxed), LARGEST.store(0, Relaxed));
+    commit(2)?;
+    report(serde_json::json!({"asked_mb": ASKED.load(Relaxed) as f64 / MB as f64, "largest_block": LARGEST.load(Relaxed)}));
+    st.close()
+}
+
+/// A commit makes a segment in each of the two indexes. Tantivy gave each one a table for 512K terms (4 MiB) and filled
+/// it, also for the few terms of one span: 8 MiB for a small commit.
+#[test]
+fn a_commit_of_one_span_makes_no_large_table() {
+    let d = dir("small-commit");
+    let m = child("small_commit_child", &[("MAGPIE_DIR", d.display().to_string())]);
+    eprintln!("a commit of one span: {m}");
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(m["largest_block"].as_u64().unwrap() < 4 * MB as u64, "a commit of one span asked for a block of {} bytes", m["largest_block"]);
 }
