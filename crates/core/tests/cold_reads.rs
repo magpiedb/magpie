@@ -7,7 +7,7 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use magpiedb::testing::Narrow;
 use magpiedb::*;
@@ -20,14 +20,19 @@ static ON: AtomicBool = AtomicBool::new(false);
 static READS: AtomicUsize = AtomicUsize::new(0);
 static BYTES: AtomicUsize = AtomicUsize::new(0);
 
-/// A folder whose `.fast` files are counted (`count`: the span folder only; the traces folder is not).
+/// The names of the files that were read, in the order of the reads.
+type Names = Arc<Mutex<Vec<String>>>;
+
+/// A folder whose `.fast` files are counted (`count`: the span folder only; the traces folder is not), and that writes
+/// the name of a file down at each read when it has a list.
 #[derive(Clone, Debug)]
-struct Counted(MmapDirectory, bool);
+struct Counted(MmapDirectory, bool, Option<Names>);
 
 #[derive(Debug)]
 struct CountedFile {
     inner: Arc<dyn FileHandle>,
     fast: bool,
+    name: Option<(Names, String)>,
 }
 
 impl tantivy::HasLen for CountedFile {
@@ -42,13 +47,17 @@ impl FileHandle for CountedFile {
             READS.fetch_add(1, Relaxed);
             BYTES.fetch_add(r.len(), Relaxed);
         }
+        if let Some((names, name)) = &self.name {
+            names.lock().unwrap().push(name.clone());
+        }
         self.inner.read_bytes(r)
     }
 }
 
 impl tantivy::Directory for Counted {
     fn get_file_handle(&self, p: &std::path::Path) -> std::result::Result<Arc<dyn FileHandle>, OpenReadError> {
-        Ok(Arc::new(CountedFile { inner: self.0.get_file_handle(p)?, fast: self.1 && p.extension().is_some_and(|x| x == "fast") }))
+        let name = self.2.as_ref().map(|names| (names.clone(), p.display().to_string()));
+        Ok(Arc::new(CountedFile { inner: self.0.get_file_handle(p)?, fast: self.1 && p.extension().is_some_and(|x| x == "fast"), name }))
     }
     fn acquire_lock(&self, l: &Lock) -> std::result::Result<DirectoryLock, LockError> {
         self.0.acquire_lock(l)
@@ -87,7 +96,7 @@ fn dir(tag: &str) -> std::path::PathBuf {
 
 /// The store opened again through the counting Directory: every segment is cold.
 fn cold(d: &std::path::Path) -> Result<Store> {
-    let open = |p: std::path::PathBuf, count: bool| Counted(MmapDirectory::open(p).expect("a folder of the store"), count);
+    let open = |p: std::path::PathBuf, count: bool| Counted(MmapDirectory::open(p).expect("a folder of the store"), count, None);
     Store::open_on(open(magpiedb::testing::live(&magpiedb::testing::live(&d)), true), open(magpiedb::testing::live(&d).join("traces"), false))
 }
 
@@ -234,5 +243,54 @@ fn the_check_of_the_recipes_is_paid_once_for_a_segment() -> Result<()> {
     for d in dirs {
         std::fs::remove_dir_all(d)?;
     }
+    Ok(())
+}
+
+/// On S3 every part of a file is a request. A cold read of one span reads the span and its owners: of the other segments
+/// only the word lists, to see that the trace is not there. Before F205 it read the head of the `.idx` file and the times
+/// of every segment, also of those with no span of the trace, and with pieces on it looked for the owners in all of them.
+#[test]
+fn a_cold_read_of_one_span_asks_nothing_of_the_other_segments() -> Result<()> {
+    let history: String = (0..4_000).map(|i| format!("chatword{i} ")).collect();
+    let call = |i: usize| Span { input: history[..history.len() * (i + 1) / 4].into(), ..Span::new("chat", &format!("c{i}"), "gen", 1_000 + i as i64) };
+    let mut asked = Vec::new();
+    for pieces in [true, false] {
+        let d = dir(&format!("one-span-{pieces}"));
+        let st = Store::open(&d, Options { pieces, commit_interval: None, durability: Durability::None, ..Default::default() })?;
+        // Three segments of the same hour with nothing of the chat (enough words that the head and the end of a file are
+        // in two blocks), one with three calls of it, one with the last call.
+        let words: String = (0..20_000).map(|i| format!("plain{i} ")).collect();
+        for i in 0..3 {
+            st.write(vec![Span { input: words.clone().into(), ..Span::new("plain", &format!("s{i}"), "gen", 1_000 + i) }])?;
+            st.commit()?;
+        }
+        st.write((0..3).map(call).collect::<Vec<Span>>())?;
+        st.commit()?;
+        st.write(vec![call(3)])?;
+        st.commit()?;
+        assert_eq!(st.segments()?.iter().filter(|s| s.index == "spans").count(), 5);
+        let points = |id: &str| testing::pieces_of(&st).unwrap().iter().any(|p| p.span_id == id && p.texts[0].has_recipe);
+        assert_eq!((points("c2"), points("c3")), (pieces, pieces), "the calls point to the ones before them");
+        st.close()?;
+        // How many files of a kind the read of a span reads, on a store that was only opened.
+        let read = |i: usize| -> Result<[usize; 4]> {
+            let names = Names::default();
+            let open = |p: std::path::PathBuf| Counted(MmapDirectory::open(p).expect("a folder of the store"), false, Some(names.clone()));
+            let st = Store::open_on(open(testing::live(&d)), open(testing::live(&d).join("traces")))?;
+            names.lock().unwrap().clear();
+            assert_eq!(st.get_span("chat", &format!("c{i}"))?, Some(call(i)), "pieces {pieces}");
+            let files: std::collections::BTreeSet<String> = names.lock().unwrap().drain(..).collect();
+            Ok(["term", "idx", "fast", "store"].map(|kind| files.iter().filter(|name| name.ends_with(kind)).count()))
+        };
+        asked.push((read(2)?, read(3)?));
+        std::fs::remove_dir_all(d)?;
+    }
+    // [word lists, posting lists, columns, documents].
+    assert_eq!(asked[1], ([5, 0, 1, 1], [5, 0, 1, 1]), "pieces off");
+    assert_eq!(asked[0].0, asked[1].0, "pieces on, the owners in the segment of the span: the files of pieces off");
+    // The owners of the last call are in the other segment of the chat: its documents, and the columns of it and of the
+    // three other segments at most (their times; which of them come first in the list is chance).
+    let [term, idx, fast, store] = asked[0].1;
+    assert!([term, idx, store] == [5, 0, 2] && (2..=5).contains(&fast), "pieces on, the owners in another segment: {:?}", asked[0].1);
     Ok(())
 }

@@ -51,6 +51,7 @@ trap 'exit 130' INT TERM
 
 "$bin" import --dir "$tmp/store" --format magpie "$root/scripts/mcp-demo-runs.jsonl" > "$tmp/import.json" 2> "$tmp/import.log" ||
   { echo "mcp-demo: the import failed:" >&2; cat "$tmp/import.log" >&2; exit 1; }
+: > "$tmp/server.log"  # there before the first look below, also when the background job starts late
 "$bin" --dir "$tmp/store" --http-addr 127.0.0.1:0 --grpc-addr 127.0.0.1:0 --no-ui 2> "$tmp/server.log" &
 pid=$!
 port=

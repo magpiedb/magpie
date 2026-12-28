@@ -2,7 +2,7 @@
 //! by its ids, and every span of a filter (or every score) as JSON lines.
 
 use std::cmp::Reverse;
-use std::borrow::Cow;
+use std::sync::Arc;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
@@ -10,16 +10,17 @@ use tantivy::collector::DocSetCollector;
 use tantivy::columnar::{Column, StrColumn};
 use tantivy::query::{BooleanQuery, EnableScoring, Query, Weight};
 use tantivy::schema::document::{DeserializeError, DocumentDeserialize, DocumentDeserializer};
-use tantivy::schema::{Field, IndexRecordOption, OwnedValue, Value as _};
-use tantivy::store::StoreReader;
+use tantivy::schema::{Field, IndexRecordOption, OwnedValue};
+use tantivy::store::{SharedBlocks, StoreReader};
 use tantivy::tokenizer::MAX_TOKEN_LEN;
-use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, TERMINATED};
+use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TERMINATED};
 
-use crate::owners::{Texts, CALL_CACHE, EXPORT_CACHE};
+use crate::owners::{Owners, Texts, CALL_CACHE, EXPORT_CACHE};
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, ListWork, Pos, Strings};
 use crate::rollup::HOUR_MS;
-use crate::store::testing;
-use crate::span::{dollars, f, Fields, DOC_SCORE};
+use crate::store::{testing, UNPACKED_BYTES};
+use crate::span::{f, Fields, DOC_SCORE};
+use crate::stored::{Parts, Stored};
 use crate::trace::{copy_cmp, SpanFact};
 use crate::{Filter, Result, Score, Sort, Span, Store};
 
@@ -123,8 +124,6 @@ struct SpanColumns {
     cost_nanos: Column<u64>,
     /// Cache read, cache write and reasoning tokens, time to first token, input cost, output cost.
     more: Vec<Column<u64>>,
-    /// For the parent id: the only field of a row that is not a column.
-    store: StoreReader,
 }
 
 /// The parent id of a stored span, and nothing else of it. A stored span has its fields in the order in which
@@ -171,8 +170,6 @@ impl SpanColumns {
                 .iter()
                 .map(|name| ff.u64(name))
                 .collect::<tantivy::Result<_>>()?,
-            // One block: the parents of a page are read in document order (`Store::trace_spans`).
-            store: seg.get_store_reader(1)?,
         })
     }
 
@@ -216,14 +213,15 @@ impl Store {
     /// the page draws the tree, and `get_span` gets the text of the step that the user opens.
     ///
     /// No stored text is in it: the fields are read from columns. Only the parent id is read from the stored span, for
-    /// the rows of the page that have a parent, and the compressed block of each such span is unpacked for it.
+    /// the rows of the page that have a parent, and the compressed block of each such span is unpacked for it, unless
+    /// the store has it still (`UNPACKED_BYTES`): `get_span` of a step of the page finds it there.
     ///
     /// Each page visits every span of the trace once in the time column (as every list by cursor does): to read a whole
     /// trace, use a large `limit` and few pages.
     // About 16 column values and 4 short strings per row. The parent id is not a column in this file format. The stored
     // spans are read in document order (neighbours share a compressed block), only their first fields are read
-    // (`ParentOf`), and no block is kept after the call.
-    // ponytail: a row with a parent costs the decompression of the block of its stored span (16 KB; for a 30 MB
+    // (`ParentOf`).
+    // ponytail: a row with a parent costs the decompression of the block of its stored span (1 MB; for a 30 MB
     // span: 30 MB) to read one id. A column for `parent_span_id` ends that; it changes the file format
     // (`SCHEMA_VERSION`).
     pub fn trace_spans(&self, q: &TraceSpansQuery) -> Result<TraceSpanList> {
@@ -250,7 +248,7 @@ impl Store {
         with_parent.sort_unstable();
         PARENT.set(Some(self.fields.parent_span_id));
         for (addr, i) in with_parent {
-            spans[i].parent_span_id = cols[&addr.segment_ord].store.get::<ParentOf>(addr.doc_id)?.0;
+            spans[i].parent_span_id = s.store_reader(addr.segment_ord).get::<ParentOf>(addr.doc_id)?.0;
         }
         Ok(TraceSpanList { count, spans, next_cursor })
     }
@@ -293,13 +291,12 @@ impl Store {
         let mut spans = SpanReader::new(self, &s);
         for (places, i) in found {
             out[i] = Some(f(&spans.span(&places)?));
-            spans.texts.keep_few_stores();
         }
         Ok(out)
     }
 
     /// One span with all its fields, by trace id and span id. None: no such span. Reads one stored span, not the
-    /// trace, and keeps no block of the document store after the call.
+    /// trace. The store keeps the block of the span for the next reads (`UNPACKED_BYTES` for the whole store).
     ///
     /// When the span was written more than once with `write` (copies, see `Store::write`), the copy that started
     /// last is returned; of copies that start together, the least by the copy order (D140: the fact part, the kept
@@ -308,23 +305,7 @@ impl Store {
         self.still_live()?;
         let s = self.searcher();
         let latest = self.latest_of(&s, trace_id, span_id)?;
-        // A text with a pointer is put together from its owners (owners.rs): the copy order sees whole texts too.
-        let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone());
-        let mut read = |a: DocAddress| -> Result<TantivyDocument> {
-            let seg = s.segment_reader(a.segment_ord);
-            testing::doc_read(a.segment_ord, a.doc_id);
-            texts.whole(seg, a.doc_id, seg.get_store_reader(0)?.get(a.doc_id)?)
-        };
-        let d = match latest.as_slice() {
-            [] => return Ok(None),
-            [a] => read(*a)?,
-            _ => {
-                let mut docs = latest.iter().map(|a| read(*a)).collect::<Result<Vec<_>>>()?;
-                let i = least_copy(&self.fields, &docs)?;
-                docs.swap_remove(i)
-            }
-        };
-        Ok(Some(self.fields.from_doc(&d)?))
+        (!latest.is_empty()).then(|| SpanReader::new(self, &s).span(&latest)).transpose()
     }
 
     /// For each of `hits`, the places of the stored copies that `get_span` chooses from: of the live spans of the
@@ -443,47 +424,38 @@ impl Store {
     }
 }
 
-/// The readers of stored spans that `SpanReader` keeps, with one unpacked block in each.
-const OPEN_READERS: usize = 4;
-
 /// Reads many spans, each as `get_span` gives it. Read them in the order of the doc store: neighbours share a block,
 /// and it is unpacked once for them.
 ///
-/// It keeps at most `OPEN_READERS` unpacked blocks, whatever the number of segments, and the pieces and the owners'
-/// blocks of `Texts`.
+/// The unpacked blocks are those of the store (`UNPACKED_BYTES`): it keeps none of its own, only the pieces of `Texts`.
 pub(crate) struct SpanReader<'a> {
     s: &'a Searcher,
     fields: Fields,
     texts: Texts<'a>,
-    /// One for each copy of a span id: a run written twice is read at two places that go forward side by side.
-    open: [Option<(SegmentOrdinal, StoreReader)>; OPEN_READERS],
 }
 
 impl<'a> SpanReader<'a> {
     pub(crate) fn new(st: &Store, s: &'a Searcher) -> SpanReader<'a> {
-        let texts = Texts::new(st.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, st.owner_counts.clone());
-        SpanReader { s, fields: st.fields, texts, open: [const { None }; OPEN_READERS] }
+        SpanReader { s, fields: st.fields, texts: Texts::new(st.fields, Owners::Commit(s), CALL_CACHE, st.owner_counts.clone()) }
     }
 
     /// The span of these places (not empty) that `get_span` chooses from: of several, the least by the copy order (D140).
     pub(crate) fn span(&mut self, copies: &[DocAddress]) -> Result<Span> {
-        let mut docs = copies.iter().enumerate().map(|(i, a)| self.doc(i % OPEN_READERS, *a)).collect::<Result<Vec<_>>>()?;
-        let i = if docs.len() == 1 { 0 } else { least_copy(&self.fields, &docs)? };
-        self.fields.from_doc(&docs.swap_remove(i))
+        if let [a] = copies {
+            return self.read(*a, |d, texts| d.span(texts));
+        }
+        // The copy order sees whole texts and exact costs.
+        let exact = copies.iter().map(|a| self.read(*a, |d, texts| d.exact_span(texts))).collect::<Result<Vec<_>>>()?;
+        self.read(copies[least_copy(&exact)?], |d, texts| d.span(texts))
     }
 
-    fn doc(&mut self, slot: usize, a: DocAddress) -> Result<TantivyDocument> {
-        let seg = self.s.segment_reader(a.segment_ord);
-        let open = &mut self.open[slot];
-        if open.as_ref().is_some_and(|(ord, _)| *ord != a.segment_ord) {
-            *open = None; // its block goes before the next one comes
-        }
-        let store = match open {
-            Some((_, store)) => store,
-            None => &open.insert((a.segment_ord, seg.get_store_reader(1)?)).1,
-        };
+    /// `make` of the stored span at a place and of its texts that have a pointer (`Texts::texts_of`).
+    fn read(&mut self, a: DocAddress, make: impl FnOnce(&Parts<'_>, [Option<String>; 2]) -> Result<Span>) -> Result<Span> {
         testing::doc_read(a.segment_ord, a.doc_id);
-        self.texts.whole(seg, a.doc_id, store.get(a.doc_id)?)
+        let stored = Stored::read(self.s.store_reader(a.segment_ord), a.doc_id)?;
+        let d = Parts::of(&self.fields, &stored)?;
+        let texts = self.texts.texts_of(self.s.segment_reader(a.segment_ord), a.doc_id, &d)?;
+        make(&d, texts)
     }
 }
 
@@ -537,6 +509,8 @@ pub struct Export {
     /// For each segment of that list: the end of the last hour that a span of it starts in (ms; None: the end of
     /// time). It leaves the list when every row that starts before that is a line (`drop_owners`).
     owner_ends: Vec<(tantivy::index::SegmentId, Option<i64>)>,
+    /// The unpacked blocks of the rows and of the owners: apart from those of the store, which other reads need.
+    blocks: Arc<SharedBlocks>,
 }
 
 /// One row of an export as a value (`Export::entries`).
@@ -572,7 +546,8 @@ impl Export {
                 owners.push(seg.clone());
             }
         }
-        let texts = Texts::new(fields, Cow::Owned(owners), EXPORT_CACHE, counts);
+        let blocks = SharedBlocks::new(UNPACKED_BYTES);
+        let texts = Texts::new(fields, Owners::Segments(owners, blocks.clone()), EXPORT_CACHE, counts);
         let mut waiting = Vec::with_capacity(s.segment_readers().len());
         for (i, seg) in s.segment_readers().iter().enumerate() {
             let lo = match kind {
@@ -590,7 +565,7 @@ impl Export {
         }
         waiting.sort_by_key(|x| Reverse(x.0));
         // Only the segments are kept, not the searcher: a segment's files are free when the export has passed it.
-        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64, texts, owner_ends })
+        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64, texts, owner_ends, blocks })
     }
 
     /// Finds the matching documents of a segment and puts it among the open ones.
@@ -614,7 +589,7 @@ impl Export {
         }
         rows.sort_unstable();
         self.heap.push(Reverse((rows[0].0, self.open.len())));
-        self.open.push(Some(Open { rows, at: 0, out: 0, store: seg.get_store_reader(1)?, seg }));
+        self.open.push(Some(Open { rows, at: 0, out: 0, store: seg.get_store_reader_shared(&self.blocks)?, seg }));
         Ok(())
     }
 
@@ -648,12 +623,7 @@ impl Export {
     /// The stored document of a row as the value that `write` or `write_scores` takes, and its line.
     fn entry(&mut self, (_, slot, doc): (i64, usize, DocId)) -> Result<(Entry, String)> {
         let o = self.open[slot].as_ref().expect("a row keeps its segment open");
-        let d: TantivyDocument = o.store.get(doc)?;
-        let d = match self.kind {
-            Kind::Spans => self.texts.whole(&o.seg, doc, d)?,
-            Kind::Scores => d,
-        };
-        entry_of(&self.fields, self.kind, d)
+        entry_of(&self.fields, self.kind, &o.store, doc, |d| self.texts.texts_of(&o.seg, doc, d))
     }
 
     /// Lets go of every segment of the owners whose last hour no row that is not a line yet starts in: the rows not
@@ -805,7 +775,7 @@ impl Rows {
                     Some(s) => s,
                     None => store.insert(seg.get_store_reader(1)?),
                 };
-                let x = entry_of(&fields, kind, store.get(doc)?)?;
+                let x = entry_of(&fields, kind, store, doc, |_| Ok([None, None]))?;
                 Ok((x.1.len(), x))
             },
         )?;
@@ -818,18 +788,19 @@ impl Rows {
     }
 }
 
-/// A whole stored document (no text of it has a pointer) as the value that `write` or `write_scores` takes, and its
-/// line.
-fn entry_of(fields: &Fields, kind: Kind, d: TantivyDocument) -> Result<(Entry, String)> {
+/// A stored document as the value that `write` or `write_scores` takes, and its line. `texts`: the texts of a span that
+/// have a pointer (`Texts::texts_of`).
+fn entry_of(fields: &Fields, kind: Kind, store: &StoreReader, doc: DocId, texts: impl FnOnce(&Parts<'_>) -> Result<[Option<String>; 2]>) -> Result<(Entry, String)> {
     Ok(match kind {
         Kind::Spans => {
-            let span = exact_span(fields, &d)?;
-            drop(d); // one copy of a big span less while its JSON is made
+            let stored = Stored::read(store, doc)?;
+            let d = Parts::of(fields, &stored)?;
+            let span = d.exact_span(texts(&d)?)?;
             let line = span_line(&span)?;
             (Entry::Span(Box::new(span)), line)
         }
         Kind::Scores => {
-            let score = fields.score_from_doc(&d);
+            let score = fields.score_from_doc(&store.get(doc)?);
             let line = score_line(&score)?;
             (Entry::Score(Box::new(score)), line)
         }
@@ -848,23 +819,10 @@ impl Iterator for Export {
         let res = self.chunk();
         if res.is_err() {
             (self.waiting, self.open, self.heap, self.pending, self.owner_ends) = Default::default(); // nothing more after an error
-            self.texts = Texts::new(self.fields, Cow::Owned(Vec::new()), 0, crate::owners::counts());
+            self.texts = Texts::new(self.fields, Owners::Segments(Vec::new(), self.blocks.clone()), 0, crate::owners::counts());
         }
         res.transpose()
     }
-}
-
-/// JSON text of one value -> one line for every line reader. serde_json writes the control characters below U+0020
-/// as escapes, so the text has no `\n` and no `\r`. Three more characters end a line for some readers: U+2028 and
-/// U+2029 (Node's `readline`, JavaScript source), and U+0085 with them (Python's `str.splitlines`). JSON allows
-/// them as they are inside a string, and they can be nowhere else in the text; here they become `\u` escapes.
-/// A stored span as `export` gives it: its costs as dollars that `write` turns back into the stored whole
-/// nano-dollars (`dollars`).
-pub(crate) fn exact_span(fs: &Fields, d: &TantivyDocument) -> Result<Span> {
-    let mut span = fs.from_doc(d)?;
-    let exact = |field: Field| d.get_first(field).and_then(|v| v.as_u64()).map(dollars);
-    (span.cost, span.input_cost, span.output_cost) = (exact(fs.cost_nanos), exact(fs.input_cost_nanos), exact(fs.output_cost_nanos));
-    Ok(span)
 }
 
 /// The line of `export` for a span (no `\n` at its end).
@@ -872,37 +830,19 @@ fn span_line(span: &Span) -> Result<String> {
     Ok(one_line(serde_json::to_string(span).map_err(std::io::Error::other)?))
 }
 
-/// The fact of a stored span as the writer made it when the span came (`SpanFact::of`), with its kept texts: parts 1
-/// and 2 of the copy order (trace.rs `fact_cmp`, D140). The costs are the stored whole nano-dollars.
-pub(crate) fn stored_fact(fs: &Fields, d: &TantivyDocument) -> Result<SpanFact> {
-    Ok(SpanFact::of(&exact_span(fs, d)?))
-}
-
-/// Stored copies of one span in the copy order (D140): their places in `docs`, the least first. The key of each
-/// copy is made once. Copies with the same line are the same answer, in any order.
-pub(crate) fn order_copies(fs: &Fields, docs: &[TantivyDocument]) -> Result<Vec<usize>> {
-    let keys = docs
-        .iter()
-        .map(|d| {
-            let span = exact_span(fs, d)?;
-            Ok((SpanFact::of(&span), span_line(&span)?))
-        })
-        .collect::<Result<Vec<(SpanFact, String)>>>()?;
-    let mut order: Vec<usize> = (0..docs.len()).collect();
+/// Stored copies of one span (`Parts::exact_span`) in the copy order (D140): their places in `copies`, the least first:
+/// by the fact part and the kept texts (`copy_cmp`), then by the line of `export`. The key of each copy is made once.
+/// Copies with the same line are the same answer, in any order.
+pub(crate) fn order_copies(copies: &[Span]) -> Result<Vec<usize>> {
+    let keys = copies.iter().map(|span| Ok((SpanFact::of(span), span_line(span)?))).collect::<Result<Vec<(SpanFact, String)>>>()?;
+    let mut order: Vec<usize> = (0..copies.len()).collect();
     order.sort_by(|a, b| copy_cmp(&keys[*a].0, &keys[*b].0).then_with(|| keys[*a].1.cmp(&keys[*b].1)));
     Ok(order)
 }
 
-/// Of stored copies of one span (not empty): the place of the least by the copy order (D140): the fact part, the
-/// kept texts (`copy_cmp`), then the line of `export`. Copies with the same line are the same answer.
-pub(crate) fn least_copy(fs: &Fields, docs: &[TantivyDocument]) -> Result<usize> {
-    let key = |d: &TantivyDocument| -> Result<(SpanFact, String)> {
-        let span = exact_span(fs, d)?;
-        Ok((SpanFact::of(&span), span_line(&span)?))
-    };
-    let keys = docs.iter().map(key).collect::<Result<Vec<_>>>()?;
-    let order = |a: &(SpanFact, String), b: &(SpanFact, String)| copy_cmp(&a.0, &b.0).then_with(|| a.1.cmp(&b.1));
-    Ok((0..keys.len()).min_by(|a, b| order(&keys[*a], &keys[*b])).expect("not empty"))
+/// Of stored copies of one span (not empty): the place of the least by the copy order.
+pub(crate) fn least_copy(copies: &[Span]) -> Result<usize> {
+    Ok(order_copies(copies)?[0])
 }
 
 /// The line of `export_scores` for a score (no `\n` at its end).
@@ -910,6 +850,10 @@ pub(crate) fn score_line(score: &Score) -> Result<String> {
     Ok(one_line(serde_json::to_string(score).map_err(std::io::Error::other)?))
 }
 
+/// JSON text of one value -> one line for every line reader. serde_json writes the control characters below U+0020
+/// as escapes, so the text has no `\n` and no `\r`. Three more characters end a line for some readers: U+2028 and
+/// U+2029 (Node's `readline`, JavaScript source), and U+0085 with them (Python's `str.splitlines`). JSON allows
+/// them as they are inside a string, and they can be nowhere else in the text; here they become `\u` escapes.
 fn one_line(line: String) -> String {
     if !line.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
         return line;
@@ -979,7 +923,7 @@ mod tests {
     #[test]
     fn a_cost_comes_back_as_the_same_nanos() {
         // As `Span::cost_nanos`.
-        let (nanos, exact_cost) = (crate::span::nanos, dollars);
+        let (nanos, exact_cost) = (crate::span::nanos, crate::span::dollars);
         let mut x = 0x9E3779B97F4A7C15u64;
         let (mut n, mut plain_differs) = (0, 0);
         for top in [1e-6, 1.0, 1e3, 2.2e6, 1e8, 1.8e10] {

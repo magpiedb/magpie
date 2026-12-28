@@ -103,6 +103,7 @@ if [ -n "$minio_bin" ]; then
   unset AWS_SESSION_TOKEN AWS_PROFILE AWS_ENDPOINT_URL AWS_ENDPOINT_URL_S3
   # In a process group of its own (job control): a Ctrl-C at the terminal goes to the group of this script, and
   # the MinIO must outlive it, or the cleanup has no service to talk to.
+  : > "$tmp/minio.log"  # there before the first look below, also when the background job starts late
   set -m
   MINIO_ROOT_USER=$AWS_ACCESS_KEY_ID MINIO_ROOT_PASSWORD=$AWS_SECRET_ACCESS_KEY MINIO_BROWSER=off \
     "$minio_bin" server --address 127.0.0.1:0 "$tmp/minio" > "$tmp/minio.log" 2>&1 &
