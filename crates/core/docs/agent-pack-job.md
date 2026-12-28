@@ -127,11 +127,16 @@ Every row of "What gate 5 builds" above. The tests: `tests/pack_job.rs` (28), `t
 
 ### Test counts
 
-`cargo test --release --no-fail-fast -p magpiedb -- --test-threads=4`, the normal build with pieces on, on the code
-of `6cf77a6e`: 1,097 passed, 2 failed, 60 ignored. The 2 are the known tests of `tests/upgrade.rs` that fail for root.
+One machine: a cloud container with 4 CPUs, as root. `--release --no-fail-fast -- --test-threads=4`, on the code of
+`6cf77a6e`. Counts, no times. The 2 failures of each row are the known tests of `tests/upgrade.rs` that fail for root.
 
-The other three modes and the server: in work. A first whole run in the test format, before the last two small
-changes: 1,146 passed, 3 failed (the same two, and one test of a bulk load that passed alone 4 times of 4).
+| mode | passed | failed | ignored |
+|---|---|---|---|
+| normal build, pieces on | 1,097 | 2 | 60 |
+| normal build, `--features pieces-off-default` | 1,097 | 2 | 60 |
+| `--features test-next-format`, pieces on | 1,147 | 2 | 60 |
+| `--features test-next-format,pieces-off-default` | in work | | |
+| `cargo test --release -p magpie-server` | in work | | |
 
 ### Planted bugs
 
