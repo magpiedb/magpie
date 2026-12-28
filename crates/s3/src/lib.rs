@@ -213,6 +213,8 @@ pub mod testing {
             /// A PUT of a key with this ending takes 200 ms, and a PUT that is refused waits until one of them has begun.
             pub slow: Mutex<Option<&'static str>>,
             pub slow_begun: AtomicBool,
+            /// While this is on, such a PUT does not end.
+            pub held: AtomicBool,
         }
 
         impl std::fmt::Debug for Faulty {
@@ -233,7 +235,7 @@ pub mod testing {
 
         impl Faulty {
             pub fn bucket() -> (Arc<Faulty>, Arc<crate::Bucket>) {
-                let s3 = Arc::new(Faulty { inner: Arc::new(InMemory::new()), creates: Mutex::default(), old_list: Mutex::default(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), gets: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
+                let s3 = Arc::new(Faulty { inner: Arc::new(InMemory::new()), creates: Mutex::default(), old_list: Mutex::default(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), gets: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false), held: AtomicBool::new(false) });
                 let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
                 let bucket = crate::Bucket { s3: s3.clone(), aws: None, root: Path::default(), prefix_len: 0, url: "s3://in-memory".into(), rt: Some(rt), wire: Arc::default(), asks_the_machine: false };
                 (s3, Arc::new(bucket))
@@ -268,6 +270,9 @@ pub mod testing {
                 if slow.is_some_and(|end| key.as_ref().ends_with(end)) {
                     self.slow_begun.store(true, Relaxed);
                     tokio::time::sleep(Duration::from_millis(200)).await;
+                    while self.held.load(Relaxed) {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
                 }
                 let no = (self.refuse.lock().unwrap())(key.as_ref());
                 while no && slow.is_some() && !self.slow_begun.load(Relaxed) {

@@ -499,10 +499,11 @@ fn a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files() {
     let mut r = Rig::new(quick());
     r.uploaded();
     *r.s3.slow.lock().unwrap() = Some(".pack");
-    let mut in_work = 0;
     for round in 0..6 {
         let names = ["x", "y", "z"].map(|n| format!("{n}{round}"));
+        r.uploaded(); // nothing is in work
         r.s3.slow_begun.store(false, Relaxed);
+        r.s3.held.store(true, Relaxed);
         let packs = r.pack(&names.each_ref().map(String::as_str), 5);
         let newest = packs.last().unwrap().2.clone();
         wait("the upload of the pack to begin", || r.s3.slow_begun.load(Relaxed));
@@ -510,13 +511,10 @@ fn a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files() {
         r.purge();
         let gone = !r.dir.join("store/packs").join(&newest).exists();
         assert!(gone, "the purge left the generation before in the folder");
-        in_work += usize::from(!r.keys().keys().any(|k| k.ends_with(&newest)));
-        if round % 2 == 0 {
-            r.uploaded();
-        }
+        assert!(!r.keys().keys().any(|k| k.ends_with(&newest)), "the file was not in work while its pack was made again");
+        r.s3.held.store(false, Relaxed);
     }
     let last = r.uploaded();
-    assert!(in_work > 0, "no file was in work while its pack was made again: the test says nothing");
     assert!(pack_names(&last).iter().any(|n| !n.contains("-0-")), "no pack was made again");
     // The PUTs in the order in which the service took them: the files of a manifest come before it.
     let mut there = BTreeSet::new();

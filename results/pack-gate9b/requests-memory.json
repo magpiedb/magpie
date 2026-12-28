@@ -1,0 +1,147 @@
+{
+  "packs": [
+    {
+      "bytes": 119427,
+      "end": 6207
+    },
+    {
+      "bytes": 81595,
+      "end": 5462
+    }
+  ],
+  "questions": [
+    {
+      "blockBytes": 1024,
+      "bytesOfPacks": 0,
+      "question": "the open of the store",
+      "requests": {
+        "ends": 0,
+        "frames and lists": 0,
+        "other files": 0
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 1024,
+      "bytesOfPacks": 8835,
+      "question": "one span by its ids",
+      "requests": {
+        "ends": 1,
+        "frames and lists": 1,
+        "other files": 4
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 1024,
+      "bytesOfPacks": 8891,
+      "question": "one trace",
+      "requests": {
+        "ends": 1,
+        "frames and lists": 1,
+        "other files": 2
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 1024,
+      "bytesOfPacks": 16702,
+      "question": "a count of a word",
+      "requests": {
+        "ends": 2,
+        "frames and lists": 4,
+        "other files": 4
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 4096,
+      "bytesOfPacks": 0,
+      "question": "the open of the store",
+      "requests": {
+        "ends": 0,
+        "frames and lists": 0,
+        "other files": 0
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 4096,
+      "bytesOfPacks": 12931,
+      "question": "one span by its ids",
+      "requests": {
+        "ends": 1,
+        "frames and lists": 1,
+        "other files": 1
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 4096,
+      "bytesOfPacks": 16059,
+      "question": "one trace",
+      "requests": {
+        "ends": 1,
+        "frames and lists": 1,
+        "other files": 0
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 4096,
+      "bytesOfPacks": 33086,
+      "question": "a count of a word",
+      "requests": {
+        "ends": 2,
+        "frames and lists": 4,
+        "other files": 1
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 262144,
+      "bytesOfPacks": 0,
+      "question": "the open of the store",
+      "requests": {
+        "ends": 0,
+        "frames and lists": 0,
+        "other files": 0
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 262144,
+      "bytesOfPacks": 119427,
+      "question": "one span by its ids",
+      "requests": {
+        "ends": 1,
+        "frames and lists": 0,
+        "other files": 0
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 262144,
+      "bytesOfPacks": 81595,
+      "question": "one trace",
+      "requests": {
+        "ends": 1,
+        "frames and lists": 0,
+        "other files": 0
+      },
+      "runs": 3
+    },
+    {
+      "blockBytes": 262144,
+      "bytesOfPacks": 201022,
+      "question": "a count of a word",
+      "requests": {
+        "ends": 2,
+        "frames and lists": 0,
+        "other files": 0
+      },
+      "runs": 3
+    }
+  ],
+  "what": "requests of one question of a reader with an empty cache, a bucket in memory (crates/s3/src/packs_tests.rs)"
+}
