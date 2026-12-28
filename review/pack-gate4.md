@@ -17,9 +17,9 @@ The tests of the review: `review/pack-gate4-tests.patch` (a new file `crates/cor
 |---|---|
 | 1. Wrong answers | done: none found |
 | 2. Bounds, frames opened twice, the stated miss | done: findings 1 to 5 |
-| 3. Errors | open |
+| 3. Errors | done: none found |
 | 4. Feature off, no pack | read; a run is open |
-| 5. Readers next to a publish or a merge | open |
+| 5. Readers next to a publish or a merge | done: none found |
 | 6. Planted bugs | open |
 
 ## Part 1: wrong answers
@@ -39,16 +39,16 @@ Read, and right:
 
 - `diff.rs:445-472`: the new order cannot change a diff. The second loop reads in start order each step that the
   budget left out.
-- `export.rs:754`: `!pack, !row` turns only the order of the reads. The lines go out by row number (`read_rows`).
-- `packs.rs:226-240` (`input_start`): `format.rs:914` refuses a row that keeps more than its earlier row has, so
+- `export.rs:745`: `!pack, !row` turns only the order of the reads. The lines go out by row number (`read_rows`).
+- `packs.rs:214-229` (`input_start`): `format.rs:914` refuses a row that keeps more than its earlier row has, so
   no slice is out of range.
-- `packs.rs:244-252` (`text_start`): 4 bytes for each character always hold the first `n` characters.
+- `packs.rs:232-240` (`text_start`): 4 bytes for each character always hold the first `n` characters.
 
 ## Part 2: the bounds, frames opened twice, the stated miss
 
 ### Finding 1. LATER (the code), SHOULD (the report): a page with copies opens frames many times
 
-`query.rs:3064-3072` (`TopByTime::finish`). The report says a frame "can go in between". Measured: 47 opened, 8 different.
+`query.rs:3067-3072` (`TopByTime::finish`). The report says a frame "can go in between". Measured: 47 opened, 8 different.
 
 1. Two runs of 240 spans of 60 KB are written twice with `write` (same ids, same starts). Each time they are packed: two packs.
 2. `search_query`, limit 50, 200 characters.
@@ -67,7 +67,7 @@ only after two `write` calls with one id and one start, so the code is LATER. Th
 
 ### Finding 2. LATER: copies are not the only case of the page. `diff_traces` opens every frame twice
 
-`query.rs:2663` (`count_and_page`) and `diff.rs:426-432`. The report names only the page.
+`query.rs:2663` (`count_and_page`) and `diff.rs:432`. The report names only the page.
 
 1. The same store as finding 1. `diff_traces` of the two runs.
 2. `count_and_page` calls `finish`: it reads every copy whole for the copy order, with frames of its own
@@ -84,7 +84,7 @@ Without copies the diff opens each frame once (`the_other_lists_open_each_frame_
 
 ### Finding 3. LATER: one copy live and one packed: `map_spans` and the diff read in the order of the documents
 
-`export.rs:295` and `diff.rs:435`: the order is `place(places[i][0])`, the place of the FIRST copy only.
+`export.rs:295` and `diff.rs:437`: the order is `place(places[i][0])`, the place of the FIRST copy only.
 
 1. Two runs are written and packed. The same spans are written again and stay live.
 2. For a span whose first place is the live copy, `place` gives `None`: it is sorted by its document.
@@ -101,7 +101,7 @@ REVIEW copies how=2: diff_traces: frames unpacked 64, different 30, plain bytes 
 
 ### Finding 4. The kept frames stay in their bound
 
-No fault found. `packs.rs:201-204` makes room before the read, with `frame_memory` (packed and plain bytes, 24
+No fault found. `packs.rs:194-199` makes room before the read, with `frame_memory` (packed and plain bytes, 24
 bytes a row). `Unpacked::memory` is never more: `format.rs:359` reserves the exact plain bytes, `format.rs:906` at
 most the rows.
 
@@ -137,3 +137,32 @@ previews come as a new part with the SKIP flag." So the main session must time a
 
 The advice of the builder (time first, then decide) is what design says. A page of runs of 1,200 KB unpacks
 62,507,603 bytes: that case will not pass a time rule without the new part.
+
+## Part 3: errors
+
+**No fault found.** The tests of gate 3 run the new readers on a damaged and on a lost pack. On this code:
+`tests/pack_docs.rs`: `15 passed; 0 failed`, with `a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text`,
+`a_lost_pack_file_stops_the_open_with_its_name` and `a_pack_file_of_another_length_stops_the_open`.
+
+- The damaged-file test reads pages of 80 characters (the new `row_texts`), trace previews of 500, `get_trace`,
+  `get_span` and the export: the right text, or an error that names the file.
+- `packs.rs:199`: a frame that does not unpack is an error before anything is kept. `held` and `used` are not changed.
+- `input_start` and `text_start` end: each step goes to an earlier row (`format.rs:915`).
+
+Not tested by anybody: a pack file that gets shorter WHILE a store has it open. The read is `Handle::read`, an I/O
+error by reading the code. LATER.
+
+## Part 5: readers next to a publish or a merge
+
+**No fault found.** Every reader takes the searcher and the packs in one call (`self.spans()`), and the kept frames
+never leave that call or that `Export`. A frame is told by pack id and number only: right for one snapshot.
+
+The test `readers_next_to_publishes` of the review: two threads read pages with cursors (200 and 700 characters),
+`get_trace`, an export, `map_spans` and trace previews of 900 characters, while the writer packs 40 traces one by
+one with a commit after each.
+
+```
+REVIEW race: 450 rounds of 6 reads next to 40 publishes, all as the control; packed documents 320 of 320
+```
+
+Limit: the publish is the test-only one of gate 3 (no job, no traffic). The real job is gate 5.
