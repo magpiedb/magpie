@@ -4,8 +4,8 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 ## Unreleased
 
-### Faster
-
+- **Reading one span, a diff or a page of an agent does far less work.** 100 single spans need 60 times fewer instructions, 20 whole traces half: [F205](docs/FINDINGS.md).
+- **A read-only server on S3 asks the bucket about half as often** for a trace or a span that is not in its cache: [F205](docs/FINDINGS.md).
 - **The first text search of a server that reads from S3 makes fewer requests.** A count with an empty cache made 3 to 6 requests in a small test store, before 9 to 17: [F220](docs/FINDINGS.md).
 
 ### Fixed

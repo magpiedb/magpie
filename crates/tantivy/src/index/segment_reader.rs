@@ -17,7 +17,7 @@ use crate::index::{Index, InvertedIndexReader, Segment, SegmentComponent, Segmen
 use crate::json_utils::json_path_sep_to_dot;
 use crate::schema::{Field, IndexRecordOption, Schema, Type};
 use crate::space_usage::{ComponentSpaceUsage, SegmentSpaceUsage};
-use crate::store::StoreReader;
+use crate::store::{SharedBlocks, StoreReader};
 use crate::termdict::TermDictionary;
 use crate::{DocId, Opstamp};
 
@@ -146,6 +146,12 @@ impl SegmentReader {
     /// The size of blocks is configurable, this should be reflexted in the
     pub fn get_store_reader(&self, cache_num_blocks: usize) -> io::Result<StoreReader> {
         StoreReader::open(self.store_file.clone(), cache_num_blocks)
+    }
+
+    /// The reader of the stored documents that keeps its unpacked blocks in `blocks`, together with other readers
+    /// (change 12 of CHANGES-FROM-TANTIVY.md).
+    pub fn get_store_reader_shared(&self, blocks: &Arc<SharedBlocks>) -> io::Result<StoreReader> {
+        StoreReader::open_shared(self.store_file.clone(), blocks.clone(), self.segment_id())
     }
 
     /// Open a new segment for reading.
