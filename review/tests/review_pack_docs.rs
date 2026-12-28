@@ -73,6 +73,21 @@ fn sorted(e: Export) -> Vec<String> {
     l
 }
 
+/// The known limit D142 of main (docs/DESIGN-UPGRADE.md): a preview of a trace over 200 characters can be of either copy
+/// of a span id that was written twice, when both texts have the same first 200 characters (review_two_copies.rs shows
+/// it with no pack). So in a trace with two copies of an id only the first 200 characters are compared.
+fn known_limit(st: &Store, mut l: Vec<TraceRef>) -> Vec<TraceRef> {
+    for t in &mut l {
+        let spans = st.get_trace(&t.trace_id).unwrap();
+        if spans.iter().map(|s| &s.span_id).collect::<BTreeSet<_>>().len() < spans.len() {
+            for p in [&mut t.input_preview, &mut t.output_preview] {
+                *p = p.take().map(|p| p.chars().take(200).collect());
+            }
+        }
+    }
+    l
+}
+
 /// Every public read that gives a text or a number, as (name, answer).
 fn reads(st: &Store, known: &Known) -> Vec<(String, String)> {
     let mut o: Vec<(String, String)> = Vec::new();
@@ -112,7 +127,7 @@ fn reads(st: &Store, known: &Known) -> Vec<(String, String)> {
             let mut c = None;
             loop {
                 let l = st.find_traces(&TraceQuery { limit: limit.min(100), sort, cursor: c, preview_chars: Some(n), ..Default::default() }).unwrap();
-                o.push((format!("find_traces {n} {sort:?}"), format!("{:?}", l.traces)));
+                o.push((format!("find_traces {n} {sort:?}"), format!("{:?}", known_limit(st, l.traces))));
                 c = l.next_cursor;
                 if c.is_none() {
                     break;
@@ -149,13 +164,17 @@ fn reads(st: &Store, known: &Known) -> Vec<(String, String)> {
     }
     o.push(("sum of errors".into(), format!("{:?}", st.aggregate(&bad, GroupBy::Field(StrField::Name), &[Metric::OutputTokens]).unwrap())));
     let tf = TraceFilter { any_span: vec![bad], any_score: vec![], ..Default::default() };
-    o.push(("traces with an error".into(), format!("{:?}", st.find_traces(&TraceQuery { filter: tf, limit: 100, preview_chars: Some(300), ..Default::default() }).unwrap().traces)));
+    o.push(("traces with an error".into(), format!("{:?}", known_limit(st, st.find_traces(&TraceQuery { filter: tf, limit: 100, preview_chars: Some(300), ..Default::default() }).unwrap().traces))));
     o
 }
 
 fn same(when: &str, a: &[(String, String)], b: &[(String, String)]) {
     for (x, y) in a.iter().zip(b) {
         if x != y {
+            if std::env::var("REVIEW_DUMP").is_ok() {
+                std::fs::write("/tmp/t/dump-p", &x.1).unwrap();
+                std::fs::write("/tmp/t/dump-c", &y.1).unwrap();
+            }
             let at = x.1.bytes().zip(y.1.bytes()).position(|(p, q)| p != q).unwrap_or(x.1.len().min(y.1.len()));
             let cut = |t: &str| String::from_utf8_lossy(&t.as_bytes()[at.saturating_sub(100)..(at + 100).min(t.len())]).into_owned();
             panic!("{when}: {} / {} differ at byte {at}:\n  packs:   {:?}\n  control: {:?}", x.0, y.0, cut(&x.1), cut(&y.1));
@@ -313,7 +332,12 @@ fn random_calls_with_packs_at_any_moment() {
                     let all: BTreeSet<String> = known.iter().map(|k| k.0.clone()).collect();
                     let some: Vec<String> = all.into_iter().filter(|_| r.n(3) > 0).collect();
                     st[1].commit().unwrap();
-                    let p = testing::publish_packs(&st[0], &some, shape(&mut r)).unwrap();
+                    let form = shape(&mut r);
+                    if std::env::var("REVIEW_NO_PACKS").is_ok() {
+                        st[0].commit().unwrap(); // two stores with no pack: is a difference of the packs at all?
+                        continue;
+                    }
+                    let p = testing::publish_packs(&st[0], &some, form).unwrap();
                     assert!(p.over.is_empty());
                     did(if p.pack.is_some() { "pack" } else { "pack of nothing" });
                 }
