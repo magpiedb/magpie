@@ -23,6 +23,7 @@ use magpiedb::internals::pack::write::{Shape, SHAPE};
 use magpiedb::testing::{self, PackWhich};
 use magpiedb::upgrade::{finalize, rebuild_same, undo};
 use magpiedb::*;
+use tantivy::directory::MmapDirectory;
 
 include!("pack_job_support/common.rs");
 include!("pack_purge_support/scan.rs");
@@ -67,6 +68,15 @@ fn the_files_of_a_commit_name_each_pack_that_its_payload_names() {
     assert_eq!(packs.iter().map(|n| (n.0, n.1)).collect::<Vec<_>>(), vec![(0, 1), (1, 0)]);
     assert!(now.contains(&Path::new("packs").join(&named_now[0].2)) && !now.contains(&Path::new("packs").join(&named[0].2)), "{now:?}");
     p.same("after the pack was made again");
+    // A name of a pack comes from a file of the store and is joined onto a folder by whoever copies: a commit whose
+    // payload names another form is an error, never a path.
+    let cp = last.lock().unwrap().clone().unwrap();
+    let meta = String::from_utf8(cp.spans_meta.clone()).unwrap();
+    for bad in ["../0-1-0123456789abcdef.pack", "0-1-0123456789abcdef.pack/../x", "0-1-0123456789ABCDEF.pack", "1-1-0123456789abcdef.pack", "0-1-0123456789abcdef"] {
+        assert!(meta.contains(&named_now[0].2));
+        let wrong = CommitPoint { spans_meta: meta.replace(&named_now[0].2, bad).into_bytes(), ..cp.clone() };
+        assert!(wrong.files().is_err() && wrong.packs().is_err(), "a commit that names the pack file {bad:?} gave names");
+    }
 }
 
 #[test]
@@ -74,6 +84,9 @@ fn disk_bytes_is_the_sum_of_the_files_with_the_named_packs() {
     let _one = alone();
     for pieces in [false, true] {
         let mut p = Pair::new(&format!("bytes-{pieces}"), pieces, true);
+        let last: Arc<Mutex<Option<CommitPoint>>> = Arc::default();
+        let keep = last.clone();
+        p.packed().on_commit(move |cp| *keep.lock().unwrap() = Some(cp.clone())).unwrap();
         traffic(&mut p, &mut Rng(21), "a", 10);
         let live = p.model.traces();
         // What `disk_bytes` holds next to the files of the two folders (the write log): the same before and after.
@@ -102,6 +115,13 @@ fn disk_bytes_is_the_sum_of_the_files_with_the_named_packs() {
         let reader = Store::open(&p.dirs[0], Options { read_only: true, ..Default::default() }).unwrap();
         assert_eq!(reader.disk_bytes().unwrap(), folder_bytes(&p.dirs[0]) + folder_bytes(&p.dirs[0].join("traces")) + packs, "pieces {pieces}: a read-only store");
         drop(reader);
+        // A store on folders (`open_on`, a bucket): the files of the commit that it shows, with its packs.
+        let cp = last.lock().unwrap().clone().unwrap();
+        let of_commit: u64 = cp.files().unwrap().iter().map(|f| std::fs::metadata(p.dirs[0].join(f)).unwrap().len()).sum::<u64>() + (cp.spans_meta.len() + cp.traces_meta.len()) as u64;
+        let on = Store::open_on(MmapDirectory::open(&p.dirs[0]).unwrap(), MmapDirectory::open(p.dirs[0].join("traces")).unwrap()).unwrap();
+        assert_eq!(on.disk_bytes().unwrap(), of_commit, "pieces {pieces}: a store on folders");
+        assert!(cp.files().unwrap().iter().filter(|f| f.starts_with("packs")).count() == 2);
+        drop(on);
         // A pack that is made again: the bytes of the new file.
         p.delete(&live[0]);
         p.commit();
@@ -429,4 +449,79 @@ fn an_upgrade_refuses_a_store_with_a_lost_or_a_cut_pack_and_changes_nothing() {
         p.stores = Some([Store::open(&p.dirs[0], p.opts[0].clone()).unwrap(), Store::open(&p.dirs[1], p.opts[1].clone()).unwrap()]);
         p.same(&format!("cut {cut}: after the upgrade"));
     }
+}
+
+/// The build store of an upgrade commits many times, and keeps the facts of few traces: a trace gets its summary in
+/// several commits, from carried spans of earlier commits whose kept texts the writer let go. The previews of every
+/// trace and session are those of the control (`reads` asks them).
+#[test]
+fn an_upgrade_whose_build_commits_often_has_every_preview() {
+    let _one = alone();
+    for pieces in [true, false] {
+        let ctx = format!("pieces {pieces}");
+        let mut p = Pair::new(&format!("upgrade-commits-{pieces}"), pieces, true);
+        fill(&mut p, 57);
+        // Long runs over hour lines: the walk goes by start, so the spans of one run come in many parts.
+        let mut rng = Rng(58);
+        for t in 0..6 {
+            let spans = run(&mut rng, &format!("long{t}"), 9, t * 1000);
+            let spans: Vec<Span> = spans.into_iter().enumerate().map(|(i, mut s)| {
+                s.started_at = (i as i64 % 5) * HOUR + t * 1000 + i as i64;
+                s.ended_at = Some(s.started_at + 4);
+                s
+            }).collect();
+            p.write(spans, false);
+        }
+        p.commit();
+        let long: Vec<String> = (0..6).map(|t| format!("long{t}")).collect();
+        p.publish(&long);
+        let rule = p.same(&format!("{ctx}, before"));
+        let before = reads(p.packed(), &p.model);
+        let commits = || testing::COMMIT_TIMES[0].load(Relaxed);
+        let at = commits();
+        closed(&mut p, |dir, opts| {
+            testing::UPGRADE_PART_ROWS.set(5);
+            let done = rebuild_same(dir, &Options { max_queued_bytes: 2_000, trace_cache_spans: 4, ..opts.clone() });
+            testing::UPGRADE_PART_ROWS.set(0);
+            assert!(commits() - at >= 12, "{ctx}: the build made {} commits: the test needs many", commits() - at);
+            done
+        })
+        .unwrap_or_else(|e| panic!("{ctx}: the upgrade failed: {e}"));
+        let did: Vec<u64> = testing::UPGRADE_PACKS.iter().map(|n| n.load(Relaxed)).collect();
+        assert_eq!((did[3], did[4], did[5]), (rule.packed, 0, 0), "{ctx}: carried spans, previews from a row of the source, frames of the source");
+        assert_eq!(p.same(&format!("{ctx}, after the upgrade")), rule);
+        same_reads(&format!("{ctx}: the store before and after"), &reads(p.packed(), &p.model), &before);
+    }
+}
+
+/// A pack with no live row is not carried: nothing names its rows. The new folder has no file of it, and the old
+/// one keeps it for an undo.
+#[test]
+fn a_pack_with_no_live_row_is_not_carried() {
+    let _one = alone();
+    let mut p = Pair::new("upgrade-dead-pack", true, true);
+    fill(&mut p, 33);
+    // Every trace of the second pack is deleted, and no round ran since: the commit still names the pack.
+    for t in p.model.traces().into_iter().filter(|t| t.starts_with("bt")) {
+        p.delete(&t);
+    }
+    p.commit();
+    let named = testing::packs(p.packed());
+    let status = testing::pack_status(p.packed()).unwrap();
+    assert!(named.len() == 2 && status.rows_live > 0, "{named:?} {status:?}");
+    let before = reads(p.packed(), &p.model);
+    closed(&mut p, |dir, opts| rebuild_same(dir, opts)).unwrap();
+    assert_eq!(testing::UPGRADE_PACKS[0].load(Relaxed), 1, "one pack is carried");
+    assert_eq!(testing::packs(p.packed()), named[..1].to_vec(), "the new store names the pack with live rows");
+    let live = magpiedb::internals::live_folder(&p.dirs[0]).unwrap();
+    assert_eq!(names(&live.join("packs")), vec![named[0].2.clone()]);
+    assert_eq!(names(&p.dirs[0].join("packs")).len(), 2, "the old copy keeps both files");
+    p.same("after the upgrade");
+    same_reads("the store before and after", &reads(p.packed(), &p.model), &before);
+    // The next pack does not take the id of the pack that was left behind.
+    let more = run(&mut Rng(79), "later", 4, 9 * HOUR);
+    p.write(more, false);
+    p.publish(&["later".to_string()]);
+    assert_eq!(testing::packs(p.packed()).iter().map(|n| n.0).collect::<Vec<_>>(), vec![0, 2]);
+    p.same("after a new pack");
 }

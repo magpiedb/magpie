@@ -2418,6 +2418,9 @@ pub mod testing {
         /// finds it: 1: the first span (one more character in its output). 2: every copy of the span `s1` of the
         /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 0: nothing.
         pub static UPGRADE_CHANGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        /// The walks of the upgrades of this thread give their rows in parts of at most this many (store/upgrade.rs
+        /// `Source::walk`), so that a small store is built in many batches and many commits. 0: as the product.
+        pub static UPGRADE_PART_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// The upgrades of this thread act as a step that changes what a query means (docs/DESIGN-UPGRADE.md B2,
         /// B7; `upgrade::Step::queries_change`): the tail is written again, and no delete of it is run.
         pub static QUERIES_CHANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

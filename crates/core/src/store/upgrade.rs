@@ -666,8 +666,15 @@ impl Source {
                 let (part, sums) = self.part(rows)?;
                 Ok((make(part)?, sums))
             };
+            let small = testing::UPGRADE_PART_ROWS.get();
             if w.threads <= 1 {
-                while let Some(rows) = export.entries()? {
+                while let Some(mut rows) = export.entries()? {
+                    // (The test switch: the rows of a chunk in several parts.)
+                    while small > 0 && rows.len() > small {
+                        let rest = rows.split_off(small);
+                        took(part(rows)?)?;
+                        rows = rest;
+                    }
                     took(part(rows)?)?;
                 }
                 continue;
@@ -677,7 +684,8 @@ impl Source {
             let next = || -> Result<Option<(Rows, u64)>> {
                 progress.go_on()?;
                 let one = (lines.load(Relaxed) / read.load(Relaxed).max(1)).max(1);
-                Ok(export.rows((PART_LINES / one).clamp(1, 16_384) as usize)?.map(|rows| {
+                let most = if small > 0 { small } else { (PART_LINES / one).clamp(1, 16_384) as usize };
+                Ok(export.rows(most)?.map(|rows| {
                     let bytes = (rows.len() as u64 * one).min(PART_LINES) * PART_COST;
                     (rows, bytes)
                 }))

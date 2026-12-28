@@ -97,6 +97,11 @@ fn make(st: &Store, pack: bool, m: &mut Model) {
     put(st, m, vec![new], true);
 }
 
+/// The drop of the case `apart-drop`: it takes runs of the first pack and leaves others of it.
+const CUTOFF: i64 = 4 * HOUR;
+/// The delete of the case `apart-delete`: a run of each pack.
+const GONE: [&str; 2] = ["a4", "b0"];
+
 /// The child: it runs only with its folder in the environment.
 #[test]
 fn a_stop_child() {
@@ -112,6 +117,28 @@ fn a_stop_child() {
             make(&st, true, &mut Model::default());
             // No close and no commit: the tail stays in the log.
             std::process::abort();
+        }
+        "apart-plain" | "apart-drop" | "apart-delete" => {
+            // The store stops BETWEEN the two commits of a commit: of the tail, of a drop, of a delete.
+            let st = Store::open(&dir, log(pieces)).unwrap();
+            make(&st, true, &mut Model::default());
+            match mode.as_str() {
+                "apart-plain" => {
+                    testing::ABORT_BETWEEN_COMMITS.store(true, Relaxed);
+                    let _ = st.commit();
+                }
+                "apart-drop" => {
+                    st.commit().unwrap();
+                    testing::ABORT_IN_DROP.store(true, Relaxed);
+                    let _ = st.drop_before(CUTOFF);
+                }
+                _ => {
+                    st.commit().unwrap();
+                    testing::ABORT_IN_DELETE.store(true, Relaxed);
+                    let _ = st.delete_traces(&DeleteTraces::TraceIds(GONE.iter().map(|t| t.to_string()).collect()));
+                }
+            }
+            "the store did not stop between its two commits".to_string()
         }
         "upgrade" => {
             testing::UPGRADE_ABORT_AT.store(step, Relaxed);
@@ -287,4 +314,60 @@ fn an_upgrade_with_packs_that_is_stopped_at_each_of_its_steps() {
     }
     println!("pack_copies_stops: {stops} stops; {carried} packed spans carried by the two whole upgrades");
     assert!(stops >= 40 && carried > 0);
+}
+
+/// A source that stopped between the two commits of a commit (a plain one, a drop, a delete), with packs: the
+/// summaries of such a source are not those of its spans, so the upgrade takes the first characters of a carried
+/// span from its row. The upgraded store reads as the control, and as a plain open of a copy of the same folder.
+#[test]
+fn an_upgrade_of_a_store_with_packs_that_stopped_between_its_two_commits() {
+    let _one = alone();
+    testing::PACK_THREAD[3].store(1, Relaxed);
+    for pieces in [true, false] {
+        for case in ["apart-plain", "apart-drop", "apart-delete"] {
+            let ctx = format!("pieces {pieces}, {case}");
+            let dir = Dir::new(&format!("copies-{case}-{pieces}"));
+            testing::CUT_ALL.set(true);
+            let mut model = Model::default();
+            let control = Store::open(dir.join("control"), log(pieces)).unwrap();
+            make(&control, false, &mut model);
+            control.commit().unwrap();
+            match case {
+                "apart-drop" => {
+                    control.drop_before(CUTOFF).unwrap();
+                    model.spans.retain(|_, copies| copies[0].started_at >= CUTOFF);
+                }
+                "apart-delete" => {
+                    control.delete_traces(&DeleteTraces::TraceIds(GONE.iter().map(|t| t.to_string()).collect())).unwrap();
+                    model.spans.retain(|k, _| !GONE.contains(&k.0.as_str()));
+                }
+                _ => {}
+            }
+            control.commit().unwrap();
+            let want = reads(&control, &model);
+            let (crash, opened) = (dir.join("crash"), dir.join("opened"));
+            child(&crash, case, 0, pieces);
+            copy_folder(&crash, &opened);
+            // A plain open of the folder repairs it: the reads of the control.
+            let st = Store::open(&opened, log(pieces)).unwrap_or_else(|e| panic!("{ctx}: the folder does not open: {e}"));
+            testing::pack_rule(&st).unwrap();
+            same_reads(&format!("{ctx}: a plain open"), &reads(&st, &model), &want);
+            st.close().unwrap();
+            // The upgrade of the folder as the stop left it.
+            let report = rebuild_same(&crash, &log(pieces)).unwrap_or_else(|e| panic!("{ctx}: the upgrade failed: {e}"));
+            assert_eq!(report.apart.as_deref(), Some(case.trim_start_matches("apart-")), "{ctx}: {report:?}");
+            let did: Vec<u64> = testing::UPGRADE_PACKS.iter().map(|n| n.load(Relaxed)).collect();
+            assert!(did[0] >= 1 && did[3] > 0 && did[4] > 0, "{ctx}: packs carried, packed spans carried, previews from a row: {did:?}");
+            let st = Store::open(&crash, log(pieces)).unwrap_or_else(|e| panic!("{ctx}: the upgraded store does not open: {e}"));
+            let rule = testing::pack_rule(&st).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+            assert!(rule.packed > 0, "{ctx}: {rule:?}");
+            same_reads(&format!("{ctx}: the upgraded store"), &reads(&st, &model), &want);
+            as_written(&ctx, &st, &model);
+            st.close().unwrap();
+            // The undo gives the folder of the stop back, and a plain open of it reads the same.
+            undo(&crash, true).unwrap_or_else(|e| panic!("{ctx}: the undo failed: {e}"));
+            let st = Store::open(&crash, log(pieces)).unwrap();
+            same_reads(&format!("{ctx}: after the undo"), &reads(&st, &model), &want);
+        }
+    }
 }
