@@ -467,7 +467,11 @@ fn step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments() {
     let left = testing::pack_text_left(p.packed()).unwrap();
     assert_eq!((left[0], left[1]), (0, 0), "no text of a dead document is left in the index: {left:?}");
     let rule = p.same("after the purge");
-    assert_eq!((rule.packed, rule.dead_rows, rule.packs), (40, 8, 1), "the dead rows of the deleted trace are still in the pack: gate 8 makes the pack again");
+    assert_eq!((rule.packed, rule.dead_rows, rule.packs), (40, 8, 1), "the rows of the deleted trace keep their numbers, with no document");
+    // Gate 8: the purge made the pack again, and its dead rows are empty (`tests/pack_purge.rs` reads every file).
+    let status = testing::pack_status(p.packed()).unwrap();
+    assert_eq!((status.rows_dead, status.rows_emptied), (0, 8), "{status:?}");
+    assert_eq!(testing::packs(p.packed())[0].1, 1, "the pack has its next generation");
     only_named_files("after the purge", &p);
 }
 

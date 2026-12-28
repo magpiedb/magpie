@@ -214,6 +214,7 @@ pub(crate) fn thread(ctx: Arc<Ctx>, after: Duration) {
 /// One job: at most one pack.
 pub(crate) fn run(ctx: &Ctx, plan: &Plan, mut look: Option<Look<'_>>) -> Outcome {
     let _one = ctx.one.lock().unwrap_or_else(|e| e.into_inner());
+    let _inside = Inside::enter();
     let mut notes = Notes::default();
     let out = match job(ctx, plan, &mut look, &mut notes) {
         Ok(out) => out,
@@ -324,19 +325,45 @@ fn candidates(ctx: &Ctx, s: &Searcher, plan: &Plan) -> Result<Vec<Candidate>> {
     Ok(out)
 }
 
+thread_local! {
+    /// This thread runs a job now (`run`): a call of the store from the look of a test must not wait for its turn.
+    static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct Inside;
+
+impl Inside {
+    fn enter() -> Inside {
+        INSIDE.set(true);
+        Inside
+    }
+}
+
+impl Drop for Inside {
+    fn drop(&mut self) {
+        INSIDE.set(false);
+    }
+}
+
 /// What the packs that are made again and the purge need of the jobs (store/pack_again.rs, gate 8).
 impl Ctx {
     /// The turn of the pack work of this store, with no job next to it: a job that runs is cancelled, and the call
     /// waits for its end. So the files of that job are gone when the call returns (`Leftovers`), and no job starts
     /// while the guard lives.
-    pub(super) fn alone(&self, why: &str) -> std::sync::MutexGuard<'_, ()> {
+    ///
+    /// None: the caller is inside a job of this thread (only the look of a test is: `testing::pack_now`). That job is
+    /// cancelled and still there; it holds the turn, and it ends when the look returns.
+    pub(super) fn alone(&self, why: &str) -> Option<std::sync::MutexGuard<'_, ()>> {
         loop {
             if let Some(watch) = self.current.lock().unwrap().as_ref() {
                 watch.cancel(|| why.to_string());
             }
+            if INSIDE.get() {
+                return None;
+            }
             match self.one.try_lock() {
-                Ok(turn) => return turn,
-                Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner(),
+                Ok(turn) => return Some(turn),
+                Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
                 Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
             }
         }

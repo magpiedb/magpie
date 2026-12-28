@@ -59,9 +59,39 @@ fn only_named_files(when: &str, p: &Pair) {
     assert_eq!(pack_files(p), named, "{when}: the files of packs/ and the packs of the commit");
 }
 
-/// The small frames of the tests, for the packs that a purge makes again.
-fn small_again() {
+/// The small frames of the tests, for the packs that a purge makes again. And one test of this file at a time: a
+/// test reads counts of the whole process (the searches of packs), and one sets a wrong writer for its thread.
+fn small_again() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     testing::PACK_THREAD[3].store(1, Relaxed);
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn generations(p: &Pair) -> Vec<(u64, u32)> {
+    testing::packs(p.packed()).into_iter().map(|n| (n.0, n.1)).collect()
+}
+
+fn again(p: &Pair, which: PackWhich) -> testing::PackAgainReport {
+    testing::pack_again(p.packed(), which, Some(small_shape())).unwrap()
+}
+
+/// `n` runs of `steps` steps, each run in an hour of its own, committed.
+fn runs(p: &mut Pair, seed: u64, tag: &str, n: usize, steps: usize, first_hour: i64) -> Vec<String> {
+    let mut rng = Rng(seed);
+    let mut ids = Vec::new();
+    for t in 0..n {
+        let trace = format!("{tag}{t}");
+        let mut spans = run(&mut rng, &trace, steps, 0);
+        // All spans of a run in its hour: a drop by time takes whole runs.
+        for (i, s) in spans.iter_mut().enumerate() {
+            s.started_at = (first_hour + t as i64) * HOUR + i as i64 * 1000;
+            s.ended_at = Some(s.started_at + 9);
+        }
+        p.write(spans, false);
+        ids.push(trace);
+    }
+    p.commit();
+    ids
 }
 
 /// A run whose texts hold planted words: `shared` in its first input, which every later step sends again; `own[i]`
@@ -102,7 +132,7 @@ fn count_word(p: &Pair, word: &str) -> u64 {
 /// The stop rule, on a store with no traffic: a deleted trace and a replaced span, pieces on and off.
 #[test]
 fn the_planted_text_is_in_no_file_after_a_purge() {
-    small_again();
+    let _one = small_again();
     for pieces in [true, false] {
         let tag = format!("planted-{pieces}");
         let mut p = Pair::with(&tag, Options { durability: Durability::Os, ..options(pieces) }, None, true);
@@ -186,5 +216,311 @@ fn the_planted_text_is_in_no_file_after_a_purge() {
         only_named_files("opened again", &p);
         let status = testing::pack_status(p.packed()).unwrap();
         assert_eq!((status.rows_dead, status.rows_emptied), (0, 5), "the commit keeps the count of emptied rows: {status:?}");
+    }
+}
+
+/// Section 9, drop by time: the documents go, and the answers are those of the control at once. A pack with no live
+/// row leaves the payload at the commit of the drop, and its file goes after it. A pack that keeps a row stays as it
+/// is, and the purge makes it again.
+#[test]
+fn a_drop_lets_a_pack_with_no_live_row_go_at_its_commit() {
+    let _one = small_again();
+    for pieces in [true, false] {
+        let mut p = Pair::with(&format!("drop-{pieces}"), Options { durability: Durability::Os, ..options(pieces) }, None, true);
+        let [old_word, mid_word, new_word, ..] = PLANTED;
+        // Pack 0: the hours 0 to 3, all old. Pack 1: the hours 10 to 13, of which the drop takes two. Pack 2: later.
+        let mut old = runs(&mut p, 5, "a", 3, 6, 0);
+        p.write(planted_run("olds", 3 * HOUR, old_word, &["x", "x", "x"], "nothing"), false);
+        old.push("olds".into());
+        let all_old: Vec<&str> = old.iter().map(String::as_str).collect();
+        let first = pack(&p, &plan_of(&all_old));
+        let mut mid = runs(&mut p, 6, "b", 3, 6, 10);
+        p.write(planted_run("mids", 10 * HOUR + 5000, mid_word, &["x", "x", "x"], "nothing"), false);
+        mid.push("mids".into());
+        let second = pack(&p, &plan_of(&mid.iter().map(String::as_str).collect::<Vec<_>>()));
+        let late = runs(&mut p, 7, "c", 2, 6, 20);
+        p.write(planted_run("news", 21 * HOUR, new_word, &["x", "x", "x"], "nothing"), false);
+        pack(&p, &plan_of(&[late[0].as_str(), late[1].as_str(), "news"]));
+        assert_eq!(generations(&p), vec![(0, 0), (1, 0), (2, 0)]);
+        p.same("three packs");
+        let root = p.dirs[0].clone();
+
+        // The drop: every span before hour 12. Pack 0 has no live row after it, pack 1 keeps the hours 12 and 13.
+        for st in p.stores.as_ref().unwrap() {
+            let report = st.drop_before(12 * HOUR).unwrap();
+            assert!(report.spans_dropped > 20 && report.traces_dropped == 7, "{report:?}");
+        }
+        p.model.spans.retain(|_, copies| copies[0].started_at >= 12 * HOUR);
+        assert_eq!(generations(&p), vec![(1, 0), (2, 0)], "pack 0 left the commit at the drop, pack 1 is not made again by it");
+        only_named_files("dropped", &p);
+        assert!(!pack_folder(&p).join(&first.file).exists() && pack_folder(&p).join(&second.file).exists());
+        let rule = p.same("dropped, no pack made again");
+        assert!(rule.dead_rows >= 15, "pack 1 has the rows of two dropped runs: {rule:?}");
+        for word in [old_word, mid_word] {
+            assert_eq!(count_word(&p, word), 0, "{word} is found by no search at once");
+        }
+        assert_eq!(count_word(&p, new_word), 3);
+        // The text of pack 1 is still in its file, and the text of pack 0 is in dead documents of the index at most.
+        let (places, _) = found(&root, &[mid_word]);
+        assert!(places.iter().any(|x| x.starts_with("a row of a pack")), "{places:?}");
+        let (places, _) = found(&root, &[old_word]);
+        assert!(!places.iter().any(|x| x.contains("pack")), "the file of a pack with no live row is gone: {places:?}");
+
+        // A reopen right after the drop: the same.
+        p.reopen();
+        assert_eq!(generations(&p), vec![(1, 0), (2, 0)]);
+        p.same("dropped and opened again");
+
+        // The purge: pack 1 is made again, and no file has a dropped text.
+        let report = p.packed().purge_deleted().unwrap();
+        p.control().purge_deleted().unwrap();
+        assert_eq!((report.packs_made_again, report.packs_removed), (1, 0), "{report:?}");
+        assert_eq!(generations(&p), vec![(1, 1), (2, 0)]);
+        let (places, looked) = found(&root, &[old_word, mid_word]);
+        assert!(places.is_empty(), "pieces {pieces}: a dropped text is in a file after the purge: {places:#?}");
+        assert!(looked.packs == 2, "{looked:?}");
+        p.same("dropped and purged");
+        only_named_files("purged", &p);
+
+        // A drop that takes every row of the two packs that are left: both go, and the folder is empty.
+        for st in p.stores.as_ref().unwrap() {
+            st.drop_before(40 * HOUR).unwrap();
+        }
+        p.model.spans.clear();
+        assert_eq!(generations(&p), vec![]);
+        only_named_files("all dropped", &p);
+        p.same("all dropped");
+        // The next pack gets a new id: an id is never used again.
+        let more = runs(&mut p, 8, "d", 2, 5, 50);
+        pack(&p, &plan_of(&[more[0].as_str(), more[1].as_str()]));
+        assert_eq!(generations(&p), vec![(3, 0)]);
+        p.same("a pack after all were dropped");
+    }
+}
+
+/// Section 9: a pack is made again when more than a third of its rows are dead. Rows that an earlier round emptied do
+/// not count, or it never ends. A pack with no live row leaves. The answers are those of the control at every step.
+#[test]
+fn a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again() {
+    let _one = small_again();
+    for pieces in [true, false] {
+        let mut p = Pair::new(&format!("third-{pieces}"), pieces, true);
+        // 9 runs of 6 rows in pack 0 (54 rows), 3 runs in pack 1.
+        let a = runs(&mut p, 11, "a", 9, 6, 0);
+        pack(&p, &plan_of(&a.iter().map(String::as_str).collect::<Vec<_>>()));
+        let b = runs(&mut p, 12, "b", 3, 6, 20);
+        pack(&p, &plan_of(&b.iter().map(String::as_str).collect::<Vec<_>>()));
+        let status = |p: &Pair| {
+            let s = testing::pack_status(p.packed()).unwrap();
+            (s.rows, s.rows_live, s.rows_dead, s.rows_emptied)
+        };
+        assert_eq!(status(&p), (72, 72, 0, 0));
+        // Three of nine runs deleted: exactly a third of pack 0. Not more than a third: nothing happens.
+        for t in &a[..3] {
+            p.delete(t);
+        }
+        p.commit();
+        assert_eq!(status(&p), (72, 54, 18, 0));
+        let report = again(&p, PackWhich::Rule);
+        assert!(report.again.is_empty() && report.let_go.is_empty(), "exactly a third is not more than a third: {report:?}");
+        assert_eq!(generations(&p), vec![(0, 0), (1, 0)]);
+        p.same("a third dead");
+        // One span more is replaced: its old row is dead too. Now the pack is made again, and only this pack.
+        let mut x = span_of(&p, &a[4], 2);
+        x.output = "another output".into();
+        p.write(vec![x], true);
+        p.commit();
+        p.same("more than a third dead, not made again yet");
+        let report = again(&p, PackWhich::Rule);
+        assert_eq!((report.again.clone(), report.let_go.clone(), report.rows_emptied), (vec![(0, 1)], vec![], 19), "{report:?}");
+        assert!(report.bytes_after < report.bytes_before, "{report:?}");
+        assert_eq!(generations(&p), vec![(0, 1), (1, 0)]);
+        assert_eq!(status(&p), (72, 53, 0, 19));
+        p.same("made again");
+        only_named_files("made again", &p);
+        // The 19 empty rows are not dead: with 12 more dead rows of 54 (under a third) nothing happens, for ever.
+        for t in &a[3..4] {
+            p.delete(t);
+        }
+        p.commit();
+        for _ in 0..3 {
+            let report = again(&p, PackWhich::Rule);
+            assert!(report.again.is_empty(), "an emptied row counted as dead: {report:?}");
+        }
+        assert_eq!(status(&p).3, 19);
+        // Every row of pack 1 dies: it leaves, with no new file.
+        for t in &b {
+            p.delete(t);
+        }
+        p.commit();
+        p.same("pack 1 has no live row, not let go yet");
+        let report = again(&p, PackWhich::Rule);
+        assert_eq!((report.again.clone(), report.let_go.clone()), (vec![], vec![1]), "{report:?}");
+        assert_eq!(generations(&p), vec![(0, 1)]);
+        only_named_files("let go", &p);
+        p.same("pack 1 let go");
+        // The third generation, by the purge rule (every dead row), and a reopen.
+        let report = again(&p, PackWhich::EveryDead);
+        assert_eq!(report.again, vec![(0, 2)], "{report:?}");
+        p.reopen();
+        assert_eq!(generations(&p), vec![(0, 2)]);
+        let rule = p.same("the third generation, opened again");
+        assert_eq!(rule.rows, 54);
+        only_named_files("opened again", &p);
+        let s = testing::pack_status(p.packed()).unwrap();
+        assert_eq!((s.rows_dead, s.rows_emptied + s.rows_live), (0, 54), "{s:?}");
+    }
+}
+
+fn span_of(p: &Pair, trace: &str, i: usize) -> Span {
+    p.model.spans[&(trace.to_string(), format!("{trace}-s{i:02}"))][0].clone()
+}
+
+/// Design 3.12: a pack whose lists were made by an older tokenizer is read. Its texts are right, a text condition
+/// uses no list of it (the text of each row says), and the rule of the background makes it again.
+#[test]
+fn a_pack_of_an_older_tokenizer_is_read_and_made_again() {
+    let _one = small_again();
+    let mut p = Pair::new("old-words", true, true);
+    let a = runs(&mut p, 21, "a", 4, 7, 0);
+    // The writer of this thread says "tokenizer 0" in the footer (a test switch of the writer).
+    magpiedb::internals::pack::write::testing::plant(40);
+    let made = pack(&p, &plan_of(&a.iter().map(String::as_str).collect::<Vec<_>>()));
+    magpiedb::internals::pack::write::testing::plant(0);
+    let file = std::fs::read(pack_folder(&p).join(&made.file)).unwrap();
+    let footer = |bytes: &[u8]| magpiedb::internals::pack::format::Footer::read(bytes.len() as u64, |at, n| Ok(bytes[at as usize..at as usize + n].to_vec())).unwrap();
+    assert_eq!(footer(&file).tokenizer + 1, magpiedb::internals::pack::format::TOKENIZER, "the file has an older number");
+    // A later number is still refused: only an older one is read.
+    assert!(magpiedb::internals::pack::format::Footer::read(1, |_, _| Ok(vec![])).is_err());
+    let b = runs(&mut p, 22, "b", 2, 7, 30);
+    pack(&p, &plan_of(&[b[0].as_str(), b[1].as_str()]));
+    p.reopen();
+    p.same("a pack of an older tokenizer and one of this build");
+    // Text conditions: the counts of the control, and no row of the old pack is answered by a list.
+    let word = span_of(&p, &a[1], 0).input.split(' ').find(|w| w.starts_with("sysw")).unwrap().to_string();
+    let asks = |p: &Pair| {
+        let mut n = 0;
+        for text in [Text::Words(word.clone()), Text::Phrase(word.clone()), Text::Contains(word[1..].to_string()), Text::Prefix(word[..word.len() - 1].to_string())] {
+            let has = Filter { text: Some(text.clone()), ..Default::default() };
+            let not = Filter { not: Some(Box::new(has.clone())), ..Default::default() };
+            for f in [has, not] {
+                let want = p.control().count(&f).unwrap();
+                assert_eq!(p.packed().count(&f).unwrap(), want, "{text:?}");
+                n += want;
+            }
+        }
+        n
+    };
+    let before = testing::pack_search_counts();
+    assert!(asks(&p) > 20);
+    let after = testing::pack_search_counts();
+    // Only the pack of trace group b can answer by its lists, and it has no row with the word.
+    let old_only = Filter { text: Some(Text::Words(word.clone())), to: Some(20 * HOUR), ..Default::default() };
+    let before_old = testing::pack_search_counts();
+    assert_eq!(p.packed().count(&old_only).unwrap(), p.control().count(&old_only).unwrap());
+    let after_old = testing::pack_search_counts();
+    assert_eq!(after_old[6] - before_old[6], 0, "a list of a pack of an older tokenizer answered a row");
+    assert!(after_old[7] - before_old[7] > 0, "the texts of its rows were not looked at");
+    assert!(after[7] > before[7]);
+    // The rule of the background makes it again, with the tokenizer of this build, and only it.
+    let report = again(&p, PackWhich::Rule);
+    assert_eq!((report.again.clone(), report.rows_emptied), (vec![(0, 1)], 0), "{report:?}");
+    assert_eq!(generations(&p), vec![(0, 1), (1, 0)]);
+    let new = testing::packs(p.packed())[0].2.clone();
+    assert_eq!(footer(&std::fs::read(pack_folder(&p).join(new)).unwrap()).tokenizer, magpiedb::internals::pack::format::TOKENIZER);
+    p.same("made again with the tokenizer of this build");
+    let before_new = testing::pack_search_counts();
+    assert_eq!(p.packed().count(&old_only).unwrap(), p.control().count(&old_only).unwrap());
+    let after_new = testing::pack_search_counts();
+    assert!(after_new[6] - before_new[6] > 0, "the lists of the new file answer");
+    assert!(asks(&p) > 20);
+    assert!(again(&p, PackWhich::Rule).again.is_empty(), "a pack of this build is not made again");
+    only_named_files("made again", &p);
+}
+
+/// Section 7.1: a reader that follows the writer, and a read that is open in the writer's own store, over a delete
+/// and a purge. Each has the packs of ITS commit: the old generation with the old searcher, never the new file
+/// with a searcher that still shows the deleted span.
+#[test]
+fn a_reader_over_a_purge_has_the_packs_of_its_commit() {
+    let _one = small_again();
+    let mut p = Pair::new("reader", true, true);
+    let a = runs(&mut p, 31, "a", 6, 6, 0);
+    pack(&p, &plan_of(&a.iter().map(String::as_str).collect::<Vec<_>>()));
+    let reader = Store::open(&p.dirs[0], Options { read_only: true, ..p.opts[0].clone() }).unwrap();
+    same_reads("a reader before the delete", &reads(&reader, &p.model), &reads(p.control(), &p.model));
+    let before = p.model.clone();
+    let whole = lines(p.control().export(&ExportQuery::default()).unwrap());
+    // An export of the writer's store that is open over the delete and the purge: it reads its own snapshot.
+    let open_export = p.packed().export(&ExportQuery::default()).unwrap();
+    p.delete(&a[0]);
+    p.delete(&a[3]);
+    p.commit();
+    let report = p.packed().purge_deleted().unwrap();
+    p.control().purge_deleted().unwrap();
+    assert_eq!(report.packs_made_again, 1);
+    assert_eq!(lines(open_export), whole, "an export that was open before the purge has every text of its snapshot");
+    // The reader still shows its old commit, with the deleted spans: their texts are those of the old file, which it
+    // holds open. Never an empty text.
+    assert_eq!(testing::packs(&reader)[0].1, 0);
+    for ((t, s), copies) in &before.spans {
+        let got = reader.get_span(t, s).unwrap().unwrap();
+        assert!(copies.iter().any(|c| c.input == got.input && c.output == got.output), "the reader of the old commit gives another text for {s}");
+    }
+    reader.refresh().unwrap();
+    assert_eq!(testing::packs(&reader)[0].1, 1);
+    same_reads("a reader after the purge", &reads(&reader, &p.model), &reads(p.control(), &p.model));
+    testing::pack_rule(&reader).unwrap();
+    // A reader that opens now.
+    let fresh = Store::open(&p.dirs[0], Options { read_only: true, ..p.opts[0].clone() }).unwrap();
+    same_reads("a reader that opens after the purge", &reads(&fresh, &p.model), &reads(p.control(), &p.model));
+}
+
+/// The stop rule with a job at that moment: a job reads the planted trace into a new pack, the trace is deleted and
+/// the store purged from another thread. The purge waits for the end of the job, and then no file has the text:
+/// not the pack of the job, not its temporary files, not its segment.
+#[test]
+fn a_purge_next_to_a_job_that_writes_the_planted_text() {
+    let _one = small_again();
+    for at_step in [11, 10, 1, 2, 12] {
+        let mut p = Pair::with(&format!("job-{at_step}"), Options { durability: Durability::Os, ..options(true) }, None, true);
+        let a = runs(&mut p, 41, "a", 3, 6, 0);
+        let [shared, o0, o1, fact, ..] = PLANTED;
+        p.write(planted_run("secret", 5 * HOUR, shared, &[o0, o1, o0], fact), false);
+        p.commit();
+        let gone = [shared, o0, o1, fact];
+        let root = p.dirs[0].clone();
+        let packed = p.packed();
+        let (said, heard) = std::sync::mpsc::channel();
+        let out = std::thread::scope(|scope| {
+            let mut purge = None;
+            let mut look = |step: u64| {
+                if step != at_step {
+                    return;
+                }
+                purge = Some(scope.spawn(|| {
+                    packed.delete_traces(&DeleteTraces::TraceIds(vec!["secret".into()])).unwrap();
+                    said.send(()).unwrap();
+                    packed.purge_deleted().unwrap()
+                }));
+                // The delete is done, and the purge has begun or begins: it waits for this job.
+                heard.recv().unwrap();
+                std::thread::sleep(Duration::from_millis(30));
+            };
+            let out = testing::pack_now(packed, &plan(), Some(&mut look)).unwrap();
+            (out, purge.unwrap().join().unwrap())
+        });
+        assert!(matches!(out.0, PackOutcome::Cancelled(_)), "step {at_step}: the job was not cancelled: {:?}", out.0);
+        let (places, looked) = found(&root, &gone);
+        assert!(places.is_empty(), "step {at_step}: the planted text is in a file after the purge: {places:#?}");
+        assert!(looked.files > 20, "{looked:?}");
+        assert!(pack_files(&p).is_empty(), "step {at_step}: a file of the job is left: {:?}", pack_files(&p));
+        p.control().delete_traces(&DeleteTraces::TraceIds(vec!["secret".into()])).unwrap();
+        p.model.spans.retain(|k, _| k.0 != "secret");
+        p.same("purged next to a job");
+        // The next job packs what is left.
+        let made = pack(&p, &plan());
+        assert_eq!(made.traces.len(), a.len());
+        p.same("packed after it");
     }
 }

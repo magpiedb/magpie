@@ -295,7 +295,7 @@ impl Store {
         // for its end. So its files are gone, and no job and no pack that is made again runs next to this purge: a
         // pack made before a purge is never published after it.
         #[cfg(feature = "test-next-format")]
-        let _packs = self.front.as_ref().map(|f| f.pack.alone("a purge of deleted spans"));
+        let _packs = self.front.as_ref().and_then(|f| f.pack.alone("a purge of deleted spans"));
         #[cfg(feature = "test-next-format")]
         super::publish::step(31);
         // The old copy of an upgrade in place first (docs/DESIGN-UPGRADE.md B10): this store holds the writer lock.
