@@ -34,8 +34,9 @@ of its own.
   ignored: slow), `pack_search` 9, `pack_read` 12, `pack_write` 13 (2 ignored), `pack_join` 4. All pass.
 - **Each row is 105 test binaries**, with the unit tests and the doc tests.
 - **The two rows "pieces off" are sums of three runs each.** The tool that ran my script stopped it after two hours,
-  in the middle of `pack_write` (normal build) and of `pack_review` (test format). So the test files from there on
-  ran in a second command (`--test <name>` for each), and the doc tests in a third (`--doc`). No file ran twice.
+  in the middle of `pack_write` (normal build) and of `pack_review` (test format).
+- **The second run** had the test files from there on (`--test <name>` for each), **the third** the doc tests
+  (`--doc`). No file ran twice.
 
 ### The one other failure
 
