@@ -52,7 +52,7 @@ PLANTS = {
     ],
     "quiet-store-drops-facts": [
         ("before: only the tables go", [(SRC, "if last && !self.dirty {", "if false {")], [QUIET, RESTED]),
-        ("a trace keeps a part of its facts", [(SRC, "            self.forget();\n            if much {", "            for c in self.cache.traces.values_mut().filter(|c| c.facts.big.is_none()) {\n                if let Some(x) = c.facts.slots.iter_mut().find(|x| x.is_some()) {\n                    *x = None;\n                    c.facts.len -= 1;\n                }\n            }\n            if much {")], [RESTED]),
+        ("a trace keeps a part of its facts", [(SRC, "            self.forget();\n            if much {", "            for c in self.cache.traces.values_mut().filter(|c| c.facts.big.is_none()) {\n                if let Some(x) = c.facts.slots.iter_mut().find(|x| x.is_some()) {\n                    *x = None;\n                    c.facts.len -= 1;\n                }\n            }\n            self.shared.cached.store(0, Relaxed);\n            if much {")], [RESTED]),
         ("the timer does not start again after a commit by hand", [(SRC, "if !self.dirty && (!self.cache.traces.is_empty() || !self.rows.is_empty()) {", "if false {")], [BY_HAND]),
         ("the rest forgets the next trace number too", [(SRC, GOES, GOES.replace("forget();", "forget();\n            self.next_num = 1;"))], [REST]),
         ("the rest forgets what the rows of the saved sums held", [(SRC, GOES, GOES.replace("self.forget();", "let rows = self.rows.keys().map(|k| (k.clone(), Totals::default())).collect();\n            self.forget();\n            self.rows = rows;"))], [REST]),

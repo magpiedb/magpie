@@ -31,5 +31,7 @@ Files:
 - `measure-memory-not-given-back.txt`: the first measurement, on 83d9ad6f, of the change without `give_back`.
 - `plants.txt`: three bugs put in on purpose (`../plants.py`); the tests fail with each.
 - `tests.txt`: a test run of the change on 83d9ad6f; its groups `core (rest)` and `core (model_2)` were cancelled in the queue. The CI of the pull request runs all groups. `tests-memory-not-given-back.txt`: the run before it.
+- `measure-main.txt`: the same cases again on the main of 2026-12-28, each change against the main just before it. Counts and memory only, because a time from a shared machine is no result. In words: F-compute-3 in `docs/FINDINGS.md`.
+- `plants-main.txt`: nine bugs put in on purpose, on main, also those for the three new tests; the tests fail with each.
 
 Limits: one kind of machine, a shared one; made-up spans; no write log (`Durability::None`); a "minute" of 50 ms. Not measured: macOS, a server with real traffic.
