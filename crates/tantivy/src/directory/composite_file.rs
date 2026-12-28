@@ -167,6 +167,16 @@ impl CompositeFile {
             .map(|byte_range| self.data.slice(byte_range.clone()))
     }
 
+    /// The place of the part of `field` in the file.
+    pub(crate) fn range(&self, field: Field) -> Option<Range<usize>> {
+        self.offsets_index.get(&FileAddr { field, idx: 0 }).cloned()
+    }
+
+    /// Any bytes of the parts, by their place in the file.
+    pub(crate) fn slice(&self, range: Range<usize>) -> FileSlice {
+        self.data.slice(range)
+    }
+
     /// Returns the space usage per field in this composite file.
     pub fn space_usage(&self, schema: &Schema) -> PerFieldSpaceUsage {
         let mut fields = Vec::new();

@@ -103,6 +103,8 @@ A `gen_ai.evaluation.result` event (GenAI conventions) inside a span becomes a [
 
 `gen_ai.evaluation.score.value` must be a number. An event with no `gen_ai.evaluation.name`, or with neither a number value nor a label, is refused with its reason.
 
+An event whose ids, evaluation name and scope name are over 65,530 bytes together is refused too. The other events of the request are stored.
+
 ## Not read
 
 `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref` and the other `_ref` attributes point to text kept somewhere else (for example `s3://...`). Magpie stores the link as an attribute, but it does not fetch the text: a server that opens any URL a client sends can be used to read files or private services. Use `span_only` to send the text itself.

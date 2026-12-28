@@ -103,7 +103,7 @@ A line is skipped when it is not JSON, is of another format, or holds a span the
 
 The import goes on, counts the line, and names the first 10 with file, line number and reason. In an OTLP line a refused span is skipped alone, as in live ingest. With `--strict` the first bad line ends the import.
 
-Bad lines are found while the files are read, before the store is written to. Only a score that the store refuses is found later, when it is written.
+Bad lines are found while the files are read, before the store is written to. Only a score that the store refuses is found later, when it is written. One reason is [a key that is too long](/libraries/errors).
 
 <Accordion title="Stores from before the depth rule">
 

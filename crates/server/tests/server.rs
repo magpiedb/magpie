@@ -459,6 +459,30 @@ async fn a_score_whose_value_is_an_object_is_refused() {
     e.finish();
 }
 
+/// A score whose key (target, name, source, author, eval id) is too long for the index: `POST /v1/scores` answers 400 with
+/// the rule and none of the text, and nothing of the request is stored. The longest key that fits is replaced.
+#[tokio::test]
+async fn a_score_with_a_key_too_long_for_the_index_gets_400() {
+    let e = env("long-score", 1 << 20);
+    let post = |name: usize, value: f64| {
+        let body = json!({"scores": [{"traceId": "t", "name": "ok", "value": value, "at": 1}, {"traceId": "t", "name": "n".repeat(name), "value": value, "at": 1}]});
+        Request::post("/v1/scores").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap()
+    };
+    // The key: "t", the name, and three bytes between the four parts.
+    let (status, _, answer) = e.call(post(65_527, 1.0)).await;
+    let answer = String::from_utf8_lossy(&answer);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(answer.contains("score: ids, name, source, author and eval id are longer than 65530 bytes together") && !answer.contains("nnnn"), "{answer}");
+    e.store.commit().unwrap();
+    assert_eq!(e.store.get_scores("t").unwrap().len(), 0, "a part of a refused request was stored");
+    for value in [1.0, 2.0] {
+        assert_eq!(e.call(post(65_526, value)).await.0, StatusCode::OK);
+        e.store.commit().unwrap();
+    }
+    assert_eq!(e.store.get_scores("t").unwrap().iter().map(|s| s.value).collect::<Vec<_>>(), [2.0, 2.0]);
+    e.finish();
+}
+
 /// A value that is nested very deep, through the server: 400, never a store that cannot read its log. The store
 /// refuses `attributes` and `events` deeper than 64 levels (`InvalidSpan`, which is 400 here as every span that
 /// the store refuses). An OTLP body cannot bring so deep a value: the protobuf reader stops at 100 levels of its

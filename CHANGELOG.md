@@ -10,6 +10,11 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 - **A store with no traffic gives its memory back.** After 15 minutes with no write, a store of 500,000 spans takes 74 MB, before 530 MB. The next write to an old trace first reads what it needs of that trace from the index, once: [F224](docs/FINDINGS.md).
 - **A small commit does a quarter less work.** A commit of one span needs 46 million instructions, before 63 million: [F223](docs/FINDINGS.md).
 - **A small commit to a large store opens only what is new.** With 753 finished parts of a store it opened 769 of them again after each commit, and now 3: [F225](docs/FINDINGS.md).
+- **The first text search of a server that reads from S3 makes fewer requests.** A count with an empty cache made 3 to 6 requests in a small test store, before 9 to 17: [F220](docs/FINDINGS.md).
+
+### Fixed
+
+- **A score with a key over 65,530 bytes is refused.** The key is its ids, name, source, author and eval id, with 3 or 6 bytes between them. Before, the same score written again was stored next to the first. A store that has one still opens.
 
 ## 0.4.0 (2026-12-27)
 

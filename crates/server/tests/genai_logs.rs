@@ -291,6 +291,26 @@ async fn an_evaluation_event_is_a_score() {
     assert_eq!(sc["spanId"], hex(&CALL));
 }
 
+/// An evaluation whose score has a key that is too long for the index is refused alone, with its reason: the chat event and
+/// the good evaluation of the same request are stored.
+#[tokio::test]
+async fn an_evaluation_with_a_name_too_long_is_refused_alone() {
+    let e = env(None);
+    let eval = |name: String| {
+        let mut r = record("gen_ai.evaluation.result", s("Evaluation result"), 3_000);
+        r.attributes = vec![kv("gen_ai.evaluation.name", s(&name)), kv("gen_ai.evaluation.score.value", Some(AnyValue { value: Some(Av::DoubleValue(0.5)) }))];
+        r
+    };
+    let mut records = chat_events("where is parcel kx7719", "on its way");
+    records.extend([eval("n".repeat(65_531)), eval("Relevance".into())]);
+    let p = send_logs(&e.app, &logs(records)).await.partial_success.unwrap();
+    assert_eq!(p.rejected_log_records, 1, "{}", p.error_message);
+    assert!(p.error_message.contains("longer than 65530 bytes together") && !p.error_message.contains("nnnn"), "{}", p.error_message);
+    assert_eq!(found(&e, "kx7719").await.len(), 1);
+    let scores = get(&e.app, &format!("/v1/traces/{}/scores", hex(&TRACE))).await;
+    assert_eq!(scores["scores"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Relevance"]);
+}
+
 /// Logs that are not GenAI events are still refused and stored nowhere; with keys, a write key's tenant gets the
 /// record, a read key is a 403, no key a 401.
 #[tokio::test]

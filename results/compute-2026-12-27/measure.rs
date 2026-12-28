@@ -92,7 +92,7 @@ fn commits(st: &Store, n: usize) -> serde_json::Value {
         st.commit().unwrap();
     };
     one(1_000_000);
-    // (Change 18 of our Tantivy brought this counter. For a commit before it: take this line and `segments_opened` out.)
+    // (Change 19 of our Tantivy brought this counter. For a commit before it: take this line and `segments_opened` out.)
     let opened = || tantivy::postings::COUNTS.loaded_segments.load(Relaxed);
     let (u, t, asked, parts, open) = (usage(), Instant::now(), ASKED.load(Relaxed), testing::commit_times(), opened());
     (0..n).for_each(one);
