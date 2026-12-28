@@ -1,0 +1,11 @@
+The groups of a load of `heavy` that were sent to a worker and not ended, from traces of the writer thread and the
+workers. 2026-12-27, one laptop, busy with other work, so the times differ much from run to run.
+735c7865: before the words were made side by side (D736). 1f5854d3: with it. D738: 1f5854d3 with the groups of D738
+(`heavy` has the same groups in it). MB: the peaks of /usr/bin/time -l. The mean is over the time of the load.
+
+735c7865 on, run 1: most at once 10, mean 4.5, their documents at most 638 MiB, peak footprint 1033 MB, peak RSS 1447 MB
+735c7865 on, run 2: most at once 7, mean 2.8, their documents at most 444 MiB, peak footprint 1013 MB, peak RSS 1226 MB
+1f5854d3 on: most at once 10, mean 5.1, their documents at most 638 MiB, peak footprint 1013 MB, peak RSS 1500 MB
+D738 on, run 1: most at once 10, mean 5.5, their documents at most 638 MiB, peak footprint 1152 MB, peak RSS 1591 MB
+D738 on, run 2: most at once 10, mean 5.6, their documents at most 638 MiB, peak footprint 1468 MB, peak RSS 1449 MB
+1f5854d3 off: most at once 10, mean 5.8, their documents at most 722 MiB, peak footprint 1432 MB, peak RSS 1759 MB
