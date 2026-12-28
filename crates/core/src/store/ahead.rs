@@ -61,8 +61,8 @@ pub(super) fn cuts_room(spans: &[Span]) -> usize {
 }
 
 /// How much the writes that go to the thread may have in the queue (`Shared::ahead`), with one of so many bytes: three of its
-/// size, or a quarter of `Options::max_queued_bytes`. One is at the writer thread, one in work here and one is ready; more only wait in memory (the
-/// queue filled up to its limit, F221).
+/// size, or a quarter of `Options::max_queued_bytes`. One is at the writer thread, one in work here and one is ready; more
+/// only wait in memory (the queue filled up to its limit, F221).
 pub(super) fn queue_limit(most: usize, bytes: usize) -> usize {
     (most / 4).max(bytes.saturating_mul(3))
 }

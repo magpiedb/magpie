@@ -12909,6 +12909,23 @@ So the footprint with D752 is at or under the one without pieces on every set. O
 - One of several callers at once waited for the write of another one. Now nobody waits: calls that overlap have no order.
 - A write was let in with a smaller number than it then counted, so the store could say `LowSpace` right after it took the write.
 
+**Four callers at once**, against `main` at e916a056, median of 3 (`counts.txt` of `results/pieces-first-load-queue/`):
+
+| Set | Instructions, `main` | Instructions, now | Peak footprint, `main` | Peak footprint, now |
+|---|---|---|---|---|
+| `small` | 381.0 G | 379.9 G | 3,001 MB | 3,039 MB |
+| `real-swe-smith` | 306.3 G | 306.4 G | 2,176 MB | 2,156 MB |
+
+The thread took none of their writes: it works for one caller alone. Times were not measured. `magpie-server` never has this thread, because its stores take no loads.
+
+**The size of a record.** With no log the caller reads each text once more, only to know the size of the record. That is 0.9% of the instructions of a load of `heavy`, 1.7% of `real-swe-smith` and 5.3% of `real-lmcache` (one or two runs). A limit from above needs no such pass. It was tried and not kept, because the exact size is simple.
+
+**Limits.**
+
+- Many cut texts of about 256 bytes can bring the queue over `max_queued_bytes` by a bounded amount.
+- After a panic in the thread the store has failed, and its count of queued bytes does not go back to 0.
+- A small write that is refused can change the pieces of a later write. That depends on the timing of the thread. No answer changes.
+
 **Tests.** Eight in `tests/bulk_pieces.rs`, two in `tests/disk_space.rs` (one on a disk that really fills), and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
 
 - an error that is not told,
