@@ -517,7 +517,7 @@ impl Error {
 impl From<tantivy::TantivyError> for Error {
     /// A text that matches too many words fails while the query runs (contains.rs): an invalid query.
     fn from(e: tantivy::TantivyError) -> Error {
-        contains::limit_error(&e).unwrap_or(Error::Index(e))
+        contains::limit_error(&e).or_else(|| packs::limit_error(&e)).unwrap_or(Error::Index(e))
     }
 }
 

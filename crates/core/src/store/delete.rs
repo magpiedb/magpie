@@ -415,9 +415,12 @@ impl Writer {
             // refusal by the segments of this replay. The limit bounds the memory of one query (contains.rs): the
             // first run kept it, on its own segments.
             Some(true) => {
+                // The work limit of a search in packs is lifted for the same reason (docs/pack-design.md 8.4).
                 self.view.word_limit = u32::MAX;
+                let scan = std::mem::replace(&mut self.view.pack_scan, u64::MAX);
                 let found = self.find(what, hook);
                 self.view.word_limit = crate::contains::MAX_WORDS;
+                self.view.pack_scan = scan;
                 found
             }
             Some(false) => Err(Error::InvalidQuery("the write log says that this delete was refused in its first run".into())),

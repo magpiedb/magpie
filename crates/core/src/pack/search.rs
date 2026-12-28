@@ -107,6 +107,10 @@ pub struct Work {
     pub read_again: u64,
 }
 impl Work {
+    /// Adds the work of another pack.
+    pub fn add_all(&mut self, o: &Work) {
+        self.add(o)
+    }
     fn add(&mut self, o: &Work) {
         let Work { left_out, pages, no_room, block_bytes, sure, frames, plain, looked, text_bytes, read_again } = o;
         self.left_out += left_out;
@@ -347,6 +351,16 @@ impl Asked {
     pub fn work(&self, pack: &Pack) -> u64 {
         self.frames(pack).iter().map(|f| pack.frames()[*f].plain as u64).sum()
     }
+    /// Bytes of the sets that it holds, for the memory account of the caller (8.6).
+    pub fn bytes(&self) -> usize {
+        let set = |b: &Bits| b.0.len() * 8 + 32;
+        let leaves: usize = self.leaves.iter().map(|k| match k {
+            Kept::No | Kept::Every | Kept::Text => 0,
+            Kept::Exact(b) | Kept::Sure(b) => set(b),
+            Kept::Both(s) => set(&s.sure) + set(&s.may),
+        }).sum();
+        set(&self.sure) + set(&self.may) + leaves + self.leaves.len() * size_of::<Kept>()
+    }
 }
 
 impl Question {
@@ -361,6 +375,19 @@ impl Question {
         let mut leaves = vec![];
         let cond = level(f, &mut leaves)?;
         Ok(Question { cond, leaves })
+    }
+    /// The most sets of rows that `lists` holds for one pack outside `Limits::sets`, for the memory account of the
+    /// caller (8.6): the working sets of the condition in work, three for each level of the tree, one for each
+    /// leaf, and SURE and MAY of the answer.
+    pub fn working_sets(&self) -> usize {
+        fn nodes(c: &Cond) -> usize {
+            match c {
+                Cond::And(l) | Cond::Or(l) => 1 + l.iter().map(nodes).sum::<usize>(),
+                Cond::Not(c) => 1 + nodes(c),
+                Cond::Leaf(_) => 0,
+            }
+        }
+        24 + 3 * nodes(&self.cond) + self.leaves.len() + 2
     }
     /// Has the question a text? Without one it is a question for the facts alone.
     pub fn has_text(&self) -> bool {

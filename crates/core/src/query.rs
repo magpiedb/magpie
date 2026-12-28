@@ -309,6 +309,14 @@ pub struct SpanList {
     pub next_cursor: Option<String>,
 }
 
+/// The query of a filter (`Store::build_parts`).
+pub(crate) enum Built {
+    /// One query answers for every document: no pack, or no text.
+    Plain(Box<dyn Query>),
+    /// Two answers that add up (docs/pack-design.md 8.1): the documents that are not packed, and the packed ones.
+    Packs(crate::packs::Joined),
+}
+
 /// A range of one total of a trace: `min <= value <= max`.
 ///
 /// Each end may be left out. A trace with no value for the total (a duration, while no span has ended) is in no range,
@@ -907,10 +915,38 @@ impl Store {
         q.filter.check_depth()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
         let (s, packs) = self.spans();
-        let query = self.build(&At::new(&s, &packs), &q.filter)?;
+        let built = self.build_parts(&At::new(&s, &packs), &q.filter)?;
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, None);
         let mut frames = Frames::new(CALL_FRAMES); // kept from the copies of the list to the previews
-        let hits = c.finish(&s, &packs, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1, &mut frames)?;
+        let cands = match built {
+            Built::Plain(query) => self.top_by_time(&s, &*query, &c, false)?.1,
+            // A store with packs and a text (docs/pack-design.md 8.3, 8.7; docs/agent-pack-lists.md): the packs give
+            // the rows that can be on this page, from the best time on, and stop early. They are asked on a thread
+            // of their own while this thread makes the list of the live part (change b). Each side is a list of its
+            // own documents; the page is cut from both.
+            Built::Packs(joined) => {
+                let rows = joined.rows.top(c.newest, c.limit, c.after.as_ref().map(|p| p.time));
+                let packed = || -> Result<Vec<Cand>> {
+                    rows.ready()?;
+                    Ok(self.top_by_time(&s, &rows, &c, false)?.1)
+                };
+                let (live, packed) = std::thread::scope(|scope| {
+                    let side = std::thread::Builder::new().name("magpie-pack-ask".into()).spawn_scoped(scope, packed);
+                    let live = self.top_by_time(&s, &joined.live, &c, false);
+                    let packed = match side {
+                        Ok(side) => side.join().unwrap_or_else(|_| Err(Error::Io(std::io::Error::other("the search of the packs stopped (a panic)")))),
+                        // No thread to have: this thread asks the packs, after the live part.
+                        Err(_) => packed(),
+                    };
+                    (live, packed)
+                });
+                // The refusal of the live part first, as a store with no pack gives it.
+                let (mut cands, packed) = (live?.1, packed?);
+                cands.extend(packed);
+                cands
+            }
+        };
+        let hits = c.finish(&s, &packs, &self.fields, &self.owner_counts, cands, &mut frames)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
         c.work.tell();
         // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
@@ -1612,15 +1648,24 @@ impl Store {
     /// the documents that are not packed. The search inside packs (`pack/search.rs`) answers for the packed ones,
     /// for the WHOLE filter: its `and`, `or`, `not`, its time ranges and its facts. No document is in both.
     pub(crate) fn build(&self, at: &At, fl: &Filter) -> Result<Box<dyn Query>> {
+        Ok(match self.build_parts(at, fl)? {
+            Built::Plain(q) => q,
+            Built::Packs(joined) => Box::new(joined),
+        })
+    }
+
+    /// The same, with the two answers apart when the store has packs and the filter a text: a list by time asks
+    /// each in its own way (`search_query`).
+    pub(crate) fn build_parts(&self, at: &At, fl: &Filter) -> Result<Built> {
         // One call: one search budget for all of its parts (`fast::ask_scope`).
         let (_scope, _ask) = crate::fast::ask_scope(&self.scan.reader);
         let live = self.build_live(fl)?;
         if !at.has_packs() || !has_text(fl) {
-            return Ok(live);
+            return Ok(Built::Plain(live));
         }
         let mut facts = HashMap::new();
         self.pack_facts(fl, &mut facts)?;
-        Ok(crate::packs::joined(live, crate::packs::PackRows::new(at, self.fields, fl, facts)?))
+        Ok(Built::Packs(crate::packs::joined(live, crate::packs::PackRows::new(at, self.fields, fl, facts, self.pack_scan)?)))
     }
 
     /// The query of each condition on facts of a filter, for the search inside packs (`search::Rows::fact`). A
