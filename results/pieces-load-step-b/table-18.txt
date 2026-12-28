@@ -1,0 +1,7 @@
+Instructions of a load (billions, the whole process, macOS `/usr/bin/time -l`), 3 runs each: the table of the letters of Unicode 17
+(55267b6d) and the same with those of Unicode 18. Counts, not times: other work ran on the laptop. "thai" is made up (`langset.py`).
+
+real-wildchat  pieces on   Unicode 17: 368.50, 368.11, 368.04  Unicode 18: 366.71, 366.53, 366.43  medians 368.11 -> 366.53 (-0.4%)  bytes on disk 530735894 to 530746890 -> 530737011 to 530749119
+real-wildchat  pieces off  Unicode 17: 334.67, 334.96, 334.86  Unicode 18: 333.60, 333.87, 333.30  medians 334.86 -> 333.60 (-0.4%)  bytes on disk 536324858 to 536327585 -> 536313266 to 536332628
+thai           pieces on   Unicode 17:  16.96,  16.94,  16.93  Unicode 18:  16.88,  16.86,  16.85  medians  16.94 ->  16.86 (-0.5%)  bytes on disk 9748151 to 9748344 -> 9748220 to 9748281
+thai           pieces off  Unicode 17:  16.78,  16.79,  16.77  Unicode 18:  16.76,  16.75,  16.70  medians  16.78 ->  16.75 (-0.2%)  bytes on disk 60746238 to 60746320 -> 60746216 to 60746330

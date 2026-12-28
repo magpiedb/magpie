@@ -5,7 +5,7 @@
 #   MINIO_BIN=<path to minio> crates/server/tests/s3-planted.sh <out.jsonl>     (from the repo root)
 #
 # Writes one JSON line per bug: the bug, the exit status of the tests, the tests that failed. The last line is the
-# control: the same build with no bug planted, which must pass. The bugs are switches in crates/s3 (`plant("..")`),
+# control: the same build with no bug planted, which must pass (else the exit code is 1). The bugs are switches in crates/s3 (`plant("..")`),
 # compiled only with the feature `planted-bugs`. At the end the normal server is built again.
 #
 #   ONLY="own-id-is-enough escaped-prefix" crates/server/tests/s3-planted.sh <out.jsonl>     only these bugs (and the control)
@@ -23,6 +23,7 @@ set -u
 out=${1:?usage: s3-planted.sh <out.jsonl>}
 : "${MINIO_BIN:?set MINIO_BIN to the minio binary}"
 log=$(mktemp)
+bad=0
 : > "$out"
 run() { # name, what
   if [ -n "${ONLY:-}" ] && [ -n "$1" ]; then
@@ -34,6 +35,7 @@ run() { # name, what
   passed=$(grep -c '^test [a-z_]* \.\.\. ok' "$log")
   printf '{"bug": "%s", "what": "%s", "tests": "%s", "exit": %s, "failed": [%s], "passed": %s}\n' "$1" "$2" "${FILTER:-all}" "$status" "$failed" "$passed" >> "$out"
   tail -n 1 "$out"
+  [ -n "$1" ] || [ "$status" = 0 ] || { bad=1; cat "$log" >&2; } # a control that fails: say why
 }
 run manifest-first        "the manifest is written before its files"
 run no-if-none-match      "a manifest is written with no If-None-Match: a writer overwrites the manifest of another"
@@ -75,6 +77,7 @@ unit() { # name, what
   passed=$(grep -c '^test [a-z_:]* \.\.\. ok' "$log")
   printf '{"bug": "%s", "what": "%s", "tests": "unit", "exit": %s, "failed": [%s], "passed": %s}\n' "$1" "$2" "$status" "$failed" "$passed" >> "$out"
   tail -n 1 "$out"
+  [ -n "$1" ] || [ "$status" = 0 ] || { bad=1; cat "$log" >&2; } # a control that fails: say why
 }
 unit taken-means-mine           "row: a number that is taken counts as this writer's object, and is not read"
 unit trust-lost-answer          "row: a create with no answer counts as done, and is not read"
@@ -108,3 +111,4 @@ unit ""                         "control: the unit tests with no bug planted (mu
 run ""                    "control: the same build with no bug planted (must pass: exit 0)"
 rm -f "$log"
 cargo build --release -p magpie-server > /dev/null 2>&1 # the normal build again
+exit $bad

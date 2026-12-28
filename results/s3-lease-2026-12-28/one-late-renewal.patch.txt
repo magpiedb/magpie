@@ -1,0 +1,10 @@
+In `a_long_upload_keeps_the_lease` (crates/server/tests/s3/upgrade.rs), for the runs of `one-late-renewal.jsonl`:
+
+- "--s3-lease": "2s" or "6s"
+- the delay of the files: 16 s, for 8 s
+- in the place of `pause(8000); // longer than the lease`:
+
+    pause(6500); // longer than the lease
+    let late = proxy.add(Rule::on("PUT", "/manifest/", Fault::Delay(Duration::from_millis(1900))).times(1));
+    wait_for("a renewal", 30, || Ok(proxy.fired(late) > 0))?;
+    pause(1000);

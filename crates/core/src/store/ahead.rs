@@ -129,9 +129,7 @@ impl Ahead {
                         (&*file).write_all(&first[..first.len() / 2])?;
                         return Err(refuse("testing::CUT_AHEAD".into()));
                     }
-                    let mut to = std::io::BufWriter::with_capacity(64 << 10, &*file);
-                    let places = crate::wal::write_raw(&mut to, at.seq, held.1 as usize, &spans)?;
-                    to.flush()?;
+                    let places = crate::wal::write_raw_buffered(&*file, at.seq, held.1 as usize, &spans)?;
                     (at.file, at.at) = (num, from);
                     Ok(places)
                 };

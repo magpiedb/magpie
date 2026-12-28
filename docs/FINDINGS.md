@@ -13301,7 +13301,7 @@ Billions of instructions of a load with pieces:
 
 **Where it costs.** On `heavy` nearly every text is cut, so the map is made as before, and the words at each place are read next to it.
 
-**What stays the same.** Every text is cut at the same places. The answers of the five sets are right, the segments are the same, and the bytes on disk of each set are inside the range of three runs of `main`.
+**What stays the same.** Every text is cut at the same places. The answers of the five sets are right, the number of segments is the same, and the bytes on disk of each set are inside the range of three runs of `main`.
 
 **The proof.** The cutter from before stays in the tests as the judge. 60,000 texts of every script give the same pieces and positions. The three questions are also asked at every byte of 3,000 texts. 15 planted bugs each fail a test, an "8 words" that is off by one among them.
 
@@ -13326,7 +13326,7 @@ Billions of instructions of a load with pieces:
 | `real-swe-smith` | 4.58 (4.56 to 4.63) | 4.56 (4.56 to 4.65) | 1.00 | 1.26 |
 | `real-lmcache` | 3.14 (3.13 to 3.31) | 3.12 (3.11 to 3.12) | 0.99 | 1.39 |
 
-With pieces off the loads are equal (0.96 to 1.00). The segments are the same on every set, and the bytes on disk differ by less than 0.01%.
+With pieces off the loads are equal (0.96 to 1.00). The number of segments is the same on every set, and the bytes on disk differ by less than 0.01%.
 
 **The peak memory of `real-wildchat` went up**: from 1,808 MB (1,779 to 1,851) to 2,115 MB (2,051 to 2,149). Pieces off uses 2,067 MB. The cause is counted below ("The peak memory is the groups at work").
 
@@ -13360,7 +13360,7 @@ With pieces off the loads are equal (0.97 to 1.00). The peak memory with pieces 
 
 **Not all of it is the stitches.** On `real-lmcache` 2.1 of the 12.1 billion are in the JSON of the record for the spool. That source did not change, so the compiler made other code of it. Without that part the change is -5.7%.
 
-**What stays the same.** The document has the same bytes. The plan of before stays in the tests and packs its list of tokens: 40 random stores give the same plans, and both forms give the same document. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 143 bytes outside the range of three runs of `main` (`answers-d758.txt`). Four planted bugs (the number of a word, the order of the seams, the place in the document, the room) each fail a test.
+**What stays the same.** The document has the same bytes. The plan of before stays in the tests and packs its list of tokens: 40 random stores give the same plans, and both forms give the same document. The answers of the five sets are right, the number of segments is the same, and the bytes on disk are at most 143 bytes outside the range of three runs of `main` (`answers-d758.txt`). Four planted bugs (the number of a word, the order of the seams, the place in the document, the room) each fail a test.
 
 ### The spool has the texts as they are (D759)
 
@@ -13400,6 +13400,82 @@ Only on `real-lmcache` the ranges do not meet. Its peak memory went from 665 to 
 
 **Two of them passed at first.** No test read back two large writes from one file of the spool, so a wrong place in the file or a lost end of a buffer went unseen. The first gap was in `main` too. The new test has both cases now.
 
+**A third gap, found by a review.** No test saw a lost error of the last flush of a record. A disk that fills there would show later as a damaged record, not as a full disk. The flush is in `write_raw_buffered` now, and the test gives it room for all but the last byte.
+
+### A table for the letters (D760)
+
+**The cause.** For each character that is not ASCII the tokenizer asked the standard library: is this a letter? That library keeps its letters as a list of distances and adds them up. For the first Russian letter that is 30 numbers, for Hindi 102 and for Thai 344 (`library/core/src/unicode/unicode_data.rs` of Rust 1.99.1).
+
+**The change.** The tokenizer has its own table: two bits for each character, 64 KB in all, made by the compiler from ranges in the source. One question reads one byte.
+
+**A second reason.** The words of a text are a part of the file format. Until now they followed the Unicode version of the compiler. The table is the same with every compiler.
+
+**Which letters.** Those of Unicode 18, as Rust 1.101.0 has them. Every release up to 0.4.0 was built with Rust 1.100.1 or 1.101.0, and the two agree on every character (`unicode-versions.txt`). So the words of every published build stay as they are.
+
+**How that was found.** The first table was made on a Mac with Rust 1.99.1, which has Unicode 17. Its test failed on GitHub, which has 1.101.0: 12,833 characters are letters in Unicode 18 and not in 17. None went away.
+
+Billions of instructions of a load:
+
+| Set | Pieces on, before | Now | Change | Pieces off, before | Now | Change |
+|---|---|---|---|---|---|---|
+| `heavy` | 898.6 | 886.0 | -1.4% | 765.2 | 756.0 | -1.2% |
+| `small` | 378.0 | 373.5 | -1.2% | 304.9 | 301.9 | -1.0% |
+| `real-wildchat` | 398.2 | 370.7 | -6.9% | 357.8 | 337.5 | -5.7% |
+| `real-swe-smith` | 298.5 | 291.1 | -2.5% | 273.4 | 267.0 | -2.3% |
+| `real-lmcache` | 148.1 | 145.7 | -1.6% | 149.7 | 149.3 | -0.3% |
+
+**Five scripts.** Made-up chats of 960 calls, 38 to 128 MB a set, random words of one script each (`languages-d760.txt`). Billions of instructions of a load, medians of 3:
+
+| Script | Pieces on, before | Now | Change | Pieces off, before | Now | Change |
+|---|---|---|---|---|---|---|
+| Thai | 82.5 | 16.9 | -80% | 41.6 | 16.8 | -60% |
+| Hindi | 22.1 | 10.9 | -51% | 14.8 | 10.5 | -29% |
+| Arabic | 10.8 | 6.9 | -36% | 6.8 | 5.3 | -22% |
+| Russian | 9.4 | 6.9 | -27% | 6.2 | 5.3 | -15% |
+| Korean | 5.8 | 5.7 | -1% | 4.3 | 4.3 | 0% |
+
+A load of Thai with pieces cost two times one without. Now the two are equal.
+
+**The new table costs the same.** The counts above and the races below are with the first table. With the letters of Unicode 18 a load of `real-wildchat` has 0.4% less instructions, and one of Thai 0.5% less, medians of 3 (`table-18.txt`).
+
+**What stays the same.** A test compares the table with the rule of before for every character of Unicode, where the compiler has the Unicode version of the table. GitHub does that today. On every compiler a hash guards the table. The answers of the five sets are right, the number of segments is the same, and the bytes on disk are at most 376 bytes outside the range of three runs of `main` (`answers-d760.txt`). 13 planted bugs each fail a test.
+
+**Hostile texts** (`hostile-d760.txt`). The texts that D757 made expensive are cheap now. ASCII texts with long words or only signs still cost more than before D757, and the Thai text with 90 zero width spaces. Instructions for each byte, to find the places of the cuts:
+
+| Text of 1 MB | Before D757 | With D757 | Now |
+|---|---|---|---|
+| Thai and Latin letters, no space | 1,527 | 11,598 | 370 |
+| Zero width spaces only | 190 | 1,169 | 95 |
+| Thai with 90 zero width spaces between two words | 26 | 551 | 55 |
+| One long Thai run | 1,734 | 6,028 | 181 |
+| One word, or signs only | 4 | 41 | 37 to 41 |
+| Plain words | 6 | 3 | 3 |
+
+**The race of D760** (`run17/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.61 (12.55 to 12.78) | 12.93 (12.52 to 13.24) | 1.03 | 1.24 |
+| `small` | 5.67 (5.65 to 5.81) | 5.64 (5.64 to 5.65) | 0.99 | 1.23 |
+| `real-wildchat` | 5.15 (4.99 to 5.16) | 4.88 (4.78 to 4.95) | 0.95 | 1.11 |
+| `real-swe-smith` | 4.51 (4.40 to 4.52) | 4.42 (4.36 to 4.47) | 0.98 | 1.19 |
+| `real-lmcache` | 2.72 (2.68 to 2.81) | 2.68 (2.62 to 2.68) | 0.98 | 1.17 |
+
+Only on `real-wildchat` the ranges do not meet. A second race of `heavy` alone (`run18/`, 4 rounds) gives 0.99 there. With pieces off the loads are 0.97 to 1.01 of before. The peak memory of `real-wildchat` with pieces went from 2,081 to 2,224 MB; pieces off has 2,134 to 2,157.
+
+**The second step of `heavy`** writes 11,921 spans again. With pieces it took 1.11 times as long in the first race and 1.06 times in the second. The ranges meet. The count shows no more work with D760: 265.4 billion instructions, before 266.7 (`second-step-d760.txt`).
+
+**The slow rounds come by chance, before D760 too.** Each round of 7.18 seconds or more has one mark in the counters, and no faster round has it: 7 of 23, three of them without D760. Such a run has the same commits and the same merges.
+
+**What a slow run does.** A stack sampler caught one, with other work on the laptop. Its merge threads were 57% of their time in the system call that writes a file, 4% in a normal run. So the disk was busy. That this is also the cause in the races is likely, not proven.
+
+**Limits.**
+
+- The made-up sets are for a count: no real Thai or Hindi was loaded.
+- Only a build that somebody made with a Rust before 1.100 had other words, for the 12,833 characters. Its store can miss a word with one of them now. 11,328 are one block, U+3D000 to U+3FC3F. The rest are rare too, among them 3 Armenian and 2 Hebrew ones. No repair (ANU-81).
+- Lower case still comes from the standard library. For 20 characters a Rust before 1.100 gives another answer than the releases: U+A7DD, U+A7E2, U+AB6C, U+AB6D and 16 from U+1DF40 to U+1DF7E (ANU-81).
+- To find the places of the cuts, one long ASCII word or a text of signs costs 37 to 41 instructions a byte, 4 before D757. Thai with 90 zero width spaces costs 55, 26 before D757 (ANU-81).
+
 ### The peak memory is the groups at work
 
 **The question.** With D757 the peak of a load of `real-wildchat` with pieces went up by 300 MB. Does a new stage hold memory that no limit counts?
@@ -13437,3 +13513,87 @@ All five sets are under the line of 1.30 now.
 **Limits of the races.** One Mac, 3 rounds for each. Each race is against the commit before it. There is no race of the three changes as one, so the last column is a product of three medians, not a measurement.
 
 **Limits of the counts.** One laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758). The spool is only in a store with no write log (`Durability::None`): a load with a log has the JSON as before.
+
+## F227. A live writer on S3 could lose its store to a second server, with the default lease; repaired
+
+**Status: REPRODUCED and REPAIRED.** Date: 2026-12-28. "Before" is main at 803fddf5, "after" is the same code with the new `writer.rs`. MinIO on one laptop, made-up spans. The machine was shared, so read the ages of a manifest, not the speed.
+
+**What could happen.** A writer holds its store with a lease: 60 s after its newest manifest, another server may start as the writer with no `--s3-take-over`. The writer that is alive then refuses writes. Its writes since its last upload are in its own folder only (with `--s3-ack disk`).
+
+**Two causes.** Both are in the code of every release with `--s3`, from 0.1.0 to 0.4.0 (read, not run).
+
+- An upload counted half a lease from its own begin. (0.1.0 renewed nothing in an upload.) One that began just before the renewal of an idle writer was due renewed after almost a whole lease.
+- An upload that failed sooner than that, again and again, never renewed, although the bucket took manifests.
+
+**The repair (D761).** The next manifest is due half a lease after the newest one was made, whatever the uploader does. A renewal that fails does not end the upload beside it.
+
+**With the default lease of 60 s.** An upload begins 28.8 s after the newest manifest, and one renewal comes 1.9 s late. A second server starts when the newest manifest would be 60.1 s old:
+
+| | The second server took the store |
+|---|---|
+| before | 5 of 5 |
+| after | 0 of 5 |
+
+**How late a renewal can be, after the repair.**
+
+- With no manifest at all, a second server was refused at 59.7 s and took the store at 60.25 s (2 of 2 runs).
+- Every renewal was cut for 25 s, from the moment it was due. Then the network came back, and the writer kept its store (3 of 3).
+- So the room is half of the lease. In an upload that has just begun it is up to a twentieth of the lease less: 27 s of 60 s.
+
+**What the repair does not do.** It gives no more room than half a lease. The test `a_long_upload_keeps_the_lease` had a lease of 2 s, so 1 s of room. One renewal 1.9 s late, 10 runs each, only `writer.rs` differs:
+
+| Lease of the test | Before, passed | After, passed |
+|---|---|---|
+| 2 s | 0 of 10 | 0 of 10 |
+| 6 s | 10 of 10 | 10 of 10 |
+
+So with 2 s the repair does not help, and with 6 s the old code passes too. That test is stable because its lease is now 6 s, not because of the repair. Why it failed on GitHub is not proven.
+
+**Tests.** Each one fails on the code before:
+
+- `an_upload_that_begins_late_keeps_the_lease`: the case of the first table with two real servers and a lease of 10 s (before: 0 of 5 passed, after: 5 of 5).
+- `uploads_that_fail_keep_the_lease`: real servers too, and a bucket that takes manifests and refuses files.
+- `an_upload_that_begins_late_renews_the_lease_in_time` and `an_upload_that_fails_again_and_again_keeps_the_lease`: unit tests.
+
+**Limits.**
+
+- `uploads_that_fail_keep_the_lease` failed once in 156 runs with the repair. It ran with three other tests at the same time. The reason is not known, because the log of that run was not kept. After it, 100 runs of the same four tests had 0 red (`repeats.jsonl`). The tests now say in their message when each manifest came.
+- A cleanup runs in the same thread. One that is longer than half a lease delays the renewal.
+- Not run on Amazon S3.
+
+**Run it.** `results/s3-lease-2026-12-28/README.md`.
+
+## F228. A purge returned while files with the deleted text were still in the folder; now it waits for them
+
+**Status: REPRODUCED and REPAIRED** (counts; no times). Date: 2026-12-28. "Before" is main at e40d0230, "after" is the same code with the repair. One Linux machine with 4 cores, and one Mac.
+
+**What was wrong.** `purge_deleted` returned `Ok` with `segments_with_deleted` 0, and files of a segment that no commit names were in the store folder. The old segment among them holds the text of the deleted traces.
+
+| Build | Before | Now |
+|---|---|---|
+| Linux, normal | 127 of 800 purges | 0 of 4,160 |
+| Linux, `pieces-off-default` | 134 of 800 purges | 0 of 4,160 |
+| macOS, normal | 25 of 800 purges | 0 of 2,000 |
+
+**Since 0.1.0.** The first form of the test left files in 102 of 800 purges on `v0.1.0` and in 100 of 800 on `v0.4.0`.
+
+**The cause.** The merge rule and the purge both merged one segment. Tantivy takes the merge that ends first. The other one kept the old files alive, and Tantivy 0.27 collected no garbage when it ended as not taken.
+
+**How long they stayed.** Until the next commit with a write, the next open by a writer, or a second purge. Not after 3 s, not after a commit with no write, and not after `close`.
+
+**The change (D763).** A merge that is not taken removes its files when it ends (change 21 of our Tantivy). A purge waits until no such merge runs, then collects once more.
+
+**Tests.** `tests/purge_leaves.rs` (8 stores at once; it looks at once, in both indexes, and on Linux for removed files that the process holds) and `a_merge_that_lost_leaves_no_file` (our Tantivy). Eight planted bugs, each found.
+
+**The review** (another model) found no file left in any run. It added `two_purges_at_once` and `crates/tantivy/tests/lost_merge.rs`: three of its eight planted bugs passed the first tests. Longest wait of a purge for a lost merge: 130 ms with two callers, 1,041 ms with eight callers on one store (counts of one shared machine, not a benchmark).
+
+**Limits.**
+
+- Made-up spans, stores of 40 spans. Not run on Windows.
+- An `Export` that began before the delete keeps its files until it is dropped.
+- A purge can now wait for a long merge that lost, also for one of another purge. The wait has no time limit. A lost merge of minutes, in a large store, was not made.
+- A file that the system refuses to remove is only logged, and the purge says `Ok` (not new; ANU-81).
+- A merge that fails while it writes still leaves its part of a new segment until the next commit. Not seen to fail here.
+- A read-only store in another process was not tested.
+
+**Run it.** `PURGE_LEAVES=520 cargo test --release -p magpiedb --test purge_leaves -- --nocapture`. For "before", the same test on main at e40d0230 (100 rounds).

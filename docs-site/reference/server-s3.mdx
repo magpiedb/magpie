@@ -17,7 +17,7 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 | `--s3-ack` | `disk` | Writer: when a write is answered. `disk`: when it is on the local disk. `bucket`: when it is [in the bucket](#an-answer-after-the-bucket). Next release. |
 | `--s3-no-lifecycle-rule` | off | Writer, with `--s3-ack bucket`: you say that no lifecycle rule deletes or moves objects under `<prefix>/cluster/`. For keys that may not read the rules. Next release. |
 | `--s3-upload-interval` | `10s` | Writer: at most one upload per this time. At most half of `--s3-lease`. |
-| `--s3-lease` | `60s` | Writer: a new writer does not start while the newest manifest is younger than the lease of the writer that made it. An idle writer makes a manifest every half lease. |
+| `--s3-lease` | `60s` | Writer: a new writer does not start while the newest manifest is younger than the lease of the writer that made it. A writer makes a manifest at least every half lease. |
 | `--s3-take-over` | off | Writer: start although another writer may hold the store. That writer then stops taking writes. |
 | `--s3-gc-grace` | `30m` | Writer: an object that the store no longer needs is deleted after this time. |
 | `--s3-gc-interval` | `10m` | Writer: how often old objects are deleted. |
@@ -221,7 +221,9 @@ A fenced server:
 
 The lease uses this machine's clock and the bucket's time of the manifest. Clocks wrong by more than the lease break the lease check, but not the fencing, which needs no clock.
 
-Why 60 s: an idle writer renews every 30 s, so one failed renewal does not lose the lease. After a lost machine, a new writer can start one minute later with no flag.
+Why 60 s: a writer renews every 30 s, so a renewal can come almost 30 s late and the writer keeps its store. After a lost machine, a new writer can start one minute later with no flag.
+
+The time that a renewal can be late is half of the lease. With a lease of a few seconds, a short stall of the network can give the store to another writer.
 
 ## A read-only server
 

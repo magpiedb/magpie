@@ -1193,6 +1193,7 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D757 | BUILT. The cutter reads the words around a possible cut and at the end of a text, not all of them. The positions of the pieces are counted only for a text that is cut. Each text is cut at the same places as before (F226). |
 | D758 | BUILT. The words around a seam are written in the packed form of a document at once, not as a list of strings that is copied and then packed. The document has the same bytes. One more type in our Tantivy, `PackedTokens` (F226). |
 | D759 | BUILT. A store with pieces and no write log has its pending spans in the spool with input and output as they are, and only the rest of a span as JSON. The spool has this one layout, also for small writes. The write log does not change (F226). |
+| D760 | BUILT. The tokenizer has its own table for the kind of each character (sign, mark, letter, letter of a pair), two bits for each. It no longer asks the standard library. So the words of a text do not change with the Unicode version of the compiler. The letters are those of Unicode 18 (Rust 1.101.0), as in every release up to 0.4.0, so the file format stays 14. A new Unicode version is a new decision here, never a silent change (F226). |
 
 ## Reads of stored text, with pieces on and off (ANU-72, 2026-12-27)
 
@@ -1258,3 +1259,10 @@ The design: `crates/core/docs/pack-design.md`, sections 4, 6, 7 and 13. The fact
 | D-pack-3-16 | OPEN, for gate 6. A text condition does not find a packed span. No public option makes a pack. |
 | D-pack-3-17 | BUILT. Rule I4 is `testing::pack_rule` (`packs::rule`). |
 
+## The lease of a writer that is alive (2026-12-28)
+
+| id | decision |
+|---|---|
+| D761 | BUILT. A writer renews its lease half a lease after its newest manifest was made, whatever its uploader does (`Up::renew_in`): no wait counts from its own begin. A renewal that fails does not end the upload beside it; only a fenced writer stops. F227. |
+| D762 | DECIDED. No lowest value for `--s3-lease`. The docs say the rule instead: a renewal can come half a lease late, so a lease of a few seconds has very little room. F227. |
+| D763 | BUILT. A purge returns only when no file of a segment that no commit names is in the store folder. A merge that is not taken collects the garbage when it ends (change 21 of our Tantivy), and `purge_deleted` waits while such a merge runs, then collects once more. F228, ANU-159. |

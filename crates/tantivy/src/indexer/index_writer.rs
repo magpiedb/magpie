@@ -485,6 +485,13 @@ impl<D: Document> IndexWriter<D> {
         self.segment_updater.schedule_garbage_collect()
     }
 
+    /// A change of Magpie: says if a merge runs that cannot be taken, because one of its segments is gone (another
+    /// merge of that segment ended first). Until such a merge ends, the files of its old segments and of its new one
+    /// are in the folder, and no commit names them. When it ends it removes them (`SegmentUpdater::end_merge`).
+    pub fn lost_merges(&self) -> FutureResult<bool> {
+        self.segment_updater.schedule_lost_merges()
+    }
+
     /// Deletes all documents from the index
     ///
     /// Requires `commit`ing

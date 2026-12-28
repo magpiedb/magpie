@@ -1,0 +1,40 @@
+{"code": "old", "lease": "2s", "run": 1, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 2, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 3, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 4, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 5, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 6, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 7, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 8, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 9, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "2s", "run": 10, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "old", "lease": "6s", "run": 1, "passed": true}
+{"code": "old", "lease": "6s", "run": 2, "passed": true}
+{"code": "old", "lease": "6s", "run": 3, "passed": true}
+{"code": "old", "lease": "6s", "run": 4, "passed": true}
+{"code": "old", "lease": "6s", "run": 5, "passed": true}
+{"code": "old", "lease": "6s", "run": 6, "passed": true}
+{"code": "old", "lease": "6s", "run": 7, "passed": true}
+{"code": "old", "lease": "6s", "run": 8, "passed": true}
+{"code": "old", "lease": "6s", "run": 9, "passed": true}
+{"code": "old", "lease": "6s", "run": 10, "passed": true}
+{"code": "new", "lease": "2s", "run": 1, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 2, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 3, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 4, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 5, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 6, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 7, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 8, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 9, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "2s", "run": 10, "passed": false, "failedWith": "another writer took the store in the middle of an upload"}
+{"code": "new", "lease": "6s", "run": 1, "passed": true}
+{"code": "new", "lease": "6s", "run": 2, "passed": true}
+{"code": "new", "lease": "6s", "run": 3, "passed": true}
+{"code": "new", "lease": "6s", "run": 4, "passed": true}
+{"code": "new", "lease": "6s", "run": 5, "passed": true}
+{"code": "new", "lease": "6s", "run": 6, "passed": true}
+{"code": "new", "lease": "6s", "run": 7, "passed": true}
+{"code": "new", "lease": "6s", "run": 8, "passed": true}
+{"code": "new", "lease": "6s", "run": 9, "passed": true}
+{"code": "new", "lease": "6s", "run": 10, "passed": true}

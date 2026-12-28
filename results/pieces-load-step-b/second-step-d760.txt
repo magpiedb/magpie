@@ -1,0 +1,45 @@
+The second step of `heavy` with pieces (`magpie-bench extra`: 11,921 spans written again, 3,237 scores), before and after D760.
+
+1. Counts. Each run on a fresh clone of a loaded store. Instructions (billions) and thread switches (thousands) of the whole process
+(macOS, `/usr/bin/time -l`), the merge to one segment after the timer too. Counts, not times: other work ran on the laptop.
+"mark": the most that the writer's account held at once (`budget/w/high`) was 73,748,134 bytes and not 73,533,046.
+
+pieces on  before no mark       runs 22  instructions 266.71 (266.53 to 267.25)  switches    43 ( 37 to  76)
+pieces on  before with the mark runs  2  instructions 271.65 (271.49 to 271.81)  switches   303 (301 to 305)
+pieces on  after  no mark       runs 23  instructions 265.38 (265.18 to 268.18)  switches    43 ( 35 to 189)
+pieces on  after  with the mark runs  1  instructions 267.10 (267.10 to 267.10)  switches   159 (159 to 159)
+pieces off before no mark       runs  3  instructions 261.31 (261.28 to 261.53)  switches    43 ( 41 to  71)
+pieces off after  no mark       runs  3  instructions 260.15 (260.12 to 260.21)  switches    41 ( 40 to  42)
+
+2. The races, pieces on. Seconds of the second step, sorted, with the build and the round. D757 has no such mark (its account is
+counted in another way), so this list begins with D758.
+
+ 6.59  D758  run15 r1  -
+ 6.65  D759  run18 r1  -
+ 6.67  D758  run15 r3  -
+ 6.72  D760  run18 r1  -
+ 6.74  D759  run17 r3  -
+ 6.74  D759  run18 r3  -
+ 6.78  D760  run18 r3  -
+ 6.79  D759  run17 r2  -
+ 6.83  D758  run16 r2  -
+ 6.86  D759  run16 r2  -
+ 6.91  D759  run18 r2  -
+ 7.02  D758  run16 r1  -
+ 7.04  D759  run16 r1  -
+ 7.07  D758  run15 r2  -
+ 7.09  D760  run17 r1  -
+ 7.13  D759  run17 r1  -
+ 7.18  D759  run18 r4  mark
+ 7.53  D758  run16 r3  mark
+ 7.53  D759  run16 r3  mark
+ 7.55  D760  run17 r2  mark
+ 7.62  D760  run17 r3  mark
+ 7.71  D760  run18 r4  mark
+ 7.75  D760  run18 r2  mark
+
+3. Where the three merge threads are, from a stack sampler (macOS `sample`), with D760. The slow run had other work of the laptop
+next to it. It has the mark. "in write": in the system call `write`, for the packed files of the merges.
+
+normal run  3 x 1,032 samples   in write   128  ( 4%)
+slow run    3 x 1,548 samples   in write 2,643  (57%)
