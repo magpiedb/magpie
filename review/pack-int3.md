@@ -1,12 +1,22 @@
-STAGE 1 DONE faf962f9
+INTEGRATED 7b0debdc
 
 # The third integration of the packs: gate 7 joins gate 8, and the points of the review of gate 6b
 
 The branch `claude/pack-int3`, made from `claude/pack-base3`. All pack code is behind the cargo feature
 `test-next-format`, as before. No time was measured: every number here is a count.
 
-**Stage 2 is built and its planted bugs ran. The four whole modes of its last commit are still running:** this page gets
-their counts at the end.
+| mode | passed | failed | ignored |
+|---|---|---|---|
+| plain | 1,160 | 2 | 63 |
+| `--features pieces-off-default` | 1,160 | 2 | 63 |
+| `--features test-next-format` | 1,301 | 2 | 63 |
+| both features | 1,301 | 2 | 63 |
+| `magpie-server` | 540 | 0 | 108 |
+
+- **The 2 failures** are the known ones of `tests/upgrade.rs` for the user root, the same in each mode.
+- **Findings of the review of gate 6b:** 1 to 5 are repaired. Of finding 1 one case is left, and it is a refusal.
+- **One fault of the join itself** was found and repaired: a pack that is made again held the lane of the searches.
+- **main has moved** by 20 commits since the merge. They are not in this branch (see "What is NOT done").
 
 ## What is joined
 
@@ -147,6 +157,21 @@ unit tests of `packs`.
 
 One cloud machine, 4 CPUs, as root, Linux. Two whole runs and the planted bugs ran next to each other.
 
+### The end, on `7b0debdc`
+
+The table at the top. The commits after it change this page and result files only.
+
+```sh
+cargo test --release --no-fail-fast -p magpiedb [--features ..] -- --test-threads=4
+cargo test --release --no-fail-fast -p magpie-server -- --skip the_flags_of_the_login_are_checked
+```
+
+- **The server:** one test waits for ever as root and is left out (known). 106 lines say SKIPPED: the S3 tests, no
+  MinIO here. That is not a pass.
+- `cargo check --workspace --all-targets`: passes. With `--features magpiedb/test-next-format` it passes without the
+  two bindings, as before.
+- `docs/agents/check-split.py` and `check-walls.py`: pass.
+
 ### Stage 1, on `faf962f9`
 
 | mode | passed | failed | ignored |
@@ -164,7 +189,12 @@ One cloud machine, 4 CPUs, as root, Linux. Two whole runs and the planted bugs r
 
 ## With the feature off, the bytes of `origin/main`
 
-Not run yet on this branch.
+`results/pack-gate3/bytes.sh <scratch folder> e40d0230`, on `7b0debdc`: **the same**
+(`results/pack-int3/bytes.txt`).
+
+- 27 of 27 segment files of the span index, both payloads and the names of all 58 files, with pieces on and off.
+- 2,137,398 bytes of answers are the same.
+- **The limit**, as before: one input, one machine; the files of `traces/` are compared by kind and count only.
 
 ## Which files of which gate changed
 
@@ -183,6 +213,10 @@ Not run yet on this branch.
 
 ## What is NOT done
 
+- **main of today is not merged.** 20 commits came during this work (`aab708ae`): a purge that leaves no old segment
+  file, changes of the tokenizer, the lease. They touch `store/delete.rs`, `store.rs` and `tokenizer.rs`. A trial
+  merge has one conflict, in `docs/PLAN.md`. Its result was not built.
+- **The two whole runs of stage 1 that were stopped** were not made again: the runs of the end are whole.
 - **The refusal that is left** (F1, above). To close it, the error text must wait until the texts of the rows are read.
 - **The work limit counts each condition alone.** 8.4 says "ONE call". A trace list with two texts may read twice
   the limit. Found while reading F4, not run, not repaired.
