@@ -12903,6 +12903,12 @@ So the footprint with D752 is at or under the one without pieces on every set. O
 - The queue counted the cuts of a waiting write only when they were made, so it could go over `max_queued_bytes`. Now it has room for them before the write is let in.
 - A test looked for the spool in the wrong folder of a store with generations.
 
+**After a second review.** Three points changed, each with a test that failed before:
+
+- The small queue counted all work. Scores that came without end could keep a write of a load out. Now it counts the writes that go through the thread, and no others.
+- One of several callers at once waited for the write of another one. Now nobody waits: calls that overlap have no order.
+- A write was let in with a smaller number than it then counted, so the store could say `LowSpace` right after it took the write.
+
 **Tests.** Eight in `tests/bulk_pieces.rs`, two in `tests/disk_space.rs` (one on a disk that really fills), and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
 
 - an error that is not told,

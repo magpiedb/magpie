@@ -2513,7 +2513,8 @@ pub(crate) struct Batch {
 
 enum Msg {
     /// `at`: the number of the record, and where it is in the write log or the spool.
-    Op { at: Appended, bytes: usize, op: Prepared },
+    /// `ahead`: it came through the thread next to the caller (`Shared::ahead`).
+    Op { at: Appended, bytes: usize, op: Prepared, ahead: bool },
     /// A write of a load, for the thread `magpie-ahead`, which makes an `Op` of it (ahead.rs).
     Later(ahead::Later),
     /// `testing::read_back`.
@@ -2540,6 +2541,9 @@ enum Msg {
 struct Shared {
     /// Bytes of spans and scores accepted but not yet indexed.
     queued: Mutex<usize>,
+    /// Of those, the writes that go through the thread next to the caller of a load (ahead.rs `queue_limit`). Changed with
+    /// the lock of `queued` only.
+    ahead: std::sync::atomic::AtomicUsize,
     space: Condvar,
     /// The first error of the writer thread. After it, every write and commit fails with this text.
     failed: Mutex<Option<String>>,
@@ -2572,6 +2576,19 @@ struct Shared {
     joining: AtomicBool,
     /// `testing::cached`.
     cached: std::sync::atomic::AtomicU64,
+}
+
+impl Shared {
+    /// A write counts `to` bytes in the queue now, not `from` (0: it has left), and who waits for room looks again.
+    fn recount(&self, from: usize, to: usize, ahead: bool) {
+        let mut queued = self.queued.lock().unwrap();
+        *queued = *queued + to - from;
+        if ahead {
+            self.ahead.store(self.ahead.load(Relaxed) + to - from, Relaxed);
+        }
+        drop(queued);
+        self.space.notify_all();
+    }
 }
 
 /// If a thread of the store ends by a panic, a caller that waits for room in the queue would wait for ever: nobody
@@ -4630,7 +4647,7 @@ impl Writer {
                 },
             };
             match msg {
-                Some(Msg::Op { at, bytes, op }) => {
+                Some(Msg::Op { at, bytes, op, ahead }) => {
                     calm = None; // a commit comes after this write, and it asks the merge rule
                     if shared.failed.lock().unwrap().is_none() {
                         let (part, used) = (Instant::now(), testing::usage(true));
@@ -4648,8 +4665,7 @@ impl Writer {
                     }
                     // Before the bytes leave the queue: the sum of the two (`Front::pending`) never dips.
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed);
-                    *shared.queued.lock().unwrap() -= bytes;
-                    shared.space.notify_all();
+                    shared.recount(bytes, 0, ahead);
                     self.last_op = Instant::now();
                     rest = Some(self.last_op + minute());
                     self.since.get_or_insert(self.last_op);
@@ -6735,19 +6751,21 @@ impl Store {
 
     /// Puts one write in the log and in the queue to the writer thread. `msg`: with the number of the write.
     fn submit(&self, bytes: usize, record: Option<Record>, msg: impl FnOnce(Appended) -> Msg) -> Result<()> {
-        self.submit_under(usize::MAX, bytes, record, msg)
+        self.submit_under(None, bytes, record, msg)
     }
 
-    /// `submit`, but the write waits already while the queue would pass `limit` bytes with it (ahead.rs `queue_limit`).
-    fn submit_under(&self, limit: usize, bytes: usize, record: Option<Record>, msg: impl FnOnce(Appended) -> Msg) -> Result<()> {
+    /// `submit`. `window`: for a write that goes through the thread next to the caller, how much such writes may have in the
+    /// queue (ahead.rs `queue_limit`). Other work does not count there: it could keep the write out for as long as it comes.
+    fn submit_under(&self, window: Option<usize>, bytes: usize, record: Option<Record>, msg: impl FnOnce(Appended) -> Msg) -> Result<()> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         if let Some(m) = f.shared.failed.lock().unwrap().clone() {
             return Err(refuse(format!("the store's writer failed earlier: {m}")));
         }
         // Wait for room first, with no lock held. A write larger than the whole limit goes in alone.
         {
+            let full = |has: usize, limit: usize| has > 0 && has + bytes > limit;
             let mut queued = f.shared.queued.lock().unwrap();
-            while *queued > 0 && *queued + bytes > f.max_queued_bytes.min(limit) {
+            while full(*queued, f.max_queued_bytes) || window.is_some_and(|w| full(f.shared.ahead.load(Relaxed), w)) {
                 // The writer thread makes the room. If it ended by a panic, no room comes (`Writer::run`).
                 if let Some(m) = f.shared.failed.lock().unwrap().clone() {
                     return Err(refuse(format!("the store's writer failed earlier: {m}")));
@@ -6755,6 +6773,9 @@ impl Store {
                 queued = f.shared.space.wait(queued).unwrap();
             }
             *queued += bytes;
+            if window.is_some() {
+                f.shared.ahead.fetch_add(bytes, Relaxed);
+            }
         }
         testing::hold_here(2);
         let sent = (|| {
@@ -6778,8 +6799,7 @@ impl Store {
                 f.kept(seq)
             }
             Err(e) => {
-                *f.shared.queued.lock().unwrap() -= bytes;
-                f.shared.space.notify_all();
+                f.shared.recount(bytes, 0, window.is_some());
                 Err(e)
             }
         }
@@ -6902,10 +6922,8 @@ impl Store {
         let (f, seen) = (self.front.as_ref()?, self.seen.as_ref()?);
         let behind = f.shared.later.load(SeqCst) > 0;
         let large = self.loading() && text_bytes(spans) >= CUT_ASIDE;
+        // (Calls that overlap have no order: each one makes its documents itself, and waits for nobody.)
         if !(large || behind) || f.adding.load(Relaxed) > 1 || testing::lays_out_by_hand() {
-            if behind {
-                ahead::wait_for_none(&f.shared);
-            }
             return None;
         }
         let mut thread = f.ahead.lock().unwrap();
@@ -6931,12 +6949,11 @@ impl Store {
             _ => self.record(&OpRef::Spans { replace, spans: &spans })?,
         };
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans));
-        let (n, bytes) = (spans.len(), spans.iter().map(queued_bytes).sum());
+        let (n, bytes) = (spans.len(), spans.iter().map(queued_bytes).sum::<usize>() + ahead::cuts_room(&spans));
         let spool = if record.is_none() { Wal::record_bytes(replace, &spans)? } else { 0 };
         self.room(record.as_ref().map_or(spool, |r| r.bytes.len()).max(bytes))?;
         let held = ahead::Held::new(&f.shared, spool as u64);
-        let bytes = bytes + ahead::cuts_room(&spans);
-        self.submit_under(ahead::queue_limit(f.max_queued_bytes, bytes), bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places, held }))?;
+        self.submit_under(Some(ahead::queue_limit(f.max_queued_bytes, bytes)), bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places, held }))?;
         if let (Some(m), Some(tally)) = (&self.mask, masked) {
             m.count(&tally);
         }
@@ -6998,7 +7015,7 @@ impl Store {
         // of the write is never less than its record in the write log: the count of a span has its input, its
         // output and its error, and its record has its attributes and its events too.
         self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;
-        self.submit(bytes, record, |at| Msg::Op { at, bytes, op })?;
+        self.submit(bytes, record, |at| Msg::Op { at, bytes, op, ahead: false })?;
         // Counted when the write is accepted: a batch that was refused masked nothing in the store.
         if let (Some(m), Some(tally)) = (&self.mask, masked) {
             m.count(&tally);
@@ -7091,7 +7108,7 @@ impl Store {
             // in the log, and what is accepted counts in the queue and in the index until its commit.
             let bytes = scores.iter().map(score_bytes).sum::<usize>().max(record.as_ref().map_or(0, |r| r.bytes.len()));
             self.room(bytes)?;
-            self.submit(bytes, record, |at| Msg::Op { at, bytes, op: Prepared::Scores(docs, bytes) })?;
+            self.submit(bytes, record, |at| Msg::Op { at, bytes, op: Prepared::Scores(docs, bytes), ahead: false })?;
         }
         if let Some((m, tally)) = masked {
             m.count(&tally);
@@ -7104,7 +7121,7 @@ impl Store {
     /// privacy (many traces, a user, a session, an answer that says what went, the bytes off the disk), use
     /// `delete_traces` and `purge_deleted`.
     pub fn delete_trace(&self, trace_id: &str) -> Result<()> {
-        self.submit(0, self.record(&OpRef::DeleteTrace(trace_id))?, |at| Msg::Op { at, bytes: 0, op: Prepared::DeleteTrace(trace_id.to_string()) })
+        self.submit(0, self.record(&OpRef::DeleteTrace(trace_id))?, |at| Msg::Op { at, bytes: 0, op: Prepared::DeleteTrace(trace_id.to_string()), ahead: false })
     }
 
     /// Retention: removes every span that started before `cutoff_ms`, rounded DOWN to a whole hour (the saved sums

@@ -11,9 +11,10 @@
 //!   in the log then too. With none (`Durability::None`) nothing is promised before a commit: an error here fails the store,
 //!   as one of the writer thread does, and that commit and every later call say so.
 //! - The cuts. What repeats is known from the texts that were cut before (`Seen`), so they are cut in the order of the
-//!   calls: while this thread has a write, the next one goes behind it, or waits until the thread has none (`Store::ahead`).
+//!   calls: while this thread has a write, the next one goes behind it (`Store::ahead`).
 //! - The memory. A write counts in the queue (`Shared::queued`) from its call until the writer thread has it.
-//! - Several callers at once make their documents themselves, side by side, as they did (`Store::add`).
+//! - Several callers at once make their documents themselves, side by side, as they did (`Store::add`). They have no order
+//!   between them, so none waits for this thread.
 
 use std::io::Write;
 
@@ -46,11 +47,8 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        // With the lock of the wait below, so that nobody misses the call between a look and a wait.
-        let _queued = self.0.queued.lock().unwrap_or_else(|e| e.into_inner());
         self.0.unspooled.fetch_sub(self.1, Relaxed);
         self.0.later.fetch_sub(1, SeqCst);
-        self.0.space.notify_all();
     }
 }
 
@@ -62,19 +60,11 @@ pub(super) fn cuts_room(spans: &[Span]) -> usize {
     text_bytes(spans) / (crate::cut::TARGET / 4) * (2 * size_of::<(usize, u32)>() + size_of::<crate::cut::PieceId>())
 }
 
-/// How much may be in the queue with a write of so many bytes that goes to the thread: three of its size, or a quarter of
-/// `Options::max_queued_bytes`. One is at the writer thread, one in work here and one is ready; more only wait in memory (the
+/// How much the writes that go to the thread may have in the queue (`Shared::ahead`), with one of so many bytes: three of its
+/// size, or a quarter of `Options::max_queued_bytes`. One is at the writer thread, one in work here and one is ready; more only wait in memory (the
 /// queue filled up to its limit, F221).
 pub(super) fn queue_limit(most: usize, bytes: usize) -> usize {
     (most / 4).max(bytes.saturating_mul(3))
-}
-
-/// Waits until the thread has no write, or the store has failed.
-pub(super) fn wait_for_none(shared: &Shared) {
-    let mut queued = shared.queued.lock().unwrap();
-    while shared.later.load(SeqCst) > 0 && shared.failed.lock().unwrap().is_none() {
-        queued = shared.space.wait(queued).unwrap();
-    }
 }
 
 pub(super) struct Ahead {
@@ -101,8 +91,7 @@ impl Ahead {
                         Ok(op) => op,
                         Err(e) => {
                             self.shared.failed.lock().unwrap().get_or_insert_with(|| e.to_string());
-                            *self.shared.queued.lock().unwrap() -= bytes;
-                            self.shared.space.notify_all();
+                            self.shared.recount(bytes, 0, true);
                             continue;
                         }
                     }
@@ -142,11 +131,8 @@ impl Ahead {
             }
         };
         let (made, op) = prepare_spans_how(&self.fields, spans, replace, marks, places, self.keep, false)?;
-        let mut queued = self.shared.queued.lock().unwrap();
-        *queued = *queued + made - bytes; // the room for the cuts that they did not need goes back
-        drop(queued);
-        self.shared.space.notify_all();
+        self.shared.recount(bytes, made, true); // the room for the cuts that they did not need goes back
         self.seen.ahead.fetch_add(1, Relaxed);
-        Ok(Msg::Op { at, bytes: made, op })
+        Ok(Msg::Op { at, bytes: made, op, ahead: true })
     }
 }

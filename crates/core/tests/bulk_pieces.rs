@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use magpiedb::testing::{self, BulkLimits};
@@ -690,7 +691,7 @@ fn the_calls_after_a_write_that_is_prepared_keep_their_order() {
 fn a_small_write_behind_a_large_one_is_cut_after_it() {
     let texts = [1, 2].map(|t| chat(t, 120));
     assert!(texts.iter().all(|t| t.len() < 512 << 10 && 2 * t.len() > 512 << 10), "one is a small write, two are a large one");
-    let load = |durability, slow: bool, callers: bool| {
+    let load = |durability, slow: bool| {
         let dir = Dir::new("behind");
         let st = open(&dir.0, Options { durability, ..opts(true) }, Some(groups_of(200 << 10)));
         st.write(steps(1000, 3)).unwrap();
@@ -702,39 +703,110 @@ fn a_small_write_behind_a_large_one_is_cut_after_it() {
         if !slow {
             let _ = testing::read_back(&st); // the thread has made it
         }
-        if callers {
-            // Two callers, each with a trace of its own.
-            let start = std::sync::Barrier::new(2);
-            std::thread::scope(|s| {
-                for t in 0..2 {
-                    let (st, start, step) = (&st, &start, &step);
-                    s.spawn(move || {
-                        start.wait();
-                        (2..6).for_each(|k| assert!(st.write(vec![step(t, k)]).is_ok()));
-                    });
-                }
-            });
-        } else {
-            (0..2).for_each(|t| assert!(st.write(vec![step(t, 2)]).is_ok()));
-        }
+        (0..2).for_each(|t| assert!(st.write(vec![step(t, 2)]).is_ok()));
         st.commit().unwrap();
         check("a small write behind a large one", &st);
         testing::piece_counts(&st)
     };
     for durability in [Durability::None, Durability::Os] {
-        for callers in [false, true] {
-            let (first, behind) = (load(durability, false, callers), load(durability, true, callers));
-            assert_eq!(behind[..15], first[..15], "{durability:?}, two callers: {callers}");
-            assert!(first[1] >= 4, "the later copies point to the first: {first:?}");
+        let (first, behind) = (load(durability, false), load(durability, true));
+        assert_eq!(behind[..15], first[..15], "{durability:?}");
+        assert!(first[1] >= 2, "the later copies point to the first: {first:?}");
+    }
+}
+
+/// Lets a thread that a test holds go on, also after a failed assert.
+struct LetGo(Arc<testing::Hold>);
+
+impl LetGo {
+    fn wait(&self) {
+        while !self.0.waiting.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
+}
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.release.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Does the write return while another thread stands still? (True or false after 20 seconds, and it returns in the end.)
+fn returns<'s, 'e: 's>(s: &'s std::thread::Scope<'s, 'e>, st: &'e Store, spans: Vec<Span>) -> bool {
+    let (done, back) = std::sync::mpsc::channel();
+    s.spawn(move || {
+        st.write(spans).unwrap();
+        let _ = done.send(());
+    });
+    back.recv_timeout(Duration::from_secs(20)).is_ok()
+}
+
+/// Calls that overlap have no order between them. So one of several callers makes its documents itself and waits for nobody,
+/// also while the thread next to the callers has a write, or a caller of that thread stands still.
+#[test]
+fn a_caller_next_to_another_one_does_not_wait_for_its_write() {
+    let writes = large_writes();
+    let dir = Dir::new("overlap");
+    let st = open(&dir.0, opts(true), Some(groups_of(200 << 10)));
+    st.write(steps(1000, 3)).unwrap();
+    let _ = testing::read_back(&st); // the load is on
+    let hold = LetGo(Arc::default());
+    std::thread::scope(|s| {
+        let first = hold.0.clone();
+        let (st, writes) = (&st, &writes);
+        s.spawn(move || {
+            testing::HOLD.set(Some((2, first))); // in its call, before the lock of the log
+            st.write(writes[0].clone()).unwrap();
+        });
+        hold.wait();
+        let (large, small) = (returns(s, st, writes[1].clone()), returns(s, st, steps(2000, 2)));
+        drop(hold);
+        assert!(large && small, "a large write and a small one next to a caller that stands still: {large} {small}");
+    });
+    st.commit().unwrap();
+    assert_eq!(testing::cuts_aside(&st)[1], 1, "the first write alone went through the thread");
+    check("several callers", &st);
+    assert_eq!(st.span_count() as usize, 5 + writes[0].len() + writes[1].len());
+}
+
+/// The small queue of the thread next to the caller counts the writes that go through it, and no other work: scores that keep
+/// the queue of the store over a quarter of `max_queued_bytes` do not keep a write of a load out.
+#[test]
+fn other_work_in_the_queue_does_not_keep_a_write_of_a_load_out() {
+    let dir = Dir::new("window");
+    let st = open(&dir.0, Options { max_queued_bytes: 16 << 20, ..opts(true) }, Some(groups_of(200 << 10)));
+    st.write(steps(1000, 3)).unwrap();
+    let _ = testing::read_back(&st); // the load is on
+    let hold = LetGo(Arc::default());
+    testing::hold_between_commits(&st, hold.0.clone());
+    std::thread::scope(|s| {
+        let st = &st;
+        s.spawn(|| st.commit().unwrap());
+        hold.wait(); // the writer thread takes nothing out of the queue
+        for n in 0..8 {
+            st.write_scores(vec![Score { comment: Some("word ".repeat(1 << 18)), ..Score::new("t1", format!("note{n}"), 1.0, n) }]).unwrap();
+        }
+        assert!(testing::pending_bytes(st)[0] > 8 << 20, "the scores wait");
+        let got = returns(s, st, text_of_a_large_write(1));
+        drop(hold);
+        assert!(got, "the write waits for the scores");
+    });
+    st.commit().unwrap();
+    assert_eq!((testing::cuts_aside(&st)[1], testing::pending_bytes(&st)[0]), (1, 0), "it went through the thread");
+    check("scores next to a load", &st);
+}
+
+/// Four spans with a long text each: one large write.
+fn text_of_a_large_write(n: u64) -> Vec<Span> {
+    (0..4).map(|t| span(t, n, n as i64, chat(t, 130), String::new())).collect()
 }
 
 /// The queue of a load has room for what the cuts of a write will hold BEFORE the write is let in, so it never passes
 /// `max_queued_bytes`; and with the thread next to the caller at most three writes of one size are in it.
 #[test]
 fn the_queue_of_a_load_has_room_for_the_cuts_and_holds_three_writes() {
-    let text = |n: u64| (0..4).map(|t| span(t, n, n as i64, chat(t, 130), String::new())).collect::<Vec<_>>();
+    let text = text_of_a_large_write;
     let base: usize = text(0).iter().map(|s| s.input.len() + 4096).sum();
     // The texts of two writes fill the first queue: with their cuts they do not fit. The second has room for many.
     for (most, waiting) in [(2 * base, 1), (11 * base, 3)] {
