@@ -228,7 +228,7 @@ jobs:
       - if: matrix.part == 1
         run: cargo test --release --locked -p magpie-server --doc
   # Every S3 test of tests/s3.rs against a local MinIO (S3_TESTS=require: a missing MinIO fails).
-  # The 8 tests of an upgrade print NOT RUN in the normal build: they run in the build with the test format, against
+  # The tests of an upgrade print NOT RUN in the normal build: they run in the build with the test format, against
   # the server of the normal build. The job `s3_results` checks that each test of the list passed in one of the two.
   s3:
     needs: changes
@@ -254,6 +254,17 @@ jobs:
       - run: |
           minio=$(.github/minio.sh "$RUNNER_TEMP/minio")
           echo "MINIO_BIN=$minio" >> "$GITHUB_ENV"
+      # Two tests compare this build with the release before `--s3-ack` (`ack_off_is_as_the_release_before`,
+      # `ack_an_older_server_is_refused`). They need the real server of 0.4.0, checked by its SHA-256.
+      - if: matrix.build == 'normal'
+        run: |
+          name=magpie-server-0.4.0-linux-x64
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "https://github.com/magpiedb/magpie/releases/download/v0.4.0/$name.tar.gz"
+          echo "cf48126c95efbc8fc068dd3eba9b02384957e3ac6c16c02020169bbec0808a5f  $name.tar.gz" | sha256sum -c -
+          tar -xzf "$name.tar.gz"
+          "$name/magpie-server" --version | grep -F 0.4.0
+          echo "MAGPIE_RELEASE_BIN=$RUNNER_TEMP/$name/magpie-server" >> "$GITHUB_ENV"
       # The harness starts its own MinIO on 127.0.0.1:0 only when no bucket is named.
       - if: matrix.build == 'normal'
         run: |
