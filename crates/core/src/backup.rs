@@ -1,8 +1,10 @@
 //! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D431, and D545 to D547 of ANU-136).
 //!
 //! The copy is the last commit of the store: both `meta.json` at one write-log number, and the segment files that
-//! they name. Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them is a
-//! whole store as of that commit, whatever the writer does meanwhile. Nothing else of the folder is copied: not the
+//! they name, and the pack files that the payload of the span index names (docs/pack-design.md section 10; a build
+//! with packs only). Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them
+//! is a whole store as of that commit, whatever the writer does meanwhile. Of `packs/` only the named files are
+//! copied: never the files of a pack job in work, which hold text too. Nothing else of the folder is copied: not the
 //! write log (every record up to the commit is in the indexes, and the records after it are not part of the
 //! backup), not the spool, the locks, the mark of a damaged log, or the note and the lock of an S3 writer.
 //!
@@ -250,6 +252,9 @@ fn snapshot(root: &Path, from: &Path, waiting: &mut dyn FnMut(&str)) -> Result<S
             (Some(a), Some(b)) if a == b => {
                 let [spans_meta, traces_meta] = metas.clone();
                 let point = CommitPoint { wal_seq: a, spans_meta, traces_meta };
+                if let Some(between) = testing::BACKUP_READ.with_borrow_mut(|b| b.take()) {
+                    between();
+                }
                 match open_all(from, &point)? {
                     Ok(files) => return Ok(Snapshot { point, files }),
                     Err(gone) => Some(gone),
@@ -462,6 +467,11 @@ const CHUNK: usize = 1 << 20;
 /// removes the mark. Returns the count of files copied (both `meta.json` included).
 fn copy(snap: &Snapshot, to: &Path, steps: &mut Steps) -> Result<usize> {
     fs::create_dir(to.join(TRACES_DIR)).map_err(|e| full(e, to))?;
+    // The packs of the commit (docs/pack-design.md section 10): only a store with packs has the folder.
+    let packs = snap.files.iter().any(|h| h.rel.starts_with(crate::packs::DIR));
+    if packs {
+        fs::create_dir(to.join(crate::packs::DIR)).map_err(|e| full(e, to))?;
+    }
     let mut buf = vec![0u8; CHUNK];
     let mut copied = 0usize;
     for h in &snap.files {
@@ -491,6 +501,9 @@ fn copy(snap: &Snapshot, to: &Path, steps: &mut Steps) -> Result<usize> {
         steps.step("meta");
     }
     flush_folder(&to.join(TRACES_DIR))?;
+    if packs {
+        flush_folder(&to.join(crate::packs::DIR))?;
+    }
     flush_folder(to)?;
     steps.step("flush");
     crate::door::write_record(to).map_err(|e| match e {

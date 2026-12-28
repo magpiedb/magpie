@@ -32,7 +32,8 @@ use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::{Directory, HasLen, Index, Searcher, TantivyDocument, Term};
 
 use super::delete::ByNum;
-use super::{commit_seq, commit_seq_as, live_files, payload_seq_as, readers, refuse, span_sizes, testing, Durability, Options, Store, Undo, WriterLock, TRACES_DIR};
+use super::{commit_seq, commit_seq_as, live_files, payload_packs, payload_seq_as, readers, refuse, span_sizes, testing, Carried, Durability, Options, Store, Undo, WriterLock, TRACES_DIR};
+use crate::packs::{self, Named};
 use crate::dir::IndexDir;
 use crate::export::{Entry, Export, Rows};
 use crate::ordered::{ordered, Out};
@@ -378,7 +379,8 @@ impl Sums {
 
 /// Some spans or some scores of a source, in the order of the walk.
 enum Part {
-    Spans(Vec<Span>),
+    /// With each span: where its texts are, when it is a packed span that is carried (it then has no text here).
+    Spans(Vec<(Span, Option<Carried>)>),
     Scores(Vec<Score>),
 }
 
@@ -397,7 +399,8 @@ impl Workers {
     /// `alone`: nothing else works meanwhile (the walk of `verify`).
     fn of(opts: &Options, source: &Source, alone: bool) -> Workers {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let many = source.next_piece == 0 && crate::bulk::limits(opts, cores, 0).is_some();
+        // (A pack whose rows become live spans is read through one reader of packs, in the order of the walk.)
+        let many = source.next_piece == 0 && !source.unpack && crate::bulk::limits(opts, cores, 0).is_some();
         let threads = match testing::UPGRADE_WORKERS.load(Relaxed) {
             0 if !many => 1,
             0 if alone => cores.clamp(1, 16),
@@ -405,7 +408,7 @@ impl Workers {
             // waits for a CPU: on 16 CPUs 8 threads took 15.5 s where 4 took 24.7 s, and 16 took 12.7 s with 0.6 GB
             // more memory (results/anu118-finish).
             0 => (cores / 2).clamp(2, 8),
-            n if source.next_piece == 0 => n,
+            n if source.next_piece == 0 && !source.unpack => n,
             _ => 1,
         };
         Workers { threads, memory: (threads as u64 * 4 * PART_LINES).min(256 << 20) }
@@ -440,6 +443,53 @@ struct Source {
     trace_seq: u64,
     apart: Option<Apart>,
     next_piece: u64,
+    /// The packs that the commit of the span index names, open as files, and the id of the next one (packs.rs).
+    /// None and 0 in a build with no packs.
+    packs: std::sync::Arc<packs::Set>,
+    next_pack: u64,
+    /// Of them, those that the upgrade CARRIES (`carried_packs`): a live document names them, and this build keeps
+    /// their format. In the order of the commit.
+    carried: Vec<Named>,
+    carry: crate::export::Carry,
+    /// A live document names a pack that is not carried: its rows are read and become live spans. How many packs.
+    unpack: bool,
+    unpacked: u64,
+    /// The walk gives each carried span what a summary keeps of its texts (`part`). false: the walk of `verify`.
+    previews: bool,
+}
+
+/// Which packs of a source an upgrade carries as files (docs/pack-design.md section 10), and "a live document
+/// names another one". A pack is carried when a live document names it and this build keeps its format.
+///
+/// This build has ONE pack format, and a reader that takes a file takes its format: so every pack is carried. A
+/// later build that reads an old format and does not keep it puts its rule here; `testing::UPGRADE_UNPACK` stands
+/// in for it. A pack with no live row is not carried: nothing names its rows, and a round of the store would let
+/// it go.
+fn carried_packs(fields: &Fields, spans: &Searcher, set: &packs::Set, new: bool) -> Result<(Vec<Named>, u64)> {
+    let named = set.named();
+    if named.is_empty() {
+        return Ok((named, 0));
+    }
+    let mut live: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    for seg in spans.segment_readers() {
+        if packs::row_column(fields, seg)?.is_none() {
+            continue;
+        }
+        let of = seg.fast_fields().u64(f::PK_PACK)?;
+        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+            live.extend(of.first(doc));
+        }
+    }
+    let not = if new { 0 } else { testing::UPGRADE_UNPACK.load(Relaxed) };
+    let kept = |id: u64| not != u64::MAX && (id >= 64 || not & (1 << id) == 0);
+    let mut carried = Vec::new();
+    for n in named.into_iter().filter(|n| live.contains(&n.id) && kept(n.id)) {
+        // The footer of a carried file is read once: its id, its generation, a format that this build takes.
+        set.get(n.id)?.footer_facts()?;
+        carried.push(n);
+    }
+    let unpacked = live.iter().filter(|id| !carried.iter().any(|n| n.id == **id)).count() as u64;
+    Ok((carried, unpacked))
 }
 
 impl Source {
@@ -470,7 +520,56 @@ impl Source {
         let [spans, traces] = readers(&index, &tindex)?.map(|r| r.searcher());
         let next_piece = span_sizes(&index).2;
         let apart = if trace_seq > span_seq { Some(Source::apart(&fields, &traces)?) } else { None };
-        Ok(Source { fields, index, tindex, spans, traces, span_seq, trace_seq, apart, next_piece })
+        // The packs of the commit of the span index, open as files: a lost one stops the upgrade before it changes
+        // anything. `new`: the generation that an upgrade made carries all that it names.
+        let (named, next_pack) = match index.load_metas()?.payload {
+            Some(p) if fields.pk.is_some() => payload_packs(&p, &what)?,
+            _ => (Vec::new(), 0),
+        };
+        let packs = packs::Set::open(&IndexDir::open(live).map_err(tantivy::TantivyError::from)?, &named, &packs::Set::none())?;
+        let (carried, unpack) = carried_packs(&fields, &spans, &packs, false)?;
+        let carry = std::sync::Arc::new(carried.iter().map(|n| n.id).collect());
+        Ok(Source { fields, index, tindex, spans, traces, span_seq, trace_seq, apart, next_piece, packs, next_pack, carried, carry, unpack: unpack > 0, unpacked: unpack, previews: true })
+    }
+
+    /// The source that `verify` reads: a generation that an upgrade built. Every pack that it names is carried.
+    fn open_new(gen: &Path) -> Result<Source> {
+        let mut new = Source::open(gen, SCHEMA_VERSION)?;
+        (new.carried, new.unpacked) = carried_packs(&new.fields, &new.spans, &new.packs, true)?;
+        new.carry = std::sync::Arc::new(new.carried.iter().map(|n| n.id).collect());
+        (new.unpack, new.previews) = (new.unpacked > 0, false);
+        Ok(new)
+    }
+
+    /// What the summary of a trace keeps of its input and of its output, and the span that gave each: (span id,
+    /// text). For the kept texts of a carried span (`part`). None: the source has no summary to trust for it (it
+    /// stopped between its two commits, or the trace has none).
+    fn summary_texts(&self, trace_id: &str) -> Result<Option<[Option<(String, Box<str>)>; 2]>> {
+        if self.apart.is_some() {
+            return Ok(None);
+        }
+        let fs = &self.fields;
+        let q = TermQuery::new(Term::from_field_text(fs.tr_id, trace_id), IndexRecordOption::Basic);
+        let Some(addr) = self.traces.search(&q, &DocSetCollector)?.into_iter().min() else { return Ok(None) };
+        let d: TantivyDocument = self.traces.doc(addr)?;
+        let mut root: Option<String> = None;
+        let mut out = [None, None];
+        for (which, out) in out.iter_mut().enumerate() {
+            let Some(text) = d.get_first(fs.tr_texts[which]).and_then(|v| v.as_str()) else { continue };
+            let from = match d.get_first(fs.tr_from[which]).and_then(|v| v.as_str()) {
+                Some(id) => id.to_string(),
+                // Not named: the root span.
+                None => {
+                    if root.is_none() {
+                        let col = self.traces.segment_reader(addr.segment_ord).fast_fields().str(f::TR_ROOT_SPAN_ID)?;
+                        root = Some(col.map(|c| super::column_text(&c, addr.doc_id)).transpose()?.flatten().unwrap_or_default());
+                    }
+                    root.clone().unwrap_or_default()
+                }
+            };
+            *out = Some((from, text.into()));
+        }
+        Ok(Some(out))
     }
 
     /// The commit record of the traces index says what its last commit was (`Writer::repair` reads the same).
@@ -557,7 +656,11 @@ impl Source {
             sums.and(part);
             Ok(())
         };
-        let exports = [Export::spans_of(&self.spans, &*self.span_query(), self.fields)?, Export::scores_of(&self.traces, &*self.of_type(DOC_SCORE), self.fields)?];
+        let spans = match self.packs.is_empty() {
+            true => Export::spans_of(&self.spans, &*self.span_query(), self.fields)?,
+            false => Export::carrying(&self.spans, self.packs.clone(), self.carry.clone(), &*self.span_query(), self.fields)?,
+        };
+        let exports = [spans, Export::scores_of(&self.traces, &*self.of_type(DOC_SCORE), self.fields)?];
         for mut export in exports {
             let part = |rows: Vec<(Entry, String)>| -> Result<(T, Sums)> {
                 let (part, sums) = self.part(rows)?;
@@ -619,11 +722,43 @@ impl Source {
     fn part(&self, rows: Vec<(Entry, String)>) -> Result<(Part, Sums)> {
         let mut sums = Sums::default();
         let (mut spans, mut scores) = (Vec::new(), Vec::new());
+        // For the carried spans of this part: the kept texts of the summary of each trace, and the frames of the
+        // previews that only a pack can give.
+        let mut summaries: std::collections::HashMap<String, Option<[Option<(String, Box<str>)>; 2]>> = std::collections::HashMap::new();
+        let mut frames = packs::Frames::new(packs::CALL_FRAMES);
         for (entry, line) in rows {
             match entry {
                 Entry::Span(span) => {
                     (sums.spans, sums.span_sum) = (sums.spans + 1, sums.span_sum.wrapping_add(hash(&line)));
-                    spans.push(*span);
+                    spans.push((*span, None));
+                }
+                Entry::Carried(span, mut carried) => {
+                    (sums.spans, sums.span_sum) = (sums.spans + 1, sums.span_sum.wrapping_add(hash(&line)));
+                    if self.previews {
+                        testing::UPGRADE_PACKS[3].fetch_add(1, Relaxed);
+                    }
+                    if self.previews && carried.has.contains(&true) {
+                        if !summaries.contains_key(&span.trace_id) {
+                            summaries.insert(span.trace_id.clone(), self.summary_texts(&span.trace_id)?);
+                        }
+                        carried.kept = match &summaries[&span.trace_id] {
+                            // The summary of the source names the span of each preview and has its text. A span
+                            // that gave none keeps none: the new summary takes the same span, by the same rule.
+                            Some(of) => {
+                                let kept: [Box<str>; 2] = std::array::from_fn(|i| match &of[i] {
+                                    Some((id, text)) if carried.has[i] && *id == span.span_id => text.clone(),
+                                    _ => "".into(),
+                                });
+                                kept.iter().any(|t| !t.is_empty()).then_some(kept)
+                            }
+                            // No summary to trust: the first characters of the row, from its pack.
+                            None => {
+                                testing::UPGRADE_PACKS[4].fetch_add(1, Relaxed);
+                                Some(self.packs.texts(carried.pack, carried.row, Some(crate::trace::KEPT_PREVIEW_CHARS), &mut frames)?.map(String::into_boxed_str))
+                            }
+                        };
+                    }
+                    spans.push((*span, Some(carried)));
                 }
                 Entry::Score(score) => {
                     if let Some(Apart::Plain { score_keys, .. }) = &self.apart {
@@ -733,7 +868,7 @@ impl OldCopy {
                 if g < live_gen {
                     old.gens.push(e.path());
                 }
-            } else if is_dir && [TRACES_DIR, "wal", wal::SPOOL_DIR].contains(&name.as_str()) {
+            } else if is_dir && [TRACES_DIR, "wal", wal::SPOOL_DIR, packs::DIR].contains(&name.as_str()) {
                 old.root.push(e.path());
             } else if !is_dir && store_file(&name) {
                 old.root.push(e.path());
@@ -939,6 +1074,9 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         source.checksums(&live, &what, Workers::of(opts, &source, true).threads, progress, (1, [0, 100]))?;
         Ok((source, tail, source_bytes))
     })?;
+    testing::UPGRADE_PACKS.iter().for_each(|n| n.store(0, Relaxed));
+    testing::UPGRADE_PACKS[2].store(source.unpacked, Relaxed);
+    let source_packs = source.packs.clone();
     let mut report = UpgradeReport {
         from,
         to: SCHEMA_VERSION,
@@ -961,6 +1099,11 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
 
     // 3 to 5, and the first steps of publish: a failure removes the new folder, and the store is the source.
     let built = (|| -> Result<State> {
+        // The packs first (docs/pack-design.md section 10): a hard link of each file in the new folder, or a copy.
+        // Only a source with packs has the step.
+        if !source.carried.is_empty() {
+            steps.run("carry-packs", || carry_packs(root, &live, &gen, &source, source_bytes, tail.bytes, opts))?;
+        }
         let sums = steps.run("build", || build(root, &gen, &source, opts, progress))?;
         (report.spans, report.scores) = (sums.spans, sums.scores);
         report.traces = steps.run("verify", || verify(&gen, &source, &sums, opts, progress))?;
@@ -1008,6 +1151,8 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         Ok(state)
     })();
     drop(source);
+    testing::UPGRADE_PACKS[5].store(source_packs.counts[1].load(Relaxed), Relaxed);
+    drop(source_packs);
     let state = match built {
         Ok(state) => state,
         Err(e) => {
@@ -1054,6 +1199,47 @@ pub(super) fn finish_auto(root: &Path, live: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The packs of the source in `gen/packs/`, before the build store opens there (docs/pack-design.md section 10): a
+/// HARD LINK of each carried file, or a copy where the volume makes no link. A pack file never changes, so the two
+/// folders can share its bytes: each has a name of its own, and removing one leaves the other (the undo, the
+/// finalize, a purge). A copy is flushed; then the folder.
+fn carry_packs(root: &Path, live: &Path, gen: &Path, source: &Source, source_bytes: u64, tail_bytes: u64, opts: &Options) -> Result<()> {
+    let (from, to) = (live.join(packs::DIR), gen.join(packs::DIR));
+    fs::create_dir(&to)?;
+    let no_links = testing::UPGRADE_NO_LINKS.load(Relaxed);
+    let mut asked = false;
+    for (i, n) in source.carried.iter().enumerate() {
+        n.check()?;
+        let (a, b) = (from.join(&n.file), to.join(&n.file));
+        if !no_links && fs::hard_link(&a, &b).is_ok() {
+            testing::UPGRADE_PACKS[0].fetch_add(1, Relaxed);
+        } else {
+            // Copies need the room of the files: asked once, for this file and all after it.
+            if !std::mem::replace(&mut asked, true) {
+                let left: u64 = source.carried[i..].iter().map(|n| n.len).sum();
+                if let Some((need, free, _)) = room_numbers(root, source_bytes, tail_bytes, opts.min_free_bytes) {
+                    if free < need.saturating_add(left) {
+                        let mb = |b: u64| b.div_ceil(1 << 20);
+                        return Err(Error::Io(std::io::Error::new(
+                            std::io::ErrorKind::StorageFull,
+                            format!("DISK_FULL: the upgrade of {} must copy {} MB of pack files (the volume makes no hard link), and needs {} MB free with them: {} MB are free. Nothing was changed", root.display(), mb(left), mb(need.saturating_add(left)), mb(free)),
+                        )));
+                    }
+                }
+            }
+            let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&b)?;
+            std::io::copy(&mut File::open(&a)?, &mut out)?;
+            flushed(&out, &b)?;
+            testing::UPGRADE_PACKS[1].fetch_add(1, Relaxed);
+        }
+        let len = fs::metadata(&b)?.len();
+        if len != n.len {
+            return Err(refuse(format!("{}: the pack file has {len} bytes in the new folder, and the commit names a file of {} bytes. Nothing was changed", b.display(), n.len)));
+        }
+    }
+    flush(&to)
+}
+
 /// State 3: every live span and score of the source into a store on `gen`.
 fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &UpgradeProgress) -> Result<Sums> {
     let build = Options {
@@ -1078,7 +1264,12 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
         ..opts.clone()
     };
     // Every commit of the build store holds the commit number of the source.
-    let store = Store::open_in(root, gen, build.clone(), Some(source.base_seq()))?;
+    // A source that ever had a pack: the new store names the carried ones, and goes on with the id of the next pack
+    // (an id is never used twice, also when no pack is carried).
+    let store = match source.next_pack {
+        0 => Store::open_in(root, gen, build.clone(), Some(source.base_seq()))?,
+        next => Store::open_carrying(root, gen, build.clone(), Some(source.base_seq()), (source.carried.clone(), next))?,
+    };
     let change = AtomicU8::new(testing::UPGRADE_CHANGE.get());
     progress.part(2, [0, 100], source.rows()?);
     let sums = source.walk(
@@ -1087,14 +1278,22 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
         |part| match part {
             Part::Spans(mut spans) => {
                 // The test switch: a span that is not the span of the source goes into the new generation.
-                for s in spans.iter_mut() {
+                for (s, _) in spans.iter_mut().filter(|s| s.1.is_none()) {
                     match change.load(Relaxed) {
                         1 if change.swap(0, Relaxed) == 1 => s.output.push('!'),
                         2 if s.trace_id == "t0000" && s.span_id == "s1" => s.output.push('!'),
                         _ => {}
                     }
                 }
-                store.prepare_replay(spans)
+                // (The test switch for a carried span: it names the row after its own.)
+                if testing::UPGRADE_CHANGE.get() == 3 {
+                    if let Some(c) = spans.iter_mut().find_map(|s| s.1.as_mut()) {
+                        if change.swap(0, Relaxed) == 3 {
+                            c.row += 1;
+                        }
+                    }
+                }
+                store.prepare_carry(spans)
             }
             Part::Scores(scores) => store.prepare_replay_scores(scores),
         },
@@ -1118,8 +1317,21 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
 
 /// State 4: the new generation is walked with the code that read the source. Returns its count of traces.
 fn verify(gen: &Path, source: &Source, sums: &Sums, opts: &Options, progress: &UpgradeProgress) -> Result<u64> {
-    let new = Source::open(gen, SCHEMA_VERSION)?;
+    let new = Source::open_new(gen)?;
     let what = gen.display().to_string();
+    // The packs: the new generation names exactly the carried ones, as the source names them (the generation, the
+    // file, the length, the checksum, the emptied rows), and the id of the next pack is the source's.
+    // (A new generation with no span has no commit of spans: it names nothing, and its open removes the files.)
+    let (want, next): (&[Named], u64) = if sums.spans == 0 { (&[], 0) } else { (&source.carried, source.next_pack) };
+    if new.packs.named() != want || new.next_pack != next || new.unpack {
+        return Err(refuse(format!(
+            "{what}: the new generation does not name the packs that the upgrade carried: it names {:?} and the next id {}, and {:?} with {} were carried. The store is the source; nothing of it was changed",
+            new.packs.named().iter().map(|n| &n.file).collect::<Vec<_>>(),
+            new.next_pack,
+            want.iter().map(|n| &n.file).collect::<Vec<_>>(),
+            source.next_pack
+        )));
+    }
     if new.apart.is_some() || new.span_seq != source.base_seq() {
         return Err(refuse(format!("{what}: the new generation is not at the commit of the source ({} and {}, the source {})", new.span_seq, new.trace_seq, source.base_seq())));
     }
