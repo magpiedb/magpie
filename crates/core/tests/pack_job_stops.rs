@@ -79,7 +79,7 @@ fn names(folder: &std::path::Path) -> Vec<String> {
 #[test]
 fn a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish() {
     let steps: Vec<u64> = testing::PACK_STEPS.iter().map(|s| s.0).collect();
-    assert_eq!(steps, [10, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(steps, [11, 10, 1, 2, 12, 3, 4, 5, 6, 7, 8, 9]);
     for pieces in [true, false] {
         // The control: the same writes, no pack. The run that waited is in it from step 2 on.
         let dir = Dir::new(&format!("stops-{pieces}"));
@@ -120,7 +120,7 @@ fn a_stop_of_the_process_at_each_step_of_a_job_and_of_its_publish() {
             let packs = magpiedb::internals::live_folder(&store).unwrap().join("packs");
             let left = names(&packs);
             // From the file on, a stop leaves the file of the pack in the folder.
-            assert_eq!(left.iter().any(|n| n.ends_with(".pack")), step != 10, "{ctx}: the files that the stop left: {left:?}");
+            assert_eq!(left.iter().any(|n| n.ends_with(".pack")), step < 10 || step == 12, "{ctx}: the files that the stop left: {left:?}");
             let st = Store::open(&store, log(pieces)).unwrap_or_else(|e| panic!("{ctx}: the store does not open: {e}"));
             // The commit of the swap is whole or not there: never a part.
             let published = step == 8 || step == 9;

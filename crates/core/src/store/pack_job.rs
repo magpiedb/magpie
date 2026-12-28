@@ -476,6 +476,21 @@ fn check_segment(ctx: &Ctx, segment: &SegmentMeta, id: u64, rows: &[Row], facts:
         return Err(differs(format!("the segment has {} documents ({} deleted), and the pack has {} rows", seg.max_doc(), seg.num_deleted_docs(), rows.len())));
     }
     let ff = seg.fast_fields();
+    // No document of the segment has a word of a text, or a field of pieces (rule I4): a packed span has its texts in
+    // its pack only.
+    let fs = &ctx.fields;
+    for field in [fs.input, fs.output, fs.w[0], fs.w[1], fs.x[0], fs.x[1], fs.r_piece] {
+        let words = seg.inverted_index(field)?.terms().num_terms();
+        if words != 0 {
+            return Err(differs(format!("the segment has {words} words in the list of the field {:?}", seg.schema().get_field_name(field))));
+        }
+    }
+    for name in f::PIECE_COLUMNS {
+        let values = ff.u64(name)?.values.num_vals();
+        if values != 0 {
+            return Err(differs(format!("the segment has {values} values in the column {name}")));
+        }
+    }
     let (packs_of, rows_of) = (ff.u64(f::PK_PACK)?, ff.u64(f::PK_ROW)?);
     let stored = seg.get_store_reader(1)?;
     let mut named = vec![false; rows.len()];
@@ -529,6 +544,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         if plan.traces.is_none() && *ctx.small.lock().unwrap() == Some((cands.len(), plan.min_new)) {
             return Ok(Outcome::Nothing("the candidates are those of the last job, which had too little text for a pack".into(), Published::default()));
         }
+        at(11);
         let ask = Ask { generation: s.generation().generation_id(), traces: cands.iter().map(|c| (c.num, c.id.clone())).collect(), quiet: plan.quiet };
         match ctx.ask(|ack| Msg::PackWatch { ask, ack })? {
             Watched::Yes { watch, refused, id } => {
@@ -652,6 +668,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
                 (1, 0) => document.add_text(fs.input, "a text that a packed document must not have"),
                 (5, 0) => document.add_text(fs.w[0], "stray"),
                 (6, 0) => document.add_u64(fs.p[0], 7),
+                (7, 0) => document.add_text(fs.name, "a name that the source does not have"),
                 _ => {}
             }
             if (wrong % 100, written) != (4, 0) {
@@ -703,7 +720,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         }
     };
     check::check(&path, &folder, id, 0, made.rows, &mut source).map_err(fault)?;
-    if !(1..=6).contains(&wrong) {
+    if !(1..=7).contains(&wrong) {
         check_segment(ctx, &segment, id, &rows, &mut facts)?;
     }
     let named = {
@@ -718,6 +735,8 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     if watch.stop.load(Relaxed) {
         return Ok(cancelled(&watch));
     }
+    // (A touch from here on is seen by the writer alone, at step 2 of the publish.)
+    at(12);
     // 6. The swap, on the writer thread (5.4).
     let ready = Box::new(Ready { watch: watch.clone(), nums, segment, named, made, out });
     // With no answer of the writer, nobody knows if the commit names the file: it stays, and the next open of a

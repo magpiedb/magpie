@@ -99,10 +99,11 @@ pub struct PackStatus {
 ///
 /// 1: the first document keeps a text of its own. 2: the second document names the row of the first. 3: the first
 /// document names a row after the last one of the pack. 4: the first document has `pk_row` and no `pk_pack`. 5: the
-/// first document has a word of a words field. 6: the first document has an own piece in a column.
+/// first document has a word of a words field. 6: the first document has an own piece in a column. 7: the first
+/// document has a fact that its source has not (a second name).
 ///
-/// 1 to 6: step 6 of the check (5.3) is left out, so the documents are published: for the tests of rule I4 and of
-/// the readers. 101 to 106: the same documents with the check on: the job must fail.
+/// 1 to 7: step 6 of the check (5.3) is left out, so the documents are published: for the tests of rule I4 and of
+/// the readers. 101 to 107: the same documents with the check on: the job must fail.
 pub(crate) static WRONG: AtomicU64 = AtomicU64::new(0);
 
 /// `testing::PACK_ABORT_AT`: the process ends itself (`abort`) when a job or a publish comes to this step. 0: never.
@@ -110,10 +111,12 @@ pub(crate) static WRONG: AtomicU64 = AtomicU64::new(0);
 pub static ABORT_AT: AtomicU64 = AtomicU64::new(0);
 
 /// The steps of a job and of its publish where a test can stop the process or look (`testing::PACK_STEPS`).
-pub const STEPS: [(u64, &str); 10] = [
+pub const STEPS: [(u64, &str); 12] = [
+    (11, "job: the candidates of the snapshot are found, the writer is not asked yet"),
     (10, "job: the writer watches the candidates"),
     (1, "job: the pack file is written and flushed"),
     (2, "job: the segment is made and the check passed"),
+    (12, "job: its last look at the watch is done, the writer is not asked yet"),
     (3, "publish: what waited is committed (5.4, step 1)"),
     (4, "publish: no group waits, the pack is open (step 3)"),
     (5, "publish: the delete is with the index writer (step 4)"),

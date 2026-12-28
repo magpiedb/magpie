@@ -892,6 +892,56 @@ mod tests {
         assert!(built[0].len() > 1 && built.last().unwrap().len() == 1, "{all} {built:?}");
     }
 
+    /// The trap of the swap of a pack (docs/pack-design.md 5.4): Tantivy can give a segment from `add_segment` the
+    /// deletes that were pushed BEFORE the call. A replaced span pushed "remove span X"; the ready segment of a pack
+    /// job holds the new copy of X. `add_ready` makes the segment a group of its own, and a delete that is a `Before`
+    /// passes over it. The same calls with a plain delete lose the copy: so the test proves the guard, and it fails
+    /// when Tantivy stops giving old deletes to such a segment (then the guard has nothing to do).
+    #[cfg(feature = "test-next-format")]
+    #[test]
+    fn a_ready_segment_is_not_reached_by_a_delete_that_came_before_it() {
+        use tantivy::collector::Count;
+        use tantivy::query::TermQuery;
+        use tantivy::schema::IndexRecordOption;
+        use tantivy::Term;
+        let left = |always: bool| -> usize {
+            let index = Index::create_in_ram(crate::span::schema());
+            crate::tokenizer::register(&index);
+            let schema = index.schema();
+            let (trace, span, name) = (schema.get_field("trace_id").unwrap(), schema.get_field("span_id").unwrap(), schema.get_field("name").unwrap());
+            let doc = |n: &str| {
+                let mut d = TantivyDocument::default();
+                d.add_text(trace, "t");
+                d.add_text(span, "x");
+                d.add_text(name, n);
+                d
+            };
+            let mut w: IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
+            w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+            w.add_document(doc("old")).unwrap();
+            w.commit().unwrap();
+            let mut bulk = Bulk::new(None, &index, [trace, span], Counts::default()).wrap_always(always);
+            // The delete of a replaced span, with the index writer and in no commit yet.
+            let gone = || -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(trace, "t"), IndexRecordOption::Basic)) };
+            bulk.delete_now(&w, gone()).unwrap();
+            // The ready segment, with the new copy.
+            let segment = index.new_segment();
+            let mut ready = SegmentWriter::for_segment(16 << 20, segment.clone()).unwrap();
+            ready.add_document(AddOperation { opstamp: 0, document: doc("new") }).unwrap();
+            let n = ready.max_doc();
+            ready.finalize().unwrap();
+            let meta = segment.with_max_doc(n).meta().clone();
+            meta.untrack_temp_docstore();
+            bulk.add_ready(&w, meta).unwrap();
+            w.commit().unwrap();
+            let searcher = index.reader().unwrap().searcher();
+            assert_eq!(searcher.search(&TermQuery::new(Term::from_field_text(name, "old"), IndexRecordOption::Basic), &Count).unwrap(), 0, "the old copy is deleted");
+            searcher.search(&TermQuery::new(Term::from_field_text(name, "new"), IndexRecordOption::Basic), &Count).unwrap()
+        };
+        assert_eq!(left(true), 1, "the copy of the ready segment was deleted by a delete that came before it");
+        assert_eq!(left(false), 0, "a plain delete did not reach the ready segment: this test no longer proves the guard");
+    }
+
     fn tempfile_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("magpie-bulk-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

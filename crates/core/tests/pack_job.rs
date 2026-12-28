@@ -217,7 +217,7 @@ fn step_03_every_document_of_a_trace_goes_in_one_commit() {
 /// after the swap that text would be gone. So the touch cancels the job, and all texts are right.
 #[test]
 fn step_04_a_write_after_the_snapshot_cancels_the_job() {
-    for at_step in [10, 1, 2] {
+    for at_step in [10, 1, 2, 12] {
         let mut p = six(&format!("step04-{at_step}"), true);
         p.commit();
         // A span with the prompt of a span of t2, written while the job runs.
@@ -584,7 +584,7 @@ fn step_15_pieces_off_and_on_between_two_opens() {
 fn every_touch_of_a_candidate_cancels_the_job() {
     let kinds = ["write", "upsert", "delete_trace", "delete_traces", "drop", "purge", "rebuild"];
     for (k, kind) in kinds.iter().enumerate() {
-        let at_step = [10, 1, 2][k % 3];
+        let at_step = [10, 1, 2, 12][k % 4];
         let mut p = six(&format!("touch-{kind}"), true);
         p.commit();
         let (packed, control) = (p.packed(), p.control());
@@ -649,6 +649,45 @@ fn every_touch_of_a_candidate_cancels_the_job() {
         let made = done(pack(&p, &plan()));
         assert_eq!(made.rows as usize, p.model.spans.values().map(Vec::len).sum::<usize>(), "{kind}: the next job packs every span");
         p.same(&format!("{kind}: after the next job"));
+    }
+}
+
+/// A commit between the snapshot of the job and the watch of the writer: a span of a candidate is in a commit that
+/// the job did not read. The writer sees that the job read another snapshot, and the job takes the new one. Without
+/// that, the swap would delete the new span with the others: a lost text.
+#[test]
+fn a_commit_between_the_snapshot_and_the_watch_makes_the_job_read_again() {
+    for upsert in [false, true] {
+        let mut p = six(&format!("stale-{upsert}"), true);
+        p.commit();
+        let mut new = span_of(&p, "t2", 6);
+        if upsert {
+            new.output = "a new output, committed before the watch".into();
+        } else {
+            new.span_id = "t2-new".into();
+            new.started_at += 1;
+        }
+        let (packed, control) = (p.packed(), p.control());
+        let mut first = true;
+        let mut write = |step: u64| {
+            if step == 11 && std::mem::replace(&mut first, false) {
+                for st in [packed, control] {
+                    if upsert { st.upsert(vec![new.clone()]) } else { st.write(vec![new.clone()]) }.unwrap();
+                    st.commit().unwrap();
+                }
+            }
+        };
+        let made = done(testing::pack_now(packed, &plan(), Some(&mut write)).unwrap());
+        let copies = p.model.spans.entry(("t2".into(), new.span_id.clone())).or_default();
+        if upsert {
+            copies.clear();
+        }
+        copies.push(new.clone());
+        assert_eq!(made.rows, if upsert { 48 } else { 49 }, "the job packed the documents of the commit that came between");
+        let rule = p.same("after a job with a commit between its snapshot and its watch");
+        assert_eq!((rule.packed, rule.dead_rows), (made.rows as u64, 0));
+        p.reopen();
+        p.same("the same after a reopen");
     }
 }
 
