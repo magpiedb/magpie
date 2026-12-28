@@ -117,8 +117,10 @@
  {
   "bug": "the check of a pack that is made again is left out",
   "file": "pack_again.rs",
-  "verdict": "NOT CAUGHT",
-  "tests_that_fail": []
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_wrong_pack_that_is_made_again_is_refused_by_the_check"
+  ]
  },
  {
   "bug": "the commit does not keep the count of the emptied rows",
@@ -217,8 +219,10 @@
  {
   "bug": "a pack with a deleted document after the cutoff stays for it",
   "file": "pack_again.rs",
-  "verdict": "NOT CAUGHT",
-  "tests_that_fail": []
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_drop_does_not_keep_a_pack_for_a_deleted_document"
+  ]
  },
  {
   "bug": "a purge does not wait for the job that runs",
