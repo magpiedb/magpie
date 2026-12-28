@@ -1326,7 +1326,8 @@ pub mod testing {
         /// own above this many ids (known.rs). 0: always.
         pub static KNOWN_INLINE_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::known::INLINE_IDS) };
         /// The thread next to the caller of a load (store/ahead.rs), when a write of this thread starts it: this write of
-        /// its own fails (1: the first; 0: none), or it panics at its first one (`PANIC_AHEAD`).
+        /// its own fails (1: the first; 0: none), it panics at its first one (`PANIC_AHEAD`), or it waits half a second
+        /// before each (`SLOW_AHEAD`).
         pub static FAIL_AHEAD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// The writer thread of a store that this thread opens panics at its first write.
         pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1390,6 +1391,8 @@ pub mod testing {
         pub static BY_HAND: std::cell::RefCell<std::collections::HashMap<(String, String), std::collections::VecDeque<[Option<HandText>; 2]>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     }
     pub const PANIC_AHEAD: u32 = u32::MAX;
+    /// See `FAIL_AHEAD`.
+    pub const SLOW_AHEAD: u32 = u32::MAX - 1;
     /// The next writes of this thread have a layout of `BY_HAND`: this thread makes their documents.
     pub(crate) fn lays_out_by_hand() -> bool {
         #[cfg(any(test, feature = "test-pieces-by-hand"))]

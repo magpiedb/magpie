@@ -1,0 +1,757 @@
+{
+  "budget": {
+    "r": {
+      "high": 214029,
+      "limit": 67108864,
+      "refusals": 0,
+      "reserved": 156672
+    },
+    "reload": null,
+    "s": {
+      "high": 0,
+      "limit": 67108864,
+      "most_scans_at_once": 0,
+      "refusals": 0,
+      "reserved": 0
+    },
+    "schema": "magpie-budget-ledger/1",
+    "w": null,
+    "words": null
+  },
+  "budget_of_the_extra_queries": {
+    "r": {
+      "high": 214098,
+      "limit": 67108864,
+      "refusals": 0,
+      "reserved": 0
+    },
+    "reload": null,
+    "s": {
+      "high": 0,
+      "limit": 67108864,
+      "most_scans_at_once": 0,
+      "refusals": 0,
+      "reserved": 0
+    },
+    "schema": "magpie-budget-ledger/1",
+    "w": null,
+    "words": null
+  },
+  "budget_of_the_load": {
+    "r": {
+      "high": 0,
+      "limit": 67108864,
+      "refusals": 0,
+      "reserved": 0
+    },
+    "reload": {
+      "forced": 0,
+      "granted": 0,
+      "high": 0,
+      "late": 0,
+      "limit": 33554432,
+      "refusals": {
+        "hours": 0,
+        "keep": 0,
+        "load": 0,
+        "plan": 0,
+        "table": 0,
+        "test": 0,
+        "words": 0
+      },
+      "reserved": 0
+    },
+    "s": {
+      "high": 0,
+      "limit": 67108864,
+      "most_scans_at_once": 0,
+      "refusals": 0,
+      "reserved": 0
+    },
+    "schema": "magpie-budget-ledger/1",
+    "w": {
+      "counts": {
+        "bytes of the tables evicted": 0,
+        "cached traces evicted for room": 0,
+        "commits asked for room": 0,
+        "loads refused: no room in W or its reload sublimit": 0,
+        "tables stopped: no room for what they learn": 0,
+        "tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)": 0,
+        "texts own: no room for their words": 0,
+        "texts whole: no room for a new hour": 0,
+        "texts whole: no room for the plan": 0,
+        "trials failed: no room": 0,
+        "word cache emptied: no room": 0
+      },
+      "forced": 0,
+      "granted": 0,
+      "high": 0,
+      "late": 0,
+      "limit": 134217728,
+      "refusals": {
+        "hours": 0,
+        "keep": 0,
+        "load": 0,
+        "plan": 0,
+        "table": 0,
+        "test": 0,
+        "words": 0
+      },
+      "reserved": 0,
+      "tables": {
+        "largest": 0,
+        "largest_at_a_stop": 0
+      }
+    },
+    "words": {
+      "forced": 0,
+      "granted": 0,
+      "high": 0,
+      "late": 0,
+      "limit": 16777216,
+      "refusals": {
+        "hours": 0,
+        "keep": 0,
+        "load": 0,
+        "plan": 0,
+        "table": 0,
+        "test": 0,
+        "words": 0
+      },
+      "reserved": 0
+    }
+  },
+  "caches_checked": "nothing to read back: no answer cache exists in magpiedb",
+  "caches_off": "nothing to turn off: magpiedb has no answer or intermediate-result cache (a read-only store computes every query). Data caches stay on: the doc store block cache and the OS page cache of the mmap files. The saved sums of the traces index are written at load time: an index, counted in the store's sizes.",
+  "cut_texts": false,
+  "disk_bytes": 465774798,
+  "disk_bytes_legacy": "LEGACY, not comparable between engines: Store::disk_bytes() after the load: lengths of the files directly in the store folder and in traces/, plus the write log's bytes (not spool/)",
+  "disk_contract": "fair-disk-4",
+  "disk_inventory": {
+    "contract": "fair-disk-4",
+    "headline_phase": "at-rest",
+    "snapshots": [
+      {
+        "at": "2026-12-28T08:26:56.613Z",
+        "attempts": 1,
+        "boundary": "",
+        "complete": true,
+        "filesystem": {
+          "block_size": 4096,
+          "statfs_type": 26
+        },
+        "folder_allocated_bytes": {
+          "bytes": 466087936,
+          "method": "du -sk over all roots in one run (darwin du; 1024-byte units; hard links once per run; symlinks not followed)"
+        },
+        "folder_file_bytes": {
+          "by_kind": {
+            "data": {
+              "bytes": 465713022,
+              "files": 115
+            },
+            "metadata": {
+              "bytes": 61776,
+              "files": 10
+            },
+            "wal": {
+              "bytes": 0,
+              "files": 1
+            }
+          },
+          "bytes": 465774798,
+          "dirs": 3,
+          "files": 126,
+          "hard_links_counted_once": 0,
+          "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)",
+          "special_files": 0,
+          "symlinks": 0
+        },
+        "host": "Darwin 25.5.0 arm64",
+        "lifecycle": {
+          "load_pid": 1494,
+          "load_process": "exited",
+          "server": "none"
+        },
+        "phase": "at-rest",
+        "problems": [],
+        "published_file_bytes": {
+          "bytes": 465713022,
+          "exact": true,
+          "files": 115,
+          "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes), each inode once"
+        },
+        "roots": [
+          "bench/magpie/.data/run-td96bZKn/store"
+        ]
+      },
+      {
+        "at": "2026-12-28T08:26:56.697Z",
+        "attempts": 1,
+        "boundary": "",
+        "complete": true,
+        "filesystem": {
+          "block_size": 4096,
+          "statfs_type": 26
+        },
+        "folder_allocated_bytes": {
+          "bytes": 466087936,
+          "method": "du -sk over all roots in one run (darwin du; 1024-byte units; hard links once per run; symlinks not followed)"
+        },
+        "folder_file_bytes": {
+          "by_kind": {
+            "data": {
+              "bytes": 465713022,
+              "files": 115
+            },
+            "metadata": {
+              "bytes": 61776,
+              "files": 10
+            },
+            "wal": {
+              "bytes": 0,
+              "files": 1
+            }
+          },
+          "bytes": 465774798,
+          "dirs": 3,
+          "files": 126,
+          "hard_links_counted_once": 0,
+          "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)",
+          "special_files": 0,
+          "symlinks": 0
+        },
+        "host": "Darwin 25.5.0 arm64",
+        "phase": "after-queries",
+        "problems": [],
+        "published_file_bytes": {
+          "bytes": null,
+          "exact": null,
+          "method": null,
+          "reason": "not measured after the queries"
+        },
+        "roots": [
+          "bench/magpie/.data/run-td96bZKn/store"
+        ]
+      }
+    ]
+  },
+  "durability": "disk-synced",
+  "durability_note": "Durability::None (no write log, the bench default): the load is acknowledged by the Store::commit at its end (the store commits in between by itself, F155). A Store::commit puts every segment file on stable storage before meta.json names it (fsync per file, F_FULLFSYNC of the folder, meta.json written with F_FULLFSYNC and renamed: crates/core/src/dir.rs). A write that no commit holds is in memory only.",
+  "engine": "magpie",
+  "extra": {
+    "budget_of_the_load": {
+      "r": {
+        "high": 0,
+        "limit": 67108864,
+        "refusals": 0,
+        "reserved": 0
+      },
+      "reload": {
+        "forced": 0,
+        "granted": 0,
+        "high": 0,
+        "late": 0,
+        "limit": 33554432,
+        "refusals": {
+          "hours": 0,
+          "keep": 0,
+          "load": 0,
+          "plan": 0,
+          "table": 0,
+          "test": 0,
+          "words": 0
+        },
+        "reserved": 0
+      },
+      "s": {
+        "high": 0,
+        "limit": 67108864,
+        "most_scans_at_once": 0,
+        "refusals": 0,
+        "reserved": 0
+      },
+      "schema": "magpie-budget-ledger/1",
+      "w": {
+        "counts": {
+          "bytes of the tables evicted": 0,
+          "cached traces evicted for room": 0,
+          "commits asked for room": 0,
+          "loads refused: no room in W or its reload sublimit": 0,
+          "tables stopped: no room for what they learn": 0,
+          "tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)": 0,
+          "texts own: no room for their words": 0,
+          "texts whole: no room for a new hour": 0,
+          "texts whole: no room for the plan": 0,
+          "trials failed: no room": 0,
+          "word cache emptied: no room": 0
+        },
+        "forced": 0,
+        "granted": 0,
+        "high": 0,
+        "late": 0,
+        "limit": 134217728,
+        "refusals": {
+          "hours": 0,
+          "keep": 0,
+          "load": 0,
+          "plan": 0,
+          "table": 0,
+          "test": 0,
+          "words": 0
+        },
+        "reserved": 0,
+        "tables": {
+          "largest": 0,
+          "largest_at_a_stop": 0
+        }
+      },
+      "words": {
+        "forced": 0,
+        "granted": 0,
+        "high": 0,
+        "late": 0,
+        "limit": 16777216,
+        "refusals": {
+          "hours": 0,
+          "keep": 0,
+          "load": 0,
+          "plan": 0,
+          "table": 0,
+          "test": 0,
+          "words": 0
+        },
+        "reserved": 0
+      }
+    },
+    "commits": 2,
+    "cut_texts": false,
+    "disk_bytes": 521839416,
+    "extra_seconds": 1.572353208,
+    "mask": null,
+    "pieces": false,
+    "raw_bytes": 128231464,
+    "scores": 32388,
+    "segments": 20,
+    "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
+    "span_upserts": 82162
+  },
+  "fair_run": {
+    "config_sha256": null,
+    "run_id": "solo-1483-1798446411"
+  },
+  "ingest_seconds": 4.393705541,
+  "ingest_spans_per_sec": 184350.5424843854,
+  "live": null,
+  "mask": null,
+  "one_segment": null,
+  "open_ms": 3.2862080000000002,
+  "peak_rss_bytes": 1701986304,
+  "pieces": false,
+  "profile": "small",
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.577125,
+      "note": "count=102",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.010209,
+        0.007542,
+        0.007042,
+        0.006959,
+        0.007042,
+        0.008208,
+        0.006917
+      ]
+    },
+    "Q12": {
+      "cold_ms": 144.05925,
+      "note": "count=2658; Text::contains(\"aggish\"): count and search(Newest, 50), two store calls in one timed run. Checked too: the word search for it finds 0 spans",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        141.15758300000002,
+        140.78812499999998,
+        141.49820799999998,
+        141.382666,
+        141.59270800000002,
+        140.924792,
+        140.791
+      ]
+    },
+    "Q13": {
+      "cold_ms": 2.523792,
+      "note": "count=349; one find_sessions (from, to, limit 50); previews cut to 100 characters here. One call read 0 stored spans and 98 summaries",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.666042,
+        0.652875,
+        0.638041,
+        0.668875,
+        0.611167,
+        0.641,
+        0.633667
+      ]
+    },
+    "Q14": {
+      "cold_ms": 1.363375,
+      "note": "4 models; one aggregate_query: GroupBy::Field(Model), exact p50/p95/p99 of duration (nearest rank)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        1.060416,
+        1.0545419999999999,
+        1.0668330000000001,
+        1.045667,
+        1.0800409999999998,
+        0.9924580000000001,
+        1.135666
+      ]
+    },
+    "Q15": {
+      "cold_ms": 1.263791,
+      "note": "count=151; find_traces, any_span [root_only + attributes env + tag] and [text]",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.924292,
+        0.843542,
+        0.818333,
+        0.88025,
+        0.876625,
+        0.841208,
+        0.882791
+      ]
+    },
+    "Q16a": {
+      "cold_ms": 2.98675,
+      "note": "count=2414; find_traces(any_score max 0.3): max is <=, and no value is 0.3 (SPEC)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        2.4985,
+        2.514333,
+        2.557209,
+        2.5191660000000002,
+        2.498834,
+        2.457583,
+        2.520625
+      ]
+    },
+    "Q16b": {
+      "cold_ms": 0.654458,
+      "note": "7 days, 6293 scores; one aggregate_scores call: score name and `at` in [FROM, FROM + 7 days), per day of the score's own time; count exact, average within 1e-9",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.640208,
+        0.6309170000000001,
+        0.6377499999999999,
+        0.6335419999999999,
+        0.6350410000000001,
+        0.6324580000000001,
+        0.650209
+      ]
+    },
+    "Q17": {
+      "cold_ms": 3.488958,
+      "note": "pages [1, 10, 100, 1000] of 50, each one find_traces call from its cursor (TraceQuery::cursor, no offset); cursors from one walk of 1000 pages (not timed)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        3.473625,
+        3.4610000000000003,
+        3.458459,
+        3.3576669999999997,
+        3.37675,
+        3.464292,
+        3.371292
+      ]
+    },
+    "Q18": {
+      "cold_ms": 0.8360000000000001,
+      "note": "one aggregate_query: GroupBy::Field(UserId), CostNanos, sort by the sum desc, limit 10 (ties: key asc)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.74575,
+        0.718,
+        0.7431249999999999,
+        0.7183750000000001,
+        0.693042,
+        0.717958,
+        0.745375
+      ]
+    },
+    "Q19": {
+      "cold_ms": 0.38337499999999997,
+      "note": "168 hours; one aggregate_query: GroupBy::Time 1 h, ErrorCount, TotalTokens, CostNanos",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.307209,
+        0.2765,
+        0.328833,
+        0.276125,
+        0.30408300000000005,
+        0.26933399999999996,
+        0.285541
+      ]
+    },
+    "Q2": {
+      "cold_ms": 0.955125,
+      "note": "search(Newest, 50); ids from columns",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.499917,
+        0.528917,
+        0.504875,
+        0.456959,
+        0.510208,
+        0.475083,
+        0.4425
+      ]
+    },
+    "Q20": {
+      "cold_ms": 0.515625,
+      "note": "count=11706; find_traces, filter: or [has_error, cost_nanos min] and not any_span [model]",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.5151249999999999,
+        0.498834,
+        0.473916,
+        0.482292,
+        0.46320900000000004,
+        0.46333399999999997,
+        0.445291
+      ]
+    },
+    "Q21a": {
+      "cold_ms": 0.3585,
+      "note": "672 rows; one aggregate_query: GroupBy::Time 1 h, then_by Field(Model), CostNanos (kind + time filter: from the saved sums)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.247166,
+        0.23374999999999999,
+        0.232625,
+        0.268083,
+        0.23204200000000003,
+        0.237375,
+        0.22395800000000002
+      ]
+    },
+    "Q21b": {
+      "cold_ms": 3.586042,
+      "note": "672 rows; one aggregate_query: GroupBy::Time 1 h, then_by Field(Model), CostNanos, exact p95 of duration (reads the spans)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        3.265792,
+        3.165292,
+        3.2035,
+        3.192333,
+        3.2243749999999998,
+        3.175125,
+        2.9995410000000002
+      ]
+    },
+    "Q22": {
+      "cold_ms": 0.587458,
+      "note": "50 rows; a page of 50 search results with previews: one search_query (the word \"zqcommonword\", Newest, limit 50, previewChars 100). One call read 50 stored spans and 0 summaries. Checked too: count = 20054",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.574291,
+        0.554041,
+        0.581083,
+        0.558541,
+        0.553667,
+        0.504875,
+        0.5395829999999999
+      ]
+    },
+    "Q23": {
+      "cold_ms": 0.7780830000000001,
+      "note": "50 rows; a page of 50 traces with previews: one find_traces (Newest, limit 50, previewChars 100). One call read 0 stored spans and 50 summaries",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.766583,
+        0.822417,
+        0.7698750000000001,
+        0.7616670000000001,
+        0.76925,
+        0.778584,
+        0.753875
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.556709,
+      "note": "count=381; Text::phrase on input OR output",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.095167,
+        0.089958,
+        0.08808300000000001,
+        0.087958,
+        0.08675,
+        0.090542,
+        0.08650000000000001
+      ]
+    },
+    "Q4": {
+      "cold_ms": 0.380583,
+      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 148949; run 1: first trace 0.475 ms, slowest 0.475 ms; warm runs hit the doc store block cache (tantivy default)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.0085,
+        0.008333,
+        0.00825,
+        0.008083,
+        0.007708,
+        0.007625,
+        0.00775
+      ]
+    },
+    "Q5": {
+      "cold_ms": 0.7256250000000001,
+      "note": "find_traces(filter.user_id)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.27633399999999997,
+        0.262125,
+        0.257333,
+        0.254125,
+        0.252917,
+        0.252875,
+        0.252625
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.258916,
+      "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.1015,
+        0.111208,
+        0.09816699999999999,
+        0.112667,
+        0.096125,
+        0.101333,
+        0.103625
+      ]
+    },
+    "Q7": {
+      "cold_ms": 0.5469579999999999,
+      "note": "count=2515; find_traces with 2 any_span filters",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.41575,
+        0.406083,
+        0.394583,
+        0.37441599999999997,
+        0.34895899999999996,
+        0.38087499999999996,
+        0.35354199999999997
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.823459,
+      "note": "count=867",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.35312499999999997,
+        0.30979199999999996,
+        0.28729200000000005,
+        0.274792,
+        0.26645800000000003,
+        0.26129199999999997,
+        0.2585
+      ]
+    }
+  },
+  "raw_bytes": 1132541551,
+  "runs_per_query": 8,
+  "runs_per_query_extra": 8,
+  "runtime": {
+    "host": "macos aarch64",
+    "memory": {
+      "ingest_peak_rss_bytes": 1701986304,
+      "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)",
+      "query_peak_rss_bytes": 66732032
+    }
+  },
+  "segments": 17,
+  "settings": "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans from one thread, one Store::commit at the end, 1 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd9-b1048576), heap 268435456 bytes (core default). Doc store: zstd level 9, 1 MB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 3.29 ms. Peak RSS of the ingest process: 1701986304 bytes.",
+  "spans": 809982,
+  "variant": "zstd9-b1048576",
+  "version": "0.1.0",
+  "writer_counts": {
+    "owners": {
+      "bytes put together": 0,
+      "cache misses: owner documents read": 0,
+      "column visits": 0,
+      "owner documents asked for": 0,
+      "pointer-piece occurrences": 0,
+      "texts put together through owners": 0
+    },
+    "pieces": {
+      "bytes of own text hashed by loads": 0,
+      "bytes of the texts kept": 0,
+      "bytes of the texts written whole because the hour is PLAIN": 0,
+      "bytes of the texts written whole because the trace does not share": 0,
+      "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 0,
+      "hard cases, row 1 (an old version with its piece part known)": 0,
+      "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+      "new pieces": 0,
+      "own pieces learned by loads": 0,
+      "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+      "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+      "pointer pieces": 0,
+      "recipe numbers visited by loads": 0,
+      "seams": 0,
+      "stitches": 0,
+      "stored documents read by loads": 0,
+      "stored previews": 0,
+      "texts cut and planned with the table of their trace and hour": 0,
+      "texts kept: an upsert sent the text of its one old version again, in its hour of a trace that shares (3.6, gate 3c)": 0,
+      "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id": 0,
+      "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)": 0,
+      "texts with a pointer": 0,
+      "texts written to a dirty hour (not planned; the rebuild writes them whole)": 0,
+      "texts written whole because the hour is PLAIN": 0,
+      "texts written whole because the option is off or the numbers ran out": 0,
+      "texts written whole because the trace does not share": 0,
+      "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)": 0,
+      "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read": 0,
+      "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the bytes held at once, the own text read), or copies of one span on a pick of the summary": 0,
+      "upserts": 0,
+      "upserts not written: the last commit has the same span, every field, and other spans point to its pieces": 0,
+      "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+    },
+    "rebuilds": {
+      "bytes put together": 0,
+      "column visits": 0,
+      "documents given to the index and then deleted by a rebuild": 0,
+      "documents written by a rebuild: a pending span, read back by its reference": 0,
+      "documents written by a rebuild: the copy of a committed document": 0,
+      "stored documents read by a rebuild": 0,
+      "the largest pending span that a rebuild read back, in bytes of JSON": 0,
+      "trace hours marked dirty by the test hook": 0,
+      "trace hours rebuilt": 0,
+      "trace hours rebuilt in a replay": 0,
+      "writes to a dirty hour that were not given to the index": 0
+    }
+  }
+}

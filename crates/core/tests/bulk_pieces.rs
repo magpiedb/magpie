@@ -755,6 +755,56 @@ fn a_write_that_fails_next_to_the_caller_fails_the_commit() {
     }
 }
 
+/// A hard stop while accepted writes are still in the hands of the thread next to the caller, with a torn record in the
+/// spool. With a log the next open has every write whose call returned, in order. With none it has the last commit, and
+/// nothing of the spool.
+#[test]
+fn a_hard_stop_with_writes_in_the_thread_next_to_the_caller() {
+    let writes = large_writes();
+    for durability in [Durability::Os, Durability::None] {
+        let what = format!("{durability:?}");
+        let (dir, plain_dir, at) = (Dir::new("stop-ahead"), Dir::new("stop-ahead-control"), Dir::new("stop-ahead-copy"));
+        let opts = Options { durability, ..opts(true) };
+        let (st, plain) = (open(&dir.0, opts.clone(), Some(groups_of(200 << 10))), control(&plain_dir.0, &opts));
+        for s in [&st, &plain] {
+            s.write(writes[0].clone()).unwrap();
+            s.commit().unwrap();
+        }
+        let after = |s: &Store| {
+            s.write(steps(1000, 3)).unwrap();
+            let _ = testing::read_back(s); // the load is on
+            s.write(writes[1].clone()).unwrap();
+            s.write(writes[2].clone()).unwrap();
+            s.delete_trace("t13").unwrap();
+            s.upsert(writes[3].clone()).unwrap();
+        };
+        testing::FAIL_AHEAD.set(testing::SLOW_AHEAD);
+        after(&st);
+        testing::FAIL_AHEAD.set(0);
+        copy(&dir.0, &at.0);
+        assert!(testing::cuts_aside(&st)[1] < 3, "{what}: the thread had made every write before the copy ended");
+        if durability == Durability::None {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(testing::live(&at.0).join("spool")).unwrap().map(|f| f.unwrap().path()).collect();
+            files.sort();
+            use std::io::Write;
+            std::fs::OpenOptions::new().append(true).open(files.last().unwrap()).unwrap().write_all(&[7; 1000]).unwrap();
+        } else {
+            after(&plain);
+            plain.commit().unwrap();
+        }
+        let back = Store::open(&at.0, opts.clone()).unwrap();
+        check(&what, &back);
+        same(&what, &back, &plain);
+        // It goes on.
+        for s in [&back, &plain] {
+            s.upsert(writes[2].clone()).unwrap();
+            s.commit().unwrap();
+        }
+        check(&what, &back);
+        same(&what, &back, &plain);
+    }
+}
+
 /// The groups start and end a load of a store with pieces at the same writes as in a store with none, and each group ends
 /// where one without pieces ends: the text that the caller sends decides, not the text that is left after the plan. (A
 /// commit counts the text as it was sent too. With large groups of little text it had three of them, and waited for the last.)

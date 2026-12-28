@@ -75,6 +75,7 @@ impl Ahead {
             0 => {}
             1 => return Err(refuse("testing::FAIL_AHEAD".into())),
             testing::PANIC_AHEAD => panic!("testing::PANIC_AHEAD"),
+            testing::SLOW_AHEAD => std::thread::sleep(std::time::Duration::from_millis(500)),
             _ => self.fail -= 1,
         }
         let Later { mut at, bytes, replace, spans, places } = w;

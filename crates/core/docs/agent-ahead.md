@@ -4,6 +4,14 @@ In a load of a store with pieces this thread makes the cuts and the documents of
 
 The code: `src/store/ahead.rs`, `Store::ahead` and `Store::add_ahead` in `src/store.rs`, `Wal::spool_room` in `src/wal.rs`.
 
+## The three rules that must hold
+
+A review checks these first. Each has its reasons in a section below, and its test in the table at the end.
+
+1. **The order.** The writer thread gets every message in the order of the numbers of the writes: writes, deletes, drops, commits, the close. So a commit holds all the calls before it and none after it.
+2. **An error, a panic or a full disk in the thread.** No commit holds a number after a write that was lost. The commit, the close and every later write give the error. No accepted write of a store with a log is lost: the next open has it.
+3. **A stop or a crash in the middle.** With a log, the next open has every write whose call returned. With none, it has the last commit, and nothing of the spool.
+
 ## When it runs
 
 - A write starts it when all of this is true: the store has pieces, a load is on, the write has 512 KiB of text or more (`CUT_ASIDE`), and no other call of `Store::add` runs.
@@ -39,6 +47,16 @@ The code: `src/store/ahead.rs`, `Store::ahead` and `Store::add_ahead` in `src/st
 - Before D751 the call itself gave that error. Every later write was refused then too.
 - The reserve (`Options::min_free_bytes`) refuses a write in its call, before the disk is full.
 
+## A stop or a crash in the middle
+
+What the process had in its queues is gone. What the next open finds:
+
+- **With a log:** the record of each accepted write is in the log before its call returns. The next open applies all records after the last commit, in order. It does not matter if this thread had made the documents.
+- **A write whose call had not returned:** its record is in the log whole, or it is a torn end that the open leaves out. That is as before.
+- **With no log:** the last commit. The load also commits by itself, and such a commit holds the calls up to one of them and none after it (rule 1).
+- **The spool:** `open` never reads it. It removes its files first (`empty_spool`), also a record that is half written. So no text of a write that was lost stays on the disk.
+- **A machine that stops:** as before D751. `Durability::Disk` waits for the flush of the log in the call, and this thread has no part in it.
+
 ## A panic
 
 - `Panicked` marks the store as failed and wakes the callers that wait for room. Then the rules of an error hold.
@@ -67,7 +85,8 @@ The code: `src/store/ahead.rs`, `Store::ahead` and `Store::add_ahead` in `src/st
 | the order | `the_calls_after_a_write_that_is_prepared_keep_their_order` |
 | several callers | `several_callers_of_a_load_write_what_one_does` |
 | an error, a panic, and the next open | `a_write_that_fails_next_to_the_caller_fails_the_commit` |
+| a hard stop with writes in the thread, and a torn record in the spool | `a_hard_stop_with_writes_in_the_thread_next_to_the_caller` |
 | a full disk | `a_full_disk_in_a_load_is_named_by_the_commit` (`tests/disk_space.rs`, macOS) |
 | the spool file | `the_mark_and_the_spool` (`src/wal.rs`) |
 
-A thread-local test switch of the caller does not reach this thread. `testing::FAIL_AHEAD` is handed over at its start.
+A thread-local test switch of the caller does not reach this thread. `testing::FAIL_AHEAD` is handed over at its start: an error, a panic, or a wait before each write.

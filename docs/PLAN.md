@@ -1138,7 +1138,7 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D737 | BUILT. At most 4 threads make words, and never more than the load has workers. With 8 the workers of the groups had too few CPUs, and the load was not faster (F210). |
 | D738 | BUILT. Changes D644. A group of a load ends by the text as it was sent, with pieces too, or by the memory of its documents. With the text that the pieces left, texts that repeat much made three large groups in a commit, and the load waited for the last one (F217). |
 | D739 | BUILT. Changes D730. The facts of a load and its pieces share one part of the memory: a commit comes when the two together fill it. So a load whose pieces need little memory commits as seldom as one without pieces, and the limit of a load is the same (F218). |
-| D750 | BUILT. In a load the texts of a large write (512 KiB or more) are cut next to its log record, on a thread of their own (F219). |
+| D750 | BUILT. In a load the texts of a large write (512 KiB or more) are cut next to its log record, on a thread of their own (F219). Alone it made two of five sets 4% slower, so it goes to `main` only together with D751. |
 | D751 | BUILT. In a load of a store with pieces one thread next to the caller makes the cuts and the documents of the large writes, and with no log their record. From its first write on every message to the writer thread goes through it, so the order of the calls stays. An error there fails the store (F221). Its rules: `crates/core/docs/agent-ahead.md`. |
 
 ## Reads of stored text, with pieces on and off (ANU-72, 2026-12-27)

@@ -12756,7 +12756,10 @@ The other three sets commit for their text, and their commits are the same as be
 
 ## F219. In a load with pieces the caller did work that the writer thread waited for
 
-**Status: COUNTED (shares of samples), no share is a time.** Date: 2026-12-28. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-phases-ahead.txt`. Decision D750.
+**Status: MEASURED, and not enough alone.** Date: 2026-12-28. One laptop, 10 CPUs. Decision D750.
+
+- The shares of samples: with other work, one run for each number. File: `results/anu72-writes/load-phases-ahead.txt`.
+- The times: 13:56 to 14:05, on BATTERY power, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-aside/`.
 
 **The cause.** For each write the caller made the record for the spool, the cuts of the texts and the documents, one after the other. Then it read its next input. A load without pieces has no spool and no cuts.
 
@@ -12773,6 +12776,24 @@ Shares in percent, with D739 and pieces on:
 **The change.** The record and the cuts are made side by side, for a write of a load with 512 KiB of text or more. Each of the two reads every byte of the texts. A smaller write does as before.
 
 **What stays.** The caller still waits for the longer of the two, and still makes the documents and writes the spool. On `real-wildchat` it then waited 32% of its samples for the cuts. So this change alone is not enough: F221.
+
+**The times with pieces**, median of 3. Before is ba21f343, now is 5b486b3a:
+
+| Set | Load, before | Load, now | Peak memory, before | Peak memory, now |
+|---|---|---|---|---|
+| `real-lmcache` | 3.84 s | 3.30 s | 631 MB | 681 MB |
+| `real-swe-smith` | 5.36 s | 5.15 s | 937 MB | 1,016 MB |
+| `heavy` | 12.58 s | 12.55 s | 1,398 MB | 1,503 MB |
+| `small` | 5.96 s | 6.18 s | 1,655 MB | 1,659 MB |
+| `real-wildchat` | 6.36 s | 6.62 s | 1,739 MB | 1,703 MB |
+
+**Two sets got faster, and two got 4% slower.** On `real-wildchat` the ranges of the two builds do not meet. On `small` they overlap.
+
+**Why two sets lose is not measured.** The samples say this much: on both, the cuts take longer than the record, so the caller still waits for them. Each write also starts a thread, next to 8 workers that are busy.
+
+**The decision.** D750 does not go to `main` alone. It goes with D751, when the pair is not slower than `main` on any set.
+
+**Without pieces** the loads took 0.98 to 1.01 times as long, and the peaks were 0.96 to 1.10 times as high. The 1.10 is `real-lmcache`, and there the ranges overlap.
 
 ## F221. One thread next to the caller of a load does the work that pieces add for the caller
 
@@ -12800,4 +12821,12 @@ Shares in percent, with pieces:
 
 **A changed answer.** With no log, a write that meets a full disk now returns `Ok`, and the commit gives the error. Before, the call itself gave it. In both cases every later write is refused, and the next open has the last commit.
 
-**Tests.** Four in `tests/bulk_pieces.rs`, one on a disk that really fills in `tests/disk_space.rs`, and one of the spool file in `src/wal.rs`. Four planted errors each fail one of them: an error that is not told, a wrong order, two spool files with one name, and a check that comes too late.
+**A hard stop in the middle.** With a log the next open has every write whose call returned, also those that the thread still had. With none it has the last commit.
+
+**Tests.** Five in `tests/bulk_pieces.rs`, one on a disk that really fills in `tests/disk_space.rs`, and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
+
+- an error that is not told,
+- a wrong order,
+- two spool files with one name,
+- a check that comes too late,
+- a call that returns before its record is in the log.
