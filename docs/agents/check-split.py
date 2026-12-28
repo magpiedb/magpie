@@ -17,7 +17,7 @@ ROOT_MAX, CHAIN_MAX = 12 * 1024, 26 * 1024  # the root had 9 KiB at first: three
 AREAS = ["crates/core", "crates/server", "crates/s3", "bindings", "bench", "stress"]
 FILES = (["AGENTS.md", "CLAUDE.md"]
          + [f"{a}/{n}" for a in AREAS for n in ("AGENTS.md", "CLAUDE.md")]
-         + [f"crates/core/docs/agent-{n}.md" for n in ("storage", "queries", "pieces")]
+         + [f"crates/core/docs/agent-{n}.md" for n in ("storage", "queries", "pieces", "ahead")]
          + ["docs/agents/commands.md", "docs/agents/lessons.md"])
 # Old lines reworded on purpose: old line -> reason. Empty: nothing was reworded.
 ALLOW = {
