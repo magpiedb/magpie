@@ -13513,3 +13513,52 @@ All five sets are under the line of 1.30 now.
 **Limits of the races.** One Mac, 3 rounds for each. Each race is against the commit before it. There is no race of the three changes as one, so the last column is a product of three medians, not a measurement.
 
 **Limits of the counts.** One laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758). The spool is only in a store with no write log (`Durability::None`): a load with a log has the JSON as before.
+
+## F227. A live writer on S3 could lose its store to a second server, with the default lease; repaired
+
+**Status: REPRODUCED and REPAIRED.** Date: 2026-12-28. "Before" is main at 803fddf5, "after" is the same code with the new `writer.rs`. MinIO on one laptop, made-up spans. The machine was shared, so read the ages of a manifest, not the speed.
+
+**What could happen.** A writer holds its store with a lease: 60 s after its newest manifest, another server may start as the writer with no `--s3-take-over`. The writer that is alive then refuses writes. Its writes since its last upload are in its own folder only (with `--s3-ack disk`).
+
+**Two causes.** Both are in the code of every release with `--s3`, from 0.1.0 to 0.4.0 (read, not run).
+
+- An upload counted half a lease from its own begin. (0.1.0 renewed nothing in an upload.) One that began just before the renewal of an idle writer was due renewed after almost a whole lease.
+- An upload that failed sooner than that, again and again, never renewed, although the bucket took manifests.
+
+**The repair (D761).** The next manifest is due half a lease after the newest one was made, whatever the uploader does. A renewal that fails does not end the upload beside it.
+
+**With the default lease of 60 s.** An upload begins 28.8 s after the newest manifest, and one renewal comes 1.9 s late. A second server starts when the newest manifest would be 60.1 s old:
+
+| | The second server took the store |
+|---|---|
+| before | 5 of 5 |
+| after | 0 of 5 |
+
+**How late a renewal can be, after the repair.**
+
+- With no manifest at all, a second server was refused at 59.7 s and took the store at 60.25 s (2 of 2 runs).
+- Every renewal was cut for 25 s, from the moment it was due. Then the network came back, and the writer kept its store (3 of 3).
+- So the room is half of the lease. In an upload that has just begun it is up to a twentieth of the lease less: 27 s of 60 s.
+
+**What the repair does not do.** It gives no more room than half a lease. The test `a_long_upload_keeps_the_lease` had a lease of 2 s, so 1 s of room. One renewal 1.9 s late, 10 runs each, only `writer.rs` differs:
+
+| Lease of the test | Before, passed | After, passed |
+|---|---|---|
+| 2 s | 0 of 10 | 0 of 10 |
+| 6 s | 10 of 10 | 10 of 10 |
+
+So with 2 s the repair does not help, and with 6 s the old code passes too. That test is stable because its lease is now 6 s, not because of the repair. Why it failed on GitHub is not proven.
+
+**Tests.** Each one fails on the code before:
+
+- `an_upload_that_begins_late_keeps_the_lease`: the case of the first table with two real servers and a lease of 10 s (before: 0 of 5 passed, after: 5 of 5).
+- `uploads_that_fail_keep_the_lease`: real servers too, and a bucket that takes manifests and refuses files.
+- `an_upload_that_begins_late_renews_the_lease_in_time` and `an_upload_that_fails_again_and_again_keeps_the_lease`: unit tests.
+
+**Limits.**
+
+- `uploads_that_fail_keep_the_lease` failed once in 156 runs with the repair. It ran with three other tests at the same time. The reason is not known, because the log of that run was not kept. After it, 100 runs of the same four tests had 0 red (`repeats.jsonl`). The tests now say in their message when each manifest came.
+- A cleanup runs in the same thread. One that is longer than half a lease delays the renewal.
+- Not run on Amazon S3.
+
+**Run it.** `results/s3-lease-2026-12-28/README.md`.

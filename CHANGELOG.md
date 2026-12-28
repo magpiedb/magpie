@@ -20,6 +20,7 @@ Before you turn it on: update every read-only server of that bucket. 0.4.0 and o
 ### Fixed
 
 - **A score with a key over 65,530 bytes is refused.** The key is its ids, name, source, author and eval id, with 3 or 6 bytes between them. Before, the same score written again was stored next to the first. A store that has one still opens.
+- **A writer on S3 keeps its store while its uploads are slow or fail.** From 0.1.0 to 0.4.0 its lease could end then, also with the default 60 s. A second server on the same bucket could take the store with no `--s3-take-over`, and the first one refused writes from then on. Update the writer; no flag changes: [F227](docs/FINDINGS.md).
 
 ## 0.4.0 (2026-12-27)
 

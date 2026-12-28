@@ -1188,3 +1188,10 @@ The design and its reasons: `docs/S3.md`, "An answer after the bucket". Anurag d
 **What comes back, and when.** The next commit that changes an old trace reads the facts of that trace from the index, once, as after an open. It does the same for a row of the saved sums. No answer changes, and no format.
 
 **The memory goes back to the system.** A store that held 10,000 spans or more then asks the allocator to give its free memory back (`give_back`, as after a load). Without that the allocator of Linux (glibc) keeps it.
+
+## The lease of a writer that is alive (2026-12-28)
+
+| id | decision |
+|---|---|
+| D761 | BUILT. A writer renews its lease half a lease after its newest manifest was made, whatever its uploader does (`Up::renew_in`): no wait counts from its own begin. A renewal that fails does not end the upload beside it; only a fenced writer stops. F227. |
+| D762 | DECIDED. No lowest value for `--s3-lease`. The docs say the rule instead: a renewal can come half a lease late, so a lease of a few seconds has very little room. F227. |

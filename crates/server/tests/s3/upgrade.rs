@@ -600,10 +600,13 @@ pub fn killed_at_any_moment(env: &Env) -> Res<Value> {
 
 /// A long upload (after an upgrade the whole store goes up again) keeps the lease of its writer: another writer cannot
 /// take the bucket in the middle of it. (In every build: the files go up slowly here.)
+///
+/// The lease is 6 s, so a renewal may come 3 s late: this test runs with others at the same time (`MOSTLY_WAITING`). With a
+/// lease of 2 s a renewal may come only 1 s late, whatever the writer does.
 pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     let p = "long-upload";
     let proxy = env.proxy()?;
-    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "2s"];
+    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "6s"];
     let w = Srv::writer_at(env, Some(&proxy.endpoint()), "long-w", p, &env.dir("long-w"), &args)?;
     let mut writes = Writes::new(67, 200);
     let mut ops = fill(&w, &mut writes, 5)?;
@@ -612,8 +615,8 @@ pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     let slow = proxy.add(Rule::on("PUT", "/seg/", Fault::Delay(Duration::from_secs(8 * scale()))));
     ops.extend(fill(&w, &mut writes, 1)?);
     wait_for("the upload to start", 30, || Ok(proxy.fired(slow) > 0))?;
-    pause(4000); // two leases
-    let e = Srv::writer(env, "long-w2", p, &env.dir("long-w2"), &args).err().ok_or("another writer took the store in the middle of an upload")?;
+    pause(8000); // longer than the lease
+    let e = Srv::writer(env, "long-w2", p, &env.dir("long-w2"), &args).err().ok_or_else(|| taken("another writer took the store in the middle of an upload", &w, env, p))?;
     ensure!(e.contains("another writer may hold"), "{e}");
     let renewed = w.storage()?["manifest"].as_u64().unwrap_or(0) - n0;
     ensure!(renewed > 0, "no manifest kept the lease during the upload");
@@ -622,4 +625,73 @@ pub fn a_long_upload_keeps_the_lease(env: &Env) -> Res<Value> {
     check(&w, &state(&ops), usize::MAX, "the writer after the long upload")?;
     w.stop()?;
     Ok(json!({"writes": ops.len(), "manifestsDuringTheUpload": renewed}))
+}
+
+/// F227, with a lease of 10 s for the 60 s of a real server. A long upload begins when the newest manifest is 4 s old, and the
+/// one renewal in it comes 1.9 s late. 0.4.0 counted half a lease from the begin of the upload: no manifest came before
+/// 10.9 s, and a second writer took the store of this one. Now one is due at 5 s.
+pub fn an_upload_that_begins_late_keeps_the_lease(env: &Env) -> Res<Value> {
+    let p = "late-upload";
+    let proxy = env.proxy()?;
+    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "10s"];
+    let w = Srv::writer_at(env, Some(&proxy.endpoint()), "late-w", p, &env.dir("late-w"), &args)?;
+    let mut writes = Writes::new(69, 200);
+    let mut ops = fill(&w, &mut writes, 5)?;
+    w.uploaded(records(&ops))?;
+    pause(1000); // no other manifest of these writes comes after this
+    let b = env.bucket(p)?;
+    let first = b.newest().map_err(s)?.ok_or("no manifest")?.1;
+    // Waits until the manifest of the last upload is `ms` old.
+    let until = |ms: u64| {
+        let old = magpie_s3::now_ms().saturating_sub(first).max(0) as u64;
+        std::thread::sleep(Duration::from_millis((ms * scale()).saturating_sub(old)));
+    };
+    until(4000);
+    let slow = proxy.add(Rule::on("PUT", "/seg/", Fault::Delay(Duration::from_secs(60 * scale()))));
+    let late = proxy.add(Rule::on("PUT", "/manifest/", Fault::Delay(Duration::from_millis(1900 * scale()))).times(1));
+    ops.extend(fill(&w, &mut writes, 1)?);
+    until(10_100);
+    ensure!(proxy.fired(slow) > 0 && proxy.fired(late) > 0, "no upload, or no renewal in it: this run tests nothing");
+    let e = Srv::writer(env, "late-w2", p, &env.dir("late-w2"), &args).err().ok_or_else(|| taken("another writer took the store in the middle of an upload that began late", &w, env, p))?;
+    ensure!(e.contains("another writer may hold"), "{e}");
+    proxy.remove(slow);
+    w.uploaded(records(&ops))?;
+    ensure!(w.storage()?["fenced"].is_null(), "the writer lost the store: {}", w.storage()?);
+    check(&w, &state(&ops), usize::MAX, "the writer after the late upload")?;
+    w.stop()?;
+    Ok(json!({"writes": ops.len()}))
+}
+
+/// Why a second writer could start: what the first one says, and when each manifest came to the bucket.
+fn taken(what: &str, w: &Srv, env: &Env, p: &str) -> String {
+    let manifests = env.bucket(p).and_then(|b| b.list("manifest").map_err(s)).map(|l| l.into_iter().map(|o| (o.key, o.modified_ms)).collect::<Vec<_>>());
+    format!("{what}: {:?}, manifests {manifests:?}", w.storage())
+}
+
+/// The bucket takes manifests and refuses files (a policy, a service that says no): every upload fails at once and is tried
+/// again. The writer is alive and answers writes, so it keeps its lease: another writer cannot take the store.
+pub fn uploads_that_fail_keep_the_lease(env: &Env) -> Res<Value> {
+    let p = "failing-upload";
+    let proxy = env.proxy()?;
+    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "6s"];
+    let w = Srv::writer_at(env, Some(&proxy.endpoint()), "failing-w", p, &env.dir("failing-w"), &args)?;
+    let mut writes = Writes::new(68, 200);
+    let mut ops = fill(&w, &mut writes, 5)?;
+    w.uploaded(records(&ops))?;
+    let n0 = w.storage()?["manifest"].as_u64().unwrap_or(0);
+    let no = proxy.add(Rule::on("PUT", "/seg/", Fault::Refuse { status: 403, body: magpie_s3_fault::aws_error("AccessDenied", "Access Denied") }));
+    ops.extend(fill(&w, &mut writes, 1)?);
+    wait_for("the upload to fail", 30, || Ok(w.storage()?["lastError"].is_string()))?;
+    pause(8000); // longer than the lease
+    let e = Srv::writer(env, "failing-w2", p, &env.dir("failing-w2"), &args).err().ok_or_else(|| taken("another writer took the store of a writer that is alive", &w, env, p))?;
+    ensure!(e.contains("another writer may hold"), "{e}");
+    let renewed = w.storage()?["manifest"].as_u64().unwrap_or(0) - n0;
+    ensure!(renewed > 0, "no manifest kept the lease while the uploads failed");
+    let tries = proxy.fired(no);
+    proxy.remove(no);
+    w.uploaded(records(&ops))?;
+    ensure!(w.storage()?["fenced"].is_null(), "the writer lost the store: {}", w.storage()?);
+    check(&w, &state(&ops), usize::MAX, "the writer after the uploads work again")?;
+    w.stop()?;
+    Ok(json!({"writes": ops.len(), "filesRefused": tries, "manifestsWhileTheUploadsFailed": renewed}))
 }
