@@ -1,0 +1,9 @@
+https://github.com/magpiedb/magpie/actions/runs/52275766369
+BUILD main: 0bd5615a The decision of the quiet store has its number: D756
+BUILD new: 641c8cb3 measure.rs counts the segments that the readers open
+ROUND 1 main: ok 100, failed 0
+ROUND 1 new: ok 100, failed 0
+ROUND 2 main: ok 100, failed 0
+ROUND 2 new: ok 100, failed 0
+ROUND 3 main: ok 100, failed 0
+ROUND 3 new: ok 100, failed 0

@@ -4365,11 +4365,11 @@ impl Writer {
         drop(committing);
         if !traces_only {
             let part = Instant::now();
-            self.reader.reload()?;
+            self.reader.reload_changed()?;
             testing::add_time(12, part);
         }
         let part = Instant::now();
-        self.treader.reload()?;
+        self.treader.reload_changed()?;
         self.known.committed(&self.treader.searcher());
         testing::add_time(13, part);
         let part = Instant::now();
@@ -4589,7 +4589,7 @@ impl Writer {
         for (index, reader) in [(&self.index, &self.reader), (&self.traces, &self.treader)] {
             let now: HashSet<SegmentId> = index.index().searchable_segment_ids()?.into_iter().collect();
             if now != reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
-                reader.reload()?;
+                reader.reload_changed()?;
                 *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
             }
         }

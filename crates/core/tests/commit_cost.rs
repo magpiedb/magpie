@@ -39,10 +39,14 @@ fn the_merge_rule_reads_no_folder_and_looks_only_at_new_segments() -> Result<()>
     }
     let segments = st.segment_count();
     assert!(segments >= 8, "the test needs many committed span segments, it has {segments}");
-    let before = testing::commit_times();
+    let opened = || tantivy::postings::COUNTS.loaded_segments.load(std::sync::atomic::Ordering::Relaxed);
+    let (before, open) = (testing::commit_times(), opened());
     st.write(batch(8))?;
     st.commit()?;
-    let after = testing::commit_times();
+    let (after, open) = (testing::commit_times(), opened() - open);
+    // The readers of the two indexes open what is new: the new segment of each, and the segment of the traces index with
+    // the commit record and the sums that this commit replaced. (They opened every segment again: more than 9.)
+    assert!((2..=4).contains(&open), "the readers opened {open} segments after one commit, with {segments} span segments before it");
     st.close()?;
     let all = testing::commit_times();
     // The counters are of the whole process, and this file has one test: the changes are this store's.
