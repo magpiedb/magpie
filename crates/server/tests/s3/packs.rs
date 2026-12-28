@@ -149,6 +149,9 @@ pub fn a_question_makes_the_same_requests(env: &Env) -> Res<Value> {
     for what in ["one trace", "a count of a word", "the newest 20 spans"] {
         let mut seen = Vec::new();
         for run in 0..3 {
+            // Each run begins as a new process does: the searches of packs keep facts of a segment for the whole process
+            // (gate 7), and a run that finds them makes fewer requests.
+            magpiedb::testing::set_pack_memory(magpiedb::testing::PACK_MEMORY_LIMIT, magpiedb::testing::PACK_MEMORY_FLOOR);
             let cache = env.dir(&format!("pack-count-cache-{}-{run}", rows.len()));
             let r = Reader::open(&b, &cache, ReaderOptions { block_bytes, cache_bytes: 1 << 30, refresh: None }).map_err(s)?;
             let store = r.store().map_err(s)?;

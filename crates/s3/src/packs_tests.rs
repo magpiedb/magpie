@@ -357,6 +357,9 @@ fn a_question_reads_a_pack_with_the_same_requests_in_every_run() {
         for (i, (what, ask)) in asks.iter().enumerate() {
             let mut seen = Vec::new();
             for run in 0..3 {
+                // Each run begins as a new process does: the searches of packs keep facts of a segment for the whole process
+                // (gate 7), and a run that finds them makes fewer requests.
+                magpiedb::testing::set_pack_memory(magpiedb::testing::PACK_MEMORY_LIMIT, magpiedb::testing::PACK_MEMORY_FLOOR);
                 r.s3.take_gets();
                 let (reader, store) = opened(i * 10 + run);
                 let at_open = r.s3.take_gets();

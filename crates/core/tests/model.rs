@@ -4251,6 +4251,9 @@ thread_local! {
     static CASE_KINDS: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false; 4]) };
 }
 
+/// The rebuilds that carried a pack into the new generation (gate 9a of ANU-157): only `model_packs` has any.
+static REBUILT_WITH_PACKS: AtomicUsize = AtomicUsize::new(0);
+
 fn count_whole_rebuild(kind: usize) {
     WHOLE_REBUILDS[kind].fetch_add(1, Ordering::Relaxed);
     for (i, on) in CASE_KINDS.get().into_iter().enumerate() {
@@ -4272,6 +4275,9 @@ fn whole_rebuild(ctx: &str, dir: &Path, opts: &Options) {
     upgrade::finalize(dir).unwrap_or_else(|e| panic!("{ctx}: the finalize before a rebuild of the whole store failed: {e}"));
     let report = upgrade::rebuild_same(dir, opts).unwrap_or_else(|e| panic!("{ctx}: THE REBUILD OF THE WHOLE STORE FAILED: {e}"));
     assert!(report.generation >= 2 && report.old_copy_bytes > 0, "{ctx}: {report:?}");
+    if std::fs::read_dir(testing::live(dir).join("packs")).is_ok_and(|mut d| d.next().is_some()) {
+        REBUILT_WITH_PACKS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn verify_prefix(ctx: &str, st: &Store, states: &[State], tids: &[String]) -> usize {
@@ -5960,6 +5966,9 @@ fn model_packs() {
     let a = PACKS_AGAIN.each_ref().map(|n| n.load(Ordering::Relaxed));
     eprintln!("model_packs: {} packs made again by a round of the test, {} let go, {} rows emptied; {} purges of a store with packs, which made again or removed {} packs", a[0], a[1], a[2], a[3], a[4]);
     assert!(std::env::var_os("MODEL_SEED").is_some() || (a[0] >= 10 && a[1] >= 5 && a[3] >= 5), "too few packs made again in the cases with packs: {a:?}");
+    let carried = REBUILT_WITH_PACKS.load(Ordering::Relaxed);
+    eprintln!("model_packs: {carried} rebuilds of a whole store that carried a pack");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || carried >= 5, "too few rebuilds of a store with packs: {carried}");
     // The text conditions: asked of the store, and answered by rows of packs (by their lists, and by their texts).
     let t = PACKS_TEXT.each_ref().map(|n| n.load(Ordering::Relaxed));
     let s = testing::pack_search_counts();
