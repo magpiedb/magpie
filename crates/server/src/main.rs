@@ -1102,6 +1102,15 @@ fn upgrade_tests() {
     }
 }
 
+/// For the tests of `tests/s3/packs.rs`: MAGPIE_TEST_PACK_EVERY=<ms> makes the server pack every span that it has, and look
+/// for more so often. Only a build with the test format has packs: in every other one the variable does nothing.
+fn pack_tests(opts: Options) -> Options {
+    match std::env::var("MAGPIE_TEST_PACK_EVERY").ok().and_then(|v| v.parse().ok()) {
+        Some(ms) if magpiedb::testing::NEXT_FORMAT => opts.packs_for_a_test(Duration::ZERO, Duration::from_millis(ms)),
+        _ => opts,
+    }
+}
+
 /// How the one store of the server is in a bucket.
 enum S3 {
     No,
@@ -1706,7 +1715,7 @@ async fn main() -> ExitCode {
         let s3 = a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, writer, cache, copy));
         let mut upgraded = false;
         let opened = loop {
-            let (dir, opts, s3) = (a.dir.clone(), opts.clone(), s3.clone());
+            let (dir, opts, s3) = (a.dir.clone(), pack_tests(opts.clone()), s3.clone());
             // The requests to the bucket block: not on the threads that serve.
             match tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open") {
                 Ok(opened) => break Ok(opened),

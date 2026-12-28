@@ -25,7 +25,7 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use crate::sync::{self, Gone, SyncError, SyncOptions, Synced};
 use crate::row::Row;
 use crate::sink::RowSink;
-use crate::{lifecycle, now_ms, plant, redact, wire, Bucket, FileAt, Manifest, Moment, Res, Wire, LOG_FORMAT, MANIFEST_FORMAT};
+use crate::{lifecycle, now_ms, packs, plant, redact, wire, Bucket, FileAt, Manifest, Moment, Res, Wire, LOG_FORMAT, MANIFEST_FORMAT};
 
 /// A check that `prepare` asks right before each claim (`WriterOptions::before_claim`), with the manifest that the
 /// claim would follow. `Err(reason)`: no claim; `prepare` returns an error that holds `reason`.
@@ -1029,8 +1029,12 @@ impl Drop for Feed {
     }
 }
 
-fn names(cp: &CommitPoint) -> Res<Vec<String>> {
-    Ok(cp.files()?.into_iter().map(|f| f.to_string_lossy().into_owned()).filter(|n| !(plant("skip-del") && n.ends_with(".del"))).collect())
+/// The names of the files of a commit as a manifest has them: the segment files of both indexes, and its packs. Only what
+/// the commit names: a file in work and a pack that no commit names never go to the bucket. Each name once.
+pub(crate) fn names(cp: &CommitPoint) -> Res<Vec<String>> {
+    let packs = cp.pack_files()?;
+    let segments = cp.files()?.into_iter().filter(|f| !packs.contains(f)).collect::<Vec<_>>();
+    Ok(segments.into_iter().chain(packs).map(|f| f.to_string_lossy().into_owned()).filter(|n| !(plant("skip-del") && n.ends_with(".del"))).collect())
 }
 
 /// The running uploader of a writer.
@@ -1260,7 +1264,9 @@ impl Up {
             if let Some(at) = known.get(name) {
                 files.insert(name.clone(), at.clone());
             } else if let Some((_, f)) = opened.iter().find(|(n, _)| n == name) {
-                let at = FileAt { key: format!("seg/{}/{name}", self.id), size: f.metadata()?.len() };
+                let size = f.metadata()?.len();
+                let end = if packs::is_name(name) { packs::end_of(f, size) } else { None };
+                let at = FileAt { key: format!("seg/{}/{name}", self.id), size, end };
                 files.insert(name.clone(), at.clone());
                 let list = if self.is_taken(&at.key, f)? { &mut skipped } else { &mut todo };
                 list.push((f.try_clone()?, at));

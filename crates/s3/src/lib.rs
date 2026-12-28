@@ -16,6 +16,7 @@
 //! seg/<writer id>/<file>            a segment file of the span index; seg/<writer id>/traces/<file> for the
 //!                                   traces index. Written once, never changed. Each writer writes only under
 //!                                   its own id, so no writer can overwrite an object of another one.
+//!                                   seg/<writer id>/packs/<file>: a pack (`packs`, the test format only).
 //! manifest/<20 digits>.json         one commit point (`Manifest`). Never changed. The highest number is current.
 //!                                   Made with `If-None-Match: *`: only one writer can make a number.
 //! cluster/wal/<20 digits>.log       only with `Ack::Bucket`: the log (`row.rs`). Numbered objects, made with
@@ -32,6 +33,9 @@
 
 mod copy;
 mod lifecycle;
+mod packs;
+#[cfg(test)]
+mod packs_tests;
 mod reader;
 pub mod redact;
 pub mod row;
@@ -338,6 +342,10 @@ pub struct FileAt {
     /// The object key under the prefix: `seg/<writer id>/<file>`.
     pub key: String,
     pub size: u64,
+    /// A pack: how many bytes at its end an open reads (`packs::end_of`), so that a reader gets them with one request.
+    /// None: every other file. Left out then, so a manifest with no pack has the bytes it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
 }
 
 /// One commit point in the bucket: both `meta.json` at one commit, and where each file they name is.
@@ -437,9 +445,12 @@ impl Manifest {
 }
 
 /// Is this the name of a segment file of a store, as a manifest has it: 32 hex digits, a dot and an ending, for the traces
-/// index with `traces/` before it? No other name can be in a manifest of Magpie. A name is a path in the folder of a
+/// index with `traces/` before it, or the name of a pack (`packs::is_name`)? No other name can be in a manifest of Magpie. A name is a path in the folder of a
 /// download, so `../x` or `/etc/x` would write outside it for everybody who can write into the bucket.
 pub(crate) fn file_of_a_store(name: &str) -> bool {
+    if packs::is_name(name) {
+        return true;
+    }
     let name = name.strip_prefix("traces/").unwrap_or(name).as_bytes();
     let whole = name.len() > 33
         && name[32] == b'.'
@@ -964,7 +975,7 @@ mod tests {
 
     #[test]
     fn a_manifest_sent_again_is_the_same_publication_and_another_commit_is_not() {
-        let file = |key: &str| FileAt { key: key.into(), size: 7 };
+        let file = |key: &str| FileAt { key: key.into(), size: 7, end: None };
         let a = Manifest {
             format: MANIFEST_FORMAT.into(),
             n: 5,
@@ -992,7 +1003,7 @@ mod tests {
             Manifest { spans_meta: "{\"s\":2}".into(), ..a.clone() },
             Manifest { traces_meta: "{\"t\":2}".into(), ..a.clone() },
             Manifest { files: [("a.idx".to_string(), file("seg/w2/a.idx"))].into(), ..a.clone() },
-            Manifest { files: [("a.idx".to_string(), FileAt { key: "seg/w/a.idx".into(), size: 8 })].into(), ..a.clone() },
+            Manifest { files: [("a.idx".to_string(), FileAt { key: "seg/w/a.idx".into(), size: 8, end: None })].into(), ..a.clone() },
             Manifest { files: BTreeMap::new(), ..a.clone() },
             Manifest { lease_ms: 1, ..a.clone() },
             Manifest { gc_grace_ms: 1, ..a.clone() },
