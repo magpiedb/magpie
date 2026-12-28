@@ -6561,6 +6561,9 @@ impl Store {
                 _ => None,
             };
             let space = Arc::new(crate::space::Space::new(&path, opts.min_free_bytes, testing::FREE_BYTES.get()));
+            // The writer keeps the times of the last writes for the pack jobs only (`publish::Packer::recent`).
+            #[cfg(feature = "test-next-format")]
+            let write_times = testing::PACK_WRITE_TIMES.get().or(opts.pack_after.map(|_| publish::QUIET));
             let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone(), 35), merge_room(&space, &shared, 1));
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
@@ -6602,7 +6605,7 @@ impl Store {
                 pack_set,
                 pack_dir: (pack_dir, path.clone()),
                 #[cfg(feature = "test-next-format")]
-                packer: publish::Packer::default(),
+                packer: publish::Packer::new(write_times),
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
                 span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 34), merge_room(&space, &shared, 0)),
@@ -6833,7 +6836,7 @@ impl Store {
             // log to apply (the build store of an upgrade, a repair) makes none.
             #[cfg(feature = "test-next-format")]
             let (pack, pack_thread) = {
-                let ctx = Arc::new(pack_job::Ctx::new(index.clone(), fields, snap.clone(), tx.clone(), owner_counts.clone(), path.clone(), space.clone(), shared.clone()));
+                let ctx = Arc::new(pack_job::Ctx::new(index.clone(), fields, snap.clone(), tx.clone(), owner_counts.clone(), path.clone(), space.clone(), shared.clone(), write_times.is_some()));
                 let thread = match opts.pack_after.filter(|_| apply_log && commit_as.is_none() && fields.pk.is_some()) {
                     Some(after) => {
                         let ctx = ctx.clone();

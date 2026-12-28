@@ -208,8 +208,13 @@ pub(crate) struct Ready {
 pub(crate) struct Packer {
     watch: Option<Arc<Watch>>,
     /// The last write to each trace, by its number: a trace with a write in the last hour is no candidate (5.1).
-    /// Emptied of old entries at each ask.
+    /// Emptied of old entries at each ask, and when it is twice as long as after the last time (`forget_at`): with no
+    /// job that asks it holds the traces of the last hour, not every trace of the process.
     recent: HashMap<u64, Instant>,
+    forget_at: usize,
+    /// How long an entry is kept. None: no job of this store asks for a quiet time (no `Options::pack_after`), and
+    /// nothing is kept.
+    keep: Option<Duration>,
     /// `testing::pack_swaps`: publishes, and commits that a publish made first because a write waited (5.4, step 1).
     /// Then `testing::pack_writer_counts`: `Bulk::settled` at the last publish, and the length of `recent`.
     pub swaps: Arc<[AtomicU64; 4]>,
@@ -217,6 +222,23 @@ pub(crate) struct Packer {
 
 /// The time of 5.1: this process saw no write to a candidate for this long.
 pub(crate) const QUIET: Duration = Duration::from_secs(3600);
+
+impl Packer {
+    pub fn new(keep: Option<Duration>) -> Packer {
+        Packer { keep, ..Packer::default() }
+    }
+
+    /// Lets go of the writes that are too old to matter.
+    fn forget(&mut self, now: Instant) {
+        let keep = self.keep.unwrap_or_default();
+        self.recent.retain(|_, at| now.duration_since(*at) < keep);
+        self.forget_at = (2 * self.recent.len()).max(1024);
+        if self.recent.capacity() > 4 * self.forget_at {
+            self.recent.shrink_to(self.forget_at);
+        }
+        self.swaps[3].store(self.recent.len() as u64, Relaxed);
+    }
+}
 
 impl Writer {
     fn watch(&mut self) -> Option<&Arc<Watch>> {
@@ -228,7 +250,13 @@ impl Writer {
 
     /// A write or a replace of a span of this trace (`apply`), or a rebuild of one of its hours.
     pub(super) fn pack_touch(&mut self, num: u64, id: &str, what: &str) {
-        self.packer.recent.insert(num, Instant::now());
+        if self.packer.keep.is_some() {
+            let now = Instant::now();
+            self.packer.recent.insert(num, now);
+            if self.packer.recent.len() >= self.packer.forget_at {
+                self.packer.forget(now);
+            }
+        }
         self.packer.swaps[3].store(self.packer.recent.len() as u64, Relaxed);
         if let Some(w) = self.watch() {
             let hit = {
@@ -281,7 +309,7 @@ impl Writer {
             return Watched::Stale;
         }
         let now = Instant::now();
-        self.packer.recent.retain(|_, at| now.duration_since(*at) < QUIET);
+        self.packer.forget(now);
         let (mut set, mut refused) = ((HashSet::new(), HashSet::new()), Vec::new());
         for (num, id) in ask.traces {
             let lately = self.packer.recent.get(&num).is_some_and(|at| now.duration_since(*at) < ask.quiet);

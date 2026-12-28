@@ -444,6 +444,40 @@ fn the_kept_frames_never_hold_more_than_their_limit() {
     st.close().unwrap();
 }
 
+/// The same limit in the reads of a call that bring no frames of their own (finding 7 of review/pack-gate4.md): a
+/// trace, chosen spans, a diff (the previews of traces and `why` have the same reader, `Texts::new`). Each reads at least 14 MB of frames
+/// here. What it holds over its answer: the limit, one frame with its packed bytes, and small things.
+#[test]
+fn the_reads_of_a_call_keep_4_mib_of_frames() {
+    let dir = Dir::new("calls");
+    let st = Store::open(dir.0.join("s"), options()).unwrap();
+    let mut rng = Rng::of(16);
+    for t in ["a", "b"] {
+        st.write(apart(&mut rng, t, 700, 20_000, 0)).unwrap();
+    }
+    st.commit().unwrap();
+    testing::publish_packs(&st, &["a".to_string(), "b".to_string()], Some(product_shape())).unwrap();
+    st.get_span("a", "p0000").unwrap(); // the start text and the directory stay in the store
+    let bound = testing::KEPT_FRAMES[0] + 4 * MIB;
+    let ids: Vec<String> = (0..700).map(|i| format!("p{i:04}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let ((texts, w), held) = peak(|| work(&st, || magpiedb::internals::map_spans(&st, "a", &ids, |s| s.input.len() + s.output.len()).unwrap().into_iter().map(Option::unwrap).sum::<usize>()));
+    println!("map_spans: held {held}, {w:?}");
+    assert!(w.plain > 3 * testing::KEPT_FRAMES[0] && texts > 13_000_000, "the test needs more frames than are kept: {w:?}");
+    assert!(held <= bound, "map_spans held {held} bytes");
+    // The answer of `get_trace` is every text: what is over it is the reader's.
+    let ((got, w), held) = peak(|| work(&st, || st.get_trace("a").unwrap()));
+    let answer: usize = got.iter().map(|s| s.input.capacity() + s.output.capacity() + 1024).sum();
+    println!("get_trace: held {held}, the answer {answer}, {w:?}");
+    assert_eq!(got.len(), 700);
+    assert!(held <= answer + bound, "get_trace held {held} bytes, and its answer has {answer}");
+    let ((_, w), held) = peak(|| work(&st, || st.diff_traces(&DiffQuery { a: "a".into(), b: "b".into(), ..Default::default() }).unwrap()));
+    println!("diff_traces: held {held}, {w:?}");
+    assert!(w.plain > 3 * testing::KEPT_FRAMES[0], "the diff reads the frames: {w:?}");
+    assert!(held <= bound, "diff_traces held {held} bytes");
+    st.close().unwrap();
+}
+
 /// The frame used longest ago goes first: with room for two of three frames, A B A C A opens A once.
 #[test]
 fn the_frame_used_longest_ago_goes_first() {
@@ -541,7 +575,7 @@ fn pages_over_packed_and_live_spans_are_those_of_the_control() {
         let mixed = rule.packed > 0 && rule.packed < rule.documents;
         let ((), w) = work(&st, || {
             for sort in [Sort::Newest, Sort::Oldest] {
-                for (limit, n) in [(1, 7), (3, 200), (7, 0), (7, 201), (50, 1000), (50, 1)] {
+                for (limit, n) in [(1, 7), (3, 200), (7, 0), (7, 201), (50, 1000), (50, 1), (50, 1001), (7, 5000), (50, usize::MAX)] {
                     for filter in [Filter::default(), Filter { trace_id: Some("r1t1".into()), ..Default::default() }, Filter { from: Some(2000), ..Default::default() }] {
                         let q = SearchQuery { filter, sort, limit, preview_chars: Some(n), ..Default::default() };
                         let (got, want) = (pages(&st, &q), pages(&control, &q));

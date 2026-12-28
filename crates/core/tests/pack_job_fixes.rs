@@ -133,10 +133,16 @@ fn a_replaced_span_counts_with_its_new_text() {
 }
 
 /// A job with too little text keeps the size of each trace that it read. The next jobs read the new traces only.
+/// (A merge gives the documents new places: then they are read once more. So here are few segments, and no merge.)
 #[test]
 fn a_job_does_not_read_again_what_was_too_little() {
     let all: u64 = sizes().iter().sum();
-    let mut p = six("again");
+    let mut p = Pair::with("again", Options { indexing_threads: 1, ..options(false) }, None, true);
+    let mut rng = Rng(77);
+    for t in 0..6 {
+        p.write(run(&mut rng, &format!("t{t}"), 8, t as i64 * HOUR / 2), false);
+    }
+    p.commit();
     let plan = PackPlan { min_new: all + 40_000, ..plan() };
     let read = |p: &Pair| testing::pack_status(p.packed()).unwrap().documents_read;
     nothing(testing::pack_now(p.packed(), &plan, None).unwrap());
@@ -144,7 +150,7 @@ fn a_job_does_not_read_again_what_was_too_little() {
     nothing(testing::pack_now(p.packed(), &plan, None).unwrap());
     assert_eq!(read(&p), 48, "nothing is new");
     // One more small trace in each round, as a store with traffic has.
-    for t in 0..4 {
+    for t in 0..3 {
         p.write(small(&format!("n{t}"), 5, 9 * HOUR), false);
         p.commit();
         let why = nothing(testing::pack_now(p.packed(), &plan, None).unwrap());
@@ -157,7 +163,7 @@ fn a_job_does_not_read_again_what_was_too_little() {
     p.write(big, false);
     p.commit();
     let made = done(testing::pack_now(p.packed(), &plan, None).unwrap());
-    assert_eq!((made.traces.len(), made.rows), (11, 48 + 20 + 1));
+    assert_eq!((made.traces.len(), made.rows), (10, 48 + 15 + 1));
     p.same("after the pack");
 }
 
@@ -363,6 +369,35 @@ fn a_job_stops_when_the_volume_gets_full_under_it() {
     free(None);
     done(testing::pack_now(p.packed(), &plan(), None).unwrap());
     p.same("after the job with room");
+}
+
+/// The job asks for room while it reads, not only before and after: it stops before it has read 40 MB of texts.
+#[test]
+fn a_job_asks_for_room_while_it_reads() {
+    let dir = Dir::new("room-read");
+    let st = Store::open(dir.join("s"), options(false)).unwrap();
+    let mut rng = Rng(11);
+    for t in 0..40 {
+        let mut spans = small(&format!("t{t:02}"), 1, t * 1000);
+        spans[0].output = words(&mut rng, "big", 100_000);
+        let end = spans[0].output.floor_char_boundary(1 << 20);
+        spans[0].output.truncate(end);
+        assert!(spans[0].output.len() > 1023 << 10);
+        st.write(spans).unwrap();
+    }
+    st.commit().unwrap();
+    let ask = |free: u64| {
+        testing::free_bytes(&st, Some(free));
+        let why = nothing(testing::pack_now(&st, &plan(), None).unwrap());
+        let number = |after: &str| why.split(after).nth(1).unwrap().split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<u64>().unwrap();
+        (number("the reserve of "), number("it needs "))
+    };
+    let reserve = ask(1).0;
+    // Room for the start of the job, and not for the pack of all these texts.
+    let (_, needs) = ask(reserve + (4 << 20));
+    let read = testing::pack_status(&st).unwrap().documents_read;
+    println!("ROOM: stopped after {read} documents of 40, with {needs} bytes to come");
+    assert!((8..=10).contains(&read), "the job read {read} documents of 1 MiB before it asked again");
 }
 
 // ---------------------------------------------------------------------------------------------------------------

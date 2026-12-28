@@ -15,11 +15,11 @@
 //!    own row, and no two documents name one row.
 //! 6. The writer swaps (`Msg::PackPublish`, `Writer::pack_publish`).
 //!
-//! A job that does not publish removes its pack file and its temporary files. Its segment is in no commit: Tantivy
-//! removes the files at the next commit, and an open removes them first (`remove_unfinished`).
+//! A job that does not publish removes its pack file, its temporary files and the files of its segment (`Leftovers`).
+//! After a stop of the process an open removes them (`clean_packs`, `remove_unfinished`).
 
 use std::collections::{HashMap, HashSet};
-use std::hash::Hasher;
+use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 
 use tantivy::columnar::DynamicColumn;
@@ -36,6 +36,7 @@ use crate::pack::util::Fault;
 use crate::pack::write::{Over, Shape, SHAPE};
 use crate::pack::{check, write};
 use crate::packs::{self, Named};
+use crate::query::NumSet;
 
 /// A pack is closed at this much new text, and none is made below `MIN_NEW` (5.1, a proposal of the design).
 pub const CLOSE_AT: u64 = 64 << 20;
@@ -49,6 +50,9 @@ const MAX_DOCUMENTS: usize = 4 * MAX_PACK_ROWS;
 const SEGMENT_HEAP: usize = 64 << 20;
 /// The pack is closed when the segment of the facts takes this much memory (`SegmentWriter::mem_usage`).
 const MAX_FACTS: usize = 256 << 20;
+
+/// A job asks for the free disk again after this many bytes of its temporary file.
+const ROOM_EVERY: u64 = 8 << 20;
 
 /// What one job packs.
 #[derive(Clone, Debug)]
@@ -97,9 +101,15 @@ pub(crate) struct Ctx {
     /// The traces that a job found over a limit, or could not read: each with the count of its documents that were
     /// not packed then. Such a trace is no candidate again until that count changes.
     skip: Mutex<HashMap<u64, usize>>,
-    /// The count of candidates of the last job that had too little text for a pack, and the least text that it
-    /// asked for: the next job with that least text reads nothing while the count is the same.
-    small: Mutex<Option<(usize, u64)>>,
+    /// Candidates that a job read and did not pack, for there was too little text: by number, the print of the
+    /// documents (`Candidate::print`) and the new text. The next job reads only what is not here, and nothing at all
+    /// while all of it is too little. Never more traces than the list of one job.
+    known: Mutex<HashMap<u64, (u64, u64)>>,
+    /// The bytes that the last job had on the disk when it stopped because the volume got full. The next one starts
+    /// when there is room for as many.
+    wanted: AtomicU64,
+    /// The writer keeps the times of the last writes (`Packer::recent`).
+    times: bool,
     /// One job at a time.
     one: Mutex<()>,
     /// The thread of the jobs ends.
@@ -112,8 +122,8 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
-    pub(super) fn new(index: Index, fields: Fields, snap: Snapshot, tx: Queue, counts: crate::owners::Counts, dir: PathBuf, space: Arc<crate::space::Space>, shared: Arc<Shared>) -> Ctx {
-        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), small: Mutex::default(), one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), current: Mutex::default(), live_rows: Mutex::default() }
+    pub(super) fn new(index: Index, fields: Fields, snap: Snapshot, tx: Queue, counts: crate::owners::Counts, dir: PathBuf, space: Arc<crate::space::Space>, shared: Arc<Shared>, times: bool) -> Ctx {
+        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), known: Mutex::default(), wanted: AtomicU64::new(0), times, one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), current: Mutex::default(), live_rows: Mutex::default() }
     }
 
     /// The store closes: the thread of the jobs ends after the job that runs, and that job is cancelled. It ends at
@@ -263,74 +273,233 @@ struct Notes {
 struct Candidate {
     num: u64,
     id: String,
+    /// All of them. `docs` holds one more than the rows of a trace in a pack at most: the writer refuses it then.
+    count: usize,
     docs: Vec<(i64, DocAddress)>,
+    /// The documents by segment and place: another print, another text. A replaced span has a new place, and a merge
+    /// gives every document of its segments a new one (then the trace is read once more).
+    print: u64,
+}
+
+/// Goes over the live documents that are not packed and that started before the cutoff: (segment, document, trace
+/// number, start).
+fn old_documents(ctx: &Ctx, s: &Searcher, cutoff: i64, mut each: impl FnMut(u32, DocId, u64, i64)) -> Result<()> {
+    for (ord, seg) in s.segment_readers().iter().enumerate() {
+        let ff = seg.fast_fields();
+        let (time, num) = (ff.i64(f::STARTED_AT)?, ff.u64(f::TRACE_NUM)?);
+        if time.min_value() >= cutoff {
+            continue;
+        }
+        let packed = packs::row_column(&ctx.fields, seg)?;
+        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+            let (Some(n), t) = (num.first(doc), time.first(doc).unwrap_or(0)) else { continue };
+            if t < cutoff && !packed.as_ref().is_some_and(|rows| rows.first(doc).is_some()) {
+                each(ord as u32, doc, n, t);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The candidates of a snapshot (5.1), the oldest first: each span of the trace started before the cutoff, and the
 /// trace has a document with no `pk_row`. The other two rules are the writer's (`Writer::pack_watch`) and the
-/// pack writer's (the limits).
-fn candidates(ctx: &Ctx, s: &Searcher, plan: &Plan) -> Result<Vec<Candidate>> {
-    let fs = &ctx.fields;
-    let mut found: HashMap<u64, Vec<(i64, DocAddress)>> = HashMap::new();
-    // 1. The documents that are not packed and started before the cutoff, by trace number.
-    for (ord, seg) in s.segment_readers().iter().enumerate() {
-        let ff = seg.fast_fields();
-        let (time, num) = (ff.i64(f::STARTED_AT)?, ff.u64(f::TRACE_NUM)?);
-        if time.min_value() >= plan.cutoff {
-            continue;
-        }
-        let packed = packs::row_column(fs, seg)?;
-        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
-            let (Some(n), t) = (num.first(doc), time.first(doc).unwrap_or(0)) else { continue };
-            if t < plan.cutoff && !packed.as_ref().is_some_and(|rows| rows.first(doc).is_some()) {
-                found.entry(n).or_default().push((t, DocAddress::new(ord as u32, doc)));
-            }
-        }
-    }
-    // 2. A trace with a span at or after the cutoff, packed or not, is no candidate.
+/// pack writer's (the limits). True: the list is cut, the store has more of them.
+///
+/// Memory: one bit for each trace number of the store, two times `max_traces` numbers, two times `max_rows`
+/// documents. Never something for each old document or for each old trace of the store. For that it goes over the
+/// columns up to four times.
+fn candidates(ctx: &Ctx, s: &Searcher, plan: &Plan) -> Result<(Vec<Candidate>, bool)> {
+    // (Chosen traces, of a test: no bound.)
+    let [max_traces, max_rows] = if plan.traces.is_some() { [usize::MAX; 2] } else { [plan.max_traces.max(1), plan.max_rows.max(1)] };
+    // 1. A trace with a span at or after the cutoff, packed or not, is no candidate.
+    let mut not = NumSet::default();
     for seg in s.segment_readers() {
         let ff = seg.fast_fields();
         let (time, num) = (ff.i64(f::STARTED_AT)?, ff.u64(f::TRACE_NUM)?);
-        if time.max_value() < plan.cutoff || found.is_empty() {
+        if time.max_value() < plan.cutoff {
             continue;
         }
         for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
             if time.first(doc).unwrap_or(0) >= plan.cutoff {
                 if let Some(n) = num.first(doc) {
-                    found.remove(&n);
+                    not.insert(n);
                 }
             }
         }
     }
-    // 3. Not the traces that a job found over a limit or could not read, while they have the documents of then.
+    // 2. Nor one that a job found over a limit or could not read, while it has as many documents as then.
     {
         let mut skip = ctx.skip.lock().unwrap();
-        skip.retain(|num, n| found.get(num).is_some_and(|docs| docs.len() == *n));
-        found.retain(|num, _| !skip.contains_key(num));
+        if !skip.is_empty() {
+            let mut now: HashMap<u64, usize> = skip.keys().map(|n| (*n, 0)).collect();
+            old_documents(ctx, s, plan.cutoff, |_, _, n, _| {
+                if let Some(count) = now.get_mut(&n) {
+                    *count += 1;
+                }
+            })?;
+            skip.retain(|n, count| now[n] == *count);
+            for n in skip.keys() {
+                not.insert(*n);
+            }
+        }
     }
-    let mut list: Vec<(i64, u64, Vec<(i64, DocAddress)>)> = found
-        .into_iter()
-        .map(|(num, mut docs)| {
-            docs.sort_unstable(); // by start, then by place in the index (D-pack-3-14)
-            (docs[0].0, num, docs)
-        })
-        .collect();
-    list.sort_unstable_by_key(|(first, num, _)| (*first, *num));
-    if plan.traces.is_none() {
-        list.truncate(MAX_CANDIDATES);
+    // 3. The `max_traces` oldest of the others, by their first document. The map holds up to two times as many. When
+    // it is full the later half goes, and from then on a document after the last one kept opens no trace: such a
+    // trace is one of the oldest only by an earlier document, and that one opens it.
+    let mut first: HashMap<u64, i64> = HashMap::new();
+    let (mut bar, mut cut) = (None, false);
+    let shorten = |first: &mut HashMap<u64, i64>, bar: &mut Option<(i64, u64)>| {
+        let mut by_time: Vec<(i64, u64)> = first.iter().map(|(n, t)| (*t, *n)).collect();
+        let last = *by_time.select_nth_unstable(max_traces - 1).1;
+        first.retain(|n, t| (*t, *n) <= last);
+        *bar = Some(last);
+    };
+    old_documents(ctx, s, plan.cutoff, |_, _, n, t| {
+        if let Some(at) = first.get_mut(&n) {
+            *at = t.min(*at);
+        } else if !not.contains(n) && bar.is_none_or(|bar| (t, n) < bar) {
+            first.insert(n, t);
+            if first.len() >= max_traces.saturating_mul(2) {
+                shorten(&mut first, &mut bar);
+                cut = true;
+            }
+        }
+    })?;
+    if first.len() > max_traces {
+        shorten(&mut first, &mut bar);
+        cut = true;
     }
-    // 4. The ids, for the writer and for people. The trace id is only for people: the joins are by number.
+    drop(not);
+    let mut order: Vec<(i64, u64)> = first.iter().map(|(n, t)| (*t, *n)).collect();
+    order.sort_unstable();
+    drop(first);
+    // 4. Their documents. Over two times `max_rows` of them the latest traces go, down to `max_rows` (one trace stays).
+    let mut place: HashMap<u64, usize> = order.iter().enumerate().map(|(i, (_, n))| (*n, i)).collect();
+    let mut list: Vec<(usize, Vec<(i64, DocAddress)>)> = vec![(0, Vec::new()); order.len()];
+    let mut held = 0;
+    let shorten = |list: &mut Vec<(usize, Vec<(i64, DocAddress)>)>, held: &mut usize| {
+        while list.len() > 1 && *held > max_rows {
+            *held -= list.pop().expect("it has traces").1.len();
+        }
+    };
+    old_documents(ctx, s, plan.cutoff, |ord, doc, n, t| {
+        let Some(i) = place.get(&n) else { return };
+        let Some((count, docs)) = list.get_mut(*i) else { return };
+        *count += 1;
+        if docs.len() as u64 <= write::MAX_ROWS {
+            docs.push((t, DocAddress::new(ord, doc)));
+            held += 1;
+            if held > max_rows.saturating_mul(2) {
+                shorten(&mut list, &mut held);
+            }
+        }
+    })?;
+    shorten(&mut list, &mut held);
+    cut |= list.len() < order.len();
+    place.clear();
+    // 5. The ids, for the writer and for people. The trace id is only for people: the joins are by number.
     let wanted: Option<HashSet<&str>> = plan.traces.as_ref().map(|ids| ids.iter().map(String::as_str).collect());
     let mut out = Vec::with_capacity(list.len());
-    for (_, num, docs) in list {
+    for ((_, num), (count, mut docs)) in order.into_iter().zip(list) {
+        docs.sort_unstable(); // by start, then by place in the index (D-pack-3-14)
         let a = docs[0].1;
         let ids = s.segment_reader(a.segment_ord).fast_fields().str(f::TRACE_ID)?.expect("the schema has a trace id column");
         let id = column_text(&ids, a.doc_id)?.unwrap_or_default();
         if wanted.as_ref().is_none_or(|w| w.contains(id.as_str())) {
-            out.push(Candidate { num, id, docs });
+            let mut print = std::hash::DefaultHasher::new();
+            for (_, a) in &docs {
+                s.segment_reader(a.segment_ord).segment_id().hash(&mut print);
+                print.write_u32(a.doc_id);
+            }
+            print.write_usize(count);
+            out.push(Candidate { num, id, count, docs, print: print.finish() });
         }
     }
-    Ok(out)
+    Ok((out, cut))
+}
+
+/// What the store knows of its candidates before a job reads them (`Ctx::known`).
+struct Guess {
+    /// The new text of the candidates that are known, and how many are not.
+    text: u64,
+    unknown: usize,
+    /// A pack of these candidates is made whatever their text is (`waits`).
+    full: bool,
+}
+
+/// Is a pack made under the least size? Yes, when no later job could make it larger: the list of the candidates is
+/// cut, and at least half of it is here. (The other reason, a pack that is full, is seen by the job that fills it.)
+fn list_is_full(cands: &[Candidate], cut: bool, plan: &Plan) -> bool {
+    cut && (cands.len() >= plan.max_traces.div_ceil(2) || cands.iter().map(|c| c.docs.len()).sum::<usize>() >= plan.max_rows.div_ceil(2))
+}
+
+impl Ctx {
+    fn guess(&self, cands: &[Candidate], cut: bool, plan: &Plan) -> Guess {
+        let known = self.known.lock().unwrap();
+        let mut out = Guess { text: 0, unknown: 0, full: list_is_full(cands, cut, plan) || cands.iter().map(|c| c.docs.len()).sum::<usize>() > MAX_PACK_ROWS };
+        for c in cands {
+            match known.get(&c.num) {
+                Some((print, text)) if *print == c.print => out.text += text,
+                _ => out.unknown += 1,
+            }
+        }
+        out
+    }
+
+    /// Keeps the new text of these traces, and forgets every trace that is not in the list of this job (`all`).
+    fn keep_known(&self, all: &HashSet<u64>, read: Vec<(u64, u64, u64)>) {
+        let mut known = self.known.lock().unwrap();
+        known.retain(|n, _| all.contains(n));
+        known.extend(read.into_iter().map(|(num, print, text)| (num, (print, text))));
+    }
+
+    /// The error of a job that has too little free disk: the reserve, what waits, and `own` bytes of the job.
+    fn no_room(&self, own: u64) -> Option<Outcome> {
+        let (free, min) = self.space.low(pending(&self.shared).saturating_add(own))?;
+        Some(Outcome::Nothing(format!("the volume has {free} bytes free, under the reserve of {min}: no pack is made (it needs {own} more)"), Published::default()))
+    }
+}
+
+/// Reads the texts of the candidates that no job knows yet, only to count their new text (a pack writer that is thrown
+/// away): a store with a few new old traces each minute does not read all the others again. It stops when there is
+/// enough for a pack. None: the job was cancelled.
+fn weigh(ctx: &Ctx, plan: &Plan, s: &Searcher, texts: &mut Texts, folder: &Path, cands: &[Candidate], watch: &Watch, notes: &mut Notes, mut text: u64) -> Result<Option<Vec<(u64, u64, u64)>>> {
+    let mut writer = write::Writer::new(folder, plan.shape).map_err(fault)?;
+    let mut read = Vec::new();
+    for c in cands {
+        if text >= plan.min_new {
+            break;
+        }
+        if ctx.known.lock().unwrap().get(&c.num).is_some_and(|(print, _)| *print == c.print) {
+            continue;
+        }
+        if watch.stop.load(Relaxed) {
+            return Ok(None);
+        }
+        let before = writer.new_text();
+        let mut whole = true;
+        for (started_at, a) in &c.docs {
+            notes.read += 1;
+            let d = texts.whole(s.segment_reader(a.segment_ord), a.doc_id, s.doc(*a)?);
+            // A trace over a limit, or with a text that cannot be read, counts nothing. The job that packs says so.
+            let Ok(d) = d else {
+                writer.drop_trace().map_err(fault)?;
+                whole = false;
+                break;
+            };
+            if writer.row(&ctx.fields.text(&d, 0), &ctx.fields.text(&d, 1), *started_at).map_err(fault)?.is_some() {
+                whole = false;
+                break;
+            }
+        }
+        if whole {
+            writer.end_trace().map_err(fault)?;
+        }
+        let new = writer.new_text() - before;
+        text += new;
+        read.push((c.num, c.print, new));
+    }
+    Ok(Some(read))
 }
 
 /// Flushes a folder: the names in it are on the disk.
@@ -352,6 +521,9 @@ struct Leftovers {
     files: Vec<PathBuf>,
     watch: Arc<Watch>,
     keep: bool,
+    /// The folder of the span index and the id of the segment that the job made there. With no commit Tantivy would
+    /// leave its files, and a store with no write has no commit.
+    segment: Option<(PathBuf, String)>,
 }
 
 impl Drop for Leftovers {
@@ -359,6 +531,13 @@ impl Drop for Leftovers {
         self.watch.done.store(true, Relaxed);
         for path in self.files.iter().skip(usize::from(self.keep)) {
             let _ = fs::remove_file(path);
+        }
+        // (Tantivy's list of its files still has the names. It passes over one that is gone, at the next commit.)
+        let Some((dir, id)) = self.segment.take().filter(|_| !self.keep) else { return };
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_name().to_str().and_then(|n| n.strip_prefix(id.as_str())).is_some_and(|rest| rest.starts_with('.')) {
+                let _ = fs::remove_file(e.path());
+            }
         }
     }
 }
@@ -543,6 +722,10 @@ fn check_segment(ctx: &Ctx, segment: &SegmentMeta, id: u64, rows: &[Row], facts:
     Ok(())
 }
 
+fn too_little(text: u64, plan: &Plan) -> String {
+    format!("the candidates have {text} bytes of new text, and a pack has at least {}", plan.min_new)
+}
+
 fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -> Result<Outcome> {
     let fs = ctx.fields;
     let Some([pk_pack, pk_row]) = fs.pk else {
@@ -554,23 +737,27 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         }
         step(n);
     };
-    // A job needs free disk: its pack, its temporary files and its segment (section 11).
-    if let Some((free, min)) = ctx.space.low(pending(&ctx.shared)) {
-        return Ok(Outcome::Nothing(format!("the volume has {free} bytes free, under the reserve of {min}: no pack is made"), Published::default()));
+    if plan.quiet > Duration::ZERO && !ctx.times {
+        return Err(refuse("the store keeps no times of writes (no `pack_after`), and the job asks for a quiet time".into()));
+    }
+    // A job needs free disk: its pack, its temporary files and its segment (section 11). It asks again as it writes.
+    if let Some(out) = ctx.no_room(ctx.wanted.load(Relaxed)) {
+        return Ok(out);
     }
     // 1. One snapshot, its candidates, and the writer's watch on them. The writer shows another snapshot between
     // the two only now and then: a few tries.
     let mut tries = 0;
-    let (s, set, mut cands, watch, id, count) = loop {
+    let (s, set, mut cands, cut, all, watch, id) = loop {
         let (s, set) = {
             let snap = ctx.snap.lock().unwrap();
             (snap.0.clone(), snap.2.clone())
         };
-        let cands = candidates(ctx, &s, plan)?;
+        let (cands, cut) = candidates(ctx, &s, plan)?;
         if cands.is_empty() {
             return Ok(Outcome::Nothing("no trace is a candidate".into(), Published::default()));
         }
-        if plan.traces.is_none() && *ctx.small.lock().unwrap() == Some((cands.len(), plan.min_new)) {
+        let guess = ctx.guess(&cands, cut, plan);
+        if plan.traces.is_none() && guess.unknown == 0 && !guess.full && guess.text < plan.min_new {
             return Ok(Outcome::Nothing("the candidates are those of the last job, which had too little text for a pack".into(), Published::default()));
         }
         at(11);
@@ -578,8 +765,8 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         match ctx.ask(|ack| Msg::PackWatch { ask, ack })? {
             Watched::Yes { watch, refused, id } => {
                 let refused: HashSet<u64> = refused.into_iter().collect();
-                let count = cands.len();
-                break (s, set, cands.into_iter().filter(|c| !refused.contains(&c.num)).collect::<Vec<_>>(), watch, id, count);
+                let all: HashSet<u64> = cands.iter().map(|c| c.num).collect();
+                break (s, set, cands.into_iter().filter(|c| !refused.contains(&c.num)).collect::<Vec<_>>(), cut, all, watch, id);
             }
             Watched::Busy => return Ok(Outcome::Nothing("another pack job of this store runs".into(), Published::default())),
             Watched::Stale if tries < 8 => tries += 1,
@@ -591,7 +778,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     let name = packs::file_name(id, 0);
     let path = folder.join(&name);
     let spill_path = folder.join(format!("{name}.source.tmp"));
-    let mut left = Leftovers { files: vec![path.clone(), spill_path.clone()], watch: watch.clone(), keep: false };
+    let mut left = Leftovers { files: vec![path.clone(), spill_path.clone()], watch: watch.clone(), keep: false, segment: None };
     *ctx.current.lock().unwrap() = Some(watch.clone());
     if *ctx.stop.0.lock().unwrap() {
         return Ok(Outcome::Cancelled("the store closes".into()));
@@ -601,11 +788,25 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         return Ok(Outcome::Nothing("every candidate has a write that waits or that came lately".into(), Published::default()));
     }
     fs::create_dir_all(&folder)?;
+    let mut texts = Texts::new(fs, Owners::Commit(&s), REBUILD_CACHE, ctx.counts.clone(), set.clone());
+    // What an earlier job read is known. The rest is weighed first: is it enough together?
+    let guess = ctx.guess(&cands, cut, plan);
+    if plan.traces.is_none() && !guess.full && guess.text < plan.min_new && guess.unknown < cands.len() {
+        let Some(read) = weigh(ctx, plan, &s, &mut texts, &folder, &cands, &watch, notes, guess.text)? else {
+            return Ok(Outcome::Cancelled(watch.cancelled().unwrap_or_else(|| "the job was cancelled".into())));
+        };
+        ctx.keep_known(&all, read);
+        let text = ctx.guess(&cands, cut, plan).text;
+        if text < plan.min_new {
+            return Ok(Outcome::Nothing(too_little(text, plan), Published::default()));
+        }
+    }
+    let list_full = list_is_full(&cands, cut, plan);
     let mut writer = write::Writer::new(&folder, plan.shape).map_err(fault)?;
     let mut spill = Spill { file: fs::OpenOptions::new().read(true).write(true).create_new(true).open(&spill_path)?, len: 0 };
     let segment = ctx.index.new_segment();
+    left.segment = Some((ctx.dir.clone(), segment.id().uuid_string()));
     let mut docs_out = SegmentWriter::for_segment(SEGMENT_HEAP, segment.clone())?;
-    let mut texts = Texts::new(fs, Owners::Commit(&s), REBUILD_CACHE, ctx.counts.clone(), set.clone());
     let mut facts = Facts::new(&fs, &s.schema());
     let mut columns: HashMap<u32, CopyColumns> = HashMap::new();
     let (wrong, mut written) = (WRONG.load(Relaxed), 0u64);
@@ -614,6 +815,21 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     let mut nums = NumSet::default();
     let cancelled = |w: &Watch| Outcome::Cancelled(w.cancelled().unwrap_or_else(|| "the job was cancelled".into()));
     let mut full = false;
+    // The new text of each trace that is read, for the next job when this one ends with too little.
+    let mut read: Vec<(u64, u64, u64)> = Vec::new();
+    // The volume gets full under a job: it stops, and its files go. A spill holds every WHOLE text, so it can be many
+    // times the pack. Asked again after each `ROOM_EVERY` bytes, with room for the pack and the segment to come.
+    let mut asked = 0;
+    let no_room = |spill: u64, new_text: u64, facts: usize| {
+        let out = ctx.no_room(new_text + facts as u64);
+        if out.is_some() {
+            ctx.wanted.store(spill + new_text + facts as u64, Relaxed);
+        }
+        out
+    };
+    if let Some(out) = no_room(0, 0, 0) {
+        return Ok(out);
+    }
     // 2. Each document of each candidate, once: its whole texts and its facts.
     for c in cands.drain(..) {
         if full {
@@ -631,6 +847,12 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
             let seg = s.segment_reader(a.segment_ord);
             if !columns.contains_key(&a.segment_ord) {
                 columns.insert(a.segment_ord, CopyColumns::open(seg)?);
+            }
+            if spill.len >= asked + ROOM_EVERY {
+                asked = spill.len;
+                if let Some(out) = no_room(spill.len, writer.new_text(), docs_out.mem_usage()) {
+                    return Ok(out);
+                }
             }
             let d: TantivyDocument = s.doc(*a)?;
             let new = facts_document(&fs, &d, &columns[&a.segment_ord], a.doc_id);
@@ -662,11 +884,12 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
             }
             out.whole_text -= spill.len - spill_before;
             spill.back_to(spill_before)?;
+            asked = asked.min(spill.len);
             watch.let_go(c.num, &c.id);
             if over && full {
                 continue; // under its limits: a candidate of the next pack
             }
-            ctx.skip.lock().unwrap().insert(c.num, c.docs.len());
+            ctx.skip.lock().unwrap().insert(c.num, c.count);
             match over {
                 true => {
                     notes.over += 1;
@@ -681,6 +904,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
             continue;
         }
         let before = rows.len() as u32;
+        let text_before = writer.new_text();
         let given = writer.end_trace().map_err(fault)?.to_vec();
         // The rows of a trace are the next rows of the pack, in some order: the facts go into the segment in the
         // order of the rows.
@@ -718,21 +942,23 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         }
         nums.insert(c.num);
         out.traces.push(c.id);
-        full = writer.new_text() >= plan.close_at;
+        read.push((c.num, c.print, writer.new_text() - text_before));
+        full = writer.new_text() >= plan.close_at || docs_out.mem_usage() >= plan.heap;
     }
     drop(texts);
     if rows.is_empty() {
         return Ok(Outcome::Nothing("no candidate could be packed".into(), out));
     }
-    if writer.new_text() < plan.min_new {
-        if plan.traces.is_none() && out.over.is_empty() && out.unread.is_empty() {
-            *ctx.small.lock().unwrap() = Some((count, plan.min_new));
-        }
-        let why = format!("the candidates have {} bytes of new text, and a pack has at least {}", writer.new_text(), plan.min_new);
+    // Under the least size: only a pack that cannot get larger. It is full (of rows, or of facts), or the list is.
+    if writer.new_text() < plan.min_new && !full && !list_full {
+        ctx.keep_known(&all, read);
+        let why = too_little(writer.new_text(), plan);
         (out.traces, out.whole_text) = (Vec::new(), 0);
         return Ok(Outcome::Nothing(why, out));
     }
-    *ctx.small.lock().unwrap() = None;
+    if let Some(out) = no_room(spill.len, writer.new_text(), docs_out.mem_usage()) {
+        return Ok(out);
+    }
     // 3. The file, flushed; then the folder `packs/`, and the folder above it the first time (5.2).
     let made = writer.finish(&path, id, 0).map_err(fault)?;
     flush_folder(&folder)?;
@@ -740,6 +966,9 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
         flush_folder(&ctx.dir)?;
     }
     at(1);
+    if let Some(out) = no_room(spill.len + made.bytes, 0, docs_out.mem_usage()) {
+        return Ok(out);
+    }
     if made.rows as usize != rows.len() {
         return Err(refuse(format!("the pack was not published: it has {} rows for {} documents", made.rows, rows.len())));
     }
@@ -781,6 +1010,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     left.keep = true;
     let done = ctx.ask(|ack| Msg::PackPublish { ready, ack })?;
     left.keep = matches!(done, Outcome::Done(_));
+    ctx.wanted.store(0, Relaxed);
     // (Its segment and its `Set` are the store's now, or they are gone with `ready`.)
     let _ = &set;
     Ok(done)

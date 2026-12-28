@@ -148,6 +148,25 @@ That is the last commit of code. The commits after it change pages and result fi
 **The one page that can open a frame twice:** a page with copies of spans. The copy order reads whole texts first,
 and the previews come after it. When the frames of these copies are over 4 MiB, a frame can go in between.
 
+**How often** (measured by the review, `review/pack-gate4.md`): a page of 50 over two runs of 240 spans of 60 KB, each
+written twice into two packs, unpacked 47 frames. 8 were different.
+
+### Limits that the review found
+
+No answer is wrong in any of them: they cost work, or a count is missing. Findings of `review/pack-gate4.md`.
+
+- **1.** The copy order of a page reads in the order of the page, not of the frames: see above.
+- **2.** `diff_traces` with copies opens every frame twice: once for the copy order, once for the steps (120 frames
+  opened, 60 different).
+- **3.** With one copy live and one packed, `map_spans` and the diff sort a span by the place of its first copy only
+  (19 opened for 15, 64 for 30).
+- **8.** No count for a trace that lies in two packs.
+- **9.** No count for a backward chunk of an export over two packs, and none for a diff with copies.
+- **11.** A page shows the text of a document with a text AND a row, which `get_span` refuses (rule I4). Only a bug of
+  a publish makes one.
+- **The bound is for each reader.** An open export keeps up to 32 MiB between two chunks.
+- **5, open:** the stop rule of this gate is a time. The page of 50 runs was not timed.
+
 ### Does a page of 50 stay under 50 frames and 8 MiB?
 
 - **Frames: yes.** A row is in one frame, and no frame is opened twice.
@@ -178,7 +197,7 @@ larger, because each cut run writes its history again. Its size was not measured
 
 ### Tests
 
-`tests/pack_pages.rs`, 14 tests, only with `test-next-format`:
+`tests/pack_pages.rs`, 15 tests (14 at the report, one after the review), only with `test-next-format`:
 
 | test | what it holds |
 |---|---|
@@ -188,8 +207,9 @@ larger, because each cut run writes its history again. Its size was not measured
 | `the_other_lists_open_each_frame_once` | `map_spans`, the diff, the long previews of traces |
 | `the_copies_of_a_page_and_its_previews_share_the_kept_frames` | The copy order gives its frames on |
 | `the_kept_frames_never_hold_more_than_their_limit` | Random rows, four limits, one frame over the limit |
+| `the_reads_of_a_call_keep_4_mib_of_frames` | After the review: the same limit in `map_spans`, `get_trace` and the diff |
 | `the_frame_used_longest_ago_goes_first` | Which frame goes |
-| `pages_over_packed_and_live_spans_are_those_of_the_control` | 16 seeds, 6,742 pages with cursors, 6,406 of them over stores with both kinds, 120 copies, 15 packs that were published between two pages |
+| `pages_over_packed_and_live_spans_are_those_of_the_control` | 16 seeds, 7,634 pages with cursors, 7,252 of them over stores with both kinds, previews of up to every character, 120 copies, 15 packs that were published between two pages |
 
 ### Test counts, in each mode
 

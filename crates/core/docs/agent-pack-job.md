@@ -37,8 +37,8 @@ the writer.
    `check_segment` compares the documents of the new segment with their sources.
 7. **Swap.** The writer does 5.4 (`Msg::PackPublish`): the next section.
 
-A job that does not publish removes its pack file and its temporary files. Its segment is in no commit: Tantivy
-removes its files at the next commit, and an open removes them first (`remove_unfinished`).
+A job that does not publish removes its pack file, its temporary files and the files of its segment (`Leftovers`).
+After a stop of the process an open removes them (`clean_packs`, `remove_unfinished`).
 
 ## The swap, step by step (5.4)
 
@@ -65,7 +65,7 @@ The numbers are of this branch. Each row says where the design allows two readin
 | D-pack-5-1 | Where is `Options::pack_after`? | A field that only a build with `test-next-format` has | A normal build must not change. Gate 10 makes the public option |
 | D-pack-5-2 | Who finds the candidates? | The job, in its own snapshot. The writer confirms: "this is the snapshot I show, and I have no later one" (`SearcherGeneration::generation_id`) | The job never holds the writer (5.2). A stale snapshot is taken again, up to 8 times |
 | D-pack-5-3 | What does the writer watch? | The numbers AND the ids of the candidates | `delete_trace` knows only the id. Writes and deletes by a filter know the number |
-| D-pack-5-4 | "No write for one hour" (5.1) | The writer keeps the time of the last write of each trace number, in memory. A write that waits for a commit is seen in `pending` | The design says "this process saw". A new process knows no write: a trace is a candidate at once |
+| D-pack-5-4 | "No write for one hour" (5.1) | The writer keeps the time of the last write of each trace number, in memory (changed: D-pack-5-23). A write that waits for a commit is seen in `pending` | The design says "this process saw". A new process knows no write: a trace is a candidate at once |
 | D-pack-5-5 | The job reads with which mode of `Texts`? | `Texts::new` with the cache of a rebuild (32 MiB), not `of_trace` | `of_trace` holds every document of a trace until all are read. With pieces off, a trace can have 1 GiB. The bytes are the same (test of step 1) |
 | D-pack-5-6 | How are the texts read once? | The job writes them to `packs/<name>.source.tmp`. The check reads its source from there | Gate 3 read each text three times. The file goes when the job ends |
 | D-pack-5-7 | The form of step 6 | A 128-bit hash of the facts of each source document, made at the read. The same walk over each document of the new segment | No second read of the sources. The walk reads the schema by itself and does not use `facts_document` |
@@ -74,14 +74,53 @@ The numbers are of this branch. Each row says where the design allows two readin
 | D-pack-5-10 | The old delete (5.4, the trap) | Both guards: the commit of step 1, and the proposal: the segment is a group of its own in `born`, and in a format with packs EVERY delete of the span index is a `Before` | The commit rule is a detail of Tantivy. The second guard does not need it (unit test in `bulk.rs`) |
 | D-pack-5-11 | The id of a pack | Given at the watch: `next_pack`. A job that does not publish gives it back | The file holds its id. No commit ever named the id of a job that did not publish |
 | D-pack-5-12 | A trace over a limit, or with a text that cannot be read | It stays live. The job keeps (number, count of its documents that are not packed) in memory. It is no candidate again until that count changes | Else every job reads it again |
-| D-pack-5-13 | Too little text for a pack | No pack. The next job of the thread reads nothing while the count of candidates is the same | Else a small store reads all its old texts every minute |
-| D-pack-5-14 | The order of the candidates | By the start of the first document that is not packed, then by number. At most 65,536 in one job | "The oldest come first" (5.1). The limit bounds the list that the writer watches |
+| D-pack-5-13 | Too little text for a pack | No pack. REPLACED by D-pack-5-21: the count alone stopped the jobs for ever | Else a small store reads all its old texts every minute |
+| D-pack-5-14 | The order of the candidates | By the start of the first document that is not packed, then by number. At most 65,536 in one job, and a bound for their documents (D-pack-5-24) | "The oldest come first" (5.1). The limit bounds the list that the writer watches |
 | D-pack-5-15 | The clean-up at the open | Every file AND folder of `packs/` that the commit does not name. A name that cannot be removed is an error of the open | The pack writer and the check make folders there. Such a file holds text of users (as D106 for the spool) |
 | D-pack-5-16 | The status | `testing::pack_status` only. No public call, no server route | No public API changes before gate 10 |
 | D-pack-5-17 | A drop, a purge | A drop that drops a span cancels. A purge cancels at its first round. A delete of traces cancels when it takes a candidate | 5.2 and section 9, step 1 |
 | D-pack-5-18 | The thread | One thread `magpie-pack` for a store with the option. A job every 60 s. No priority is set | The standard library has no thread priority. "Low priority" is not built |
-| D-pack-5-19 | Free disk before a job (section 11) | The job asks `Space::low`: the reserve and what waits. Not the size of its own files | That size is not known before the read |
+| D-pack-5-19 | Free disk before a job (section 11) | The job asks `Space::low`: the reserve and what waits. Not the size of its own files. It asks again while it writes (D-pack-5-25) | That size is not known before the read |
 | D-pack-5-20 | `testing::publish_packs` of gate 3 | Kept, as one job of chosen traces with no cutoff, no quiet time and no least size. It commits first | The tests of gate 3 run on the real job now |
+
+### After the review (2026-12-28)
+
+The review is `review/pack-gate5.md`, the repairs are `review/pack-fixes-45.md`. The tests: `tests/pack_job_fixes.rs`
+and `tests/pack_job_memory.rs`.
+
+| id | the question | taken | why |
+|---|---|---|---|
+| D-pack-5-21 | What does a job with too little text leave for the next one? (F1) | The new text of each trace that it read, with a print of its documents (`Ctx::known`) | A trace that was not quiet then is not known, so it is read later. The known ones are not read again |
+| D-pack-5-22 | A pack under the least size (F7) | It is made when it cannot get larger: it is full of rows or of facts, or the list of candidates is full | 524,288 rows with under 32 bytes each never have 16 MiB |
+| D-pack-5-23 | Who keeps the times of writes? (F3) | Only a store with `pack_after`. An entry goes after one hour, also with no job that asks | It grew with every trace of the process |
+| D-pack-5-24 | The bound of the candidates (F4) | 65,536 traces and 2,097,152 documents, the oldest traces. The job goes over the columns up to four times | It held 16 bytes for each old document of the store |
+| D-pack-5-25 | The free disk during a job (F5) | Asked after each 8 MiB of the temporary file, before the pack file and after it. A job that stops says what it had; the next one starts when there is room for that | The temporary file has the whole texts: many times the pack |
+| D-pack-5-26 | The memory of the facts (F4) | A pack is closed when its segment takes 256 MiB (`SegmentWriter::mem_usage`) | Nothing asked it before |
+
+**How the next job uses what is known.** It adds the known sizes. Only the candidates that are not known are read, with
+a pack writer that is thrown away (`weigh`). When all together is enough for a pack, the normal job runs.
+
+**The print** is the segment and the place of each document. A replaced span has a new place. A merge gives new
+places too: then the trace is read once more.
+
+**A list that is cut** (`candidates` says so) is full when at least half of it is left after the writer refused the
+traces with a late write.
+
+**Limits:**
+
+- **F6.** A job that makes `packs/` and does not publish leaves the store folder unflushed, and the next job does not
+  flush it. The swap commit does it today (Tantivy, `segment_updater.rs`). No test can see it.
+- **F8.** The compatibility number 15 names two formats: the test format of `main` with no packs, and this one. No
+  release has it. At gate 10 the packs need a number of their own.
+- **The memory of the facts** is asked after each trace. One trace of 65,536 rows can go over it. On spans of real
+  agents it was not measured.
+- **A trace over a limit** is asked again only when the count of its documents changes (D-pack-5-12). A replace with
+  a smaller span does not change it.
+- **A volume that never has room** for what the last job wrote gets no pack, also when a smaller one would fit.
+- **Names of files that are gone** stay in Tantivy's list (`.managed.json`) until the next commit: six for a job that
+  did not publish.
+- **An old trace with a new write each hour** can hold a place in the full list. When more than half of 65,536 are
+  such traces, a pack of the others waits for the least size.
 
 ## Facts of the code, for whoever changes it
 
@@ -369,9 +408,10 @@ Four places where the design page says something else, or could say more:
 - **The memory of the job.** Not counted. The job holds the facts of one trace, a segment writer with 64 MiB, and
   what the pack writer of gate 2 holds. The bound of 512 MiB is not proved for the job.
 - **A low priority.** The thread has the priority of every other thread.
-- **Room on the disk.** The job asks for the reserve only, not for the size of its files.
-- **The candidates of a huge store.** One job walks the columns of every segment and keeps a map of every trace
-  with an old document that is not packed. No bound.
+- **Room on the disk.** The job asks while it writes (D-pack-5-25). The read that only counts new text (`weigh`) does
+  not ask: its file has at most the least size and one trace.
+- **The candidates of a huge store.** One job walks the columns of every segment, up to four times, each minute. The
+  memory has a bound now (D-pack-5-24). The time was not measured.
 - **A close during the write of a pack file or during its check** waits for that step.
 - **A pack with no live row** stays in the commit. Dead rows are never removed (gate 8). `rows_emptied` is 0.
 - **Copies** (gate 9): backup, `CommitPoint::files`, S3, `disk_bytes`, the upgrade in place. `model_packs` leaves
