@@ -414,7 +414,7 @@ fn the_cleanup_takes_an_old_generation_after_the_wait() {
     }
     let shared = PLANTED[0];
     for ack in [Ack::Disk, Ack::Bucket] {
-        let grace = Duration::from_secs(6);
+        let grace = Duration::from_secs(4);
         let mut r = Rig::new(WriterOptions { ack, lease: Duration::from_millis(600), gc_grace: grace, gc_interval: Duration::from_millis(100), ..quick() });
         r.write(run("gone", 6, Some(shared)));
         r.pack(&["a", "b"], 6);
@@ -428,6 +428,8 @@ fn the_cleanup_takes_an_old_generation_after_the_wait() {
         let (found_before, _) = found(&r.dump("before"), &[shared]);
         assert!(found_before.iter().any(|f| f.starts_with("a row of a pack") && f.contains("/packs/")), "{found_before:?}");
 
+        // The pack is older than the wait when the purge comes: its age alone must not delete it.
+        std::thread::sleep(grace);
         r.delete("gone");
         r.purge();
         let purged = Instant::now();
@@ -437,6 +439,7 @@ fn the_cleanup_takes_an_old_generation_after_the_wait() {
         assert!(!left.is_empty() && !is.is_empty(), "the purge made no pack again: {was:?}, {is:?}");
         // Within the wait: the old files are there, and the reader of the old manifest has every text of then.
         same(&shown, &before, "a reader with the manifest of before the purge");
+        std::thread::sleep(Duration::from_secs(2)); // some runs of the cleanup
         let there = r.keys();
         if purged.elapsed() < grace {
             left.iter().for_each(|n| assert!(there.contains_key(&old.files[*n].key), "{n} went before the wait"));
