@@ -354,34 +354,39 @@ pub fn child_main() -> ! {
 pub fn a_start_killed_at_each_step(env: &Env) -> Res<Value> {
     let mut seen = BTreeMap::new();
     for (what, own_disk, ack) in [("first", true, "bucket"), ("empty", false, "bucket"), ("own", true, "bucket"), ("off", false, "disk"), ("off-own", true, "disk")] {
-        let p = format!("ack-steps-{what}");
         let args = quick_with(&RARE);
         let mut writes = Writes::new(5, 200);
-        let mut ops: Vec<Op> = Vec::new();
-        let mut dir = env.dir(&format!("{p}-0"));
         let mut steps = 0;
         for stop_at in 1.. {
-            ensure!(stop_at < 200, "{what}: a start with more than 200 steps"); // each file of the download is one
+            // Each file of a download is a step. So each round has a store of its own: one store for all rounds grew with
+            // them, and on a slow machine (fewer merges) its files came faster than this count.
+            ensure!(stop_at < 100, "{what}: a start with more than 100 steps");
+            let p = format!("ack-steps-{what}-{stop_at}");
+            let mut ops: Vec<Op> = Vec::new();
+            let mut dir = env.dir(&p);
             if what != "first" {
-                // The writes of a server that dies: in the log of the bucket alone.
-                let srv = Srv::writer(env, &format!("{p}-a{stop_at}"), &p, &dir, &args)?;
-                for _ in 0..3 {
-                    ops.push(srv.write(writes.new_trace())?);
+                // A server that stops, so its files and a manifest are in the bucket. Then one that dies: its writes are in
+                // the log of the bucket alone.
+                for dies in [false, true] {
+                    let srv = Srv::writer(env, &format!("{p}-a{}", u8::from(dies)), &p, &dir, &args)?;
+                    for _ in 0..3 {
+                        ops.push(srv.write(writes.new_trace())?);
+                    }
+                    if dies {
+                        srv.kill();
+                    } else {
+                        srv.stop()?;
+                    }
                 }
-                srv.kill();
             }
             if !own_disk {
                 let _ = std::fs::remove_dir_all(&dir);
-                dir = env.dir(&format!("{p}-{stop_at}"));
-            }
-            let prefix = if what == "first" { format!("{p}-{stop_at}") } else { p.clone() };
-            if what == "first" {
-                dir = env.dir(&prefix);
+                dir = env.dir(&format!("{p}-lost"));
             }
             let kid = Command::new(std::env::current_exe().map_err(s)?)
                 .env("MAGPIE_S3_ACK_CHILD", "1")
                 .envs(env.planted.as_ref().map(|bug| ("MAGPIE_S3_PLANT", bug)))
-                .args([&env.url(&prefix), env.endpoint.as_deref().unwrap_or(""), &dir.to_string_lossy(), &stop_at.to_string(), ack])
+                .args([&env.url(&p), env.endpoint.as_deref().unwrap_or(""), &dir.to_string_lossy(), &stop_at.to_string(), ack])
                 .output()
                 .map_err(s)?;
             let said = String::from_utf8_lossy(&kid.stdout).into_owned();
@@ -390,14 +395,14 @@ pub fn a_start_killed_at_each_step(env: &Env) -> Res<Value> {
             // The next start: on what is left, and every other time on an empty folder.
             if stop_at % 2 == 0 {
                 let _ = std::fs::remove_dir_all(&dir);
-                dir = env.dir(&format!("{p}-{stop_at}-next"));
+                dir = env.dir(&format!("{p}-next"));
             }
             let at = said.lines().last().unwrap_or("").to_string();
-            let srv = Srv::writer(env, &format!("{p}-b{stop_at}"), &prefix, &dir, &args).map_err(|e| format!("{what}: after a start that ended at {at:?}: {e}"))?;
+            let srv = Srv::writer(env, &format!("{p}-b"), &p, &dir, &args).map_err(|e| format!("{what}: after a start that ended at {at:?}: {e}"))?;
             if what == "first" {
                 let op = srv.write(writes.new_trace())?;
                 srv.kill();
-                let next = Srv::writer(env, &format!("{p}-c{stop_at}"), &prefix, &env.dir(&format!("{prefix}-next")), &args)?;
+                let next = Srv::writer(env, &format!("{p}-c"), &p, &env.dir(&format!("{p}-empty")), &args)?;
                 check(&next, &state(&[op]), 10, &format!("a first start that ended at {at:?}"))?;
             } else {
                 check(&srv, &state(&ops), 100, &format!("{what}: after a start that ended at {at:?}"))?;
