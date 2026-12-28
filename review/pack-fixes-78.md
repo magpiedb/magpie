@@ -1,0 +1,19 @@
+FIXES IN WORK
+
+# The repairs of the reviews of gates 7 and 8 of the tight pack (ANU-157)
+
+The branch `claude/pack-fixes-78`, made from `claude/pack-int3` (`fe069abc`). This page is written point by point,
+as each one is pushed. The whole report comes with the last commit.
+
+## Before: the reviewers' tests on the start commit
+
+`tests/pack_review_gate7.rs` and `tests/pack_gate8_review.rs`, copied unchanged from the review branches, on
+`fe069abc`. Raw lines: `results/pack-fixes-78/before-gate7.txt`, `before-gate8.txt`.
+
+- **Gate 7:** 7 of the 8 `finding_*` tests fail, as the review says. The eighth is the one that passes there too.
+- **Gate 8:** 2 of 5 fail (`a_damaged_pack..`: 36 and 27 places; `a_purge_that_is_done_again..`: 24 places). The
+  random schedules were not run at this point.
+
+## A. Done
+
+The table of the kept packs of a segment is of the store now (`packs::Set::kept`), not of the process.

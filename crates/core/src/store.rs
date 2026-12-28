@@ -1518,8 +1518,14 @@ pub mod testing {
     pub fn pack_loaded(store: &super::Store) -> crate::Result<(usize, usize, usize)> {
         store.spans().1.loaded()
     }
+    /// What the searches of this store keep of its segments (`packs::ask::Kept`): the segments in its table, and
+    /// the segments of its last commit of spans. The table is of the store and goes when it closes.
+    pub fn pack_kept_segments(store: &super::Store) -> (usize, usize) {
+        let (s, packs) = store.spans();
+        (packs.kept.len(), s.segment_readers().len())
+    }
     /// Sets the limit and the floor of that account for the whole process, and starts its counts again. Returns
-    /// what they were. Also forgets what the searches kept of the segments.
+    /// what they were. Also forgets what the searches kept of the segments, in every store.
     pub fn set_pack_memory(limit: usize, floor: usize) -> (usize, usize) {
         crate::packs::forget_segments();
         crate::packs::account::account().set(limit, floor)

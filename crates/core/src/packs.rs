@@ -39,7 +39,7 @@ mod ask;
 /// The memory of the packs of the process (gate 7, 8.6).
 pub(crate) mod account;
 pub use account::{State as MemoryState, FLOOR as MEMORY_FLOOR, LIMIT as MEMORY_LIMIT, NAMES as MEMORY_NAMES};
-pub(crate) use ask::{fact_key, forget_segments, joined, limit_error, At, Joined, PackRows};
+pub(crate) use ask::{fact_key, forget_segments, joined, limit_error, At, Joined, Kept as KeptSegments, PackRows};
 pub use ask::{FIRST_GROUP, LARGEST_GROUP, MAX_HELPERS, SEARCH_NAMES, SETS as SEARCH_SETS, TOP_MOST};
 pub(crate) use ask::{FACTS as SEARCH_FACTS, ORDER as SEARCH_ORDER, SEARCHED, THREADS as SEARCH_THREADS};
 
@@ -392,13 +392,16 @@ fn text_start(bytes: &[u8], whole: bool, chars: usize) -> Option<String> {
 pub(crate) struct Set {
     packs: Vec<Arc<Open>>,
     pub counts: Counts,
+    /// What the searches keep of the segments of this store (`ask::Kept`). It goes on from set to set, as the
+    /// counts do, and goes when the last set of the store does.
+    pub(crate) kept: Arc<KeptSegments>,
 }
 
 impl Set {
     /// No pack: every store of a build with no packs, and a reader that has no store (the source of an upgrade).
     pub(crate) fn none() -> Arc<Set> {
         static NONE: OnceLock<Arc<Set>> = OnceLock::new();
-        NONE.get_or_init(|| Arc::new(Set { packs: Vec::new(), counts: Arc::default() })).clone()
+        NONE.get_or_init(|| Arc::new(Set { packs: Vec::new(), counts: Arc::default(), kept: Arc::default() })).clone()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -439,9 +442,9 @@ impl Set {
             }
             packs.push(Arc::new(open));
         }
-        // The counts of a store go on from set to set.
-        let counts = if had.packs.is_empty() { Arc::default() } else { had.counts.clone() };
-        Ok(Arc::new(Set { packs, counts }))
+        // The counts of a store go on from set to set, and what its searches kept of its segments.
+        let (counts, kept) = if had.packs.is_empty() { (Arc::default(), KeptSegments::new()) } else { (had.counts.clone(), had.kept.clone()) };
+        Ok(Arc::new(Set { packs, counts, kept }))
     }
 
     /// For tests: how many packs have their reader in memory now, the bytes of the largest of them, and the

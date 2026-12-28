@@ -150,10 +150,59 @@ struct SegPacks {
     packs: Vec<SegPack>,
     _lease: Lease,
 }
-type SegKey = (SegmentId, Option<u64>);
-static SEGMENTS: Mutex<Option<HashMap<SegKey, Arc<SegPacks>>>> = Mutex::new(None);
-/// The segments that are kept at most. With more, all go.
+/// The segments that one store keeps at most. With more, all go.
 const KEPT_SEGMENTS: usize = 4096;
+
+/// What the calls of ONE store keep of its segments: for each segment the packs of its live documents, at the
+/// highest delete number that a call saw. It belongs to the packs of the store (`Set::kept`) and goes with them
+/// when the store closes: a copy of the store folder has the same segment ids and counts its own deletes, so a
+/// table of the process gave one store the rows of the other (the review of gate 7, finding 1).
+#[derive(Default)]
+pub(crate) struct Kept {
+    segments: Mutex<HashMap<SegmentId, (Option<u64>, Arc<SegPacks>)>>,
+}
+
+/// Every table that lives, for the test door that counts memory from nothing (`forget_segments`).
+static TABLES: Mutex<Vec<std::sync::Weak<Kept>>> = Mutex::new(Vec::new());
+
+impl Kept {
+    pub(crate) fn new() -> Arc<Kept> {
+        let kept = Arc::new(Kept::default());
+        let mut all = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|k| k.strong_count() > 0);
+        all.push(Arc::downgrade(&kept));
+        kept
+    }
+
+    fn get(&self, seg: SegmentId, deletes: Option<u64>) -> Option<Arc<SegPacks>> {
+        self.segments.lock().unwrap_or_else(|e| e.into_inner()).get(&seg).filter(|k| k.0 == deletes).map(|k| k.1.clone())
+    }
+
+    /// One entry for a segment: a later delete number takes the place of the one before (finding 3). An older
+    /// snapshot that asks next to a newer one keeps nothing.
+    fn put(&self, seg: SegmentId, deletes: Option<u64>, made: &Arc<SegPacks>) {
+        let mut map = self.segments.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= KEPT_SEGMENTS && !map.contains_key(&seg) {
+            map.clear();
+        }
+        if map.get(&seg).is_none_or(|k| k.0 < deletes) {
+            map.insert(seg, (deletes, made.clone()));
+        }
+    }
+
+    /// The segments that a merge took away go, once they are more than the segments of the snapshot that asks.
+    fn only(&self, live: &[SegmentId]) {
+        let mut map = self.segments.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > 2 * live.len() + 8 {
+            map.retain(|seg, _| live.contains(seg));
+        }
+    }
+
+    /// For tests: the segments that are kept now.
+    pub(crate) fn len(&self) -> usize {
+        self.segments.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
 
 /// One pack of a snapshot, as its live documents say.
 struct Place {
@@ -208,13 +257,14 @@ impl At {
     }
 
     /// The packs of the live documents of one segment: one pass over two columns, or the answer of a call before.
-    fn segment(fs: &Fields, seg: &SegmentReader) -> Result<Option<Arc<SegPacks>>> {
+    fn segment(&self, fs: &Fields, seg: &SegmentReader) -> Result<Option<Arc<SegPacks>>> {
         // What the index makes when a column is opened is memory of the index, as for every query.
         let _index = enter(Phase::None);
         let Some(rows) = row_column(fs, seg)? else { return Ok(None) };
-        let key: SegKey = (seg.segment_id(), seg.delete_opstamp());
-        if let Some(kept) = SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
-            return Ok(Some(kept.clone()));
+        // The table of this store alone. (A store with no pack has the one empty set of the process: nothing is kept.)
+        let table = (!self.0.packs.is_empty()).then(|| &self.0.packs.kept);
+        if let Some(kept) = table.and_then(|t| t.get(seg.segment_id(), seg.delete_opstamp())) {
+            return Ok(Some(kept));
         }
         let (ids, starts) = (seg.fast_fields().u64(f::PK_PACK)?, seg.fast_fields().i64(f::STARTED_AT)?);
         let mut by_id: HashMap<u64, SegPack> = HashMap::new();
@@ -244,16 +294,11 @@ impl At {
         let mut packs: Vec<SegPack> = by_id.into_values().collect();
         packs.sort_unstable_by_key(|p| p.id);
         // Kept for the next call when the account has room for it. Never from the floor: it outlives the lane.
-        let lease = if account::narrow() { None } else { account().take(packs.len() * size_of::<SegPack>() + 128) };
+        let lease = if account::narrow() || table.is_none() { None } else { account().take(packs.len() * size_of::<SegPack>() + 128) };
         let keep = lease.is_some();
         let made = Arc::new(SegPacks { packs, _lease: lease.unwrap_or_default() });
-        if keep {
-            let mut kept = SEGMENTS.lock().unwrap_or_else(|e| e.into_inner());
-            let map = kept.get_or_insert_with(HashMap::new);
-            if map.len() >= KEPT_SEGMENTS {
-                map.clear();
-            }
-            map.insert(key, made.clone());
+        if let Some(table) = table.filter(|_| keep) {
+            table.put(seg.segment_id(), seg.delete_opstamp(), &made);
         }
         Ok(Some(made))
     }
@@ -267,7 +312,7 @@ impl At {
         let set = &self.0.packs;
         let mut packs: Vec<Option<Place>> = set.packs.iter().map(|_| None).collect();
         for (ord, seg) in self.0.spans.segment_readers().iter().enumerate() {
-            let Some(of) = At::segment(fs, seg)? else { continue };
+            let Some(of) = self.segment(fs, seg)? else { continue };
             for p in &of.packs {
                 let i = set.place(Some(p.id))?;
                 let place = packs[i].get_or_insert(Place { ranges: vec![], min: p.min, max: p.max, rows: 0 });
@@ -276,15 +321,21 @@ impl At {
                 place.rows = place.rows.max(usize::try_from(p.top).unwrap_or(usize::MAX).saturating_add(1).min(crate::pack::format::MAX_PACK_ROWS));
             }
         }
+        if !set.is_empty() {
+            set.kept.only(&self.0.spans.segment_readers().iter().map(|seg| seg.segment_id()).collect::<Vec<_>>());
+        }
         let places = Arc::new(Places { packs });
         *kept = Some(places.clone());
         Ok(places)
     }
 }
 
-/// Forgets what the calls before kept of the segments (a test that counts memory from nothing).
+/// Forgets what the calls before kept of the segments of every store (a test that counts memory from nothing).
 pub(crate) fn forget_segments() {
-    *SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let all: Vec<Arc<Kept>> = TABLES.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|k| k.upgrade()).collect();
+    for kept in all {
+        kept.segments.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
 }
 
 impl Set {
