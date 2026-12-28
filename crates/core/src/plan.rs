@@ -134,13 +134,6 @@ pub(crate) struct Todo {
     _lease: Held,
 }
 
-impl Planned {
-    /// The bytes of a text of `len` bytes that its document holds itself: its own pieces and its end bytes.
-    pub fn own_bytes(&self, len: usize) -> usize {
-        self.values.iter().flatten().map(|(a, b)| b - a).sum::<usize>() + (len - self.end)
-    }
-}
-
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct PlanCounts {
     pub new: u64,
@@ -431,10 +424,15 @@ impl Room {
         self.lease.shrink(self.lease.bytes());
     }
 
+    /// Does a text wait for its words?
+    pub fn taken(&self) -> bool {
+        self.lease.bytes() > 0
+    }
+
     /// Do these texts need the room that the waiting ones hold? Then those are finished first. (A guess: `make` counts.)
     pub fn full<'a>(&self, cuts: impl Iterator<Item = &'a CutText> + Clone) -> bool {
         let more = cuts.clone().map(|c| 3 * c.text.len() + (64 << 10)).sum::<usize>();
-        self.lease.bytes() > 0
+        self.taken()
             && (self.lease.bytes() + more > self.cache + LATER_BYTES || self.lease.account().room() < more + LEFT_FOR_TABLES || cuts.clone().any(|c| !self.fits(c)))
     }
 
@@ -456,7 +454,7 @@ impl Room {
             .saturating_add(pm::block(4 * KEPT_PREVIEW_CHARS))
             .saturating_add(pm::vec_bytes::<Token>(stitched) + (384 * stitched).min(2 * bytes + 32 * stitched))
             .saturating_add(output_bytes(is))
-            .saturating_add(if self.lease.bytes() == 0 { self.cache } else { 0 });
+            .saturating_add(if self.taken() { 0 } else { self.cache });
         self.fits(cut) && self.lease.account().room() >= need.saturating_add(LEFT_FOR_TABLES) && self.lease.grow(need, Why::Plan).is_ok()
     }
 }
