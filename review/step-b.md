@@ -47,3 +47,65 @@ No defect found by reading. What was checked, and why it holds:
   at the door, before any record. So the raw bytes and the JSON round trip give the same text.
 
 Three small things, all LATER, are in the findings list at the end.
+
+## Part 2: a difference for real
+
+No difference was found. No seed to report.
+
+**How.** One small program (`review/step-b-tests.patch`: `review/difftest/`), built two times: against 2e87311e
+and against a51553d2, each in its own folder. Both print lines that depend only on the seed and on what the engine
+does. `diff` compares the two outputs. All texts are made up by the program.
+
+### The cutter: 164,000 texts
+
+`difftest cut 0 164`, through `internals::Cutter`. For each text: `cut`, and `cut_after` with places that somebody
+names (near, far, behind the end). Compared: every piece end, every position, the end of the text, the first known
+place.
+
+| What | Count |
+|---|---|
+| Texts | 164,000 |
+| Bytes | 1,005,871,965 |
+| Pieces | 1,669,622 |
+| Texts with more than one piece | 81,335 |
+| Batches of 1,000 texts that differ | 0 of 164 |
+
+The shapes: empty; one character again and again (a letter, Han, Thai, Korean, a backslash, a zero width space, a
+mark, an emoji); Han only; pairs only; plain words; few words between runs of one sign; words of every script with
+no sign between them; escapes; words of 127, 128, 255, 256 and 300 bytes; all mixed. One text of six has an end of
+250 to 261 bytes with no word, one of six a start with no word. Targets 64, 256 and 1,024.
+
+Not in this run: a text after an earlier text (`Earlier` is not in `internals`). That case is in the stores below,
+and in the judge of the change, which I ran with 8 other seeds (see the test counts).
+
+### Stores: 210 random stores, three stores each
+
+`difftest store 3 150`, and `DIFF_BIG=1 difftest store 1000 60` (more writes of 512 KiB or more). Each seed makes
+chats whose inputs start as the inputs before them, in small and large writes, with commits, upserts and a forced
+rebuild of dirty hours in between. A third of the seeds has a log, two thirds have the spool. Each seed is written to
+a store with pieces and to a control with no pieces.
+
+| What | 150 seeds | 60 seeds, large writes |
+|---|---|---|
+| Spans written | 51,826 | 41,665 |
+| Answers compared (export, traces, counts, asks) | 28,626 | 12,797 |
+| Asks (phrase, words, contains), with a hit | 24,265, 15,889 | 9,654, 6,446 |
+| Answers that differ, before and after | 0 | 0 |
+| Answers that differ from the control | 0 | 0 |
+| Seeds where the thread next to the caller ran | 56 | 34 |
+| Spans read back from the spool, each field compared | 59,624 | 54,325 |
+| Spans read back from the log | 32,479 | 21,010 |
+| Hours built again, their spans | 2,187, 19,248 | 1,819, 16,781 |
+
+The asks are runs of words of the texts, any run of characters of a text with no spaces, and two words with one
+left out or in the wrong order (a phrase that must not match). `testing::READ_BACK` was on: the store compares every
+span that it reads back with the span that was written.
+
+### The bytes of the segments: not compared, they are not deterministic
+
+Two runs of the SAME build (2e87311e, seeds 3 to 22) gave the same answers and other files: 221 of 626 files had
+another size or hash. Each store has random keys (`Seen::keys`), and where a segment ends depends on timing. So a
+comparison of segment bytes between the two builds says nothing here.
+
+The document bytes of D758 are compared inside the change (`plan::tests::packed`, `test_doc_with_packed_tokens`).
+I checked those two tests by a planted bug (P6 below), not by a comparison of my own.

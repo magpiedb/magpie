@@ -1,0 +1,13 @@
+[package]
+name = "difftest"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+magpiedb = { path = "ENGINE" }
+serde_json = "1"
+
+[profile.release]
+debug = false
+
+[workspace]
