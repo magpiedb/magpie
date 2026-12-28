@@ -200,6 +200,8 @@ fn world(m: &Make) -> World {
             cut: if r.one_in(2) { 1 + r.below(6000) } else { SHAPE.cut },
             level: 1,
             chunk: *r.pick(&[4 << 10, 32 << 20]),
+            // The room of the product: the check refuses a pack that was made with more.
+            room: SHAPE.room,
         };
         let mut wr = Writer::new(&dir.0, shape).expect("a writer");
         let mut rows: Vec<Option<Row>> = vec![];

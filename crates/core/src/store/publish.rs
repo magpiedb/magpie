@@ -157,7 +157,9 @@ impl Writer {
                 let (input, output) = texts_of(&fs, &mut texts, &s, a).map_err(|e| Fault::Io(std::io::Error::other(e.to_string())))?;
                 Ok(Some(check::Text { input, output, started_at }))
             };
-            check::check(&path, &folder, id, generation, &mut source).map_err(fault)?;
+            // The rows that this job packed: a row of the job that the pack has not is a fault of the check.
+            let packed = u32::try_from(rows_of.len()).map_err(|_| refuse("the job packed more rows than a pack can have".into()))?;
+            check::check(&path, &folder, id, generation, packed, &mut source).map_err(fault)?;
             let bytes = fs::read(&path)?;
             let tail = &bytes[bytes.len() - crate::pack::format::TAIL..];
             let named = Named { id, generation, file: name.clone(), len: bytes.len() as u64, crc: u32::from_le_bytes(tail[4..8].try_into().expect("4 bytes")) };
