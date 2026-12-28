@@ -301,4 +301,46 @@ No time is measured in this gate. These decide numbers that are OPEN:
 
 ## Report
 
-GATE 7 PARTLY (the planted bugs and the four whole modes are running)
+GATE 7 PARTLY ad00be59
+
+**PARTLY because the runs are not all done:** the four whole modes and the planted bugs are still running on
+this commit. Nothing that ran has failed but the two known tests of root (below).
+
+### What is built
+
+- Lists of spans that stop early over packs, with cursors, in both orders (8.3).
+- A count and a list of traces in two rounds. The work limit of 8.4, live and at a replay.
+- The memory account of 8.6, with a value and its reason (D-pack-7-2).
+- Change (a) of 8.7 for lists, and change (b).
+- Findings 4, 5, 6 and 12 of the review of gate 6a: D-pack-7-3 to 7-9, 7-13, and `pack-design.md` 8.7 and 13.
+
+### Test counts so far
+
+| mode | passed | failed | ignored |
+|---|---|---|---|
+| `--features test-next-format` | 1,231 | 2 | 63 |
+| plain | running | | |
+| `--features pieces-off-default` | not run yet | | |
+| both features | not run yet | | |
+
+- The 2 failures are `a_cleanup_that_fails_does_not_hide_the_cause` and
+  `check_only_reads_and_every_command_removes_a_leftover` of `tests/upgrade.rs`. They fail for root
+  (`crates/core/AGENTS.md`, "Tests"). This machine runs as root.
+- The tests of this gate: 8 in `pack_lists.rs`, 1 in `pack_lists_memory.rs`. All pass.
+
+### The planted bugs so far
+
+11 of 24 ran. All 11 made a test fail. The table comes with the last push.
+
+### What is NOT done
+
+- **No time is measured.** The list of timed runs for gate 10 is above.
+- **No public option for the limit of the account.** A test door sets it (D-pack-7-11).
+- **The frames that a reader of texts keeps** (gate 4) are not in the account. They have their own bound.
+- **The answer of a call in the lane** stays in the floor until its query ends. Many such calls at once can
+  force a reservation. No test did.
+- **200 packs with readers of 4 MB** were not tried: the test packs are small (see the test).
+- **The server, Node and Python** were not run. No query shape changed. With the test format the bindings do
+  not build since gate 5 (`review/pack-int2.md`).
+- **`python3 docs/agents/check-split.py` says FAIL**, with and without the line that this gate added to
+  `crates/core/AGENTS.md`. Not repaired here.
