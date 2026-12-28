@@ -1,0 +1,171 @@
+{
+ "commit": "7b0debdcd967b4c55e1839a1cf2f08ea5519520d",
+ "tests": [
+  "pack_lists_again",
+  "pack_store_search_review",
+  "pack_rule",
+  "--lib packs::"
+ ],
+ "caught": 18,
+ "of": 19,
+ "bugs": [
+  {
+   "bug": 1,
+   "name": "a pack is made again through the account of the searches",
+   "file": "crates/core/src/store/pack_again.rs",
+   "tests_that_fail": [
+    "a_pack_made_again_and_a_status_do_not_take_the_lane"
+   ]
+  },
+  {
+   "bug": 2,
+   "name": "the status opens every pack",
+   "file": "crates/core/src/store/pack_job.rs",
+   "tests_that_fail": [
+    "a_pack_made_again_and_a_status_do_not_take_the_lane"
+   ]
+  },
+  {
+   "bug": 3,
+   "name": "the reader of an old file is never given back",
+   "file": "crates/core/src/packs.rs",
+   "tests_that_fail": [
+    "the_account_has_no_reader_of_an_old_file"
+   ]
+  },
+  {
+   "bug": 4,
+   "name": "every row of a pack counts as live, also a dead and an emptied one",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests_that_fail": [
+    "packs_made_again_next_to_lists_and_counts",
+    "the_work_limit_and_the_account_with_emptied_rows"
+   ]
+  },
+  {
+   "bug": 5,
+   "name": "the error text is asked before the texts of its level",
+   "file": "crates/core/src/pack/search.rs",
+   "tests_that_fail": [
+    "a_filter_that_the_control_answers_is_not_refused"
+   ]
+  },
+  {
+   "bug": 6,
+   "name": "the error text is asked first of its level",
+   "file": "crates/core/src/pack/search.rs",
+   "tests_that_fail": [
+    "a_filter_that_the_control_answers_is_not_refused"
+   ]
+  },
+  {
+   "bug": 7,
+   "name": "`not` is asked before the texts of its level",
+   "file": "crates/core/src/pack/search.rs",
+   "tests_that_fail": [
+    "a_filter_that_the_control_answers_is_not_refused"
+   ]
+  },
+  {
+   "bug": 8,
+   "name": "the facts are asked before the time range",
+   "file": "crates/core/src/pack/search.rs",
+   "tests_that_fail": [
+    "a_condition_on_facts_reads_the_rows_inside_the_time_range"
+   ]
+  },
+  {
+   "bug": 9,
+   "name": "a condition on facts is asked of a segment with no document inside",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests_that_fail": [
+    "a_condition_on_facts_reads_the_rows_inside_the_time_range"
+   ]
+  },
+  {
+   "bug": 10,
+   "name": "a condition on facts leaves out the last document that is inside",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests_that_fail": [
+    "a_condition_on_facts_reads_the_rows_inside_the_time_range",
+    "a_store_with_packs_answers_as_the_control_after_any_step"
+   ]
+  },
+  {
+   "bug": 11,
+   "name": "a step asks the packs again at its check",
+   "file": "crates/core/src/steps.rs",
+   "tests_that_fail": [
+    "a_step_asks_the_packs_once"
+   ]
+  },
+  {
+   "bug": 12,
+   "name": "the check of every step takes the query of the first",
+   "file": "crates/core/src/steps.rs",
+   "tests_that_fail": [
+    "a_step_asks_the_packs_once",
+    "a_store_with_packs_answers_as_the_control_after_any_step",
+    "one_trace_in_many_packs"
+   ]
+  },
+  {
+   "bug": 13,
+   "name": "6b-3: a seek of the live part can stop on a packed document",
+   "file": "crates/core/src/packs.rs",
+   "tests_that_fail": [
+    "packs::ask::tests::a_seek_of_the_live_part_goes_past_packed_documents"
+   ]
+  },
+  {
+   "bug": 14,
+   "name": "6b-5: of several packs that fail, the error is the one of the last",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests_that_fail": [
+    "a_store_goes_on_after_a_delete_that_a_damaged_pack_stopped"
+   ]
+  },
+  {
+   "bug": 15,
+   "name": "6b-6: a refusal inside a condition on facts comes back as a damaged pack",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests_that_fail": [
+    "a_filter_that_the_control_answers_is_not_refused",
+    "a_refusal_of_a_condition_on_facts_stays_a_refusal",
+    "a_refusal_that_only_packs_give_is_left"
+   ]
+  },
+  {
+   "bug": 16,
+   "name": "6b-7: two live documents that name one row are no error of a search",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests_that_fail": [
+    "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+   ]
+  },
+  {
+   "bug": 17,
+   "name": "6b-8: no limit on the threads that a search asks for",
+   "file": "crates/core/src/packs/ask.rs",
+   "tests_that_fail": []
+  },
+  {
+   "bug": 18,
+   "name": "6b-9: the first door of a delete by a filter asks no pack",
+   "file": "crates/core/src/store/delete.rs",
+   "tests_that_fail": [
+    "a_store_goes_on_after_a_delete_that_a_damaged_pack_stopped"
+   ]
+  },
+  {
+   "bug": 19,
+   "name": "6b-11: the cost of a contract is of the live spans only",
+   "file": "crates/core/src/contracts.rs",
+   "tests_that_fail": [
+    "a_store_with_packs_answers_as_the_control_after_any_step",
+    "packs_with_no_text_and_packs_with_no_live_row",
+    "the_cost_of_a_contract_counts_packed_spans"
+   ]
+  }
+ ]
+}
