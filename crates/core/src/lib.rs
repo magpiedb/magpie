@@ -161,6 +161,12 @@ pub mod internals {
         st.map_spans(trace_id, span_ids, f)
     }
 
+    /// The rule of the length of a score's key, that `Store::write_scores` asks: for a door that refuses one score of a
+    /// request and takes the others. An empty optional field must be None.
+    pub fn check_score_key(s: &crate::Score) -> crate::Result<()> {
+        s.check_key()
+    }
+
     /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`
     /// reads an object whose first key is `$serde_json::private::RawValue` in another way when the build has the
     /// feature `raw_value` of `serde_json` on, and `magpie-server` has it on through axum. Code of this repo that

@@ -940,6 +940,9 @@ impl Store {
         self.still_live()?;
         filter.check_depth()?;
         let s = self.searcher();
+        let (_scope, ask) = crate::fast::ask_scope(&self.scan.reader);
+        let only_text = filter.text.is_some() && *filter == Filter { text: filter.text.clone(), ..Default::default() };
+        ask.every_text.store(only_text, std::sync::atomic::Ordering::Relaxed);
         Ok(s.search(&*self.build(filter)?, &Count)? as u64)
     }
 

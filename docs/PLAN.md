@@ -1149,6 +1149,12 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D723 | BUILT, in our Tantivy. The head of a word list is read when it is asked for, and a column is looked up once by its name. Both cost each read of a store something, with pieces on and off. |
 | D724 | OPEN, a proposal. Blocks of 1 MiB in the S3 reader (now 256 KiB) ask for about half as many requests for a result page, and for 1.2 to 1.6 times the bytes. One trace gets the same number of requests and 4 times the bytes (F205). Not measured on Amazon S3, so the default stays. A new default also needs a rule for a cache folder of the old size: `Reader::open` refuses it today. |
 
+## The word lists of a cold S3 reader (2026-12-27)
+
+| id | decision |
+|---|---|
+| D755 | BUILT. A text search opens the word lists it needs in a segment with one read, joined while the bytes between them are at most 5% of the lists. No format or API change. Not chosen: the whole `.term` file at its first read (a question by trace id would fetch every word), and a larger block (every small read pays). Numbers: F220. |
+
 ## A quiet store lets go of the facts of its traces (2026-12-28)
 
 | id | decision |

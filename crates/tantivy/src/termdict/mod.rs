@@ -81,6 +81,10 @@ pub struct TermDictionary(InnerTermDict);
 impl TermDictionary {
     /// Opens a `TermDictionary`.
     pub fn open(file: FileSlice) -> io::Result<Self> {
+        // An FST dictionary is read whole in any case: one read, not five. A folder that fetches over
+        // the network made up to three requests of them. A mapped file is not copied.
+        #[cfg(not(feature = "quickwit"))]
+        let file = FileSlice::new(std::sync::Arc::new(file.read_bytes()?));
         let (main_slice, dict_type) = file.split_from_end(4);
         let mut dict_type = dict_type.read_bytes()?;
         let dict_type = u32::deserialize(&mut dict_type)?;
