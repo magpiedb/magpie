@@ -108,4 +108,35 @@ The numbers are of this branch. Each row says where the design allows two readin
 
 ## Report
 
-REPORT
+GATE 5 PARTLY 6cf77a6e
+
+**This is the report of a run that is not at its end.** The code and the tests are pushed. The four whole runs,
+the planted bugs and the last counts are in work: the lines below say "in work" where a number is not there yet.
+
+### The base
+
+The branch `claude/pack-int` was not there two hours after the start. So the base is the one that the task names for
+that case: `claude/pack-gate3` with `claude/pack-join-fixes` merged in (commit `462126e2`, no conflict). The search
+of gate 6a (`src/pack/search.rs`) is NOT in this branch.
+
+### What is built
+
+Every row of "What gate 5 builds" above. The tests: `tests/pack_job.rs` (28), `tests/pack_job_check.rs` (1),
+`tests/pack_job_stops.rs` (2), `tests/pack_job_race.rs` (1), `model_packs` in `tests/model.rs`, one unit test in
+`bulk.rs`. The 16 tests of gate 3 run on the real job.
+
+### Test counts
+
+In work. A first whole run in the test format, before the last two small changes: 1,146 passed, 3 failed (the two
+known tests of `tests/upgrade.rs` for root, and one test of a bulk load that passed alone 4 times of 4).
+
+### Planted bugs
+
+In work: `python3 results/pack-gate5/plant.py <scratch folder>`, 47 bugs.
+
+### What is NOT done
+
+- The search of packs in a store (gate 6b): a text condition does not find a packed span, and inside `not` it
+  counts one as a span with no such text. `step_12_a_text_condition_does_not_read_a_packed_span_yet` holds that.
+- No time is measured. The p99 of writes during a publish: not run.
+- The purge of a pack (gate 8), copies of a store (gate 9).
