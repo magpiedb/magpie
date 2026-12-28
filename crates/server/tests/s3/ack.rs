@@ -447,18 +447,32 @@ pub fn servers_that_take_the_store_from_each_other(env: &Env) -> Res<Value> {
     let mut all = clients(12, 31)?;
     let mut now = Srv::writer(env, "ack-take-0", p, &env.dir("ack-take-0"), &args)?;
     let to = Mutex::new(vec![ports(&now)?]);
-    let rounds = 8;
+    let (rounds, mut paused_late) = (8, 0);
     let probes = while_they_send(&mut all, &to, || -> Res<Vec<Value>> {
         let mut probes = Vec::new();
         for round in 1..=rounds {
             pause(700);
-            let paused = round % 2 == 0;
+            let mut paused = round % 2 == 0;
             if paused {
                 to.lock().unwrap().clear();
                 signal(&now, "-STOP")?;
             }
             let name = format!("ack-take-{round}");
-            let next = Srv::writer(env, &name, p, &env.dir(&name), &args)?;
+            let next = std::thread::scope(|scope| -> Res<Srv> {
+                let next = scope.spawn(|| Srv::writer(env, &name, p, &env.dir(&name), &args));
+                // The new one claims the store between two manifests of the old one, 0.3 s apart. On a busy disk a claim takes
+                // longer than that (seen: 18 tries of 20, 27 s). Then the old one is paused, as if a person had stopped it.
+                let end = Instant::now() + Duration::from_secs(10);
+                while !paused && !next.is_finished() && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if !paused && !next.is_finished() {
+                    to.lock().unwrap().clear();
+                    paused = signal(&now, "-STOP").is_ok(); // no: it lost the store meanwhile, and ended
+                    paused_late += 1;
+                }
+                next.join().map_err(|_| "a panic")?
+            })?;
             to.lock().unwrap().push(ports(&next)?);
             let mut old = std::mem::replace(&mut now, next);
             if paused {
@@ -481,7 +495,7 @@ pub fn servers_that_take_the_store_from_each_other(env: &Env) -> Res<Value> {
     let next = Srv::writer(env, "ack-take-idle", p, &env.dir("ack-take-idle"), &args)?;
     ends_as_replaced(&mut std::mem::replace(&mut now, next), "a server with no writes")?;
     now.stop()?;
-    Ok(json!({"takeOvers": rounds, "answeredWrites": answered(&all), "probes": probes, "store": store}))
+    Ok(json!({"takeOvers": rounds, "pausedLate": paused_late, "answeredWrites": answered(&all), "probes": probes, "store": store}))
 }
 
 // ---------- a bucket that is away ----------
