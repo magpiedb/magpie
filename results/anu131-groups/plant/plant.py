@@ -10,7 +10,7 @@ import json, os, signal, subprocess, sys, time
 BULK, STORE, IMPORT, ORDERED = "crates/core/src/bulk.rs", "crates/core/src/store.rs", "crates/server/src/import.rs", "crates/server/src/import/ordered.rs"
 EDGE, MERGE, ONE = "crates/core/src/edge.rs", "crates/core/src/merge.rs", "crates/core/src/one_span.rs"
 core = lambda test: ["-p", "magpiedb", "--test", "bulk", "--", test]
-memory = ["-p", "magpiedb", "--test", "load_memory"]
+memory = ["-p", "magpiedb", "--test", "load_memory", "--", "--include-ignored", "a_load_stays_in_its_memory"]
 server = lambda test: ["-p", "magpie-server", "--test", "import", "--", test]
 ordered = lambda test: ["-p", "magpie-server", "--lib", "import::ordered::tests::" + test]
 ANSWERS = "a_store_with_groups_gives_the_answers_of_a_store_without"

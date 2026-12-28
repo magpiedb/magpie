@@ -14,6 +14,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+use magpie_server::budget::Cost;
 use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use prost::Message;
@@ -168,9 +169,71 @@ fn read_and_map(body: &[u8]) -> (usize, usize, String) {
     (spans.len(), refused.count, message)
 }
 
+/// The OTLP trace bodies. `push` measures one as JSON and as protobuf and drops it, so there are never two of them in
+/// memory. `check` compares the numbers when all of them are measured and printed.
+#[derive(Default)]
+struct Cases {
+    /// The name, the bytes of the body, the count, the peak of the decode.
+    json: Vec<(String, u64, Result<Cost, &'static str>, u64)>,
+    protobuf: Vec<(String, Cost, u64)>,
+}
+
+impl Cases {
+    fn push(&mut self, (name, body): (String, String)) {
+        let cost = magpie_server::budget::otlp_json(body.as_bytes());
+        let (used, r) = peak(|| magpie_server::otlp_json::read(body.as_bytes()).map(drop));
+        // The array form of a span is no object: the reader refuses the request too (it is refused before it).
+        assert!(r.is_ok() || name.starts_with("array form"), "{name}: {r:?}");
+        let x = |n: u64| n as f64 / body.len() as f64;
+        match &cost {
+            Ok(c) => eprintln!("OTLP/JSON {name}: body {} bytes, counted {} (x{:.1}{}), decode peak {used} (x{:.1})", body.len(), c.bytes, x(c.bytes), if c.bytes > magpie_server::INGEST_MEMORY { ", over the default budget" } else { "" }, x(used as u64)),
+            Err(m) => eprintln!("OTLP/JSON {name}: body {} bytes, refused before the decode ({m}); decode peak {used} (x{:.1})", body.len(), x(used as u64)),
+        }
+        self.json.push((name.clone(), body.len() as u64, cost, used as u64));
+
+        // The same request as OTLP/protobuf: `budget::protobuf` against prost's decode.
+        // The serde form of `opentelemetry-proto` makes the protobuf body. A value that only JSON can hold wrong (an
+        // id that is not hex) has no protobuf form: skipped.
+        let Ok(req) = magpiedb::internals::read_json::<ExportTraceServiceRequest>(body.as_bytes()) else { return };
+        drop(body);
+        let bytes = req.encode_to_vec();
+        drop(req);
+        let cost = magpie_server::budget::protobuf(&bytes).unwrap();
+        let (used, r) = peak(|| ExportTraceServiceRequest::decode(&bytes[..]).map(drop));
+        assert!(r.is_ok(), "{name}: {r:?}");
+        let x = |n: u64| n as f64 / bytes.len() as f64;
+        eprintln!("OTLP/protobuf {name}: body {} bytes, counted {} (x{:.1}), decode peak {used} (x{:.1})", bytes.len(), cost.bytes, x(cost.bytes), x(used as u64));
+        self.protobuf.push((name, cost, used as u64));
+    }
+
+    fn check(self) {
+        for (name, len, cost, used) in self.json {
+            match cost {
+                // The array form of a struct is refused before the decode (D275): no count can follow serde through it.
+                Err(_) => assert!(name.starts_with("array form"), "{name}: refused"),
+                Ok(c) => {
+                    assert!(!name.starts_with("array form"), "{name}: the array form was taken");
+                    assert!(used <= c.bytes, "{name}: the decode took {used} bytes, the count was {}", c.bytes);
+                    // An ordinary batch fits the default budget: small spans up to 15 MiB (also a dense one), the GenAI
+                    // spans of 50 KB up to the body limit of 64 MiB.
+                    if name.contains("MiB") && !name.starts_with("array attributes") {
+                        assert!(c.bytes < magpie_server::INGEST_MEMORY, "{name}: counted {} for {len} bytes, more than the budget", c.bytes);
+                    }
+                }
+            }
+        }
+        for (name, cost, used) in self.protobuf {
+            assert!(used <= cost.bytes, "{name}, protobuf: the decode took {used} bytes, the count was {}", cost.bytes);
+            if name.starts_with("GenAI messages") {
+                assert!(cost.bytes < magpie_server::INGEST_MEMORY, "{name}, protobuf: counted {}, more than the budget", cost.bytes);
+            }
+        }
+    }
+}
+
 #[test]
 fn the_json_count_is_not_below_the_decode() {
-    let mut cases: Vec<(String, String)> = Vec::new();
+    let mut cases = Cases::default();
     let mut ordinary = String::from(r#"{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},"scopeSpans":[{"spans":["#);
     for i in 0..2000 {
         if i > 0 {
@@ -252,55 +315,7 @@ fn the_json_count_is_not_below_the_decode() {
         cases.push((name.into(), batch(one, target)));
     }
 
-    let mut measured = Vec::new();
-    for (name, body) in &cases {
-        let cost = magpie_server::budget::otlp_json(body.as_bytes());
-        let (used, r) = peak(|| magpie_server::otlp_json::read(body.as_bytes()).map(drop));
-        // The array form of a span is no object: the reader refuses the request too (it is refused before it).
-        assert!(r.is_ok() || name.starts_with("array form"), "{name}: {r:?}");
-        let x = |n: u64| n as f64 / body.len() as f64;
-        match &cost {
-            Ok(c) => eprintln!("OTLP/JSON {name}: body {} bytes, counted {} (x{:.1}{}), decode peak {used} (x{:.1})", body.len(), c.bytes, x(c.bytes), if c.bytes > magpie_server::INGEST_MEMORY { ", over the default budget" } else { "" }, x(used as u64)),
-            Err(m) => eprintln!("OTLP/JSON {name}: body {} bytes, refused before the decode ({m}); decode peak {used} (x{:.1})", body.len(), x(used as u64)),
-        }
-        measured.push((name, body.len() as u64, cost, used as u64));
-    }
-    for (name, len, cost, used) in measured {
-        match cost {
-            // The array form of a struct is refused before the decode (D275): no count can follow serde through it.
-            Err(_) => assert!(name.starts_with("array form"), "{name}: refused"),
-            Ok(c) => {
-                assert!(!name.starts_with("array form"), "{name}: the array form was taken");
-                assert!(used <= c.bytes, "{name}: the decode took {used} bytes, the count was {}", c.bytes);
-                // An ordinary batch fits the default budget: small spans up to 15 MiB (also a dense one), the GenAI
-                // spans of 50 KB up to the body limit of 64 MiB.
-                if name.contains("MiB") && !name.starts_with("array attributes") {
-                    assert!(c.bytes < magpie_server::INGEST_MEMORY, "{name}: counted {} for {len} bytes, more than the budget", c.bytes);
-                }
-            }
-        }
-    }
-
-    // The same requests as OTLP/protobuf: `budget::protobuf` against prost's decode.
-    let mut measured = Vec::new();
-    for (name, body) in &cases {
-        // The serde form of `opentelemetry-proto` makes the protobuf body. A value that only JSON can hold wrong (an
-        // id that is not hex) has no protobuf form: skipped.
-        let Ok(req) = magpiedb::internals::read_json::<ExportTraceServiceRequest>(body.as_bytes()) else { continue };
-        let bytes = req.encode_to_vec();
-        let cost = magpie_server::budget::protobuf(&bytes).unwrap();
-        let (used, r) = peak(|| ExportTraceServiceRequest::decode(&bytes[..]).map(drop));
-        assert!(r.is_ok(), "{name}: {r:?}");
-        let x = |n: u64| n as f64 / bytes.len() as f64;
-        eprintln!("OTLP/protobuf {name}: body {} bytes, counted {} (x{:.1}), decode peak {used} (x{:.1})", bytes.len(), cost.bytes, x(cost.bytes), x(used as u64));
-        measured.push((name, cost, used as u64));
-    }
-    for (name, cost, used) in measured {
-        assert!(used <= cost.bytes, "{name}, protobuf: the decode took {used} bytes, the count was {}", cost.bytes);
-        if name.starts_with("GenAI messages") {
-            assert!(cost.bytes < magpie_server::INGEST_MEMORY, "{name}, protobuf: counted {}, more than the budget", cost.bytes);
-        }
-    }
+    cases.check();
 
     // A refused resource with a wrong value deep in an attribute (review of the branch, m1): its reason holds the path
     // of the value, and every one of its spans is refused for it. The read, the mapping and the text of the answer

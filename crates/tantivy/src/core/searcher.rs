@@ -9,7 +9,7 @@ use crate::query::{Bm25StatisticsProvider, EnableScoring, Query};
 use crate::schema::document::DocumentDeserialize;
 use crate::schema::{Schema, Term};
 use crate::space_usage::SearcherSpaceUsage;
-use crate::store::{CacheStats, StoreReader};
+use crate::store::{CacheStats, SharedBlocks, StoreReader};
 use crate::{DocAddress, Index, Opstamp, TrackedObject};
 
 /// Identifies the searcher generation accessed by a [`Searcher`].
@@ -88,6 +88,12 @@ impl Searcher {
     pub fn doc<D: DocumentDeserialize>(&self, doc_address: DocAddress) -> crate::Result<D> {
         let store_reader = &self.inner.store_readers[doc_address.segment_ord as usize];
         store_reader.get(doc_address.doc_id)
+    }
+
+    /// The reader of the documents of one segment, with the blocks that this searcher keeps (change 11 of
+    /// CHANGES-FROM-TANTIVY.md): to read the bytes of a document where they are.
+    pub fn store_reader(&self, segment_ord: crate::SegmentOrdinal) -> &StoreReader {
+        &self.inner.store_readers[segment_ord as usize]
     }
 
     /// The cache stats for the underlying store reader.
@@ -265,6 +271,10 @@ pub(crate) struct SearcherInner {
 }
 
 impl SearcherInner {
+    pub(crate) fn segment_readers(&self) -> &[SegmentReader] {
+        &self.segment_readers
+    }
+
     /// Creates a new `Searcher`
     pub(crate) fn new(
         schema: Schema,
@@ -272,6 +282,7 @@ impl SearcherInner {
         segment_readers: Vec<SegmentReader>,
         generation: TrackedObject<SearcherGeneration>,
         doc_store_cache_num_blocks: usize,
+        doc_store_blocks: Option<&Arc<SharedBlocks>>,
     ) -> io::Result<SearcherInner> {
         assert_eq!(
             &segment_readers
@@ -283,7 +294,10 @@ impl SearcherInner {
         );
         let store_readers: Vec<StoreReader> = segment_readers
             .iter()
-            .map(|segment_reader| segment_reader.get_store_reader(doc_store_cache_num_blocks))
+            .map(|segment_reader| match doc_store_blocks {
+                Some(blocks) => segment_reader.get_store_reader_shared(blocks),
+                None => segment_reader.get_store_reader(doc_store_cache_num_blocks),
+            })
             .collect::<io::Result<Vec<_>>>()?;
 
         Ok(SearcherInner {

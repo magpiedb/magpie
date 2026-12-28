@@ -3,6 +3,9 @@
 //!
 //! Before, each step was read alone (`get_span`) and its block (1 MiB) unpacked for it.
 //!
+//! The store keeps the blocks that its reads unpacked, up to 32 MiB (D721). So the first diff of a store that was just
+//! opened is counted, and then the same diff again.
+//!
 //! A block is counted by its allocation: an unpacked block is one allocation of bytes (alignment 1) of its size, and no
 //! text of these spans is near it (the tables of the alignment are lists of numbers: another alignment). The allocator counts the thread that asks: the diff reads the spans on the thread of the caller.
 
@@ -13,6 +16,9 @@ use magpiedb::*;
 
 /// The size of a block (`Options::docstore_block_bytes`, the default).
 const BLOCK: usize = 1 << 20;
+/// What the reads of a store keep, in blocks (`UNPACKED_BYTES` in store.rs), and one more: a block is a little larger
+/// than its size.
+const KEPT: usize = 33;
 
 struct Counting;
 
@@ -103,7 +109,7 @@ impl Drop for Tmp {
 }
 
 /// The store closes before its folder goes.
-struct Fixture(Store, #[allow(dead_code)] Tmp);
+struct Fixture(Store, Tmp);
 
 fn store(batches: impl IntoIterator<Item = Vec<Span>>) -> Fixture {
     store_with(false, batches)
@@ -119,26 +125,37 @@ fn store_with(pieces: bool, batches: impl IntoIterator<Item = Vec<Span>>) -> Fix
     Fixture(st, dir)
 }
 
-fn diff(fx: &Fixture, steps: usize) -> (TraceDiff, usize, usize) {
+/// (blocks unpacked, the most bytes at one time) of the first diff of a store that was just opened, and of the same diff
+/// again; and how many texts with a pointer the first one put together.
+struct Work {
+    diff: TraceDiff,
+    first: (usize, usize),
+    again: (usize, usize),
+    pointed: u64,
+}
+
+fn diff(fx: &Fixture, steps: usize) -> Work {
     let q = DiffQuery { a: "a".into(), b: "b".into(), max_steps: Some(steps), ..Default::default() };
-    let _ = fx.0.diff_traces(&q).unwrap(); // the files of the segments are open now
-    let (d, blocks, peak) = count(|| fx.0.diff_traces(&q).unwrap());
-    println!("{steps} steps a run: {blocks} blocks unpacked, {peak} bytes at the most");
-    (d, blocks, peak)
+    let st = Store::open(&fx.1.0, Options { read_only: true, ..Default::default() }).unwrap();
+    let (diff, blocks, peak) = count(|| st.diff_traces(&q).unwrap());
+    let (first, pointed) = ((blocks, peak), testing::owner_counts(&st)[5]);
+    let (same, blocks, peak) = count(|| st.diff_traces(&q).unwrap());
+    assert_eq!(format!("{same:?}"), format!("{diff:?}"));
+    println!("{steps} steps a run, (blocks unpacked, bytes at the most): {first:?}, again {:?}", (blocks, peak));
+    Work { diff, first, again: (blocks, peak), pointed }
 }
 
 #[test]
 fn the_blocks_unpacked_grow_with_the_blocks_of_the_runs_not_with_the_steps() {
-    // Two runs of 10,000 spans, 200 bytes of text each: about 3 to 5 blocks a run.
+    // Two runs of 10,000 spans, 200 bytes of text each, side by side: about 6 blocks.
     let fx = store([(0..10_000).flat_map(|i| [span("a", i, 200), span("b", i, 200)]).collect()]);
-    let got = [50, 500, 2_000].map(|steps| {
-        let (d, blocks, peak) = diff(&fx, steps);
+    for steps in [50, 500, 2_000] {
+        let Work { diff: d, first: (blocks, peak), again, .. } = diff(&fx, steps);
         assert_eq!((d.counts.same, d.a.step_count, d.a.span_count), (steps, steps, 10_000));
-        (steps, blocks, peak)
-    });
-    for (steps, blocks, peak) in got {
-        assert!((2..=8).contains(&blocks), "{steps} steps: {blocks} blocks"); // one for each step before
+        // One for each step before. (The first 50 steps of both runs are in one block.)
+        assert!((1..=8).contains(&blocks), "{steps} steps: {blocks} blocks");
         assert!(peak < 24 * BLOCK, "{steps} steps: {peak} bytes at one time"); // with the table of the alignment
+        assert_eq!(again.0, 0, "{steps} steps: the store has the blocks still");
     }
 }
 
@@ -152,9 +169,10 @@ fn a_run_written_twice_unpacks_each_block_of_both_copies_once() {
             false => vec![run("a"), run("a"), run("b"), run("b")],
         };
         let fx = store(batches);
-        let (d, blocks, _) = diff(&fx, 1_500); // `maxSteps` counts the copies too: 750 steps
+        let Work { diff: d, first: (blocks, _), again, .. } = diff(&fx, 1_500); // `maxSteps` counts the copies too: 750 steps
         assert_eq!((d.counts.same, d.a.span_count), (750, 3_000));
-        assert!(blocks <= 40, "one commit {one}: {blocks} blocks for about 6 MB of text");
+        assert!((6..=40).contains(&blocks), "one commit {one}: {blocks} blocks for about 6 MB of text");
+        assert_eq!(again.0, 0, "one commit {one}");
     }
 }
 
@@ -168,10 +186,13 @@ fn a_run_between_thousands_of_others_unpacks_no_block_twice_and_holds_few() {
         v
     };
     let fx = store((0..6).map(|c| (c * 10..(c + 1) * 10).flat_map(batch).collect()));
-    let (d, blocks, peak) = diff(&fx, steps);
+    let Work { diff: d, first, again, .. } = diff(&fx, steps);
     assert_eq!(d.counts.same, steps);
-    assert!(blocks <= 2 * steps, "{blocks} blocks: more than one for each step");
-    assert!(peak < 6 * BLOCK, "{peak} bytes at one time");
+    // More blocks than the store keeps: the second diff unpacks them again, and takes the room of the old ones.
+    for (blocks, peak, most) in [(first.0, first.1, KEPT + 6), (again.0, again.1, 6)] {
+        assert!((KEPT..=2 * steps).contains(&blocks), "{blocks} blocks: more than one for each step");
+        assert!(peak < most * BLOCK, "{peak} bytes at one time");
+    }
 }
 
 #[test]
@@ -195,10 +216,10 @@ fn a_run_whose_texts_point_to_other_spans_keeps_its_bounds() {
         (c * 100..(c + 1) * 100).map(|i| { let mut s = span(t, i, 3_000); s.input = again.clone() + &s.input; s }).collect()
     };
     let fx = store_with(true, (0..8).map(|c| [run("a", c), run("b", c)].concat()));
-    let before = testing::owner_counts(&fx.0)[5];
-    let (d, blocks, peak) = diff(&fx, 800);
+    let Work { diff: d, first: (blocks, peak), again, pointed } = diff(&fx, 800);
     assert_eq!(d.counts.same, 800);
-    assert!(testing::owner_counts(&fx.0)[5] - before >= 1_000, "few texts with a pointer: the test asks nothing");
-    assert!(blocks <= 100, "{blocks} blocks for about 5 MB of stored text in 8 commits");
+    assert!(pointed >= 1_000, "few texts with a pointer: the test asks nothing");
+    assert!((5..=100).contains(&blocks), "{blocks} blocks for about 5 MB of stored text in 8 commits");
     assert!(peak < 24 * BLOCK, "{peak} bytes at one time");
+    assert_eq!(again.0, 0, "the store has the blocks still");
 }
