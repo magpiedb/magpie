@@ -9,7 +9,7 @@
 //!    the hash are zero; forced at 8 times `target`.
 //! 4. The cut moves forward to a safe place where the piece has `MIN_POSITIONS` positions or more. Safe: between
 //!    two characters, inside no word, not right after a backslash. Where the words are, the store's own tokenizer says
-//!    (`tokenizer::WordMap`): there is no second copy of the word rules.
+//!    (`tokenizer::Words`): there is no second copy of the word rules.
 //!
 //! What follows, and what the store needs (measured in the bench on 2,169,737 spans, `results/pieces-1d-TABLES.md`
 //! section 7; tested here in `tests::the_pieces_have_the_words_of_the_text`):
@@ -17,7 +17,7 @@
 //! - C2: a piece that is not the last of its text has `MIN_POSITIONS` positions or more. So no piece but the last
 //!   is a value with no word (such a value moves the next value one position on: `tokenizer::field_analyzer`).
 
-use crate::tokenizer::{WordMap, Words};
+use crate::tokenizer::{inside_word, last_word_end, word_at, WordMap, Words};
 
 /// A text under this many bytes is not cut.
 pub const CUT_FROM: usize = 256;
@@ -58,12 +58,7 @@ pub struct Tok {
 /// Where the end bytes of a text start (rule 1): after its last word, when at most `END_BYTES` bytes follow it.
 /// Else (a longer end, or a text with no word) the text has no end bytes: its length.
 pub fn words_end(len: usize, toks: &[Tok]) -> usize {
-    end_after(len, toks.last().map(|t| t.to as usize))
-}
-
-/// `words_end` of a text of `len` bytes whose last word ends at `last`.
-fn end_after(len: usize, last: Option<usize>) -> usize {
-    last.filter(|to| len - to <= END_BYTES).unwrap_or(len)
+    toks.last().map(|t| t.to as usize).filter(|to| len - to <= END_BYTES).unwrap_or(len)
 }
 
 /// The pieces of one text (`Cutter::cut`).
@@ -80,7 +75,7 @@ pub struct Cutter {
     shift: u32,
     min: usize,
     max: usize,
-    /// Of the text in work.
+    /// Of the text whose positions are counted (`count`).
     map: WordMap,
 }
 
@@ -132,14 +127,9 @@ impl Cutter {
         out.extend(Words::new(text).map(|w| Tok { pos: w.position as u32, from: w.from as u32, to: w.to as u32 }));
     }
 
-    /// Takes a text into work: `piece_end` is asked about it. (For the bench, which has a rule 2; the store calls `cut`.)
-    pub fn read(&mut self, text: &str) {
-        self.map.read(text);
-    }
-
-    /// Rules 3 and 4. The end of the piece of `text` (the text of the last `read`) that starts at `s`: where the content says so (a
-    /// gear hash over 32 bytes whose top bits are zero, or `max` bytes), moved forward to the first safe place where the
-    /// piece has `MIN_POSITIONS` positions. `end`: where the end bytes start.
+    /// Rules 3 and 4. The end of the piece of `text` that starts at `s`: where the content says so (a gear hash over 32 bytes
+    /// whose top bits are zero, or `max` bytes), moved forward to the first safe place where the piece has `MIN_POSITIONS`
+    /// positions. `end`: where the end bytes start. (For the bench too, which has a rule 2 of its own.)
     pub fn piece_end(&self, text: &str, s: usize, end: usize) -> usize {
         let b = text.as_bytes();
         // The hash after a byte comes from that byte and the 31 before it (each moves one bit up and out), so it starts
@@ -158,17 +148,17 @@ impl Cutter {
         while p < end {
             if !text.is_char_boundary(p) {
                 p += 1;
-            } else if let Some(word_end) = self.map.inside(p) {
+            } else if let Some(word_end) = inside_word(text, s, p) {
                 p = word_end;
             } else if b[p - 1] == b'\\' {
                 p += 1; // the tokenizer counts the backslashes before a word, for JSON escapes
-            } else if self.map.count(s, p) < MIN_POSITIONS {
-                match self.map.next_end(p) {
-                    Some(word_end) => p = word_end,
-                    None => return end,
-                }
             } else {
-                return p;
+                return match word_at(text, s, MIN_POSITIONS as usize - 1) {
+                    Some((from, _)) if from < p => p,
+                    // The piece ends with the last of its `MIN_POSITIONS` words.
+                    Some((from, to)) => inside_word(text, from, to).unwrap_or(to),
+                    None => end,
+                };
             }
         }
         end
@@ -182,50 +172,66 @@ impl Cutter {
 
     /// `cut` of a text that can start as a text that is cut already (the next step of a chat), and that can have all of
     /// an earlier text at its start (rule 2). `earlier`: its pieces that come again are taken over; the bytes are
-    /// compared, the words and the hash are made from there on only. `known`: asked before each new piece, with the
+    /// compared, and the rest is made from there on only. `known`: asked before each new piece, with the
     /// pieces so far and how many of them are taken over: a place where an earlier text with these pieces ended (the
     /// bytes until there are the same). The piece ends there when that is a safe place. Gives the number of the first
     /// piece that ended so (`usize::MAX`: none).
     pub fn cut_after(&mut self, text: &str, earlier: Option<(Earlier, usize)>, mut known: impl FnMut(&[(usize, u32)], usize) -> Option<usize>) -> (Cut, usize) {
-        let mut pieces = Vec::new();
+        let mut taken = 0;
+        let (mut cut, first) = self.ends_after(text, earlier, |pieces, kept| {
+            taken = kept;
+            known(pieces, kept)
+        });
+        self.count(text, &mut cut.pieces, taken);
+        (cut, first)
+    }
+
+    /// The positions of the pieces of a cut text, from piece `known` on; those before it have theirs. This reads all the words
+    /// of these pieces: the store asks only for a text that it writes as pieces (one of ten in `real-wildchat`, D757).
+    pub(crate) fn count(&mut self, text: &str, pieces: &mut [(usize, u32)], known: usize) {
+        let (Some(&(end, _)), (from, mut positions)) = (pieces.last(), known.checked_sub(1).map_or((0, 0), |i| pieces[i])) else { return };
+        self.map.read(&text[from..end]);
+        let mut at = 0;
+        for (to, count) in &mut pieces[known..] {
+            positions += self.map.count(at, *to - from);
+            (at, *count) = (*to - from, positions);
+        }
+    }
+
+    /// `cut_after` with no positions (0) in the pieces that are not taken over.
+    pub(crate) fn ends_after(&self, text: &str, earlier: Option<(Earlier, usize)>, mut known: impl FnMut(&[(usize, u32)], usize) -> Option<usize>) -> (Cut, usize) {
+        let mut pieces: Vec<(usize, u32)> = Vec::new();
         if let Some((e, common)) = earlier {
             pieces.extend_from_slice(&e.pieces[..e.same_pieces(common)]);
-            if let Some(&(from, _)) = pieces.last() {
-                self.read(&text[from..]);
-                if self.map.end().is_none() {
-                    // No word after them: the end of the text decides where its last piece ends (`words_end`).
-                    pieces.clear();
-                }
+            if pieces.last().is_some_and(|&(from, _)| Words::new(&text[from..]).next().is_none()) {
+                // No word after them: the end of the text decides where its last piece ends (`words_end`).
+                pieces.clear();
             }
         }
-        let (kept, (from, mut positions)) = (pieces.len(), pieces.last().copied().unwrap_or((0, 0)));
-        if kept == 0 {
-            self.read(text);
-        }
+        let (kept, from) = (pieces.len(), pieces.last().map_or(0, |p| p.0));
         // The part that is left, from the start of a piece on: there no word goes on.
         let rest = &text[from..];
-        let end = end_after(rest.len(), self.map.end());
+        let end = last_word_end(rest, END_BYTES).unwrap_or(rest.len());
         let (mut s, mut first) = (0, usize::MAX);
         while s < end {
-            let to = match known(&pieces, kept).map(|to| to - from).filter(|to| *to < end && self.safe(rest, s, *to)) {
+            let to = match known(&pieces, kept).map(|to| to - from).filter(|to| *to < end && safe(rest, s, *to)) {
                 Some(to) => {
                     first = first.min(pieces.len());
                     to
                 }
                 None => self.piece_end(rest, s, end),
             };
-            positions += self.map.count(s, to);
             s = to;
-            pieces.push((from + s, positions));
+            pieces.push((from + s, 0));
         }
         let end = from + end;
         (Cut { pieces, end }, first)
     }
+}
 
-    /// A piece of `text` (the text of the last `read`) that starts at `s` can end at `p` (rule 4).
-    fn safe(&self, text: &str, s: usize, p: usize) -> bool {
-        text.is_char_boundary(p) && self.map.inside(p).is_none() && text.as_bytes()[p - 1] != b'\\' && self.map.count(s, p) >= MIN_POSITIONS
-    }
+/// A piece of `text` that starts at `s` can end at `p` (rule 4).
+fn safe(text: &str, s: usize, p: usize) -> bool {
+    text.is_char_boundary(p) && text.as_bytes()[p - 1] != b'\\' && inside_word(text, s, p).is_none() && word_at(text, s, MIN_POSITIONS as usize - 1).is_some_and(|w| w.0 < p)
 }
 
 /// Finds, for a text of a batch, an earlier text of the batch that starts with the same bytes: the step before it of its
@@ -671,6 +677,166 @@ pub(crate) mod tests {
             assert_eq!(after.pieces.iter().map(|p| p.0).collect::<Vec<_>>(), ends, "{text:?}");
         }
         assert!(kept > 5_000 && none > 500 && whole > 1_000, "{kept} {none} {whole}");
+    }
+
+    /// The cutter as it was before D757, word for word: a map of ALL the words of a text first, and the rules ask that map.
+    /// It is the judge of the cutter of the store, which reads a few words around a place only. A cut at another place
+    /// costs sharing; a wrong position is a wrong answer of a phrase.
+    struct Judge {
+        shift: u32,
+        min: usize,
+        max: usize,
+        map: WordMap,
+    }
+
+    impl Judge {
+        fn new(target: usize) -> Judge {
+            Judge { shift: 32 - target.trailing_zeros(), min: target / 4, max: target * 8, map: WordMap::default() }
+        }
+
+        fn piece_end(&self, text: &str, s: usize, end: usize) -> usize {
+            let b = text.as_bytes();
+            let piece = &b[s..end.min(s + self.max)];
+            let (from, first) = (self.min.saturating_sub(32).min(piece.len()), (self.min - 1).min(piece.len()));
+            let mut h = piece[from..first].iter().fold(0u32, |h, x| (h << 1).wrapping_add(GEAR[*x as usize]));
+            let at = piece[first..].iter().position(|x| {
+                h = (h << 1).wrapping_add(GEAR[*x as usize]);
+                h >> self.shift == 0
+            });
+            let mut p = match at {
+                Some(i) => s + first + i + 1,
+                None => s + piece.len(),
+            };
+            while p < end {
+                if !text.is_char_boundary(p) {
+                    p += 1;
+                } else if let Some(word_end) = self.map.inside(p) {
+                    p = word_end;
+                } else if b[p - 1] == b'\\' {
+                    p += 1;
+                } else if self.map.count(s, p) < MIN_POSITIONS {
+                    match self.map.next_end(p) {
+                        Some(word_end) => p = word_end,
+                        None => return end,
+                    }
+                } else {
+                    return p;
+                }
+            }
+            end
+        }
+
+        fn cut_after(&mut self, text: &str, earlier: Option<(Earlier, usize)>, mut known: impl FnMut(&[(usize, u32)], usize) -> Option<usize>) -> (Cut, usize) {
+            let mut pieces = Vec::new();
+            if let Some((e, common)) = earlier {
+                pieces.extend_from_slice(&e.pieces[..e.same_pieces(common)]);
+                if let Some(&(from, _)) = pieces.last() {
+                    self.map.read(&text[from..]);
+                    if self.map.end().is_none() {
+                        pieces.clear();
+                    }
+                }
+            }
+            let (kept, (from, mut positions)) = (pieces.len(), pieces.last().copied().unwrap_or((0, 0)));
+            if kept == 0 {
+                self.map.read(text);
+            }
+            let rest = &text[from..];
+            let end = self.map.end().filter(|to| rest.len() - to <= END_BYTES).unwrap_or(rest.len());
+            let (mut s, mut first) = (0, usize::MAX);
+            while s < end {
+                let to = match known(&pieces, kept).map(|to| to - from).filter(|to| *to < end && self.safe(rest, s, *to)) {
+                    Some(to) => {
+                        first = first.min(pieces.len());
+                        to
+                    }
+                    None => self.piece_end(rest, s, end),
+                };
+                positions += self.map.count(s, to);
+                s = to;
+                pieces.push((from + s, positions));
+            }
+            let end = from + end;
+            (Cut { pieces, end }, first)
+        }
+
+        fn safe(&self, text: &str, s: usize, p: usize) -> bool {
+            text.is_char_boundary(p) && self.map.inside(p).is_none() && text.as_bytes()[p - 1] != b'\\' && self.map.count(s, p) >= MIN_POSITIONS
+        }
+    }
+
+    /// Texts that are hard for a cutter that reads a few words only: one word, one script with no space, runs of marks, of
+    /// zero width spaces, of backslashes and of signs, few words between many signs, and every kind of character next to
+    /// every other one. `n`: how many parts.
+    fn hard_text(r: &mut Rng, n: usize) -> String {
+        let chars: Vec<char> = "azAZ09nru\\\\\".,-_ \n{[日本語、。・゛ไทยกำ한국မြန်មាភា\u{200b}\u{200b}éßΣςя\u{300}\u{301}\u{3099}İ٣ၐ𝒳😀\u{2019}\u{a0}\u{fe0f}".chars().collect();
+        let mut text = String::new();
+        match r.below(8) {
+            // One character, or two of them in turn: one word, or none.
+            0 => {
+                let two = [chars[r.below(chars.len())], chars[r.below(chars.len())]];
+                (0..n * 40).for_each(|i| text.push(two[i % 2]));
+            }
+            // Few words between long runs of one sign.
+            1 => (0..n).for_each(|_| {
+                let sign = [' ', '-', '\\', '\u{301}', '\u{200b}', '。', '😀'][r.below(7)];
+                text.extend(std::iter::repeat_n(sign, r.below(90)));
+                text.push(chars[r.below(chars.len())]);
+            }),
+            // Every character, from a few kinds of them to all.
+            2..=4 => {
+                let (from, kinds) = (r.below(chars.len()), 1 + r.below(chars.len()));
+                (0..n * 30).for_each(|_| text.push(chars[(from + r.below(kinds)) % chars.len()]));
+            }
+            _ => text = mixed_text(r, n),
+        }
+        // An end with no word (or with one), around the 256 bytes that can be taken off.
+        if r.below(3) == 0 {
+            let sign = [".", " ", "。", "\u{301}", "\u{200b}", "\\"][r.below(6)];
+            text.push_str(&sign.repeat((250 + r.below(12)) / sign.len()));
+            text.push_str(["", "", "é", "x"][r.below(4)]);
+        }
+        text
+    }
+
+    /// The pieces, their positions, the end and the first known place are those of the judge: for a text alone, for one
+    /// that starts as an earlier one, and with places that somebody names anywhere.
+    #[test]
+    fn every_text_is_cut_as_the_judge_cuts_it() {
+        let mut r = Rng(757);
+        let (mut texts, mut cuts, mut near_the_end, mut one, mut kept, mut taken) = (0, 0, 0, 0, 0, 0);
+        let fixed = ["", "a", "\\", "日", "ก", "\u{301}", "\u{200b}", " "].map(String::from);
+        for round in 0..60_000 {
+            let target = [64, 256, TARGET][round % 3];
+            let (mut c, mut j) = (Cutter::new(target), Judge::new(target));
+            let n = r.below(if round % 3 == 2 { 200 } else { 40 });
+            let mut text = if round < fixed.len() { fixed[round].clone() } else { hard_text(&mut r, n) };
+            let mut before = None;
+            if round % 2 == 1 {
+                let mut common = r.below(text.len() + 1);
+                while !text.is_char_boundary(common) {
+                    common -= 1;
+                }
+                let n = r.below(20);
+                let next = format!("{}{}", &text[..common], hard_text(&mut r, n));
+                before = Some(std::mem::replace(&mut text, next));
+            }
+            let e = before.as_ref().map(|t| j.cut_after(t, None, |_, _| None).0);
+            let earlier = || before.as_ref().zip(e.as_ref()).map(|(t, e)| (Earlier { text: t, pieces: &e.pieces, end: e.end }, common_start(t.as_bytes(), text.as_bytes())));
+            // A place for each piece, the same for both: near or far, also behind the end of the text.
+            let names: Vec<usize> = (0..if round % 4 < 2 { 0 } else { 40 }).map(|_| 1 + r.below(700)).collect();
+            let name = |pieces: &[(usize, u32)], _: usize| names.get(pieces.len()).map(|n| pieces.last().map_or(0, |p| p.0) + n);
+            let (want, got) = (j.cut_after(&text, earlier(), name), c.cut_after(&text, earlier(), name));
+            assert_eq!(got, want, "target {target}, after {before:?}, names {names:?}: {text:?}");
+            let pieces = &want.0.pieces;
+            texts += 1;
+            cuts += pieces.len();
+            one += usize::from(pieces.len() == 1);
+            near_the_end += usize::from(pieces.iter().rev().nth(1).is_some_and(|p| text.len() - p.0 <= END_BYTES));
+            kept += usize::from(earlier().is_some_and(|(e, common)| e.same_pieces(common) > 0));
+            taken += usize::from(want.1 != usize::MAX);
+        }
+        assert!(cuts > 200_000 && near_the_end > 5_000 && one > 5_000 && kept > 5_000 && taken > 2_000, "{texts} texts, {cuts} pieces, {near_the_end} with a cut in the last bytes, {one} with one piece, {kept} after an earlier one, {taken} with a known place");
     }
 
     /// The step before a text is found among the texts of its batch: in its own trace first, also when several chats of

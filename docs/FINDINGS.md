@@ -13123,3 +13123,57 @@ It is more than 1, because the traces index replaces its commit record and its s
 **Limits.** Made-up spans, small segments (1,100 spans) and no write log. The instructions are of one long run less one short run. Why 71 segments need more than 300 was not looked at. The time of a commit was not measured on a quiet machine: F140 has 57 to 94 us for each segment that is opened, in a store of 1 billion spans.
 
 **Run it.** As F222, with the topics `reader-reuse`, `reader-reuse-300` and `reader-reuse-753`. For "before", write `reload()` for `reload_changed()` in `crates/core/src/store.rs`. Raw lines: `results/compute-2026-12-27/reader-reuse/measure-main.txt`.
+
+## F226. A load with pieces read the words of every long text, and cut one text of ten
+
+**Status: MEASURED** (counts; the times are not measured yet). Date: 2026-12-28. Main at 2e87311e, with and without each change. Raw files: `results/pieces-load-step-b/`.
+
+**The question.** Loads with pieces took 1.37 times as long as without on `real-wildchat`, and 1.39 on `real-lmcache` (F221). Where is that work?
+
+**How it was counted.** Each part of each thread has a counter of its instructions (macOS, `thread_selfcounts`) in a scratch copy of the build. The parts add up to the whole process within 1.1 billion.
+
+What pieces add to a load, in billions of instructions:
+
+| Part | `real-wildchat` | `real-lmcache` |
+|---|---|---|
+| The cuts | +37.0 | +5.1 |
+| The record for the spool, its size and the write | +9.7 | +22.4 |
+| The words of the pieces | +13.9 | +22.7 |
+| The plan, and the documents of planned texts | +1.4 | +10.4 |
+| Groups and compression | +3.0 | -37.5 |
+| The whole load | +67.6 | +25.6 |
+
+### The words around a cut only (D757)
+
+**The cause.** The cutter first made a map of all the words of a text. That was 27 of the 37 billion on `real-wildchat`. It has 501,323 texts of 256 bytes or more there, and 47,993 of them are cut in the end.
+
+**The change.** A cut needs three things: that it is inside no word, that its piece has 8 words, and where the last word of the text ends. Now the cutter reads the words around these places. The map is made only for a text that is cut, because its pieces have positions.
+
+Billions of instructions of a load with pieces:
+
+| Set | The cuts, before | Now | The whole load, before | Now | Change |
+|---|---|---|---|---|---|
+| `heavy` | 33.6 | 36.3 | 919.3 | 921.6 | +0.3% |
+| `small` | 11.7 | 11.7 | 384.1 | 384.0 | 0.0% |
+| `real-wildchat` | 37.0 | 14.6 | 423.8 | 401.2 | -5.3% |
+| `real-swe-smith` | 15.8 | 16.1 | 310.4 | 310.9 | +0.2% |
+| `real-lmcache` | 5.1 | 5.4 | 175.2 | 175.5 | +0.2% |
+
+**Where it costs.** On `heavy` nearly every text is cut, so the map is made as before, and the words at each place are read next to it.
+
+**What stays the same.** Every text is cut at the same places. The answers of the five sets are right, the segments are the same, and the bytes on disk of each set are inside the range of three runs of `main`.
+
+**The proof.** The cutter from before stays in the tests as the judge. 60,000 texts of every script give the same pieces and positions. The three questions are also asked at every byte of 3,000 texts. 15 planted bugs each fail a test, an "8 words" that is off by one among them.
+
+**Hostile texts.** The work grows in line with the length, but some texts cost more than before (`hostile-d757.txt`). Instructions for each byte, to find the places of the cuts:
+
+| Text of 1 MB | Before | Now |
+|---|---|---|
+| Thai and Latin letters, no space | 1,527 | 11,598 |
+| Zero width spaces only | 190 | 1,169 |
+| Thai with 90 zero width spaces between two words | 26 | 551 |
+| One word, or signs only | 4 | 41 |
+| Korean words | 58 | 8 |
+| Plain words | 6 | 3 |
+
+**Limits.** Loads of one laptop, and one round for three of the five sets.
