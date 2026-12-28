@@ -51,7 +51,7 @@ head=subprocess.run(['git','-C',here,'rev-parse','HEAD'],check=True,capture_outp
 if not os.path.isdir(tree):
     subprocess.run(['git','-C',here,'worktree','add','--detach',tree,head],check=True,capture_output=True)
 else:
-    subprocess.run(['git','-C',tree,'checkout','--detach',head],check=True,capture_output=True)
+    subprocess.run(['git','-C',tree,'checkout','--force','--detach',head],check=True,capture_output=True)   # a run that was stopped leaves its bug
 def edits(b): return [(b[2],b[3])]+([b[5]] if len(b)>5 else [])
 if os.environ.get('CHECK'):
     bad=[b[0] for b in bugs for old,_ in edits(b) if open(os.path.join(tree,b[1])).read().count(old)!=1]
