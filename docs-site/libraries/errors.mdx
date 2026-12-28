@@ -86,6 +86,8 @@ Queries, commits, deletes, drops and the purge still work. Writes pass again whe
 
 If the writer fails, every write is refused and queries answer from the last commit, until the store is closed and opened again. With a write log, no accepted write is lost: the open applies the log again. With `durability: 'none'` the store opens with its last commit. In Rust, `health()` gives `Failed` with the reason.
 
+A call that gets this error at the moment of the failure can be in the write log already. So send its spans again with `upsert`: then each span is stored once.
+
 <Columns cols={2}>
   <Card title="Write spans" icon="pen" href="/libraries/write-spans">
     The fields of a span, cost and masking.

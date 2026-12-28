@@ -816,7 +816,9 @@ fn several_callers_of_a_load_write_what_one_does() {
 }
 
 /// A write that fails after its call returned fails the store: the commit says so, and no later write is taken. With a log
-/// the next open has every write, also the one that failed. With none it has what the last good commit has.
+/// the next open has every write, also the one that failed. With none it has what the last good commit has. A call that
+/// gives the error can have its record in the log already, when the store fails in that moment: then the write is there
+/// too, whole.
 #[test]
 fn a_write_that_fails_next_to_the_caller_fails_the_commit() {
     let writes = large_writes();
@@ -834,10 +836,7 @@ fn a_write_that_fails_next_to_the_caller_fails_the_commit() {
         testing::FAIL_AHEAD.set(fail);
         st.write(writes[1].clone()).unwrap();
         testing::FAIL_AHEAD.set(0);
-        let mut taken = vec![&writes[1]];
-        if st.write(writes[2].clone()).is_ok() {
-            taken.push(&writes[2]);
-        }
+        let accepted = st.write(writes[2].clone()).is_ok();
         let e = st.commit().unwrap_err().to_string();
         assert!(e.contains("AHEAD") || e.contains("panicked") || e.contains("has stopped"), "{what}: {e}");
         assert!(st.write(steps(2000, 2)).is_err() && matches!(st.health(), Health::Failed(_)), "{what}");
@@ -846,8 +845,14 @@ fn a_write_that_fails_next_to_the_caller_fails_the_commit() {
         if durability == Durability::None {
             assert_eq!(st.span_count(), writes[0].len() as u64, "{what}");
         } else {
-            taken.into_iter().for_each(|w| assert!(plain.write(w.clone()).is_ok()));
+            plain.write(writes[1].clone()).unwrap();
             plain.commit().unwrap();
+            let there = st.span_count() > plain.span_count();
+            assert!(there || !accepted, "{what}: an accepted write is lost");
+            if there {
+                plain.write(writes[2].clone()).unwrap();
+                plain.commit().unwrap();
+            }
             same(&what, &st, &plain);
         }
     }

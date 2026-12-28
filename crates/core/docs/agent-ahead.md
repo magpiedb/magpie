@@ -39,6 +39,7 @@ A review checks these first. Each has its reasons in a section below, and its te
 - This matters most with a log. The record is in the log before the documents are made. A record that cannot be applied would stop the next open.
 - With a log, `Ok` means what it always meant: the record is in the log, and on disk with `Durability::Disk`.
 - With no log nothing is promised before a commit. `Ok` says that the write has a number.
+- An error of a call that meets a failing store does not say that the write is gone. The record goes into the log before the message goes into the queue. When the thread ends in between, the call gives the error, and the next open has the write, whole. The writer thread has the same gap, and had it before D751.
 
 ## An error in the thread
 
