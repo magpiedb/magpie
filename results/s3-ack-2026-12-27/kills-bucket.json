@@ -1,0 +1,20 @@
+{
+  "answeredPurges": 17,
+  "answeredWrites": 3670,
+  "answeredWritesLost": 0,
+  "answersThatWereNoSuccess": 1835,
+  "deletedTracesBack": 0,
+  "faultsMade": 254,
+  "flag": "--s3-ack bucket",
+  "killsWithTheDiskKept": 36,
+  "killsWithTheDiskLost": 150,
+  "logObjectsSentAgain": 0,
+  "ofThoseDeletes": 316,
+  "ofThoseInTheStart": 42,
+  "seed": 212,
+  "service": "MinIO on localhost, started by the test; says nothing about real S3",
+  "stores": 4,
+  "test": "ack_lost_disks_lose_no_answered_write",
+  "wholeStoreChecks": 51,
+  "writesTwice": 0
+}

@@ -1,0 +1,33 @@
+{
+  "ack": {
+    "bucket": {
+      "answeredWrites": 1024,
+      "clients": 64,
+      "logObjects": 104,
+      "requestsUnderLoad": {
+        "put": 325
+      },
+      "requestsWhenIdle": {
+        "put": 1
+      },
+      "seconds": 30,
+      "secondsUnderLoad": 30.009726667
+    },
+    "disk": {
+      "answeredWrites": 1293,
+      "clients": 64,
+      "logObjects": 0,
+      "requestsUnderLoad": {
+        "put": 128
+      },
+      "requestsWhenIdle": {
+        "put": 1
+      },
+      "seconds": 30,
+      "secondsUnderLoad": 30.007130958
+    }
+  },
+  "service": "MinIO on localhost, started by the test; says nothing about real S3",
+  "test": "ack_requests_per_second",
+  "what": "requests of the server to the bucket, with the default flags"
+}

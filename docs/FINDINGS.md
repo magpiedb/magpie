@@ -12400,6 +12400,61 @@ The small rise is words that are read again: a thread knows only the pieces of i
 
 **Run it.** `cargo build --release -p magpie-bench && zsh results/pieces-on-ab/ab.sh /tmp/ab 4 small heavy real-wildchat real-swe-smith real-lmcache && python3 results/pieces-on-ab/table.py /tmp/ab` (the real sets need `data/real-*`, `bench/real/`).
 
+## F212. `--s3-ack bucket`: 150 kills with the disk deleted, no answered write lost
+
+**Status: TESTED on MinIO, counts only, no time.** Date: 2026-12-27. Machine: one laptop with macOS, other work running. Files: `results/s3-ack-2026-12-27/`. All data is made up.
+
+**In plain words.** With `--s3`, a write is answered when it is on the server's disk, and the bucket follows. When that disk is lost, the newest writes are lost. With the new option the server answers only when the write is in the bucket. A new server with an empty folder then has every answered write.
+
+**The kills.** Twelve clients write over HTTP and gRPC, delete and purge. The server is killed at a random moment (`SIGKILL`), and mostly its whole folder is deleted. The next server starts on an empty folder. The store must then be exactly the answered writes.
+
+| | `--s3-ack bucket` | `--s3-ack disk` (the default) |
+|---|---|---|
+| Kills with the disk deleted | 150 | 30 |
+| Answered | 3,670 writes | 10,091 spans |
+| Answered and lost | 0 | 8,656 spans |
+| Written twice | 0 | not looked at |
+| Deleted traces that came back | 0 | not looked at |
+
+A server of the control lives 0.3 to 1.4 s, so most of its writes were not uploaded yet. 42 of the kills with the option hit a server in its start. 36 more kills kept the disk. The proxy made 254 faults on the way to the bucket: lost answers, refused requests, delays.
+
+**Requests to the bucket**, 64 clients that write without a pause for 30 s, default flags:
+
+| | `bucket` | `disk` |
+|---|---|---|
+| Under load, PUTs of the log | 104 (3.5 a second) | 0 |
+| Under load, other PUTs (files and manifests) | 221 | 128 |
+| With no traffic, all requests | 1 in 30 s | 1 in 30 s |
+
+A log object goes at most every 250 ms, whatever the number of clients. This is one run on a shared machine. The other PUTs follow the files that the store made in that run, so they are not a comparison of the two.
+
+The kills and the counts ran on commit 5f1eb0af. The merges of main after it changed no file of `crates/s3`, `crates/s3-fault` or `crates/server/src`.
+
+**What else was tried**, each a test in `crates/server/tests/s3/ack.rs` or a unit test in `crates/s3`:
+
+- A start stopped after each of its steps, on an empty folder and on its own.
+- Servers that take the store from each other while clients write, one of them paused: the old one answers nothing after the new one began.
+- Lost answers, a bucket that is away, a log with a hole, a lifecycle rule that could delete the log.
+- The option on, off and on again. The servers 0.4.0 and 0.3.0 on such a bucket: they refuse, as writer and as reader.
+- An upgrade of the file format while the log holds writes that no manifest has.
+- 12,000 random schedules of writers that pause, crash and get no answer, on a bucket in memory: 144,072 answered records, none lost (`tests.txt`).
+
+**Planted bugs.** 23 bugs were put into the new code, one at a time, and a test fails for each (`planted.jsonl`). Two of them were found only after their tests were made stronger (`planted-again.jsonl`). The 18 that were there before are still caught (`planted-before.jsonl`).
+
+**With the option off nothing changes.** The server sends the same requests and makes the same objects as 0.4.0: `ack_off_is_as_the_release_before` runs both.
+
+**Limits.**
+
+- MinIO on the same machine. Not run on Amazon S3, and not timed: how long a write waits is OPEN.
+- One log object is on its way at a time. The rate of writes for a slow bucket is not measured.
+- One PUT has 30 s at most. A log object is at most 8 MiB, or one record: a very slow line needs smaller batches.
+- A folder that lost the end of its log in a power cut, and that an older build or the library wrote to with no bucket after that, is not noticed.
+- A writer that is killed while another start turns the option off can leave one log object behind. The next cleanup with the option on deletes it.
+- `/healthz` stays 200 while the bucket is away. `GET /v1/storage` shows the trouble.
+- A power cut of the bucket's service is the promise of that service, not of Magpie.
+
+**How to run it.** The commands are in `results/s3-ack-2026-12-27/README.md`.
+
 ## F213. A `contains` with pieces built its automaton up to four times and walked four word lists; now one build and two walks, as with pieces off
 
 **Status: COUNTED (instructions and the engine's counts). Not timed.** Date: 2026-12-27. Machine: macOS, Apple silicon, other work running. Files: `results/pieces-on-search/`. Decisions: D711 to D713. Two of the four data sets are real: the files hold names, hashes and counts only.

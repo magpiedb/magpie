@@ -1149,6 +1149,23 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D723 | BUILT, in our Tantivy. The head of a word list is read when it is asked for, and a column is looked up once by its name. Both cost each read of a store something, with pieces on and off. |
 | D724 | OPEN, a proposal. Blocks of 1 MiB in the S3 reader (now 256 KiB) ask for about half as many requests for a result page, and for 1.2 to 1.6 times the bytes. One trace gets the same number of requests and 4 times the bytes (F205). Not measured on Amazon S3, so the default stays. A new default also needs a rule for a cache folder of the old size: `Reader::open` refuses it today. |
 
+## A write answered from the bucket (2026-12-27, F212)
+
+The design and its reasons: `docs/S3.md`, "An answer after the bucket". Anurag decided on 2026-12-27 that this is part of the open server.
+
+| id | decision |
+|---|---|
+| D740 | BUILT. `--s3-ack disk\|bucket`, `disk` by default. With `bucket` a write is answered when its records are in the bucket. With `disk` the requests and the objects are the ones of 0.4.0 (`ack_off_is_as_the_release_before`). |
+| D741 | BUILT. The log is a row of numbered objects, each made with `If-None-Match: *`. The conditional create picks the one writer, and no rule reads a clock. A start makes two fences (`close`, `start`), and no fence is ever deleted. |
+| D742 | BUILT. After anything but a plain success the object is read back. A retry sends the same bytes to the same number. |
+| D743 | BUILT. A manifest has the format `magpie-s3-2` while the log is in use. An older build ignores an unknown field, but it refuses an unknown format. So 0.4.0 stops, and does not go on without the log. A store with the option off keeps `magpie-s3-1`. |
+| D744 | BUILT. The start that turns the option off takes the whole log into the store, waits for a manifest that holds it, empties the log, and goes back to `magpie-s3-1`. |
+| D745 | BUILT. A folder that was used with the option does not open without its bucket (server, `import`). Its own log can be shorter than the one in the bucket after a power cut. |
+| D746 | BUILT. A delete or a purge is answered when a manifest holds it. The log keeps a delete, but until then read-only servers show the old state, and a purge has no record in the log. |
+| D747 | BUILT. A server that can answer no write any more ends with exit code 3. One that lives on looks healthy and refuses everything. |
+| D748 | BUILT. 250 ms between two log objects, as a constant and not a flag: it bounds the cost to 4 PUT a second. A flag when a user needs one. |
+| D749 | BUILT. A lifecycle rule that can delete or move the log stops the start. `--s3-no-lifecycle-rule` is for keys that may not ask. |
+
 ## The word lists of a cold S3 reader (2026-12-27)
 
 | id | decision |

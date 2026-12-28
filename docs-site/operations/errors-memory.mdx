@@ -29,7 +29,7 @@ The message never quotes the request, so a prompt or an email in a filter does n
 | `415` | | A write without `Content-Type: application/json`, or an unknown OTLP content type. | Set the header. |
 | `429` | `UNAVAILABLE` | Busy: 16 writes run and 64 wait (`Retry-After: 1`). | Retry later (OTLP SDKs do). |
 | `500` | | A bug. | Report it ([Security](/security) if it is a security problem). |
-| `503` | `UNAVAILABLE` | The store cannot write now: a [full disk](/operations/disk-full), a tenant limit, the thread limit (`THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1`. | Retry later (OTLP SDKs do). |
+| `503` | `UNAVAILABLE` | The store cannot write now: a [full disk](/operations/disk-full), a tenant limit, the thread limit (`THREADS`), a slow OTLP body, a bucket that did not take the write in time (`BUCKET_SLOW`), or an S3 writer that was fenced. Over HTTP with `Retry-After: 1`. | Retry later (OTLP SDKs do). |
 
 Which limits you can change: [Server flags](/reference/server#limits). Rust returns an error. Node.js and Python raise exceptions. All three give the full message.
 

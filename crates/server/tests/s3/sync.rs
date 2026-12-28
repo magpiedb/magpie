@@ -212,7 +212,7 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 }
 
 /// What a download of manifest `n` into an empty folder gives: the files and their bytes. Made once for each manifest.
-fn fresh(env: &Env, b: &Bucket, n: u64) -> Res<Files> {
+fn fresh(env: &Env, b: &Arc<Bucket>, n: u64) -> Res<Files> {
     static MADE: Mutex<BTreeMap<(String, u64), Files>> = Mutex::new(BTreeMap::new());
     if let Some(f) = MADE.lock().unwrap().get(&(b.url.clone(), n)) {
         return Ok(f.clone());
@@ -228,7 +228,7 @@ fn fresh(env: &Env, b: &Bucket, n: u64) -> Res<Files> {
 type Files = Arc<BTreeMap<PathBuf, Option<Vec<u8>>>>;
 
 /// The folder `dir` is what a download of manifest `n` into an empty folder gives: the same files, the same bytes.
-fn is_a_restore_of(env: &Env, b: &Bucket, dir: &Path, n: u64, what: &str) -> Res<()> {
+fn is_a_restore_of(env: &Env, b: &Arc<Bucket>, dir: &Path, n: u64, what: &str) -> Res<()> {
     let d = changes(&*fresh(env, b, n)?, &files(dir));
     ensure!(d.is_empty(), "{what}: the folder is not a download of manifest {n}: {d:?}");
     Ok(())
@@ -1039,7 +1039,7 @@ pub fn a_start_of_a_writer_catches_up(env: &Env) -> Res<Value> {
 }
 
 /// Manifest `n` is the state of `st`.
-fn is_a_restore_of_store(env: &Env, b: &Bucket, st: &Store, n: u64) -> Res<()> {
+fn is_a_restore_of_store(env: &Env, b: &Arc<Bucket>, st: &Store, n: u64) -> Res<()> {
     let fresh = env.dir(&format!("fresh-store-{n}"));
     magpie_s3::restore(b, &fresh, &b.manifest(n).map_err(s)?).map_err(s)?;
     ensure!(shown(&read_only(&fresh).map_err(s)?)? == shown(st)?, "manifest {n} is not the state of the store");

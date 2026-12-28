@@ -23,14 +23,36 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::sync::{self, Gone, SyncError, SyncOptions, Synced};
-use crate::{now_ms, plant, redact, wire, Bucket, FileAt, Manifest, Moment, Res, Wire, MANIFEST_FORMAT};
+use crate::row::Row;
+use crate::sink::RowSink;
+use crate::{lifecycle, now_ms, plant, redact, wire, Bucket, FileAt, Manifest, Moment, Res, Wire, LOG_FORMAT, MANIFEST_FORMAT};
 
 /// A check that `prepare` asks right before each claim (`WriterOptions::before_claim`), with the manifest that the
 /// claim would follow. `Err(reason)`: no claim; `prepare` returns an error that holds `reason`.
 pub type BeforeClaim = Arc<dyn Fn(&Manifest) -> Result<(), String> + Send + Sync>;
 
+/// When a write of the store returns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ack {
+    /// When it is in the write log on the local disk. Its commit goes to the bucket with the next upload: a disk that is
+    /// lost takes the writes since the last one with it.
+    #[default]
+    Disk,
+    /// When it is in the bucket (the log row, `row.rs`): a disk that is lost takes no write that was answered.
+    Bucket,
+}
+
 #[derive(Clone)]
 pub struct WriterOptions {
+    /// When a write returns. `Bucket` needs `Prepared::open`.
+    pub ack: Ack,
+    /// With `Ack::Bucket`: the least time between two objects of the log. The writes that come meanwhile go in one object,
+    /// so it is also the most requests per second for them: 4 with 250 ms.
+    pub linger: Duration,
+    /// With `Ack::Bucket`: the operator says that no lifecycle rule of the bucket deletes or moves an object under
+    /// `<prefix>/cluster/`. For keys that may not read the rules; without it such a start is refused. A rule that the
+    /// bucket shows and that covers them is refused all the same.
+    pub no_lifecycle_rule: bool,
     /// At most one upload per this time. A longer time: fewer requests, and more lost when the disk is lost.
     pub upload_interval: Duration,
     /// A new writer does not start while the newest manifest is younger than this, unless it takes over. An idle
@@ -89,6 +111,9 @@ impl std::error::Error for NeedsUpgrade {}
 impl Default for WriterOptions {
     fn default() -> Self {
         WriterOptions {
+            ack: Ack::Disk,
+            linger: Duration::from_millis(250),
+            no_lifecycle_rule: false,
             upload_interval: Duration::from_secs(10),
             lease: Duration::from_secs(60),
             take_over: false,
@@ -111,6 +136,9 @@ impl std::fmt::Debug for WriterOptions {
             }
         }
         f.debug_struct("WriterOptions")
+            .field("ack", &self.ack)
+            .field("linger", &self.linger)
+            .field("no_lifecycle_rule", &self.no_lifecycle_rule)
             .field("upload_interval", &self.upload_interval)
             .field("lease", &self.lease)
             .field("take_over", &self.take_over)
@@ -186,13 +214,16 @@ pub(crate) struct Note {
     /// name and the size of such a file in the folder do not say which one it is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dels: BTreeMap<String, String>,
+    /// The bucket has a log in use (`Manifest::log_in_use`): it can hold answered writes that this folder lacks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log: bool,
 }
 
 impl Note {
     /// The note of a folder that holds the store of `m` and that no writer took.
     pub fn at(url: &str, m: &Manifest) -> Note {
         let dels = m.files.iter().filter(|(name, _)| name.ends_with(".del")).map(|(name, at)| (name.clone(), at.key.clone())).collect();
-        Note { url: url.into(), ids: Vec::new(), manifest: Some(m.n), download_of: None, wal_seq: Some(m.wal_seq), store_id: m.store_id.clone(), dels }
+        Note { url: url.into(), ids: Vec::new(), manifest: Some(m.n), download_of: None, wal_seq: Some(m.wal_seq), store_id: m.store_id.clone(), dels, log: m.log_in_use() }
     }
 }
 
@@ -217,6 +248,15 @@ pub(crate) fn write_note(dir: &Path, note: &Note, durable: bool) -> Res<()> {
     Ok(())
 }
 
+/// For a program that opens the store folder `dir` with no bucket: the bucket whose log can hold answered writes that the
+/// folder lacks (the disk lost the end of its write log in a power cut). None: the folder never was the one of a writer
+/// with `Ack::Bucket`, or `Ack::Disk` took every write of the log in since.
+pub fn log_of_the_bucket(dir: &Path) -> Option<String> {
+    // A note that cannot be read stops the next start with the bucket. Here it says nothing.
+    // No id and no `download_of`: a copy, which says itself what it holds (`restore` brings the log, `sync` one manifest).
+    read_note(dir).ok()?.filter(|n| n.log && (!n.ids.is_empty() || n.download_of.is_some())).map(|n| n.url)
+}
+
 /// A random id: 32 hex digits.
 fn new_id() -> String {
     use std::hash::{BuildHasher, Hasher};
@@ -225,9 +265,14 @@ fn new_id() -> String {
 }
 
 /// The write-log number of the last commit of the store in `dir` (from the payload of its `meta.json`).
-fn local_seq(dir: &Path) -> Res<u64> {
+pub(crate) fn local_seq(dir: &Path) -> Res<u64> {
     // The files of the store: in the store folder, or in its generation after an upgrade in place.
-    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(magpiedb::internals::live_folder_of_any(dir)?.join("meta.json"))?)?;
+    commit_in(&magpiedb::internals::live_folder_of_any(dir)?.join("meta.json"))
+}
+
+/// The write-log number in the payload of this `meta.json`: of the span index, or of the traces index (`traces/`).
+pub(crate) fn commit_in(meta: &Path) -> Res<u64> {
+    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(meta)?)?;
     let Some(payload) = meta["payload"].as_str() else { return Ok(0) };
     Ok(serde_json::from_str::<serde_json::Value>(payload)?["wal_seq"].as_u64().unwrap_or(0))
 }
@@ -254,7 +299,12 @@ pub(crate) fn is_empty(dir: &Path) -> std::io::Result<bool> {
 ///
 /// The folder knows the bucket and the manifest after it (its note): `sync` takes it to a later manifest, and a writer
 /// can start on it. For a folder that holds a store already: `sync`.
-pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
+///
+/// **A bucket with a log in use** (`Ack::Bucket`): the records of the log after the manifest go into the write log of the
+/// folder, so the restored store has every write that was answered; its first open for writing applies them. (Until then
+/// a read-only open shows the state of the manifest.) `m` must be the newest manifest or a recent one: the cleanup
+/// deletes the records that the kept manifests hold. A writer does not start on such a folder: it wants an empty one.
+pub fn restore(bucket: &Arc<Bucket>, dir: &Path, m: &Manifest) -> Res<()> {
     let number = m.number(&bucket.url)?;
     let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     magpiedb::internals::door(dir, true)?;
@@ -262,6 +312,14 @@ pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
         return Err(format!("{} is not empty: a download needs an empty folder, or one where a download did not finish", dir.display()).into());
     }
     sync::fill(bucket, dir, m, &SyncOptions::default())?;
+    if m.log_in_use() && !plant("restore-without-log") {
+        let row = Row::new(bucket);
+        let to = magpiedb::internals::live_folder_of_any(dir)?.join("wal");
+        row.tail(m.wal_seq).and_then(|tail| row.download(&tail, m.wal_seq, &to)).map_err(|e| {
+            format!("{}: {e}. The writer's cleanup can delete an object of the log during a download: try again with the newest manifest. {} is not a whole store", bucket.url, dir.display())
+        })?;
+        crate::testing::step("download log");
+    }
     if number == magpiedb::internals::SCHEMA_VERSION {
         write_note(dir, &Note::at(&bucket.url, m), true)?;
         crate::testing::step("write note");
@@ -271,13 +329,16 @@ pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
 
 /// A folder that may write to a prefix. Made by `prepare`.
 pub struct Prepared {
-    bucket: Arc<Bucket>,
-    dir: PathBuf,
-    opts: WriterOptions,
-    id: String,
-    epoch: u64,
+    pub(crate) bucket: Arc<Bucket>,
+    pub(crate) dir: PathBuf,
+    pub(crate) opts: WriterOptions,
+    pub(crate) id: String,
+    pub(crate) epoch: u64,
     /// The newest manifest, which this writer made to take the store. None: the prefix has no manifest yet.
-    last: Option<Manifest>,
+    pub(crate) last: Option<Manifest>,
+    /// The folder is a download with its mark still on, and its format number: the records of the bucket's log are not in
+    /// it yet (`Prepared::open` puts them there, and takes the mark away).
+    pub(crate) unfinished: Option<u32>,
     note: Note,
     /// The manifest the folder was downloaded from, if it was empty.
     pub restored: Option<u64>,
@@ -337,7 +398,13 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
     // Asked once, after every refusal that needs no write in the bucket, and before the first other write (the note,
     // a download, the claim).
     let mut probe = || -> Res<()> {
-        if !std::mem::replace(&mut probed, true) && !bucket.refuses_a_second_create(&id)? {
+        if std::mem::replace(&mut probed, true) {
+            return Ok(());
+        }
+        if opts.ack == Ack::Bucket {
+            no_rule_for_the_log(bucket, opts.no_lifecycle_rule)?;
+        }
+        if !bucket.refuses_a_second_create(&id)? {
             return Err(format!("{url}: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.").into());
         }
         Ok(())
@@ -360,7 +427,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
             probe()?;
             let note = Note { url: url.clone(), ids: vec![id.clone()], ..Default::default() };
             write_note(dir, &note, true)?;
-            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch: 1, last: None, note, restored: None, caught_up: None, older: None, store_id: new_id(), _lock: lock });
+            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch: 1, last: None, unfinished: None, note, restored: None, caught_up: None, older: None, store_id: new_id(), _lock: lock });
         };
         // The door on the manifest of THIS round, before its download and its claim: another writer may have made
         // a manifest of a later build since the round before.
@@ -389,13 +456,14 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
                 .into());
             }
         } else if let (Some(why), false) = (&stuck, own) {
+            let in_the_log = if m.log_in_use() { " (Every write that was answered with --s3-ack bucket is in the bucket.)" } else { "" };
             return Err(match mine {
                 None => format!(
                     "{show} has a store that was not uploaded to {url}, and {url} has a store already (manifest {}). To start from the bucket, give an empty --dir. To upload this folder, give a prefix with no store.",
                     m.n
                 ),
                 Some(n) => format!(
-                    "another writer (epoch {}) wrote to {url} after this folder's last upload (manifest {}; the bucket is at {}), and the folder cannot catch up: {why}. To go on from the bucket, give an empty --dir: what this folder wrote after its last upload is then not in the store (the folder keeps it; move it away, do not delete it). To keep this folder's store instead, upload it to a prefix with no store.",
+                    "another writer (epoch {}) wrote to {url} after this folder's last upload (manifest {}; the bucket is at {}), and the folder cannot catch up: {why}.{in_the_log} To go on from the bucket, give an empty --dir: what this folder wrote after its last upload is then not in the store (the folder keeps it; move it away, do not delete it). To keep this folder's store instead, upload it to a prefix with no store.",
                     m.writer_epoch,
                     n.manifest.map_or("none".into(), |k| k.to_string()),
                     m.n
@@ -464,7 +532,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
             if number != this {
                 // The folder is a store of the older number from here on. The note first: a start after a stop knows
                 // what the folder is.
-                write_note(dir, &Note { url: url.clone(), manifest: Some(m.n), download_of: Some(m.writer_id.clone()), ..Default::default() }, true)?;
+                write_note(dir, &Note { url: url.clone(), manifest: Some(m.n), download_of: Some(m.writer_id.clone()), log: m.log_in_use(), ..Default::default() }, true)?;
                 sync::finish(dir, number)?;
                 return Err(match magpiedb::internals::door(dir, false) {
                     Err(error @ magpiedb::Error::NeedsUpgrade { .. }) => NeedsUpgrade { restored: Some(m.n), error }.into(),
@@ -513,19 +581,55 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         // And it must be the newest: while this start downloaded, a writer that is alive made manifests, and its
         // cleanup may have deleted the one after `m`. That number is then free, and a claim of it takes nothing.
         if claimed(bucket, &claim)? && bucket.newest_number()? == claim.n {
-            if restored.is_some() {
-                sync::finish(dir, number)?;
-            }
             note.download_of = None; // goes with the next note: the newest manifest is by this folder now
             // An earlier claim cannot land any more: its number is taken. So the older ids can go.
             note.ids = if owner { vec![m.writer_id.clone(), id.clone()] } else { vec![id.clone()] };
             let epoch = claim.writer_epoch;
-            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch, last: Some(claim), note, restored, caught_up, older: (number != this).then_some(number), store_id, _lock: lock });
+            let last = if opts.ack == Ack::Bucket && !claim.log_in_use() { with_the_log(bucket, dir, claim, &mut note)? } else { claim };
+            // A download whose bucket has a log lacks the writes of it: no store opens on it before `Prepared::open`.
+            let unfinished = restored.map(|_| number).filter(|_| last.log_in_use());
+            if restored.is_some() && unfinished.is_none() {
+                sync::finish(dir, number)?;
+            }
+            return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch, last: Some(last), unfinished, note, restored, caught_up, older: (number != this).then_some(number), store_id, _lock: lock });
         }
         // Another writer made that number first, or later ones. Look again: an own folder is then refused above; an
         // empty one downloads what is new and tries the next number.
     }
     Err(format!("could not take {url} in {CLAIM_ROUNDS} tries: another writer makes manifests faster than this one can follow. Stop that writer first.").into())
+}
+
+/// The bucket's log goes into use: the claim again, with the next number and `LOG_FORMAT`. From here on no build that does
+/// not know the log starts on this bucket. The claim itself keeps the format that it found: a writer that is alive reads
+/// it when its next manifest is refused, and an older build must be able to (it then stops, instead of trying for ever).
+fn with_the_log(bucket: &Bucket, dir: &Path, claim: Manifest, note: &mut Note) -> Res<Manifest> {
+    let m = Manifest { n: claim.n + 1, format: if plant("log-in-the-old-format") { MANIFEST_FORMAT } else { LOG_FORMAT }.into(), made_at_ms: now_ms(), ..claim };
+    if !claimed(bucket, &m)? {
+        return Err(format!("another writer took {} during this start (manifest {}). Only one writer can have the store", bucket.url, m.n).into());
+    }
+    *note = Note { ids: std::mem::take(&mut note.ids), ..Note::at(&bucket.url, &m) };
+    write_note(dir, note, true)?; // before a write is answered that only the bucket is sure to have
+    Ok(m)
+}
+
+/// `Ack::Bucket` before its first write in the bucket: no lifecycle rule may delete a fence of the log (`lifecycle.rs`).
+fn no_rule_for_the_log(bucket: &Bucket, told_so: bool) -> Res<()> {
+    let folder = bucket.key("cluster").to_string() + "/";
+    let Some(s3) = &bucket.aws else { return Ok(()) }; // a bucket in memory (unit tests)
+    let mut why = String::new();
+    for wait in [0, 1, 2, 4] {
+        std::thread::sleep(Duration::from_secs(wait));
+        match bucket.block(lifecycle::ask(s3, &folder)) {
+            Ok(lifecycle::Verdict::Fine) => return Ok(()),
+            Ok(lifecycle::Verdict::Refused(why)) => return Err(format!("{}: {why}. Nothing was changed.", bucket.url).into()),
+            Ok(lifecycle::Verdict::NotTold(_)) if told_so => return Ok(()),
+            Ok(lifecycle::Verdict::NotTold(status)) => {
+                return Err(format!("{}: --s3-ack bucket needs to know that no lifecycle rule of the bucket deletes objects under {folder}, and the bucket does not show its rules (HTTP {status}). Give the keys the right s3:GetLifecycleConfiguration. Or, when no such rule exists, start with --s3-no-lifecycle-rule. Nothing was changed.", bucket.url).into())
+            }
+            Err(e) => why = e,
+        }
+    }
+    Err(format!("{}: the bucket does not answer the question for its lifecycle rules: {why}. Start again.", bucket.url).into())
 }
 
 /// Makes the manifest that takes the store. True: it is in the bucket. False: another writer made that number.
@@ -688,6 +792,10 @@ pub struct Status {
     pub(crate) wire: Option<Arc<Wire>>,
     /// The commit points and the newest one in the bucket (`wait_uploaded`).
     pub(crate) points: Points,
+    /// The bucket's log is in use: manifests have `LOG_FORMAT`, and the cleanup looks after the log.
+    pub(crate) log_in_use: AtomicBool,
+    /// With `Ack::Bucket`: what puts each write into the log.
+    pub(crate) sink: std::sync::OnceLock<Arc<RowSink>>,
 }
 
 /// The most entries of `Status::behind`.
@@ -729,6 +837,45 @@ impl Status {
         self.points.wake(false);
     }
 
+    /// The sink of the store is open: writes are answered from the bucket.
+    pub(crate) fn log_is(&self, sink: Arc<RowSink>) {
+        let _ = self.sink.set(sink);
+    }
+
+    /// The bucket's log holds no record that the newest manifest lacks, and this writer adds none: the next manifest says
+    /// so (at once), and an older build may start on the bucket again.
+    pub(crate) fn log_is_empty(&self) {
+        self.log_in_use.store(false, Relaxed);
+    }
+
+    /// The last write of the newest manifest of this writer.
+    pub(crate) fn in_bucket_up_to(&self) -> u64 {
+        self.wal_seq.load(Relaxed)
+    }
+
+    /// Why no later commit goes into the bucket. None: the uploader works.
+    pub(crate) fn stopped(&self) -> Option<String> {
+        let ended = || self.points.state.lock().unwrap().ended.then(|| NotInBucket::Stopped(self.last_error.lock().unwrap().clone()).to_string());
+        self.fenced().or_else(ended)
+    }
+
+    /// With `Ack::Bucket`: why this process can answer no write any more. Another writer has the store, or the log in the
+    /// bucket is damaged. The process must end: the next start reads the log. None with `Ack::Disk`.
+    pub fn failed(&self) -> Option<String> {
+        let sink = self.sink.get()?;
+        self.fenced().or_else(|| sink.failed()).filter(|_| !plant("failure-is-silent"))
+    }
+
+    /// The writes are answered from the bucket (`Ack::Bucket`).
+    pub fn answers_from_the_bucket(&self) -> bool {
+        self.sink.get().is_some()
+    }
+
+    /// With `Ack::Bucket`: how long the writes that are on their way to the bucket have waited for its answer.
+    pub fn writes_wait(&self) -> Option<Duration> {
+        self.sink.get()?.waits()
+    }
+
     /// Waits until the commit point of the store that is current now, or a later one, is in a manifest in the
     /// bucket: the service answered for that manifest, or it was read back (a lost answer is not an upload, F88).
     /// Returns that manifest (the newest one of this writer when the wait ends).
@@ -748,7 +895,7 @@ impl Status {
         let mut s = self.points.state.lock().unwrap();
         let point = s.handed;
         loop {
-            if s.in_bucket.point >= point {
+            if s.in_bucket.point >= point || plant("wait-answers-at-once") {
                 return Ok(s.in_bucket);
             }
             if let Some(why) = self.fenced() {
@@ -785,6 +932,7 @@ impl Status {
             "uploadedFiles": self.files.load(Relaxed), "uploadedBytes": self.bytes.load(Relaxed),
             "gc": {"runs": self.gc_runs.load(Relaxed), "deletedFiles": self.gc_deleted_files.load(Relaxed), "deletedManifests": self.gc_deleted_manifests.load(Relaxed)},
             "fenced": self.fenced(), "lastError": *self.last_error.lock().unwrap(),
+            "ack": if self.sink.get().is_some() { "bucket" } else { "disk" }, "log": self.sink.get().map(|s| s.json()),
             "wire": self.wire.as_ref().map(|w| w.json()),
         })
     }
@@ -919,10 +1067,25 @@ impl Prepared {
     /// Starts the uploader on the open store of the folder. When the prefix had no manifest, the store's current
     /// commit is uploaded before this returns (manifest 1): two writers that start at once on an empty prefix
     /// cannot both get it.
+    ///
+    /// Not for `Ack::Bucket`, and not for a bucket whose log is in use: `open`.
     pub fn attach(self, store: &Store) -> Res<Uploader> {
+        if self.log_in_use() {
+            return Err(format!("{}: the bucket has a log with answered writes, or is to have one: open the store with Prepared::open", self.bucket.url).into());
+        }
+        self.attach_with(store, None)
+    }
+
+    /// The start needs the log in the bucket: this one answers from it, or the one before did.
+    pub(crate) fn log_in_use(&self) -> bool {
+        self.opts.ack == Ack::Bucket || self.last.as_ref().is_some_and(Manifest::log_in_use)
+    }
+
+    /// `row`: the log of the bucket, when it is in use.
+    pub(crate) fn attach_with(self, store: &Store, row: Option<Row>) -> Res<Uploader> {
         let uploaded: Uploaded = Arc::new(Mutex::new(self.last.as_ref().map(|m| m.files.clone().into_iter().collect()).unwrap_or_default()));
         let waiting = Arc::new(Waiting::default());
-        let status = Arc::new(Status { url: self.bucket.url.clone(), writer_id: self.id.clone(), epoch: self.epoch, wire: Some(self.bucket.wire().clone()), ..Default::default() });
+        let status = Arc::new(Status { url: self.bucket.url.clone(), writer_id: self.id.clone(), epoch: self.epoch, wire: Some(self.bucket.wire().clone()), log_in_use: row.is_some().into(), ..Default::default() });
         // The files of a commit are in the live folder of the store: the store folder, or its generation after an
         // upgrade in place (the bucket has one layout: the names of the files, with no generation).
         let (dir, known, feed, told) = (magpiedb::internals::live_folder(&self.dir)?, uploaded.clone(), Feed(waiting.clone()), status.clone());
@@ -939,7 +1102,7 @@ impl Prepared {
             let opened = new.into_iter().filter_map(|n| Some((File::open(dir.join(&n)).ok()?, n))).map(|(f, n)| (n, f)).collect();
             feed.0.put((cp.clone(), opened, point));
         })?;
-        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, renewed: self.last.as_ref().map_or_else(Instant::now, made), last: self.last, last_point: 0, unsure: None, note: self.note, store_id: self.store_id, uploaded, taken: Taken::default(), status: status.clone(), gc_files: HashMap::new() };
+        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, renewed: self.last.as_ref().map_or_else(Instant::now, made), last: self.last, last_point: 0, unsure: None, note: self.note, store_id: self.store_id, uploaded, taken: Taken::default(), status: status.clone(), gc_files: HashMap::new(), row };
         match &up.last {
             Some(m) => status.in_bucket(m.n, m.wal_seq, 0),
             None => {
@@ -1002,8 +1165,10 @@ struct Up {
     /// Empty but between a try that failed and the next one that works.
     taken: Taken,
     status: Arc<Status>,
-    /// The cleanup's memory: the object keys that each manifest it has read names. A manifest never changes.
-    gc_files: HashMap<u64, Vec<String>>,
+    /// The cleanup's memory: the last write and the object keys of each manifest that it has read. A manifest never changes.
+    gc_files: HashMap<u64, (u64, Vec<String>)>,
+    /// The bucket's log, for the cleanup. None: it was not in use when this writer started.
+    row: Option<Row>,
 }
 
 impl Up {
@@ -1015,7 +1180,10 @@ impl Up {
         let (mut closing, mut tries_left) = (false, 3);
         let mut trouble = crate::trouble::Trouble::default();
         loop {
-            let due = if pending.is_some() { not_before } else { not_before.max(Instant::now() + self.renew_in()) };
+            // A manifest that says something else about the log than this writer: the next one soon, and before the end.
+            // (Asked again after the wait: a start that turns the log off says so meanwhile.)
+            let told = |up: &Up| up.last.as_ref().is_none_or(|m| m.format == up.format());
+            let due = if pending.is_some() || !told(&self) { not_before } else { not_before.max(Instant::now() + self.renew_in()) };
             // Not longer than a quarter second: `finish` must be seen soon.
             match waiting.take(due.saturating_duration_since(Instant::now()).min(Duration::from_millis(250))) {
                 // The newest point: it takes the place of one that failed before (its files close here).
@@ -1027,8 +1195,8 @@ impl Up {
             let now = Instant::now();
             let res = match &pending {
                 Some(p) if closing || now >= not_before => self.try_upload(p).map(|()| pending = None),
-                None if closing => break,
-                None if now >= due => self.renew(),
+                None if closing && told(&self) => break,
+                None if closing || now >= due => self.renew(),
                 _ => continue,
             };
             match res {
@@ -1068,6 +1236,11 @@ impl Up {
                 }
             }
         }
+    }
+
+    /// The format of the next manifest. Every one of a bucket with a log in use says so.
+    fn format(&self) -> &'static str {
+        if self.status.log_in_use.load(Relaxed) && !plant("log-in-the-old-format") { LOG_FORMAT } else { MANIFEST_FORMAT }
     }
 
     /// `upload`. After one that failed the lease is renewed when that is due: a writer whose uploads fail one after the other
@@ -1112,7 +1285,7 @@ impl Up {
         }
         // Its number after the files: a long upload renewed the lease meanwhile.
         let m = Manifest {
-            format: MANIFEST_FORMAT.into(),
+            format: self.format().into(),
             n: self.last.as_ref().map_or(0, |m| m.n) + 1,
             writer_epoch: self.epoch,
             writer_id: self.id.clone(),
@@ -1298,14 +1471,11 @@ impl Up {
     }
 
     fn fenced_by(&self, other: &Manifest) -> Stop {
-        Stop::Fenced(format!(
-            "fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. Its writes after manifest {} are on its local disk only, not in the store.",
-            other.writer_epoch,
-            self.bucket.url,
-            other.n,
-            self.epoch,
-            self.last.as_ref().map_or(0, |m| m.n)
-        ))
+        let writes = match self.status.sink.get() {
+            Some(_) => "Every write that it answered is in the bucket.".to_string(),
+            None => format!("Its writes after manifest {} are on its local disk only, not in the store.", self.last.as_ref().map_or(0, |m| m.n)),
+        };
+        Stop::Fenced(format!("fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. {writes}", other.writer_epoch, self.bucket.url, other.n, self.epoch))
     }
 
     /// An idle writer: the same commit again with the next number, so that its lease stays fresh.
@@ -1314,7 +1484,7 @@ impl Up {
             self.renewed = Instant::now(); // nothing to renew: asked again after half a lease
             return Ok(());
         };
-        let m = Manifest { n: last.n + 1, made_at_ms: now_ms(), ..last.clone() };
+        let m = Manifest { n: last.n + 1, format: self.format().into(), made_at_ms: now_ms(), ..last.clone() };
         let (stored, point) = self.put(m, self.last_point)?;
         self.status.renewals.fetch_add(1, Relaxed);
         self.done(stored, point);
@@ -1337,9 +1507,11 @@ impl Up {
         *self.uploaded.lock().unwrap() = m.files.clone().into_iter().collect();
         self.status.in_bucket(m.n, m.wal_seq, point);
         (self.last_point, self.unsure) = (point, None);
+        let news = self.note.log != m.log_in_use();
         self.note = Note { ids: std::mem::take(&mut self.note.ids), ..Note::at(&self.bucket.url, &m) };
-        // For people and for the check at the next start. Not needed for safety: no drive flush.
-        if let Err(e) = write_note(&self.dir, &self.note, false) {
+        // For people and for the check at the next start. Not needed for safety: no drive flush. (But for the news that the
+        // bucket has a log now, which a start with no bucket asks.)
+        if let Err(e) = write_note(&self.dir, &self.note, news) {
             eprintln!("magpie-server: {}: cannot write {NOTE}: {e}", self.dir.display());
         }
         self.renewed = made(&m);
@@ -1373,11 +1545,11 @@ impl Up {
         let mut needed: HashSet<&str> = HashSet::new();
         for n in &kept {
             if !self.gc_files.contains_key(n) {
-                let keys = self.bucket.manifest(*n)?.files.into_values().map(|at| at.key).collect();
-                self.gc_files.insert(*n, keys);
+                let m = self.bucket.manifest(*n)?;
+                self.gc_files.insert(*n, (m.wal_seq, m.files.into_values().map(|at| at.key).collect()));
             }
         }
-        needed.extend(self.gc_files.values().flatten().map(String::as_str));
+        needed.extend(self.gc_files.values().flat_map(|(_, keys)| keys).map(String::as_str));
         let old_manifests: Vec<String> = manifests.iter().filter(|m| !kept.contains(&m.0) && m.1 < cutoff).map(|m| format!("manifest/{:020}.json", m.0)).collect();
         let mut old_files: Vec<String> = self.bucket.list("seg")?.into_iter().filter(|o| o.modified_ms < cutoff && !needed.contains(o.key.as_str())).map(|o| o.key).collect();
         // The test object of a writer that stopped in its start-up check.
@@ -1385,6 +1557,11 @@ impl Up {
         // Manifests first: a manifest that is left never names a deleted object, even if this stops halfway.
         self.bucket.delete(&old_manifests)?;
         self.bucket.delete(&old_files)?;
+        // The records of the log that every kept manifest holds.
+        if let (Some(row), true, Some(covered)) = (&self.row, self.status.log_in_use.load(Relaxed), self.gc_files.values().map(|(seq, _)| *seq).min()) {
+            let covered = if plant("cleanup-by-the-newest-commit") { self.status.local_wal_seq.load(Relaxed) } else { covered };
+            row.cleanup(covered)?;
+        }
         self.status.gc_runs.fetch_add(1, Relaxed);
         self.status.gc_deleted_manifests.fetch_add(old_manifests.len() as u64, Relaxed);
         self.status.gc_deleted_files.fetch_add(old_files.len() as u64, Relaxed);
@@ -1431,7 +1608,7 @@ mod tests {
                     *hook.lock().unwrap() = Some((cp.clone(), files));
                 })
                 .unwrap();
-            let up = Up { bucket: p.bucket, dir: p.dir, opts: p.opts, id: p.id, epoch: p.epoch, renewed: Instant::now(), last: p.last, last_point: 0, unsure: None, note: p.note, store_id: p.store_id, uploaded, taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
+            let up = Up { bucket: p.bucket, dir: p.dir, opts: p.opts, id: p.id, epoch: p.epoch, renewed: Instant::now(), last: p.last, last_point: 0, unsure: None, note: p.note, store_id: p.store_id, uploaded, taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new(), row: None };
             let mut rig = Rig { s3, dir, store: Some(store), up, newest, writes: 0 };
             let first = rig.commit();
             rig.up.upload(&first).map_err(why).unwrap();
@@ -1691,7 +1868,7 @@ mod tests {
         let sent = rig.up.taken.lock().unwrap().len();
         assert!(sent > 0);
         let up = &rig.up;
-        let mut other = Up { bucket: up.bucket.clone(), dir: up.dir.clone(), opts: WriterOptions { gc_grace: Duration::ZERO, ..up.opts.clone() }, id: up.id.clone(), epoch: up.epoch, renewed: up.renewed, last: up.last.clone(), last_point: 0, unsure: None, note: up.note.clone(), store_id: up.store_id.clone(), uploaded: Uploaded::default(), taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
+        let mut other = Up { bucket: up.bucket.clone(), dir: up.dir.clone(), opts: WriterOptions { gc_grace: Duration::ZERO, ..up.opts.clone() }, id: up.id.clone(), epoch: up.epoch, renewed: up.renewed, last: up.last.clone(), last_point: 0, unsure: None, note: up.note.clone(), store_id: up.store_id.clone(), uploaded: Uploaded::default(), taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new(), row: None };
         std::thread::sleep(Duration::from_millis(5));
         other.gc().unwrap();
         assert!(other.status.gc_deleted_files.load(Relaxed) >= sent as u64, "the cleanup deleted too little: the test tests nothing");

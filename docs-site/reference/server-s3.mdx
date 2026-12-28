@@ -14,6 +14,8 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 |---|---|---|
 | `--s3` | local disk only | `s3://<bucket>/<prefix>`. With `--dir`: this server is the writer. With `--read-only`: it answers queries from the bucket. Not with `--tenants-dir`. |
 | `--s3-endpoint` | `AWS_ENDPOINT_URL`, or else AWS | Another S3 service, for example a MinIO: `http://127.0.0.1:9000`. |
+| `--s3-ack` | `disk` | Writer: when a write is answered. `disk`: when it is on the local disk. `bucket`: when it is [in the bucket](#an-answer-after-the-bucket). Next release. |
+| `--s3-no-lifecycle-rule` | off | Writer, with `--s3-ack bucket`: you say that no lifecycle rule deletes or moves objects under `<prefix>/cluster/`. For keys that may not read the rules. Next release. |
 | `--s3-upload-interval` | `10s` | Writer: at most one upload per this time. At most half of `--s3-lease`. |
 | `--s3-lease` | `60s` | Writer: a new writer does not start while the newest manifest is younger than the lease of the writer that made it. An idle writer makes a manifest every half lease. |
 | `--s3-take-over` | off | Writer: start although another writer may hold the store. That writer then stops taking writes. |
@@ -40,6 +42,11 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 | `--copy-dir` with no `--read-only` | `--copy-dir is for --s3 with --read-only` |
 | `--copy-dir` and `--cache-dir` with one folder | `--copy-dir and --cache-dir must be two folders` |
 | `--s3-upload-interval` above half of `--s3-lease` | `--s3-upload-interval must be at most half of --s3-lease` |
+| `--s3-ack bucket` with `--tenants-dir` | `--s3-ack bucket works with one store (--dir) and --s3, not with --tenants-dir` |
+| `--s3-ack bucket` with no `--s3` | `--s3-ack bucket needs --s3 <s3://bucket/prefix>` |
+| `--s3-ack bucket` with `--read-only` | `--s3-ack is for the writer` |
+| `--s3-ack bucket` with `--durability none` | `--s3-ack bucket needs a write log, and --durability none has none` |
+| `--s3-no-lifecycle-rule` with no `--s3-ack bucket` | `--s3-no-lifecycle-rule is for --s3-ack bucket` |
 
 </Accordion>
 
@@ -64,6 +71,7 @@ The server does not read `~/.aws/credentials`, `~/.aws/config`, `AWS_PROFILE`, t
 |---|---|
 | `<prefix>/seg/<writer id>/...` | The files of the store, as Tantivy writes them. A file never changes. |
 | `<prefix>/manifest/<20 digits>.json` | One per upload: both indexes at one commit, and where each file is. The highest number is the current one. |
+| `<prefix>/cluster/wal/<20 digits>.log` | Only with `--s3-ack bucket`: the write log, one object for the writes of 250 ms. |
 | `<prefix>/probe/...` | The test object of the start-up check. |
 
 The prefix is any text up to 800 bytes whose parts (between slashes) are not empty, not `.` or `..`, and hold no control character. The keys are exactly the prefix that was given, also with `%`, a space or letters that are not ASCII (F88).
@@ -90,6 +98,27 @@ The store is on the local disk, as without `--s3`: writes, the write log and que
 | an error of the service | Shown as the action, the kind, the HTTP status and the error code: `S3 request failed (PUT manifest): an error answer, HTTP 503 SlowDown, after 10 retries`. Never the URL, the body of the answer or a key id. |
 
 Why 10 s: it is what is lost when the disk is lost. It also bounds the requests: at most 8,640 manifests a day when writes never stop (arithmetic), plus the new files. A shorter time loses less and costs more requests.
+
+## An answer after the bucket
+
+From the next release. With `--s3-ack bucket` a write is answered when it is in the bucket. A server with an empty `--dir` on the same bucket then has every write that was answered.
+
+| topic | behaviour |
+|---|---|
+| a write | Waits for one request to the bucket. The writes of 250 ms go together: at most about 4 log objects a second. |
+| many clients | 256 writes run at one moment, 1024 wait. At most 16 of the running ones hold a body above 1 MiB. |
+| the bucket is slow or away | After 8 s a write gets `503` with `BUCKET_SLOW` (gRPC `UNAVAILABLE`). Queries go on. |
+| after a `503` | The write can still get into the bucket. Send it again with the same ids: a span with the same trace id and span id is stored once. |
+| a delete or a purge | Answered when an uploaded manifest holds it, so it can take one `--s3-upload-interval`. After 120 s: `503`, and the bucket has it later. |
+| a stop | Waits at most 10 s for a bucket that takes no writes, then ends with an error. None of those writes was answered. |
+| another writer took the store | The server ends with exit code 3. It answers no write after the new one started. |
+| turn it on | Stop the server, start it with the flag. The start uploads what only the disk has. |
+| turn it off | Start with `--s3-ack disk`. Every write of the log goes into the store and a manifest first. Then the log is emptied. |
+| the folder with no `--s3` | Refused, also by `magpie-server import`: the bucket can hold answered writes that the folder lacks. Start once with `--s3-ack disk`. |
+| read-only servers | They show the newest manifest, as before. Update them before you turn the option on. |
+| release 0.4.0 or older | Refuses a bucket whose log is in use, and changes nothing in it. It works again after a start with `--s3-ack disk`. |
+| a lifecycle rule | One that can delete or move objects under `<prefix>/cluster/` stops the start. |
+| a damaged log | A missing or changed object stops the start, with its number. The server never goes on with a gap. |
 
 ## The folder and the bucket: who wins
 
@@ -145,6 +174,7 @@ A fenced server:
 
 | what | does |
 |---|---|
+| with `--s3-ack bucket` | The server ends, with exit code 3. The rows below are for the default, `--s3-ack disk`. |
 | writes (OTLP, scores, delete, purge) | `503` with `fenced: another writer (epoch N) took s3://... with manifest M. ...` (gRPC `UNAVAILABLE`). OTLP clients try again: put the writers behind one address that points at the live one. |
 | queries | Still answered, from its local store. |
 | the bucket | Nothing more is uploaded or deleted. |
@@ -208,7 +238,8 @@ The writer deletes what no reader can need, every `--s3-gc-interval`, right afte
 | event | what is lost |
 |---|---|
 | the writer's disk is lost, or its folder deleted | The writes accepted after its last manifest: up to about 10 s with the defaults, plus one upload, plus 0.5 s to the next commit. The write log is on the local disk, not in the bucket. |
-| the bucket cannot be reached | Nothing yet: the writer goes on taking writes on its disk, and the bucket falls behind for as long as that lasts. No flag refuses writes. |
+| the same with [`--s3-ack bucket`](#an-answer-after-the-bucket) | No write that was answered. |
+| the bucket cannot be reached | Nothing yet: the writer goes on taking writes on its disk, and the bucket falls behind for as long as that lasts. With `--s3-ack bucket` it answers no write meanwhile. |
 | the writer's process dies, its disk stays | Nothing (`--durability os` or `disk`). Start the server on the same folder: it replays the write log and uploads the rest. |
 | a writer is fenced | Its writes between the take-over and its next upload are in its folder only, not in the store. A server without `--s3` on that folder can read and export them. |
 
@@ -230,6 +261,17 @@ Every answer has `spans`, `traces` and `diskBytes` (on a read-only server: of th
 | `uploads`, `leaseRenewals`, `uploadedFiles`, `uploadedBytes` | counts |
 | `gc` | `runs`, `deletedFiles`, `deletedManifests` |
 | `fenced`, `lastError` | `null`, or why |
+| `ack` | `disk` or `bucket`: when a write is answered. Next release. |
+| `log` | The write log in the bucket; `null` with `--s3-ack disk`. Next release. |
+
+| field of `log` | meaning |
+|---|---|
+| `state` | `starting`, `ok`, `retrying` (the bucket takes no writes: they wait) or `failed` (the server ends) |
+| `waitingMs` | how long the object on its way has waited; `null`: none is |
+| `lastError` | why it is `retrying` or `failed`, else `null` |
+| `lastObject`, `lastRecord` | the last object made, and the last record that is in the bucket |
+| `objects`, `records`, `bytes` | counts since the start |
+| `sentAgain`, `readBack` | objects sent again after no clear answer; objects that were there although the answer was lost |
 
 | field | read-only server (`mode: "s3-reader"`) |
 |---|---|
@@ -252,7 +294,8 @@ To see what a query costs, read the route before and after it (`results/s3-cold-
 | each read-only server | one LIST per `--s3-refresh`: 17,280 a day at 5 s. It asks only for manifests newer than the one it knows |
 | an idle writer | one manifest per half lease: 2,880 a day at 60 s |
 | a busy writer | at most 8,640 manifests a day at 10 s, plus one PUT per new file: about 50 files per upload with one small write a second |
-| the cleanup | lists all three folders each run, and reads each manifest it has not read |
+| a writer with `--s3-ack bucket` | also at most about 4 PUT a second while writes come, and none when they stop |
+| the cleanup | lists all three folders each run (with `--s3-ack bucket`: four), and reads each manifest it has not read |
 | a role of EC2, ECS or EKS | 1 PUT and 2 GET each time the role's keys are fetched (free; counted in `wire`) |
 
 S3 bills LIST at the price of PUT ([pricing](https://aws.amazon.com/s3/pricing/)). One run on EC2 cost 0.21 USD in all, 0.06 USD of it S3 requests (F95). Read `wire` on the first day before you guess the bill.
@@ -276,7 +319,8 @@ The writer rows are for one write of 5 spans a second that never stops. The PUT 
 
 - Not measured: times, requests per day, memory. Not run: a renewal of a role's keys, ECS and EKS roles, KMS, a versioned bucket, the real error answers of AWS, a load of days.
 - One store per server. `--tenants-dir` with `--s3` is refused: it needs a list of the tenants in the bucket, one cache limit for all tenants, and uploads that do not take one thread per open store. Not built.
-- The write log is not in the bucket ([What can be lost](#what-can-be-lost)).
+- With the default `--s3-ack disk`, the write log is not in the bucket ([What can be lost](#what-can-be-lost)).
+- With `--s3-ack bucket`, one log object goes at a time. More spans in one request get more through.
 - `--s3-refresh` above half of the writer's `--s3-gc-grace` stops a read-only server's start. The manifest names the writer's grace time; a manifest of a build before F88 does not, and is not checked.
 - The service must refuse a second create (`If-None-Match: *` on PUT). AWS S3 does since August 2024. The server checks it at start.
 - One file of the store: at most about 97.6 GiB. A file above 10 MiB goes up in parts of 10 MiB, and S3 takes at most 10,000 parts. A larger upload fails at part 10,001 and is tried again for ever (`lastError` shows it).
@@ -288,7 +332,7 @@ The writer rows are for one write of 5 spans a second that never stops. The PUT 
 - A read-only server keeps the word lists of the text fields in memory for every part of the index it opened. How much: not measured.
 - `--retention` on a writer drops old spans as without `--s3`, and the drop is uploaded like any commit. Not tested with `--s3`.
 - A writer whose store failed to write is not opened again by itself: restart it.
-- `magpie-server import` writes to a local folder. To import into a store in a bucket: stop the writer, import into its folder, start it again.
+- `magpie-server import` writes to a local folder. To import into a store in a bucket: stop the writer, import into its folder, start it again. After `--s3-ack bucket`, start it once with `--s3-ack disk` before that stop.
 
 <Columns cols={2}>
   <Card title="Store on S3" icon="cloud" href="/operations/s3">

@@ -81,6 +81,9 @@ mod upgrade;
 mod sync;
 #[path = "s3/copy.rs"]
 mod copy;
+/// A server that answers a write when it is in the bucket (`--s3-ack bucket`).
+#[path = "s3/ack.rs"]
+mod ack;
 /// A disk that really fills.
 #[cfg(target_os = "macos")]
 #[path = "../../core/tests/shared/disk_image.rs"]
@@ -573,8 +576,9 @@ fn span_id(s: u64) -> String {
     format!("{:016x}", s + 1)
 }
 
-fn send(port: u16, op: &Op) -> Res<()> {
-    let (path, body) = match op {
+/// The path and the JSON body of the request of `op`.
+fn request(op: &Op) -> (&'static str, Value) {
+    match op {
         Op::Put { trace, spans } => {
             let spans: Vec<Value> = spans
                 .iter()
@@ -592,7 +596,11 @@ fn send(port: u16, op: &Op) -> Res<()> {
         }
         Op::Delete { trace, .. } => ("/v1/traces/delete", json!({"traceIds": [trace_id(*trace)]})),
         Op::Score { trace, name, value } => ("/v1/scores", json!({"scores": [{"traceId": trace_id(*trace), "name": name, "value": value, "at": 1}]})),
-    };
+    }
+}
+
+fn send(port: u16, op: &Op) -> Res<()> {
+    let (path, body) = request(op);
     let (code, v) = http(port, "POST", path, Some(&body))?;
     ensure!(code == 200, "POST {path}: {code} {v}");
     ensure!(v.get("partialSuccess").is_none(), "POST {path}: spans refused: {v}");
@@ -3846,6 +3854,8 @@ enum Needs {
     Proxy,
     /// `Proxy`, a build with the test format, and a server of format 14 (`MAGPIE_OLD_BIN`).
     OldBuild,
+    /// `Proxy`, and the server of release 0.4.0 (`MAGPIE_RELEASE_BIN`).
+    Release,
 }
 
 const TESTS: &[(&str, Test, Needs)] = &[
@@ -3925,11 +3935,28 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("copy_that_is_one_step_behind_keeps_the_questions", copy::a_copy_that_is_one_step_behind_keeps_the_questions, Needs::Proxy),
     ("sync_a_name_never_leaves_the_folder", sync::a_name_never_leaves_the_folder, Needs::Bucket),
     ("copy_first_questions_with_and_without_a_copy", copy::first_questions_with_and_without_a_copy, Needs::Bucket),
+    ("ack_lost_disks_lose_no_answered_write", ack::lost_disks_lose_no_answered_write, Needs::Proxy),
+    ("ack_the_same_kills_with_the_option_off_lose_writes", ack::the_same_kills_with_the_option_off_lose_writes, Needs::Bucket),
+    ("ack_a_start_killed_at_each_step", ack::a_start_killed_at_each_step, Needs::Bucket),
+    ("ack_servers_that_take_the_store_from_each_other", ack::servers_that_take_the_store_from_each_other, Needs::Bucket),
+    ("ack_a_bucket_that_is_away", ack::a_bucket_that_is_away, Needs::Proxy),
+    ("ack_lost_answers_of_the_log", ack::lost_answers_of_the_log, Needs::Proxy),
+    ("ack_deletes_and_purges_wait_for_the_manifest", ack::deletes_and_purges_wait_for_the_manifest, Needs::Proxy),
+    ("ack_a_retention_drop_is_in_the_log", ack::a_retention_drop_is_in_the_log, Needs::Bucket),
+    ("ack_the_log_in_the_bucket_is_masked", ack::the_log_in_the_bucket_is_masked, Needs::Bucket),
+    ("ack_flags_that_cannot_keep_the_promise", ack::flags_that_cannot_keep_the_promise, Needs::Bucket),
+    ("ack_on_off_and_on_again", ack::on_off_and_on_again, Needs::Bucket),
+    ("ack_a_lifecycle_rule_stops_the_start", ack::a_lifecycle_rule_stops_the_start, Needs::Proxy),
+    ("ack_a_damaged_log_stops_the_start", ack::a_damaged_log_stops_the_start, Needs::Bucket),
+    ("ack_an_older_server_is_refused", ack::an_older_server_is_refused, Needs::Release),
+    ("ack_off_is_as_the_release_before", ack::off_is_as_the_release_before, Needs::Release),
+    ("ack_requests_per_second", ack::requests_per_second, Needs::Bucket),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
     ("uploads_that_fail_keep_the_lease", upgrade::uploads_that_fail_keep_the_lease, Needs::Proxy),
     ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
     ("upgrade_and_the_copy_of_a_reader", upgrade::and_the_copy_of_a_reader, Needs::OldBuild),
     ("upgrade_of_an_empty_folder", upgrade::of_an_empty_folder, Needs::OldBuild),
+    ("upgrade_of_a_store_with_a_log_in_the_bucket", upgrade::of_a_store_with_a_log_in_the_bucket, Needs::OldBuild),
     ("upgrade_by_the_command_and_back", upgrade::by_the_command_and_back, Needs::OldBuild),
     ("upgrade_while_another_writer_takes_the_bucket", upgrade::while_another_writer_takes_the_bucket, Needs::OldBuild),
     ("upgrade_and_a_lost_answer", upgrade::and_a_lost_answer, Needs::OldBuild),
@@ -3962,6 +3989,9 @@ fn run(test: Test, env: &Env) -> (Res<Value>, u64) {
 fn main() {
     if std::env::var_os("MAGPIE_S3_SYNC_CHILD").is_some() {
         sync::child_main();
+    }
+    if std::env::var_os("MAGPIE_S3_ACK_CHILD").is_some() {
+        ack::child_main();
     }
     // As in the harness of Rust: `<part of a name>` ... are the tests to run, `--skip <part of a name>` ... the ones not to.
     let (mut filters, mut skips, mut args) = (Vec::new(), Vec::new(), std::env::args().skip(1));
@@ -4051,7 +4081,13 @@ fn main() {
                 continue;
             }
         }
-        if *needs == Needs::Proxy && !can_proxy {
+        if let (Needs::Release, Err(why)) = (needs, ack::release()) {
+            println!("test {name} ... NOT RUN ({why})");
+            not_run.push(*name);
+            results.push(json!({"test": name, "result": format!("not run: {why}")}));
+            continue;
+        }
+        if [Needs::Proxy, Needs::Release].contains(needs) && !can_proxy {
             println!("test {name} ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)");
             not_run.push(*name);
             results.push(json!({"test": name, "result": "not run: a fault test needs a plain http endpoint"}));
