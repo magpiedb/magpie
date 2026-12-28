@@ -1,0 +1,8 @@
+https://github.com/magpiedb/magpie/actions/runs/52090310736
+packed.rs every_postings_file_is_packed_and_reads_back, 10 at a time on 4 CPUs; before: 83d9ad6f, after: this branch
+ROUND 1 before: ok 96, failed 4
+ROUND 1 after: ok 93, failed 7
+ROUND 2 before: ok 95, failed 5
+ROUND 2 after: ok 95, failed 5
+ROUND 3 before: ok 96, failed 4
+ROUND 3 after: ok 95, failed 5
