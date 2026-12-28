@@ -205,7 +205,48 @@ IN WORK: the four whole modes run now. This part is filled in at the next push.
 
 ### The planted bugs
 
-IN WORK: `python3 results/pack-gate8/plant.py <scratch folder>` runs now (26 bugs). This part is filled in at the next push.
+`python3 results/pack-gate8/plant.py <scratch folder>` plants each bug alone in a worktree of its own and runs the
+four test files of the gate (the race test with 4 seeds). Result: `results/pack-gate8/planted.json`.
+**25 of 26 caught.**
+
+| # | the bug | in | tests that fail |
+|---|---|---|---|
+| 1 | a dead row keeps its text in the new file | `write.rs` | 9 tests, with `a_dead_row_has_the_bytes_of_the_design` |
+| 2 | a text that a dead row and two live rows shared is written twice | `write.rs` | `a_text_that_two_live_rows_shared_with_a_dead_row_is_written_once` |
+| 3 | a dead row cuts one byte too many of the input before it | `write.rs` | 8 tests, with `a_dead_row_has_the_bytes_of_the_design` |
+| 4 | a live row above a dead row shares as many bytes as it shared with the dead one | `write.rs` | 6 tests, with `a_dead_row_has_the_bytes_of_the_design` |
+| 5 | the row before a dead row counts as empty for the cut | `write.rs` | 4 tests, with `a_dead_row_has_the_bytes_of_the_design` |
+| 6 | a row that an earlier round emptied counts as dead | `pack_again.rs` | 3 tests, with `a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again` |
+| 7 | a pack with exactly a third of its rows dead is made again | `pack_again.rs` | `a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again` |
+| 8 | a pack of an older tokenizer is not made again | `pack_again.rs` | `a_pack_of_an_older_tokenizer_is_read_and_made_again` |
+| 9 | a pack with no live row is made again, not let go | `pack_again.rs` | `a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again` |
+| 10 | the purge makes again only the packs of the rule of the background | `pack_again.rs` | 2 tests, with `a_reader_over_a_purge_has_the_packs_of_its_commit` |
+| 11 | a deleted document counts as a live row of its pack | `pack_again.rs` | 2 tests, with `a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again` |
+| 12 | the check of a pack that is made again is left out | `pack_again.rs` | `a_wrong_pack_that_is_made_again_is_refused_by_the_check` |
+| 13 | the commit does not keep the count of the emptied rows | `pack_again.rs` | 3 tests, with `a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again` |
+| 14 | the commit of a pack that is made again does not name the new generation | `pack_again.rs` | 6 tests, with `a_drop_lets_a_pack_with_no_live_row_go_at_its_commit` |
+| 15 | the old file of a pack stays after the commit that does not name it | `pack_again.rs` | 6 tests, with `a_drop_lets_a_pack_with_no_live_row_go_at_its_commit` |
+| 16 | the old file of a pack goes before the commit that does not name it | `pack_again.rs` | `a_stop_of_the_process_at_each_step_of_a_pack_made_again_of_a_purge_and_of_a_drop` |
+| 17 | the snapshot after the commit has the files of before | `pack_again.rs` | 6 tests, with `a_drop_lets_a_pack_with_no_live_row_go_at_its_commit` |
+| 18 | a pack that a drop let go is put back by the round that made it again | `pack_again.rs` | **none** |
+| 19 | a drop lets no pack go | `store.rs` | 2 tests, with `a_drop_lets_a_pack_with_no_live_row_go_at_its_commit` |
+| 20 | a drop lets every pack go | `pack_again.rs` | 4 tests, with `a_drop_lets_a_pack_with_no_live_row_go_at_its_commit` |
+| 21 | a drop leaves the file of a pack that it let go | `pack_again.rs` | 4 tests, with `a_drop_lets_a_pack_with_no_live_row_go_at_its_commit` |
+| 22 | a pack with a deleted document after the cutoff stays for it | `pack_again.rs` | `a_drop_does_not_keep_a_pack_for_a_deleted_document` |
+| 23 | a purge does not wait for the job that runs | `pack_job.rs` | `a_purge_next_to_a_job_that_writes_the_planted_text` |
+| 24 | a purge does not make the packs again | `delete.rs` | 4 tests, with `a_drop_lets_a_pack_with_no_live_row_go_at_its_commit` |
+| 25 | the lists of a pack of an older tokenizer are used | `format.rs` | `a_pack_of_an_older_tokenizer_is_read_and_made_again` |
+| 26 | the status counts an emptied row as dead | `pack_job.rs` | 3 tests, with `a_pack_with_more_than_a_third_of_its_rows_dead_is_made_again` |
+
+- **Bug 18 is not caught.** A drop must let a pack go between the snapshot of a round and its commit. No test
+  makes that moment: it needs a hold inside a round. The look at the list in `Writer::pack_again` has no test.
+- **Three bugs were not caught at first:** 2, 12 and 22. Three tests came from them: the stand-in byte for
+  byte, a wrong writer that the check refuses, and a drop next to a deleted document.
+- **Bug 2 passed a property test** that asked only "no more new text than before". Dead rows take text away,
+  so the sum fell anyway. A lesson for a size rule: test the bytes of a made case.
+- **Runs.** 24 bugs ran on `78ecdf65`. Bugs 12 and 22 ran again on the commit with their tests.
+- **Not in these runs:** the model test and the tests of gate 5. Their binaries take long to build for each bug.
+- **Bugs caught by one test only:** see the table. Each such test is the only guard of its rule.
 
 ### Changes in the files of other builders
 
