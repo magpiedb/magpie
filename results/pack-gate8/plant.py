@@ -5,7 +5,7 @@ tokenizer (ANU-157; crates/core/docs/agent-pack-purge.md).
 
 It makes a worktree of HEAD in the scratch folder, with a target folder of its own (docs/agents/lessons.md: never
 plant in the tree you work in, and two checkouts never share a target folder). There it plants one bug at a time in
-the code of gate 8, runs the tests of the gate in a release build of the test format, every test to its end, and says
+the code of gate 8, runs the four test files of the gate in a release build of the test format, every test to its end, and says
 which tests fail. A bug that no test catches is NOT CAUGHT. It writes planted.json next to this file: with no name
 every bug, with names the rows of those bugs in place of their old ones. First it runs the tests on the unchanged
 copy: they must all pass. `CHECK=1`: it builds nothing, and says if the code of every bug is in its file once.
@@ -48,7 +48,7 @@ bugs=[
  # the status
  ("the status counts an emptied row as dead", J, "            out.rows_dead += rows - alive - emptied;", "            out.rows_dead += rows - alive;"),
 ]
-TESTS_OF=['pack_again','pack_purge','pack_purge_stops','pack_purge_race','pack_job','model']
+TESTS_OF=['pack_again','pack_purge','pack_purge_stops','pack_purge_race']
 here=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 scratch=os.path.abspath(sys.argv[1]); only=sys.argv[2:]
 tree=os.path.join(scratch,'tree'); target=os.path.join(scratch,'target')
@@ -61,9 +61,10 @@ else:
 if os.environ.get('CHECK'):
     bad=[n for n,f,o,w in bugs if open(os.path.join(tree,f)).read().count(o)!=1]
     print('every bug has its one place' if not bad else 'NOT ONE PLACE: %s'%bad); sys.exit(1 if bad else 0)
-# The tests of the gate, the race with 4 seeds, and of the model test the case with packs. A time limit: a planted bug
-# can make a test wait for ever, and that is a failure of the test.
-NAMES='a_ the_ purges_ step_11 model_packs'
+# The four test files of the gate, the race with 4 seeds. (Not the model test and not the tests of gate 5: their
+# binaries take long to build for each bug.) A time limit: a planted bug can make a test wait for ever, and that is
+# a failure of the test.
+NAMES=''
 TESTS='PACK_RACE_SEEDS=0..4 timeout 1500 cargo test --release --no-fail-fast -p magpiedb --features test-next-format --target-dir %s %s -- --test-threads=4 %s 2>&1'%(target,' '.join('--test '+t for t in TESTS_OF),NAMES)
 def run(): return subprocess.run(TESTS,shell=True,capture_output=True,text=True,cwd=tree)
 clean=run()
