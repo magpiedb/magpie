@@ -75,7 +75,7 @@ The numbers are of the work branch. Each row says where the design allows two re
 | D-pack-3-8 | A lost file | The open, or the reload, of the snapshot fails after the wait for a new `meta.json` | As a lost segment file (7.1). The store never shows a span whose text it cannot give |
 | D-pack-3-9 | A damaged file | An error of the call that reads it. Other frames of the pack still read | Rule 5 of section 0. A frame has its own checksum |
 | D-pack-3-10 | The kind of the error | `Error::Io`: `NotFound` for a lost file, `InvalidData` for a damaged one. The text names the file | D-pack-2-7 left it to this gate. A new case of the public `Error` would change the packages |
-| D-pack-3-11 | How does a reader get the packs? | An argument of `Texts::new` and `Texts::of_trace`, with no default | A new reader cannot forget it: it does not compile. A packed span with no packs is an error |
+| D-pack-3-11 | How does a reader get the packs? | An argument of `Texts::new` and of `read_trace` (before the merge of main: of `Texts::of_trace`), with no default | A new reader cannot forget it: it does not compile. A packed span with no packs is an error |
 | D-pack-3-12 | Frames kept by a reader | The last one, for each `Texts` | Enough for right bytes. "Frames kept between rows" is gate 4. A count says how many were unpacked |
 | D-pack-3-13 | The test-only publish: a ready segment, or documents? | Documents, added one by one by the writer thread | The ready segment and the swap are gate 5. One commit of the span index all the same |
 | D-pack-3-14 | The rows of a trace, in which order? | By start, then by place in the index | `Writer::row` asks for the order of the start |
@@ -135,7 +135,7 @@ Gate 3 is built on the branch `claude/pack-gate3`. Its stop rule is one empty or
 | The two columns `pk_pack`, `pk_row` | `span.rs` (`f::PK_PACK`, `Fields::pk`) | only with `test-next-format` |
 | The pack list of the commit | `store.rs` (`CommitInfo::packs`, `next_pack`), `packs.rs` (`Named`) | written only when a pack exists |
 | A snapshot with its packs | `store.rs` (`Snapshot`, `Store::spans`, `Writer::show`, `Follow`) | every build; the set is empty with no pack |
-| `Texts` with packs | `owners.rs` (`packed`, `apart`, `whole`, `start`, `text`, `need`) | every reader of 7.2 gets its packs |
+| `Texts` with packs | `owners.rs` (`packed`, `apart`, `whole`, `texts_of`, `start`, `text`, `read_trace`) | every reader of 7.2 gets its packs |
 | The rebuild leaves packed spans | `store.rs` (`Writer::rebuild`), `packs.rs` (`Unpacked`) | 6.2, step 8 |
 | The test-only publish | `store/publish.rs`, `testing::publish_packs` | only with `test-next-format` |
 | Rule I4 | `packs.rs` (`rule`), `testing::pack_rule` | reads every word list: for tests and a check tool |
@@ -313,8 +313,8 @@ Three places where the design page could say more:
 - `Set::texts` keeps one frame for each `Texts` (`Kept`). A page of previews reads the documents in the order of
   the doc store, and the rows of a pack are in tree order. Count first: `testing::pack_counts`, slot 1.
 - A preview reads the whole row and cuts it. There is no preview in a pack (7.3).
-- `get_trace` reads a packed span in its second step (`Texts::need` says true). The texts of a trace are put
-  together once.
+- `get_trace` (`owners::read_trace`) reads the live spans of a trace first, as main does, then the packed ones by
+  pack and row. Before the merge of main (`review/pack-int2.md`) it was a second step of `Texts::need`.
 
 **Gate 5 (job and publish).**
 
