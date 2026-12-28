@@ -12712,7 +12712,10 @@ What it costs on `real-lmcache`: 24 segments and not 9 (44 without pieces), 0.9%
 
 ## F218. A load with pieces committed once more on two sets, for memory that its pieces did not use
 
-**Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl` (the rows with D739; in two of them the build cut the texts next to the log record too, D750). Decision D739.
+**Status: MEASURED.** Decision D739.
+
+- The counts: 2026-12-27, one laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl` (the rows with D739; in two of them the build cut the texts next to the log record too, D750).
+- The times: 2026-12-28, 11:00 to 11:10, the same laptop on AC power, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-facts/`.
 
 **The cause.** A load commits when the facts of its spans fill their part of the memory. With pieces that part was 320 MiB and not 512, because the most that the pieces may ever hold (128 MiB) came off it. The pieces of `small` held at most 26 MiB, those of `real-wildchat` 7.
 
@@ -12730,5 +12733,23 @@ The other three sets commit for their text, and their commits are the same as be
 **The memory.** The peaks of two runs, in MiB: 1,363 and 1,631 on `small`, 1,599 and 1,826 on `real-wildchat`. The build before had 1,228 to 1,554 and 1,456 to 1,822. Without pieces it is 1,753 and 1,958. Two runs of one build differ this much, because the laptop had other work.
 
 **The instructions** are the same within 0.7%.
+
+**The times with pieces**, median of 3. Before is dd6acd3e, now is 45dfd630:
+
+| Set | Load, before | Load, now | Peak memory, before | Peak memory, now |
+|---|---|---|---|---|
+| `small` | 6.70 s | 6.31 s | 1,559 MB | 1,717 MB |
+| `real-wildchat` | 6.96 s | 6.37 s | 1,567 MB | 1,820 MB |
+| `heavy` | 13.20 s | 13.09 s | 1,416 MB | 1,399 MB |
+| `real-swe-smith` | 5.60 s | 5.74 s | 1,006 MB | 941 MB |
+| `real-lmcache` | 3.48 s | 3.55 s | 657 MB | 640 MB |
+
+**The peak goes up on the two sets** that now commit less often, because more facts wait for a commit: at most 407 MiB and not 303 on `small`, 405 and not 314 on `real-wildchat`. It stays under the peak without pieces: 1,792 MB (`small`) and 2,216 MB (`real-wildchat`).
+
+**Without pieces** D739 changes nothing: `pieces_bytes` is 0, so the rule of a commit is the old one. The loads took 0.97 to 1.04 times as long, and the peaks were 0.97 to 1.07 times as high. That is the noise of 3 rounds: on `real-wildchat` dd6acd3e alone had 2,079 MB here and 2,157 MB in the session of F217.
+
+**Still over the goal of 1.2.** With pieces a load takes 1.21 (`heavy`), 1.31 (`small`), 1.43 (`real-wildchat`), 1.44 (`real-swe-smith`) and 1.52 (`real-lmcache`) times as long as without.
+
+**Limits.** The laptop had started 16 minutes before, and a scan of the system used about half a CPU for a part of the run.
 
 **Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
