@@ -83,6 +83,112 @@ and refuses a manifest that names a pack.
 
 ## Report
 
-GATE 9B PARTLY ac4af38a
+GATE 9B DONE 8cb40ebf
 
-The parts are built and their tests pass in memory and on a local MinIO. The planted bugs and the whole runs are in work.
+The first line names the last commit of code and tests. This page came after it.
+
+- **DONE means:** the S3 rows of section 10 are built, each has its test, and the tests ran on a real MinIO.
+- **It does not mean** reviewed, measured in time, or run on Amazon S3.
+
+### What is built
+
+| part | where | state |
+|---|---|---|
+| 1. Names | `packs.rs` (`is_name`), `lib.rs` (`file_of_a_store`) | built |
+| 2. Upload and download | `writer.rs` (`names`), `sync.rs` | built |
+| 3. Reader | `reader.rs` (`S3File`), `packs.rs` (`end_of`), `FileAt::end` | built |
+| 4. Clean-up | no new code: the rule of segment files | tested |
+| 5. A pack made again during an upload | no new code: the hook opens each file at its commit | tested |
+
+### The tests
+
+In memory, `crates/s3/src/packs_tests.rs` (8 tests):
+
+| test | part |
+|---|---|
+| `a_manifest_names_a_pack_by_its_exact_form_alone` (also in a normal build) | 1 |
+| `packs_go_up_and_come_down_and_files_in_work_do_not` | 1, 2 |
+| `a_folder_with_packs_follows_the_bucket` | 2 |
+| `a_question_reads_a_pack_with_the_same_requests_in_every_run`, `the_end_of_a_pack_is_what_its_open_reads` | 3 |
+| `the_cleanup_takes_an_old_generation_after_the_wait`, `a_reader_whose_pack_is_gone_takes_the_newest_manifest` | 4 |
+| `a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files` | 5 |
+
+On MinIO with real servers, `crates/server/tests/s3/packs.rs` (5 tests):
+
+| test | what it holds |
+|---|---|
+| `pack_a_lost_disk_loses_no_text` | three kills, each with an empty folder after it, with `--s3-ack disk` and `bucket`; every trace equal to the control |
+| `pack_a_question_makes_the_same_requests` | the requests of three questions, three runs each |
+| `pack_a_purge_leaves_no_text_in_the_bucket` | every object unpacked and searched, with both kinds of ack; a reader with the old manifest |
+| `pack_made_again_during_an_upload` | slow PUTs of packs, purges, and a look at each new manifest |
+| `pack_a_catch_up_killed_at_each_step` | a stop after each of the 35 steps of a `sync`; the full copy of a reader |
+
+### The MinIO of these runs
+
+The CI takes the binary of a Homebrew bottle. This machine may not reach the host that serves it. So the same release
+(`RELEASE.2025-10-15T17-29-55Z`) was built from its source with `go install` from the Go module proxy.
+
+**In the CI** the MinIO tests run in the job `s3` (build `upgrade`), the tests in memory in `s3_crates`. The CI did not run
+on this branch. The command: `gh workflow run ci.yml --ref claude/pack-gate9b -f only=linux`.
+
+### Test counts
+
+A cloud container with 4 CPUs, Linux, as root. Counts, no times. `F` is `--features magpiedb/test-next-format`.
+
+| run | passed | failed |
+|---|---|---|
+| `cargo test --release -p magpie-s3` | 95 | 0 |
+| the same with `F` | 95 | 0 |
+| `cargo test --release -p magpie-server`, without `tests/s3.rs` | 540 | 0 |
+| `tests/s3.rs` in it, on MinIO | 96 (14 not run: they need `F`) | 0 |
+| `tests/s3.rs` with `F`, `-- upgrade pack_`, as the CI | 14 | 0 |
+| `cargo check --workspace --all-targets` | passes | |
+
+`.github/s3-results.py` on the two result files says: OK, all 110 S3 tests passed.
+
+**The whole server suite with `F`** had 3 failures. One is repaired, two are open:
+
+- `pack_a_lost_disk_loses_no_text`: the test did not wait for the last score of the control. Repaired. It then passed in
+  5 runs of the `pack_` tests, 4 of them at the same time. The whole suite did not run again.
+- `every_route_answers_as_the_document_says`: `openapi.json` does not have the five new fields of `PurgeReport` (gate 8).
+  They are in the base. Not repaired here.
+- `ack_an_older_server_is_refused`: it needs a store of format 14. It passes in the normal build, where the CI runs it.
+
+**One test was left out** of the server runs: `the_flags_of_the_login_are_checked` does not end as root (known).
+
+### Counts of requests
+
+`results/pack-gate9b/requests-memory.json` and `requests-minio.json`, the same in every run of one store. On MinIO, 6
+packs, blocks of 4 KiB, an empty cache:
+
+| question | requests | packs opened | frames |
+|---|---|---|---|
+| one trace | 3 | 1 | 4 |
+| a count of a word | 19 | 6 | 0 |
+| the newest 20 spans with previews | 14 | 1 | 16 |
+
+### The planted bugs
+
+`python3 results/pack-gate9b/plant.py <scratch folder>`: **24 of 24 caught**, each alone, by the tests in memory. The bug
+and its tests: `results/pack-gate9b/planted.json`. 19 of them are caught by one test only.
+
+### Changes outside of `crates/s3`
+
+| file | change |
+|---|---|
+| `crates/core/src/packs.rs` | three new functions (see "Facts"), nothing else |
+| `crates/server/src/main.rs` | `pack_tests`: the variable of D-pack-9b-7 |
+| `crates/server/tests/s3.rs` | the five tests, `Needs::Packs` |
+| `.github/workflows/ci.yml` | one step in `s3_crates`; `pack_` in the build `upgrade` of `s3` |
+
+### What is NOT done
+
+- **Many packs.** A cold text search opens each pack with a request of its own. Nothing opens them side by side at the
+  start, as `prefetch_tails` does for segments. Not measured with 200 packs.
+- **Packs of the product size.** The tests have small frames and packs of some KB. A pack over 10 MB (an upload in parts) did
+  not run.
+- **Amazon S3.** Only MinIO on this machine. No time was measured.
+- **A loss of power.** The flush of `packs/` in a download has no test. A stop of the process has one.
+- **An upgrade in place** of a store with packs in a bucket: gate 9a carries the packs. The two gates did not run together.
+- **After the merge with 9a:** `names` works when `CommitPoint::files` names packs too. No test had both.
+- **Pages for users**, `docs/S3.md`, `docs/FINDINGS.md`, Linear: not written. No user can have packs yet.
