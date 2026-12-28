@@ -3075,6 +3075,7 @@ fn asks_text(v: &Value) -> bool {
 }
 
 /// Packs published by the cases of `model_packs`, jobs cancelled, jobs with nothing to pack, packed documents seen.
+#[cfg(feature = "test-next-format")]
 static PACKS_MADE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 
 /// One pack job of the store of a case with packs (`Cfg::packs`), or none: a random cutoff and a random size of a

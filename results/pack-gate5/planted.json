@@ -649,8 +649,10 @@
  {
   "bug": "step 6 takes a document of another pack",
   "file": "pack_job.rs",
-  "verdict": "NOT CAUGHT",
-  "tests_that_fail": []
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
  },
  {
   "bug": "step 6 does not look for words of a text in the new segment",
@@ -671,8 +673,10 @@
  {
   "bug": "step 6 leaves the columns out of the facts",
   "file": "pack_job.rs",
-  "verdict": "NOT CAUGHT",
-  "tests_that_fail": []
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_job_whose_check_fails_publishes_nothing"
+  ]
  },
  {
   "bug": "a job that does not publish leaves its files in packs/",
