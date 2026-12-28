@@ -25,7 +25,6 @@
 //! the own words to be over the limit. So the store refuses where a store with pieces off and the same segments
 //! refuses, and only there.
 
-use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use tantivy::postings::Postings as _;
@@ -33,7 +32,7 @@ use tantivy::query::{BitSetDocSet, ConstScorer, EmptyScorer, EnableScoring, Expl
 use tantivy::schema::{IndexRecordOption, Value as _};
 use tantivy::{BitSet, DocId, DocSet, Searcher, SeekDangerResult, SegmentReader, TantivyDocument, TERMINATED};
 
-use crate::owners::{Texts, CALL_CACHE};
+use crate::owners::{Owners, Texts, CALL_CACHE};
 use crate::span::{f, Fields};
 use crate::store::{testing, ScanState};
 use crate::{cut, Result, Store};
@@ -614,7 +613,7 @@ pub fn documents(store: &Store) -> Result<Vec<IndexedSpan>> {
         Ok(out)
     };
     let mut out = Vec::new();
-    let mut texts = Texts::new(*fs, Cow::Borrowed(searcher.segment_readers()), CALL_CACHE, crate::owners::counts());
+    let mut texts = Texts::new(*fs, Owners::Commit(&searcher), CALL_CACHE, crate::owners::counts());
     for seg in searcher.segment_readers() {
         let (at, ff) = (out.len(), seg.fast_fields());
         let mut place = vec![usize::MAX; seg.max_doc() as usize];

@@ -13,6 +13,7 @@ cargo test --release -p magpiedb --test write_memory -- --include-ignored --test
 results/anu77-write-memory/run.sh before|after   # the same tests, their children's counted peaks and phys_footprint into results/anu77-write-memory/<label>-*.txt (also with MallocLargeCache=0)
 results/anu77-open-merges/run.sh <label> <n>   # Linux: the open test of write_memory n times under taskset on 4, 2 and 1 CPUs, its peaks, merge starts and commits into results/anu77-open-merges/<label>-cpu<k>.txt (F180; the labels and their diffs are at the top of the script)
 cargo test --release -p magpiedb --test pointers -- --test-threads=4   # the pointer writer against a control store with pieces off (design 12.2): I1 to I3 after every commit, every read, every search kind
+cargo test --release -p magpiedb --test load_memory -- --include-ignored --nocapture   # the memory of a bulk load (D608), after a change of a load. A plain `cargo test` leaves it out: it takes minutes of 4 CPUs, over 1.2 GB of memory and several GB of stores. CI runs it in the job `core_load_memory`. LOAD_MEMORY_PART=2/3 runs a third of it
 cargo test --release -p magpiedb --features pieces-off-default -- --test-threads=4   # the suite in the other mode: a build with this test feature has `Options::default().pieces` false, so no store of a test makes pointers unless the test says so (for a package: `--features magpiedb/pieces-off-default`). NEVER in a release. Pieces are on by default since D710; before, the feature was `pieces-default` and did the opposite. (The test switch `MAGPIE_TESTING_CUT_TEXTS` and the variable `MAGPIE_TESTING_SCAN_SEARCH` are gone since change 3b-2: the option cuts; the scan switch is set by a test only)
 .github/release-check.sh --manifests <built .node, .so, .dylib or .whl> ...   # refuses a library built with the test feature; `--self-test` proves it with two release builds of the Node binding
 cargo test --release -p magpiedb --lib packed:: -- --test-threads=4   # the packed index files (schema 14, D-s2-1): every range of files of 0 to 7 blocks, every damage refused, the cache budget
@@ -26,6 +27,16 @@ crates/tantivy/upstream.sh test   # the tests of Tantivy on our copy (debug: two
 crates/tantivy/upstream.sh diff   # every line of ours against tantivy 0.27.0 of crates.io
 cargo test --release -p magpiedb --test repeats   # texts that start with an earlier text: the same index bytes as without, with the tokenizer of the store (ANU-140)
 python3 results/anu140-less-work/plant/plant.py <a COPY of the repository>   # the planted bugs of ANU-140: each must say "found": true
+```
+
+## The whole suite, on GitHub
+
+The laptop runs the tests of your change. The whole suite of `magpiedb` takes 24 min there in the middle of 92 kept logs of December 2026, and up to 92 min next to other jobs (`results/compute-2026-12-27/laptop-suites/`).
+
+```sh
+gh workflow run ci.yml --ref <pushed branch> -f only=linux   # every Linux job (about 11 min); a pull request starts the same jobs by itself
+gh workflow run ci.yml --ref <pushed branch> -f only=core   # the tests of magpiedb on Linux, with `Options::pieces` on and off, and nothing else
+gh workflow run ci.yml --ref <pushed branch> -f only=macos   # the macOS jobs alone: before the merge of every change of `crates/core` or `crates/tantivy`, on the commit that you merge
 ```
 
 ## Server

@@ -1,9 +1,10 @@
+use std::collections::HashSet;
 use std::fmt::Display;
 use std::io;
 use std::iter::Sum;
 use std::num::NonZeroUsize;
 use std::ops::{AddAssign, Range};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{BinarySerializable, OwnedBytes};
@@ -15,6 +16,7 @@ use super::Decompressor;
 use crate::directory::FileSlice;
 use crate::error::DataCorruption;
 use crate::fastfield::AliveBitSet;
+use crate::index::SegmentId;
 use crate::schema::document::{BinaryDocumentDeserializer, DocumentDeserialize};
 use crate::space_usage::StoreSpaceUsage;
 use crate::store::index::Checkpoint;
@@ -25,6 +27,11 @@ use crate::Executor;
 pub(crate) const DOCSTORE_CACHE_CAPACITY: usize = 100;
 
 type Block = OwnedBytes;
+
+/// Blocks that readers unpacked in this process, their bytes when unpacked and when packed (change 11 of
+/// CHANGES-FROM-TANTIVY.md): for tests and benches, which hold the cost of a read with a count.
+#[doc(hidden)]
+pub static UNPACKED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// The format version of the document store.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -69,20 +76,93 @@ pub struct StoreReader {
     cache: BlockCache,
 }
 
+/// Unpacked blocks of the document stores of many segments, with one limit in bytes for all of them (change 12 of
+/// CHANGES-FROM-TANTIVY.md). The block used longest ago goes first. The last one stays, also when it is larger than
+/// the limit: the documents of a block are read one after the other.
+///
+/// A block is known by the id of its segment: the file of a segment never changes, so a block stays good for every
+/// searcher that has the segment, also after a commit.
+pub struct SharedBlocks {
+    limit: usize,
+    /// The blocks, and the sum of their bytes.
+    kept: Mutex<(LruCache<(SegmentId, usize), Block>, usize)>,
+}
+
+impl SharedBlocks {
+    /// Keeps at most `limit` bytes.
+    pub fn new(limit: usize) -> Arc<SharedBlocks> {
+        Arc::new(SharedBlocks {
+            limit,
+            kept: Mutex::new((LruCache::unbounded(), 0)),
+        })
+    }
+
+    /// Lets go of the blocks of every other segment: a new searcher has only these.
+    pub(crate) fn keep_only(&self, segments: &HashSet<SegmentId>) {
+        let mut gone = Vec::new(); // freed when the lock is
+        let mut kept = self.kept.lock().unwrap();
+        let old: Vec<(SegmentId, usize)> = kept
+            .0
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| !segments.contains(&key.0))
+            .collect();
+        for key in old {
+            let block = kept.0.pop(&key).expect("it is there");
+            kept.1 -= block.len();
+            gone.push(block);
+        }
+        drop(kept);
+    }
+
+    /// The bytes of the blocks that are kept now.
+    pub fn bytes(&self) -> usize {
+        self.kept.lock().unwrap().1
+    }
+
+    fn get(&self, key: &(SegmentId, usize)) -> Option<Block> {
+        self.kept.lock().unwrap().0.get(key).cloned()
+    }
+
+    fn put(&self, key: (SegmentId, usize), block: Block) {
+        let mut gone = Vec::new(); // freed when the lock is
+        let mut kept = self.kept.lock().unwrap();
+        kept.1 += block.len();
+        // (Two readers can unpack one block at the same time.)
+        if let Some((_, same)) = kept.0.push(key, block) {
+            kept.1 -= same.len();
+            gone.push(same);
+        }
+        while kept.1 > self.limit && kept.0.len() > 1 {
+            let Some((_, old)) = kept.0.pop_lru() else {
+                break;
+            };
+            kept.1 -= old.len();
+            gone.push(old);
+        }
+        drop(kept);
+    }
+}
+
 /// The cache for decompressed blocks.
 struct BlockCache {
     cache: Option<Mutex<LruCache<usize, Block>>>,
+    /// In place of `cache`: the blocks that many readers share, and the segment of this one.
+    shared: Option<(Arc<SharedBlocks>, SegmentId)>,
     cache_hits: AtomicUsize,
     cache_misses: AtomicUsize,
 }
 
 impl BlockCache {
     fn get_from_cache(&self, pos: usize) -> Option<Block> {
-        if let Some(block) = self
-            .cache
-            .as_ref()
-            .and_then(|cache| cache.lock().unwrap().get(&pos).cloned())
-        {
+        let block = match &self.shared {
+            Some((blocks, segment)) => blocks.get(&(*segment, pos)),
+            None => self
+                .cache
+                .as_ref()
+                .and_then(|cache| cache.lock().unwrap().get(&pos).cloned()),
+        };
+        if let Some(block) = block {
             self.cache_hits.fetch_add(1, Ordering::SeqCst);
             return Some(block);
         }
@@ -91,7 +171,9 @@ impl BlockCache {
     }
 
     fn put_into_cache(&self, pos: usize, data: Block) {
-        if let Some(cache) = self.cache.as_ref() {
+        if let Some((blocks, segment)) = &self.shared {
+            blocks.put((*segment, pos), data);
+        } else if let Some(cache) = self.cache.as_ref() {
             cache.lock().unwrap().put(pos, data);
         }
     }
@@ -169,12 +251,25 @@ impl StoreReader {
             cache: BlockCache {
                 cache: NonZeroUsize::new(cache_num_blocks)
                     .map(|cache_num_blocks| Mutex::new(LruCache::new(cache_num_blocks))),
+                shared: None,
                 cache_hits: Default::default(),
                 cache_misses: Default::default(),
             },
             skip_index: Arc::new(skip_index),
             space_usage,
         })
+    }
+
+    /// Opens a reader whose unpacked blocks are in `blocks` (change 12 of CHANGES-FROM-TANTIVY.md). `segment`: the
+    /// segment of the file.
+    pub(crate) fn open_shared(
+        store_file: FileSlice,
+        blocks: Arc<SharedBlocks>,
+        segment: SegmentId,
+    ) -> io::Result<StoreReader> {
+        let mut reader = StoreReader::open(store_file, 0)?;
+        reader.cache.shared = Some((blocks, segment));
+        Ok(reader)
     }
 
     pub(crate) fn block_checkpoints(&self) -> impl Iterator<Item = Checkpoint> + '_ {
@@ -220,6 +315,9 @@ impl StoreReader {
         let compressed_block = self.get_compressed_block(checkpoint)?;
         let decompressed_block =
             OwnedBytes::new(self.decompressor.decompress(compressed_block.as_ref())?);
+        UNPACKED[0].fetch_add(1, Ordering::Relaxed);
+        UNPACKED[1].fetch_add(decompressed_block.len() as u64, Ordering::Relaxed);
+        UNPACKED[2].fetch_add(compressed_block.len() as u64, Ordering::Relaxed);
 
         self.cache
             .put_into_cache(cache_key, decompressed_block.clone());

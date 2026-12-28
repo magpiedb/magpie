@@ -368,7 +368,7 @@ impl Ctx {
             .map(|r| {
                 let inv = r.inverted_index(f.r_piece).unwrap();
                 let spans = r.inverted_index(f.doc_type).unwrap().doc_freq(&Term::from_field_u64(f.doc_type, 0)).unwrap() as u64;
-                [spans, inv.terms().num_terms() as u64, inv.total_num_tokens()]
+                [spans, inv.terms().num_terms() as u64, inv.total_num_tokens().unwrap()]
             })
             .collect();
         let pointed = if f.stay { stay::Pointed::new(s, f) } else { stay::Pointed::default() };

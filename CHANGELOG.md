@@ -4,6 +4,8 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 ## Unreleased
 
+- **Reading one span, a diff or a page of an agent does far less work.** 100 single spans need 60 times fewer instructions, 20 whole traces half: [F205](docs/FINDINGS.md).
+- **A read-only server on S3 asks the bucket about half as often** for a trace or a span that is not in its cache: [F205](docs/FINDINGS.md).
 - **A lost disk takes no answered write with it: `--s3-ack bucket`.** `magpie-server --s3` can now answer a write when it is in the bucket. Start a new server with an empty `--dir` on the same bucket, and it has every write that was answered. Off by default: [Store on S3](docs-site/operations/s3.mdx), [F212](docs/FINDINGS.md).
 - **`GET /v1/storage` says when a write is answered** (`ack`), and how the write log in the bucket does (`log`).
 - In Rust, `magpie_s3` has `WriterOptions::ack` and `Prepared::open`.
