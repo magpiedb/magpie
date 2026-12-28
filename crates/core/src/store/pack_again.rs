@@ -19,7 +19,7 @@
 //! pack makes such documents, and a merge copies them). A row that dies after the snapshot keeps its text in the
 //! new file: it belongs to the next round, as a delete during a purge does.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 
 use super::pack_job::{fault, Ctx};
@@ -92,23 +92,6 @@ pub enum Which {
     EveryDead,
 }
 
-/// The live rows of each pack of a snapshot, counted from the columns.
-fn live_counts(fs: &Fields, s: &Searcher) -> Result<HashMap<u64, u64>> {
-    let mut live: HashMap<u64, u64> = HashMap::new();
-    for seg in s.segment_readers() {
-        if packs::row_column(fs, seg)?.is_none() {
-            continue;
-        }
-        let of = seg.fast_fields().u64(f::PK_PACK)?;
-        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
-            if let Some(pack) = of.first(doc) {
-                *live.entry(pack).or_default() += 1;
-            }
-        }
-    }
-    Ok(live)
-}
-
 /// The live rows of ONE pack: for each row, the start of the span whose document names it.
 fn live_rows(fs: &Fields, s: &Searcher, id: u64, rows: usize) -> Result<Vec<Option<i64>>> {
     let mut out = vec![None; rows];
@@ -137,8 +120,8 @@ fn live_rows(fs: &Fields, s: &Searcher, id: u64, rows: usize) -> Result<Vec<Opti
 
 /// The packs of a snapshot that a round changes: each with "it has no live row, it leaves" (true) or "it is made
 /// again" (false).
-fn chosen(fs: &Fields, s: &Searcher, set: &Set, which: Which) -> Result<Vec<(Named, bool)>> {
-    let live = live_counts(fs, s)?;
+fn chosen(ctx: &Ctx, s: &Searcher, set: &Set, which: Which) -> Result<Vec<(Named, bool)>> {
+    let live = ctx.live_counts(s)?;
     let mut out = Vec::new();
     for n in set.named() {
         let alive = live.get(&n.id).copied().unwrap_or(0);
@@ -146,13 +129,13 @@ fn chosen(fs: &Fields, s: &Searcher, set: &Set, which: Which) -> Result<Vec<(Nam
             out.push((n, true));
             continue;
         }
-        let pack = set.get(n.id)?.pack(&set.counts)?;
-        let rows = pack.rows() as u64;
+        // From the footer alone: the rule must not load every pack of the store.
+        let (rows, old_words) = set.get(n.id)?.footer_facts()?;
         // Rows that an earlier round emptied are not dead, or it never ends (section 9).
         let dead = rows.saturating_sub(alive).saturating_sub(u64::from(n.emptied));
         let again = match which {
             Which::EveryDead => dead > 0,
-            Which::Rule => dead * 3 > rows || pack.footer().old_words(),
+            Which::Rule => dead * 3 > rows || old_words,
         };
         if again {
             out.push((n, false));
@@ -247,7 +230,7 @@ pub(crate) fn round(ctx: &Ctx, which: Which, shape: Shape) -> Result<AgainReport
     if set.is_empty() {
         return Ok(report);
     }
-    let picked = chosen(&ctx.fields, &s, &set, which)?;
+    let picked = chosen(ctx, &s, &set, which)?;
     if picked.is_empty() {
         return Ok(report);
     }

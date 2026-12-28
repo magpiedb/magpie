@@ -374,6 +374,38 @@ impl Ctx {
         self.one.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The live rows of each pack of a snapshot, counted from the columns. The count of a segment is kept by
+    /// (segment, its delete number), as for the status: a round reads only the segments that changed.
+    pub(super) fn live_counts(&self, s: &Searcher) -> Result<HashMap<u64, u64>> {
+        let mut live: HashMap<u64, u64> = HashMap::new();
+        let mut kept = self.live_rows.lock().unwrap();
+        let mut now = HashMap::new();
+        for seg in s.segment_readers() {
+            let key = (seg.segment_id(), seg.delete_opstamp());
+            let counted = match kept.get(&key) {
+                Some(c) => c.clone(),
+                None => {
+                    let mut c: HashMap<u64, u64> = HashMap::new();
+                    if packs::row_column(&self.fields, seg)?.is_some() {
+                        let of = seg.fast_fields().u64(f::PK_PACK)?;
+                        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+                            if let Some(pack) = of.first(doc) {
+                                *c.entry(pack).or_default() += 1;
+                            }
+                        }
+                    }
+                    Arc::new(c)
+                }
+            };
+            for (pack, n) in counted.iter() {
+                *live.entry(*pack).or_default() += n;
+            }
+            now.insert(key, counted);
+        }
+        *kept = now;
+        Ok(live)
+    }
+
     /// The store closes: work in the background ends at its next look.
     pub(super) fn closing(&self) -> bool {
         *self.stop.0.lock().unwrap()

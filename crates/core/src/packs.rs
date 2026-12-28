@@ -133,6 +133,8 @@ pub(crate) struct Open {
     pub named: Named,
     file: Arc<dyn FileHandle>,
     pack: OnceLock<Pack>,
+    /// `footer_facts`.
+    facts: OnceLock<(u64, bool)>,
 }
 
 impl Open {
@@ -147,6 +149,29 @@ impl Open {
             Fault::Io(e) => Error::Io(io::Error::new(e.kind(), format!("pack file {DIR}/{}: {e}", self.named.file))),
             other => self.damaged(other),
         }
+    }
+
+    /// The rows of the pack, and "its words are of an older tokenizer" (3.12), from its footer alone: one small read
+    /// of the end of the file, kept. For the rule that says which packs are made again (gate 8): it must not load
+    /// the start text and the tables of every pack of a store.
+    pub(crate) fn footer_facts(&self) -> Result<(u64, bool)> {
+        if let Some(p) = self.pack.get() {
+            return Ok((p.rows() as u64, p.footer().old_words()));
+        }
+        if let Some(facts) = self.facts.get() {
+            return Ok(*facts);
+        }
+        let src = Handle(self.file.clone());
+        let foot = crate::pack::format::Footer::read(self.named.len, |at, n| {
+            let mut bytes = vec![0; n];
+            src.read(at, &mut bytes)?;
+            Ok(bytes)
+        })
+        .map_err(|e| self.fault(e))?;
+        if (foot.id, foot.generation) != (self.named.id, self.named.generation) {
+            return Err(self.damaged(format!("its footer says pack {} generation {}", foot.id, foot.generation)));
+        }
+        Ok(*self.facts.get_or_init(|| (u64::from(foot.rows), foot.old_words())))
     }
 
     /// The reader of the file. The first call compares the footer with the commit (D-pack-3-7) and reads the start
@@ -300,7 +325,7 @@ impl Set {
                 )),
                 other => Error::Index(other.into()),
             })?;
-            let open = Open { named: n.clone(), file, pack: OnceLock::new() };
+            let open = Open { named: n.clone(), file, pack: OnceLock::new(), facts: OnceLock::new() };
             if open.file.len() as u64 != n.len || n.len < TAIL as u64 {
                 return Err(open.damaged(format!("it has {} bytes, and the commit names a file of {} bytes", open.file.len(), n.len)));
             }

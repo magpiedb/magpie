@@ -21,8 +21,8 @@ bugs=[
  ("the row before a dead row counts as empty for the cut", W, "            before = texts.input_len(row).ok_or_else(wrong)? as u64;", "            before = 0;"),
  # store/pack_again.rs: which packs (section 9)
  ("a row that an earlier round emptied counts as dead", A, "        let dead = rows.saturating_sub(alive).saturating_sub(u64::from(n.emptied));", "        let dead = rows.saturating_sub(alive);"),
- ("a pack with exactly a third of its rows dead is made again", A, "            Which::Rule => dead * 3 > rows || pack.footer().old_words(),", "            Which::Rule => dead * 3 >= rows || pack.footer().old_words(),"),
- ("a pack of an older tokenizer is not made again", A, "            Which::Rule => dead * 3 > rows || pack.footer().old_words(),", "            Which::Rule => dead * 3 > rows,"),
+ ("a pack with exactly a third of its rows dead is made again", A, "            Which::Rule => dead * 3 > rows || old_words,", "            Which::Rule => dead * 3 >= rows || old_words,"),
+ ("a pack of an older tokenizer is not made again", A, "            Which::Rule => dead * 3 > rows || old_words,", "            Which::Rule => dead * 3 > rows && (old_words || !old_words),"),
  ("a pack with no live row is made again, not let go", A, "        if alive == 0 {\n            out.push((n, true));\n            continue;\n        }", "        if alive == 0 && n.id == u64::MAX {\n            out.push((n, true));\n            continue;\n        }"),
  ("the purge makes again only the packs of the rule of the background", A, "        let done = round(&front.pack, Which::EveryDead, shape())?;", "        let done = round(&front.pack, Which::Rule, shape())?;"),
  # store/pack_again.rs: the remake
