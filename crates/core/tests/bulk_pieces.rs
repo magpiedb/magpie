@@ -854,6 +854,74 @@ fn a_rebuild_keeps_the_order_of_the_writes_of_a_load_with_two_spool_files() {
     assert_eq!(order, (0..16).map(|k| format!("s{k}")).collect::<Vec<_>>());
 }
 
+/// With no log a rebuild of a dirty hour reads its pending spans from the spool, where their texts are as they are (D759).
+/// Texts of every kind, in small writes and in large ones (the thread next to the caller): every span comes back as it was
+/// (`testing::READ_BACK` compares each field), and the answers are those of a store with no pieces. One changed byte of a
+/// text in either of the two files is damage, and the commit says so.
+#[test]
+fn a_rebuild_reads_its_spans_from_the_spool() {
+    let odd = ["", "\"", "\\", "]}}", "\0\u{1}\u{1f}\u{7f}", "日本語 ไทย \u{200b}é", "\\u0041 \\n", "\n\r\t"];
+    let write = |st: &Store, ids: std::ops::Range<u64>| {
+        let spans = ids.map(|k| {
+            let long = format!("{}{}{}", odd[k as usize % 8], chat(1, if k % 5 == 0 { 0 } else { 30 }), odd[(k / 8) as usize % 8]);
+            let texts = if k % 3 == 0 { [String::new(), long] } else { [long, odd[(k / 3) as usize % 8].to_string()] };
+            let mut s = span(1, k, k as i64, texts[0].clone(), texts[1].clone());
+            s.attributes = (k % 2 == 0).then(|| serde_json::json!({"input": "not the input", "output": [1.5, {"input": odd[k as usize % 8]}]}));
+            s.error = (k % 7 == 0).then(|| odd[k as usize % 8].to_string());
+            s
+        });
+        st.write(spans.collect::<Vec<_>>()).unwrap();
+        let _ = testing::read_back(st);
+    };
+    // `rebuild`: the write of span 42 marks the hour, and the commit builds it again. (The control keeps no references.)
+    let fill = |st: &Store, rebuild: bool| {
+        write(st, 0..1);
+        // Two large ones, one behind the other in their file. The last text of each is short: it must not stay in a buffer.
+        write(st, 1..20);
+        write(st, 20..39);
+        write(st, 39..42);
+        testing::dirty(st, rebuild as u64);
+        write(st, 42..43);
+        testing::dirty(st, 0);
+        write(st, 43..44);
+    };
+    let opts = Options { durability: Durability::None, ..opts(true) };
+    let load = |dir: &Dir| {
+        testing::READ_BACK.set(true);
+        let st = open(&dir.0, opts.clone(), Some(groups_of(200 << 10)));
+        testing::READ_BACK.set(false);
+        fill(&st, true);
+        assert_eq!(testing::cuts_aside(&st), [2, 2], "the two large writes alone went through the thread");
+        st
+    };
+    let (dir, plain_dir) = (Dir::new("spool-texts"), Dir::new("spool-texts-control"));
+    let (st, plain) = (load(&dir), control(&plain_dir.0, &opts));
+    fill(&plain, false);
+    for s in [&st, &plain] {
+        s.commit().unwrap();
+    }
+    let n = testing::rebuild_counts(&st);
+    assert_eq!((n[1], n[3]), (1, 44), "one hour, its 44 spans: {n:?}");
+    check("a rebuild from the spool", &st);
+    same("a rebuild from the spool", &st, &plain);
+    for which in 0..2 {
+        let dir = Dir::new("spool-byte");
+        let st = load(&dir);
+        let mut files: Vec<PathBuf> = std::fs::read_dir(testing::live(&dir.0).join("spool")).unwrap().map(|f| f.unwrap().path()).collect();
+        files.retain(|f| f.metadata().unwrap().len() > 0);
+        assert_eq!(files.len(), 2);
+        let mut bytes = std::fs::read(&files[which]).unwrap();
+        let word = b"t1m0w1 ";
+        let at = bytes.windows(word.len()).position(|w| w == word).expect("a text is in the file as it is");
+        bytes[at] = b'T';
+        std::fs::write(&files[which], bytes).unwrap();
+        let e = st.commit().unwrap_err().to_string();
+        assert!(e.contains("read back from the spool is damaged") && e.contains("checksum"), "{e}");
+        drop(st);
+        assert_eq!(Store::open(&dir.0, opts.clone()).unwrap().span_count(), 0);
+    }
+}
+
 /// Several callers at once: some writes go to the thread next to the callers, the others are prepared by their own caller,
 /// and the load commits in between.
 #[test]
@@ -894,7 +962,7 @@ fn several_callers_of_a_load_write_what_one_does() {
 #[test]
 fn a_write_that_fails_next_to_the_caller_fails_the_commit() {
     let writes = large_writes();
-    for (durability, fail) in [(Durability::None, 2), (Durability::Os, 2), (Durability::None, testing::PANIC_AHEAD), (Durability::Os, testing::PANIC_AHEAD)] {
+    for (durability, fail) in [(Durability::None, 2), (Durability::Os, 2), (Durability::None, testing::CUT_AHEAD), (Durability::None, testing::PANIC_AHEAD), (Durability::Os, testing::PANIC_AHEAD)] {
         let what = format!("{durability:?} {fail}");
         let (dir, plain_dir) = (Dir::new("fails"), Dir::new("fails-control"));
         let opts = Options { durability, ..opts(true) };

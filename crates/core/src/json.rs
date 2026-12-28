@@ -365,6 +365,11 @@ fn first_escaped(bytes: &[u8]) -> Option<usize> {
 /// Writes a span as `serde_json::to_writer` does, byte for byte (the tests say so), in a fraction of the time when its
 /// texts are long.
 pub(crate) fn write_span(w: impl std::io::Write, span: &crate::Span) -> serde_json::Result<()> {
+    write_span_with(w, span, [&span.input, &span.output])
+}
+
+/// `write_span` with other texts in the place of its input and its output.
+pub(crate) fn write_span_with(w: impl std::io::Write, span: &crate::Span, [input, output]: [&str; 2]) -> serde_json::Result<()> {
     /// `Span` with the same names in the same order. A field that is new there does not compile here until it is added.
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -409,7 +414,7 @@ pub(crate) fn write_span(w: impl std::io::Write, span: &crate::Span) -> serde_js
     #[rustfmt::skip]
     let crate::Span {
         trace_id, span_id, parent_span_id, name, kind, model, user_id, session_id, service, environment, tags, started_at,
-        ended_at, input_tokens, output_tokens, cost, status, error, input, output, attributes, events, cache_read_tokens,
+        ended_at, input_tokens, output_tokens, cost, status, error, input: _, output: _, attributes, events, cache_read_tokens,
         cache_write_tokens, reasoning_tokens, time_to_first_token_ms, input_cost, output_cost, cost_computed,
     } = span;
     #[rustfmt::skip]

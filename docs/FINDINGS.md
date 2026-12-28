@@ -13126,7 +13126,7 @@ It is more than 1, because the traces index replaces its commit record and its s
 
 ## F226. A load with pieces read the words of every long text, and cut one text of ten
 
-**Status: MEASURED** (counts for each change; the times for D757 only). Date: 2026-12-28. Main at 2e87311e, with and without each change. Raw files: `results/pieces-load-step-b/`.
+**Status: MEASURED** (counts and times). Date: 2026-12-28. Main at 2e87311e, with and without each change. Raw files: `results/pieces-load-step-b/`.
 
 **The question.** Loads with pieces took 1.37 times as long as without on `real-wildchat`, and 1.39 on `real-lmcache` (F221). Where is that work?
 
@@ -13206,8 +13206,44 @@ Billions of instructions of a load with pieces:
 | `real-swe-smith` | 2.1 | 1.2 | 310.9 | 307.4 | -1.1% |
 | `real-lmcache` | 7.7 | 1.3 | 175.5 | 163.4 | -6.9% |
 
+**The race of D758** (`run15/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.64 (12.39 to 12.65) | 12.74 (12.63 to 12.80) | 1.01 | 1.21 |
+| `small` | 5.80 (5.73 to 5.94) | 5.71 (5.67 to 5.73) | 0.98 | 1.26 |
+| `real-wildchat` | 5.15 (5.13 to 5.15) | 5.06 (5.05 to 5.11) | 0.98 | 1.15 |
+| `real-swe-smith` | 4.59 (4.59 to 4.63) | 4.54 (4.53 to 4.60) | 0.99 | 1.24 |
+| `real-lmcache` | 3.10 (3.06 to 3.33) | 2.99 (2.95 to 3.01) | 0.96 | 1.33 |
+
+With pieces off the loads are equal (0.97 to 1.00). The peak memory with pieces is 0.99 to 1.03 of before.
+
 **Not all of it is the stitches.** On `real-lmcache` 2.1 of the 12.1 billion are in the JSON of the record for the spool. That source did not change, so the compiler made other code of it. Without that part the change is -5.7%.
 
 **What stays the same.** The document has the same bytes. The plan of before stays in the tests and packs its list of tokens: 40 random stores give the same plans, and both forms give the same document. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 143 bytes outside the range of three runs of `main` (`answers-d758.txt`). Four planted bugs (the number of a word, the order of the seams, the place in the document, the room) each fail a test.
 
-**Limits.** Counts of one laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758).
+### The spool has the texts as they are (D759)
+
+**The cause.** A store with pieces and no write log keeps each span in a spool, a file on disk that is gone at the commit. A span was there as JSON. To write a long text as JSON means to look at each byte, and that was done two times: once for the size, once for the record.
+
+**The change.** Input and output go to the spool as they are, and only the rest of the span is JSON. The checksum of a span covers all of it. A store with a write log does not change: its log is a file format.
+
+Billions of instructions of a load with pieces:
+
+| Set | The record, its size and the write, before | Now | The whole load, before | Now | Change |
+|---|---|---|---|---|---|
+| `heavy` | 24.2 | 10.0 | 909.8 | 898.6 | -1.2% |
+| `small` | 13.1 | 9.0 | 380.9 | 378.0 | -0.8% |
+| `real-wildchat` | 9.7 | 5.4 | 400.8 | 398.2 | -0.7% |
+| `real-swe-smith` | 15.0 | 5.0 | 307.4 | 298.5 | -2.9% |
+| `real-lmcache` | 20.3 | 4.9 | 163.4 | 148.1 | -9.4% |
+
+On `real-lmcache` a load with pieces now has about as many instructions as one without (148.1 and 149.7).
+
+**The first form was worse on `small`.** The checksum got each small part of the JSON alone, and the record cost 13.1 billion there, not 9.0. Now the JSON of a span is made in memory first, then it has one checksum and one write.
+
+**The proof.** A rebuild reads its spans back from both files of the spool, and each field is equal. One changed byte of a text fails the commit. A full disk in the middle of a record fails the store. 12 planted bugs each fail a test.
+
+**Two of them passed at first.** No test read back two large writes from one file of the spool, so a wrong place in the file or a lost end of a buffer went unseen. The first gap was in `main` too. The new test has both cases now.
+
+**Limits.** Counts of one laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758). The spool is only in a store with no write log (`Durability::None`): a load with a log has the JSON as before.
