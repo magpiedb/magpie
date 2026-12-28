@@ -1,4 +1,4 @@
-VERDICT: GO ON (one of the four test modes still runs)
+VERDICT: GO ON
 
 # Review of gate 3 of the tight pack: reading documents (ANU-157)
 
@@ -91,6 +91,14 @@ next_pack is the id of a pack that is there: rule Ok(..)
   needs a test:** a reader that is open over a pack that is made again.
 - `UnpackedScorer::seek` without its look (`packs.rs:318`). A delete never calls `seek`. A test of the scorer alone would hold it.
 
+### L8. An old test of `main` fails now and then
+
+- **Where:** `crates/core/tests/bulk_pieces.rs:536`, `the_words_of_a_load_are_made_side_by_side`. Not a file of this gate.
+- **What:** it wants the same count of pieces from four loads. The count is not always the same: 871 against 870.
+- **On `main` too, with the same numbers:** `main` failed 1 of 100 runs, the branch failed 4 of 100, both with
+  `--features pieces-off-default`. The rates are too small to compare. I did not look for the cause.
+- **Proposed fix:** find out why the count of pieces is not fixed (`next_piece` moves too, see check 2), then the test.
+
 ## What was checked
 
 | # | check | what ran | result |
@@ -103,7 +111,7 @@ next_pack is the id of a pack that is there: rule Ok(..)
 | 6 | Writes after a publish | in the random test; a stop between two commits | right, but L1 |
 | 7 | A crash | 244 stops | 0 bad stores |
 | 8 | Planted bugs | 12 of mine | the builder's tests catch 9, with mine 10 |
-| 9 | Four modes | see below | see below |
+| 9 | Four modes | all four | the 2 known for root, and L8 once |
 
 ### 1 and 6. The random test
 
@@ -184,10 +192,11 @@ I did not run the builder's own 36 bugs again.
 | `--features test-next-format` | 1,094 | 2 | 51 |
 | `--features test-next-format,pieces-off-default` | 1,094 | 2 | 51 |
 | normal | 1,078 | 2 | 51 |
-| `--features pieces-off-default` | running | | |
+| `--features pieces-off-default` | 1,077 | 3 | 51 |
 
-The 2 are the known ones for root, in each mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
-`check_only_reads_and_every_command_removes_a_leftover`. The counts are those of the builder.
+Two are the known ones for root, in each mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
+`check_only_reads_and_every_command_removes_a_leftover`. The first three counts are
+those of the builder. The third failure of the last mode is L8.
 
 ## What I did not run
 
