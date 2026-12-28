@@ -82,8 +82,12 @@ fn the_list_of_candidates_does_not_grow_with_the_store() {
     load(9_000);
     let large = list_of(&st, &plan);
     println!("LIST: {small} bytes with 60,000 documents, {large} bytes with 240,000 less what was packed");
-    // 16 bytes for each document would be 3.8 MB.
-    assert!(large < 512 << 10, "the list of candidates took {large} bytes ({small} in the smaller store)");
+    // 16 bytes for each document would be 3.8 MB, and a number and a time for each trace some hundred KB.
+    assert!(large < 128 << 10, "the list of candidates took {large} bytes ({small} in the smaller store)");
+    // A list with room for 3,000 traces (60,000 documents) and for 1,000 documents: the documents have a bound too.
+    let rows = list_of(&st, &PackPlan { max_traces: 3_000, ..plan });
+    println!("LIST: {rows} bytes with a list of 3,000 traces and 1,000 documents");
+    assert!(rows < 700 << 10, "the list of candidates took {rows} bytes");
     st.close().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

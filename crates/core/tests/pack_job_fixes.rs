@@ -347,8 +347,10 @@ fn a_job_stops_when_the_volume_gets_full_under_it() {
         let why = nothing(testing::pack_now(p.packed(), &plan(), None).unwrap());
         why.split("the reserve of ").nth(1).unwrap().split(':').next().unwrap().parse::<u64>().unwrap()
     };
-    for at in [10, 1] {
+    let read = || testing::pack_status(p.packed()).unwrap().documents_read;
+    for (at, reads) in [(10, 0), (1, 48)] {
         free(None);
+        let read_before = read();
         let mut steps = Vec::new();
         let mut look = |step: u64| {
             steps.push(step);
@@ -359,6 +361,7 @@ fn a_job_stops_when_the_volume_gets_full_under_it() {
         let why = nothing(testing::pack_now(p.packed(), &plan(), Some(&mut look)).unwrap());
         assert!(why.contains("under the reserve"), "{why}");
         assert_eq!(steps.last(), Some(&at), "the job stops at its next look");
+        assert_eq!(read() - read_before, reads, "the documents that were read");
         assert_eq!((tree(&p), pack_files(&p)), (before.clone(), 0), "the job gave its room back");
     }
     // The last job had read every text. With a little more than the reserve the next one would end in the same way.
