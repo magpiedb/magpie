@@ -21,7 +21,7 @@ use tantivy::store::StoreReader;
 use tantivy::tokenizer::TextAnalyzer;
 use tantivy::{DocId, Searcher, TantivyDocument};
 
-use crate::owners::{Counts, Texts, CALL_CACHE};
+use crate::owners::{Counts, Owners, Texts, CALL_CACHE};
 use crate::query::NumSet;
 use crate::span::{f, Fields};
 use crate::{Error, Result};
@@ -352,7 +352,7 @@ impl<'a> Reader<'a> {
         let parts = spread(
             threads,
             rows.len().div_ceil(STEP),
-            || (HashMap::new(), Texts::new(self.fs, Cow::Borrowed(self.spans.segment_readers()), CALL_CACHE, self.counts.clone()), crate::tokenizer::analyzer(), Vec::new()),
+            || (HashMap::new(), Texts::new(self.fs, Owners::Commit(&self.spans), CALL_CACHE, self.counts.clone()), crate::tokenizer::analyzer(), Vec::new()),
             |(stores, owners, analyzer, out), t| {
                 for &(i, r) in &rows[t * STEP..rows.len().min((t + 1) * STEP)] {
                     let d = self.doc(r, stores, owners)?;
@@ -603,7 +603,7 @@ impl<'r, 'a> Worker<'r, 'a> {
             r,
             out: Found::default(),
             stores: HashMap::new(),
-            owners: Texts::new(r.fs, Cow::Borrowed(r.spans.segment_readers()), CALL_CACHE, r.counts.clone()),
+            owners: Texts::new(r.fs, Owners::Commit(&r.spans), CALL_CACHE, r.counts.clone()),
             analyzer: crate::tokenizer::analyzer(),
             run: None,
             noted: HashSet::new(),

@@ -108,7 +108,7 @@ impl PartialEq for Tie {
 /// they came or lie in the index: a merge, a purge, a rewrite of documents and a reopen do not change it.
 ///
 /// Both ways to make a fact give these fields with the same values: `SpanFact::of` (a span that comes, or a stored
-/// span read back with its costs as the stored whole nano-dollars, export.rs `stored_fact`) and `FactColumns::fact`
+/// span read back with its costs as the stored whole nano-dollars, `stored::Parts::exact_span`) and `FactColumns::fact`
 /// (the columns of a committed span). `tags` are not in it (`of` keeps the caller's order, a column its own).
 /// False before true; not set before a value; numbers by value; text by its bytes.
 pub(crate) fn fact_cmp(a: &SpanFact, b: &SpanFact) -> Ordering {

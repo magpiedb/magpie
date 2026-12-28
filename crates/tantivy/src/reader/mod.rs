@@ -9,7 +9,7 @@ pub use warming::Warmer;
 use self::warming::WarmingState;
 use crate::core::searcher::{SearcherGeneration, SearcherInner};
 use crate::directory::{Directory, WatchCallback, WatchHandle, META_LOCK};
-use crate::store::DOCSTORE_CACHE_CAPACITY;
+use crate::store::{SharedBlocks, DOCSTORE_CACHE_CAPACITY};
 use crate::{Index, Inventory, Searcher, SegmentReader, TrackedObject};
 
 /// Defines when a new version of the index should be reloaded.
@@ -54,6 +54,7 @@ pub struct IndexReaderBuilder {
     warmers: Vec<Weak<dyn Warmer>>,
     num_warming_threads: usize,
     doc_store_cache_num_blocks: usize,
+    doc_store_blocks: Option<Arc<SharedBlocks>>,
 }
 
 impl IndexReaderBuilder {
@@ -65,6 +66,7 @@ impl IndexReaderBuilder {
             warmers: Vec::new(),
             num_warming_threads: 1,
             doc_store_cache_num_blocks: DOCSTORE_CACHE_CAPACITY,
+            doc_store_blocks: None,
         }
     }
 
@@ -82,6 +84,7 @@ impl IndexReaderBuilder {
         )?;
         let inner_reader = InnerIndexReader::new(
             self.doc_store_cache_num_blocks,
+            self.doc_store_blocks,
             self.index,
             warming_state,
             searcher_generation_inventory,
@@ -133,6 +136,15 @@ impl IndexReaderBuilder {
         self
     }
 
+    /// The doc store readers of every segment keep their unpacked blocks here, in place of
+    /// `doc_store_cache_num_blocks` for each segment (change 12 of CHANGES-FROM-TANTIVY.md). A reload keeps the
+    /// blocks of the segments that are still there.
+    #[must_use]
+    pub fn doc_store_blocks(mut self, blocks: Arc<SharedBlocks>) -> IndexReaderBuilder {
+        self.doc_store_blocks = Some(blocks);
+        self
+    }
+
     /// Set the [`Warmer`]s that are invoked when reloading searchable segments.
     #[must_use]
     pub fn warmers(mut self, warmers: Vec<Weak<dyn Warmer>>) -> IndexReaderBuilder {
@@ -161,6 +173,7 @@ impl TryInto<IndexReader> for IndexReaderBuilder {
 
 struct InnerIndexReader {
     doc_store_cache_num_blocks: usize,
+    doc_store_blocks: Option<Arc<SharedBlocks>>,
     index: Index,
     warming_state: WarmingState,
     searcher: arc_swap::ArcSwap<SearcherInner>,
@@ -171,6 +184,7 @@ struct InnerIndexReader {
 impl InnerIndexReader {
     fn new(
         doc_store_cache_num_blocks: usize,
+        doc_store_blocks: Option<Arc<SharedBlocks>>,
         index: Index,
         warming_state: WarmingState,
         // The searcher_generation_inventory is not used as source, but as target to track the
@@ -182,12 +196,14 @@ impl InnerIndexReader {
         let searcher = Self::create_searcher(
             &index,
             doc_store_cache_num_blocks,
+            doc_store_blocks.as_ref(),
             &warming_state,
             &searcher_generation_counter,
             &searcher_generation_inventory,
         )?;
         Ok(InnerIndexReader {
             doc_store_cache_num_blocks,
+            doc_store_blocks,
             index,
             warming_state,
             searcher: ArcSwap::from(searcher),
@@ -224,6 +240,7 @@ impl InnerIndexReader {
     fn create_searcher(
         index: &Index,
         doc_store_cache_num_blocks: usize,
+        doc_store_blocks: Option<&Arc<SharedBlocks>>,
         warming_state: &WarmingState,
         searcher_generation_counter: &Arc<AtomicU64>,
         searcher_generation_inventory: &Inventory<SearcherGeneration>,
@@ -242,6 +259,7 @@ impl InnerIndexReader {
             segment_readers,
             searcher_generation,
             doc_store_cache_num_blocks,
+            doc_store_blocks,
         )?);
 
         warming_state.warm_new_searcher_generation(&searcher.clone().into())?;
@@ -252,11 +270,16 @@ impl InnerIndexReader {
         let searcher = Self::create_searcher(
             &self.index,
             self.doc_store_cache_num_blocks,
+            self.doc_store_blocks.as_ref(),
             &self.warming_state,
             &self.searcher_generation_counter,
             &self.searcher_generation_inventory,
         )?;
 
+        if let Some(blocks) = &self.doc_store_blocks {
+            let segments = searcher.segment_readers().iter();
+            blocks.keep_only(&segments.map(SegmentReader::segment_id).collect());
+        }
         self.searcher.store(searcher);
 
         Ok(())
