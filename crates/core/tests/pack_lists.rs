@@ -708,3 +708,53 @@ fn a_long_phrase_reads_a_bounded_number_of_pages() {
     }
     println!("pack_lists: a phrase of up to 3,001 words read at most {most} pages of lists (the bound of one part: {PART_PAGES})");
 }
+
+/// ROWS AT ONE TIME ARE ORDERED BY THEIR IDS, which a pack does not know. Many spans of many packs, of live runs
+/// and of one frame start at the same millisecond, and the smallest ids are in the packs that are asked last. Every
+/// page of every size is the page of the control: no pack and no frame at the time of the cut or of the cursor is
+/// left out.
+#[test]
+fn rows_at_one_time_come_in_the_order_of_their_ids() {
+    let _one = alone();
+    let mut p = Pair::new("ties", true);
+    for k in 0..14usize {
+        let mut traces = Vec::new();
+        for r in 0..2 {
+            // Three times for all spans of the store. The ids fall while the packs rise.
+            let trace = format!("t{:02}-{r}", 40 - k);
+            let spans: Vec<Span> = (0..4)
+                .map(|i| {
+                    let at = [1_000, 1_000, 2_000, 3_000][(k + i) % 4];
+                    let mut s = Span::new(&trace, format!("s{:03}-{r}-{i}", 500 - 7 * k - i), "tool_call", at);
+                    s.input = format!("common filler{k}; {LONG} {i}; {}tail", "padding ".repeat(90));
+                    s
+                })
+                .collect();
+            p.write(spans, false);
+            traces.push(trace);
+        }
+        // Two of each seven runs stay live, next to the packs.
+        if k % 7 != 3 {
+            p.publish(&traces);
+        }
+    }
+    p.commit();
+    assert_eq!(testing::pack_rule(p.packed()).unwrap().packs, 12);
+    let before = testing::pack_search_counts();
+    let mut lists = 0;
+    for fl in [word("common"), phrase(LONG), Filter { text: Some(Text::Words("common".into())), from: Some(1_000), to: Some(2_001), ..Default::default() }] {
+        for sort in [Sort::Newest, Sort::Oldest] {
+            for limit in [1, 2, 3, 5, 8, 13, 40] {
+                for (threads, order) in [(1, 0), (4, limit as u64 * 31 + 1)] {
+                    testing::pack_search_order(threads, order);
+                    assert_eq!(span_pages(p.packed(), &fl, sort, limit, None).0, span_pages(p.control(), &fl, sort, limit, None).0, "{fl:?}, {sort:?}, pages of {limit}, {threads} threads");
+                    lists += 1;
+                }
+            }
+        }
+    }
+    testing::pack_search_order(0, 0);
+    let after = testing::pack_search_counts();
+    // Nearly every pack has a row at the best time, so few packs can be left out: the pages are the proof here.
+    println!("pack_lists: {lists} lists of rows at three times, page by page; packs asked {}, packs not asked {}, frames not opened {}", after[1] - before[1], after[8] - before[8], after[9] - before[9]);
+}
