@@ -108,17 +108,20 @@ The numbers are of this branch. Each row says where the design allows two readin
 
 ## Report
 
-GATE 5 PARTLY 9d650c69
+GATE 5 PARTLY c8deb018
 
 Gate 5 is built on the branch `claude/pack-gate5`, in the test format only. Its first stop rule is one lost
-text: no test found one. It is PARTLY and not DONE for four reasons:
+text: no test found one. `c8deb018` is the last commit of code: the five whole runs below ran on it.
 
-- **The base came late.** `claude/pack-int` was not there after two hours. It is merged in now (`c8deb018`). The
-  whole runs on the merged code are in work: the counts below are of the code before the merge.
-- **A text condition** does not find a packed span (gate 6b). With the option on, a count with a text is wrong.
+It is PARTLY and not DONE for three reasons:
+
+- **A text condition** does not find a packed span (gate 6b is not built). With the option on, a count with a
+  text is wrong. Step 12 of the table of 6.2 has a test of the state of today, not of the rule.
 - **The second stop rule** (p99 of writes during a publish) was not run: no times on this machine.
 - **The third stop rule** (text left after the merges, 10% as a proposal): 13.3% on one made-up store. Not run on
   the agent sets.
+
+And the base came late: the next section.
 
 ### The base
 
@@ -197,35 +200,34 @@ write log. At each step, the parent sees:
 
 ### Test counts, in each mode
 
-One machine: a cloud container with 4 CPUs, as root. Counts, no times.
+One machine: a cloud container with 4 CPUs, as root. Counts, no times. All five rows ran on `c8deb018`, the merged
+code, one after the other with nothing else running.
 
 `cargo test --release --no-fail-fast -p magpiedb [--features ..] -- --test-threads=4`. The two rows of the test
 format have `--target-dir target/test-feature-test-next-format`.
 
 | mode | passed | failed | ignored |
 |---|---|---|---|
-| normal build, pieces on | 1,097 | 2 | 60 |
-| normal build, `--features pieces-off-default` | 1,097 | 2 | 60 |
-| `--features test-next-format`, pieces on | 1,147 | 2 | 60 |
-| `--features test-next-format,pieces-off-default` | 1,147 | 2 | 60 |
+| normal build, pieces on | 1,109 | 2 | 60 |
+| normal build, `--features pieces-off-default` | 1,109 | 2 | 60 |
+| `--features test-next-format`, pieces on | 1,159 | 2 | 60 |
+| `--features test-next-format,pieces-off-default` | 1,159 | 2 | 60 |
 | the server: `cargo test --release --no-fail-fast -p magpie-server -- --skip the_flags_of_the_login_are_checked` | 538 | 0 | 88 |
 
 - **The 2 failures** are the same in every core mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
   `check_only_reads_and_every_command_removes_a_leftover` of `tests/upgrade.rs`. They fail for root (known).
 - **The server:** the one test that waits for ever as root was left out with `--skip`. The S3 tests did not run:
   no MinIO here. They print SKIPPED (86 lines), which is not a pass.
-- `cargo check --workspace --all-targets` passes.
-- **Which code.** The five rows ran on `6cf77a6e`. After them came two small changes: two more wrong documents
-  for the test of step 6 (a test switch, `e72fdb68`), and one `cfg` line in `tests/model.rs` (`9d650c69`).
-- **After those changes** these ran again, on `e72fdb68`: the pack tests in both modes of the test format (215
-  tests each, 0 failed). On `9d650c69`: `cargo check -p magpiedb --all-targets` in both builds, `model_small` and
-  `model_deletes` in the normal build, `model_packs` and `pack_job_check` in the test format. The four whole
-  runs were NOT made again.
+- `cargo check --workspace --all-targets` passes, on the same commit.
+- **Against the base.** `review/pack-int.md` has 1,109 for a normal build and 1,125 for the test format. Gate 5
+  adds 34 tests to the test format (1,159) and none to a normal build.
+- **Before the merge** the same five runs were made on `6cf77a6e`, the code of gate 5 on the first base: 1,097
+  and 1,147 passed, the same 2 failed, the server 538 passed.
 - **One failure that did not come back.** In a first whole run, next to the run of the planted bugs,
   `the_words_of_a_load_are_made_side_by_side` (`tests/bulk_pieces.rs`) failed once. It has no pack and no delete.
-  It passed alone 4 times of 4, and in all four whole runs of the table.
+  It passed alone 4 times of 4, and in all eight whole runs of the core after it.
 
-**Counts that the tests print** (one run, the test format, pieces on, `e72fdb68`):
+**Counts that the tests print** (one run, the test format, pieces on, `e72fdb68`, before the merge):
 
 - The races: 72 looks at 12 stores; 887 jobs published, 95 cancelled, 15,580 with nothing to pack, 0 failed.
 - `model_packs`: 75 packs published by a job of the test; rule I4 saw 1,545 packed documents (a sum over its checks).
@@ -234,7 +236,8 @@ format have `--target-dir target/test-feature-test-next-format`.
 ### Packs off changes nothing
 
 - **The files.** `results/pack-gate3/bytes.sh <scratch folder> origin/claude/pack-gate3` writes one fixed input
-  with a build of the base and with this branch. Result: `results/pack-gate5/bytes.txt`.
+  with a build of gate 3 and with this branch. Result: `results/pack-gate5/bytes.txt`. It ran on `9d650c69`,
+  before the merge: the merge changed no line of the store.
 - **Both pieces on and pieces off:** 27 of 27 segment files of the span index the same by SHA-256; both commit
   payloads the same; the names of all 58 files the same; 2,137,398 bytes of answers the same.
 - **By the code.** Every line of the job, the watch and the swap is behind `#[cfg(feature = "test-next-format")]`.
@@ -326,8 +329,8 @@ pack tests of gates 3 and 5 and the unit test of `bulk.rs` (the race test with 4
   store turns the second guard on.
 - **Two bugs were not caught at first:** 40 (step 6 takes a document of another pack) and 43 (step 6 leaves the
   columns out). No test made such a document. Two wrong documents came from it (`publish_wrong` 108 and 109).
-- **Two runs.** 44 bugs ran on `5162faf8`. Bugs 35, 40 and 43 ran again on `e72fdb68`. On `e72fdb68` every bug
-  still has its one place (`CHECK=1`).
+- **Two runs,** both before the merge. 44 bugs ran on `5162faf8`. Bugs 35, 40 and 43 ran again on `e72fdb68`.
+  On the merged code every bug still has its one place (`CHECK=1`). No bug was planted again there.
 - **Bugs caught by one test only:** see the table. Each such test is the only guard of its rule.
 
 ### The decisions
@@ -377,7 +380,6 @@ Four places where the design page says something else, or could say more:
 - **Copies** (gate 9): backup, `CommitPoint::files`, S3, `disk_bytes`, the upgrade in place. `model_packs` leaves
   out the rebuild of the whole store and the copy of a commit point.
 - **The status** has no public call and no route of the server. The option has no flag `--pack-after`.
-- **The whole runs on the last commit.** See "Which code" above.
 - **Not run here:** the S3 tests (no MinIO), the Node and Python packages, `bench/magpie/run.sh`, the crash test
   (`magpie-stress`), a debug build, the suites with `test-record-blocks` and with the generation layout.
 - **Linear and the pictures.** The ticket was not written to (the tool did not connect, and the task says to
