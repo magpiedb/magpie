@@ -86,7 +86,7 @@ fn index(root: &Path, fail: &Arc<AtomicBool>) -> Index {
 fn a_merge_whose_save_fails_keeps_the_files_that_the_disk_names() {
     let (root, fail) = (tempfile::tempdir().unwrap(), Arc::new(AtomicBool::new(false)));
     let ix = index(root.path(), &fail);
-    let writer = fill(&ix, 3, 200);
+    let mut writer = fill(&ix, 3, 200);
     let old = ix.searchable_segment_ids().unwrap();
     fail.store(true, SeqCst);
     assert!(writer.merge(&old).wait().is_err());
@@ -100,7 +100,6 @@ fn a_merge_whose_save_fails_keeps_the_files_that_the_disk_names() {
     assert_eq!(read(&Index::open_in_dir(root.path()).unwrap()), 600);
     // With room again the next commit names the new segment.
     fail.store(false, SeqCst);
-    let mut writer = writer;
     let text = ix.schema().get_field("text").unwrap();
     writer.add_document(doc!(text => "one more")).unwrap();
     writer.commit().unwrap();

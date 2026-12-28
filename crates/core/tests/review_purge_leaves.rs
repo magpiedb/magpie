@@ -243,6 +243,45 @@ fn a_purge_next_to_merges_that_lose_at_commits() {
     println!("RING: {purges:?} purges, longest {longest:?} ms");
 }
 
+/// One writer that never waits: the queue of the writer thread is always long, and each step of a purge (also each
+/// "ask again" of its end) waits behind it.
+#[test]
+fn a_purge_next_to_a_writer_at_full_speed() {
+    let secs = Duration::from_secs(env("REVIEW_SECS", 10));
+    let (longest, purges, i) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let d = dir("full-speed");
+    let st = Store::open(&d, options()).unwrap();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            while !stop.load(SeqCst) {
+                let n = i.load(SeqCst);
+                st.write(trace(&format!("k{n}"), n, 100)).unwrap();
+                i.store(n + 1, SeqCst);
+            }
+        });
+        let start = Instant::now();
+        let mut gone = 0;
+        while start.elapsed() < secs {
+            let upto = i.load(SeqCst);
+            // Half of what came since the last purge.
+            let ids: Vec<String> = (gone..upto).step_by(2).map(|n| format!("k{n}")).collect();
+            gone = upto + upto % 2;
+            if !ids.is_empty() {
+                st.delete_traces(&DeleteTraces::TraceIds(ids)).unwrap();
+            }
+            let t = Instant::now();
+            purge(&st, &longest);
+            eprintln!("PURGE {} ms", t.elapsed().as_millis());
+            purges.fetch_add(1, SeqCst);
+        }
+        stop.store(true, SeqCst);
+    });
+    println!("FULL SPEED: {purges:?} purges next to {i:?} writes, longest {longest:?} ms");
+    drop(st);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Two purges and the deletes of both at once, next to writes.
 #[test]
 fn two_purges_at_once() {
@@ -398,6 +437,7 @@ fn kill_child() {
     let next = AtomicU64::new(0);
     std::thread::scope(|sc| {
         sc.spawn(|| loop {
+            std::thread::sleep(Duration::from_millis(1));
             let i = next.load(SeqCst);
             st.write(trace(&format!("k{i}"), i, 100)).unwrap();
             say(format!("+W {i}"));
