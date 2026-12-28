@@ -1,4 +1,4 @@
-VERDICT: GO ON (three of the four test modes still run)
+VERDICT: GO ON (one of the four test modes still runs)
 
 # Review of gate 3 of the tight pack: reading documents (ANU-157)
 
@@ -179,7 +179,15 @@ I did not run the builder's own 36 bugs again.
 
 `cargo test --release --no-fail-fast -p magpiedb [--features ..] -- --test-threads=4`, a target folder for each.
 
-Test format, pieces on: 1,094 passed, 2 failed (the 2 known for root). The other three: still running.
+| mode | passed | failed | ignored |
+|---|---|---|---|
+| `--features test-next-format` | 1,094 | 2 | 51 |
+| `--features test-next-format,pieces-off-default` | 1,094 | 2 | 51 |
+| normal | 1,078 | 2 | 51 |
+| `--features pieces-off-default` | running | | |
+
+The 2 are the known ones for root, in each mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
+`check_only_reads_and_every_command_removes_a_leftover`. The counts are those of the builder.
 
 ## What I did not run
 
