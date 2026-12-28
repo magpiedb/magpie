@@ -105,3 +105,61 @@ fn a_pack_that_lost_its_last_row_is_not_asked_after_the_delete() {
     println!("fixes 78: after the delete of one run of 12: {n} rows, {} packs asked, {} not asked (no live row); segments {before} then {}", c[ASKED], c[NO_LIVE_ROW], segments(&st));
     assert_eq!((n, c[ASKED], c[NO_LIVE_ROW]), (88, 11, 1), "the pack of the deleted run was asked");
 }
+
+/// Every line of an export, sorted.
+fn sorted_lines(e: Export) -> Vec<String> {
+    let mut out: Vec<String> = e.flat_map(|chunk| chunk.unwrap().lines().map(String::from).collect::<Vec<_>>()).collect();
+    out.sort();
+    out
+}
+
+/// Point B, finding 2 of the review of gate 7 (D-pack-fix78-1): the answer of a call that took the lane is turned
+/// into the document sets of the index before the lane is free. So 1,500 exports that stay open force no
+/// reservation, hold no byte of the floor between two calls, and each still gives every row.
+#[test]
+fn open_exports_hold_no_byte_of_the_floor() {
+    let _one = alone();
+    let dir = Dir::new("fix78-floor");
+    let st = Store::open(dir.0.join("s"), quiet()).unwrap();
+    // Packs with many rows: an answer has a size.
+    for k in 0..6i64 {
+        let mut traces = vec![];
+        for r in 0..100i64 {
+            let t = format!("p{k}r{r:03}");
+            st.write((0..100).map(|i| { let mut s = Span::new(&t, format!("s{i:02}"), "tool_call", (k * 100 + r) * 1000 + i); s.input = if i % 3 == 0 { "common".into() } else { "other".into() }; s }).collect::<Vec<_>>()).unwrap();
+            traces.push(t);
+        }
+        st.commit().unwrap();
+        testing::publish_packs(&st, &traces, None).unwrap();
+    }
+    let was = testing::set_pack_memory(7 << 20, 6 << 20);
+    let turned = testing::pack_later_counts()[0];
+    let x: ExportQuery = serde_json::from_value(json!({"filter": {"text": {"words": "common"}}})).unwrap();
+    let mut open = vec![];
+    let mut floor_between = 0;
+    for _ in 0..1500 {
+        let mut e = st.export(&x).unwrap();
+        if !open.is_empty() {
+            e.next().unwrap().unwrap();
+        }
+        open.push(e);
+        floor_between = floor_between.max(testing::pack_memory().floor_held);
+    }
+    let state = testing::pack_memory();
+    let turned = testing::pack_later_counts()[0] - turned;
+    // An answer of the wide part (the first export) and one that was made in the lane (the last): the same rows.
+    let last = sorted_lines(st.export(&x).unwrap());
+    let first = sorted_lines(open.swap_remove(0));
+    let n = last.len();
+    drop(open);
+    drop(st);
+    let after = testing::pack_memory();
+    testing::set_pack_memory(was.0, was.1);
+    println!("fixes 78: 1,500 exports open: {state:?}; {turned} answers were turned into document sets; the most bytes of the floor between two calls {floor_between}; an export has {n} lines; held after all are closed {}", after.held);
+    assert_eq!(state.counts[5], 0, "forced reservations: {state:?}");
+    assert!(state.high <= state.limit, "the account held {} of {}", state.high, state.limit);
+    assert_eq!(floor_between, 0, "bytes of the floor are held with no call at work");
+    assert!(turned > 1000, "the wide part had room for {} of 1,500 answers: the test must fill it", 1500 - turned);
+    assert_eq!((n, first == last), (6 * 100 * 34, true));
+    assert_eq!(after.held, 0);
+}

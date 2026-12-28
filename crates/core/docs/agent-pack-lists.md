@@ -142,8 +142,8 @@ The call ends. The count says that the account was over its limit. No test of th
 | the starts of its live rows | 8 bytes a row | the same, when a time is needed |
 | one frame (`Side::look`) | `frame_memory`, its plain bytes again, 128 bytes a row, 1 MiB of states, 64 KiB | while the frame is looked at |
 | the `Asked` of round 1 | `Asked::bytes` | to the end of round 2 |
-| the answer of a call | one cut set for each pack, the results of a round, the kept ranks | while the query lives |
-| the packs of a segment | 40 bytes for each pack in it | kept for the next call, 4,096 segments at most |
+| the answer of a call | one cut set for each pack, the results of a round, the kept ranks | while the query lives. An answer made in the lane: until the lane is free (D-pack-fix78-1) |
+| the packs of a segment | 40 bytes for each pack in it | kept by the store for its next call, one entry for a segment, until the store closes |
 
 - A set of a pack is `rows / 8` bytes and 32. A cut set ends at the last live row.
 - The reader of a pack that was opened in the lane is not kept: the floor is empty when the lane is free.
@@ -154,7 +154,9 @@ The call ends. The count says that the account was over its limit. No test of th
   A store does one such work at a time.
 - **The frames that a reader of texts keeps** (gate 4, `Frames`): 4 MiB for a call, 32 MiB for an export. They
   have their own bound. The READERS of the packs that they use are in the account.
-- **The documents of a segment that match** (`PackWeight::docs`): a set of the index, as every query has.
+- **The documents of a segment that match** (`Found::docs_of`): a set of the index, as every query has.
+- **The answer of a call that took the lane:** one such set for each segment with a packed document, for as
+  long as its query lives (D-pack-fix78-1).
 - **What the index makes** when the packs read a column or run a condition on facts.
 - **The context of zstd**, about 100 KB for each thread that unpacks (C code, not seen by the allocator).
 
@@ -184,7 +186,7 @@ The call ends. The count says that the account was over its limit. No test of th
 | D-pack-7-12 | A list of more than 8,192 rows | Every pack is asked | The kept ranks of each pack of a group would be memory with no use |
 | D-pack-7-13 | A long phrase and the pages of the lists (finding 6) | A repeated word is read once. One part reads at most 1,024 pages of the longer lists | 31,972 reads for one word 4,000 times. Over the bound the text says: more frames, the same answer |
 | D-pack-7-14 | The first error of several | The error of the first pack in the order of the commit, in the first round or group that failed | The same in every run (as D-pack-6b-6) |
-| D-pack-7-15 | The times of a pack for the groups | From the columns of its live documents, kept for each segment and delete number | The commit entry of a pack has no times. Opening 200 packs to sort them would defeat the groups |
+| D-pack-7-15 | The times of a pack for the groups | From the columns of its live documents, kept for each segment at its last delete number (since the repairs: by the store) | The commit entry of a pack has no times. Opening 200 packs to sort them would defeat the groups |
 | D-pack-7-16 | The work limit of a read-only store | The start value | Its open takes no options. A limit for it is a decision of gate 10 |
 
 ### Why 128 MiB and 48 MiB (D-pack-7-2)
@@ -207,7 +209,27 @@ work. About 13 readers more stay in memory. With 200 packs most readers are open
 
 **OPEN for gate 10:** whether 13 kept readers are enough. No time is measured. The design proposed 128 MiB.
 
+### After the review: the repairs (`review/pack-fixes-78.md`)
+
+| id | the question | taken | why |
+|---|---|---|---|
+| D-pack-fix78-1 | An answer that outlives the lane (an export that a client still reads) | Before the lane is free it becomes the document sets of the index, and its bytes go back | Finding 2: 1,500 open exports held 18.6 MB with a limit of 7.3 MB. No new refusal, and 40 lines of code |
+| D-pack-fix78-2 | Where the kept packs of a segment live | In the packs of ONE store (`Set::kept`), one entry for a segment | Findings 1 and 3: a copy of a store folder has the same segment ids and its own delete numbers |
+
+**What D-pack-fix78-1 costs.** Such an answer is one bit for each document of each segment that has a packed
+document, outside the account. Each run of a query makes one such set anyway.
+
+**What it does not change.** Answers that were paid from the wide part stay there while their queries live.
+When they fill it, every later call works alone in the lane, one at a time, until an export closes.
+
 ## Facts of the code, for whoever changes it
+
+- **Nothing that outlives the lane may hold bytes of the floor.** `State::floor_held` is 0 with no call at work, and
+  `open_exports_hold_no_byte_of_the_floor` (`tests/pack_fixes78.rs`) holds it.
+- **`Found` has two forms:** rows of each pack with a lease, or documents of each segment with none
+  (`Found::into_docs`). Read it through `Found::docs_of` only.
+- **The kept packs of a segment** are in `Set::kept` (`ask::Kept`). `Set::open` carries the table on, as it does
+  the counts. Never make it a `static` again.
 
 - **`Open::pack` gives a `Loaded`**, not a `&Pack`. Hold it while you read. It can hold the lane: never keep
   one over a wait, and never open a second pack while you hold one that came from the lane.

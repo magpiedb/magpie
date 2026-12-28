@@ -1508,6 +1508,16 @@ pub mod testing {
     pub fn pack_fact_counts() -> [u64; 2] {
         std::array::from_fn(|i| crate::packs::SEARCH_FACTS[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// What the repairs of the reviews of gates 7 and 8 count in this process (`PACK_LATER_NAMES`).
+    pub fn pack_later_counts() -> [u64; 3] {
+        std::array::from_fn(|i| crate::packs::SEARCH_LATER[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub use crate::packs::SEARCH_LATER_NAMES as PACK_LATER_NAMES;
+    /// Plants a fault in the searches of packs of the process, for a test that must see its guard work (0: none; the
+    /// numbers: `packs::ask::PLANT`). Returns what was set.
+    pub fn pack_ask_plant(fault: usize) -> usize {
+        crate::packs::SEARCH_PLANT.swap(fault, std::sync::atomic::Ordering::Relaxed)
+    }
     /// The memory account of the packs of the process (gate 7, packs/account.rs): its limit, its floor, what it
     /// holds, the most it held, its counts (`PACK_MEMORY_NAMES`).
     pub fn pack_memory() -> crate::packs::MemoryState {

@@ -41,7 +41,8 @@ pub(crate) mod account;
 pub use account::{State as MemoryState, FLOOR as MEMORY_FLOOR, LIMIT as MEMORY_LIMIT, NAMES as MEMORY_NAMES};
 pub(crate) use ask::{fact_key, forget_segments, joined, limit_error, At, Joined, Kept as KeptSegments, PackRows};
 pub use ask::{FIRST_GROUP, LARGEST_GROUP, MAX_HELPERS, SEARCH_NAMES, SETS as SEARCH_SETS, TOP_MOST};
-pub(crate) use ask::{FACTS as SEARCH_FACTS, ORDER as SEARCH_ORDER, SEARCHED, THREADS as SEARCH_THREADS};
+pub(crate) use ask::{FACTS as SEARCH_FACTS, LATER as SEARCH_LATER, ORDER as SEARCH_ORDER, PLANT as SEARCH_PLANT, SEARCHED, THREADS as SEARCH_THREADS};
+pub use ask::LATER_NAMES as SEARCH_LATER_NAMES;
 
 /// The folder of the pack files, in the folder of the span index.
 pub(crate) const DIR: &str = "packs";

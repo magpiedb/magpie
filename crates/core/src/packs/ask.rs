@@ -75,6 +75,11 @@ pub(crate) static SEARCHED: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 /// What the conditions on facts read in this process (`testing::pack_fact_counts`): segments that one was asked of,
 /// and documents that it gave there.
 pub(crate) static FACTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// What the repairs of the reviews count (`testing::pack_later_counts`, `LATER_NAMES`).
+pub const LATER_NAMES: [&str; 3] = ["answers turned into document sets in the lane", "searches stopped: nobody waits for the answer", "searches of packs that waited for an earlier condition of their call"];
+pub(crate) static LATER: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// A test plants a fault here (`testing::pack_ask_plant`). 0: none. 1: the search of the packs panics.
+pub(crate) static PLANT: AtomicUsize = AtomicUsize::new(0);
 /// A test sets the number of threads of a search of packs (0: `Limits::default`).
 pub(crate) static THREADS: AtomicUsize = AtomicUsize::new(0);
 /// A test sets the order in which the packs of a group are asked (0: their order; else the seed of a shuffle).
@@ -624,7 +629,53 @@ struct Found {
     rows: Vec<Option<Bits>>,
     /// For each segment the packs that have a row in the answer and a document in it: (pack, first, last document).
     by_seg: HashMap<SegmentId, Vec<(usize, DocId, DocId)>>,
+    /// The answer of a call that took the lane (D-pack-fix78-1): the documents of each segment, as every query of
+    /// the index has them. Then `rows` and `by_seg` are empty and the lease holds nothing: an answer lives as long
+    /// as its query (an export that a client still reads), and bytes of the floor must be back when the lane is
+    /// free.
+    docs: Option<HashMap<SegmentId, BitSet>>,
     _lease: Lease,
+}
+
+impl Found {
+    /// The documents of one segment whose row is in the answer. None: no pack of the answer has a document there.
+    fn docs_of(&self, call: &Call, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
+        if let Some(docs) = &self.docs {
+            return Ok(docs.get(&seg.segment_id()).cloned());
+        }
+        let Some(packs) = self.by_seg.get(&seg.segment_id()) else { return Ok(None) };
+        let Some(rows) = row_column(&call.fs, seg).map_err(through)? else { return Ok(None) };
+        let set = &call.at.0.packs;
+        let ids = seg.fast_fields().u64(f::PK_PACK)?;
+        let mut docs = BitSet::with_max_value(seg.max_doc());
+        for &(i, first, last) in packs {
+            let (id, Some(bits)) = (set.packs[i].named.id, &self.rows[i]) else { continue };
+            for doc in first..=last {
+                if ids.first(doc) != Some(id) || seg.is_deleted(doc) {
+                    continue;
+                }
+                let Some(row) = rows.first(doc) else { continue };
+                if (row as usize) < bits.0.len() * 64 && bits.has(row as usize) {
+                    docs.insert(doc);
+                }
+            }
+        }
+        Ok(Some(docs))
+    }
+
+    /// Turns the rows of each pack into the documents of each segment and gives every byte of the account back.
+    /// The caller still holds the lane.
+    fn into_docs(self, call: &Call) -> Result<Found> {
+        // Sets of the index: its memory, as the set that each run of the query makes of them.
+        let _index = enter(Phase::None);
+        let mut docs = HashMap::new();
+        for seg in call.at.0.spans.segment_readers() {
+            if let Some(of) = self.docs_of(call, seg).map_err(Error::from)? {
+                docs.insert(seg.segment_id(), of);
+            }
+        }
+        Ok(Found { rows: Vec::new(), by_seg: HashMap::new(), docs: Some(docs), _lease: Lease::default() })
+    }
 }
 
 /// Where the answer of a call is: nobody asked yet, a thread works on it, or it is there.
@@ -965,9 +1016,10 @@ impl PackRows {
             n => n,
         }
         .clamp(1, MAX_THREADS);
-        let mut found = Found { rows: set.packs.iter().map(|_| None).collect(), by_seg: HashMap::new(), _lease: Lease::default() };
-        // The whole call in the lane, from the moment that the account has no room for its answer.
+        // The whole call in the lane, from the moment that the account has no room for its answer. It stands before
+        // the answer: when the call fails, the bytes of the answer go back before the lane is free.
         let mut lane: Option<account::Lane> = None;
+        let mut found = Found { rows: set.packs.iter().map(|_| None).collect(), by_seg: HashMap::new(), docs: None, _lease: Lease::default() };
         let mut sum = Work::default();
         let r = match call.want {
             Want::All => self.all(&places, &live, threads, &mut found, &mut lane, &mut sum),
@@ -986,6 +1038,12 @@ impl PackRows {
             for &(ord, first, last) in &place.ranges {
                 found.by_seg.entry(call.at.0.spans.segment_reader(ord).segment_id()).or_default().push((i, first, last));
             }
+        }
+        // An answer outlives the lane. One that has bytes of the floor is turned into the documents of the index
+        // here, and its bytes go back, while this thread still holds the lane (D-pack-fix78-1).
+        if found._lease.of_floor() {
+            found = found.into_docs(call)?;
+            LATER[0].fetch_add(1, Relaxed);
         }
         Ok(found)
     }
@@ -1155,7 +1213,9 @@ impl PackWeight {
     /// The documents of one segment whose row is in the answer. It waits for the answer of the packs.
     fn docs(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
         let call = &*self.rows.call;
-        let Some(rows) = row_column(&call.fs, seg).map_err(through)? else { return Ok(None) };
+        if row_column(&call.fs, seg).map_err(through)?.is_none() {
+            return Ok(None);
+        }
         // The answer is of one snapshot: its dead rows came from the documents of that snapshot alone.
         if !call.at.0.spans.segment_readers().iter().any(|s| s.segment_id() == seg.segment_id() && s.delete_opstamp() == seg.delete_opstamp()) {
             return Err(TantivyError::InternalError(format!(
@@ -1163,24 +1223,7 @@ impl PackWeight {
                 seg.segment_id().short_uuid_string()
             )));
         }
-        let found = self.rows.answer()?;
-        let Some(packs) = found.by_seg.get(&seg.segment_id()) else { return Ok(None) };
-        let set = &call.at.0.packs;
-        let ids = seg.fast_fields().u64(f::PK_PACK)?;
-        let mut docs = BitSet::with_max_value(seg.max_doc());
-        for &(i, first, last) in packs {
-            let (id, Some(bits)) = (set.packs[i].named.id, &found.rows[i]) else { continue };
-            for doc in first..=last {
-                if ids.first(doc) != Some(id) || seg.is_deleted(doc) {
-                    continue;
-                }
-                let Some(row) = rows.first(doc) else { continue };
-                if (row as usize) < bits.0.len() * 64 && bits.has(row as usize) {
-                    docs.insert(doc);
-                }
-            }
-        }
-        Ok(Some(docs))
+        self.rows.answer()?.docs_of(call, seg)
     }
 }
 

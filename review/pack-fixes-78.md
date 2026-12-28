@@ -17,3 +17,8 @@ as each one is pushed. The whole report comes with the last commit.
 ## A. Done
 
 The table of the kept packs of a segment is of the store now (`packs::Set::kept`), not of the process.
+
+## B. Done
+
+The answer of a call that took the lane becomes the document sets of the index before the lane is free
+(D-pack-fix78-1, `crates/core/docs/agent-pack-lists.md`).
