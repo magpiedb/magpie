@@ -517,6 +517,9 @@ impl Writer {
         if let DeleteTraces::SessionId(id) = what {
             emptied.insert(id.clone());
         }
+        // The touched rule of a pack job (docs/pack-design.md 5.2): a delete of a candidate cancels the job.
+        #[cfg(feature = "test-next-format")]
+        self.pack_touch_nums(&nums);
         let gone = ByNum::new(nums.clone(), true);
         // What the spans take from the saved sums: one pass over the columns of the spans that go.
         let (taken, touched) = if nums.len > 0 { self.view.run(&spans, &gone, &rollup::Taken, true)? } else { Default::default() };
@@ -666,6 +669,9 @@ impl Writer {
     // commit if a purge on a busy store shows much double work.
     pub(super) fn purge_round(&mut self, first: bool, clean: &HashSet<SegmentId>) -> Result<Vec<Rewrite>> {
         if first {
+            // A pack made before a purge is never published after it (docs/pack-design.md section 9, step 1).
+            #[cfg(feature = "test-next-format")]
+            self.pack_cancel("a purge of deleted spans");
             self.dirty = true;
             self.commit()?;
         } else {
