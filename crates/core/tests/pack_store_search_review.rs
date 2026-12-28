@@ -267,7 +267,7 @@ impl Two {
         }
     }
     fn commit(&self) {
-        self.st.iter().for_each(|s| drop(s.commit().unwrap()));
+        self.st.iter().for_each(|s| assert!(s.commit().is_ok()));
     }
     fn traces(&self) -> Vec<String> {
         self.st[1].find_trace_ids(&TraceQuery { limit: 10_000, ..Default::default() }).unwrap().trace_ids
