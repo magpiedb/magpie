@@ -535,12 +535,80 @@ fn a_drop_between_the_snapshot_of_a_round_and_its_commit() {
     }
 }
 
+/// The thread of the jobs makes a pack again when more than a third of its rows are dead, with no purge and no call of
+/// a test. (My planted bug R9: with `tick` turned off every test of the gate passes. `PackStatus::packs_again`, which
+/// the race test prints as "made again by the thread", counts the packs of the purges too.)
+#[test]
+fn the_thread_makes_a_pack_again_with_no_purge() {
+    testing::PACK_PERIOD_MS.store(2, Relaxed);
+    for (i, n) in [0, 0, 6_000, 1].into_iter().enumerate() {
+        testing::PACK_THREAD[i].store(n, Relaxed);
+    }
+    let base = options(true);
+    let mut p = Pair::with("thread", base.clone(), Some(Options { pack_after: Some(Duration::ZERO), ..base }), true);
+    let mut rng = Rng(81);
+    for t in 0..3 {
+        let spans = in_hour(&mut rng, &format!("a{t}"), t, 6);
+        p.write(spans, false);
+    }
+    p.commit();
+    wait_for("the thread packs every span", || testing::pack_rule(p.packed()).unwrap().packed == 18);
+    let before = testing::packs(p.packed());
+    for t in 0..3 {
+        // Two of the six spans of each run stay: every pack has more than a third of its rows dead.
+        for i in 0..4 {
+            let mut s = p.model.spans[&(format!("a{t}"), format!("a{t}-s{i:02}"))][0].clone();
+            s.output = format!("another output {i}");
+            p.write(vec![s], true);
+        }
+    }
+    p.commit();
+    wait_for("the thread makes every old pack again", || {
+        let now = testing::packs(p.packed());
+        before.iter().all(|b| now.iter().all(|n| n.0 != b.0 || n.1 > b.1))
+    });
+    assert!(testing::packs(p.packed()).iter().any(|n| n.1 > 0), "a pack has a new generation");
+    p.same("made again by the thread");
+}
+
+/// A drop keeps a span that starts exactly AT the cutoff. A pack whose only live row after the drop is that one stays,
+/// with its text. (My planted bug R12: with `>` for `>=` in `packs_without_rows` a live text is lost.)
+#[test]
+fn a_drop_keeps_a_pack_whose_only_live_row_starts_at_the_cutoff() {
+    testing::PACK_THREAD[3].store(1, Relaxed);
+    let mut p = Pair::new("at-cutoff", true, true);
+    let mut spans = tree_run(&mut Rng(80), "edge", 6, 0);
+    for (i, s) in spans.iter_mut().enumerate() {
+        s.started_at = 10 * HOUR - (5 - i as i64) * 1000; // the last one at the cutoff
+        s.ended_at = Some(s.started_at + 9);
+    }
+    spans[5].output = "the text at the cutoff".into();
+    p.write(spans, false);
+    p.commit();
+    assert!(matches!(testing::pack_now(p.packed(), &plan(), None).unwrap(), PackOutcome::Done(_)));
+    for st in p.stores.as_ref().unwrap() {
+        assert_eq!(st.drop_before(10 * HOUR).unwrap().spans_dropped, 5);
+    }
+    drop_model(&mut p.model, 10 * HOUR);
+    assert_eq!(testing::packs(p.packed()).len(), 1, "the pack has a live row");
+    p.same("a drop at the cutoff");
+    p.packed().purge_deleted().unwrap();
+    p.reopen();
+    p.same("purged and opened again");
+}
+
 /// One pack whose file is damaged (a byte of its first frame), and a second pack that is whole; both have dead rows.
-/// What does a purge do with the second?
+/// What do a round and a purge do with the other? `broken`: which of the two is damaged. (1: the round makes pack 0
+/// again, whole and checked, and then throws the new file away, at each round of the background.)
 #[test]
 fn a_damaged_pack_does_not_keep_the_text_of_another_pack() {
+    let left: Vec<usize> = (0..2).map(damaged).collect();
+    assert_eq!(left, [0, 0], "places of the deleted text of the WHOLE pack after a purge, with pack 0 and with pack 1 damaged");
+}
+
+fn damaged(broken: usize) -> usize {
     testing::PACK_THREAD[3].store(1, Relaxed);
-    let mut p = Pair::new("damaged", true, true);
+    let mut p = Pair::new(&format!("damaged-{broken}"), true, true);
     let mut rng = Rng(78);
     for tag in ["a", "b"] {
         let mut ids = Vec::new();
@@ -554,32 +622,35 @@ fn a_damaged_pack_does_not_keep_the_text_of_another_pack() {
         assert!(matches!(testing::pack_now(p.packed(), &plan_of(&ids), None).unwrap(), PackOutcome::Done(_)));
     }
     let before = live_words(&p.model);
-    p.delete("b1");
+    p.delete(["b1", "a1"][broken]);
     let live = live_words(&p.model);
     let dead: Vec<String> = before.iter().filter(|w| !live.contains(*w)).cloned().collect();
-    p.delete("a1");
+    p.delete(["a1", "b1"][broken]);
     p.commit();
     let named = testing::packs(p.packed());
     for st in p.stores.take().unwrap() {
         st.close().unwrap();
     }
-    let path = magpiedb::internals::live_folder(&p.dirs[0]).unwrap().join("packs").join(&named[0].2);
+    let path = magpiedb::internals::live_folder(&p.dirs[0]).unwrap().join("packs").join(&named[broken].2);
     let mut bytes = std::fs::read(&path).unwrap();
     bytes[40] ^= 0x55;
     std::fs::write(&path, bytes).unwrap();
     let st = Store::open(&p.dirs[0], p.opts[0].clone()).unwrap();
+    for _ in 0..3 {
+        assert!(testing::pack_again(&st, PackWhich::EveryDead, Some(small_shape())).is_err());
+        assert_eq!(testing::packs(&st), named, "nothing changed");
+        // (With pack 1 damaged the round had made pack 0 again: that new file is gone. My planted bug R5.)
+        let mut files: Vec<String> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        files.sort();
+        assert_eq!(files, named.iter().map(|n| n.2.clone()).collect::<Vec<_>>(), "a failed round left a file");
+    }
     let first = st.purge_deleted();
     println!("DAMAGED: the purge says {:?}", first.as_ref().map(|r| r.packs_made_again).map_err(|e| e.to_string()));
     assert!(first.is_err(), "the purge must say that a pack was not made again");
     drop(st);
     std::fs::remove_file(&path).unwrap(); // the look cannot read the damaged file
     let (places, _) = found_many(&p.dirs[0], &dead);
-    let of_1: Vec<_> = places.iter().filter(|x| x.contains("packs/1-") ).collect();
-    assert!(of_1.is_empty(), "the damaged pack 0 keeps the deleted text of the whole pack 1 on disk: {} places, {:?}", of_1.len(), testing_first(&of_1));
-}
-
-fn testing_first<T: std::fmt::Debug>(v: &[T]) -> String {
-    format!("{:?}", v.first())
+    places.iter().filter(|x| x.contains(&format!("packs/{}-", 1 - broken))).count()
 }
 
 /// The old file of a pack cannot be removed (a mark of the file system, as root with `chattr +i`). The purge says so.
