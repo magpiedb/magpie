@@ -1,6 +1,7 @@
 name: ci
 # Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: GitHub gives us
-# few macOS machines at once. Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
+# few macOS machines at once. The whole suite runs here and not on a laptop (AGENTS.md "How to work", step 3). By hand:
+#   gh workflow run ci.yml --ref <branch> -f only=linux | macos | core
 #
 # The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py; all but the load
 # memory with `Options::pieces` on and off), our Tantivy,
@@ -12,6 +13,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Which tests: all, the Linux jobs, the macOS jobs, or the tests of magpiedb on Linux"
+        type: choice
+        options: [all, linux, macos, core]
+        default: all
 # A new push to a pull request stops the run of the push before. Every push to main runs to its end.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -25,14 +32,22 @@ jobs:
     outputs:
       engine: ${{ steps.changes.outputs.engine }}
       server: ${{ steps.changes.outputs.server }}
+      bindings: ${{ steps.changes.outputs.bindings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2 # the merge commit of the pull request, and its first parent: the base
       - run: .github/ci-changes.py --self-test
       - id: changes
-        if: github.event_name == 'pull_request'
-        run: .github/ci-changes.py HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+        if: github.event_name == 'pull_request' || inputs.only == 'macos' || inputs.only == 'core'
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          case "$ONLY" in
+            macos) printf 'engine=false\nserver=false\nbindings=false\n' ;;
+            core) printf 'engine=true\nserver=false\nbindings=false\n' ;;
+            *) .github/ci-changes.py HEAD^1 HEAD ;;
+          esac >> "$GITHUB_OUTPUT"
   # The release workflows refuse a library built with a test feature of magpiedb, `pieces-off-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
@@ -40,26 +55,25 @@ jobs:
   # `.github/package-check.sh` in `packages_pack` is the proof.
   a_release_refuses_the_test_feature:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' && inputs.only != 'core' }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1/2, 2/2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
-      - run: .github/release-check.sh --self-test ${{ matrix.part }}
+      - run: .github/release-check.sh --self-test
   # The packages of a release still pack (docs/RELEASE.md): the crate builds from its own package (no test file, no
   # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
   # Nothing is published: `--dry-run` stops before the upload.
   packages_pack:
+    if: inputs.only != 'core' && inputs.only != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       # No page for users has a wall of text (AGENTS.md, "Write for a reader").
       - run: python3 docs/agents/check-walls.py --self-test && python3 docs/agents/check-walls.py
+      # Every Cargo.toml of the workspace, in the one job that a path list never leaves out.
+      - run: .github/release-check.sh --manifests
       # Both crates, the copy of Tantivy first: cargo builds `magpiedb` against the package of the copy.
       - run: cargo publish --dry-run -p magpiedb-tantivy -p magpiedb
       # A user of crates.io who turns a test feature of magpiedb on gets a compile error (D340): builds against the
@@ -75,6 +89,7 @@ jobs:
       - run: test "$(node -p 'require("./package.json").private ?? false')" = false && npm pack --dry-run
         working-directory: bindings/node
   # load_memory alone: it needs 4 CPUs (GitHub's Linux machines have 4) and says SKIPPED on fewer, which is no pass.
+  # The test is `#[ignore]`, so that a laptop leaves it out: a run without it is no pass either.
   # Three machines share its loads (LOAD_MEMORY_PART deals them out in turn): together they run each load once.
   core_load_memory:
     needs: changes
@@ -101,7 +116,8 @@ jobs:
           echo "CPUs: $(nproc)"
           args=$(.github/core-tests.py load_memory)
           # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb $args -- --test-threads=4 --show-output 2>&1 | tee "$RUNNER_TEMP/load_memory.log"
+          cargo test --release --locked -p magpiedb $args -- --include-ignored --test-threads=4 --show-output 2>&1 | tee "$RUNNER_TEMP/load_memory.log"
+          grep -q '^test a_load_stays_in_its_memory \.\.\. ok$' "$RUNNER_TEMP/load_memory.log" || { echo "the test of load_memory did not run"; exit 1; }
           if grep -q SKIPPED "$RUNNER_TEMP/load_memory.log"; then echo "load_memory was SKIPPED on $(nproc) CPUs: that is no pass"; exit 1; fi
   # The other tests of magpiedb: the model test, the scan of gate 6, the slow test files, and `rest`: the unit tests,
   # each test file that no other shard names (a new file runs there with no change of this workflow), the doc tests.
@@ -157,7 +173,7 @@ jobs:
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
   tantivy:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' && inputs.only != 'core' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -250,8 +266,12 @@ jobs:
       - if: matrix.build == 'upgrade'
         run: |
           unset S3_TEST_BUCKET S3_TEST_ENDPOINT
-          cargo build --release --locked -p magpie-server
-          MAGPIE_OLD_BIN="$PWD/target/release/magpie-server" S3_TEST_RESULT="$RUNNER_TEMP/s3-upgrade.json" cargo test --release --locked -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade
+          # The old server is the one of the job `normal` (`cargo test` builds it), so the cache fits. It is copied away: the
+          # second build is in the same folder, and compiles only our crates again. (This machine makes no release, and
+          # saves no cache: anywhere else a test feature needs a target folder of its own.)
+          cargo test --release --locked -p magpie-server --test s3 --no-run
+          cp target/release/magpie-server "$RUNNER_TEMP/magpie-server-old"
+          MAGPIE_OLD_BIN="$RUNNER_TEMP/magpie-server-old" S3_TEST_RESULT="$RUNNER_TEMP/s3-upgrade.json" cargo test --release --locked -p magpie-server --features magpiedb/test-next-format --test s3 -- upgrade
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: s3-${{ matrix.build }}
@@ -320,7 +340,7 @@ jobs:
   # examples), and the same 8 checks through it.
   bindings_and_bench:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.bindings != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -350,7 +370,7 @@ jobs:
   # (GitHub runs at most 5 macOS jobs of us at once; in one job it took 77 minutes, run 51934464445). The shards of
   # `core-tests.py` are the ones of Linux, so a new test file runs here too. A run by hand from main saves the caches.
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'macos')
     runs-on: macos-latest
     timeout-minutes: 120
     strategy:
@@ -377,7 +397,7 @@ jobs:
         run: |
           for shard in ${{ matrix.shards }}; do .github/core-tests.py "$shard"; done > "$RUNNER_TEMP/processes"
           while read -r args; do
-            case $args in *" -- "*) ;; *) args="$args -- --test-threads=4" ;; esac
+            case $args in *" -- "*) ;; *) args="$args -- --include-ignored --test-threads=4" ;; esac  # (load_memory)
             # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
             cargo test --release --locked -p magpiedb $args < /dev/null
           done < "$RUNNER_TEMP/processes"

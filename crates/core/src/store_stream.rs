@@ -230,7 +230,19 @@ pub(crate) struct Slice<'a> {
     pub at: usize,
 }
 
+impl<'a> Slice<'a> {
+    /// The next `n` bytes, where they are.
+    pub(crate) fn take(&mut self, n: u64) -> Result<&'a [u8]> {
+        let start = self.at;
+        self.skip(n)?;
+        Ok(&self.bytes[start..self.at])
+    }
+}
+
 impl Bytes for Slice<'_> {
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        Ok(self.take(N as u64)?.try_into().expect("N bytes"))
+    }
     fn byte(&mut self) -> Result<u8> {
         let b = *self.bytes.get(self.at).ok_or_else(|| bad("has a document that ends inside a value"))?;
         self.at += 1;
@@ -242,9 +254,7 @@ impl Bytes for Slice<'_> {
         Ok(())
     }
     fn feed(&mut self, n: u64, sink: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
-        let start = self.at;
-        self.skip(n)?;
-        sink(&self.bytes[start..self.at])
+        sink(self.take(n)?)
     }
 }
 
@@ -255,6 +265,11 @@ pub(crate) enum Head {
     Text(u64),
     /// A signed number (read).
     I64(i64),
+    /// A number with no sign (read).
+    U64(u64),
+    Bool(bool),
+    /// An object (read over): `object` reads it.
+    Object,
     /// Any other value (read over).
     Other,
 }
@@ -306,7 +321,8 @@ pub(crate) fn value<B: Bytes>(b: &mut B) -> Result<(u32, Head)> {
     let head = match b.byte()? {
         TEXT => Head::Text(b.vint()?),
         I64 => Head::I64(i64::from_le_bytes(b.array()?)),
-        U64 | F64 | DATE => {
+        U64 => Head::U64(u64::from_le_bytes(b.array()?)),
+        F64 | DATE => {
             b.skip(8)?;
             Head::Other
         }
@@ -315,23 +331,48 @@ pub(crate) fn value<B: Bytes>(b: &mut B) -> Result<(u32, Head)> {
             b.skip(n)?;
             Head::Other
         }
-        BOOL => {
-            b.skip(1)?;
-            Head::Other
-        }
+        BOOL => Head::Bool(b.byte()? != 0),
         IP => {
             b.skip(16)?;
             Head::Other
         }
         NULL => Head::Other,
-        ARRAY | OBJECT => {
+        code @ (ARRAY | OBJECT) => {
             let n = b.vint()?;
             skip_values(b, n)?;
-            Head::Other
+            if code == OBJECT { Head::Object } else { Head::Other }
         }
         code => return Err(bad(format!("has a value of type {code}, which this reader does not read"))),
     };
     Ok((field, head))
+}
+
+/// A stored object (its type, then its entries) as JSON: what `serde_json::to_value` gives for the value that Tantivy
+/// reads. Only the kinds of values that JSON has (`span.rs`, `json_to_owned`, wrote them).
+pub(crate) fn object(b: &mut Slice<'_>) -> Result<serde_json::Value> {
+    use serde_json::Value;
+    fn string(b: &mut Slice<'_>) -> Result<String> {
+        let len = b.vint()?;
+        Ok(std::str::from_utf8(b.take(len)?).map_err(|_| bad("has a text that is not UTF-8"))?.to_owned())
+    }
+    Ok(match b.byte()? {
+        NULL => Value::Null,
+        TEXT => Value::String(string(b)?),
+        U64 => u64::from_le_bytes(b.array()?).into(),
+        I64 => i64::from_le_bytes(b.array()?).into(),
+        F64 => tantivy::u64_to_f64(u64::from_le_bytes(b.array()?)).into(),
+        BOOL => Value::Bool(b.byte()? != 0),
+        ARRAY => (0..b.vint()?).map(|_| object(b)).collect::<Result<_>>()?,
+        OBJECT => {
+            let n = b.vint()? / 2; // keys and values are counted
+            let entries = (0..n).map(|_| match b.byte()? {
+                TEXT => Ok((string(b)?, object(b)?)),
+                code => Err(bad(format!("has a key of type {code} in an object"))),
+            });
+            Value::Object(entries.collect::<Result<_>>()?)
+        }
+        code => return Err(bad(format!("has a value of type {code} in an object"))),
+    })
 }
 
 /// Where the document `at` of an unpacked block is (`reader.rs`, `block_read_index`): a block ends with the start
@@ -698,6 +739,7 @@ mod tests {
                 let mut b = Slice { bytes: &unpacked[range.clone()], at: 0 };
                 let (n, mut got) = (doc_start(&mut b).unwrap(), Vec::new());
                 for _ in 0..n {
+                    let start = b.at + 4;
                     let (field, head) = value(&mut b).unwrap();
                     got.push((
                         field,
@@ -714,6 +756,20 @@ mod tests {
                             }
                             Head::I64(v) => {
                                 assert_eq!(v, doc as i64 - 100);
+                                None
+                            }
+                            Head::U64(v) => {
+                                assert_eq!(tantivy::schema::Value::as_u64(&d.get_first(unsigned).unwrap()), Some(v));
+                                None
+                            }
+                            Head::Bool(v) => {
+                                assert_eq!(v, doc % 2 == 0);
+                                None
+                            }
+                            // An object is read as JSON: what the value of Tantivy's reader is as JSON.
+                            Head::Object => {
+                                let want = serde_json::to_value(tantivy::schema::OwnedValue::from(d.get_first(json).unwrap())).unwrap();
+                                assert_eq!(object(&mut Slice { bytes: &b.bytes[start..b.at], at: 0 }).unwrap(), want, "{name}: the object of document {doc}");
                                 None
                             }
                             Head::Other => None,

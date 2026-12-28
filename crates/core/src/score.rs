@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use tantivy::schema::{Field, Value as _};
 use tantivy::{TantivyDocument, Term};
 
-use crate::span::{Fields, DOC_SCORE};
+use crate::span::{Fields, DOC_SCORE, MAX_ID};
 use crate::{Error, Result};
 
 /// What kind of result a score is. JSON: `"number"`, `"boolean"`, `"category"`.
@@ -160,21 +160,42 @@ impl Score {
             _ => Ok(self),
         }
     }
+
+    /// The rule of the key of a score that comes in: at most `MAX_ID` bytes. A longer key has no term in the index, so the
+    /// score written again would be stored next to the first. `Store::write_scores` asks it before the log record is made.
+    /// NOT in `normalized`: that one also reads the log and the undo of a commit, where a score of an older build can have
+    /// such a key, and its store must open. The score must be normalized.
+    pub(crate) fn check_key(&self) -> Result<()> {
+        if self.key().len() <= MAX_ID {
+            return Ok(());
+        }
+        let start = |s: &str| s.chars().take(64).collect::<String>();
+        let on = match &self.session_id {
+            Some(s) => format!("session {:?}", start(s)),
+            None => format!("trace {:?}", start(&self.trace_id)),
+        };
+        Err(Error::InvalidSpan(format!("score {:?} on {on}: ids, name, source, author and eval id are longer than {MAX_ID} bytes together", start(&self.name))))
+    }
+
+    /// The text that identifies a score (`Fields::score_key`).
+    ///
+    /// A score with no session, author and eval id has the four parts that every key had before schema 8. Any of
+    /// the three adds all three, so a key of one form never equals a key of the other.
+    fn key(&self) -> String {
+        let sep = '\u{1f}';
+        let or_empty = |v: &Option<String>| v.clone().unwrap_or_default();
+        let mut key = format!("{}{sep}{}{sep}{}{sep}{}", self.trace_id, or_empty(&self.span_id), self.name, or_empty(&self.source));
+        if self.session_id.is_some() || self.author_id.is_some() || self.eval_id.is_some() {
+            key += &format!("{sep}{}{sep}{}{sep}{}", or_empty(&self.session_id), or_empty(&self.author_id), or_empty(&self.eval_id));
+        }
+        key
+    }
 }
 
 impl Fields {
     /// The term that identifies a score: writing the same key again replaces the score. `s` must be normalized.
-    ///
-    /// A score with no session, author and eval id has the four parts that every key had before schema 8. Any of
-    /// the three adds all three, so a key of one form never equals a key of the other.
     pub(crate) fn score_key(&self, s: &Score) -> Term {
-        let sep = '\u{1f}';
-        let or_empty = |v: &Option<String>| v.clone().unwrap_or_default();
-        let mut key = format!("{}{sep}{}{sep}{}{sep}{}", s.trace_id, or_empty(&s.span_id), s.name, or_empty(&s.source));
-        if s.session_id.is_some() || s.author_id.is_some() || s.eval_id.is_some() {
-            key += &format!("{sep}{}{sep}{}{sep}{}", or_empty(&s.session_id), or_empty(&s.author_id), or_empty(&s.eval_id));
-        }
-        Term::from_field_text(self.sc_key, &key)
+        Term::from_field_text(self.sc_key, &s.key())
     }
 
     /// `s` as a document, with its key. Normalizes and checks it (`Score::normalized`).

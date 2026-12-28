@@ -59,6 +59,9 @@ pub enum Why {
     EvalNoTrace,
     /// An evaluation with no name, or a value that is not a finite number and no label.
     EvalBad,
+    /// An evaluation whose score has a key that is too long for the index (`check_score_key`). Refused here, alone: the
+    /// store refuses the whole batch.
+    EvalLong,
 }
 
 impl Why {
@@ -69,6 +72,7 @@ impl Why {
             Why::NoTime => "a GenAI event with no timeUnixNano and no observedTimeUnixNano",
             Why::EvalNoTrace => "a gen_ai.evaluation.result with no traceId: it cannot go on a trace",
             Why::EvalBad => "a gen_ai.evaluation.result with no gen_ai.evaluation.name, or with neither a finite gen_ai.evaluation.score.value nor a gen_ai.evaluation.score.label",
+            Why::EvalLong => "a gen_ai.evaluation.result whose ids, gen_ai.evaluation.name and scope name are longer than 65530 bytes together",
         }
     }
 }
@@ -180,13 +184,15 @@ fn score(r: &LogRecord, author: &str) -> Result<Score, Why> {
     }
     let author = (!author.is_empty() && !author.contains('\u{1f}')).then(|| author.to_owned());
     let at = i64::try_from(nanos(r) / 1_000_000).unwrap_or(i64::MAX);
-    Ok(Score {
+    let score = Score {
         span_id: valid_id(&r.span_id, 8).then(|| hex(&r.span_id)),
         label,
         comment: text("gen_ai.evaluation.explanation"),
         author_id: author,
         ..Score::new(hex(&r.trace_id), name, value, at)
-    })
+    };
+    magpiedb::internals::check_score_key(&score).map_err(|_| Why::EvalLong)?;
+    Ok(score)
 }
 
 /// The GenAI events of a logs request as records and scores, and the refused records (module doc).

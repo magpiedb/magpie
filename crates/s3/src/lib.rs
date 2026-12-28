@@ -157,6 +157,8 @@ pub mod testing {
             refuse: Mutex<Refuse>,
             /// Every PUT: the key, and did the service take it.
             puts: Mutex<Vec<(String, bool)>>,
+            /// Every GET of a range: the key and the range.
+            gets: Mutex<Vec<(String, std::ops::Range<u64>)>>,
             lists: AtomicUsize,
             /// A PUT of a key with this ending takes 200 ms, and a PUT that is refused waits until one of them has begun.
             pub slow: Mutex<Option<&'static str>>,
@@ -181,7 +183,7 @@ pub mod testing {
 
         impl Faulty {
             pub fn bucket() -> (Arc<Faulty>, Arc<crate::Bucket>) {
-                let s3 = Arc::new(Faulty { inner: InMemory::new(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
+                let s3 = Arc::new(Faulty { inner: InMemory::new(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), gets: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
                 let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
                 let bucket = crate::Bucket { s3: s3.clone(), root: Path::default(), prefix_len: 0, url: "s3://in-memory".into(), rt: Some(rt), wire: Arc::default(), asks_the_machine: false };
                 (s3, Arc::new(bucket))
@@ -194,6 +196,10 @@ pub mod testing {
 
             pub fn take_puts(&self) -> Vec<(String, bool)> {
                 std::mem::take(&mut self.puts.lock().unwrap())
+            }
+
+            pub fn take_gets(&self) -> Vec<(String, std::ops::Range<u64>)> {
+                std::mem::take(&mut self.gets.lock().unwrap())
             }
 
             pub fn lists(&self) -> usize {
@@ -227,6 +233,9 @@ pub mod testing {
             }
 
             async fn get_opts(&self, key: &Path, opts: GetOptions) -> Result<GetResult> {
+                if let Some(GetRange::Bounded(r)) = &opts.range {
+                    self.gets.lock().unwrap().push((key.to_string(), r.clone()));
+                }
                 self.inner.get_opts(key, opts).await
             }
 

@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use super::SegmentComponent;
 use crate::index::SegmentId;
+use crate::postings::COUNTS;
 use crate::schema::Schema;
 use crate::store::Compressor;
 use crate::{Inventory, Opstamp, TrackedObject};
@@ -351,6 +352,12 @@ struct UntrackedIndexMeta {
     pub payload: Option<String>,
 }
 
+/// The segments of a `meta.json`, with no look at the rest of it (a change of Magpie): the schema is most of the file.
+#[derive(Deserialize)]
+struct UntrackedSegments {
+    segments: Vec<InnerSegmentMeta>,
+}
+
 impl UntrackedIndexMeta {
     pub fn track(self, inventory: &SegmentMetaInventory) -> IndexMeta {
         IndexMeta {
@@ -402,8 +409,18 @@ impl IndexMeta {
         meta_json: &str,
         inventory: &SegmentMetaInventory,
     ) -> serde_json::Result<IndexMeta> {
+        COUNTS.whole_metas.fetch_add(1, Ordering::Relaxed);
         let untracked_meta_json: UntrackedIndexMeta = serde_json::from_str(meta_json)?;
         Ok(untracked_meta_json.track(inventory))
+    }
+
+    /// `deserialize`, for the segments alone.
+    pub(crate) fn deserialize_segments(
+        meta_json: &str,
+        inventory: &SegmentMetaInventory,
+    ) -> serde_json::Result<Vec<SegmentMeta>> {
+        let UntrackedSegments { segments } = serde_json::from_str(meta_json)?;
+        Ok(segments.into_iter().map(|s| s.track(inventory)).collect())
     }
 }
 
@@ -703,6 +720,26 @@ mod tests {
             let index_settings_deser: IndexSettings =
                 serde_json::from_value(index_settings_json).unwrap();
             assert_eq!(index_settings_deser, index_settings);
+        }
+    }
+
+    #[test]
+    fn the_segments_alone_are_the_segments_of_the_whole_file() {
+        let mut schema_builder = Schema::builder();
+        schema_builder.add_text_field("text", TEXT);
+        let inventory = SegmentMetaInventory::default();
+        let meta = |max_doc| inventory.new_segment_meta(SegmentId::generate_random(), max_doc);
+        let mut index_metas = IndexMeta::with_schema(schema_builder.build());
+        index_metas.segments = vec![meta(7), meta(20).with_delete_meta(3, 11)];
+        index_metas.payload = Some("{\"segments\": 1}".to_string());
+        let json = serde_json::to_string_pretty(&index_metas).unwrap();
+        let whole = IndexMeta::deserialize(&json, &inventory).unwrap().segments;
+        let alone = IndexMeta::deserialize_segments(&json, &inventory).unwrap();
+        let text = |segments| serde_json::to_string(segments).unwrap();
+        assert_eq!(text(&alone), text(&whole));
+        assert_eq!(text(&alone), text(&index_metas.segments));
+        for end in [1, json.len() / 2, json.len() - 1] {
+            assert!(IndexMeta::deserialize_segments(&json[..end], &inventory).is_err(), "{end}");
         }
     }
 }

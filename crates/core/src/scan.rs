@@ -25,7 +25,6 @@
 //! the own words to be over the limit. So the store refuses where a store with pieces off and the same segments
 //! refuses, and only there.
 
-use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use tantivy::postings::Postings as _;
@@ -33,7 +32,7 @@ use tantivy::query::{BitSetDocSet, ConstScorer, EmptyScorer, EnableScoring, Expl
 use tantivy::schema::{IndexRecordOption, Value as _};
 use tantivy::{BitSet, DocId, DocSet, Searcher, SeekDangerResult, SegmentReader, TantivyDocument, TERMINATED};
 
-use crate::owners::{Texts, CALL_CACHE};
+use crate::owners::{Owners, Texts, CALL_CACHE};
 use crate::span::{f, Fields};
 use crate::store::{testing, ScanState};
 use crate::{cut, Result, Store};
@@ -234,6 +233,8 @@ impl ScanWeight {
     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Answer> {
         let several = self.pattern.as_ref().zip(self.cells.as_ref());
         let recipe = self.recipes(seg)?;
+        // The other text field is asked next, for the same segment: the word lists of both with one read.
+        crate::fast::open_lists(seg, &self.fields, true, recipe)?;
         if !recipe {
             // A field with no recipe in which spans OWN pieces (a store with pieces: the answers of a chat own what
             // the next inputs point to) is an owner field of B: its own text is matched once in the call, by its
@@ -614,7 +615,7 @@ pub fn documents(store: &Store) -> Result<Vec<IndexedSpan>> {
         Ok(out)
     };
     let mut out = Vec::new();
-    let mut texts = Texts::new(*fs, Cow::Borrowed(searcher.segment_readers()), CALL_CACHE, crate::owners::counts(), packs);
+    let mut texts = Texts::new(*fs, Owners::Commit(&searcher), CALL_CACHE, crate::owners::counts(), packs);
     for seg in searcher.segment_readers() {
         let (at, ff) = (out.len(), seg.fast_fields());
         let mut place = vec![usize::MAX; seg.max_doc() as usize];

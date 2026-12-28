@@ -533,7 +533,7 @@ fn stores_with_other_segments_differ_in_the_refusal_alone() -> Result<()> {
         .flat_map(|t| (0..6).map(move |k| (t, k)))
         .map(|(t, k)| sp(&format!("t{t}"), &format!("s{k}"), 1_000 + (t * 10 + k) as i64, "u", &(0..=k).map(|k| message(t, k)).collect::<String>(), &message(t, k + 1)))
         .collect();
-    let groups = testing::BulkLimits { workers: 2, text_bytes: 1 << 30, held_bytes: 7 << 20, heap_bytes: 64 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+    let groups = testing::BulkLimits { workers: 2, text_bytes: 1 << 30, held_bytes: 7 << 20, heap_bytes: 64 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
     let (mut both, mut one, mut none) = (0, 0, 0);
     for limits in [Some(groups), None] {
         let dirs = [dir("other-on"), dir("other-off")];

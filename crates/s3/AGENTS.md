@@ -39,6 +39,12 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 - The bucket holds the `.idx` and `.pos` files as the writer made them (packed); the uploader and `restore` copy bytes, as before. The reader unpacks them in the core (`Store::open_on` wraps `S3Dir` in `packed::Packed`): the sizes of the manifest are the lengths on disk, `FileHandle::len` of a packed file is its logical length. The open of a packed file reads its end only (one request; `prefetch_tails` makes them all at once); the first read of block 0 also reads the head.
 
+## Requests of a cold text search (F220, D755)
+
+- `fast::open_lists` in the core reads the word lists that a search needs in a segment with one read. A new search that opens several names them in one call first, and only those it reads.
+- `S3File` never reads ahead in a `.term` file: a question by trace id must not fetch the words of the texts.
+- `a_cold_text_count_..` in `reader.rs` holds the counts (`Faulty::take_gets`).
+
 ## Real S3 (F88, docs/S3.md sections 6 to 8)
 
 - **A lost answer is not an upload.** A PUT can be done by the service and still end in an error (a timeout, a reset, a 500). `Status::manifest` and `wal_seq` change only in `Up::done`, and `done` is called only with a manifest that the service answered for or that was READ BACK (`Up::put`). A number taken by this writer's own id says nothing about what is under it: compare with `Manifest::same_publication` (everything but the number and the time). Never report from the id alone.

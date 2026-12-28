@@ -1,54 +1,71 @@
 #!/usr/bin/env python3
-"""Which jobs of ci.yml can a pull request affect? Lines `engine=true|false` and `server=true|false` for $GITHUB_OUTPUT.
+"""Which jobs of ci.yml can a pull request affect? Lines `engine=true|false`, `server=...`, `bindings=...` for $GITHUB_OUTPUT.
 
     .github/ci-changes.py <base commit> <head commit>
     .github/ci-changes.py --self-test
 
-`engine`: the tests of magpiedb and of our Tantivy, the release check, the Node and Python packages, the benchmark
-checks. `server`: magpie-server, magpie-s3, the viewer, the end-to-end runs. A job is left out only when EVERY changed
-file is under a path below that says so; a path that is not here (`Cargo.lock`, `testdata/`, a workflow, a new folder)
-runs everything. A push to main runs everything too (ci.yml does not ask this script there).
+`engine`: the tests of magpiedb and of our Tantivy, the release check. `server`: magpie-server, magpie-s3, the viewer,
+the end-to-end runs. `bindings`: the Node and Python packages, the benchmark checks. A job is left out only when EVERY
+changed file is under a path below that says so; a path that is not here (`Cargo.lock`, `testdata/`, `scripts/`, a
+workflow, a new folder) runs everything. A push to main runs everything too (ci.yml does not ask this script there).
 """
 
 import subprocess
 import sys
 
+# Text for people and old results. `packages_pack` checks the pages (check-walls.py) and always runs. The other jobs read
+# none of these, but for the pages in SERVER_READS and BINDINGS_READ.
+TEXT = ("docs/", "docs-site/", "results/", "proofs/", "deploy/", "README.md", "CHANGELOG.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "SECURITY.md")
+# `every_setup_is_in_the_docs` (crates/server/src/setup.rs) has them in the binary of the tests.
+SERVER_READS = ("docs/guide/opentelemetry.md", "docs-site/agent-setup.mdx")
+# `test_the_types_that_the_docs_import` (bindings/python/tests/test_types.py) reads every page.
+BINDINGS_READ = ("docs/", "docs-site/", "README.md")
 # No crate, test or script of the engine jobs reads a file of these.
-NOT_ENGINE = ("crates/server/", "crates/s3/", "crates/s3-fault/", "web/viewer/", "integrations/")
-# No job of ci.yml reads a file of these. (`docs/` and `docs-site/` are in neither list: tests of the Python package and of
-# magpie-server read them.)
-NOT_SERVER = ("integrations/",)
+NOT_ENGINE = ("crates/server/", "crates/s3/", "crates/s3-fault/", "web/viewer/", "integrations/", *TEXT)
+# No job of ci.yml reads a file of `integrations/`.
+NOT_SERVER = ("integrations/", *TEXT)
 
 
 def affected(files):
     # No file at all is no answer: everything runs.
+    engine = not files or not all(f.startswith(NOT_ENGINE) for f in files)
     return {
-        "engine": not files or not all(f.startswith(NOT_ENGINE) for f in files),
-        "server": not files or not all(f.startswith(NOT_SERVER) for f in files),
+        "engine": engine,
+        "server": not files or not all(f.startswith(NOT_SERVER) and f not in SERVER_READS for f in files),
+        "bindings": engine or any(f.startswith(BINDINGS_READ) for f in files),
     }
 
 
 def self_test():
-    everything, server, nothing = (True, True), (False, True), (False, False)
+    everything, server, bindings, nothing = (True, True, True), (False, True, False), (False, False, True), (False, False, False)
     cases = [
         ([], everything),
         (["crates/core/src/store.rs"], everything),
         (["Cargo.lock", "crates/server/Cargo.toml"], everything),
         (["crates/server/src/main.rs", "crates/core/src/lib.rs"], everything),
         (["a-new-folder/x"], everything),
-        (["docs-site/agent-setup.mdx"], everything),
         ([".github/workflows/ci.yml"], everything),
         (["integrations/grafana-datasource/package.json", "testdata/query-examples.json"], everything),
         (["crates/server-new/x.rs"], everything),
+        (["docs/FINDINGS.md", "crates/core/AGENTS.md"], everything),
+        (["results/x.json", "scripts/mcp-demo-runs.jsonl"], everything),
+        (["LICENSE"], everything),
+        (["docs-new/x.md", "README.mdx"], everything),
         (["crates/server/src/main.rs"], server),
         (["web/viewer/package.json", "web/viewer/pnpm-lock.yaml"], server),
         (["integrations/grafana-datasource/package.json", "crates/s3/src/lib.rs"], server),
+        (["crates/server/src/api.rs", "results/x/README.md", "CHANGELOG.md"], server),
+        (["crates/server/src/api.rs", "docs/FINDINGS.md"], (False, True, True)),
+        (["docs-site/agent-setup.mdx"], (False, True, True)),
+        (["docs/guide/opentelemetry.md", "results/x.json"], (False, True, True)),
+        (["docs/FINDINGS.md", "docs-site/limits.mdx", "README.md"], bindings),
         (["integrations/grafana-datasource/package.json"], nothing),
+        (["results/x.json", "CHANGELOG.md", "deploy/grafana/README.md"], nothing),
     ]
     for files, want in cases:
         got = tuple(affected(files).values())
         if got != want:
-            sys.exit(f"ci-changes: SELF-TEST FAILED: {files}: (engine, server) is {got}, not {want}")
+            sys.exit(f"ci-changes: SELF-TEST FAILED: {files}: (engine, server, bindings) is {got}, not {want}")
     print(f"ci-changes: self-test passed: {len(cases)} cases", file=sys.stderr)
 
 

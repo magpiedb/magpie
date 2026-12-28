@@ -109,15 +109,21 @@ struct Kind {
 }
 
 fn batch(k: &Kind, from: usize, next: &mut u64) -> Vec<Span> {
+    // The text of the last step of a chat: made once for its trace.
+    let (mut chat, mut chat_of) = (String::new(), usize::MAX);
     (from..from + k.batch)
         .map(|i| {
             let mut s = Span::new(format!("trace-{:08}", i / 10), format!("span-{i:09}"), "tool_call", 1_760_000_000_000 + i as i64 * 10);
             s.input = match k.chat {
                 false => text(k.input, next, k.vocabulary),
                 true => {
-                    let mut all = text(k.input, &mut (i as u64 / 10 + 1), k.vocabulary);
-                    all.truncate(k.input * (i % 10 + 1) / 10);
-                    all
+                    if chat_of != i / 10 {
+                        (chat, chat_of) = (text(k.input, &mut (i as u64 / 10 + 1), k.vocabulary), i / 10);
+                    }
+                    // With room for the whole text, as every step had when each made it: the callers hold the same bytes.
+                    let mut step = String::with_capacity(chat.capacity());
+                    step.push_str(&chat[..k.input * (i % 10 + 1) / 10]);
+                    step
                 }
             };
             (s.name, s.ended_at) = (format!("step {}", i % 10), Some(s.started_at + 5));
@@ -169,6 +175,7 @@ fn peak_of(f: impl FnOnce()) -> usize {
 /// With pieces too (`Options::pieces`, D644): there the limit holds the writer's account W, the cut texts, and the
 /// documents that the writer thread makes of them, which are copies.
 #[test]
+#[ignore = "minutes of 4 CPUs, over 1.2 GB of memory and several GB of stores; CI runs it. After a change of a load: cargo test --release -p magpiedb --test load_memory -- --include-ignored --nocapture"]
 fn a_load_stays_in_its_memory() {
     // `copy` leaves the lock files out, and the decoy of the generation layout has some: the layout without a decoy.
     if testing::GEN_LAYOUT.get() == 1 {

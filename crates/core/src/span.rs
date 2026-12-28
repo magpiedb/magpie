@@ -1195,81 +1195,16 @@ impl Fields {
         stored_text(d, [self.input, self.output][which], self.r_end[which])
     }
 
-    /// The first `n` characters of the input (`which` 0) or the output (1) of a stored span. Of a text with many
-    /// values, only the values that hold these characters are copied.
-    pub fn text_start(&self, d: &TantivyDocument, which: usize, n: usize) -> String {
-        let (mut out, mut left) = (String::new(), n);
-        for v in d.get_all([self.input, self.output][which]).chain(d.get_all(self.r_end[which])).filter_map(|v| v.as_str()) {
-            let end = v.char_indices().nth(left).map_or(v.len(), |(i, _)| i);
-            out.push_str(&v[..end]);
-            if end < v.len() {
-                break;
-            }
-            left -= v.chars().count();
-        }
-        out
-    }
-
-    /// The span of a stored document.
-    ///
-    /// An error: the stored text of `events` cannot be read as JSON. The store wrote that text itself (`to_doc`),
-    /// so with a store of this build it does not happen: an accepted span has at most 64 levels, and a span that
-    /// an older build took as JSON has at most 126, which the reader reads (test
-    /// `the_events_of_an_older_build_read_back`). It can happen for a span that Rust code gave to an older build
-    /// with 128 levels or more, and for a damaged file. Then the read fails and names the span. (Before, such a
-    /// span came back with NO events, without a word: a wrong answer, and a wrong export.)
-    pub fn from_doc(&self, d: &TantivyDocument) -> Result<Span> {
-        let s = |f: Field| d.get_first(f).and_then(|v| v.as_str()).map(str::to_owned);
-        let i = |f: Field| d.get_first(f).and_then(|v| v.as_i64());
-        let u = |f: Field| d.get_first(f).and_then(|v| v.as_u64());
-        let events = match d.get_first(self.events).and_then(|v| v.as_str()) {
-            None => None,
-            Some(text) => Some(crate::json::from_str(text).map_err(|e| {
-                let what = format!("the stored events of span {:?} of trace {:?} cannot be read ({e})", s(self.span_id).unwrap_or_default(), s(self.trace_id).unwrap_or_default());
-                Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, what))
-            })?),
-        };
-        Ok(Span {
-            trace_id: s(self.trace_id).unwrap_or_default(),
-            span_id: s(self.span_id).unwrap_or_default(),
-            parent_span_id: s(self.parent_span_id),
-            name: s(self.name).unwrap_or_default(),
-            kind: s(self.kind).unwrap_or_default(),
-            model: s(self.model),
-            user_id: s(self.user_id),
-            session_id: s(self.session_id),
-            service: s(self.service),
-            environment: s(self.environment),
-            tags: d.get_all(self.tags).filter_map(|v| v.as_str().map(str::to_owned)).collect(),
-            started_at: i(self.started_at).unwrap_or_default(),
-            ended_at: i(self.ended_at),
-            input_tokens: u(self.input_tokens).unwrap_or_default(),
-            output_tokens: u(self.output_tokens).unwrap_or_default(),
-            cost: u(self.cost_nanos).map(|n| n as f64 / 1e9),
-            status: match s(self.status).as_deref() {
-                Some("ok") => Status::Ok,
-                Some("error") => Status::Error,
-                _ => Status::Unset,
-            },
-            error: s(self.error),
-            input: self.text(d, 0).into_owned(),
-            output: self.text(d, 1).into_owned(),
-            attributes: d.get_first(self.attributes).map(|v| serde_json::to_value(OwnedValue::from(v)).unwrap_or_default()),
-            events,
-            cache_read_tokens: u(self.cache_read_tokens).unwrap_or_default(),
-            cache_write_tokens: u(self.cache_write_tokens).unwrap_or_default(),
-            reasoning_tokens: u(self.reasoning_tokens).unwrap_or_default(),
-            time_to_first_token_ms: u(self.first_token_ms),
-            input_cost: u(self.input_cost_nanos).map(|n| n as f64 / 1e9),
-            output_cost: u(self.output_cost_nanos).map(|n| n as f64 / 1e9),
-            cost_computed: d.get_first(self.cost_computed).and_then(|v| v.as_bool()).unwrap_or(false),
-        })
+    /// The span of a stored document in memory (`stored::Parts::span`).
+    #[cfg(test)]
+    pub(crate) fn from_doc(&self, d: &TantivyDocument) -> Result<Span> {
+        crate::stored::Parts::of(self, d)?.span([None, None])
     }
 }
 
 /// The input or the output of a stored span: all values of `field` in the document, one after the other, and
-/// then its end bytes (the value of `end`: `r_in_end`, `r_out_end`). No value: the text is empty. Every read of
-/// these two texts from a document goes through here, or through `Fields::text_start`.
+/// then its end bytes (the value of `end`: `r_in_end`, `r_out_end`). No value: the text is empty. (For a document in
+/// memory; a document in its block: `stored::Parts::text`, the same rule.)
 ///
 /// A text that is not cut has one value or none. A text that is cut (ANU-72, docs/DESIGN-PIECES.md 5.1) has one
 /// value for each own piece, and its end bytes apart. Build step 3 adds here what a document alone does not
@@ -1351,15 +1286,16 @@ mod tests {
         let read = fields.from_doc(&d).unwrap();
         assert_eq!((read.input.as_str(), read.output.as_str()), ("first piece, second\nthírd ...\n", "ab"));
         // the first characters of a text: from as many values as they need, the end bytes too
+        let start = |d: &TantivyDocument, which: usize, n: usize| crate::stored::Parts::of(&fields, d).unwrap().text_start(which, n).unwrap();
         let whole = read.input.clone();
         for n in 0..whole.chars().count() + 3 {
-            assert_eq!(fields.text_start(&d, 0, n), whole.chars().take(n).collect::<String>(), "{n} characters");
+            assert_eq!(start(&d, 0, n), whole.chars().take(n).collect::<String>(), "{n} characters");
         }
-        assert_eq!((fields.text_start(&d, 1, 1), fields.text_start(&d, 1, 2), fields.text_start(&d, 1, 9)), ("a".into(), "ab".into(), "ab".into()));
+        assert_eq!((start(&d, 1, 1), start(&d, 1, 2), start(&d, 1, 9)), ("a".into(), "ab".into(), "ab".into()));
         // an end with no input value before it is still the text (a document that a later build step can make)
         let mut d = TantivyDocument::default();
         d.add_text(fields.r_end[1], "!!");
-        assert_eq!((fields.text(&d, 0), fields.text(&d, 1), fields.text_start(&d, 1, 1)), ("".into(), "!!".into(), "!".into()));
+        assert_eq!((fields.text(&d, 0), fields.text(&d, 1), start(&d, 1, 1)), ("".into(), "!!".into(), "!".into()));
     }
 
     /// `to_doc` with a cutter (a store with `Options::pieces`): a text of 256 bytes or more is cut here, with the

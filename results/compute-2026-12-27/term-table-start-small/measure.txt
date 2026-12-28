@@ -1,0 +1,54 @@
+https://github.com/magpiedb/magpie/actions/runs/52087068203
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+Mem:           15982        1068       10437          47        4867       14913
+RAW before {"asked_mb":64.39604208,"commits":500,"index_commit_ms":1.5746015,"mode":"small","page_faults":1937.804,"prepare_ms":11.917042568,"reload_spans_ms":0.373441494,"reload_traces_ms":0.32797206199999995,"rule_calls":8.568,"rule_ms":1.768562176,"system_ms":4.905294,"user_ms":14.56857,"wall_ms":9.867463088000001}
+RAW after {"asked_mb":56.087299423999994,"commits":500,"index_commit_ms":1.577144594,"mode":"small","page_faults":514.958,"prepare_ms":7.899550147999999,"reload_spans_ms":0.36412343199999997,"reload_traces_ms":0.3172979,"rule_calls":8.568,"rule_ms":1.7963982,"system_ms":2.4458219999999997,"user_ms":12.86871,"wall_ms":6.98613167}
+RAW after {"asked_mb":56.083303248,"commits":500,"index_commit_ms":1.539068366,"mode":"small","page_faults":927.378,"prepare_ms":8.395032630000001,"reload_spans_ms":0.369188348,"reload_traces_ms":0.32396791999999996,"rule_calls":8.568,"rule_ms":1.782889102,"system_ms":3.2226600000000003,"user_ms":12.701094000000001,"wall_ms":7.438582956}
+RAW before {"asked_mb":64.400331014,"commits":500,"index_commit_ms":1.550223296,"mode":"small","page_faults":452.424,"prepare_ms":9.618359918,"reload_spans_ms":0.366750368,"reload_traces_ms":0.326035986,"rule_calls":8.568,"rule_ms":1.80499623,"system_ms":2.36273,"user_ms":14.840942,"wall_ms":7.9764318759999995}
+RAW before {"asked_mb":64.4035314,"commits":500,"index_commit_ms":1.588837834,"mode":"small","page_faults":292.624,"prepare_ms":9.273482741999999,"reload_spans_ms":0.364992294,"reload_traces_ms":0.320169582,"rule_calls":8.568,"rule_ms":1.806904252,"system_ms":2.1278919999999997,"user_ms":14.657249999999998,"wall_ms":7.635825446}
+RAW after {"asked_mb":56.085183666,"commits":500,"index_commit_ms":1.571468694,"mode":"small","page_faults":593.122,"prepare_ms":7.902900881999999,"reload_spans_ms":0.365246232,"reload_traces_ms":0.321681772,"rule_calls":8.568,"rule_ms":1.796375128,"system_ms":2.651696,"user_ms":12.515328,"wall_ms":7.108239064}
+RAW after {"asked_mb":56.08820282,"commits":500,"index_commit_ms":1.645044386,"mode":"small","page_faults":150.992,"prepare_ms":7.61043287,"reload_spans_ms":0.379872728,"reload_traces_ms":0.33747023800000003,"rule_calls":8.568,"rule_ms":1.871088638,"system_ms":1.9052820000000001,"user_ms":13.06666,"wall_ms":6.861005834}
+RAW before {"asked_mb":64.395834162,"commits":500,"index_commit_ms":1.5341107,"mode":"small","page_faults":2340.636,"prepare_ms":12.121005952,"reload_spans_ms":0.371941484,"reload_traces_ms":0.323506934,"rule_calls":8.568,"rule_ms":1.7513202620000001,"system_ms":5.5699,"user_ms":14.23705,"wall_ms":10.237807108}
+RAW before {"asked_mb":64.394086192,"commits":500,"index_commit_ms":1.57181338,"mode":"small","page_faults":2210.576,"prepare_ms":12.474555702,"reload_spans_ms":0.380522022,"reload_traces_ms":0.32969018,"rule_calls":8.568,"rule_ms":1.778468742,"system_ms":5.682502,"user_ms":14.340674000000002,"wall_ms":10.227818124}
+RAW after {"asked_mb":56.07600906,"commits":500,"index_commit_ms":1.5365774760000002,"mode":"small","page_faults":1609.17,"prepare_ms":9.412422635999999,"reload_spans_ms":0.35657903999999996,"reload_traces_ms":0.314077492,"rule_calls":8.568,"rule_ms":1.73602583,"system_ms":4.402388,"user_ms":12.34898,"wall_ms":8.378562886}
+RAW after {"asked_mb":56.093463808,"commits":500,"index_commit_ms":1.607106962,"mode":"small","page_faults":343.066,"prepare_ms":7.502545228,"reload_spans_ms":0.375516686,"reload_traces_ms":0.328427682,"rule_calls":8.568,"rule_ms":1.864609754,"system_ms":2.202694,"user_ms":12.720812,"wall_ms":6.746315854}
+RAW before {"asked_mb":64.39280357599999,"commits":500,"index_commit_ms":1.5491448079999999,"mode":"small","page_faults":2773.766,"prepare_ms":12.600858724,"reload_spans_ms":0.370125482,"reload_traces_ms":0.320349186,"rule_calls":8.568,"rule_ms":1.7588366720000002,"system_ms":6.240748000000001,"user_ms":13.972153999999998,"wall_ms":10.824945498}
+RAW before {"asked_mb":64.391612732,"commits":500,"index_commit_ms":1.562049522,"mode":"small","page_faults":3289.954,"prepare_ms":13.589190242,"reload_spans_ms":0.374554038,"reload_traces_ms":0.324651974,"rule_calls":8.568,"rule_ms":1.7629830979999999,"system_ms":7.159194,"user_ms":14.03987,"wall_ms":11.252205974}
+RAW after {"asked_mb":56.086697522,"commits":500,"index_commit_ms":1.595154184,"mode":"small","page_faults":478.928,"prepare_ms":7.69782611,"reload_spans_ms":0.371357876,"reload_traces_ms":0.329679196,"rule_calls":8.568,"rule_ms":1.821888114,"system_ms":2.366536,"user_ms":12.732179999999998,"wall_ms":6.950899218}
+TABLE small 500: the middle of 7 runs (lowest to highest)
+TABLE   asked_mb                                   64.4 (64.39 to 64.4)                 56.09 (56.08 to 56.09)              
+TABLE   commits                                    500 (500 to 500)                     500 (500 to 500)                    
+TABLE   index_commit_ms                            1.562 (1.534 to 1.589)               1.577 (1.537 to 1.645)              
+TABLE   page_faults                                2211 (292.6 to 3290)                 515 (151 to 1609)                   
+TABLE   prepare_ms                                 12.12 (9.273 to 13.59)               7.9 (7.503 to 9.412)                
+TABLE   reload_spans_ms                            0.3719 (0.365 to 0.3805)             0.3692 (0.3566 to 0.3799)           
+TABLE   reload_traces_ms                           0.3247 (0.3202 to 0.3297)            0.324 (0.3141 to 0.3375)            
+TABLE   rule_calls                                 8.568 (8.568 to 8.568)               8.568 (8.568 to 8.568)              
+TABLE   rule_ms                                    1.769 (1.751 to 1.807)               1.796 (1.736 to 1.871)              
+TABLE   system_ms                                  5.57 (2.128 to 7.159)                2.446 (1.905 to 4.402)              
+TABLE   user_ms                                    14.34 (13.97 to 14.84)               12.72 (12.35 to 13.07)              
+TABLE   wall_ms                                    10.23 (7.636 to 11.25)               6.986 (6.746 to 8.379)              
+RAW before {"mode":"load","segments_after":2,"spans":100000,"system_ms":418.66999999999996,"user_ms":5570.47,"wall_ms":2908.059148}
+RAW after {"mode":"load","segments_after":2,"spans":100000,"system_ms":383.061,"user_ms":5560.29,"wall_ms":2909.849177}
+RAW after {"mode":"load","segments_after":2,"spans":100000,"system_ms":411.534,"user_ms":5604.628,"wall_ms":2916.272615}
+RAW before {"mode":"load","segments_after":2,"spans":100000,"system_ms":427.85200000000003,"user_ms":5517.0109999999995,"wall_ms":2877.779107}
+RAW before {"mode":"load","segments_after":2,"spans":100000,"system_ms":400.205,"user_ms":5568.175,"wall_ms":2962.064876}
+RAW after {"mode":"load","segments_after":2,"spans":100000,"system_ms":408.342,"user_ms":5541.338,"wall_ms":2827.3120440000002}
+RAW after {"mode":"load","segments_after":2,"spans":100000,"system_ms":392.182,"user_ms":5583.698,"wall_ms":2885.2569639999997}
+RAW before {"mode":"load","segments_after":2,"spans":100000,"system_ms":456.273,"user_ms":5589.451,"wall_ms":2916.253358}
+RAW before {"mode":"load","segments_after":2,"spans":100000,"system_ms":416.095,"user_ms":5589.759999999999,"wall_ms":2960.109127}
+RAW after {"mode":"load","segments_after":2,"spans":100000,"system_ms":355.486,"user_ms":5547.02,"wall_ms":2902.559592}
+RAW after {"mode":"load","segments_after":2,"spans":100000,"system_ms":429.93899999999996,"user_ms":5452.784000000001,"wall_ms":2817.482039}
+RAW before {"mode":"load","segments_after":2,"spans":100000,"system_ms":416.34000000000003,"user_ms":5474.055,"wall_ms":2814.526778}
+RAW before {"mode":"load","segments_after":2,"spans":100000,"system_ms":400.871,"user_ms":5568.3550000000005,"wall_ms":2919.566398}
+RAW after {"mode":"load","segments_after":2,"spans":100000,"system_ms":419.453,"user_ms":5546.999,"wall_ms":2938.455555}
+TABLE load 100000: the middle of 7 runs (lowest to highest)
+TABLE   segments_after                             2 (2 to 2)                           2 (2 to 2)                          
+TABLE   spans                                      1e+05 (1e+05 to 1e+05)               1e+05 (1e+05 to 1e+05)              
+TABLE   system_ms                                  416.3 (400.2 to 456.3)               408.3 (355.5 to 429.9)              
+TABLE   user_ms                                    5568 (5474 to 5590)                  5547 (5453 to 5605)                 
+TABLE   wall_ms                                    2916 (2815 to 2962)                  2903 (2817 to 2938)                 
+INSTRUCTIONS before: (small 110) 6939595182 - (small 10) 650577847 = 62,890,173 for each commit
+INSTRUCTIONS after: (small 110) 6101512692 - (small 10) 563332711 = 55,381,800 for each commit
+INSTRUCTIONS before: (load 20000) 10066231311 - (load 500) 418481004 = 494,756 for each span
+INSTRUCTIONS after: (load 20000) 10069518971 - (load 500) 412026582 = 495,256 for each span

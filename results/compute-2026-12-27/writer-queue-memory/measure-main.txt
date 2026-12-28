@@ -1,0 +1,61 @@
+https://github.com/magpiedb/magpie/actions/runs/52275766369
+BUILD /tmp/before: ba21f343 Merge the first load with store once, steps D and D739: a group counts the text as sent, and the facts use the memory that the pieces leave (ANU-72, F216 to F218)
+BUILD /tmp/after: d077bf54 Merge origin/main into compute/writer-queue-memory
+CPU(s):                                  4
+Model name:                              AMD EPYC 9V74 80-Core Processor
+RAW before (empty 100 0) {"live_mb_each": 5.24801476, "resident_mb_each": 6.2283984375, "stores": 100}
+RAW after (empty 100 0) {"live_mb_each": 0.9280147599999999, "resident_mb_each": 1.513359375, "stores": 100}
+RAW after (empty 100 0) {"live_mb_each": 0.9280147599999999, "resident_mb_each": 1.615546875, "stores": 100}
+RAW before (empty 100 0) {"live_mb_each": 5.24801476, "resident_mb_each": 6.0562890625, "stores": 100}
+RAW before (empty 100 0) {"live_mb_each": 5.24806276, "resident_mb_each": 5.849921875, "stores": 100}
+RAW after (empty 100 0) {"live_mb_each": 0.92806276, "resident_mb_each": 1.8215625, "stores": 100}
+TABLE empty 100 0: the middle of 3 runs (lowest to highest)
+TABLE   live_mb_each                               5.248 (5.248 to 5.248)               0.928 (0.928 to 0.9281)
+TABLE   resident_mb_each                           6.056 (5.85 to 6.228)                1.616 (1.513 to 1.822)
+TABLE   stores                                     100 (100 to 100)                     100 (100 to 100)
+RAW before (empty 100 1) {"live_mb_each": 5.25228046, "resident_mb_each": 6.02125, "stores": 100}
+RAW after (empty 100 1) {"live_mb_each": 0.9322804600000001, "resident_mb_each": 1.56953125, "stores": 100}
+RAW after (empty 100 1) {"live_mb_each": 0.9322804600000001, "resident_mb_each": 1.8910546875, "stores": 100}
+RAW before (empty 100 1) {"live_mb_each": 5.25228046, "resident_mb_each": 5.7313671875, "stores": 100}
+RAW before (empty 100 1) {"live_mb_each": 5.25228046, "resident_mb_each": 5.95703125, "stores": 100}
+RAW after (empty 100 1) {"live_mb_each": 0.9322804600000001, "resident_mb_each": 1.6226171875, "stores": 100}
+TABLE empty 100 1: the middle of 3 runs (lowest to highest)
+TABLE   live_mb_each                               5.252 (5.252 to 5.252)               0.9323 (0.9323 to 0.9323)
+TABLE   resident_mb_each                           5.957 (5.731 to 6.021)               1.623 (1.57 to 1.891)
+TABLE   stores                                     100 (100 to 100)                     100 (100 to 100)
+RAW before (small 500) {"asked_mb": 64.406494452, "commits": 500, "page_faults": 183.124, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 60.056701163999996, "commits": 500, "page_faults": 3522.678, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 60.063192878, "commits": 500, "page_faults": 2594.894, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 64.386998898, "commits": 500, "page_faults": 3521.344, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 64.388223676, "commits": 500, "page_faults": 2963.784, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 60.057758998, "commits": 500, "page_faults": 3060.768, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 60.084822876, "commits": 500, "page_faults": 486.136, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 64.386080974, "commits": 500, "page_faults": 3123.996, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 64.39923288, "commits": 500, "page_faults": 2112.332, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 60.059083822, "commits": 500, "page_faults": 3278.284, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 60.052948016, "commits": 500, "page_faults": 3694.848, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 64.38439144, "commits": 500, "page_faults": 3420.41, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 64.400382646, "commits": 500, "page_faults": 1789.51, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 60.054684662, "commits": 500, "page_faults": 3295.07, "rule_calls": 8.568}
+TABLE small 500: the middle of 7 runs (lowest to highest)
+TABLE   asked_mb                                   64.39 (64.38 to 64.41)               60.06 (60.05 to 60.08)
+TABLE   commits                                    500 (500 to 500)                     500 (500 to 500)
+TABLE   page_faults                                2964 (183.1 to 3521)                 3278 (486.1 to 3695)
+TABLE   rule_calls                                 8.568 (8.568 to 8.568)               8.568 (8.568 to 8.568)
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+TABLE load 100000: the middle of 5 runs (lowest to highest)
+TABLE   segments_after                             2 (2 to 2)                           2 (2 to 2)
+TABLE   spans                                      1e+05 (1e+05 to 1e+05)               1e+05 (1e+05 to 1e+05)
+INSTRUCTIONS before: (small 110) 6951234385 - (small 10) 651924072 = 62,993,103 for each commit
+INSTRUCTIONS after: (small 110) 6956529421 - (small 10) 649329846 = 63,071,996 for each commit
+INSTRUCTIONS before: (load 20000) 10533853224 - (load 500) 431242789 = 518,083 for each span
+INSTRUCTIONS after: (load 20000) 10529967156 - (load 500) 429802189 = 517,957 for each span

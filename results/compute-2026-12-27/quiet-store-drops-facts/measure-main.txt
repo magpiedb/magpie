@@ -1,0 +1,52 @@
+https://github.com/magpiedb/magpie/actions/runs/52275766369
+BUILD /tmp/before: 98b3926d Merge compute/meta-json-parsed-once into compute/term-table-start-small
+BUILD /tmp/after: 0bd5615a The decision of the quiet store has its number: D756
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) 6973P-C
+RAW before (quiet 100000 1) {"commit_after_that.facts_read": 0, "commit_after_the_quiet_time.facts_read": 0, "commit_on_old_trace.facts_read": 0, "live_mb": 51.577372, "live_mb_quiet": 51.58719, "resident_mb": 105.02734375, "resident_mb_quiet": 125.04296875, "spans": 100000}
+RAW after (quiet 100000 1) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 51.576169, "live_mb_quiet": 1.124874, "resident_mb": 104.83203125, "resident_mb_quiet": 33.71875, "spans": 100000}
+RAW after (quiet 100000 1) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 51.577388, "live_mb_quiet": 1.124874, "resident_mb": 105.796875, "resident_mb_quiet": 32.984375, "spans": 100000}
+RAW before (quiet 100000 1) {"commit_after_that.facts_read": 0, "commit_after_the_quiet_time.facts_read": 0, "commit_on_old_trace.facts_read": 0, "live_mb": 51.576153, "live_mb_quiet": 51.58719, "resident_mb": 104.2734375, "resident_mb_quiet": 123.44140625, "spans": 100000}
+RAW before (quiet 100000 1) {"commit_after_that.facts_read": 0, "commit_after_the_quiet_time.facts_read": 0, "commit_on_old_trace.facts_read": 0, "live_mb": 51.576153, "live_mb_quiet": 51.58719, "resident_mb": 105.1796875, "resident_mb_quiet": 125.16796875, "spans": 100000}
+RAW after (quiet 100000 1) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 51.576168, "live_mb_quiet": 1.122451, "resident_mb": 104.859375, "resident_mb_quiet": 33.46875, "spans": 100000}
+TABLE quiet 100000 1: the middle of 3 runs (lowest to highest)
+TABLE   commit_after_that.facts_read               0 (0 to 0)                           100 (100 to 100)
+TABLE   commit_after_the_quiet_time.facts_read     0 (0 to 0)                           100 (100 to 100)
+TABLE   commit_on_old_trace.facts_read             0 (0 to 0)                           0 (0 to 0)
+TABLE   live_mb                                    51.58 (51.58 to 51.58)               51.58 (51.58 to 51.58)
+TABLE   live_mb_quiet                              51.59 (51.59 to 51.59)               1.125 (1.122 to 1.125)
+TABLE   resident_mb                                105 (104.3 to 105.2)                 104.9 (104.8 to 105.8)
+TABLE   resident_mb_quiet                          125 (123.4 to 125.2)                 33.47 (32.98 to 33.72)
+TABLE   spans                                      1e+05 (1e+05 to 1e+05)               1e+05 (1e+05 to 1e+05)
+RAW before (quiet 500000 1) {"commit_after_that.facts_read": 0, "commit_after_the_quiet_time.facts_read": 0, "commit_on_old_trace.facts_read": 0, "live_mb": 190.918953, "live_mb_quiet": 190.92947, "resident_mb": 499.82421875, "resident_mb_quiet": 519.91015625, "spans": 500000}
+RAW after (quiet 500000 1) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.919222, "live_mb_quiet": 1.21383, "resident_mb": 497.65234375, "resident_mb_quiet": 78.5234375, "spans": 500000}
+RAW after (quiet 500000 1) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.919877, "live_mb_quiet": 1.212627, "resident_mb": 496.765625, "resident_mb_quiet": 78.06640625, "spans": 500000}
+RAW before (quiet 500000 1) {"commit_after_that.facts_read": 0, "commit_after_the_quiet_time.facts_read": 0, "commit_on_old_trace.facts_read": 0, "live_mb": 190.917617, "live_mb_quiet": 190.99331, "resident_mb": 492.3046875, "resident_mb_quiet": 512.4453125, "spans": 500000}
+RAW before (quiet 500000 1) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.919488, "live_mb_quiet": 190.995181, "resident_mb": 497.67578125, "resident_mb_quiet": 516.87890625, "spans": 500000}
+RAW after (quiet 500000 1) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.919443, "live_mb_quiet": 1.230253, "resident_mb": 493.77734375, "resident_mb_quiet": 78.6328125, "spans": 500000}
+TABLE quiet 500000 1: the middle of 3 runs (lowest to highest)
+TABLE   commit_after_that.facts_read               0 (0 to 100)                         100 (100 to 100)
+TABLE   commit_after_the_quiet_time.facts_read     0 (0 to 100)                         100 (100 to 100)
+TABLE   commit_on_old_trace.facts_read             0 (0 to 0)                           0 (0 to 0)
+TABLE   live_mb                                    190.9 (190.9 to 190.9)               190.9 (190.9 to 190.9)
+TABLE   live_mb_quiet                              191 (190.9 to 191)                   1.214 (1.213 to 1.23)
+TABLE   resident_mb                                497.7 (492.3 to 499.8)               496.8 (493.8 to 497.7)
+TABLE   resident_mb_quiet                          516.9 (512.4 to 519.9)               78.52 (78.07 to 78.63)
+TABLE   spans                                      5e+05 (5e+05 to 5e+05)               5e+05 (5e+05 to 5e+05)
+RAW before (quiet 500000 0) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 0, "commit_on_old_trace.facts_read": 0, "live_mb": 190.920277, "live_mb_quiet": 190.938354, "resident_mb": 461.07421875, "resident_mb_quiet": 481.08984375, "spans": 500000}
+RAW after (quiet 500000 0) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.925167, "live_mb_quiet": 1.221963, "resident_mb": 463.33203125, "resident_mb_quiet": 83.109375, "spans": 500000}
+RAW after (quiet 500000 0) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.918951, "live_mb_quiet": 1.219541, "resident_mb": 462.2109375, "resident_mb_quiet": 82.96484375, "spans": 500000}
+RAW before (quiet 500000 0) {"commit_after_that.facts_read": 0, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.920668, "live_mb_quiet": 191.001499, "resident_mb": 464.7265625, "resident_mb_quiet": 483.90625, "spans": 500000}
+RAW before (quiet 500000 0) {"commit_after_that.facts_read": 0, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.926002, "live_mb_quiet": 191.006833, "resident_mb": 460.84375, "resident_mb_quiet": 479.99609375, "spans": 500000}
+RAW after (quiet 500000 0) {"commit_after_that.facts_read": 100, "commit_after_the_quiet_time.facts_read": 100, "commit_on_old_trace.facts_read": 0, "live_mb": 190.927198, "live_mb_quiet": 1.235964, "resident_mb": 462.59765625, "resident_mb_quiet": 81.9375, "spans": 500000}
+TABLE quiet 500000 0: the middle of 3 runs (lowest to highest)
+TABLE   commit_after_that.facts_read               0 (0 to 100)                         100 (100 to 100)
+TABLE   commit_after_the_quiet_time.facts_read     100 (0 to 100)                       100 (100 to 100)
+TABLE   commit_on_old_trace.facts_read             0 (0 to 0)                           0 (0 to 0)
+TABLE   live_mb                                    190.9 (190.9 to 190.9)               190.9 (190.9 to 190.9)
+TABLE   live_mb_quiet                              191 (190.9 to 191)                   1.222 (1.22 to 1.236)
+TABLE   resident_mb                                461.1 (460.8 to 464.7)               462.6 (462.2 to 463.3)
+TABLE   resident_mb_quiet                          481.1 (480 to 483.9)                 82.96 (81.94 to 83.11)
+TABLE   spans                                      5e+05 (5e+05 to 5e+05)               5e+05 (5e+05 to 5e+05)
+INSTRUCTIONS before: (small 110) 5092528123 - (small 10) 456296323 = 46,362,318 for each commit
+INSTRUCTIONS after: (small 110) 5091097044 - (small 10) 454821274 = 46,362,758 for each commit

@@ -22,7 +22,6 @@
 //! alone), one batch at a time under the scan lock of the store. A test sets one byte when the count of the words
 //! of a pattern must be of one text.
 
-use std::borrow::Cow;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, OnceLock};
 
@@ -32,7 +31,7 @@ use tantivy::schema::Schema;
 use tantivy::tokenizer::TokenizerManager;
 use tantivy::{BitSet, DocId, DocSet, Index, Searcher, SeekDangerResult, SegmentReader, SingleSegmentIndexWriter, TantivyDocument, TERMINATED};
 
-use crate::owners::{Counts, Texts, CALL_CACHE};
+use crate::owners::{Counts, Owners, Texts, CALL_CACHE};
 use crate::scan::Scan;
 use crate::scan_stream::error;
 use crate::span::{f, Fields};
@@ -195,7 +194,7 @@ impl ReferenceWeight {
         let mut next = 0;
         while next < candidates.len() || waiting.is_some() {
             let _turn = self.state.turn(); // ONE batch in work in the store; let go at the end of this loop
-            let mut texts = Texts::new(self.fields, Cow::Borrowed(searcher.segment_readers()), CALL_CACHE, self.counts.clone(), crate::packs::Set::none());
+            let mut texts = Texts::new(self.fields, Owners::Commit(searcher), CALL_CACHE, self.counts.clone(), crate::packs::Set::none());
             let mut small = self.small()?;
             let add = |small: &mut Small, doc: DocId, text: String| -> tantivy::Result<()> {
                 let mut d = TantivyDocument::default();

@@ -168,19 +168,27 @@ async fn a_page_is_the_page_of_get_span_for_each_row() {
     assert!(had.iter().all(|n| *n > 0), "a case that never came: {had:?}");
 }
 
-/// (blocks unpacked, the most bytes at one time) of one page of 50 rows.
-async fn work(st: &Arc<Store>) -> (usize, isize) {
+/// (blocks unpacked, the most bytes at one time) of one page of 50 rows: the first page of a store that was just opened,
+/// and the same page again (the store keeps up to 32 MiB of the blocks that its reads unpacked, D721). And the owners
+/// that the first page read.
+async fn work(dir: &std::path::Path) -> ([(usize, isize); 2], u64) {
+    let st = Arc::new(Store::open(dir, Options { read_only: true, ..Options::default() }).unwrap());
     let app = Server::new(st.clone(), 16 << 20).with_mcp().http();
     let args = json!({"traceId": "a", "limit": 50, "textChars": 20});
-    get_trace(&app, args.clone()).await; // the files of the segments are open now
-    (BLOCKS.store(0, SeqCst), LIVE.store(0, SeqCst), PEAK.store(0, SeqCst));
-    ON.store(true, SeqCst);
-    let v = get_trace(&app, args).await;
-    ON.store(false, SeqCst);
-    assert_eq!(v["spans"].as_array().unwrap().len(), 50);
-    let got = (BLOCKS.load(SeqCst), PEAK.load(SeqCst));
-    println!("{} blocks unpacked, {} bytes at the most", got.0, got.1);
-    got
+    let (mut got, mut owners) = ([(0, 0); 2], 0);
+    for (i, work) in got.iter_mut().enumerate() {
+        (BLOCKS.store(0, SeqCst), LIVE.store(0, SeqCst), PEAK.store(0, SeqCst));
+        ON.store(true, SeqCst);
+        let v = get_trace(&app, args.clone()).await;
+        ON.store(false, SeqCst);
+        assert_eq!(v["spans"].as_array().unwrap().len(), 50);
+        *work = (BLOCKS.load(SeqCst), PEAK.load(SeqCst));
+        println!("{} blocks unpacked, {} bytes at the most", work.0, work.1);
+        if i == 0 {
+            owners = testing::owner_counts(&st)[3];
+        }
+    }
+    (got, owners)
 }
 
 #[tokio::test]
@@ -193,29 +201,31 @@ async fn a_page_unpacks_each_block_once_and_holds_few() {
         s.input = text(&mut x, n);
         s
     };
-    // 60 spans of 14 KB: one block. One read for the parents (`trace_spans`), one for the texts; before: 1 + 50.
+    // 60 spans of 14 KB: one block, for the parents (`trace_spans`) and for the texts; before: 1 + 50.
     let dir = tempfile::tempdir().unwrap();
     let st = open(dir.path(), false, BLOCK);
     st.write((0..60).map(|i| span(i, 2_000))).unwrap();
     st.commit().unwrap();
-    let (blocks, _) = work(&st).await;
-    assert!((1..=4).contains(&blocks), "{blocks} blocks unpacked for 50 spans of one block");
+    let ([(blocks, _), again], _) = work(dir.path()).await;
+    assert_eq!((blocks, again.0), (1, 0), "blocks unpacked for 50 spans of one block, and for the same page again");
 
-    // Pieces, 10 segments: the owner of a text is in the first, and in each a block for its own spans.
+    // Pieces, 7 segments: the owner of a text is in the first, and in each a block for its own spans. Not 8: a merge of
+    // the store that is open here unpacks blocks too, and the counts are of the process.
     let dir = tempfile::tempdir().unwrap();
     let st = open(dir.path(), true, BLOCK);
-    let again: Vec<String> = (0..10).map(|k| span(k, 6_000).input).collect();
-    for c in 0..10u64 {
-        let rows = (0..6u64).map(|k| {
-            let mut s = span(c * 6 + k, 14_000);
-            s.input = again[((c + k) % 10) as usize].clone() + &s.input;
+    let again: Vec<String> = (0..8).map(|k| span(k, 6_000).input).collect();
+    for c in 0..7u64 {
+        let rows = (0..8u64).map(|k| {
+            let mut s = span(c * 8 + k, 11_000);
+            s.input = again[((c + k) % 8) as usize].clone() + &s.input;
             s
         });
         st.write(rows.collect::<Vec<_>>()).unwrap();
         st.commit().unwrap();
     }
-    let before = testing::owner_counts(&st)[3];
-    let (_, peak) = work(&st).await;
-    assert!(testing::owner_counts(&st)[3] > before, "no owner read: the case asks nothing");
+    let ([(blocks, peak), again], owners) = work(dir.path()).await;
+    assert!(owners > 0, "no owner read: the case asks nothing");
+    // 8 spans in each segment: the 50 rows are in 7 of them, and so are their owners.
+    assert_eq!((blocks, again.0), (7, 0), "blocks unpacked, and for the same page again");
     assert!(peak < 24 * BLOCK as isize, "{peak} bytes at one time");
 }

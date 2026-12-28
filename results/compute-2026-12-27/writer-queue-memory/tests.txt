@@ -1,0 +1,28 @@
+https://github.com/magpiedb/magpie/actions/runs/52084150825
+== crash: success
+   CRASH --durability disk
+   acknowledged_writes_lost 0, acknowledged_writes_total 1084, failures []
+   CRASH --durability os
+   acknowledged_writes_lost 0, acknowledged_writes_total 1084, failures []
+   CRASH --durability disk --pieces
+   acknowledged_writes_lost 0, acknowledged_writes_total 802, failures []
+   CRASH --durability disk --seed 2 --workload repeated-history
+   acknowledged_writes_lost 0, acknowledged_writes_total 858, failures []
+== core_(model_2): success
+   18 passed, 0 failed, 0 ignored
+== core_(rest): success
+   857 passed, 0 failed, 41 ignored
+== load_memory_(1): success
+   1 passed, 0 failed, 0 ignored
+== load_memory_(3): success
+   1 passed, 0 failed, 0 ignored
+== load_memory_(2): success
+   1 passed, 0 failed, 0 ignored
+== core_(slow): success
+   116 passed, 0 failed, 5 ignored
+== tantivy: success
+   279 passed, 0 failed, 2 ignored
+== core_(scan): success
+   10 passed, 0 failed, 2 ignored
+== core_(model_1): success
+   6 passed, 0 failed, 0 ignored

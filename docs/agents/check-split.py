@@ -21,6 +21,8 @@ FILES = (["AGENTS.md", "CLAUDE.md"]
          + ["docs/agents/commands.md", "docs/agents/lessons.md"])
 # Old lines reworded on purpose: old line -> reason. Empty: nothing was reworded.
 ALLOW = {
+    "- The reader's block cache is bounded in bytes (`doc_cache_blocks`, D70). If the default block size changes, read that function.":
+        "since D721 (F205, 2026-12-27) the unpacked blocks of all segments have one limit in bytes: the line names `UNPACKED_BYTES`",
     "bench/report.mjs    results/*.json -> results/TABLES.md":
         "results/TABLES.md is the fair race on AWS since 2026-12-06 (ANU-70, F105); report.mjs prints the old laptop tables, kept in results/TABLES-old-laptop.md",
     "node bench/report.mjs > results/TABLES.md":
@@ -28,7 +30,7 @@ ALLOW = {
     'docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md, DESIGN-PIECES.md (the design for "store and index a repeated piece once", ANU-72: its build step 1, the file format of schema 10, is in the store (F56); nothing is cut yet; its sizes are from the bench; the counting programs are in `bench/pieces-estimate/`); market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them':
         "docs/QUICKSTART.md was replaced by the user guide docs/guide/ (LAUNCH item 15, 2026-12-04): the layout line names guide/",
     '3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).':
-        "the variant `zstd` is the old default (zstd 3, 16 KB blocks); the step now names the default, zstd9-b1048576",
+        "the variant `zstd` is the old default (zstd 3, 16 KB blocks); the step now names the default, zstd9-b1048576; since 2026-12-27 GitHub runs the whole suite, not the laptop",
     "- Schema 10 (ANU-72 build step 1, D80 to D82, F56) is the file format of pieces. In every store of the product its 11 fields of pieces (`f::PIECE_COLUMNS`, `PIECE_ENDS`, `R_PIECE`, `PIECE_WORDS` in `span.rs`; the last 11 of the schema) are empty, no text is cut, and `Options::pieces` changes nothing. `Fields` has handles for the eight that build step 2 fills (`p`, `o`, `r`, `r_end`: input, output), none yet for `r_piece` and the words fields.":
         "the file format is schema 11 since ANU-72 build step 3, gate 1 (F60): 15 fields of pieces, and `Fields` has a handle for each",
     "- A text that is empty has no value (`Fields::to_doc`). Never `add_text` an empty `input` or `output`: an empty value is a gap of 4,096 positions between two runs of pieces. `has_input` and `has_output` say what the span has.":

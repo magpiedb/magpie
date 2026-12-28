@@ -1,0 +1,62 @@
+https://github.com/magpiedb/magpie/actions/runs/52275766369
+BUILD /tmp/before: d077bf54 Merge origin/main into compute/writer-queue-memory
+BUILD /tmp/after: e3052884 Merge compute/writer-queue-memory into compute/meta-json-parsed-once
+CPU(s):                                  4
+Model name:                              AMD EPYC 9V74 80-Core Processor
+RAW before (small 500) {"asked_mb": 60.077801454, "commits": 500, "page_faults": 1248.746, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 58.64405053, "commits": 500, "page_faults": 3178.89, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 58.669365404, "commits": 500, "page_faults": 1468.006, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 60.086562528, "commits": 500, "page_faults": 136.98, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 60.081883774000005, "commits": 500, "page_faults": 1526.6, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 58.679347584000006, "commits": 500, "page_faults": 256.726, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 58.6677132, "commits": 500, "page_faults": 1619.484, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 60.051080698, "commits": 500, "page_faults": 3803.954, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 60.071665108, "commits": 500, "page_faults": 1964.4, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 58.681629084, "commits": 500, "page_faults": 339.216, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 58.680472654, "commits": 500, "page_faults": 714.528, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 60.05155778, "commits": 500, "page_faults": 3531.702, "rule_calls": 8.568}
+RAW before (small 500) {"asked_mb": 60.053883662, "commits": 500, "page_faults": 3469.354, "rule_calls": 8.568}
+RAW after (small 500) {"asked_mb": 58.641952756, "commits": 500, "page_faults": 3477.91, "rule_calls": 4.284}
+TABLE small 500: the middle of 7 runs (lowest to highest)
+TABLE   asked_mb                                   60.07 (60.05 to 60.09)               58.67 (58.64 to 58.68)
+TABLE   commits                                    500 (500 to 500)                     500 (500 to 500)
+TABLE   page_faults                                1964 (137 to 3804)                   1468 (256.7 to 3478)
+TABLE   rule_calls                                 8.568 (8.568 to 8.568)               4.284 (4.284 to 4.284)
+RAW before (segments 8 200) {"asked_mb": 60.127710585, "commits": 200, "page_faults": 559.455, "rule_calls": 8.56, "segments.0": 8, "segments.1": 8}
+RAW after (segments 8 200) {"asked_mb": 58.715707065, "commits": 200, "page_faults": 528.38, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8}
+RAW after (segments 8 200) {"asked_mb": 58.677492435000005, "commits": 200, "page_faults": 3604.42, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8}
+RAW before (segments 8 200) {"asked_mb": 60.1286724, "commits": 200, "page_faults": 392.425, "rule_calls": 8.56, "segments.0": 8, "segments.1": 8}
+RAW before (segments 8 200) {"asked_mb": 60.12600447, "commits": 200, "page_faults": 707.965, "rule_calls": 8.56, "segments.0": 8, "segments.1": 8}
+RAW after (segments 8 200) {"asked_mb": 58.690903755, "commits": 200, "page_faults": 2514.225, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8}
+RAW after (segments 8 200) {"asked_mb": 58.70108554, "commits": 200, "page_faults": 1671.085, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8}
+RAW before (segments 8 200) {"asked_mb": 60.098214295, "commits": 200, "page_faults": 3282.465, "rule_calls": 8.56, "segments.0": 8, "segments.1": 8}
+RAW before (segments 8 200) {"asked_mb": 60.118888, "commits": 200, "page_faults": 1153.11, "rule_calls": 8.56, "segments.0": 8, "segments.1": 8}
+RAW after (segments 8 200) {"asked_mb": 58.692288445, "commits": 200, "page_faults": 2154.32, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8}
+RAW after (segments 8 200) {"asked_mb": 58.687996354999996, "commits": 200, "page_faults": 2545.58, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8}
+RAW before (segments 8 200) {"asked_mb": 60.09607213500001, "commits": 200, "page_faults": 3592.91, "rule_calls": 8.56, "segments.0": 8, "segments.1": 8}
+RAW before (segments 8 200) {"asked_mb": 60.103091535000004, "commits": 200, "page_faults": 3161.555, "rule_calls": 8.56, "segments.0": 8, "segments.1": 8}
+RAW after (segments 8 200) {"asked_mb": 58.686427970000004, "commits": 200, "page_faults": 2786.26, "rule_calls": 4.28, "segments.0": 8, "segments.1": 8}
+TABLE segments 8 200: the middle of 7 runs (lowest to highest)
+TABLE   asked_mb                                   60.12 (60.1 to 60.13)                58.69 (58.68 to 58.72)
+TABLE   commits                                    200 (200 to 200)                     200 (200 to 200)
+TABLE   page_faults                                1153 (392.4 to 3593)                 2514 (528.4 to 3604)
+TABLE   rule_calls                                 8.56 (8.56 to 8.56)                  4.28 (4.28 to 4.28)
+TABLE   segments.0                                 8 (8 to 8)                           8 (8 to 8)
+TABLE   segments.1                                 8 (8 to 8)                           8 (8 to 8)
+RAW before (segments 71 100) {"asked_mb": 62.294237110000005, "commits": 100, "page_faults": 2794.4, "rule_calls": 8.54, "segments.0": 71, "segments.1": 8}
+RAW after (segments 71 100) {"asked_mb": 60.793407550000005, "commits": 100, "page_faults": 3154.81, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8}
+RAW after (segments 71 100) {"asked_mb": 60.27471421999999, "commits": 100, "page_faults": 208.41, "rule_calls": 4.28, "segments.0": 71, "segments.1": 8}
+RAW before (segments 71 100) {"asked_mb": 62.29478132, "commits": 100, "page_faults": 2610.69, "rule_calls": 8.54, "segments.0": 71, "segments.1": 8}
+RAW before (segments 71 100) {"asked_mb": 61.95358045, "commits": 100, "page_faults": 514.87, "rule_calls": 8.54, "segments.0": 71, "segments.1": 8}
+RAW after (segments 71 100) {"asked_mb": 60.797549200000006, "commits": 100, "page_faults": 3260.72, "rule_calls": 4.27, "segments.0": 71, "segments.1": 8}
+TABLE segments 71 100: the middle of 3 runs (lowest to highest)
+TABLE   asked_mb                                   62.29 (61.95 to 62.29)               60.79 (60.27 to 60.8)
+TABLE   commits                                    100 (100 to 100)                     100 (100 to 100)
+TABLE   page_faults                                2611 (514.9 to 2794)                 3155 (208.4 to 3261)
+TABLE   rule_calls                                 8.54 (8.54 to 8.54)                  4.27 (4.27 to 4.28)
+TABLE   segments.0                                 71 (71 to 71)                        71 (71 to 71)
+TABLE   segments.1                                 8 (8 to 8)                           8 (8 to 8)
+INSTRUCTIONS before: (small 110) 6954697916 - (small 10) 649737359 = 63,049,606 for each commit
+INSTRUCTIONS after: (small 110) 5935519507 - (small 10) 543602723 = 53,919,168 for each commit
+INSTRUCTIONS before: (segments 8 60) 5636570453 - (segments 8 10) 2001939647 = 72,692,616 for each commit
+INSTRUCTIONS after: (segments 8 60) 4996407225 - (segments 8 10) 1821430982 = 63,499,525 for each commit

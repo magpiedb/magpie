@@ -4607,6 +4607,7 @@ fn groups(seed: u64, cfg: Cfg, opts: &Options) -> Option<testing::BulkLimits> {
         start_bytes: [0, 0, 2_000][pick(6, 3) as usize],
         commit_text: if small_queue && pick(7, 2) == 0 { 3_000 } else { 1 << 40 },
         commit_facts: 1 << 40,
+        pieces_bytes: 0,
         commit_log: 1 << 40,
         max_wait_ms: 100,
         slow_ms: pick(2, 3),
@@ -4628,6 +4629,20 @@ static CUT_GROUPS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomi
 /// written whole because the trace does not share or the hour is PLAIN, traces loaded from the index.
 const MODEL_SEEN: std::ops::Range<u64> = 8000..8016;
 static SEEN_DONE: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// The seeds of `model_rest`. RESTED: the traces that were in the store when it had a rest and that the next commit
+/// changed, in stores with pieces and in stores without.
+const MODEL_REST: std::ops::Range<u64> = 10_000..10_016;
+static RESTED: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+/// Waits until the store has let go of all that it caches of its traces (`Writer::rest`). Every write is in a commit.
+fn wait_for_a_rest(ctx: &str, st: &Store) {
+    let start = Instant::now();
+    while testing::cached(st) > 0 {
+        assert!(start.elapsed() < Duration::from_secs(60), "{ctx}: a quiet store still caches {} traces and rows", testing::cached(st));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 /// `least`: the least of the commits, when this test runs alone.
 fn print_cut_groups(test: &str, least: u64) {
@@ -4658,10 +4673,15 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     // crash copies and the store that an export is loaded into too. Such a case says for itself if it cuts: half
     // of the seeds of `model_rebuild` do, whatever the switch of the whole run is.
     testing::DIRTY.set(if !cfg.rebuild { 0 } else if seed % 4 == 0 { 1 } else { seed });
-    let opts = match cfg.cut || cfg.rebuild {
+    // The stores of `model_rest` have a "minute" of 1 ms, so a rest comes 15 ms after a write. Nothing else takes their
+    // traces out of the cache.
+    let rests = MODEL_REST.contains(&seed);
+    testing::REST_MS.set(rests as u64);
+    let opts = match cfg.cut || cfg.rebuild || rests {
         true => Options { pieces: cfg.cut, ..opts_for(seed) },
         false => opts_for(seed),
     };
+    let opts = if rests { Options { trace_cache_spans: Options::default().trace_cache_spans, ..opts } } else { opts };
     #[cfg(feature = "test-next-format")]
     let opts = Options { pack_after: (cfg.packs && seed % 3 == 0).then_some(Duration::ZERO), ..opts };
     testing::BULK.set(groups(seed, cfg, &opts));
@@ -4729,7 +4749,16 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     for c in 0..commits {
         // hist[i]: the last commit plus the first i writes since
         let mut hist = vec![m.vis.clone()];
+        let mut rested = rests && g.r.chance(75);
+        if rested {
+            log!("REST");
+            wait_for_a_rest(&ctx(c, "a rest"), &st);
+        }
         for _ in 0..1 + g.r.below(8) {
+            if rests && g.r.chance(10) {
+                log!("PAUSE"); // with writes that no commit holds a rest takes only the tables
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let op = apply_random_op(&mut g, &st, control.as_ref(), &mut m.cur);
             hist.extend(op.between);
             hist.push(m.cur.clone());
@@ -4739,6 +4768,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 count_previews(&m.vis, &m.cur);
                 m.vis = m.cur.clone();
                 hist = vec![m.vis.clone()];
+                rested = false;
                 verify(&ctx(c, "after a call that commits (drop_before, delete_traces)"), &st, &m.vis, &g.tids, &[]);
                 same_documents(c, "after a call that commits (drop_before, delete_traces)", &st, &control);
             }
@@ -4801,6 +4831,11 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         }
         count_moves(&opts, &m.vis, &m.cur);
         count_previews(&m.vis, &m.cur);
+        if rested {
+            let (old, now) = (m.vis.by_trace(), m.cur.by_trace());
+            let changed = old.iter().filter(|(t, spans)| now.get(*t).is_some_and(|n| n != *spans)).count();
+            RESTED[!opts.pieces as usize].fetch_add(changed, Ordering::Relaxed);
+        }
         m.vis = m.cur.clone();
         if cfg.cut {
             g.cut_needles(&m.vis);
@@ -5762,8 +5797,10 @@ fn model_cut() {
         // after a reopen (144 loads; 185 refused over a limit: the small trace caches of the seeds; 283 stored documents
         // read); one reopen in four writes whole texts with pieces off, so mixed hours are loaded too. The load takes
         // cases from row 2 and from "the trace does not share": row 2 hard 14, row 2 proved 34, whole 450 (the floors
-        // of those three are half of that now).
-        for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 225), (12, 20), (15, 400), (16, 6), (17, 7), (18, 17), (19, 40), (20, 50), (23, 8), (24, 70), (25, 90), (27, 140)] {
+        // of those three are half of that now). 2026-12-28: row 2 hard was 6 in four runs of the same seeds and 11 in two, on
+        // two builds; it depends on which thread is first. Its floor is half of the lowest. The texts written to a dirty
+        // hour (19) too: 37 in the whole suite on a busy machine, 41 and 42 for this test alone, one build.
+        for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 225), (12, 20), (15, 400), (16, 6), (17, 3), (18, 17), (19, 18), (20, 50), (23, 8), (24, 70), (25, 90), (27, 140)] {
             assert!(done[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::PIECE_NAMES[i], done[i]);
         }
         for (i, floor) in [(1, 350), (2, 850), (4, 250), (6, 300), (7, 45), (8, 200), (9, 14)] {
@@ -5791,6 +5828,23 @@ fn model_seen() {
 }
 /// This test alone: see the line it prints. A floor is about half of it.
 const SEEN_FLOORS: [u64; 5] = [150, 100, 20, 60, 20];
+
+/// Stores that get quiet between their commits and let go of all that they cache of their traces (`Writer::rest`,
+/// D756), with pieces (even seeds) and without. The next commit plans with what the index says: every answer must
+/// still be the reference's.
+#[test]
+fn model_rest() {
+    par(seeds(MODEL_REST), |seed| {
+        let i = seed as usize;
+        let cfg = Cfg { big_numbers: seed % 8 >= 6, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 6][i / 2 % 2], big_traces: seed % 8 < 4, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0, packs: false };
+        run_case(seed, cfg, 2 + i % 5, 10, 15)
+    });
+    let n = RESTED.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("model_rest: traces that the commit after a rest changed: {} in stores with pieces, {} without", n[0], n[1]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || n.iter().all(|n| *n >= RESTED_FLOOR), "too few old traces were changed after a rest: {n:?}");
+}
+/// This test alone: see the line it prints. A floor is about half of it.
+const RESTED_FLOOR: usize = 40;
 
 /// Check 5 of docs/DESIGN-PIECES.md 12.1 (ANU-72 build step 3, change 3a-2): A FORCED REBUILD CHANGES NOTHING. In
 /// seeds of their own the stores mark trace hours dirty by themselves (`Cfg::rebuild`), so commits delete hours and
