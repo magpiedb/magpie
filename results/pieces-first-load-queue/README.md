@@ -6,6 +6,7 @@ One laptop on AC power, one session (16:55 to 17:04), 3 rounds, the two builds i
 |---|---|
 | `off/`, `on/` | pieces off and on. In each: `r<round>-p0` is dab44703 (`main`), `r<round>-p1` is 8296b858 (D750, D751, D752) |
 | `log.txt` | the start, the end and the load of the laptop for each run |
+| `heavy-alone/` | the same for `heavy` alone: 5 rounds, 17:07 to 17:14. In the first run `heavy` was 6% slower with a wide range, and here it is equal |
 
 The run and the medians: `ab-two.sh` and `sum-two.py` of `results/pieces-first-load-ab/`. The column "off" is dab44703, and "on" is 8296b858.
 

@@ -12800,7 +12800,7 @@ Shares in percent, with D739 and pieces on:
 **Status: MEASURED.** Date: 2026-12-28. One laptop, 10 CPUs. Decisions D751 and D752.
 
 - The times before D752: 15:43 to 15:52, on battery power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-ahead/`.
-- The times with D752: 16:55 to 17:04, on AC power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-queue/`.
+- The times with D752: 16:55 to 17:04, on AC power, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-queue/`. `heavy` alone, 5 rounds: `heavy-alone/` there.
 - The peak memory: a later run, with other work. File: `memory.txt` there.
 - The shares of samples: with other work, one run for each number. Files: `results/anu72-writes/load-phases-ahead.txt`, `load-groups.jsonl`.
 
@@ -12858,9 +12858,16 @@ Peak memory in MB (`ru_maxrss`), two runs each:
 
 Without pieces the loads took 0.96 to 1.02 times as long. The segments are the same, and the bytes on disk are within 0.002%.
 
-**`heavy` is OPEN.** Its median is 6% slower than `main`, but its best round is faster than each round of `main`. One write of `heavy` takes about 50 MiB of the queue, so its limit is three writes, and before it was five. If that is the cause is not measured.
+**`heavy` alone, 5 rounds more.** The 1.06 did not come again. 17:07 to 17:14, on AC power, the two builds in turns, median of 5:
 
-**The peak in the same run**, median of 3, `ru_maxrss` in MB:
+| `heavy` | Before (range) | Now (range) | Now / before |
+|---|---|---|---|
+| With pieces | 12.91 s (12.49 to 13.19) | 12.67 s (12.39 to 13.47) | 0.98 |
+| Without pieces | 10.45 s (10.18 to 10.84) | 10.70 s (10.04 to 11.01) | 1.02 |
+
+The ranges overlap in both rows, so `heavy` is equal. With pieces it takes 1.18 times as long as without in this run (before: 1.24). The peak with pieces is 1,373 MB (before: 1,400).
+
+**The peak in the run of all five sets**, median of 3, `ru_maxrss` in MB:
 
 | Set | Without pieces, now | With pieces, before | With pieces, now |
 |---|---|---|---|
