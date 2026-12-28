@@ -294,3 +294,40 @@ fn plain_frame(pack: &Pack, bytes: &[u8]) -> Vec<u8> {
     };
     unpack.decompress(packed, f.plain as usize).unwrap()
 }
+
+/// The stand-in (docs/agent-pack-purge.md): two live rows shared a text with a dead row, and not with each other in
+/// the old file. The first of them in the file takes the text, and the second shares it with the first: the text is
+/// in the new file once. Read from the plain bytes of the frame.
+#[test]
+fn a_text_that_two_live_rows_shared_with_a_dead_row_is_written_once() {
+    let dir = Dir::new("stand-in");
+    let shape = Shape { level: 3, ..SHAPE };
+    let mut w = Writer::new(&dir.0, shape).unwrap();
+    let a = "the first part of the rules, long enough to share. ";
+    let b = "the second part of the rules, as long as the first. ";
+    // The parent has both parts. One row shares the first part with it, the other row both parts: so neither is
+    // the nearest row of the other, and both hang on the parent.
+    let inputs = [format!("{a}{b}and its own end. "), format!("{a}x1. "), format!("{a}{b}y2. ")];
+    for (i, input) in inputs.iter().enumerate() {
+        assert!(w.row(input, &format!("o{i}"), 1000 + i as i64).unwrap().is_none());
+    }
+    let numbers = w.end_trace().unwrap().to_vec();
+    assert_eq!(numbers, [0, 2, 1], "the row that shares more comes first in the file");
+    let path = dir.0.join("g0.pack");
+    let old_made = w.finish(&path, 7, 0).unwrap();
+    let pack = Pack::open(Box::new(std::fs::read(&path).unwrap()), 7, 0).unwrap();
+    let frame = pack.frame(0).unwrap();
+    assert!(frame.row(1).unwrap().up == 0 && frame.row(2).unwrap().up == 0, "both rows hang on the parent in the old file");
+    let live = [None, Some(1002), Some(1001)];
+    let (bytes, made) = again(&dir, &pack, &live, 1, shape);
+    let new = Pack::open(Box::new(bytes.clone()), 7, 1).unwrap();
+    let plain = plain_frame(&new, &bytes);
+    let heads = &plain[3..3 + plain[1] as usize];
+    let (long, short) = (inputs[2].len() as u8, a.len() as u8);
+    assert!(long < 128 && plain[2] < 128, "one byte for each length of this test");
+    assert_eq!(heads, &[0, 0, 0, 0, long, 2, 1, long - short, 4, 2], "the dead parent; the row with both parts as a root; the other row shares the first part with it");
+    assert_eq!(made.new_text, inputs[2].len() as u64 + 4 + 4, "the first part is in the file once");
+    assert!(made.new_text < old_made.new_text);
+    let got = texts(&new);
+    assert_eq!((got[0].0.as_str(), got[1].0.as_str(), got[2].0.as_str()), ("", inputs[2].as_str(), inputs[1].as_str()));
+}
