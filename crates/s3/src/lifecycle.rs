@@ -12,6 +12,7 @@
 
 use std::time::Duration;
 
+use crate::plant;
 use object_store::aws::AmazonS3;
 use object_store::client::{ClientOptions, HttpConnector, HttpRequest, HttpRequestBody, ReqwestConnector};
 use object_store::path::Path as Key;
@@ -34,10 +35,16 @@ fn inner<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
     xml.split(open.as_str()).skip(1).filter_map(|rest| rest.split_once(close.as_str()).map(|(text, _)| text)).collect()
 }
 
-/// The verdict of a `LifecycleConfiguration` document for the objects under `folder` (`<prefix>/cluster/`).
+/// The verdict of a `LifecycleConfiguration` document for the objects under `folder` (`<prefix>/cluster/`). A document in
+/// another form (a service that is not Amazon S3 can have its own) is `NotTold`: nobody knows then what its rules delete.
 fn judge(xml: &str, folder: &str) -> Verdict {
     let text = |xml: &str, tag: &str| inner(xml, tag).first().map_or(String::new(), |s| s.trim().replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"));
-    for rule in inner(xml, "Rule") {
+    let rules = inner(xml, "Rule");
+    let known = xml.contains("LifecycleConfiguration") && xml.matches("<Rule").count() == rules.len() && rules.iter().all(|r| ["Enabled", "Disabled"].contains(&text(r, "Status").as_str()));
+    if !known && !plant("any-lifecycle-form") {
+        return Verdict::NotTold(200);
+    }
+    for rule in rules {
         let prefix = text(rule, "Prefix"); // in its `Filter`, or (the old form) in the rule; none: every object
         let expires = inner(rule, "Expiration").iter().any(|e| e.contains("<Days>") || e.contains("<Date>"));
         let moves = !inner(rule, "Transition").is_empty();
@@ -108,5 +115,16 @@ mod tests {
         let Verdict::Refused(why) = judge(&[rule("a", "Enabled", &at("logs/"), days), rule("b &amp; c", "Enabled", "", days)]) else { panic!("not refused") };
         assert!(why.contains("\"b & c\"") && why.contains("team/a/cluster/"), "{why}");
         assert_eq!(judge(&[]), Verdict::Fine);
+    }
+
+    /// "I do not understand the rules" is not "no rule can delete the log".
+    #[test]
+    fn rules_in_a_form_that_is_not_known_are_not_fine() {
+        let gcs = "<?xml version=\"1.0\"?><LifecycleConfiguration><Rule><Action><Delete/></Action><Condition><Age>30</Age></Condition></Rule></LifecycleConfiguration>";
+        let attribute = "<LifecycleConfiguration><Rule a=\"b\"><Status>Enabled</Status><Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>";
+        for other in [gcs, attribute, "", "{\"rules\": []}", "<html>welcome</html>"] {
+            assert_eq!(judge(other, "team/a/cluster/"), Verdict::NotTold(200), "{other}");
+        }
+        assert_eq!(judge("<LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"/>", "team/a/cluster/"), Verdict::Fine);
     }
 }

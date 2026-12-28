@@ -824,12 +824,17 @@ pub fn a_lifecycle_rule_stops_the_start(env: &Env) -> Res<Value> {
     proxy.add(Rule::on("GET", "lifecycle", Fault::Refuse { status: 403, body: magpie_s3_fault::aws_error("AccessDenied", "Access Denied") }));
     let (code, text) = refused(env, bin, &args)?;
     ensure!(code != 0 && text.contains("--s3-no-lifecycle-rule") && text.contains("s3:GetLifecycleConfiguration"), "a bucket that does not tell: {code} {text}");
+    // A service that does not know the question, and never will.
+    proxy.clear();
+    proxy.add(Rule::on("GET", "lifecycle", Fault::Refuse { status: 501, body: magpie_s3_fault::aws_error("NotImplemented", "A header you provided implies functionality that is not implemented") }));
+    let (code, text) = refused(env, bin, &args)?;
+    ensure!(code != 0 && text.contains("--s3-no-lifecycle-rule") && text.contains("501"), "a bucket that cannot tell: {code} {text}");
     let left = env.bucket(p)?.manifests().map_err(s)?.len();
     ensure!(left == 0, "a refused start made {left} manifests");
     let srv = Srv::writer_at(env, Some(&endpoint), "ack-rules-ok", p, &dir, &quick_with(&["--s3-no-lifecycle-rule"]))?;
     srv.write(Writes::new(1, 50).new_trace())?;
     srv.stop()?;
-    Ok(json!({"refused": 2}))
+    Ok(json!({"refused": 3}))
 }
 
 /// `n` more writes that the log of the bucket alone has (a server with `RARE`). The first commit after a start goes up at
@@ -869,6 +874,73 @@ pub fn a_damaged_log_stops_the_start(env: &Env) -> Res<Value> {
     let (code, text) = refused(env, Path::new(env!("CARGO_BIN_EXE_magpie-server")), &["--s3", &url, "--s3-endpoint", &endpoint, "--dir", dir.to_str().ok_or("a path")?, "--s3-ack", "bucket", "--s3-take-over"])?;
     ensure!(code != 0 && text.contains("has a gap or damage"), "a start on a log with a gap ({gone} of {row:?} was deleted; now {:?}, {manifests} manifests): {code} {text}", keys(&b, "cluster/wal")?);
     Ok(json!({"objects": row.len()}))
+}
+
+/// A records object does not get to the bucket, and the read back does not get through either. Nothing is
+/// known then, so the write is not answered. When the bucket is back the write is answered, it is in the store once,
+/// the server lives on, and a server that starts from the bucket has it.
+pub fn a_read_back_that_fails(env: &Env) -> Res<Value> {
+    let p = "ack-read-back";
+    let proxy = env.proxy()?;
+    let srv = Srv::writer_at(env, Some(&proxy.endpoint()), p, p, &env.dir(p), &quick_with(&RARE))?;
+    let mut writes = Writes::new(61, 200);
+    let mut ops = vec![srv.write(writes.new_trace())?];
+    let no_put = proxy.add(Rule::on("PUT", ROW, Fault::Cut).body_has("\"kind\":\"records\""));
+    let no_read = proxy.add(Rule::on("GET", ROW, Fault::Cut));
+    let (op, port) = (writes.new_trace(), srv.port);
+    let (sent, answer) = (op.clone(), Arc::new(Mutex::new(None)));
+    let told = answer.clone();
+    std::thread::spawn(move || *told.lock().unwrap() = Some(send(port, &op).is_ok()));
+    // `object_store` reads again by itself for a while. The faults stay until the read back has failed for good: the
+    // status then says that the object is sent again. (Or the write was answered as saved, which is the bug.)
+    let saved = || *answer.lock().unwrap() == Some(true);
+    wait_for("a read back that failed", 120, || Ok(saved() || srv.storage()?["log"]["state"] == "retrying"))?;
+    ensure!(proxy.fired(no_put) >= 1 && proxy.fired(no_read) >= 1, "the faults were not made: {} {}", proxy.fired(no_put), proxy.fired(no_read));
+    ensure!(!saved(), "a write was answered while its object was not in the bucket, and the read back had failed");
+    let said = srv.storage()?["log"]["lastError"].clone();
+    proxy.remove(no_put);
+    proxy.remove(no_read);
+    ops.push(srv.write(sent)?);
+    ops.push(srv.write(writes.new_trace())?);
+    let log = srv.storage()?["log"].clone();
+    ensure!(log["state"] == "ok", "{log}");
+    srv.kill();
+    proxy.clear();
+    let next = Srv::writer(env, "ack-read-back-next", p, &env.dir("ack-read-back-next"), &QUICK)?;
+    let store = check(&next, &state(&ops), 100, "after a read back that failed")?;
+    Ok(json!({"store": store, "log": log, "theStatusSaid": said}))
+}
+
+/// A server was replaced and ended with exit code 3. Its supervisor starts it again on the same folder, which
+/// holds writes that no manifest of its own has. The start must not go on with the folder's own log. It is refused with
+/// a text that says what to do, it changes nothing in the bucket, and the server that has the store works on.
+pub fn the_folder_of_a_replaced_server(env: &Env) -> Res<Value> {
+    let p = "ack-replaced";
+    let b = env.bucket(p)?;
+    let args = quick_with(&RARE);
+    let mut writes = Writes::new(71, 200);
+    let mut ops: Vec<Op> = Vec::new();
+    let old_dir = env.dir("ack-replaced-0");
+    let mut old = Srv::writer(env, "ack-replaced-0", p, &old_dir, &args)?;
+    in_the_log_alone(&old, &b, &mut writes, &mut ops, 2)?;
+    let new = Srv::writer(env, "ack-replaced-1", p, &env.dir("ack-replaced-1"), &args)?;
+    // It finds out with its next write.
+    let probe = Op::Put { trace: 91_000_000, spans: vec![(0, "a write to the server that was replaced".into())] };
+    ensure!(send(old.port, &probe).is_err(), "the server that was replaced answered a write");
+    ends_as_replaced(&mut old, "the old server")?;
+    in_the_log_alone(&new, &b, &mut writes, &mut ops, 2)?;
+    let before = (keys(&b, "cluster/wal")?, keys(&b, "manifest")?);
+    let endpoint = env.endpoint.clone().unwrap_or_default();
+    let (url, dir) = (env.url(p), old_dir.to_str().ok_or("a path")?.to_string());
+    let again = [&["--s3", &url, "--s3-endpoint", &endpoint, "--dir", &dir, "--durability", "os"][..], &args].concat();
+    let (code, text) = refused(env, Path::new(env!("CARGO_BIN_EXE_magpie-server")), &again)?;
+    ensure!(code != 0 && text.contains("empty --dir") && text.contains("Every write that was answered with --s3-ack bucket is in the bucket"), "the start of the old folder: {code} {text}");
+    ensure!(before == (keys(&b, "cluster/wal")?, keys(&b, "manifest")?), "the refused start changed the bucket");
+    ops.push(new.write(writes.new_trace())?);
+    new.kill();
+    let last = Srv::writer(env, "ack-replaced-2", p, &env.dir("ack-replaced-2"), &QUICK)?;
+    let store = check(&last, &state(&ops), 100, "after the start of the old folder")?;
+    Ok(json!({"exitCodeOfTheOldFolder": code, "store": store}))
 }
 
 // ---------- a release that knows nothing of the log ----------

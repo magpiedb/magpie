@@ -1163,11 +1163,11 @@ The design and its reasons: `docs/S3.md`, "An answer after the bucket". Anurag d
 | D742 | BUILT. After anything but a plain success the object is read back. A retry sends the same bytes to the same number. |
 | D743 | BUILT. A manifest has the format `magpie-s3-2` while the log is in use. An older build ignores an unknown field, but it refuses an unknown format. So 0.4.0 stops, and does not go on without the log. A store with the option off keeps `magpie-s3-1`. |
 | D744 | BUILT. The start that turns the option off takes the whole log into the store, waits for a manifest that holds it, empties the log, and goes back to `magpie-s3-1`. |
-| D745 | BUILT. A folder that was used with the option does not open without its bucket (server, `import`). Its own log can be shorter than the one in the bucket after a power cut. |
+| D745 | BUILT. A folder that was used with the option does not open without its bucket (server, `import`), and does not become a new store in another bucket. Its own log can be shorter than the one in the bucket after a power cut. |
 | D746 | BUILT. A delete or a purge is answered when a manifest holds it. The log keeps a delete, but until then read-only servers show the old state, and a purge has no record in the log. |
 | D747 | BUILT. A server that can answer no write any more ends with exit code 3. One that lives on looks healthy and refuses everything. |
-| D748 | BUILT. 250 ms between two log objects, as a constant and not a flag: it bounds the cost to 4 PUT a second. A flag when a user needs one. |
-| D749 | BUILT. A lifecycle rule that can delete or move the log stops the start. `--s3-no-lifecycle-rule` is for keys that may not ask. |
+| D748 | BUILT. 250 ms between two log objects, as a constant and not a flag: it bounds the cost to about 4 PUT a second, and one more for each 8 MiB that come faster. A flag when a user needs one. |
+| D749 | BUILT. A lifecycle rule that can delete or move the log stops the start. `--s3-no-lifecycle-rule` is for keys that may not ask, and for a service that never answers. |
 
 ## The word lists of a cold S3 reader (2026-12-27)
 

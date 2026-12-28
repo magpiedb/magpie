@@ -1,0 +1,220 @@
+{"run": 1, "build": "after", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3445615.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9873414.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 52056401.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 74994216.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 65099962.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11261270.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 11964033.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 11902410.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 12419602.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 11955815.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 124126263.0, "blocks": 20.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4065843.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12731020.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 43655206.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 75166499.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 55290495.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11095421.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 12178286.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12175685.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13424305.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13717120.0, "blocks": 0.0}
+{"run": 1, "build": "after", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 156887303.0, "blocks": 21.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3435175.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9838963.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 40475848.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 75851111.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 62132984.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11218207.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 11910193.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12058217.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 12128610.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 12033437.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 123490621.0, "blocks": 20.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4042042.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12522006.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 45413126.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 70084381.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 48046878.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11871342.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 12186792.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 11916173.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13277851.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 14174880.0, "blocks": 0.0}
+{"run": 1, "build": "main", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 160797814.0, "blocks": 21.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3454547.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9841338.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 48381124.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 71452227.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 64852484.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11152945.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13424048.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12777132.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 12338626.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 12196003.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 123369814.0, "blocks": 20.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4064914.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12572293.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 40836267.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 71065802.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 65158423.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11228483.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 12492229.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12251045.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13458605.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13742254.0, "blocks": 0.0}
+{"run": 2, "build": "after", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 157020317.0, "blocks": 21.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3397040.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9905823.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 52713057.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 71770322.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 60080073.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11121126.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13256592.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13439184.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13881465.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13408812.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 122882994.0, "blocks": 20.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4044491.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12529813.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 50203900.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 68521876.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 60997610.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11132915.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13416593.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13487570.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 14984367.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 15305022.0, "blocks": 0.0}
+{"run": 2, "build": "main", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 157720218.0, "blocks": 21.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3447759.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9972990.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 50735583.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 68520371.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 58849656.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11118976.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13329993.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13422413.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13802834.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13376743.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 123158153.0, "blocks": 20.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4067107.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12720741.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 51031646.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 69498492.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 58739456.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11211115.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13588967.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13542402.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13660064.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13832461.0, "blocks": 0.0}
+{"run": 3, "build": "after", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 159093228.0, "blocks": 21.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3435909.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9999916.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 47374255.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 71412525.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 62063014.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11433661.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 12102693.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12140552.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 12666677.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 12126356.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 125534969.0, "blocks": 20.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4046215.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12655786.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 51628835.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 71997450.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 63502891.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11456904.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 12506937.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12168494.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13511602.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13898442.0, "blocks": 0.0}
+{"run": 3, "build": "main", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 157945694.0, "blocks": 21.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3449833.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9999739.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 52938849.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 71273073.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 62747814.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11462065.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 12308619.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 11921849.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 12485530.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 12006032.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 123564541.0, "blocks": 20.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4066259.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12582043.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 54471159.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 72782182.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 64584589.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11169011.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13695374.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13474322.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13663547.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13813494.0, "blocks": 0.0}
+{"run": 4, "build": "after", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 157671382.0, "blocks": 21.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3425158.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9860834.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 53464390.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 72474333.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 63357200.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 12739945.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13395942.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13482615.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13465746.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 11870536.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 123488046.0, "blocks": 20.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4033883.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12563732.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 36452032.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 57886387.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 38659086.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 12384501.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13682241.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13701473.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 14078426.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13732296.0, "blocks": 0.0}
+{"run": 4, "build": "main", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 159064935.0, "blocks": 21.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3446991.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9857180.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 49713875.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 72853440.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 59352224.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11071930.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 11909456.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 11829383.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 12345564.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 11810316.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 122733068.0, "blocks": 20.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4067283.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12564726.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 48899284.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 76187849.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 65199159.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 11046942.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 12098448.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12055175.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13520968.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13744068.0, "blocks": 0.0}
+{"run": 5, "build": "after", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 159131920.0, "blocks": 21.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 3429552.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 9847200.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 37360283.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 72468882.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 55546517.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 12740967.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13456422.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 13289799.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13948218.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 12932959.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "off", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 123385297.0, "blocks": 20.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "get_trace of the 20 traces of Q4", "answer": "f9224d4a4a887926", "instructions": 4057837.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "get_span of the last 5 spans of each trace", "answer": "70965277a8e536af", "instructions": 12564906.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "the light list of a trace (viewer)", "answer": "3ca417ebc61a6b2e", "instructions": 50450528.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "the page of a trace for an agent (MCP get_trace, 20 spans, 1,000 characters)", "answer": "00f8c99a2a07b6d6", "instructions": 74841850.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "the diff of two runs, 10 pairs", "answer": "da9a20eca1b39430", "instructions": 61540464.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of None characters", "answer": "ae34f8f0da28e4f8", "instructions": 10063696.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(100) characters", "answer": "20a3aaa6251614fb", "instructions": 13855082.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(200) characters", "answer": "79e2cd592c89067a", "instructions": 12351536.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(2000) characters", "answer": "a4193ce46576c116", "instructions": 13509016.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "a page of 50 spans, previews of Some(1000000) characters", "answer": "0009110a478b461b", "instructions": 13816421.0, "blocks": 0.0}
+{"run": 5, "build": "main", "pieces": "on", "read": "the export of the 20 traces", "answer": "363676b3cfde9080", "instructions": 158017685.0, "blocks": 21.0}

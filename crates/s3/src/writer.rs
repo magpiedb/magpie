@@ -425,6 +425,9 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
             if restoring {
                 return Err(format!("{show} holds a download from {url} that did not finish, and {url} has no manifest now. Delete the folder, or use the right bucket.").into());
             }
+            if let Some(from) = log_of_the_bucket(dir).filter(|_| !plant("another-bucket-without-the-log")) {
+                return Err(format!("the store in {show} was last written with --s3 {from} --s3-ack bucket, and {url} has no store: the first bucket can hold answered writes that this folder lacks (after a power cut), and the new one would never get them. Start it once with --s3 {from} --s3-ack disk: that takes every write from that bucket. After that the folder can go to another one. If {from} is gone for good, delete {show}/{NOTE}: the folder is then uploaded as it is. Nothing was changed.").into());
+            }
             if let Some(error) = older.take() {
                 return Err(NeedsUpgrade { restored: None, error }.into());
             }
@@ -467,10 +470,11 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
                     m.n
                 ),
                 Some(n) => format!(
-                    "another writer (epoch {}) wrote to {url} after this folder's last upload (manifest {}; the bucket is at {}), and the folder cannot catch up: {why}.{in_the_log} To go on from the bucket, give an empty --dir: what this folder wrote after its last upload is then not in the store (the folder keeps it; move it away, do not delete it). To keep this folder's store instead, upload it to a prefix with no store.",
+                    "another writer (epoch {}) wrote to {url} after this folder's last upload (manifest {}; the bucket is at {}), and the folder cannot catch up: {why}.{in_the_log} To go on from the bucket, give an empty --dir: what this folder wrote after its last upload is then not in the store (the folder keeps it; move it away, do not delete it). To keep this folder's store instead, {}upload it to a prefix with no store.",
                     m.writer_epoch,
                     n.manifest.map_or("none".into(), |k| k.to_string()),
-                    m.n
+                    m.n,
+                    if n.log { format!("delete {show}/{NOTE} and ") } else { String::new() } // with the note, another bucket refuses it
                 ),
             }
             .into());
@@ -606,9 +610,12 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
 /// The bucket's log goes into use: the claim again, with the next number and `LOG_FORMAT`. From here on no build that does
 /// not know the log starts on this bucket. The claim itself keeps the format that it found: a writer that is alive reads
 /// it when its next manifest is refused, and an older build must be able to (it then stops, instead of trying for ever).
+///
+/// It must be the newest, as the first claim: a start that was paused between the two can make a number that the cleanup
+/// of a later writer has deleted, and that claim takes nothing.
 fn with_the_log(bucket: &Bucket, dir: &Path, claim: Manifest, note: &mut Note) -> Res<Manifest> {
     let m = Manifest { n: claim.n + 1, format: if plant("log-in-the-old-format") { MANIFEST_FORMAT } else { LOG_FORMAT }.into(), made_at_ms: now_ms(), ..claim };
-    if !claimed(bucket, &m)? {
+    if !claimed(bucket, &m)? || (bucket.newest_number()? != m.n && !plant("second-claim-not-the-newest")) {
         return Err(format!("another writer took {} during this start (manifest {}). Only one writer can have the store", bucket.url, m.n).into());
     }
     *note = Note { ids: std::mem::take(&mut note.ids), ..Note::at(&bucket.url, &m) };
@@ -628,12 +635,15 @@ fn no_rule_for_the_log(bucket: &Bucket, told_so: bool) -> Res<()> {
             Ok(lifecycle::Verdict::Refused(why)) => return Err(format!("{}: {why}. Nothing was changed.", bucket.url).into()),
             Ok(lifecycle::Verdict::NotTold(_)) if told_so => return Ok(()),
             Ok(lifecycle::Verdict::NotTold(status)) => {
-                return Err(format!("{}: --s3-ack bucket needs to know that no lifecycle rule of the bucket deletes objects under {folder}, and the bucket does not show its rules (HTTP {status}). Give the keys the right s3:GetLifecycleConfiguration. Or, when no such rule exists, start with --s3-no-lifecycle-rule. Nothing was changed.", bucket.url).into())
+                return Err(format!("{}: --s3-ack bucket needs to know that no lifecycle rule of the bucket deletes objects under {folder}, and the bucket does not show its rules, or not in the form of Amazon S3 (HTTP {status}). Give the keys the right s3:GetLifecycleConfiguration. Or, when no such rule exists, start with --s3-no-lifecycle-rule. Nothing was changed.", bucket.url).into())
             }
             Err(e) => why = e,
         }
     }
-    Err(format!("{}: the bucket does not answer the question for its lifecycle rules: {why}. Start again.", bucket.url).into())
+    if told_so && !plant("the-flag-needs-an-answer") {
+        return Ok(()); // a service that never answers this question
+    }
+    Err(format!("{}: the bucket does not answer the question for its lifecycle rules: {why}. Start again. Or, when no rule deletes objects under {folder}, start with --s3-no-lifecycle-rule.", bucket.url).into())
 }
 
 /// Makes the manifest that takes the store. True: it is in the bucket. False: another writer made that number.
@@ -1564,6 +1574,7 @@ impl Up {
         // The records of the log that every kept manifest holds.
         if let (Some(row), true, Some(covered)) = (&self.row, self.status.log_in_use.load(Relaxed), self.gc_files.values().map(|(seq, _)| *seq).min()) {
             let covered = if plant("cleanup-by-the-newest-commit") { self.status.local_wal_seq.load(Relaxed) } else { covered };
+            let covered = if plant("cleanup-by-the-newest-manifest") { self.gc_files.values().map(|(seq, _)| *seq).max().unwrap_or(covered) } else { covered };
             row.cleanup(covered)?;
         }
         self.status.gc_runs.fetch_add(1, Relaxed);

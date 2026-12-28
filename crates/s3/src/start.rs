@@ -112,6 +112,9 @@ impl Prepared {
         // 4.
         let up = self.attach_with(&store, Some(row.clone()))?;
         let status = up.status();
+        if !on && plant("off-before-the-manifest") {
+            row.empty(last)?;
+        }
         if (held > last || first || !on) && !plant("start-fence-before-manifest") {
             // The uploader sends the commit of the open at once, and tries for ever (and says so).
             while status.in_bucket_up_to() < held {
@@ -130,7 +133,7 @@ impl Prepared {
             sink.release(writer)?;
             status.log_is(sink.clone());
         } else {
-            row.cleanup(status.in_bucket_up_to())?;
+            row.empty(status.in_bucket_up_to())?;
             status.log_is_empty();
             eprintln!("magpie-server: {}: --s3-ack bucket was on before, and is off now. Every write that it answered is in the store.", bucket.url);
         }
@@ -141,7 +144,7 @@ impl Prepared {
     fn about(&self, e: crate::row::Error) -> Box<dyn std::error::Error + Send + Sync> {
         use crate::row::Error;
         match e {
-            Error::Damaged { .. } => format!("{}: {e}. The log of --s3-ack bucket has a gap or damage, and a start that went on would lose writes in silence: it stops. Nothing was changed in the folder. Did something delete or change objects under {}/ (a lifecycle rule, a person)?", self.bucket.url, crate::row::FOLDER).into(),
+            Error::Damaged { .. } => format!("{}: {e}. The log of --s3-ack bucket has a gap or damage, and a start that went on would lose writes in silence: it stops. Nothing was changed in the folder. Did something delete or change objects under {}/ (a lifecycle rule, a person)? What to do: 'A damaged log' on the page 'S3 with the server' of the docs.", self.bucket.url, crate::row::FOLDER).into(),
             Error::Fenced { .. } => format!("{}: {e}. This start gives up: only one writer can have the store", self.bucket.url).into(),
             e => format!("{}: {e}", self.bucket.url).into(),
         }
@@ -302,6 +305,74 @@ mod tests {
         end(&s3, on, up);
         let (on, _) = start(&bucket, &c, Ack::Bucket).unwrap();
         assert_eq!(traces(&on), 9);
+    }
+
+    /// No cleanup of the log comes after that start, so it takes more objects than one cleanup looks at. The text of a trace
+    /// that is deleted later would stay in the bucket.
+    #[test]
+    fn a_start_with_the_option_off_empties_a_long_log() {
+        let (_, bucket) = Faulty::bucket();
+        let (a, b) = (Dir::new("long"), Dir::new("long-off"));
+        let often = WriterOptions { upload_interval: Duration::from_millis(1), linger: Duration::ZERO, ..opts(Ack::Bucket) };
+        let (on, up) = prepare(&bucket, &a.0, often).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
+        let n = 3 * crate::row::HEADS_PER_CLEANUP;
+        write(&on, 1, n as i64);
+        on.close().unwrap();
+        up.finish().unwrap(); // the newest manifest holds every write: the next start reads the end of the log only
+        let records = || row(&bucket).iter().filter(|k| **k == wal::Kind::Records).count();
+        assert!(records() > n - 5, "the test needs a long log: {}", records());
+        let (off, _up) = start(&bucket, &b, Ack::Disk).unwrap();
+        assert_eq!((traces(&off), records()), (n as u64, 0), "records of the log were left behind");
+    }
+
+    /// The folder can lack answered writes (a power cut), and only its own bucket has them. A bucket with no store does not
+    /// take it as a new store in silence.
+    #[test]
+    fn a_folder_of_the_option_does_not_go_to_another_bucket_without_its_log() {
+        let (s3, bucket) = Faulty::bucket();
+        let a = Dir::new("moved");
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 3);
+        end(&s3, store, up);
+        let (_, mut other) = Faulty::bucket();
+        Arc::get_mut(&mut other).unwrap().url = "s3://another".into();
+        for ack in [Ack::Disk, Ack::Bucket] {
+            let why = start(&other, &a, ack).err().expect("the folder became a new store in another bucket").to_string();
+            assert!(why.contains("--s3-ack disk") && why.contains(&bucket.url), "{why}");
+        }
+        assert!(other.newest().unwrap().is_none() && row(&other).is_empty(), "the refused start wrote to the other bucket");
+        // The way that the text names.
+        let (store, up) = start(&bucket, &a, Ack::Disk).unwrap();
+        store.close().unwrap();
+        up.finish().unwrap();
+        let (store, _up) = start(&other, &a, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 3);
+    }
+
+    /// The start that turns the option on makes two manifests. It is paused between them, another writer takes the store
+    /// meanwhile, and the cleanup of that writer deletes the number that the second one wants. A create of it works, and
+    /// takes nothing.
+    #[test]
+    fn a_start_paused_between_its_two_claims_does_not_take_a_number_that_was_cleaned() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, b) = (Dir::new("claims"), Dir::new("claims-paused"));
+        let (off, up) = start(&bucket, &a, Ack::Disk).unwrap();
+        write(&off, 1, 2);
+        off.close().unwrap();
+        up.finish().unwrap();
+        let newest = bucket.newest().unwrap().unwrap().0;
+        let second = newest.n + 2;
+        let inner = s3.inner.clone();
+        s3.refuse(move |key| {
+            if key == format!("manifest/{second:020}.json") {
+                let later = crate::Manifest { n: second + 3, writer_epoch: newest.writer_epoch + 2, writer_id: "later".into(), ..newest.clone() };
+                let at = Key::from(format!("manifest/{:020}.json", later.n));
+                futures::executor::block_on(inner.put(&at, serde_json::to_vec(&later).unwrap().into())).unwrap();
+            }
+            false
+        });
+        let why = prepare(&bucket, &b.0, opts(Ack::Bucket)).err().expect("the start took a number that was cleaned").to_string();
+        assert!(why.contains("another writer took"), "{why}");
     }
 
     /// The server stops in the moment after that start: the last manifest says that the log is empty all the same.
@@ -528,5 +599,258 @@ mod tests {
         store.commit().unwrap();
         assert!(matches!(up.wait_uploaded(Duration::from_secs(20)), Err(NotInBucket::Fenced(why)) if why.contains("Every write that it answered is in the bucket")));
         assert!(up.status().failed().is_some());
+    }
+
+    fn records_in(bucket: &Arc<Bucket>) -> usize {
+        row(bucket).iter().filter(|k| **k == wal::Kind::Records).count()
+    }
+
+    fn open_in(bucket: &Arc<Bucket>, dir: &std::path::Path, ack: Ack) -> Res<(Store, Uploader)> {
+        prepare(bucket, dir, opts(ack))?.open(Options { durability: magpiedb::Durability::Os, ..Default::default() })
+    }
+
+    /// One object of the log is gone, above the newest manifest: no start goes on, not even the one of the folder that has
+    /// every write. Then the two ways out that docs-site/reference/server-s3.mdx ("A damaged log") gives to a person.
+    #[test]
+    fn a_damaged_log_stops_every_start_and_the_steps_of_the_page_end_it() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, b, copied) = (Dir::new("hole"), Dir::new("hole-empty"), Dir::new("hole-copy"));
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 5);
+        end(&s3, store, up);
+        let delete = |n: u64| futures::executor::block_on(s3.inner.delete(&Key::from(format!("{}/{n:020}.log", crate::row::FOLDER)))).unwrap();
+        let numbers = Row::new(&bucket).numbers().unwrap();
+        let gone = numbers[numbers.len() - 2];
+        delete(gone);
+        for (dir, ack) in [(&a, Ack::Bucket), (&a, Ack::Disk), (&b, Ack::Bucket), (&b, Ack::Disk)] {
+            let why = start(&bucket, dir, ack).err().expect("a start went on over a hole").to_string();
+            assert!(why.contains("gap or damage") && why.contains(&format!("log object {gone} ")), "{why}");
+        }
+        // With the folder of the last writer: a copy of it, without its note, goes to a new prefix. It has every write.
+        copy(&a.0, &copied.0);
+        std::fs::remove_file(copied.0.join("s3-writer.json")).unwrap();
+        let (_, mut new_prefix) = Faulty::bucket();
+        Arc::get_mut(&mut new_prefix).unwrap().url = "s3://in-memory/new".into();
+        let (store, _up) = start(&new_prefix, &copied, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 5);
+        // With no folder: the object that the message names and all above it go. The writes below it are in the store.
+        Row::new(&bucket).numbers().unwrap().into_iter().filter(|n| *n >= gone).for_each(delete);
+        let (store, _up) = start(&bucket, &b, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 3);
+        write(&store, 6, 6);
+    }
+
+    /// A folder whose writer was replaced, with a record in its own log that never got into the bucket (the
+    /// process ended between its local log and the PUT). The next writer gave the same record numbers to other writes.
+    /// A start of the old folder must never go on with its own log: it is refused, or it has what the bucket has.
+    #[test]
+    fn a_folder_whose_writer_was_replaced_does_not_go_on_with_its_own_log() {
+        for the_next_one_uploads in [false, true] {
+            let (s3, bucket) = Faulty::bucket();
+            let (a, b, c) = (Dir::new("old"), Dir::new("new"), Dir::new("after"));
+            let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+            write(&store, 1, 3);
+            end(&s3, store, up);
+            let alone = Store::open(&a.0, Options::default()).unwrap();
+            write(&alone, 100, 100);
+            alone.close().unwrap();
+            let (store, up) = start(&bucket, &b, Ack::Bucket).unwrap();
+            assert_eq!(traces(&store), 3);
+            write(&store, 4, 5);
+            if the_next_one_uploads {
+                store.close().unwrap();
+                up.finish().unwrap();
+            } else {
+                end(&s3, store, up);
+            }
+            let mut extra = 0;
+            match start(&bucket, &a, Ack::Bucket) {
+                Err(e) => assert!(e.to_string().contains("empty --dir"), "uploads: {the_next_one_uploads}: {e}"),
+                Ok((store, up)) => {
+                    extra = traces(&store) - 5; // panics below 5: answered writes are missing
+                    store.close().unwrap();
+                    up.finish().unwrap();
+                }
+            }
+            let (store, _up) = start(&bucket, &c, Ack::Bucket).unwrap();
+            assert_eq!(traces(&store), 5 + extra, "uploads: {the_next_one_uploads}");
+        }
+    }
+
+    /// The same folder, when the server before stopped with everything uploaded: it holds nothing of its own, so
+    /// it catches up from the bucket and from the log.
+    #[test]
+    fn a_folder_with_nothing_of_its_own_catches_up_after_another_writer() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, b) = (Dir::new("idle"), Dir::new("idle-other"));
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 3);
+        store.close().unwrap();
+        up.finish().unwrap();
+        let (store, up) = start(&bucket, &b, Ack::Bucket).unwrap();
+        write(&store, 4, 5);
+        end(&s3, store, up);
+        let (store, _up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 5);
+    }
+
+    /// A disk that was put back to an older state (a snapshot of the volume), with the note of that time. The
+    /// bucket has a later manifest of this folder's writer, and writes after it that the log alone has.
+    #[test]
+    fn an_older_copy_of_the_folder_has_every_answered_write() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, snapshot, c) = (Dir::new("snap"), Dir::new("snap-copy"), Dir::new("snap-next"));
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 4);
+        store.close().unwrap();
+        up.finish().unwrap();
+        copy(&a.0, &snapshot.0);
+        let often = WriterOptions { upload_interval: Duration::from_millis(1), ..opts(Ack::Bucket) };
+        let (store, up) = prepare(&bucket, &a.0, often).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
+        write(&store, 5, 6);
+        store.commit().unwrap();
+        up.wait_uploaded(Duration::from_secs(60)).unwrap();
+        s3.refuse(|key| key.starts_with("manifest/")); // from here on the log alone has the writes
+        write(&store, 7, 8);
+        end(&s3, store, up);
+        assert!(bucket.newest().unwrap().unwrap().0.wal_seq < 8, "the test needs writes that the log alone has");
+        std::fs::remove_dir_all(&a.0).unwrap();
+        std::fs::rename(&snapshot.0, &a.0).unwrap();
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 8);
+        write(&store, 9, 9);
+        end(&s3, store, up);
+        let (store, _up) = start(&bucket, &c, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 9);
+    }
+
+    /// A record that the local log has and the bucket lacks (the process ended between the two): the next start
+    /// of the folder keeps it, puts it below a manifest, and the log goes on after it.
+    #[test]
+    fn a_record_that_only_the_local_log_has_is_below_a_manifest_before_the_log_goes_on() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, c) = (Dir::new("ahead"), Dir::new("ahead-next"));
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 3);
+        end(&s3, store, up);
+        let alone = Store::open(&a.0, Options::default()).unwrap();
+        write(&alone, 100, 100);
+        alone.close().unwrap();
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 4);
+        assert!(bucket.newest().unwrap().unwrap().0.wal_seq >= 4, "the log goes on from a record that no manifest holds");
+        write(&store, 5, 6);
+        end(&s3, store, up);
+        let (store, _up) = start(&bucket, &c, Ack::Bucket).unwrap();
+        assert_eq!(traces(&store), 6);
+    }
+
+    /// The start that turns the option off, while no manifest gets into the bucket: it does not go on, it deletes
+    /// nothing of the log, and it ends well when the bucket takes manifests again.
+    #[test]
+    fn the_option_is_not_turned_off_before_a_manifest_holds_the_log() {
+        let (s3, bucket) = Faulty::bucket();
+        let (a, b, c) = (Dir::new("drain"), Dir::new("drain-off"), Dir::new("drain-on"));
+        let (store, up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&store, 1, 5);
+        end(&s3, store, up);
+        let before = records_in(&bucket);
+        assert!(before >= 1);
+        // The claim of the next start gets through, and no manifest after it.
+        let claim = format!("manifest/{:020}.json", bucket.newest().unwrap().unwrap().0.n + 1);
+        s3.refuse(move |key| key.starts_with("manifest/") && key > claim.as_str());
+        let (done, ended) = std::sync::mpsc::channel();
+        let (bucket2, dir) = (bucket.clone(), b.0.clone());
+        std::thread::spawn(move || {
+            let _ = done.send(open_in(&bucket2, &dir, Ack::Disk).map_err(|e| e.to_string()));
+        });
+        assert!(ended.recv_timeout(Duration::from_secs(3)).is_err(), "the start went on with no manifest that holds the log");
+        assert_eq!(records_in(&bucket), before, "records of the log were deleted before a manifest held them");
+        assert_eq!(bucket.newest().unwrap().unwrap().0.format, LOG_FORMAT);
+        // A start with the option on, on an empty folder, at this moment: it has every write (and takes the store).
+        s3.refuse(|_| false);
+        let (on, up) = start(&bucket, &c, Ack::Bucket).unwrap();
+        assert_eq!(traces(&on), 5);
+        write(&on, 6, 6);
+        end(&s3, on, up);
+        // The start that was on its way lost the store, or it ended first: both are fine, and nothing is lost.
+        let _ = ended.recv_timeout(Duration::from_secs(30)).expect("the start with the option off hangs");
+        let last = Dir::new("drain-last");
+        let (off, _up) = start(&bucket, &last, Ack::Disk).unwrap();
+        assert_eq!(traces(&off), 6);
+        assert_eq!(records_in(&bucket), 0);
+    }
+
+    /// A start with the option off stops the writer before it as a start with the option on does.
+    #[test]
+    fn the_writer_before_answers_nothing_after_a_start_with_the_option_off() {
+        let (_, bucket) = Faulty::bucket();
+        let (a, b, c) = (Dir::new("was-on"), Dir::new("now-off"), Dir::new("on-again"));
+        let (first, _up) = start(&bucket, &a, Ack::Bucket).unwrap();
+        write(&first, 1, 4);
+        let (off, up) = start(&bucket, &b, Ack::Disk).unwrap();
+        assert_eq!(traces(&off), 4);
+        assert!(first.write([magpiedb::Span::new("late", "r", "agent_run", 1)]).is_err(), "a writer that was replaced answered a write");
+        write(&off, 5, 6);
+        off.close().unwrap();
+        up.finish().unwrap();
+        let (on, _up) = start(&bucket, &c, Ack::Bucket).unwrap();
+        assert_eq!(traces(&on), 6);
+    }
+
+    /// A records object goes when EVERY kept manifest holds its records, not when the newest one does. A copy made
+    /// from an older manifest that the cleanup still keeps has every write: the cleanup may not go by the newest one.
+    #[test]
+    fn the_cleanup_keeps_the_records_that_an_older_kept_manifest_lacks() {
+        let (_, bucket) = Faulty::bucket();
+        let (a, b) = (Dir::new("kept"), Dir::new("kept-copy"));
+        let o = WriterOptions { upload_interval: Duration::from_millis(1), gc_interval: Duration::ZERO, gc_grace: Duration::from_secs(3600), ..opts(Ack::Bucket) };
+        let (store, up) = prepare(&bucket, &a.0, o).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
+        let upload = |from: i64, to: i64| {
+            write(&store, from, to);
+            store.commit().unwrap();
+            up.wait_uploaded(Duration::from_secs(60)).unwrap()
+        };
+        let older = upload(1, 3);
+        upload(4, 6);
+        // Two more uploads, each with a cleanup after it: the second one starts after the first cleanup has ended.
+        for n in [7, 8] {
+            let runs = up.status().gc_runs.load(Relaxed);
+            upload(n, n);
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            while up.status().gc_runs.load(Relaxed) == runs {
+                assert!(std::time::Instant::now() < end, "no cleanup ran");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let m = bucket.manifest(older.manifest).unwrap();
+        assert_eq!(m.wal_seq, 3);
+        crate::restore(&bucket, &b.0, &m).unwrap();
+        assert_eq!(traces(&Store::open(&b.0, Options::default()).unwrap()), 8);
+    }
+
+    /// A bucket that answers at once, and writers that never pause: one log object for each linger and no more.
+    #[test]
+    fn one_log_object_for_each_linger_and_no_more() {
+        let (_, bucket) = Faulty::bucket();
+        let a = Dir::new("linger");
+        let o = WriterOptions { linger: Duration::from_millis(100), ..opts(Ack::Bucket) };
+        let (store, _up) = prepare(&bucket, &a.0, o).unwrap().open(Options { durability: magpiedb::Durability::Os, ..Default::default() }).unwrap();
+        let (before, t) = (records_in(&bucket), std::time::Instant::now());
+        std::thread::scope(|scope| {
+            for k in 0..8 {
+                let store = &store;
+                scope.spawn(move || {
+                    let mut i = 0;
+                    while t.elapsed() < Duration::from_secs(1) {
+                        i += 1;
+                        store.write([magpiedb::Span::new(format!("k{k}-{i}"), "r", "agent_run", i)]).unwrap();
+                    }
+                });
+            }
+        });
+        let (took, objects) = (t.elapsed().as_secs_f64(), records_in(&bucket) - before);
+        assert!(objects >= 3, "{objects} log objects: the test tests nothing");
+        assert!(objects as f64 <= took / 0.1 + 2.0, "{objects} log objects in {took} s, with 100 ms between the starts of two");
     }
 }

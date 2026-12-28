@@ -12261,6 +12261,77 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 - One block that is larger than the limit of 32 MiB stays until the next one comes (a span of 48 MiB is one block).
 - The limit is for each open store. The memory of a server with many tenants in use was not measured.
 
+## F206. The reads of F205 again, on five data sets, against release 0.4.0: the export is the only warm read that still costs more
+
+**Status: COUNTED** (instructions, unpacked blocks, requests). No times. Date: 2026-12-28. Machine: the Mac of F21. Files: `results/pieces-reads-2026-12-28/`. They hold counts and hashes, no text.
+
+**Why again.** The stores of F205 came from an older loader. These come from the build of F205 (b09f2f24). Pieces off and on now have the same number of segments on `small` (20) and `heavy` (10), so the two sides compare fairly.
+
+**What was compared.** Three builds read the same stores: 0.4.0 (970796d5), b09f2f24 (F205) and main at 2e87311e (F205 and F220). The data: `small`, `heavy` and three sets of real chats and agent runs. Every read gave the same answer in all builds, with pieces off and on.
+
+**Instructions of one warm call.** In brackets: the blocks that the call unpacked. "Now" is main.
+
+`small`:
+
+| Read | 0.4.0, off | 0.4.0, on | now, off | now, on |
+|---|---|---|---|---|
+| 20 whole traces | 6.6 M | 7.6 M | 3.4 M | 4.1 M |
+| 100 single spans | 579.8 M (99) | 810.9 M (112) | 9.8 M | 12.6 M |
+| the light list of 20 traces | 186.3 M (20) | 218.4 M (21) | 49.7 M | 47.1 M |
+| a page of 20 traces for an agent | 323.4 M (40) | 474.3 M (53) | 80.8 M | 69.6 M |
+| 10 diffs of two runs | 192.8 M (20) | 311.5 M (32) | 58.6 M | 60.1 M |
+| a result page, previews of 100 characters | 14.4 M | 14.7 M | 12.0 M | 12.1 M |
+| a result page, previews of 2,000 characters | 15.4 M | 113.9 M (13) | 12.3 M | 13.5 M |
+| the export of 20 traces | 127.0 M (20) | 245.1 M (32) | 122.3 M (20) | 156.8 M (21) |
+
+`heavy`:
+
+| Read | 0.4.0, off | 0.4.0, on | now, off | now, on |
+|---|---|---|---|---|
+| 20 whole traces | 148.6 M (25) | 286.1 M (20) | 11.9 M | 15.8 M |
+| 100 single spans | 534.7 M (100) | 1,903.5 M (149) | 11.5 M | 45.2 M |
+| the light list of 20 traces | 213.6 M (28) | 352.5 M (23) | 57.6 M | 57.0 M |
+| a page of 20 traces for an agent | 406.3 M (56) | 988.7 M (68) | 94.7 M | 110.7 M |
+| 10 diffs of two runs | 510.3 M (28) | 952.7 M (45) | 349.7 M | 365.7 M |
+| a result page, previews of 100 characters | 58.6 M (9) | 97.6 M (7) | 7.8 M | 8.5 M |
+| a result page, previews of 2,000 characters | 60.4 M (9) | 251.6 M (19) | 10.1 M | 13.6 M |
+| the export of 20 traces | 368.4 M (30) | 846.6 M (49) | 347.9 M (28) | 503.5 M (23) |
+
+- On all five sets, with pieces on, only the export still unpacks blocks in a warm call. It is also the only read that costs more than 0.4.0 with pieces off: 1.37 times on `heavy`, 1.23 on `small`, 1.06 on `real-wildchat`. On the two other real sets it costs the same or less.
+- The tables of the real sets: `table.py` in the folder of the results.
+
+**How far a count moves.** The same call was counted five times for each build on `small` (`repeat-small.jsonl`):
+
+- Whole traces, single spans and the export: at most 2% between runs.
+- A result page: up to 23%. So its small change on `small` is not a finding.
+- The light list, the page for an agent and the diffs: up to 64%. Why was not looked at. Their gain on 0.4.0 (3 times and more on `small`) is far outside that.
+- F205 shows the page for an agent and the diffs with 1.4 times more instructions with pieces on. That is inside this spread. On `small` here the two sides are also not further apart than two runs of one build.
+
+**On S3, with an empty cache.** Requests by the rule of the S3 reader, as in F205. No bucket was used. Each cell: pieces off, then on.
+
+| Read | Data | 0.4.0 | F205 | now (F205 and F220) |
+|---|---|---|---|---|
+| one trace | `small` | 42, 42 | 23, 23 | 23, 23 |
+| one trace | `heavy` | 22, 22 | 13, 13 | 13, 13 |
+| a result page, previews of 100 characters | `small` | 162, 236 | 142, 215 | 101, 135 |
+| the same | `heavy` | 71, 118 | 61, 106 | 39, 65 |
+| the same | `real-wildchat` | 51, 58 | 45, 47 | 35, 32 |
+| the same | `real-swe-smith` | 123, 171 | 107, 153 | 76, 113 |
+| the same | `real-lmcache` | 57, 70 | 13, 61 | 11, 48 |
+
+- A result page with pieces on asks for 1.3 times (`small`) to 1.7 times (`heavy`) the requests of pieces off. In 0.4.0 it was 1.5 and 1.7 times. The number itself went down by 43% and 45%.
+- `real-lmcache` is the worst: 48 against 11. There the store without pieces has 44 span segments and the one with pieces 9, and the page makes 3 requests for word lists against 12.
+
+**The planted faults of F205.** `plant.py` puts 13 bugs into the code, one at a time, and runs five test files. All 13 were caught, and the code without a bug passed again at the end. Each bug with the tests that caught it: `planted.jsonl`.
+
+**Limits.**
+
+- `real-lmcache` with pieces off: 20 whole traces unpack 78 blocks in a warm call, in 0.4.0 38. These blocks hold 81 MiB, and the store keeps at most 32 MiB (D721). The instructions are 4% more. With pieces on the call unpacks none, and costs 3.3 times less than in 0.4.0.
+- One machine, one store for each data set and side.
+- Not run on a real bucket.
+
+**Run it.** `reads <data> <store>`, then the same with `cold`, for each build (`bench/magpie/examples/reads.rs`; in 0.4.0 the counters must be added). Then `python3 table.py small heavy real-wildchat real-swe-smith real-lmcache`.
+
 ## F208. A load with pieces left more segments than one without; now it leaves as many or fewer
 
 **Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, busy with other work. One run for each number. Files: `results/anu72-writes/segments.jsonl`. Decisions D730, D733 to D735.
@@ -12428,7 +12499,7 @@ A server of the control lives 0.3 to 1.4 s, so most of its writes were not uploa
 
 A log object goes at most every 250 ms, whatever the number of clients. This is one run on a shared machine. The other PUTs follow the files that the store made in that run, so they are not a comparison of the two.
 
-The kills and the counts ran on commit 5f1eb0af. The merges of main after it changed no file of `crates/s3`, `crates/s3-fault` or `crates/server/src`.
+The kills and the counts ran on commit 5f1eb0af. Later commits did not change how a write is answered. In these crates they changed the reader, some log lines, and the starts that a review found (below). The S3 tests, with their shorter kill runs, passed again after them.
 
 **What else was tried**, each a test in `crates/server/tests/s3/ack.rs` or a unit test in `crates/s3`:
 
@@ -12441,6 +12512,15 @@ The kills and the counts ran on commit 5f1eb0af. The merges of main after it cha
 
 **Planted bugs.** 23 bugs were put into the new code, one at a time, and a test fails for each (`planted.jsonl`). Two of them were found only after their tests were made stronger (`planted-again.jsonl`). The 18 that were there before are still caught (`planted-before.jsonl`).
 
+**After a review** four starts were repaired, each with a test and a planted bug that the test finds (`planted-review.jsonl`):
+
+- The option turned off with a log of more than 4,000 objects: the start deleted only a part of them.
+- A folder of the option that starts with another bucket, one with no store: it is refused now. The first bucket can hold writes that the folder lacks.
+- Lifecycle rules in a form that is not the one of Amazon S3: they counted as "no rule". Now they count as not told. And `--s3-no-lifecycle-rule` now also passes a service that never answers the question.
+- The start that turns the option on makes two manifests. The second one is now checked to be the newest, as the first one is.
+
+Three rules had no test that fails without them: a read back that fails, one log object for each 250 ms, and a cleanup that goes by the oldest kept manifest. They have one now, and so has the wait of the start that turns the option off.
+
 **With the option off nothing changes.** The server sends the same requests and makes the same objects as 0.4.0: `ack_off_is_as_the_release_before` runs both.
 
 **Limits.**
@@ -12449,6 +12529,11 @@ The kills and the counts ran on commit 5f1eb0af. The merges of main after it cha
 - One log object is on its way at a time. The rate of writes for a slow bucket is not measured.
 - One PUT has 30 s at most. A log object is at most 8 MiB, or one record: a very slow line needs smaller batches.
 - A folder that lost the end of its log in a power cut, and that an older build or the library wrote to with no bucket after that, is not noticed.
+- When a person deletes the newest objects of the log, a start on an empty folder does not notice it: nothing comes after them. A manifest could name the highest log object that its writer knows. It does not today.
+- A log with a missing object stops every start, also the one of a folder that has every write itself. The way out is by hand (`docs-site/reference/server-s3.mdx`, "A damaged log").
+- The folder of a replaced server is refused when it holds writes after its last upload. A person gives an empty `--dir`.
+- Nothing bounds the log while log objects get into the bucket and manifests do not. The next start then reads all of it.
+- Each start that fails leaves a manifest and a fence of about 160 bytes. Fences stay for ever, and nothing counts them.
 - A writer that is killed while another start turns the option off can leave one log object behind. The next cleanup with the option on deletes it.
 - `/healthz` stays 200 while the bucket is away. `GET /v1/storage` shows the trouble.
 - A power cut of the bucket's service is the promise of that service, not of Magpie.

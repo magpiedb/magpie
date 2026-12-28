@@ -43,7 +43,7 @@ const TRIES: usize = 3;
 const PARALLEL: usize = 16;
 /// The most heads that one cleanup reads from the bucket: after a restart, the objects of the writer before. The rest
 /// waits for the next run (the lowest numbers go first).
-const HEADS_PER_CLEANUP: usize = 4000;
+pub(crate) const HEADS_PER_CLEANUP: usize = if cfg!(test) { 40 } else { 4000 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -209,6 +209,7 @@ impl Row {
                     return Ok(Put::Mine);
                 }
                 Ok(None) => {}
+                Err(_) if plant("failed-read-back-is-mine") => return Ok(Put::Mine),
                 Err(e) => return Err(Error::Unreachable(format!("{why}; {e}"))),
             }
         }
@@ -349,6 +350,18 @@ impl Row {
     /// the same object again. A list from the last place on would never see it, and the text of a deleted trace would stay
     /// in the bucket.
     pub fn cleanup(&self, covered: u64) -> Result<usize, Error> {
+        Ok(self.cleanup_once(covered)?.0)
+    }
+
+    /// `cleanup` until it has looked at every object: for the start that turns the option off, because no cleanup of the
+    /// log comes after it. The text of a trace that is deleted later would stay in the bucket.
+    pub fn empty(&self, covered: u64) -> Result<(), Error> {
+        while self.cleanup_once(covered)?.1 && !plant("empty-in-one-run") {}
+        Ok(())
+    }
+
+    /// How many objects it deleted, and if there are objects that it did not look at.
+    fn cleanup_once(&self, covered: u64) -> Result<(usize, bool), Error> {
         let mut numbers = self.numbers()?;
         let known: Vec<u64> = self.known.lock().unwrap().keys().copied().collect();
         let mut unknown: Vec<u64> = numbers.iter().copied().filter(|n| known.binary_search(n).is_err()).collect();
@@ -370,7 +383,7 @@ impl Row {
                 known.insert(*n, Head { kind: Kind::Close, ..h }); // the bug: this number is never looked at again
             }
         }
-        Ok(gone.len())
+        Ok((gone.len(), !too_many.is_empty()))
     }
 }
 
@@ -972,5 +985,50 @@ mod tests {
         let (done, answered, two) = *totals.lock().unwrap();
         println!("{done} schedules, {answered} answered records, {two} schedules where more than one writer answered");
         assert!(done as u64 == schedules && answered as u64 > 3 * schedules && two * 5 > done, "the schedules test too little: {done}, {answered}, {two}");
+    }
+
+    /// What the start that turns the option off does, on a row with more objects than one cleanup looks at.
+    #[test]
+    fn a_row_with_many_objects_is_emptied() {
+        let (row, _) = row();
+        let (mut a, _) = begin(&row, 1, "a", 0);
+        let n = HEADS_PER_CLEANUP as u64 + 150;
+        for r in 1..=n {
+            a.append(&recs(r, 1)).unwrap();
+        }
+        // The newest manifest holds every record: the start reads the top of the row only.
+        let off = fresh(&row);
+        let (taker, tail) = off.close(2, "off", n, false).unwrap();
+        assert_eq!(tail.objects.len(), 1);
+        taker.start(n).unwrap();
+        off.empty(n).unwrap();
+        let left = row.heads(&row.numbers().unwrap()).unwrap().values().filter(|h| h.kind == Kind::Records).count();
+        assert_eq!(left, 0, "records objects are left, and no later cleanup comes with the option off");
+    }
+
+    /// A create of a writer that was killed lands after the option was turned off and the log was emptied. Writes with the option off follow, then the option is on again: the object is
+    /// below a start fence, the start does not read it, and the next cleanup takes it.
+    #[test]
+    fn a_late_object_after_the_option_was_off_is_passed_over_and_cleaned() {
+        let (row, s3) = row();
+        let (mut a, _) = begin(&row, 1, "a", 0);
+        for r in 1..=3 {
+            a.append(&recs(r, 1)).unwrap(); // 3, 4, 5
+        }
+        let late = raw(&s3, 4);
+        let off = fresh(&row);
+        let (taker, _) = off.close(2, "off", 3, false).unwrap(); // 6
+        taker.start(3).unwrap(); // 7
+        assert_eq!(off.cleanup(3), Ok(3));
+        put_raw(&s3, 4, late);
+        // Writes 4 to 9 came with the option off: the manifest holds them, the row does not.
+        let on = fresh(&row);
+        let (taker, tail) = on.close(3, "on", 9, false).unwrap(); // 8
+        assert_eq!((numbers_of(&tail), tail.next_record), (vec![7], 10));
+        let mut w = taker.start(9).unwrap(); // 9
+        assert_eq!(w.append(&recs(10, 1)), Ok(10));
+        assert_eq!(on.cleanup(9), Ok(1));
+        assert_eq!(row.numbers().unwrap(), [1, 2, 6, 7, 8, 9, 10]);
+        assert_eq!(fresh(&row).tail(9).unwrap().next_record, 11);
     }
 }
