@@ -525,3 +525,25 @@ fn a_pack_with_no_live_row_is_not_carried() {
     assert_eq!(testing::packs(p.packed()).iter().map(|n| n.0).collect::<Vec<_>>(), vec![0, 2]);
     p.same("after a new pack");
 }
+
+/// A rebuild of an hour makes a pending span again from its record, and the record of a carried span has no text.
+/// Nothing in an upgrade makes an hour dirty. With the test hook that does, the upgrade refuses, and the store is
+/// the source: never a packed span with no text.
+#[test]
+fn an_upgrade_never_writes_an_hour_of_carried_spans_again() {
+    let _one = alone();
+    let mut p = Pair::new("upgrade-dirty", true, true);
+    fill(&mut p, 97);
+    for st in p.stores.take().unwrap() {
+        st.close().unwrap();
+    }
+    let before = hashes(&p.dirs[0]);
+    testing::DIRTY.set(1);
+    let e = rebuild_same(&p.dirs[0], &p.opts[0]).unwrap_err().to_string();
+    testing::DIRTY.set(0);
+    assert!(e.contains("a packed span of it would lose its text"), "{e}");
+    same_files("a refused upgrade", &hashes(&p.dirs[0]), &before);
+    assert!(names(&p.dirs[0]).iter().all(|n| !n.starts_with("gen-")), "{:?}", names(&p.dirs[0]));
+    p.stores = Some([Store::open(&p.dirs[0], p.opts[0].clone()).unwrap(), Store::open(&p.dirs[1], p.opts[1].clone()).unwrap()]);
+    p.same("after the refused upgrade");
+}

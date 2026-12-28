@@ -40,14 +40,17 @@ bugs=[
  ("a carried span names the row after its own", P, "        out.add_u64(pk[1], at[1]);", "        out.add_u64(pk[1], at[1] + 1);"),
  ("the upgrade does not compare the row of a carried span", E, "    format!(\"{line}\\t{} {} {} {}\", c.pack, c.row, c.has[0], c.has[1])", "    format!(\"{line}\\t{} {} {}\", c.pack, c.has[0], c.has[1])"),
  ("a document of a pack that is not carried is carried", E, "        if !carry.contains(&pack) {\n            return Ok(None);\n        }", "        let _ = carry;"),
+ ("the build store of an upgrade writes an hour of carried spans again from their records", S, "        if self.carrying && !todo.is_empty() {", "        if self.carrying && todo.len() > usize::MAX / 2 {"),
  # the upgrade in place: the previews of the summaries
  ("a carried span keeps no text for the summary of its trace", U, "                                kept.iter().any(|t| !t.is_empty()).then_some(kept)", "                                kept.iter().any(|t| t.len() > usize::MAX / 2).then_some(kept)"),
  ("the summary of a trace gets the output of the source as its input", U, "                    Some((id, text)) if carried.has[i] && *id == span.span_id => text.clone(),", "                    Some((id, _)) if carried.has[i] && *id == span.span_id => of[1 - i].as_ref().map_or(\"\".into(), |x| x.1.clone()),"),
+ ("the summary of a trace gets the output of the source as its input, and the upgrade does not compare the kept texts", U, "                    Some((id, text)) if carried.has[i] && *id == span.span_id => text.clone(),", "                    Some((id, _)) if carried.has[i] && *id == span.span_id => of[1 - i].as_ref().map_or(\"\".into(), |x| x.1.clone()),"),
  ("a source between its two commits is asked for its summaries", U, "        if self.apart.is_some() {\n            return Ok(None);\n        }\n        let fs = &self.fields;", "        let fs = &self.fields;"),
  ("the first characters of a row: the output in the place of the input", U, "&mut frames)?.map(String::into_boxed_str))", "&mut frames).map(|[a, b]| [b.into_boxed_str(), a.into_boxed_str()])?)"),
 ]
 # Two rows plant TWO changes: the bug, and the check of the upgrade that would refuse it. The second change of each:
 ALSO={
+ "the summary of a trace gets the output of the source as its input, and the upgrade does not compare the kept texts": [(U, "    if !source.carried.is_empty() && source.apart.is_none() {\n        let (old, now)", "    if !source.carried.is_empty() && source.apart.is_none() && source.carried.len() > usize::MAX / 2 {\n        let (old, now)")],
  "the emptied rows do not go over, and the upgrade does not compare the packs": [(U, "(source.carried.clone(), next))?,", "(source.carried.iter().cloned().map(|mut n| { n.emptied = 0; n }).collect(), next))?,")],
  "the id of the next pack does not go over, and the upgrade does not compare it": [(U, "    if new.packs.named() != want || new.next_pack != next || new.unpack {", "    if new.packs.named() != want || { let _ = next; false } || new.unpack {")],
 }

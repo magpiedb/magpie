@@ -2873,6 +2873,9 @@ struct Writer {
     packs: Vec<crate::packs::Named>,
     next_pack: u64,
     pack_set: Arc<crate::packs::Set>,
+    /// The build store of an upgrade that carries packs (`Store::open_carrying`): a pending span of it can be a
+    /// packed span, whose record has no text. It must never be made again from its record (`rebuild`).
+    carrying: bool,
     #[cfg_attr(not(feature = "test-next-format"), allow(dead_code))] // only a publish reads it, and only the test format has one
     pack_dir: (IndexDir, PathBuf),
     /// The watch on the candidates of a pack job, and the last write to each trace (store/publish.rs).
@@ -4002,6 +4005,11 @@ impl Writer {
     /// facts as in any commit. An error fails the commit before the traces commit, and so the store (D68).
     fn rebuild(&mut self) -> Result<()> {
         let mut todo: Vec<(String, i64)> = self.pending.iter().flat_map(|(id, p)| p.dirty.keys().map(move |hour| (id.clone(), *hour))).collect();
+        // A rebuild makes a pending span again from its record. The record of a carried packed span has no text and
+        // no row: the span would lose both. Only a replace makes an hour dirty, and an upgrade replaces nothing.
+        if self.carrying && !todo.is_empty() {
+            return Err(refuse(format!("the build store of an upgrade that carries packs must write an hour of trace {:?} again, and cannot: a packed span of it would lose its text", todo[0].0)));
+        }
         if todo.is_empty() {
             return Ok(());
         }
@@ -6646,6 +6654,7 @@ impl Store {
             None => (Vec::new(), 0),
         };
         // The build store of an upgrade: the packs that it carries (`open_carrying`). Only a store that names none.
+        let carrying = carry.is_some();
         let (packs, next_pack) = match carry {
             Some(carry) if packs.is_empty() && next_pack == 0 && fields.pk.is_some() => carry,
             Some(_) => return Err(refuse(format!("{}: packs can be carried only into a new store of a format with packs", path.display()))),
@@ -6778,6 +6787,7 @@ impl Store {
                 packs,
                 next_pack,
                 pack_set,
+                carrying,
                 pack_dir: (pack_dir, path.clone()),
                 #[cfg(feature = "test-next-format")]
                 packer: publish::Packer::new(write_times),
