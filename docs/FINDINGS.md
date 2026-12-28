@@ -12305,7 +12305,7 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 - Whole traces, single spans and the export: at most 2% between runs.
 - A result page: up to 23%. So its small change on `small` is not a finding.
 - The light list, the page for an agent and the diffs: up to 64%. Why was not looked at. Their gain on 0.4.0 (3 times and more on `small`) is far outside that.
-- F205 shows the page for an agent and the diffs with 1.4 times more instructions with pieces on. That is inside this spread. Here both sides are equal on `small`.
+- F205 shows the page for an agent and the diffs with 1.4 times more instructions with pieces on. That is inside this spread. On `small` here the two sides are also not further apart than two runs of one build.
 
 **On S3, with an empty cache.** Requests by the rule of the S3 reader, as in F205. No bucket was used. Each cell: pieces off, then on.
 
