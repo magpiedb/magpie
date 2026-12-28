@@ -4,7 +4,7 @@
 Run it in a scratch copy of the repo with a target folder of its own, never in the work tree (docs/agents/lessons.md):
 
     git worktree add /tmp/<you>/plant HEAD && cd /tmp/<you>/plant
-    CARGO_TARGET_DIR=/tmp/<you>/target-plant python3 crates/core/tests/pack_review_plant.py out.json [first bug] [last bug]
+    CARGO_TARGET_DIR=/tmp/<you>/target-plant python3 crates/core/tests/pack_review_plant.py out.json [the numbers of some bugs]
 
 It runs the unit tests of the module and the four test files of the pack, with fewer random packs than a normal run
 (REVIEW_SEEDS, REVIEW_CHANGES below), first on the unchanged copy: that run must pass. A bug is caught by the tests
@@ -76,14 +76,14 @@ def run():
     return failed, built, unit.returncode == 0 and files.returncode == 0
 
 def main():
-    out, first, last = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1, int(sys.argv[3]) if len(sys.argv) > 3 else len(BUGS)
+    out, only = sys.argv[1], [int(n) for n in sys.argv[2:]]
     failed, built, ok = run()
     if not ok:
         print("FAIL the unchanged copy does not pass:", failed, "built" if built else "NOT BUILT")
         return 1
     result = []
     for n, (what, file, right, wrong, must) in enumerate(BUGS, 1):
-        if not first <= n <= last:
+        if only and n not in only:
             continue
         text = open(P + file).read()
         assert text.count(right) == 1, f"bug {n}: its place is there {text.count(right)} times"
