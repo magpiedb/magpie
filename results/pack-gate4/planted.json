@@ -1,0 +1,314 @@
+{
+ "what": "planted bugs of gate 4 (pages); command: python3 results/pack-gate4/plant.py <scratch folder>",
+ "bugs": [
+  {
+   "bug": "a kept frame is told by its number alone, not by its pack",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "pages_over_packed_and_live_spans_are_those_of_the_control",
+    "the_other_lists_open_each_frame_once"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "no kept frame ever goes",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "the_frame_used_longest_ago_goes_first",
+    "the_kept_frames_never_hold_more_than_their_limit"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "room is made after the next frame is read, not before",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "the_frame_used_longest_ago_goes_first",
+    "the_kept_frames_never_hold_more_than_their_limit"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the frame used last goes first",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "the_frame_used_longest_ago_goes_first"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a use of a kept frame does not count: the one read first goes first",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "the_frame_used_longest_ago_goes_first",
+    "the_kept_frames_never_hold_more_than_their_limit"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the bytes of a frame that goes are still counted",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "an_export_with_more_frames_than_it_keeps",
+    "the_frame_used_longest_ago_goes_first"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "no frame is kept",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "an_export_with_more_frames_than_it_keeps",
+    "the_copies_of_a_page_and_its_previews_share_the_kept_frames",
+    "the_frame_used_longest_ago_goes_first",
+    "the_kept_frames_never_hold_more_than_their_limit"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the export keeps as few frames as a call",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "an_export_with_more_frames_than_it_keeps"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the start of an input leaves out the shared part",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_trace_opens_each_of_its_frames_once",
+    "pages_over_packed_and_live_spans_are_those_of_the_control"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the start of an input takes the rest of the wrong row",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "a_trace_opens_each_of_its_frames_once",
+    "pages_over_packed_and_live_spans_are_those_of_the_control",
+    "the_kept_frames_never_hold_more_than_their_limit"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a character is taken for one byte",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "pages_over_packed_and_live_spans_are_those_of_the_control"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a preview that is cut inside a character is an error",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "pages_over_packed_and_live_spans_are_those_of_the_control",
+    "the_copies_of_a_page_and_its_previews_share_the_kept_frames",
+    "the_other_lists_open_each_frame_once"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a preview has one character too many",
+   "file": "crates/core/src/packs.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "pages_over_packed_and_live_spans_are_those_of_the_control"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a page reads its packed rows in the order of the documents",
+   "file": "crates/core/src/query.rs",
+   "result": "NOT CAUGHT",
+   "tests": [],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a page gives the input for the output",
+   "file": "crates/core/src/query.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "pages_over_packed_and_live_spans_are_those_of_the_control"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a page gives a packed row no preview",
+   "file": "crates/core/src/query.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs",
+    "pages_over_packed_and_live_spans_are_those_of_the_control"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a page reads a packed row for each of its two previews",
+   "file": "crates/core/src/query.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_large_runs_at_the_same_time",
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_one_after_the_other_1_pack",
+    "a_page_and_an_export_of_runs_one_after_the_other_20_packs"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the copy order does not hand its frames to the previews",
+   "file": "crates/core/src/query.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "the_copies_of_a_page_and_its_previews_share_the_kept_frames"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "get_trace reads its packed spans in the order of the documents",
+   "file": "crates/core/src/query.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_trace_opens_each_of_its_frames_once"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the long previews of traces are read in the order of the list",
+   "file": "crates/core/src/query.rs",
+   "result": "NOT CAUGHT",
+   "tests": [],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "a chunk of an export is read in the order of the documents",
+   "file": "crates/core/src/export.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "an_export_with_more_frames_than_it_keeps"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "every chunk of an export goes forwards",
+   "file": "crates/core/src/export.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "an_export_with_more_frames_than_it_keeps"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the export has the limit of a call",
+   "file": "crates/core/src/export.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "a_page_and_an_export_of_middle_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_at_the_same_time_1_pack",
+    "a_page_and_an_export_of_runs_at_the_same_time_20_packs",
+    "a_page_and_an_export_of_runs_of_200_kb_at_the_same_time_20_packs",
+    "an_export_with_more_frames_than_it_keeps"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "map_spans reads in the order of the documents",
+   "file": "crates/core/src/export.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "the_other_lists_open_each_frame_once"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "the diff reads in the order of the documents",
+   "file": "crates/core/src/diff.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "the_other_lists_open_each_frame_once"
+   ],
+   "commit": "bf5bade1"
+  },
+  {
+   "bug": "place() does not know a packed span",
+   "file": "crates/core/src/owners.rs",
+   "result": "CAUGHT",
+   "tests": [
+    "an_export_with_more_frames_than_it_keeps",
+    "the_other_lists_open_each_frame_once"
+   ],
+   "commit": "bf5bade1"
+  }
+ ]
+}

@@ -344,6 +344,11 @@ fn an_export_with_more_frames_than_it_keeps() {
     let (chunks, w) = work(&st, || st.export(&ExportQuery::default()).unwrap().map(Result::unwrap).count());
     show(&format!("export: 40 runs of 1 MB at the same time, 250 spans each, {chunks} chunks"), w);
     assert!(w.different >= 40 && w.different * (1 << 20) > testing::KEPT_FRAMES[1], "the frames must not all have room: {w:?}");
+    // A page of 100 of the same store: 2 or 3 rows of each frame, and the rows of one frame are far apart in the page.
+    let (page, p) = work(&st, || st.search_query(&SearchQuery { limit: 100, preview_chars: Some(200), ..Default::default() }).unwrap());
+    show("page of 100, Newest, 200 characters: 40 runs of 1 MB at the same time", p);
+    assert_eq!(page.spans.len(), 100);
+    assert!(only_count() || (p.frames == p.different && p.frames >= 40 && p.rows == 100), "{p:?}");
     // An order that is the same each time opens all 40 for each chunk.
     assert!(only_count() || w.frames <= w.different * chunks / 3, "{w:?} for {chunks} chunks");
     st.close().unwrap();
@@ -362,8 +367,9 @@ fn the_other_lists_open_each_frame_once() {
             st.commit().unwrap();
         }
     }
+    // Two runs of one frame are far apart in the list of traces: more frames lie between them than a call keeps.
     for t in 0..120 {
-        st.write(agent_run(&mut rng, &format!("t{t:03}"), 3, 10_000, 10_000_000 + t, 1000)).unwrap();
+        st.write(agent_run(&mut rng, &format!("t{t:03}"), 3, 10_000, 10_000_000 + t * 31 % 120, 1000)).unwrap();
     }
     st.commit().unwrap();
     testing::publish_packs(&st, &["a".into(), "b".into()], Some(product_shape())).unwrap();
